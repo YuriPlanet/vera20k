@@ -32,7 +32,7 @@
 //!   and House power/radar effects at once. A Foot's Place_Down leaves a due
 //!   Tag event 4 for the world, with the House1F4 and Ares recheck gamemd reads
 //!   after the Tag's callbacks
-//!   ([`crate::sim::world::lifecycle::leave_foot_player_discovery`],
+//!   ([`crate::sim::world::lifecycle::leave_player_discovery`],
 //!   sim-scale deviation).
 //! - AddContent skips the insert when the list's second object is already this
 //!   one (`0x0047E903..0x0047E906`). Mark's +0x74 gate keeps an unmarked
@@ -82,7 +82,7 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use crate::sim::world::StructureNavigationCells;
 use crate::sim::world::gated::LifecycleTestEvents;
-use crate::sim::world::lifecycle::leave_foot_player_discovery;
+use crate::sim::world::lifecycle::leave_player_discovery;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::lifecycle::reveal::trace_lifecycle_for_test;
 use crate::sim::world::recalculate_track_cell;
@@ -487,7 +487,7 @@ impl Simulation {
     /// `MapClass::Place_Down` (`0x005683C0`) of a Foot: AddContent
     /// (`0x0047E8A0`) prepends it to the list [`Self::foot_mark_cell`] picks,
     /// its discovery records itself and leaves its Tag event for the world
-    /// ([`crate::sim::world::lifecycle::leave_foot_player_discovery`]),
+    /// ([`crate::sim::world::lifecycle::leave_player_discovery`]),
     /// `receive` runs where that discovery sits, then the raw receiver tail
     /// and Recalc. Both the Foot enable and the Location are read again after
     /// `receive`; Recalc still addresses the Cell it linked. Mark(DOWN) runs it
@@ -516,7 +516,7 @@ impl Simulation {
         self.substrate
             .occupancy
             .add(cell.0, cell.1, id, layer, sub_cell, insertion);
-        leave_foot_player_discovery(
+        leave_player_discovery(
             self.object_placement_scope_depth(),
             &mut self.substrate.entities,
             &mut self.substrate.discovery_follow_ups,

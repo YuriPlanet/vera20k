@@ -32,8 +32,8 @@ use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::LocomotorFollowUp;
 use crate::sim::world::ObjectSubstrate;
-use crate::sim::world::StopFollowUp;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::{SimSoundEvent, Simulation};
@@ -172,7 +172,7 @@ pub(crate) fn issue_order(
         rules,
     );
     // Queue's same-mission guard keeps the handler and timer on a repeated D.
-    sim.assign_null_destination(id, rules, Some(rules.overlay_registry()), effects);
+    sim.assign_null_destination(id, rules, effects);
     let _ = sim.assign_target_represented(id, None, rules, effects);
     sim.mission_queue_exact(
         id,
@@ -557,7 +557,7 @@ impl Simulation {
     /// `force`, asked of the Wasm module `DeployAllowed` first (veto,
     /// `ext_modules::control`). Every infantry deploy goes through it: the
     /// pending deploy's Stop callback (`0x00521B40`) once its stop has
-    /// returned ([`StopFollowUp::PendingDeploy`]), Mission_Unload
+    /// returned ([`LocomotorFollowUp::PendingDeploy`]), Mission_Unload
     /// (`0x0051F6E0`), the computer's automatic deploy in Guard
     /// (`0x00521631`) and the Approach deploy arm (`0x00522472`). `None`
     /// when a module refused: nothing was requested and the caller leaves
@@ -600,7 +600,7 @@ impl Simulation {
             force,
             rules,
         );
-        self.apply_stop_follow_ups(rules, effects);
+        self.apply_locomotor_follow_ups(rules, effects);
         answer.map(Some)
     }
 
@@ -608,7 +608,7 @@ impl Simulation {
     /// unforced Do_Action27: a zero-health action may re-enter Stop_Driver.
     /// A module deciding `DeployAllowed` is asked with the world, so then
     /// the request waits for the stop to return
-    /// ([`StopFollowUp::PendingDeploy`]); without one nothing refuses it
+    /// ([`LocomotorFollowUp::PendingDeploy`]); without one nothing refuses it
     /// and Do_Action runs in the stop, as in gamemd.
     #[cfg(test)]
     pub(crate) fn infantry_pending_deploy_stop_callback(
@@ -649,7 +649,7 @@ impl Simulation {
 /// unforced Do_Action27: a zero-health action may re-enter Stop_Driver.
 /// A module deciding `DeployAllowed` is asked with the world, so then
 /// the request waits for the stop to return
-/// ([`StopFollowUp::PendingDeploy`]); without one nothing refuses it
+/// ([`LocomotorFollowUp::PendingDeploy`]); without one nothing refuses it
 /// and Do_Action runs in the stop, as in gamemd.
 pub(crate) fn infantry_pending_deploy_stop_callback(
     playfield_bounds: Option<PlayfieldBounds>,
@@ -698,8 +698,8 @@ pub(crate) fn infantry_pending_deploy_stop_callback(
     // and the infantryman as he is.
     if crate::sim::ext_modules::module_decides_deploy(triggers) {
         substrate
-            .stop_follow_ups
-            .push(StopFollowUp::PendingDeploy { id });
+            .locomotor_follow_ups
+            .push(LocomotorFollowUp::PendingDeploy { id });
         return Ok(());
     }
     infantry_do_action(
@@ -778,7 +778,7 @@ impl Simulation {
             true,
             rules,
         );
-        self.apply_stop_follow_ups(rules, effects);
+        self.apply_locomotor_follow_ups(rules, effects);
         answer?;
         //520B3B/520B9A re-read the type AFTER the concrete action receiver.
         let actor = self
@@ -874,7 +874,7 @@ impl Simulation {
                     true,
                     rules,
                 );
-                self.apply_stop_follow_ups(rules, effects);
+                self.apply_locomotor_follow_ups(rules, effects);
                 undeploy?;
             }
             // Ares 3.0 InfantryClass_Mi_Unload_Undeploy (1005CD20, hook

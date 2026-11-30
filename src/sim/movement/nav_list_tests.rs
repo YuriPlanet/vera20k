@@ -356,7 +356,7 @@ fn a_war_factory_null_destination_empties_the_list() {
         let tank = sim.substrate.entities.get_mut(id).unwrap();
         tank.navigation.set_nav_com_for_test(Some(ELSEWHERE));
         tank.navigation.set_nav_list_for_test(vec![A, B], true);
-        sim.set_unit_null_destination(id, &rules, None, &mut FrameEffects::default());
+        sim.set_unit_null_destination(id, &rules, &mut FrameEffects::default());
         if factory_contact {
             assert_eq!(nav_com(&sim, id), Some(ELSEWHERE));
             assert_eq!(list(&sim, id), (vec![], true));

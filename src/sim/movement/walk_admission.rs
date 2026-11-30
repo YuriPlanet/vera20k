@@ -196,8 +196,8 @@ impl Simulation {
             .overlay_id
                 == Some(0);
         if code == 0 || crushes_wall {
-            let selected =
-                self.walk_find_sub_cell_dest(id, Some(candidate), rules, registry, frame_effects)?;
+            let selected = self.walk_find_sub_cell_dest(id, Some(candidate), rules, registry)?;
+            self.apply_locomotor_follow_ups(rules, frame_effects);
             if selected && mech {
                 mech_crush_ahead(
                     &mut self.substrate.entities,
@@ -326,7 +326,7 @@ impl Simulation {
                     id,
                     rules,
                 );
-                self.apply_stop_follow_ups(rules, frame_effects);
+                self.apply_locomotor_follow_ups(rules, frame_effects);
                 answer?;
                 let actor = self
                     .substrate
@@ -495,12 +495,7 @@ impl Simulation {
             )? {
                 self.walk_failed_path_receiver(id, rules, frame_effects)?;
             } else {
-                self.assign_null_destination(
-                    id,
-                    rules,
-                    Some(rules.overlay_registry()),
-                    frame_effects,
-                );
+                self.assign_null_destination(id, rules, frame_effects);
             }
         } else {
             walk_short_path_receiver(&self.substrate.entities, &self.interner, id, rules)?;
@@ -572,7 +567,7 @@ impl Simulation {
                 id,
                 rules,
             );
-            self.apply_stop_follow_ups(rules, frame_effects);
+            self.apply_locomotor_follow_ups(rules, frame_effects);
             answer?;
             self.substrate
                 .entities
@@ -580,7 +575,7 @@ impl Simulation {
                 .ok_or("Walk code6 owner retired during its callback")?
                 .foot_speed
                 .set_speed_fraction(SIM_ZERO);
-            self.assign_null_destination(id, rules, Some(rules.overlay_registry()), frame_effects);
+            self.assign_null_destination(id, rules, frame_effects);
             self.substrate.clear_walk_admission_path(id)?;
             return Ok(());
         }
@@ -693,7 +688,7 @@ impl Simulation {
         if actor.mission.effective().raw() == 15 {
             self.assign_target_represented(id, None, rules, frame_effects)
                 .map_err(|error| format!("{error:?}"))?;
-            self.assign_null_destination(id, rules, Some(rules.overlay_registry()), frame_effects);
+            self.assign_null_destination(id, rules, frame_effects);
         }
         Ok(())
     }

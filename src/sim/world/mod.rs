@@ -599,7 +599,7 @@ pub(crate) use fly_orders::fly_power_off;
 pub(crate) use fly_orders::fly_stop_moving;
 pub(crate) use follow_ups::has_world_follow_ups;
 pub(crate) use follow_ups::{
-    DiscoveryFollowUp, DiscoveryFollowUps, SelfDestructTail, StopFollowUp, StopFollowUps,
+    DiscoveryFollowUp, DiscoveryFollowUps, SelfDestructTail, LocomotorFollowUp, LocomotorFollowUps,
 };
 pub(crate) use gap_generator::building_operational_state;
 pub(crate) use gap_generator::building_power_outage;

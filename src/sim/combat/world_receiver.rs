@@ -1295,7 +1295,7 @@ fn commit_entity(
                 &web,
                 rules,
             );
-            world.apply_stop_follow_ups(rules, run.effects());
+            world.apply_locomotor_follow_ups(rules, run.effects());
             if webbed {
                 caller_damage.write(&mut world.voxel_type_damage, rules, 0);
                 break 'receiver;

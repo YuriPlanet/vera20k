@@ -580,7 +580,7 @@ impl Simulation {
                     false,
                     rules,
                 );
-                self.apply_stop_follow_ups(rules, frame_effects);
+                self.apply_locomotor_follow_ups(rules, frame_effects);
                 if let Err(cause) = answer {
                     log::debug!("infantry {id} Approach undeploy: {cause}");
                 }
@@ -624,7 +624,7 @@ impl Simulation {
             id,
             rules,
         );
-        self.apply_stop_follow_ups(rules, frame_effects);
+        self.apply_locomotor_follow_ups(rules, frame_effects);
         if let Err(cause) = answer {
             log::debug!("infantry {id} Approach deploy stop: {cause}");
         }
@@ -823,7 +823,7 @@ impl Simulation {
         {
             self.assign_target_represented(id, None, rules, frame_effects)
                 .map_err(|e| format!("Approach target clear: {e}"))?;
-            self.assign_null_destination(id, rules, registry, frame_effects);
+            self.assign_null_destination(id, rules, frame_effects);
             return Ok(None);
         }
 
@@ -1243,7 +1243,7 @@ impl Simulation {
             )
             .map_err(|e| format!("Approach fallback destination: {e}"))?;
         } else {
-            self.assign_null_destination(id, rules, registry, frame_effects);
+            self.assign_null_destination(id, rules, frame_effects);
         }
         Ok(None)
     }

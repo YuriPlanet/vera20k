@@ -420,8 +420,8 @@ impl Simulation {
             victim_coord,
             rules,
             Some(rules.overlay_registry()),
-            effects,
         );
+        self.apply_locomotor_follow_ups(rules, effects);
         let victim_entity = self.substrate.entities.get_mut(victim).unwrap();
         // The eater is a holding any expiry reaches (the pointer-expiry index).
         let _ = victim_entity.note_names();
@@ -525,7 +525,7 @@ impl Simulation {
             }
             // Wasm module `TargetChanged` (`ext_modules::control`).
             self.raise_module_target_changed(rules, effects, owner, before);
-            self.assign_null_destination(owner, rules, Some(rules.overlay_registry()), effects);
+            self.assign_null_destination(owner, rules, effects);
         }
         crate::sim::world::enter_idle_mode(
             self,

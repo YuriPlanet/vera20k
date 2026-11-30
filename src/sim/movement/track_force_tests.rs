@@ -264,8 +264,7 @@ fn bunker_dispatch_matches_separate_native_force_then_owner_speed_write() {
             selector,
             supplied(case),
             crate::rules::ruleset::RuleSet::empty_for_test(),
-            None,
-            &mut crate::sim::world::FrameEffects::default()
+            None
         ));
         assert_eq!(
             mirrored_state(direct.substrate.entities.get(UNIT).unwrap()),

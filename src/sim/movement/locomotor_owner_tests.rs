@@ -205,8 +205,7 @@ fn refused_restore_keeps_live_head_and_forced_segment() {
                 0x47,
                 DriveCoord::cell(9, 8, 731),
                 crate::rules::ruleset::RuleSet::empty_for_test(),
-                None,
-                &mut crate::sim::world::FrameEffects::default()
+                None
             ));
         }
 
@@ -301,8 +300,7 @@ fn reusing_active_drive_keeps_complete_instance_including_forced_track() {
         0x47,
         DriveCoord::cell(9, 8, 731),
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        None,
-        &mut crate::sim::world::FrameEffects::default()
+        None
     ));
     let entity = sim.substrate.entities.get_mut(1).unwrap();
     let before = owned_state(entity);

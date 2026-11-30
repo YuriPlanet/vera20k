@@ -798,7 +798,7 @@ impl Simulation {
                 id,
                 rules,
             );
-            self.apply_stop_follow_ups(rules, effects);
+            self.apply_locomotor_follow_ups(rules, effects);
             if let Err(cause) = answer {
                 log::debug!("infantry {id} death Stop_Driver: {cause}");
             }
@@ -923,7 +923,7 @@ impl Simulation {
                     InfantryDeathSequence::Die1,
                     rules,
                 );
-                self.apply_stop_follow_ups(rules, effects);
+                self.apply_locomotor_follow_ups(rules, effects);
                 if inf_death == VIRUS_INF_DEATH {
                     emit_inline_virus_particle(
                         self.object_placement_scope_depth(),
@@ -998,7 +998,7 @@ impl Simulation {
                         InfantryDeathSequence::Die2,
                         rules,
                     );
-                    self.apply_stop_follow_ups(rules, effects);
+                    self.apply_locomotor_follow_ups(rules, effects);
                     ReceiverDeathRecipe::Sequence
                 }
             }
@@ -1031,7 +1031,7 @@ impl Simulation {
                         sequence,
                         rules,
                     );
-                    self.apply_stop_follow_ups(rules, effects);
+                    self.apply_locomotor_follow_ups(rules, effects);
                     ReceiverDeathRecipe::Sequence
                 } else if inf_death_spawns_anim(inf_death) {
                     ReceiverDeathRecipe::ExternalAnim(inf_death)

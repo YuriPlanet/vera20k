@@ -852,7 +852,8 @@ pub fn sell_stage_zero(
         .and_then(|building| building.bunker.occupant())
         .is_some()
     {
-        crate::sim::docking::bunker_link::release_sell_destroy(sim, id, rules, frame_effects);
+        crate::sim::docking::bunker_link::release_sell_destroy(sim, id, rules);
+        sim.apply_locomotor_follow_ups(rules, frame_effects);
     }
     if let Some((owner, upgrade_type, type_id)) =
         sim.substrate.entities.get(id).and_then(|building| {

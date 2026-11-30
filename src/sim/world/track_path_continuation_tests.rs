@@ -351,7 +351,6 @@ fn near_native_rows_stop_through_the_continuation_null_setter() {
             id,
             DriveCoord::cell(11, 10, 0),
             &rules,
-            Some(&registry),
             &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
@@ -404,8 +403,7 @@ fn post_warp_rows_refuse_the_own_cell_search() {
             -1,
             own,
             crate::rules::ruleset::RuleSet::empty_for_test(),
-            None,
-            &mut crate::sim::world::FrameEffects::default()
+            None
         ));
         sim.session.set_binary_frame_for_test(101);
         let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
@@ -925,8 +923,7 @@ fn forced_track_end_requests_its_own_cell_in_the_same_process() {
         0x47,
         head,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        None,
-        &mut crate::sim::world::FrameEffects::default()
+        None
     ));
     for frame in 101..300 {
         visit(&mut sim, &rules, &registry, id, frame);
@@ -1223,7 +1220,6 @@ fn null_destination_mid_track_stops_the_tank_at_its_track_end() {
                 sim.assign_null_destination(
                     id,
                     &rules,
-                    None,
                     &mut crate::sim::world::FrameEffects::default(),
                 );
             }

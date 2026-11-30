@@ -234,7 +234,7 @@ impl Simulation {
                 id,
                 rules,
             );
-            self.apply_stop_follow_ups(rules, effects);
+            self.apply_locomotor_follow_ups(rules, effects);
             return true;
         }
         let Some(entity) = self.substrate.entities.get(id) else {
@@ -1715,7 +1715,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> Result<Option<bool>, FrameAdvanceError> {
-        self.assign_null_destination(id, rules, registry, effects);
+        self.assign_null_destination(id, rules, effects);
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             crate::sim::mission::authority::queue_entity_mission_deferred(
                 entity,
@@ -1915,7 +1915,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        self.assign_null_destination(id, rules, registry, effects);
+        self.assign_null_destination(id, rules, effects);
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             crate::sim::mission::authority::queue_entity_mission_deferred(
                 entity,
@@ -2395,7 +2395,7 @@ impl Simulation {
         }
         match category {
             EntityCategory::Unit => {
-                self.set_unit_null_destination(id, rules, registry, effects);
+                self.set_unit_null_destination(id, rules, effects);
             }
             EntityCategory::Infantry => {
                 // With no head and no destination left, the next Walk
@@ -2426,7 +2426,7 @@ impl Simulation {
                     id,
                     rules,
                 );
-                self.apply_stop_follow_ups(rules, effects);
+                self.apply_locomotor_follow_ups(rules, effects);
             }
             _ => {}
         }

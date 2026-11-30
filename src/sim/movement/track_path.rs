@@ -364,7 +364,7 @@ impl Simulation {
             probe,
             rules,
         )? {
-            self.assign_null_destination(id, rules, Some(rules.overlay_registry()), frame_effects);
+            self.assign_null_destination(id, rules, frame_effects);
             return Ok(FootPathOutcome::Returned);
         }
         //4B28F5..4B2917: a null destination returns.
@@ -733,7 +733,7 @@ impl Simulation {
         };
         clear_track_head(actor);
         if actor.navigation.nav_queue().is_empty() {
-            self.assign_null_destination(id, rules, Some(rules.overlay_registry()), frame_effects);
+            self.assign_null_destination(id, rules, frame_effects);
             return false;
         }
         actor.navigation.stop_moving();
@@ -760,7 +760,7 @@ impl Simulation {
             return;
         };
         if actor.navigation.nav_queue().is_empty() {
-            self.assign_null_destination(id, rules, Some(rules.overlay_registry()), frame_effects);
+            self.assign_null_destination(id, rules, frame_effects);
         } else {
             actor.navigation.stop_moving();
             crate::sim::world::enter_idle_mode(
@@ -879,7 +879,6 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) {
         let Some(category) = self
@@ -892,7 +891,7 @@ impl Simulation {
         };
         match category {
             EntityCategory::Unit => {
-                self.set_unit_null_destination(id, rules, registry, frame_effects);
+                self.set_unit_null_destination(id, rules, frame_effects);
             }
             EntityCategory::Infantry => {
                 set_infantry_null_destination(
@@ -921,7 +920,7 @@ impl Simulation {
                     id,
                     rules,
                 );
-                self.apply_stop_follow_ups(rules, frame_effects);
+                self.apply_locomotor_follow_ups(rules, frame_effects);
             }
             EntityCategory::Aircraft => {
                 foot_null_destination(
@@ -950,7 +949,7 @@ impl Simulation {
                     id,
                     rules,
                 );
-                self.apply_stop_follow_ups(rules, frame_effects);
+                self.apply_locomotor_follow_ups(rules, frame_effects);
             }
             EntityCategory::Structure => {
                 Self::set_building_destination(&self.interner, &mut self.substrate, id, None, rules)
@@ -1502,16 +1501,10 @@ impl Simulation {
                     None,
                     rules,
                 );
-                self.apply_stop_follow_ups(rules, frame_effects);
+                self.apply_locomotor_follow_ups(rules, frame_effects);
             }
             if !dock_fast_return
-                && self.unit_factory_exit_arm(
-                    id,
-                    None,
-                    rules,
-                    Some(rules.overlay_registry()),
-                    frame_effects,
-                )
+                && let FactoryExitArm::Returns(_) = self.unit_factory_exit_arm(id, None, rules)
             {
                 return true;
             }
@@ -1550,7 +1543,7 @@ impl Simulation {
                 id,
                 rules,
             );
-            self.apply_stop_follow_ups(rules, frame_effects);
+            self.apply_locomotor_follow_ups(rules, frame_effects);
             return true;
         };
         // 7424B1..7424F0 casts the requested receiver to CellClass. A Foot
@@ -1587,7 +1580,7 @@ impl Simulation {
                 requested_cell,
                 rules,
             );
-        self.apply_stop_follow_ups(rules, frame_effects);
+        self.apply_locomotor_follow_ups(rules, frame_effects);
         unit_tunnel_arm(
             self.playfield_bounds(),
             self.playfield_size_height(),
@@ -1612,14 +1605,20 @@ impl Simulation {
         // the repair destination as a factory-exit order while Enter is pending.
         // Source: gamemd.exe instructions 0x00742C14..0x00742E47.
         if !dock_fast_return
-            && self.unit_factory_exit_arm(
-                id,
-                Some(requested),
-                rules,
-                Some(rules.overlay_registry()),
-                frame_effects,
-            )
+            && let FactoryExitArm::Returns(order) =
+                self.unit_factory_exit_arm(id, Some(requested), rules)
         {
+            // 0x00742E28: the order joins the navigation list for the next
+            // idle, the arm's last step before the setter returns.
+            if let Some(order) = order {
+                self.queue_navigation_list(
+                    id,
+                    order,
+                    rules,
+                    Some(rules.overlay_registry()),
+                    frame_effects,
+                );
+            }
             return true;
         }
         let requested = match original_building.filter(|_| !dock_fast_return) {
@@ -1682,7 +1681,7 @@ impl Simulation {
                             id,
                             rules,
                         );
-                        self.apply_stop_follow_ups(rules, frame_effects);
+                        self.apply_locomotor_follow_ups(rules, frame_effects);
                         return true;
                     }
                 }
@@ -1700,13 +1699,7 @@ impl Simulation {
                 rules,
             );
         }
-        if !self.begin_foot_destination(
-            id,
-            true,
-            rules,
-            Some(rules.overlay_registry()),
-            frame_effects,
-        ) {
+        if !self.begin_foot_destination(id, true, rules, frame_effects) {
             if dock_fast_return && let Some(actor) = self.substrate.entities.get_mut(id) {
                 actor.navigation.path_replay_mut().clear_live_head();
             }
@@ -2243,15 +2236,15 @@ impl Simulation {
     /// - The BalloonHover arm runs ahead of all of these
     ///   ([`Self::balloon_hover_keeps_nav_com`]).
     ///
-    /// A Jumpjet Stop's failed search retains the caller's overlay context
-    /// for synchronous damage; callers without that context retain their
-    /// existing damage-closure limitation.
+    /// What the Teleporter arm's and Foot's stops leave for the world (a
+    /// Jumpjet whose search fails destroys itself, Foot's null tail) is
+    /// applied before the setter goes on
+    /// ([`Self::apply_locomotor_follow_ups`]).
     /// Returns whether Foot 0x4D94B0 ran.
     pub(crate) fn set_unit_null_destination(
         &mut self,
         id: u64,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
         if balloon_hover_keeps_nav_com(
@@ -2308,13 +2301,13 @@ impl Simulation {
                 None,
                 rules,
             );
-            self.apply_stop_follow_ups(rules, frame_effects);
+            self.apply_locomotor_follow_ups(rules, frame_effects);
         }
         let Some(actor) = self.substrate.entities.get_mut(id) else {
             return false;
         };
         super::movement_commands::clear_destination_path_head(actor);
-        if self.unit_factory_exit_arm(id, None, rules, registry, frame_effects) {
+        if let FactoryExitArm::Returns(_) = self.unit_factory_exit_arm(id, None, rules) {
             return false;
         }
         if let Some(actor) = self.substrate.entities.get_mut(id) {
@@ -2355,7 +2348,7 @@ impl Simulation {
             id,
             rules,
         );
-        self.apply_stop_follow_ups(rules, frame_effects);
+        self.apply_locomotor_follow_ups(rules, frame_effects);
         true
     }
 
@@ -2371,7 +2364,8 @@ impl Simulation {
     /// `0x00742D98..0x00742DFD`):
     /// - its navigation list and NavQueue empty (`0x00742DFF`, `0x00742E0E`);
     /// - a destination joins the list ([`Self::queue_navigation_list`],
-    ///   `0x00742E28`) for the Unit's next idle;
+    ///   `0x00742E28`) for the Unit's next idle: the setter queues the order
+    ///   the arm hands back, the arm's last step either way;
     /// - the setter returns (`0x00742E37`, `0x0074317A`).
     ///
     /// A Unit a Magnetron holds (`+0x2B0`) sends its contact OVER_OUT instead
@@ -2385,17 +2379,16 @@ impl Simulation {
     /// Handle's send re-enters this arm, and its RemoveIndex (`0x004DA068`)
     /// drops the order.
     ///
-    /// Returns whether the setter returns here.
+    /// Answers whether the setter returns here, with the order the setter
+    /// then queues ([`Self::queue_navigation_list`]).
     fn unit_factory_exit_arm(
         &mut self,
         id: u64,
         destination: Option<NavTargetRef>,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    ) -> FactoryExitArm {
         let Some(actor) = self.substrate.entities.get(id) else {
-            return false;
+            return FactoryExitArm::Passes;
         };
         let Some(factory) = actor
             .seldom
@@ -2404,10 +2397,10 @@ impl Simulation {
             .filter(|&contact| self.is_weapons_factory(contact, rules))
             .and_then(|contact| self.substrate.entities.get(contact))
         else {
-            return false;
+            return FactoryExitArm::Passes;
         };
         if actor.mission.current().raw() == 7 {
-            return false;
+            return FactoryExitArm::Passes;
         }
         if actor.lift.source().is_some() {
             crate::sim::radio::transmit_object_message_to_contact(
@@ -2424,12 +2417,12 @@ impl Simulation {
                 crate::sim::radio::RadioMessage::Break,
                 rules,
             );
-            return false;
+            return FactoryExitArm::Passes;
         }
         let (rx, ry) =
             super::war_factory_exit_cell(ground_pose::position_world_coord(&factory.position));
         if destination == Some(NavTargetRef::Cell { rx, ry }) {
-            return false;
+            return FactoryExitArm::Passes;
         }
         let actor = self
             .substrate
@@ -2438,11 +2431,18 @@ impl Simulation {
             .expect("same setter actor");
         actor.navigation.clear_nav_list();
         actor.navigation.clear_nav_queue();
-        if let Some(destination) = destination {
-            self.queue_navigation_list(id, destination, rules, registry, frame_effects);
-        }
-        true
+        FactoryExitArm::Returns(destination)
     }
+}
+
+/// What the WeaponsFactory arm of Unit 0x741970 decided
+/// ([`Simulation::unit_factory_exit_arm`]).
+enum FactoryExitArm {
+    /// The arm does not apply; the setter goes on.
+    Passes,
+    /// The setter returns, after it queues the order, if any
+    /// ([`Simulation::queue_navigation_list`], `0x00742E28`).
+    Returns(Option<NavTargetRef>),
 }
 
 /// Unit 0x741970's BalloonHover arm (0x741983..0x741A7D), the first test

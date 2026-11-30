@@ -771,7 +771,7 @@ impl crate::sim::world::Simulation {
                 true,
                 rules.ares_form(),
             );
-            self.assign_null_destination(id, rules, registry, effects);
+            self.assign_null_destination(id, rules, effects);
             return Ok(false);
         }
         if infantry
@@ -1012,7 +1012,7 @@ impl crate::sim::world::Simulation {
                 true,
                 rules.ares_form(),
             );
-            self.assign_null_destination(id, rules, registry, effects);
+            self.assign_null_destination(id, rules, effects);
             return Ok(false);
         };
         // 0x00719270..0x00719276: the tail PUTs at Marked; Move_To arms it

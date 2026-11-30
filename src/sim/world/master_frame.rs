@@ -301,9 +301,9 @@ impl Simulation {
             "an anim or discovery follow-up was left between frames"
         );
         // Nor what a locomotor's stop left: its caller applied it
-        // ([`Self::apply_stop_follow_ups`]).
+        // ([`Self::apply_locomotor_follow_ups`]).
         debug_assert!(
-            self.substrate.stop_follow_ups.is_empty(),
+            self.substrate.locomotor_follow_ups.is_empty(),
             "a locomotor stop's follow-up was left between frames"
         );
         // The disabled path reads no clock and does not construct a ledger.
@@ -1147,7 +1147,7 @@ impl Simulation {
             "an anim or discovery follow-up outlived its frame"
         );
         debug_assert!(
-            self.substrate.stop_follow_ups.is_empty(),
+            self.substrate.locomotor_follow_ups.is_empty(),
             "a locomotor stop's follow-up outlived its frame"
         );
 

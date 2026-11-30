@@ -173,14 +173,8 @@ pub(crate) fn update_bunker(
         // State 2 (0x00459101..0x004591D5).
         BunkerState::TurnToBuilding => {
             if !is_turning(&sim.substrate.entities, sim.session.binary_frame(), unit_id) {
-                start_install_force_track(
-                    sim,
-                    rules,
-                    registry,
-                    building_id,
-                    unit_id,
-                    frame_effects,
-                );
+                start_install_force_track(sim, rules, registry, building_id, unit_id);
+                sim.apply_locomotor_follow_ups(rules, frame_effects);
                 // Building4591AF..4591C4 ignores Force_Track's return and
                 // enters state3, including when both raw cells are equal.
                 set_state(&mut sim.substrate, building_id, BunkerState::TrackStep);
@@ -425,7 +419,6 @@ fn start_install_force_track(
     registry: Option<&OverlayTypeRegistry>,
     building_id: u64,
     unit_id: u64,
-    frame_effects: &mut FrameEffects<'_>,
 ) {
     let Some(building) = sim.substrate.entities.get(building_id) else {
         return;
@@ -441,7 +434,7 @@ fn start_install_force_track(
         0x1C0 => 0x46,
         _ => 0x45,
     };
-    sim.force_track(unit_id, track, head, rules, registry, frame_effects);
+    sim.force_track(unit_id, track, head, rules, registry);
     // Building4591AF calls Force_Track, then4591BE explicitly sets Foot's
     // applied fraction. The generic locomotor admission does not own speed.
     if let Some(unit) = sim.substrate.entities.get_mut(unit_id) {
@@ -1555,14 +1548,7 @@ mod tests {
             center, location,
             "retail NATBNK has a multi-cell foundation"
         );
-        start_install_force_track(
-            &mut sim,
-            &retail.rules,
-            None,
-            2,
-            1,
-            &mut crate::sim::world::FrameEffects::default(),
-        );
+        start_install_force_track(&mut sim, &retail.rules, None, 2, 1);
         let drive = sim
             .substrate
             .entities
@@ -1594,14 +1580,7 @@ mod tests {
         }
         assert!(matches!(sim.reveal(1), RevealOutcome::Revealed { .. }));
 
-        start_install_force_track(
-            &mut sim,
-            &rules,
-            None,
-            2,
-            1,
-            &mut crate::sim::world::FrameEffects::default(),
-        );
+        start_install_force_track(&mut sim, &rules, None, 2, 1);
         let unit = sim.substrate.entities.get(1).unwrap();
         let exact_head = crate::sim::components::DriveCoord {
             x: 10 * 256 + 96,

@@ -417,8 +417,9 @@ pub(crate) fn release_normal(
         unit.bunker.link = BunkerLink::None;
     }
     #[cfg(test)]
-    release_tests::record(sim, building_id, unit_id, "unit-link");
-    power_and_force_release(sim, building_id, unit_id, rules, effects);
+    release_tests::record(&sim.substrate.entities, building_id, unit_id, "unit-link");
+    power_and_force_release(sim, building_id, unit_id, rules);
+    sim.apply_locomotor_follow_ups(rules, effects);
     //4597FA: the class setter (vt+0x480) with its queue flag set, so the Foot
     //setter's tail runs too.
     if let Some(cell) = bunker_exit_cell(
@@ -447,7 +448,7 @@ pub(crate) fn release_normal(
         );
     }
     #[cfg(test)]
-    release_tests::record(sim, building_id, unit_id, "destination");
+    release_tests::record(&sim.substrate.entities, building_id, unit_id, "destination");
     let now = sim.session.binary_frame();
     let _ = mission_queue_exact(
         &sim.substrate.occupancy,
@@ -463,7 +464,7 @@ pub(crate) fn release_normal(
         &LiveReadyInputProvider { rules },
     );
     #[cfg(test)]
-    release_tests::record(sim, building_id, unit_id, "move");
+    release_tests::record(&sim.substrate.entities, building_id, unit_id, "move");
     if let Some(building) = sim.substrate.entities.get_mut(building_id) {
         building.bunker.occupant = None;
     }
@@ -479,7 +480,12 @@ pub(crate) fn release_normal(
         rules,
     );
     #[cfg(test)]
-    release_tests::record(sim, building_id, unit_id, "building-link");
+    release_tests::record(
+        &sim.substrate.entities,
+        building_id,
+        unit_id,
+        "building-link",
+    );
     break_first_contact(
         &mut sim.substrate,
         &sim.interner,
@@ -494,7 +500,7 @@ pub(crate) fn release_normal(
         rules,
     );
     #[cfg(test)]
-    release_tests::record(sim, building_id, unit_id, "break");
+    release_tests::record(&sim.substrate.entities, building_id, unit_id, "break");
 }
 
 /// Sell/death/Temporal release4593A0. The caller's reciprocal bunker link
@@ -502,12 +508,7 @@ pub(crate) fn release_normal(
 /// unit-link clear, building-link clear, then BREAK to radio slot0, in that
 /// order. It does not change coordinates/facing, queue Move, or reveal a unit.
 /// Evidence: `.local/track-release-native.md` and bunker-release-native.txt.
-pub(crate) fn release_sell_destroy(
-    sim: &mut Simulation,
-    building_id: u64,
-    rules: &RuleSet,
-    effects: &mut FrameEffects<'_>,
-) {
+pub(crate) fn release_sell_destroy(sim: &mut Simulation, building_id: u64, rules: &RuleSet) {
     let Some(unit_id) = sim
         .substrate
         .entities
@@ -519,17 +520,22 @@ pub(crate) fn release_sell_destroy(
     if !is_release_unit(&sim.substrate.entities, unit_id) {
         return;
     }
-    power_and_force_release(sim, building_id, unit_id, rules, effects);
+    power_and_force_release(sim, building_id, unit_id, rules);
     if let Some(u) = sim.substrate.entities.get_mut(unit_id) {
         u.bunker.link = BunkerLink::None;
     }
     #[cfg(test)]
-    release_tests::record(sim, building_id, unit_id, "unit-link");
+    release_tests::record(&sim.substrate.entities, building_id, unit_id, "unit-link");
     if let Some(b) = sim.substrate.entities.get_mut(building_id) {
         b.bunker.occupant = None;
     }
     #[cfg(test)]
-    release_tests::record(sim, building_id, unit_id, "building-link");
+    release_tests::record(
+        &sim.substrate.entities,
+        building_id,
+        unit_id,
+        "building-link",
+    );
     break_first_contact(
         &mut sim.substrate,
         &sim.interner,
@@ -544,7 +550,7 @@ pub(crate) fn release_sell_destroy(
         rules,
     );
     #[cfg(test)]
-    release_tests::record(sim, building_id, unit_id, "break");
+    release_tests::record(&sim.substrate.entities, building_id, unit_id, "break");
 }
 
 fn is_release_unit(entities: &EntityStore, unit_id: u64) -> bool {
@@ -556,13 +562,7 @@ fn is_release_unit(entities: &EntityStore, unit_id: u64) -> bool {
 /// The forced head commits to the bunker's exit cell through the crate pickup
 /// (`Force_Track` 0x4B0D1B, [`Simulation::pickup_crate_at`]) with the frame's
 /// OverlayType table.
-fn power_and_force_release(
-    sim: &mut Simulation,
-    building_id: u64,
-    unit_id: u64,
-    rules: &RuleSet,
-    effects: &mut FrameEffects<'_>,
-) {
+fn power_and_force_release(sim: &mut Simulation, building_id: u64, unit_id: u64, rules: &RuleSet) {
     let Some(unit) = sim.substrate.entities.get_mut(unit_id) else {
         return;
     };
@@ -572,7 +572,7 @@ fn power_and_force_release(
         .expect("bunker release Unit requires a locomotor")
         .power_on();
     #[cfg(test)]
-    release_tests::record(sim, building_id, unit_id, "power");
+    release_tests::record(&sim.substrate.entities, building_id, unit_id, "power");
     let Some(building) = sim.substrate.entities.get(building_id) else {
         return;
     };
@@ -582,23 +582,16 @@ fn power_and_force_release(
     head.y = head.y.wrapping_add(128);
     // No entity borrow spans Force's synchronous world receiver. Its bool
     // describes retained-track admission, not whether the caller continues.
-    let _ = sim.force_track(
-        unit_id,
-        0x47,
-        head,
-        rules,
-        Some(rules.overlay_registry()),
-        effects,
-    );
+    let _ = sim.force_track(unit_id, 0x47, head, rules, Some(rules.overlay_registry()));
     #[cfg(test)]
-    release_tests::record(sim, building_id, unit_id, "force");
+    release_tests::record(&sim.substrate.entities, building_id, unit_id, "force");
     //45944A/45976F write this even after Force's null/limbo early return.
     // Re-resolve after its callback; never resurrect a removed receiver.
     if let Some(unit) = sim.substrate.entities.get_mut(unit_id) {
         unit.foot_speed.set_speed_fraction(SIM_ONE);
     }
     #[cfg(test)]
-    release_tests::record(sim, building_id, unit_id, "speed");
+    release_tests::record(&sim.substrate.entities, building_id, unit_id, "speed");
 }
 
 /// Radio65ACB0 reads slot0, including an empty slot0 before later live slots.
@@ -2081,12 +2074,7 @@ mod tests {
     #[test]
     fn release_sell_destroy_forces_without_reposition_no_move_no_sound() {
         let mut sim = installed_sim();
-        release_sell_destroy(
-            &mut sim,
-            2,
-            &rules(),
-            &mut crate::sim::world::FrameEffects::default(),
-        );
+        release_sell_destroy(&mut sim, 2, &rules());
         let unit = sim.substrate.entities.get(1).unwrap();
         assert_eq!(unit.bunker.link(), BunkerLink::None);
         assert!(
@@ -2214,12 +2202,7 @@ mod tests {
     fn release_sell_destroy_emits_no_anim_event() {
         let mut sim = installed_sim();
         sim.bunker_wall_events.clear();
-        release_sell_destroy(
-            &mut sim,
-            2,
-            &rules(),
-            &mut crate::sim::world::FrameEffects::default(),
-        );
+        release_sell_destroy(&mut sim, 2, &rules());
         assert!(
             sim.bunker_wall_events.is_empty(),
             "sell/destroy teardown emits no wall anim (UndockUnit)"

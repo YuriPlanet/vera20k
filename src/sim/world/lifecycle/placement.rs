@@ -128,39 +128,106 @@ impl Simulation {
 
     /// Mark(PUT) through the object's vt+0x124: `FootClass::Mark`
     /// ([`Simulation::foot_mark_put`]) for Infantry, Unit and Aircraft, the
-    /// building transaction below for a Structure.
+    /// building transaction below for a Structure, whose CellPUT discovers it
+    /// for the player at once ([`Self::discover_by_player`]).
     pub(crate) fn mark_entity_put(
         &mut self,
         stable_id: u64,
         mut context: UninitContext<'_>,
     ) -> bool {
-        let Some(entity) = self.substrate.entities.get_mut(stable_id) else {
+        let Some(entity) = self.substrate.entities.get(stable_id) else {
             return false;
         };
         if entity.category() != EntityCategory::Structure {
             return self.foot_mark_put(stable_id, context.rules, context.registry());
         }
-        if entity.lifecycle.cell_marked {
-            return false;
-        }
-        entity.lifecycle.cell_marked = true;
-        let cells = entity_occupancy_cells(entity);
-        let layer = cell_list_layer_for_entity(
-            entity,
+        let Some(put) = begin_building_put(
+            &mut self.substrate.entities,
             context.terrain().or(self.resolved_terrain.as_ref()),
-        );
-        let insertion = CellListInsertion::from_category(entity.category());
-        let foundation = entity.seldom.type_facts.foundation().to_owned();
-        let hidden_profile = entity.seldom.type_facts.building_hidden_occupancy();
-        let current_cell = (entity.position.rx(), entity.position.ry());
-        let (width, height) = foundation.dimensions();
-        if let Some(layer) = layer {
-            for &(rx, ry) in &cells {
+            stable_id,
+        ) else {
+            return false;
+        };
+        if let Some(layer) = put.layer {
+            for &(rx, ry) in &put.cells {
                 self.substrate
                     .occupancy
-                    .add(rx, ry, stable_id, layer, None, insertion);
+                    .add(rx, ry, stable_id, layer, None, put.insertion);
                 self.discover_by_player(stable_id, Some((rx, ry)), context.reborrow());
             }
+        }
+        self.finish_building_put(stable_id, put, context)
+    }
+
+    /// [`Self::mark_entity_put`] after a height write: SetHeight's Mark(PUT)
+    /// (`0x005F6009`) and a fall's (`0x005F3F58`). A Structure's CellPUT
+    /// discovery is left for the world
+    /// ([`super::leave_player_discovery`], sim-scale deviation): no
+    /// production caller lifts or drops a building, and a building already
+    /// on the map is known to the player its cells showed it to.
+    pub(crate) fn mark_entity_put_leaving_discovery(
+        &mut self,
+        stable_id: u64,
+        context: UninitContext<'_>,
+    ) -> bool {
+        let Some(entity) = self.substrate.entities.get(stable_id) else {
+            return false;
+        };
+        if entity.category() != EntityCategory::Structure {
+            return self.foot_mark_put(stable_id, context.rules, context.registry());
+        }
+        let Some(put) = begin_building_put(
+            &mut self.substrate.entities,
+            context.terrain().or(self.resolved_terrain.as_ref()),
+            stable_id,
+        ) else {
+            return false;
+        };
+        if let Some(layer) = put.layer {
+            for &(rx, ry) in &put.cells {
+                self.substrate
+                    .occupancy
+                    .add(rx, ry, stable_id, layer, None, put.insertion);
+                super::leave_player_discovery(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate.entities,
+                    &mut self.substrate.discovery_follow_ups,
+                    &self.interner,
+                    &self.session,
+                    &self.fog,
+                    &mut self.houses,
+                    context.terrain().or(self.resolved_terrain.as_ref()),
+                    &mut self.power_states,
+                    &self.trigger_runtime,
+                    stable_id,
+                    (rx, ry),
+                    context.rules(),
+                );
+            }
+        }
+        self.finish_building_put(stable_id, put, context)
+    }
+
+    /// The building transaction's rest after its cells link
+    /// ([`begin_building_put`]): the hidden and raw occupation, the cell
+    /// publication, the retained animations and the smudge clear.
+    fn finish_building_put(
+        &mut self,
+        stable_id: u64,
+        put: BuildingPut,
+        context: UninitContext<'_>,
+    ) -> bool {
+        let BuildingPut {
+            cells,
+            layer,
+            foundation,
+            hidden_profile,
+            current_cell,
+            width,
+            height,
+            ..
+        } = put;
+        if let Some(layer) = layer {
             #[cfg(any(test, feature = "test-support"))]
             trace_lifecycle_for_test(
                 &mut self.lifecycle_test_events,
@@ -273,6 +340,46 @@ impl Simulation {
             .get(stable_id)
             .is_some_and(|entity| entity.lifecycle.cell_marked)
     }
+}
+
+/// A Structure's Mark(PUT) as its cells are about to link
+/// ([`begin_building_put`]).
+struct BuildingPut {
+    cells: Vec<(u16, u16)>,
+    layer: Option<crate::sim::movement::locomotor::MovementLayer>,
+    insertion: CellListInsertion,
+    foundation: crate::rules::foundation::Foundation,
+    hidden_profile: Option<crate::rules::object_type::BuildingHiddenOccupancyProfile>,
+    current_cell: (u16, u16),
+    width: u16,
+    height: u16,
+}
+
+/// The building transaction's start (Building Mark `0x0043F180`): an
+/// unmarked Structure is marked, with the cells it links and their layer.
+/// `None` for a marked one, which Mark(PUT) leaves alone.
+fn begin_building_put(
+    entities: &mut EntityStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    stable_id: u64,
+) -> Option<BuildingPut> {
+    let entity = entities.get_mut(stable_id)?;
+    if entity.lifecycle.cell_marked {
+        return None;
+    }
+    entity.lifecycle.cell_marked = true;
+    let foundation = entity.seldom.type_facts.foundation().to_owned();
+    let (width, height) = foundation.dimensions();
+    Some(BuildingPut {
+        cells: entity_occupancy_cells(entity),
+        layer: cell_list_layer_for_entity(entity, terrain),
+        insertion: CellListInsertion::from_category(entity.category()),
+        hidden_profile: entity.seldom.type_facts.building_hidden_occupancy(),
+        current_cell: (entity.position.rx(), entity.position.ry()),
+        foundation,
+        width,
+        height,
+    })
 }
 
 /// IsCellInPlayfield (`0x00578460`, mode 1) of the Reveal position's

@@ -604,7 +604,7 @@ impl crate::sim::world::Simulation {
                         false,
                         rules,
                     );
-                    self.apply_stop_follow_ups(rules, effects);
+                    self.apply_locomotor_follow_ups(rules, effects);
                     answer?;
                 } else if !prone && fear >= PRONE_THRESHOLD {
                     let human = self
@@ -666,7 +666,7 @@ impl crate::sim::world::Simulation {
                             false,
                             rules,
                         );
-                        self.apply_stop_follow_ups(rules, effects);
+                        self.apply_locomotor_follow_ups(rules, effects);
                         answer?;
                     }
                 }
@@ -940,7 +940,7 @@ impl crate::sim::world::Simulation {
                     false,
                     rules,
                 );
-                self.apply_stop_follow_ups(rules, effects);
+                self.apply_locomotor_follow_ups(rules, effects);
                 answer?;
                 if action == crate::sim::movement::infantry_action::DO_IDLE2 {
                     self.infantry_idle_comment(id, rules, effects);

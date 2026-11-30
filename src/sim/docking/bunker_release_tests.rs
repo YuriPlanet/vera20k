@@ -25,17 +25,13 @@ thread_local! {
     static TRACE: RefCell<Vec<Boundary>> = const { RefCell::new(Vec::new()) };
 }
 
-pub(super) fn record(sim: &Simulation, building: u64, unit: u64, name: &'static str) {
-    let unit = sim.substrate.entities.get(unit);
+pub(super) fn record(entities: &EntityStore, building: u64, unit: u64, name: &'static str) {
+    let unit = entities.get(unit);
     TRACE.with(|trace| {
         trace.borrow_mut().push(Boundary {
             name,
             unit_link: unit.map(|unit| unit.bunker.link()),
-            building_link: sim
-                .substrate
-                .entities
-                .get(building)
-                .and_then(|b| b.bunker.occupant()),
+            building_link: entities.get(building).and_then(|b| b.bunker.occupant()),
             powered: unit
                 .and_then(|unit| unit.locomotor.as_ref())
                 .is_some_and(|loco| loco.is_powered()),
@@ -128,7 +124,6 @@ fn sell_release_uses_building_center_preserves_pose_and_orders_links_after_speed
         &mut sim,
         2,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        &mut crate::sim::world::FrameEffects::default(),
     );
     let trace = take_trace();
     assert_eq!(
@@ -213,12 +208,7 @@ fn sell_release_picks_up_a_crate_on_the_forced_head_cell() {
     let mut overlays = crate::sim::overlay_grid::OverlayGrid::new(64, 64);
     overlays.place_overlay(10, 12, wood, 0);
     *sim.overlay_grid = Some(overlays);
-    release_sell_destroy(
-        &mut sim,
-        2,
-        &rules,
-        &mut crate::sim::world::FrameEffects::default(),
-    );
+    release_sell_destroy(&mut sim, 2, &rules);
     let trace = take_trace();
     assert_eq!(trace[1].name, "force");
     assert_eq!(
@@ -334,7 +324,6 @@ fn force_limbo_early_return_does_not_skip_caller_speed_links_or_break() {
         &mut sim,
         2,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        &mut crate::sim::world::FrameEffects::default(),
     );
     let unit = sim.substrate.entities.get(1).unwrap();
     assert!(
@@ -374,7 +363,6 @@ fn break_targets_slot_zero_even_when_it_is_not_the_released_unit() {
         &mut sim,
         2,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        &mut crate::sim::world::FrameEffects::default(),
     );
     assert!(
         !sim.substrate
@@ -417,7 +405,6 @@ fn empty_slot_zero_does_not_scan_later_contacts() {
         &mut sim,
         2,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        &mut crate::sim::world::FrameEffects::default(),
     );
     assert!(
         sim.substrate
@@ -461,7 +448,6 @@ fn nonunit_link_does_not_release_or_reset_bunker() {
                 &mut sim,
                 2,
                 crate::rules::ruleset::RuleSet::empty_for_test(),
-                &mut crate::sim::world::FrameEffects::default(),
             );
         }
         assert!(take_trace().is_empty());

@@ -492,7 +492,7 @@ fn harvest_looking(
                 .is_some_and(|loco| loco.active_kind() == LocomotorKind::Teleport)
     });
     if teleport_with_nav {
-        sim.set_unit_null_destination(id, rules, Some(rules.overlay_registry()), frame_effects);
+        sim.set_unit_null_destination(id, rules, frame_effects);
     }
     // Ares 3.0 1004D640 (hooks 0x73E772/0x73E851): Harvester.LongScan.
     let range = super::ore_scan::scan_cells(super::ore_scan::harvester_value(
@@ -991,7 +991,7 @@ fn handle_return(
             );
         }
         None => {
-            sim.assign_null_destination(id, rules, Some(rules.overlay_registry()), frame_effects);
+            sim.assign_null_destination(id, rules, frame_effects);
         }
     }
 }

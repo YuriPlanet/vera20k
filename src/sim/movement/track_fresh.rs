@@ -725,12 +725,7 @@ impl Simulation {
             return Ok(false);
         }
         //4B3A3E..4B3A56: SetDestination(NULL, 1).
-        self.assign_null_destination(
-            id,
-            rules,
-            Some(rules.overlay_registry()),
-            &mut call.frame_effects,
-        );
+        self.assign_null_destination(id, rules, &mut call.frame_effects);
         Ok(false)
     }
 
@@ -824,12 +819,7 @@ impl Simulation {
                         live_track_destination(&self.substrate.entities, id),
                         rules,
                     )? {
-                        self.assign_null_destination(
-                            id,
-                            rules,
-                            Some(rules.overlay_registry()),
-                            &mut call.frame_effects,
-                        );
+                        self.assign_null_destination(id, rules, &mut call.frame_effects);
                     }
                 }
                 second = self
@@ -911,7 +901,9 @@ impl Simulation {
             .is_some_and(|turn| turn.flags & super::drive_track::TURN_TRACK_TURNS_FLAG != 0);
         if !two_node {
             //4B45F6..4B4609: shift one word, then the finalize tail.
-            return self.track_fresh_finalize(call, Some(candidate), 1, turn_index);
+            let accepted = self.track_fresh_finalize(call, Some(candidate), 1, turn_index);
+            self.apply_locomotor_follow_ups(call.rules, &mut call.frame_effects);
+            return accepted;
         }
         //4B404B..4B4062: the crate question on the first cell.
         let picked = self.pickup_crate_at(
@@ -997,7 +989,10 @@ impl Simulation {
                 //4B45CB..4B45F4: shift two words, Foot+68B = 1, then the
                 //finalize tail.
                 self.substrate.latch_foot_68b(id);
-                self.track_fresh_finalize(call, Some(second_candidate), 2, turn_index)
+                let accepted =
+                    self.track_fresh_finalize(call, Some(second_candidate), 2, turn_index);
+                self.apply_locomotor_follow_ups(call.rules, &mut call.frame_effects);
+                accepted
             }
             FreshDispatch::Gate { .. } => {
                 //4B419B..4B41AE: the gate question, answer discarded.
@@ -1012,7 +1007,9 @@ impl Simulation {
                     id,
                     rules,
                 );
-                self.track_second_refused(call)
+                let refused = self.track_second_refused(call);
+                self.apply_locomotor_follow_ups(call.rules, &mut call.frame_effects);
+                refused
             }
             FreshDispatch::Retry(retry) => {
                 //4B420B..4B4219: recurse with arg3 = 1, nothing cleared.
@@ -1058,7 +1055,9 @@ impl Simulation {
                         &mut call.frame_effects,
                     )?;
                 }
-                self.track_second_refused(call)
+                let refused = self.track_second_refused(call);
+                self.apply_locomotor_follow_ups(call.rules, &mut call.frame_effects);
+                refused
             }
             FreshDispatch::UncloakContacts { retry } => {
                 //4B444A..4B4485: ground contact callbacks, then recursion.
@@ -1144,20 +1143,16 @@ impl Simulation {
             super::track_head::accept_fresh_progress(loco, turn_index);
             loco.store_track_head(call.family, Some(candidate));
         }
-        //4B46DF..4B46FA: the crate question on the head, then limbo.
-        let picked = self.pickup_crate_at(
-            id,
-            reference,
-            call.rules,
-            Some(call.rules.overlay_registry()),
-            &mut call.frame_effects,
-        );
+        //4B46DF..4B46FA: the crate question on the head, left for the world
+        //(sim-scale deviation: native's false answer dropped the head at
+        //4B4716), then limbo.
+        self.leave_crate_pickup(id, reference, Some(call.rules.overlay_registry()));
         let actor = self
             .substrate
             .entities
             .get_mut(id)
             .ok_or("retired Drive/Ship finalize owner")?;
-        if picked && !actor.lifecycle.in_limbo() {
+        if !actor.lifecycle.in_limbo() {
             //4B46FC..4B4705: Apply_Track_Occupation_Mode(head, 1).
             Self::track_apply_occupation(
                 &mut self.substrate,
@@ -1170,8 +1165,7 @@ impl Simulation {
             );
             return Ok(false);
         }
-        //4B4716..4B473C: a false answer or a limbo owner: a live owner drops
-        //the head again.
+        //4B4716..4B473C: a limbo owner: a live owner drops the head again.
         if actor.lifecycle.object_alive() {
             clear_track_head(actor);
         }

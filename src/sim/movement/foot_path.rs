@@ -713,9 +713,9 @@ impl Simulation {
                     id,
                     rules,
                 );
-                self.apply_stop_follow_ups(rules, frame_effects);
+                self.apply_locomotor_follow_ups(rules, frame_effects);
                 answer?;
-                self.finish_find_path_failure(id, goal, rules, registry, frame_effects)?;
+                self.finish_find_path_failure(id, goal, rules, frame_effects)?;
                 Ok(FindPathResult::Failed)
             }
         }
@@ -1405,7 +1405,6 @@ impl Simulation {
         id: u64,
         goal: DriveCoord,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), String> {
         let actor = self
@@ -1463,7 +1462,7 @@ impl Simulation {
         //0x4D413A: the class SetDestination(NULL, true): Infantry 0x51AA40 ->
         //Foot 0x4D94B0 -> Walk 0x75ADA0, or Unit 0x741970 -> Foot 0x4D94B0 ->
         //Drive 0x4AFE00 / Ship 0x69F510.
-        self.assign_null_destination(id, rules, registry, frame_effects);
+        self.assign_null_destination(id, rules, frame_effects);
         //4D4149 dispatches the concrete target setter, including an owned
         //Airstrike's cancellation before its TarCom changes.
         self.assign_target_represented(id, None, rules, frame_effects)
@@ -2659,12 +2658,11 @@ mod tests {
                 twin_id,
             )
             .expect("a post near the base");
-            let (mut sim, rules, registry, id) = world();
+            let (mut sim, rules, _, id) = world();
             sim.finish_find_path_failure(
                 id,
                 DriveCoord::cell(28, 28, 0),
                 &rules,
-                Some(&registry),
                 &mut FrameEffects::default(),
             )
             .unwrap();

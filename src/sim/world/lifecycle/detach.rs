@@ -376,12 +376,7 @@ impl Simulation {
         };
         let category = entity.category();
         debug_assert!(category.is_foot());
-        self.assign_null_destination(
-            stable_id,
-            context.rules,
-            context.registry(),
-            context.effects(),
-        );
+        self.assign_null_destination(stable_id, context.rules, context.effects());
         if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
             entity.clear_live_path_head();
         }
@@ -412,7 +407,7 @@ impl Simulation {
                 stable_id,
                 context.rules(),
             );
-            self.apply_stop_follow_ups(context.rules, context.effects());
+            self.apply_locomotor_follow_ups(context.rules, context.effects());
             if let Err(cause) = answer {
                 log::debug!("infantry {stable_id} Stun Stop_Driver: {cause}");
             }
@@ -443,7 +438,7 @@ impl Simulation {
                 stable_id,
                 context.rules,
             );
-            self.apply_stop_follow_ups(context.rules, context.effects());
+            self.apply_locomotor_follow_ups(context.rules, context.effects());
             if let Err(cause) = answer {
                 log::debug!("{stable_id} Stun Stop_Driver: {cause}");
             }
@@ -492,12 +487,7 @@ impl Simulation {
                 context.rules.npatch_fixes(),
             );
         }
-        self.assign_null_destination(
-            stable_id,
-            context.rules,
-            context.registry(),
-            context.effects(),
-        );
+        self.assign_null_destination(stable_id, context.rules, context.effects());
         if !self.substrate.entities.contains(stable_id) {
             return;
         }

@@ -207,7 +207,6 @@ fn native_marked_foundation_entry_parking_and_retry_match_shared_owners() {
                     scene.sim.set_unit_null_destination(
                         scene.tank,
                         &scene.rules,
-                        None,
                         &mut crate::sim::world::FrameEffects::default(),
                     );
                 }

@@ -2682,7 +2682,7 @@ fn foot_run_away(sim: &mut Simulation, foot: u64, rules: &RuleSet, effects: &mut
             entity.navigation.nav_com() == Some(NavTargetRef::object(contact))
         });
     if aimed_at_contact {
-        sim.assign_null_destination(foot, rules, Some(rules.overlay_registry()), effects);
+        sim.assign_null_destination(foot, rules, effects);
     }
     let mission = |sim: &Simulation| {
         sim.substrate

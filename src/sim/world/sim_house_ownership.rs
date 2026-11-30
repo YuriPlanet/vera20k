@@ -945,7 +945,7 @@ impl Simulation {
                 .object_type(entity.type_ref(), rules)
                 .is_some_and(|object| object.is_simple_deployer);
         let _ = self.assign_target_represented(stable_id, None, rules, effects);
-        self.assign_null_destination(stable_id, rules, Some(rules.overlay_registry()), effects);
+        self.assign_null_destination(stable_id, rules, effects);
         if !unit_deploying && let Some(entity) = self.substrate.entities.get_mut(stable_id) {
             entity.set_archive_target(None);
         }
@@ -1774,7 +1774,7 @@ impl Simulation {
         if in_factory_contact {
             return;
         }
-        self.assign_null_destination(stable_id, rules, Some(rules.overlay_registry()), effects);
+        self.assign_null_destination(stable_id, rules, effects);
         let _ = self.assign_target_represented(stable_id, None, rules, effects);
         enter_idle_mode(
             self,

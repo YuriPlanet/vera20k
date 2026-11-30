@@ -1025,7 +1025,8 @@ impl Simulation {
             );
             // 0x0071A9EE..0x0071AA15: a Tank Bunker releases its occupant
             // (`0x004593A0`) after the synchronous Cargo destructors.
-            crate::sim::docking::bunker_link::release_sell_destroy(self, target, rules, effects);
+            crate::sim::docking::bunker_link::release_sell_destroy(self, target, rules);
+            self.apply_locomotor_follow_ups(rules, effects);
         }
         // 0x0071AA90: the erased object's own bunker link (`+0x2E4`) names a
         // building — `BuildingClass::ClearBunker @ 0x00459470`, ahead of
@@ -1828,7 +1829,7 @@ impl Simulation {
                 .get(id)
                 .is_some_and(|entity| entity.navigation.nav_com().is_some());
         if clears_destination {
-            self.assign_null_destination(id, rules, registry, &mut ctx.effects);
+            self.assign_null_destination(id, rules, &mut ctx.effects);
         }
         true
     }

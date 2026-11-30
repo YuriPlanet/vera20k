@@ -190,7 +190,8 @@ impl Simulation {
         }
         if category == EntityCategory::Unit {
             self.locomotor_mark_all_occupation_bits(id, false, rules.ares_form());
-            self.force_track(id, -1, coord, rules, registry, effects);
+            self.force_track(id, -1, coord, rules, registry);
+            self.apply_locomotor_follow_ups(rules, effects);
             Self::object_raw_receiver_at(
                 &mut self.substrate,
                 &self.path_grid,
@@ -457,7 +458,7 @@ impl Simulation {
                     entity.seldom.drop_credit.forget();
                     entity.set_archive_target(None);
                 }
-                self.assign_null_destination(id, rules, registry, &mut ctx.effects);
+                self.assign_null_destination(id, rules, &mut ctx.effects);
                 let delay = self
                     .substrate
                     .entities
@@ -500,7 +501,7 @@ impl Simulation {
                 if let Some(entity) = self.substrate.entities.get_mut(id) {
                     entity.set_archive_target(None);
                 }
-                self.assign_null_destination(id, rules, registry, &mut ctx.effects);
+                self.assign_null_destination(id, rules, &mut ctx.effects);
                 if let Some(runtime) = self
                     .substrate
                     .entities

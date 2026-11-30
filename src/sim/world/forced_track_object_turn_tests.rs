@@ -75,8 +75,7 @@ fn fixture(selector: i32) -> Simulation {
         selector,
         head,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        None,
-        &mut crate::sim::world::FrameEffects::default()
+        None
     ));
     sim.substrate
         .entities

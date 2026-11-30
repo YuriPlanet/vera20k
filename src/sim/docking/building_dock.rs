@@ -1291,7 +1291,7 @@ pub(crate) fn try_pending_entry(
             sim.session.binary_frame(),
             &LiveReadyInputProvider { rules },
         );
-        sim.assign_null_destination(id, rules, Some(rules.overlay_registry()), frame_effects);
+        sim.assign_null_destination(id, rules, frame_effects);
         if let Some(unit) = sim.substrate.entities.get_mut(id) {
             unit.pending_entry.clear();
         }
@@ -2061,7 +2061,7 @@ pub(crate) fn mission_repair(
                         unit,
                         rules,
                     );
-                    sim.apply_stop_follow_ups(rules, frame_effects);
+                    sim.apply_locomotor_follow_ups(rules, frame_effects);
                 }
                 return Some(1);
             }
@@ -3785,12 +3785,7 @@ mod tests {
         assert!(order_repair(&mut sim, &rules, 1));
         tick_units(&mut sim, &rules);
         assert!(linked(&sim.substrate.entities, 1));
-        sim.assign_null_destination(
-            1,
-            &rules,
-            None,
-            &mut crate::sim::world::FrameEffects::default(),
-        );
+        sim.assign_null_destination(1, &rules, &mut crate::sim::world::FrameEffects::default());
         for _ in 0..100 {
             tick_units(&mut sim, &rules);
             let unit = sim.substrate.entities.get(1).unwrap();

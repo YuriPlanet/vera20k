@@ -349,7 +349,7 @@ impl Simulation {
             flags,
             rules,
         );
-        self.apply_stop_follow_ups(rules, frame_effects);
+        self.apply_locomotor_follow_ups(rules, frame_effects);
         if !admitted? {
             return Ok(false);
         }
@@ -467,7 +467,7 @@ impl Simulation {
             flags,
             rules,
         );
-        self.apply_stop_follow_ups(rules, frame_effects);
+        self.apply_locomotor_follow_ups(rules, frame_effects);
         if !admitted? {
             return Ok(());
         }
@@ -934,7 +934,7 @@ impl Simulation {
                     id,
                     rules,
                 );
-                self.apply_stop_follow_ups(rules, frame_effects);
+                self.apply_locomotor_follow_ups(rules, frame_effects);
                 answer?;
             }
         }
@@ -983,7 +983,7 @@ impl Simulation {
                 false,
                 rules,
             );
-            self.apply_stop_follow_ups(rules, frame_effects);
+            self.apply_locomotor_follow_ups(rules, frame_effects);
             answer?;
         }
         // 51AC25..51AC4B decides on the state before the arm's HELLO.
@@ -1031,7 +1031,7 @@ impl Simulation {
                         id,
                         rules,
                     );
-                    self.apply_stop_follow_ups(rules, frame_effects);
+                    self.apply_locomotor_follow_ups(rules, frame_effects);
                     return Ok(true);
                 }
                 // 51ACF7: no Foot setter at all.
@@ -1084,14 +1084,14 @@ impl Simulation {
                     id,
                     rules,
                 );
-                self.apply_stop_follow_ups(rules, frame_effects);
+                self.apply_locomotor_follow_ups(rules, frame_effects);
                 return Ok(true);
             };
             target
         } else {
             requested
         };
-        if !self.begin_foot_destination(id, true, rules, registry, frame_effects) {
+        if !self.begin_foot_destination(id, true, rules, frame_effects) {
             return Ok(true);
         }
         let Some(kind) = self

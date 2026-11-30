@@ -304,9 +304,9 @@ impl Simulation {
             id,
             rules,
         );
-        self.apply_stop_follow_ups(rules, effects);
+        self.apply_locomotor_follow_ups(rules, effects);
         answer?;
-        self.assign_null_destination(id, rules, registry, effects);
+        self.assign_null_destination(id, rules, effects);
         Ok(true)
     }
 }

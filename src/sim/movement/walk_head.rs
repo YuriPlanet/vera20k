@@ -172,16 +172,14 @@ impl crate::sim::world::Simulation {
     /// callers: ProcessMovement's fresh head (`0x0075BC1A`) and arrival
     /// (`0x0075BE18`, a null request) and Force_Immediate_Destination
     /// (`0x0075AE5D`). [`select_step_head_at`], then the crate question on a
-    /// stored head (`0x0075C565..0x0075C5A6`): a false answer outside limbo
-    /// resets the head to the null coordinate, and a dead owner then answers 0
-    /// without the Mark tail; then the Mark tail ([`commit_walk_head`]).
+    /// stored head (`0x0075C565..0x0075C5A6`), left for the world
+    /// ([`Self::leave_crate_pickup`]); then the Mark tail ([`commit_walk_head`]).
     pub(crate) fn walk_find_sub_cell_dest(
         &mut self,
         id: u64,
         request: Option<DriveCoord>,
         rules: &crate::rules::ruleset::RuleSet,
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        frame_effects: &mut crate::sim::world::FrameEffects<'_>,
     ) -> Result<bool, String> {
         if self
             .substrate
@@ -190,7 +188,7 @@ impl crate::sim::world::Simulation {
             .and_then(|a| a.locomotor.as_ref())
             .is_some_and(|l| l.active_kind() == crate::rules::locomotor_type::LocomotorKind::Mech)
         {
-            return self.mech_set_head(id, request, rules, registry, frame_effects);
+            return self.mech_set_head(id, request, rules, registry);
         }
         let grid = path_grid_snapshot(&self.path_grid);
         let selection = select_step_head_at(
@@ -215,26 +213,10 @@ impl crate::sim::world::Simulation {
             .and_then(|actor| actor.locomotor.as_ref())
             .and_then(|loco| loco.step_head())
             .ok_or("Walk head vanished before its crate question")?;
-        let picked = self.pickup_crate_at(
-            id,
-            super::foot_path::coord_cell(head),
-            rules,
-            registry,
-            frame_effects,
-        );
-        let actor = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .ok_or("retired Walk head owner")?;
-        if !picked && !actor.lifecycle.in_limbo() {
-            if let Some(loco) = actor.locomotor.as_mut() {
-                loco.set_step_head(None);
-            }
-            if !actor.lifecycle.object_alive() {
-                return Ok(false);
-            }
-        }
+        // 0x0075C565..0x0075C5A6: the crate question, left for the world
+        // (sim-scale deviation: native's false answer outside limbo reset the
+        // head, and a dead owner then answered 0 without the Mark tail).
+        self.leave_crate_pickup(id, super::foot_path::coord_cell(head), registry);
         Ok(commit_walk_head(
             &self.substrate.entities,
             id,
@@ -281,7 +263,8 @@ impl crate::sim::world::Simulation {
         else {
             return Ok(());
         };
-        self.walk_find_sub_cell_dest(id, coord, rules, registry, frame_effects)?;
+        self.walk_find_sub_cell_dest(id, coord, rules, registry)?;
+        self.apply_locomotor_follow_ups(rules, frame_effects);
         let Some(loco) = self
             .substrate
             .entities
@@ -320,7 +303,7 @@ impl crate::sim::world::Simulation {
                     id,
                     rules,
                 );
-                self.apply_stop_follow_ups(rules, frame_effects);
+                self.apply_locomotor_follow_ups(rules, frame_effects);
                 answer?;
             }
         }

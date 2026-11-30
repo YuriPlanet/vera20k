@@ -766,14 +766,8 @@ fn mission_factory_unload(
                     .and_then(|unit| unit.locomotor.as_ref())
                     .is_some_and(|loco| loco.active_kind() == LocomotorKind::Drive);
                 if drive {
-                    sim.force_track(
-                        product,
-                        0x42,
-                        track,
-                        rules,
-                        ctx.overlay_registry,
-                        &mut ctx.effects,
-                    );
+                    sim.force_track(product, 0x42, track, rules, ctx.overlay_registry);
+                    sim.apply_locomotor_follow_ups(rules, &mut ctx.effects);
                 } else {
                     //44DF1C: any other locomotor takes the Cell beyond the bay.
                     let cell = crate::sim::movement::war_factory_exit_cell(location);

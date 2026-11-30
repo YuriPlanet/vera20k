@@ -1134,7 +1134,7 @@ impl Simulation {
         }
         Self::set_object_height_unmarked(&mut self.substrate, &self.resolved_terrain, id, height);
         if marked {
-            self.mark_entity_put(id, context);
+            self.mark_entity_put_leaving_discovery(id, context);
         }
     }
 

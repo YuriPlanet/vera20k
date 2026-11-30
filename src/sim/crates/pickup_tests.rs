@@ -1370,22 +1370,27 @@ fn a_moving_tank_collects_heal_base_for_its_house() {
     assert_eq!([health(tank), health(own), health(theirs)], [300, 100, 25]);
 }
 
-/// Drive `Force_Track`'s false answer (`0x004B0D22`): a Unit crate on the
-/// supplied cell places the free vehicle, and the host drops the head it was
-/// installing instead of claiming the cell.
+/// Drive `Force_Track` onto a Unit crate (`0x004B0D1B`): the head stays and
+/// the pickup waits for the world (sim-scale deviation: native's false answer
+/// at `0x004B0D22` dropped the head). Applied, it places the free vehicle
+/// beside the cell the tank already claimed.
 #[test]
-fn force_track_onto_a_unit_crate_drops_the_head() {
+fn force_track_onto_a_unit_crate_keeps_the_head() {
     let (mut sim, rules, registry, owner, actor) = arena();
     place_registered_crate(&mut sim, &registry, (21, 22), POWERUP_UNIT as u8);
 
-    assert!(!sim.force_track(
+    assert!(sim.force_track(
         actor,
         -1,
         DriveCoord::cell(21, 22, 0),
         &rules,
-        Some(&registry),
-        &mut crate::sim::world::FrameEffects::default()
+        Some(&registry)
     ));
+    assert!(
+        overlay_at(&sim, (21, 22)).is_some(),
+        "the crate waits for the world"
+    );
+    sim.apply_locomotor_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
 
     let tank = sim.substrate.entities.get(actor).unwrap();
     let drive = tank
@@ -1394,15 +1399,21 @@ fn force_track_onto_a_unit_crate_drops_the_head() {
         .and_then(|loco| loco.selected_drive_runtime())
         .and_then(|runtime| runtime.retained())
         .expect("Drive runtime");
-    assert_eq!(drive.head_to(), None, "the head is dropped again");
-    assert!(!drive.track_valid());
-    let free = sim
+    assert_eq!(
+        drive.head_to(),
+        Some(DriveCoord::cell(21, 22, 0)),
+        "the head stays"
+    );
+    assert!(drive.track_valid());
+    let free: Vec<_> = sim
         .substrate
         .entities
         .values()
         .filter(|entity| entity.owner() == owner && entity.stable_id() != actor)
-        .count();
-    assert_eq!(free, 1, "the free vehicle stands on the crate cell");
+        .map(|entity| (entity.position.rx(), entity.position.ry()))
+        .collect();
+    assert_eq!(free.len(), 1, "the free vehicle");
+    assert_ne!(free[0], (21, 22), "beside the cell the tank claimed");
     assert_eq!(overlay_at(&sim, (21, 22)), None);
 }
 

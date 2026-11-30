@@ -978,7 +978,6 @@ fn forced_track_terminal_samples_full_head_xy_before_relink() {
         },
         crate::rules::ruleset::RuleSet::empty_for_test(),
         None,
-        &mut crate::sim::world::FrameEffects::default(),
     ));
     if sim.path_grid.is_none() {
         *sim.path_grid = Some(std::sync::Arc::new(grid.clone()));

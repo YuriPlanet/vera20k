@@ -108,41 +108,13 @@ fn cell(coord: DriveCoord) -> (u16, u16) {
 }
 
 impl Simulation {
-    /// The active locomotor's Force_Track, on the ILoco interface (+4
-    /// receiver): Drive `0x004B0C40` and its twin Ship `0x006A0310`, whose
-    /// bodies differ only in their null coordinate and their occupation
-    /// callee (`0x004B0AD0`, `0x006A01A0`). Every other class has the base's
-    /// empty body (`0x0055AC10`). Selector/cursor publication precedes the
-    /// null-coordinate return. Head, destination, residual and owner speed
-    /// have independent lifetimes.
-    pub(crate) fn force_track(
-        &mut self,
-        id: u64,
-        selector: i32,
-        supplied: DriveCoord,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let ares = rules.ares_form();
-        self.force_track_observed(id, selector, supplied, ares, |sim, id, coord| {
-            sim.pickup_crate_at(
-                id,
-                super::foot_path::coord_cell(coord),
-                rules,
-                registry,
-                effects,
-            )
-        })
-    }
-
     /// `CellClass::PickupCrate @ 0x00481A00` for the Foot `id` committing to
-    /// `cell`, as every movement host calls it; its AL. Without the
-    /// OverlayType table the cell answers as one without a crate, native's
-    /// `0x00481A39` return: a Rust availability gate with no native
-    /// counterpart. The frame's movement hosts bind both, and the `Force_Track`
-    /// callers outside them (the parasite's grapple, the bunker's release) take
-    /// the table the frame's effects carry.
+    /// `cell`, as the movement hosts the world reaches call it; its AL.
+    /// Without the OverlayType table the cell answers as one without a
+    /// crate, native's `0x00481A39` return: a Rust availability gate with no
+    /// native counterpart. The frame's movement hosts bind both, and the
+    /// `Force_Track` callers outside them (the parasite's grapple, the
+    /// bunker's release) take the table the frame's effects carry.
     pub(crate) fn pickup_crate_at(
         &mut self,
         id: u64,
@@ -159,15 +131,52 @@ impl Simulation {
         }
     }
 
-    fn force_track_observed(
+    /// [`Self::pickup_crate_at`] for a head commit the world no longer
+    /// reaches: a cell holding a crate ([`crate::sim::crates::crate_pickup_due`])
+    /// leaves the pickup for the world
+    /// ([`LocomotorFollowUp::PickupCrate`](crate::sim::world::LocomotorFollowUp::PickupCrate),
+    /// sim-scale deviation), and the host goes on as on a true answer.
+    pub(crate) fn leave_crate_pickup(
+        &mut self,
+        id: u64,
+        cell: (i16, i16),
+        registry: Option<&OverlayTypeRegistry>,
+    ) {
+        let Some(registry) = registry else {
+            return;
+        };
+        if crate::sim::crates::crate_pickup_due(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.resolved_terrain.as_ref(),
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            registry,
+            cell,
+        ) {
+            self.substrate
+                .locomotor_follow_ups
+                .push(crate::sim::world::LocomotorFollowUp::PickupCrate { id, cell });
+        }
+    }
+
+    /// The active locomotor's Force_Track, on the ILoco interface (+4
+    /// receiver): Drive `0x004B0C40` and its twin Ship `0x006A0310`, whose
+    /// bodies differ only in their null coordinate and their occupation
+    /// callee (`0x004B0AD0`, `0x006A01A0`). Every other class has the base's
+    /// empty body (`0x0055AC10`). Selector/cursor publication precedes the
+    /// null-coordinate return. Head, destination, residual and owner speed
+    /// have independent lifetimes.
+    pub(crate) fn force_track(
         &mut self,
         id: u64,
         selector: i32,
         supplied: DriveCoord,
-        ares: bool,
-        receive: impl FnOnce(&mut Simulation, u64, DriveCoord) -> bool,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
     ) -> bool {
         use crate::rules::locomotor_type::LocomotorKind;
+        let ares = rules.ares_form();
         let Some(entity) = self.substrate.entities.get_mut(id) else {
             return false;
         };
@@ -193,14 +202,14 @@ impl Simulation {
         loco.store_track_head(family, Some(supplied));
         loco.store_track_valid(family, true);
         //4B0D14/4B0D1B (Ship 6A03E4/6A03EB): address the supplied cell, then
-        // the synchronous crate pickup; a false answer (4B0D22) drops the head
-        // like a limbo owner. Witness tests supply the answer through the observer.
-        let received = receive(self, id, supplied);
+        // the crate pickup, left for the world (sim-scale deviation: native's
+        // false answer at 4B0D22 dropped the head like a limbo owner's).
+        self.leave_crate_pickup(id, super::foot_path::coord_cell(supplied), registry);
         let survives = self
             .substrate
             .entities
             .get(id)
-            .is_some_and(|entity| received && !entity.lifecycle.in_limbo());
+            .is_some_and(|entity| !entity.lifecycle.in_limbo());
         if !survives {
             if let Some(entity) = self.substrate.entities.get_mut(id)
                 && entity.lifecycle.object_alive()
@@ -1798,7 +1807,7 @@ impl Simulation {
             // before its queue gate. Use the shared concrete setter owners,
             // including retained burst, movement, and Teleporter side effects.
             let _ = self.assign_target_represented(id, None, rules, effects);
-            self.assign_null_destination(id, rules, Some(rules.overlay_registry()), effects);
+            self.assign_null_destination(id, rules, effects);
         }
         // 0x00738C9D..0x00738CF8: a Unit on Enter (`+0xAC`) whose radio
         // contact 0 is a `Bunker=` building (`+0x16AB`) other than the first

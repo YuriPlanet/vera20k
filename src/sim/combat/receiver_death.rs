@@ -351,12 +351,8 @@ pub(crate) fn handle_death(
                     if let Some(index) = saved.iter().position(|&id| id == tank) {
                         saved.remove(index);
                     }
-                    crate::sim::docking::bunker_link::release_sell_destroy(
-                        world,
-                        dead_id,
-                        rules,
-                        run.effects(),
-                    );
+                    crate::sim::docking::bunker_link::release_sell_destroy(world, dead_id, rules);
+                    world.apply_locomotor_follow_ups(rules, run.effects());
                     std::borrow::Cow::Owned(saved)
                 }
                 None => std::borrow::Cow::Borrowed(contacts),

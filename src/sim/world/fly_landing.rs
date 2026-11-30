@@ -513,7 +513,7 @@ impl Simulation {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) {
-        self.assign_null_destination(id, rules, Some(rules.overlay_registry()), frame_effects);
+        self.assign_null_destination(id, rules, frame_effects);
     }
 }
 

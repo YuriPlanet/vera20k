@@ -24,7 +24,6 @@ impl Simulation {
         requested: Option<DriveCoord>,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
     ) -> Result<bool, String> {
         let actor = self
             .substrate
@@ -69,15 +68,17 @@ impl Simulation {
         }
         let cell =
             super::foot_path::coord_cell(coord.unwrap_or(super::foot_coordinate::NULL_COORD));
-        let accepted = self.pickup_crate_at(id, cell, rules, registry, effects);
+        // 0x005B1894: the crate question, left for the world (sim-scale
+        // deviation: native's false answer dropped the head).
+        self.leave_crate_pickup(id, cell, registry);
         let Some(actor) = self.substrate.entities.get_mut(id) else {
             return Ok(false);
         };
-        let head = coord.filter(|_| accepted && !actor.lifecycle.in_limbo());
+        let head = coord.filter(|_| !actor.lifecycle.in_limbo());
         if let Some(loco) = actor.locomotor.as_mut() {
             loco.set_step_head(head);
         }
-        if (!accepted || actor.lifecycle.in_limbo()) && !actor.lifecycle.object_alive() {
+        if actor.lifecycle.in_limbo() && !actor.lifecycle.object_alive() {
             return Ok(false);
         }
         let mark = head.unwrap_or_else(|| ground_pose::position_world_coord(&actor.position));
@@ -266,7 +267,7 @@ mod tests {
             .unwrap();
         let mut effects = FrameEffects::default();
         let initial = DriveCoord::cell(16, 15, 0);
-        sim.mech_set_head(id, Some(initial), &rules, Some(&registry), &mut effects)
+        sim.mech_set_head(id, Some(initial), &rules, Some(&registry))
             .unwrap();
         let mut forced = DriveCoord::cell(17, 15, 570);
         forced.x += 37;
@@ -310,7 +311,6 @@ mod tests {
             Some(DriveCoord::cell(16, 15, 0)),
             &rules,
             Some(&registry),
-            &mut effects,
         )
         .unwrap();
         assert_ne!(

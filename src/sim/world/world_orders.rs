@@ -3511,7 +3511,7 @@ impl Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), super::FrameAdvanceError> {
-        self.assign_null_destination(infantry_id, rules, registry, frame_effects);
+        self.assign_null_destination(infantry_id, rules, frame_effects);
         self.scatter_from_building(infantry_id, building_id, rules, registry, frame_effects)
     }
 
