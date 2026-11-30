@@ -776,7 +776,7 @@ mod tests {
         );
         manager.set_current_target_for_test(Some(TargetKind::Entity(6)));
         manager.set_queued_target_for_test(Some(TargetKind::Cell(3, 3)));
-        launcher.spawn_manager = Some(Box::new(manager));
+        launcher.install_spawn_manager(Box::new(manager));
         let mut entities = EntityStore::new();
         entities.insert(launcher);
         let mut stores = Stores {
@@ -793,8 +793,7 @@ mod tests {
         let launcher = stores.entities.get_mut(1).unwrap();
         let note = launcher.note_names();
         launcher
-            .spawn_manager
-            .as_mut()
+            .spawn_manager_mut()
             .unwrap()
             .queue_target(Some(TargetKind::Entity(7)), note);
         assert_eq!(reach(&mut index, &mut stores, 7), [1]);

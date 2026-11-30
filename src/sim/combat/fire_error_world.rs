@@ -402,7 +402,7 @@ impl<'a> FireSubject<'a> {
             )
             .is_some_and(|house| house.is_human()),
             paralyzed: firer.parasite.is_paralyzed(frame),
-            spawns: firer.spawn_manager.as_ref().map(|manager| SpawnCounts {
+            spawns: firer.spawn_manager().map(|manager| SpawnCounts {
                 not_regenerating: manager.count_alive_spawns() as i32,
                 launched_missiles: manager.count_launched_missiles(
                     self.entities,

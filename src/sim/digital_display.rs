@@ -82,7 +82,7 @@ pub fn values_for_display(
             (count, manager.max_control())
         }
         DigitalInfoType::Spawns => {
-            let manager = entity.spawn_manager.as_ref()?;
+            let manager = entity.spawn_manager()?;
             if object.spawns.is_none() || object.spawns_number <= 0 {
                 return None;
             }
@@ -181,7 +181,7 @@ pub fn values_for_display(
             (value, maximum)
         }
         DigitalInfoType::SpawnTimer => {
-            let manager = entity.spawn_manager.as_ref()?;
+            let manager = entity.spawn_manager()?;
             if object.spawns.is_none() || object.spawns_number <= 0 {
                 return None;
             }

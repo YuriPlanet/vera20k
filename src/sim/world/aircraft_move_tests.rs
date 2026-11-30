@@ -263,11 +263,13 @@ pub(crate) fn fixture(input: &Value) -> (Simulation, RuleSet) {
             100,
         );
         assert!(manager.is_some());
-        sim.substrate
-            .entities
-            .get_mut(BLOCKER)
-            .unwrap()
-            .spawn_manager = manager;
+        if let Some(manager) = manager {
+            sim.substrate
+                .entities
+                .get_mut(BLOCKER)
+                .unwrap()
+                .install_spawn_manager(manager);
+        }
     }
     // Native lists the one blocker in each supplied cell; a cell other than
     // its own gets a Unit of the same type, which every IsLandZoneClear

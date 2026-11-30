@@ -642,7 +642,7 @@ pub(super) mod retail_tests {
                 .substrate
                 .entities
                 .get(v3)
-                .and_then(|e| e.spawn_manager.as_ref())
+                .and_then(|e| e.spawn_manager())
                 .and_then(|m| m.slots()[0].spawn())
                 .expect("the V3 builds its missile");
             let mut seen_anims: BTreeSet<_> = sim.anims().map(|(&id, _)| id).collect();
@@ -982,7 +982,7 @@ pub(super) mod retail_tests {
                 .substrate
                 .entities
                 .get(dred)
-                .and_then(|e| e.spawn_manager.as_ref())
+                .and_then(|e| e.spawn_manager())
                 .map(|m| m.slots().to_vec())
                 .unwrap_or_default();
             for (slot, missile) in slots
@@ -1151,7 +1151,7 @@ pub(super) mod retail_tests {
                 .substrate
                 .entities
                 .get(carrier)
-                .and_then(|e| e.spawn_manager.as_ref())
+                .and_then(|e| e.spawn_manager())
                 .map(|m| m.slots().to_vec())
                 .unwrap_or_default();
             states.resize(slots.len(), Vec::new());
@@ -1359,7 +1359,7 @@ pub(super) mod retail_tests {
             .substrate
             .entities
             .get(v3)
-            .and_then(|e| e.spawn_manager.as_ref())
+            .and_then(|e| e.spawn_manager())
             .and_then(|m| m.slots()[0].spawn())
             .expect("the V3 builds its missile");
         let mut seen_anims: BTreeSet<_> = sim.anims().map(|(&id, _)| id).collect();
@@ -1392,7 +1392,7 @@ pub(super) mod retail_tests {
                 .substrate
                 .entities
                 .get(v3)
-                .and_then(|e| e.spawn_manager.as_ref())
+                .and_then(|e| e.spawn_manager())
                 .map(|m| m.slots()[0].clone())
                 .expect("the V3's slot");
             assert_eq!(

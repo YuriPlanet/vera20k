@@ -2228,7 +2228,7 @@ fn techno_controllable_for(
     {
         return false;
     }
-    if let Some(manager) = actor.spawn_manager.as_ref() {
+    if let Some(manager) = actor.spawn_manager() {
         let count = manager.count_launched_missiles(entities, rules, interner) as i32;
         if count > 0 && count < object.spawns_number {
             return false;

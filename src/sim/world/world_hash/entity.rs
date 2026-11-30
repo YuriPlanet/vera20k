@@ -1005,7 +1005,7 @@ pub(super) fn hash_entity_owed(
     if entity.seldom.type_facts.spawned_non_missile_aircraft() {
         b"spawned-non-missile-aircraft".hash(hasher);
     }
-    if let Some(ref manager) = entity.spawn_manager {
+    if let Some(manager) = entity.spawn_manager() {
         1u8.hash(hasher);
         manager.hash(hasher);
     }

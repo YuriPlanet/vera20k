@@ -793,7 +793,7 @@ impl ObjectRecord {
                 depth: cloak.depth(),
             }),
             capture_manager: entity.capture_manager().map(|_| ()),
-            spawn_manager: entity.spawn_manager.as_deref().map(|manager| SpawnManager {
+            spawn_manager: entity.spawn_manager().map(|manager| SpawnManager {
                 docked: manager.count_docked_spawns(),
             }),
             invulnerability: entity.invulnerability,

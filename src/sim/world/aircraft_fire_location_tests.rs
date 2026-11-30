@@ -237,7 +237,11 @@ fn fixture_with_art(input: &Value, art: &IniFile) -> (Simulation, RuleSet) {
                 100,
             );
             assert!(manager.is_some());
-            sim.substrate.entities.get_mut(4).unwrap().spawn_manager = manager;
+            sim.substrate
+            .entities
+            .get_mut(4)
+            .unwrap()
+            .install_spawn_manager(manager.unwrap());
         }
         if input.get("blocker_cells").is_some() {
             // Let Mark(DOWN) publish the native packet's explicit ground-list
@@ -885,7 +889,7 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
     let ship_entity = sim.substrate.entities.get(ship).unwrap();
     assert!(ship_entity.lifecycle.cell_marked());
     assert!(!ship_entity.on_bridge.get());
-    assert!(ship_entity.spawn_manager.is_none());
+    assert!(ship_entity.spawn_manager().is_none());
     assert!(!aircraft_cell_free_for_landing(
         sim.playfield_bounds(),
         &sim.substrate.occupancy,

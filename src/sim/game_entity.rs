@@ -414,7 +414,7 @@ pub struct GameEntity {
     /// Dreadnought, Boomer, Aircraft Carrier, Destroyer). Mirrors the native
     /// `TechnoClass+0x2D0` manager pointer: present iff `Spawns=` resolved.
     #[serde(default)]
-    pub spawn_manager: Option<Box<crate::sim::spawn_manager::SpawnManagerState>>,
+    spawn_manager: Option<Box<crate::sim::spawn_manager::SpawnManagerState>>,
     /// Object-level fall state, shared by Paradrop and DropAsBomb.
     #[serde(default)]
     fall: ObjectFallState,
@@ -2246,6 +2246,40 @@ impl GameEntity {
     pub(crate) fn clear_capture_manager(&mut self) {
         let _ = self.note_names();
         self.capture_manager = None;
+    }
+
+    /// The spawn manager owned by this parent, if any.
+    pub fn spawn_manager(&self) -> Option<&crate::sim::spawn_manager::SpawnManagerState> {
+        self.spawn_manager.as_deref()
+    }
+
+    pub(crate) fn spawn_manager_mut(
+        &mut self,
+    ) -> Option<&mut crate::sim::spawn_manager::SpawnManagerState> {
+        let _ = self.note_names();
+        self.spawn_manager.as_deref_mut()
+    }
+
+    pub(crate) fn install_spawn_manager(
+        &mut self,
+        manager: Box<crate::sim::spawn_manager::SpawnManagerState>,
+    ) {
+        let _ = self.note_names();
+        self.spawn_manager = Some(manager);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_spawn_manager_for_test(
+        &mut self,
+        manager: Box<crate::sim::spawn_manager::SpawnManagerState>,
+    ) {
+        self.install_spawn_manager(manager);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn clear_spawn_manager(&mut self) {
+        let _ = self.note_names();
+        self.spawn_manager = None;
     }
 
     /// A VXL/HVA model (true) or an SHP sprite.

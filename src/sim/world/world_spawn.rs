@@ -2359,7 +2359,7 @@ impl Simulation {
             .substrate
             .entities
             .get(stable_id)
-            .and_then(|entity| entity.spawn_manager.as_ref())
+            .and_then(|entity| entity.spawn_manager())
             .map(|manager| {
                 manager
                     .slots()

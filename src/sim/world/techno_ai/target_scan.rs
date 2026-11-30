@@ -1285,7 +1285,7 @@ impl<'r> ScanHost for WorldScan<'_, 'r> {
 
     /// The SpawnManager `+0x2D0` that `Retaliate_And_Scan @ 0x00709820` tests.
     fn has_spawn_manager(&self) -> bool {
-        self.entity().spawn_manager.is_some()
+        self.entity().spawn_manager().is_some()
     }
 
     fn clear_spawn_targets(&mut self) {

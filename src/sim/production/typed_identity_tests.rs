@@ -875,8 +875,7 @@ fn name_only_compatibility_and_shared_creators_keep_their_native_type_families()
     let entity = runtime.simulation.entities().get(host).unwrap();
     let slaves: Vec<_> = entity.slave_manager().unwrap().slaves().collect();
     let spawns: Vec<_> = entity
-        .spawn_manager
-        .as_ref()
+        .spawn_manager()
         .unwrap()
         .slots()
         .iter()

@@ -2597,28 +2597,22 @@ pub(super) fn held_id(sim: &Simulation, owner: InternedId, category: ProductionC
 }
 
 pub(super) fn children(sim: &Simulation, parent: u64) -> Vec<u64> {
-    let ids: Vec<_> = if let Some(manager) = sim
-        .substrate
-        .entities
-        .get(parent)
-        .unwrap()
-        .spawn_manager
-        .as_ref()
-    {
-        manager
-            .slots()
-            .iter()
-            .map(|slot| slot.spawn().unwrap())
-            .collect()
-    } else {
-        sim.substrate
-            .entities
-            .get(parent)
-            .unwrap()
-            .slave_manager()
-            .map(|manager| manager.slaves().collect())
-            .unwrap_or_default()
-    };
+    let ids: Vec<_> =
+        if let Some(manager) = sim.substrate.entities.get(parent).unwrap().spawn_manager() {
+            manager
+                .slots()
+                .iter()
+                .map(|slot| slot.spawn().unwrap())
+                .collect()
+        } else {
+            sim.substrate
+                .entities
+                .get(parent)
+                .unwrap()
+                .slave_manager()
+                .map(|manager| manager.slaves().collect())
+                .unwrap_or_default()
+        };
     for &id in &ids {
         let child = sim
             .substrate

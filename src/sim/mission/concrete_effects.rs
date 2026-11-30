@@ -888,7 +888,7 @@ pub(crate) fn represented_assign_target_admitted(
         // `0x006FCF38..0x006FCF4E`: a NULL target goes on to the
         // SpawnManager (`SetTarget 0x006B7B90`), which drops a queued
         // retarget while it keeps a current target.
-        if let Some(manager) = entity.spawn_manager.as_mut() {
+        if let Some(manager) = entity.spawn_manager_mut() {
             manager.queue_target(None, note);
         }
         // `0x006FCF53..0x006FCF5B` resets CurrentBurstIndex; Ares 3.0

@@ -471,7 +471,7 @@ impl Simulation {
             .substrate
             .entities
             .get_mut(target_id)
-            .and_then(|target| target.spawn_manager.as_mut())
+            .and_then(|target| target.spawn_manager_mut())
         {
             manager.resume_update_timer(frame as i32);
         }

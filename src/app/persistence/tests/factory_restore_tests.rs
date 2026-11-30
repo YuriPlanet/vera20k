@@ -438,7 +438,7 @@ fn factory_restore_preserves_supported_held_states_and_constructor_graphs() {
                     entity.in_playfield(),
                     entity.techno_ctor_random_word(),
                     entity.seldom.spawn_owner_id,
-                    entity.spawn_manager.as_ref().map(|manager| {
+                    entity.spawn_manager().map(|manager| {
                         manager
                             .slots()
                             .iter()
@@ -500,7 +500,7 @@ fn factory_restore_preserves_supported_held_states_and_constructor_graphs() {
                     entity.in_playfield(),
                     entity.techno_ctor_random_word(),
                     entity.seldom.spawn_owner_id,
-                    entity.spawn_manager.as_ref().map(|manager| manager
+                    entity.spawn_manager().map(|manager| manager
                         .slots()
                         .iter()
                         .map(|slot| slot.spawn())

@@ -1803,13 +1803,18 @@ fn gsi_04_07_damage_spawn_and_slave_managers_block_retaliation() {
         let mut victim = marked_entity(2, victim_type_name, 8, 5, 100, victim_owner, victim_type);
         set_mission(&mut victim, MissionType::Guard, MissionId::NONE);
         if !slave_manager_shaped {
-            victim.spawn_manager = crate::sim::spawn_manager::init_spawn_manager(
+            if let Some(manager) = crate::sim::spawn_manager::init_spawn_manager(
                 rules.object("CARRIER").expect("carrier type"),
                 &rules,
                 &mut interner,
                 0,
+            ) {
+                victim.install_spawn_manager(manager);
+            }
+            assert!(
+                victim.spawn_manager().is_some(),
+                "live SpawnManager fixture"
             );
-            assert!(victim.spawn_manager.is_some(), "live SpawnManager fixture");
         } else {
             let slave_type = rules
                 .object("SLAVEMASTER")
@@ -1841,7 +1846,7 @@ fn gsi_04_07_damage_spawn_and_slave_managers_block_retaliation() {
             victim.mission.current(),
             victim.mission.suspended(),
             victim.attack_target.target(),
-            victim.spawn_manager.is_some(),
+            victim.spawn_manager().is_some(),
         )
     }
 

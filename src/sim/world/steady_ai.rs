@@ -469,7 +469,7 @@ fn ai_rests(entity: &GameEntity, object: &ObjectType, frame: u32, rules: &RuleSe
         && entity.bomb().is_none()
         && entity.slave_manager().is_none()
         && entity.capture_manager().is_none()
-        && entity.spawn_manager.is_none()
+        && entity.spawn_manager().is_none()
         && entity.cloak.is_none()
         && !super::techno_ai_cloak::cloak_producer_ticks(entity, object, rules.ares())
         // The flash countdown (Techno6FAC31) and the damage sparks.

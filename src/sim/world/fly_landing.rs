@@ -627,7 +627,7 @@ pub(super) fn foot_land_zone_clear(
                 .object_type(e.type_ref(), rules)
                 .is_some_and(|o| o.spawned)
                 && entities.get(other).is_some_and(|o| {
-                    o.spawn_manager.is_some()
+                    o.spawn_manager().is_some()
                         || interner
                             .object_type(o.type_ref(), rules)
                             .is_some_and(|o| o.spawned)
@@ -1305,13 +1305,16 @@ mod tests {
                 other.position.set_sub_y_for_test(SimFixed::from_num(128));
                 other.position.set_exact_z_leptons_for_test(Some(0));
                 if input["spawn_manager"].as_bool().unwrap_or(false) {
-                    other.spawn_manager = crate::sim::spawn_manager::init_spawn_manager(
-                        rules.object("BLOCKER").unwrap(),
-                        &rules,
-                        &mut sim.interner,
-                        100,
+                    other.install_spawn_manager(
+                        crate::sim::spawn_manager::init_spawn_manager(
+                            rules.object("BLOCKER").unwrap(),
+                            &rules,
+                            &mut sim.interner,
+                            100,
+                        )
+                        .expect("BLOCKER spawn manager"),
                     );
-                    assert!(other.spawn_manager.is_some());
+                    assert!(other.spawn_manager().is_some());
                 }
                 sim.substrate.entities.insert(other);
                 if occupant.is_some() {

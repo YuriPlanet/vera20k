@@ -3964,7 +3964,7 @@ mod receiver {
                 .entities
                 .get_mut(spawner)
                 .unwrap()
-                .spawn_manager = Some(Box::new(manager));
+                .install_spawn_manager(Box::new(manager));
             let wh = rules.warhead("EMPWH").unwrap();
             assert_eq!(
                 sim.deliver_ares_emp(
@@ -3984,8 +3984,7 @@ mod receiver {
                     .entities
                     .get(spawner)
                     .unwrap()
-                    .spawn_manager
-                    .as_ref()
+                    .spawn_manager()
                     .unwrap();
                 let update = manager.update_timer();
                 (update.start_frame(), update.duration())

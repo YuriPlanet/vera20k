@@ -202,7 +202,7 @@ pub(super) fn spawn_observation(
     entity: &crate::sim::game_entity::GameEntity,
     rules: &crate::rules::ruleset::RuleSet,
 ) -> Result<Value> {
-    let Some(manager) = entity.spawn_manager.as_ref() else {
+    let Some(manager) = entity.spawn_manager() else {
         return Ok(Value::Null);
     };
     let object = rules

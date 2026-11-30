@@ -2010,7 +2010,7 @@ pub(super) fn emit_admitted_fire(
             .substrate
             .entities
             .get(snap.stable_id)
-            .and_then(|e| e.spawn_manager.as_ref())
+            .and_then(|e| e.spawn_manager())
             .map(|m| m.count_alive_spawns())
             .unwrap_or(0);
         if alive > 0 {
@@ -3397,7 +3397,7 @@ fn commit_fire_bookkeeping(
     for &(parent_id, target) in &spawn_target_updates {
         if let Some(parent) = world.substrate.entities.get_mut(parent_id) {
             let note = parent.note_names();
-            if let Some(manager) = parent.spawn_manager.as_mut() {
+            if let Some(manager) = parent.spawn_manager_mut() {
                 manager.queue_target(Some(target), note);
             }
         }

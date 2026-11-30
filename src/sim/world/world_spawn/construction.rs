@@ -423,12 +423,14 @@ impl Simulation {
             ge.install_capture_manager(Box::new(manager));
         }
         ge.temporal = crate::sim::temporal::init_temporal(obj, rules);
-        ge.spawn_manager = crate::sim::spawn_manager::init_spawn_manager(
+        if let Some(manager) = crate::sim::spawn_manager::init_spawn_manager(
             obj,
             rules,
             interner,
             session.binary_frame(),
-        );
+        ) {
+            ge.install_spawn_manager(manager);
+        }
         // 0x006F41FE..0x006F4271: a CanDisguise=/PermaDisguise= type (stock
         // SPY) starts disguised as its owner, wearing the Rules disguise
         // of the owner's side (House+0x1E8: 0, 1, else Third). Native has

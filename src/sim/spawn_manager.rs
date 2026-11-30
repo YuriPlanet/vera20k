@@ -1187,7 +1187,7 @@ impl<'a, 'c> WorldSpawn<'a, 'c> {
         sim.substrate
             .entities
             .get(owner_id)
-            .is_some_and(|owner| owner.spawn_manager.is_some())
+            .is_some_and(|owner| owner.spawn_manager().is_some())
             .then_some(Self {
                 sim,
                 owner_id,
@@ -1222,7 +1222,7 @@ impl SpawnHost for WorldSpawn<'_, '_> {
                 // A slot's child and the targets are names the
                 // pointer-expiry index reads.
                 let _ = owner.note_names();
-                owner.spawn_manager.as_mut()
+                owner.spawn_manager_mut()
             })
             .expect("a spawn manager keeps its owner for the call")
     }
@@ -1232,7 +1232,7 @@ impl SpawnHost for WorldSpawn<'_, '_> {
             .substrate
             .entities
             .get(self.owner_id)
-            .and_then(|owner| owner.spawn_manager.as_ref())
+            .and_then(|owner| owner.spawn_manager())
             .expect("a spawn manager keeps its owner for the call")
     }
 
@@ -1729,7 +1729,7 @@ fn launch_coordinate(
 
     let spawn_type = entities
         .get(owner_id)
-        .and_then(|owner| owner.spawn_manager.as_ref())?
+        .and_then(|owner| owner.spawn_manager())?
         .spawn_type;
     let owner = entities.get(owner_id)?;
     let obj = interner.object_type(owner.type_ref(), rules)?;

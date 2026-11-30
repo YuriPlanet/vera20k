@@ -479,7 +479,7 @@ fn ares_emp_downs_a_v3_rocket_on_its_launcher() {
     let rocket = sim
         .entities()
         .get(v3)
-        .and_then(|v3| v3.spawn_manager.as_ref())
+        .and_then(|v3| v3.spawn_manager())
         .and_then(|manager| manager.slots().first().and_then(|slot| slot.spawn()))
         .expect("the V3 holds its rocket");
     order(

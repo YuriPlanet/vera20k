@@ -899,8 +899,7 @@ fn deployed_model_overrides_disguise_no_spawn_alt_and_miner_display_hints() {
     {
         let entity = sim.entity_mut_for_test(id).unwrap();
         entity
-            .spawn_manager
-            .as_mut()
+            .spawn_manager_mut()
             .unwrap()
             .slots_mut_for_test()
             .clear();

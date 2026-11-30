@@ -317,7 +317,7 @@ pub(super) fn aircraft_cell_free_for_landing(
         )
         .and_then(|other| entities.get(other))
         .is_some_and(|other| {
-            other.spawn_manager.is_some()
+            other.spawn_manager().is_some()
                 || interner
                     .object_type(other.type_ref(), rules)
                     .is_some_and(|object| object.spawned)

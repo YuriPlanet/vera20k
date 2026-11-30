@@ -2954,7 +2954,7 @@ fn scale_pip_rows(
     //Valid InitManagers creates the owner. An absent/broken manager is not
     //inferred to be an empty pool; suppress that invalid-state row safely.
     if object.spawns_number > 0
-        && let Some(manager) = entity.spawn_manager.as_ref()
+        && let Some(manager) = entity.spawn_manager()
     {
         let docked = manager.count_docked_spawns();
         pips.extend(
