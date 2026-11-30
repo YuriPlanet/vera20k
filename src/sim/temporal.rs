@@ -965,6 +965,14 @@ impl Simulation {
             UninitContext::new(rules).with_effects(effects),
         );
         let target_owner = self.substrate.entities.get(target).map(GameEntity::owner);
+        // Ares 3.0p1 71AA52 -> 1005E260 clears the erased Building's IsAlive
+        // before replaying the original UnInit. Foot expiry reads that flag
+        // at 4D9A9D before deciding to retain its occupancy destination.
+        if category == EntityCategory::Structure
+            && let Some(entity) = self.substrate.entities.get_mut(target)
+        {
+            entity.lifecycle.clear_alive();
+        }
         // vtable +0xF8 UnInit: no death effects, no survivors.
         self.uninit_with_context(target, UninitContext::new(rules).with_effects(effects));
         //71AA5A..71AA60 requests the owner's House tail; the actual late

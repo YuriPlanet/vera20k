@@ -348,7 +348,7 @@
 <section class="category-card kind-supported" id="ares-index-already-supported" aria-labelledby="category-already-supported">
 <div class="category-card-heading">
 <h3 id="category-already-supported"><a href="#ares-already-supported">二、已支持或等效</a></h3>
-<span class="category-count">468 项 · 468 项已核</span>
+<span class="category-count">469 项 · 469 项已核</span>
 </div>
 <p>条目所述的游戏效果已可获得，也包括由 VERA 原生功能提供的等效效果。</p>
 <details class="category-directory"><summary>浏览已支持或等效条目</summary>
@@ -821,13 +821,14 @@
 <li><a class="entry-link kind-supported" href="#ares-entry-partially-supported-035"><code>[Weapon]</code>：16 向和 32 向开火动画</a></li>
 <li><a class="entry-link kind-supported" href="#ares-entry-partially-supported-049"><code>[TechnoType]</code>：对象的视觉指示器</a></li>
 <li><a class="entry-link kind-supported" href="#ares-entry-partially-supported-027">慢速游戏中的视觉效果</a></li>
+<li><a class="entry-link kind-supported" href="#ares-entry-partially-supported-007">原版问题的相关处理</a></li>
 </ul>
 </details>
 </section>
 <section class="category-card kind-partial" id="ares-index-partially-supported" aria-labelledby="category-partially-supported">
 <div class="category-card-heading">
 <h3 id="category-partially-supported"><a href="#ares-partially-supported">三、部分实现</a></h3>
-<span class="category-count">28 项 · 28 项已核</span>
+<span class="category-count">27 项 · 27 项已核</span>
 </div>
 <p>已有能实际生效的部分，另有特定对象、条件、配置键或流程尚未接通。</p>
 <details class="category-directory"><summary>浏览部分实现条目</summary>
@@ -835,7 +836,6 @@
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-024"><code>[Side]</code>：胜负文字图片的颜色</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-068">飞行航母发射子机</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-already-supported-139">原版问题：建筑和战役</a></li>
-<li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-007">原版问题的相关处理</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-008"><code>[Warhead]</code>：毒气弹头斩杀树木</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-018"><code>[TechnoType]</code>：副武器的特殊弹头</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-019"><code>[Country]</code>：联机与联机录像的加载画面</a></li>
@@ -16165,6 +16165,69 @@ RadialIndicatorRadius=6
 及<a href="../../src/app/presentation/detail.rs">帧率判断</a>。</p>
 </details>
 <p><a href="#ares-index-already-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
+<p><a id="ares-entry-partially-supported-007"></a></p>
+<h3 id="section-81" class="entry-heading kind-supported"><span class="status-label kind-supported">已支持或等效</span> 原版问题的相关处理</h3>
+<p class="dll-evidence" data-dll-kind="verified" data-audit-version="3.0"><strong>Ares 3.0p1 DLL 指令</strong> 逐一核对旧表中的原版修复。<code>0x4CA0E3</code>→<code>0x1005D680</code> 在本地所属方取消生产且待放置对象为建筑时调用 <code>0x734270</code> 清理。<code>0x71AA52</code>→<code>0x1005E260</code> 改写超时空抹除的失效通知状态。DestroyAnim 的 DLL 续接仍经过原版 <code>0x441CBE</code>–<code>0x441CDD</code> 的同步随机数。</p>
+<p><strong>VERA 现状</strong> 工厂取消、DestroyAnim 同步随机数、空域跟踪去重和最小化后的图形表面保护已有对应处理。超时空抹除建筑会先记录击杀，再清存活位并走原有卸除通知，正前往占领的步兵会清掉该建筑目标。</p>
+<p><strong>核对范围</strong> 重复调用涉及多个独立优化。P1 空域跟踪的去重已在单项核对，旧表的宽泛表述无法同时归于这一处。</p>
+<ul><li>生产取消与同步随机数是已确认的单项。旧表中的笼统「重复函数调用」不能从任意一个去重钩子推广到其他调用。</li><li>范围圈最小化。原版范围圈 <code>0x456B57</code>、<code>0x456BEB</code> 调用 Surface 的椭圆绘制 <code>0x7BB350</code>；锁表面后 <code>0x7BB445</code>→<code>0x1005E5C0</code> 检查结果，空指针直达 <code>0x7BB90C</code>，避开像素写入。VERA 隐藏窗口跳过常规绘制，并且不按零尺寸重建表面。</li><li>占领目的地。Ares <code>0x71AA52</code>→<code>0x1005E260</code> 在继续原版 UnInit 之前清目标 IsAlive。原版 Foot 续接的 <code>0x4D9A9D</code>–<code>0x4D9AB7</code> 只对仍存活且有生命的目标保留 Capture 目的地，因此这时可以清理。VERA 在该建筑进入卸除前清 IsAlive，回归检查了卸除通知发出时的存活位。</li></ul>
+<p>对应源码 <a href="../../src/app/handler.rs" title="src/app/handler.rs">handler.rs 第 1723 行</a> · <a href="../../src/render/gpu.rs" title="src/render/gpu.rs">gpu.rs 第 856 行</a> · <a href="../../src/sim/world/lifecycle/pointer_expiry.rs" title="src/sim/world/lifecycle/pointer_expiry.rs">pointer_expiry.rs</a> · <a href="../../src/sim/production/factory_lifecycle.rs" title="src/sim/production/factory_lifecycle.rs">factory_lifecycle.rs</a> · <a href="../../src/sim/combat/destruction_effects.rs" title="src/sim/combat/destruction_effects.rs">destruction_effects.rs</a> · <a href="../../src/render/radial_indicator.rs" title="src/render/radial_indicator.rs">radial_indicator.rs</a> · <a href="../../src/sim/temporal.rs" title="src/sim/temporal.rs">temporal.rs 第 962 行</a> · <a href="../../src/sim/world/lifecycle/uninit.rs" title="src/sim/world/lifecycle/uninit.rs">uninit.rs 第 135 行</a> · <a href="../../src/sim/world/lifecycle/pointer_expiry.rs" title="src/sim/world/lifecycle/pointer_expiry.rs">pointer_expiry.rs 第 634 行</a></p>
+<details class="prior-description"><summary>V2.0 旧记录</summary>
+<details class="dll-evidence" data-prior-evidence><summary>相关 DLL 钩子已定位，行为待核</summary>
+<p>下列钩子见条目所链的 VERA 模块，在 DLL 的挂钩表中有对应项。</p>
+<p><code>0x707B19 → 0x1004B570</code> <code>TechnoClass_PointerGotInvalid_SpawnCloakOwner</code>。见<a href="../../src/sim/world/lifecycle/pointer_expiry.rs">关联源码</a>。</p>
+<p><code>0x725961 → 0x10057400</code> <code>AnnounceInvalidPointer_BombCloak</code>。见<a href="../../src/sim/world/lifecycle/pointer_expiry.rs">关联源码</a>。</p>
+<p><code>0x509140 → 0x10025C20</code> <code>HouseClass_Update_Factories_Queues</code>。见<a href="../../src/sim/production/factory_lifecycle.rs">关联源码</a>。</p>
+<p><code>0x44161C → 0x10016110</code> <code>BuildingClass_Destroy_OldSpy1</code>。见<a href="../../src/sim/combat/destruction_effects.rs">关联源码</a>。</p>
+<p><code>0x5185C8 → 0x10026900</code> <code>InfantryClass_ReceiveDamage_InfDeath</code>。见<a href="../../src/sim/combat/destruction_effects.rs">关联源码</a>。</p>
+<p><code>0x518A96 → 0x100269D0</code> <code>InfantryClass_ReceiveDamage_InfantryMutate</code>。见<a href="../../src/sim/combat/destruction_effects.rs">关联源码</a>。</p>
+</details>
+
+<p><strong>旧版对照：</strong></p>
+<p>Ares 修复了原版游戏中以下情况造成的错误或多余处理。</p>
+
+<p><strong>VERA 旧记录：</strong></p>
+<p>以下项目各自的修复内容与当前处理如下：</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="可横向滚动的表格"><table>
+<thead>
+<tr>
+<th>情况</th>
+<th>旧版 Ares 对照</th>
+<th>VERA 旧记录</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://ares-developers.github.io/Ares-docs/bugfixes/type1/radialindicatorcrash.html">显示范围圈时最小化</a></td>
+<td>修复显示范围圈时最小化游戏可能崩溃的问题。</td>
+<td>窗口最小化后，隐藏窗口的常规循环不再请求绘制；图形表面失效时尝试恢复。见<a href="../../src/app/handler.rs">窗口处理</a>和<a href="../../src/render/gpu.rs">图形表面</a>。</td>
+</tr>
+<tr>
+<td><a href="https://ares-developers.github.io/Ares-docs/bugfixes/type1/temporalwarheadsandpotentialoccupationtargets.html">前往占领的建筑被超时空武器抹除</a></td>
+<td>修复步兵前往占领中立建筑时，建筑被超时空武器抹除造成的内部错误。</td>
+<td>执行 <code>Capture</code> 的占领步兵正前往仍有生命且未出售的建筑时，建筑被抹除后步兵可能暂时保留目标；建筑最终移除时再次清理。见<a href="../../src/sim/world/lifecycle/pointer_expiry.rs">目标清理</a>。</td>
+</tr>
+<tr>
+<td><a href="https://ares-developers.github.io/Ares-docs/bugfixes/type2/buildableconstructionyards.html">取消正在生产的建造厂</a></td>
+<td>修复在侧栏开始生产后取消建造厂时发生的内部错误。</td>
+<td>取消生产时会退款并清理待放置对象。见<a href="../../src/sim/production/factory_lifecycle.rs">生产取消</a>。</td>
+</tr>
+<tr>
+<td><a href="https://ares-developers.github.io/Ares-docs/bugfixes/type2/destroyanimscausereconnectionerrors.html"><code>DestroyAnim</code> 引起联机失步</a></td>
+<td>修复建筑使用销毁动画造成联机失步的问题。</td>
+<td>销毁动画从列表中使用对局的同步随机数选择。见<a href="../../src/sim/combat/destruction_effects.rs">销毁动画处理</a>。</td>
+</tr>
+<tr>
+<td><a href="https://ares-developers.github.io/Ares-docs/bugfixes/type3/macros.html">重复函数调用</a></td>
+<td>修复原版部分重复函数调用。</td>
+<td>对象所在格查询仍有重复处理，见前文。</td>
+</tr>
+
+</tbody>
+</table></div>
+<p>3.0p1 在空域跟踪中的具体处理另见<a href="#ares-entry-already-supported-220">空域跟踪的对象清理</a>。</p>
+</details>
+<p><a href="#ares-index-already-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
 <p><a id="ares-partially-supported"></a></p>
 <h2 id="section-78" class="section-heading kind-partial">三、部分实现</h2>
 <p><a id="ares-entry-partially-supported-024"></a></p>
@@ -16349,69 +16412,6 @@ VERA 直接使用指定色盘的颜色，
 </table></div>
 <p>相关处理见<a href="../../src/sim/passenger.rs">驻军条件</a>、<a href="../../src/app/presentation/ui_overlays.rs">建筑维修标记</a>
 和<a href="../../src/sim/production/production_sell.rs">建筑出售</a>。</p>
-</details>
-<p><a href="#ares-index-partially-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
-<p><a id="ares-entry-partially-supported-007"></a></p>
-<h3 id="section-81" class="entry-heading kind-partial"><span class="status-label kind-partial">部分实现</span> 原版问题的相关处理</h3>
-<p class="dll-evidence" data-dll-kind="verified" data-audit-version="2.5"><strong>Ares 3.0p1 DLL 指令</strong> 逐一核对旧表中的原版修复。<code>0x4CA0E3</code>→<code>0x1005D680</code> 在本地所属方取消生产且待放置对象为建筑时调用 <code>0x734270</code> 清理。<code>0x71AA52</code>→<code>0x1005E260</code> 改写超时空抹除的失效通知状态。DestroyAnim 的 DLL 续接仍经过原版 <code>0x441CBE</code>–<code>0x441CDD</code> 的同步随机数。</p>
-<p><strong>VERA现状</strong> 工厂取消、DestroyAnim 同步随机数和最小化后的图形表面保护均有对应处理。对于正前往占领的步兵，VERA 的卸除流程先通知其他对象、后清建筑存活位，初次通知可能保留目标。</p>
-<p><strong>核对范围</strong> 重复调用涉及多个独立优化。P1 空域跟踪的去重已在单项核对，旧表的宽泛表述无法同时归于这一处。</p>
-<ul><li>生产取消与同步随机数是已确认的单项。旧表中的笼统「重复函数调用」不能从任意一个去重钩子推广到其他调用。</li><li>范围圈最小化。原版范围圈 <code>0x456B57</code>、<code>0x456BEB</code> 调用 Surface 的椭圆绘制 <code>0x7BB350</code>；锁表面后 <code>0x7BB445</code>→<code>0x1005E5C0</code> 检查结果，空指针直达 <code>0x7BB90C</code>，避开像素写入。VERA 隐藏窗口跳过常规绘制，并且不按零尺寸重建表面。</li><li>占领目的地。Ares <code>0x71AA52</code>→<code>0x1005E260</code> 在继续原版 UnInit 之前清目标 IsAlive。原版 Foot 续接的 <code>0x4D9A9D</code>–<code>0x4D9AB7</code> 只对仍存活且有生命的目标保留 Capture 目的地，因此这时可以清理。VERA 在 uninit 内部先调用 notify_pointer_expired，随后才清 object_alive，符合旧表所述的保留边界。</li></ul>
-<p>对应源码 <a href="../../src/app/handler.rs" title="src/app/handler.rs">handler.rs 第 1723 行</a> · <a href="../../src/render/gpu.rs" title="src/render/gpu.rs">gpu.rs 第 856 行</a> · <a href="../../src/sim/world/lifecycle/pointer_expiry.rs" title="src/sim/world/lifecycle/pointer_expiry.rs">pointer_expiry.rs</a> · <a href="../../src/sim/production/factory_lifecycle.rs" title="src/sim/production/factory_lifecycle.rs">factory_lifecycle.rs</a> · <a href="../../src/sim/combat/destruction_effects.rs" title="src/sim/combat/destruction_effects.rs">destruction_effects.rs</a> · <a href="../../src/render/radial_indicator.rs" title="src/render/radial_indicator.rs">radial_indicator.rs</a> · <a href="../../src/sim/temporal.rs" title="src/sim/temporal.rs">temporal.rs 第 962 行</a> · <a href="../../src/sim/world/lifecycle/uninit.rs" title="src/sim/world/lifecycle/uninit.rs">uninit.rs 第 135 行</a> · <a href="../../src/sim/world/lifecycle/pointer_expiry.rs" title="src/sim/world/lifecycle/pointer_expiry.rs">pointer_expiry.rs 第 634 行</a></p>
-<details class="prior-description"><summary>V2.0 旧记录</summary>
-<details class="dll-evidence" data-prior-evidence><summary>相关 DLL 钩子已定位，行为待核</summary>
-<p>下列钩子见条目所链的 VERA 模块，在 DLL 的挂钩表中有对应项。</p>
-<p><code>0x707B19 → 0x1004B570</code> <code>TechnoClass_PointerGotInvalid_SpawnCloakOwner</code>。见<a href="../../src/sim/world/lifecycle/pointer_expiry.rs">关联源码</a>。</p>
-<p><code>0x725961 → 0x10057400</code> <code>AnnounceInvalidPointer_BombCloak</code>。见<a href="../../src/sim/world/lifecycle/pointer_expiry.rs">关联源码</a>。</p>
-<p><code>0x509140 → 0x10025C20</code> <code>HouseClass_Update_Factories_Queues</code>。见<a href="../../src/sim/production/factory_lifecycle.rs">关联源码</a>。</p>
-<p><code>0x44161C → 0x10016110</code> <code>BuildingClass_Destroy_OldSpy1</code>。见<a href="../../src/sim/combat/destruction_effects.rs">关联源码</a>。</p>
-<p><code>0x5185C8 → 0x10026900</code> <code>InfantryClass_ReceiveDamage_InfDeath</code>。见<a href="../../src/sim/combat/destruction_effects.rs">关联源码</a>。</p>
-<p><code>0x518A96 → 0x100269D0</code> <code>InfantryClass_ReceiveDamage_InfantryMutate</code>。见<a href="../../src/sim/combat/destruction_effects.rs">关联源码</a>。</p>
-</details>
-
-<p><strong>旧版对照：</strong></p>
-<p>Ares 修复了原版游戏中以下情况造成的错误或多余处理。</p>
-
-<p><strong>VERA 旧记录：</strong></p>
-<p>以下项目各自的修复内容与当前处理如下：</p>
-<div class="table-scroll" tabindex="0" role="region" aria-label="可横向滚动的表格"><table>
-<thead>
-<tr>
-<th>情况</th>
-<th>旧版 Ares 对照</th>
-<th>VERA 旧记录</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><a href="https://ares-developers.github.io/Ares-docs/bugfixes/type1/radialindicatorcrash.html">显示范围圈时最小化</a></td>
-<td>修复显示范围圈时最小化游戏可能崩溃的问题。</td>
-<td>窗口最小化后，隐藏窗口的常规循环不再请求绘制；图形表面失效时尝试恢复。见<a href="../../src/app/handler.rs">窗口处理</a>和<a href="../../src/render/gpu.rs">图形表面</a>。</td>
-</tr>
-<tr>
-<td><a href="https://ares-developers.github.io/Ares-docs/bugfixes/type1/temporalwarheadsandpotentialoccupationtargets.html">前往占领的建筑被超时空武器抹除</a></td>
-<td>修复步兵前往占领中立建筑时，建筑被超时空武器抹除造成的内部错误。</td>
-<td>执行 <code>Capture</code> 的占领步兵正前往仍有生命且未出售的建筑时，建筑被抹除后步兵可能暂时保留目标；建筑最终移除时再次清理。见<a href="../../src/sim/world/lifecycle/pointer_expiry.rs">目标清理</a>。</td>
-</tr>
-<tr>
-<td><a href="https://ares-developers.github.io/Ares-docs/bugfixes/type2/buildableconstructionyards.html">取消正在生产的建造厂</a></td>
-<td>修复在侧栏开始生产后取消建造厂时发生的内部错误。</td>
-<td>取消生产时会退款并清理待放置对象。见<a href="../../src/sim/production/factory_lifecycle.rs">生产取消</a>。</td>
-</tr>
-<tr>
-<td><a href="https://ares-developers.github.io/Ares-docs/bugfixes/type2/destroyanimscausereconnectionerrors.html"><code>DestroyAnim</code> 引起联机失步</a></td>
-<td>修复建筑使用销毁动画造成联机失步的问题。</td>
-<td>销毁动画从列表中使用对局的同步随机数选择。见<a href="../../src/sim/combat/destruction_effects.rs">销毁动画处理</a>。</td>
-</tr>
-<tr>
-<td><a href="https://ares-developers.github.io/Ares-docs/bugfixes/type3/macros.html">重复函数调用</a></td>
-<td>修复原版部分重复函数调用。</td>
-<td>对象所在格查询仍有重复处理，见前文。</td>
-</tr>
-
-</tbody>
-</table></div>
-<p>3.0p1 在空域跟踪中的具体处理另见<a href="#ares-entry-already-supported-220">空域跟踪的对象清理</a>。</p>
 </details>
 <p><a href="#ares-index-partially-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
 <p><a id="ares-entry-partially-supported-008"></a></p>

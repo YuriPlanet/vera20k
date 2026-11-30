@@ -767,6 +767,7 @@ fn erase_awards_price_each_cost_by_its_house() {
 /// building names none.
 #[test]
 fn an_erased_player_building_is_remembered_for_spacebar() {
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
     let rules = rules();
     let mut sim = sim(9);
     let own = spawn(&mut sim, &rules, "GAPOWR", "Americans", 12, 10);
@@ -776,6 +777,7 @@ fn an_erased_player_building_is_remembered_for_spacebar() {
     chain(&mut sim, &rules, own, &[red], 1);
     chain(&mut sim, &rules, rival, &[blue], 1);
     let _ = sim.drain_trigger_effects();
+    sim.clear_lifecycle_test_events_for_test();
     for head in [red, blue] {
         sim.temporal_update_head(
             head,
@@ -785,6 +787,17 @@ fn an_erased_player_building_is_remembered_for_spacebar() {
         );
     }
     assert!(erased(&sim, own) && erased(&sim, rival));
+    let observed: Vec<_> = sim
+        .lifecycle_test_events_for_test()
+        .iter()
+        .filter_map(|event| match event {
+            crate::sim::world::LifecycleTestEvent::UninitRemovalNotifyBoundary {
+                stable_id, object_alive, cell_marked, ..
+            } if *stable_id == own || *stable_id == rival => Some((*object_alive, *cell_marked)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(observed, [(false, true), (false, true)]);
     assert_eq!(
         sim.drain_trigger_effects(),
         [crate::sim::trigger_runtime::TriggerEffect::RecentEventCell { cell: (13, 11) }]
@@ -1350,7 +1363,7 @@ fn a_super_holds_only_while_no_provider_is_online() {
     assert_eq!(held(&sim, spy_plane), rules.ares_form(), "still charging");
 }
 
-/// A game Ares turned on in by a key, with its Rules read the stock way
+/// A game with Ares turned on by a key, with its Rules read the stock way
 /// (no `ares.mix`), holds no SWTypeExt data, so its superweapons stay
 /// stock (`RuleSet::ares_form`): the house is granted its Supers
 /// and one that is not `IsPowered=` charges on.
@@ -1363,7 +1376,7 @@ fn a_stock_read_game_with_an_ares_key_keeps_stock_superweapons() {
              [RADAR]\nStrength=40\nSuperWeapon=SpyPlaneSpecial\n",
             RULES
                 .replace("3=GAWEAP\n", "3=GAWEAP\n4=RADAR\n")
-                .replace("[CLEG]\n", "[CLEG]\nImmuneToAbduction=yes\n")
+                .replace("[HTNK]\n", "[HTNK]\nWaterImage=BFRT\n")
         ),
         ART,
     );
