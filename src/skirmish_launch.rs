@@ -388,8 +388,14 @@ impl LaunchCountry {
     }
     /// Draw a playable stock country in the active edition.
     pub fn draw_stock(rng: &mut SimRng) -> Self {
-        // RA2 rules.ini ends its playable list at Russians. Index 9 is
-        // passive GDI there, and playable YuriCountry in YR rulesmd.ini.
+        // YR's gamemd draws Random(0, 9) for AI and human Random rows
+        // (0x0069B670, 0x0069B760). RA2's game.exe redraws
+        // Random(0, countries - 1) until the country is Multiplay and not
+        // MultiplayPassive (0x00672940, 0x00672A30). Retail rules.ini lists 13
+        // countries, only 0..=8 playable (9 is passive GDI), and Random(0, 12)
+        // and Random(0, 8) use the same 4-bit mask, so one (0, 8) draw takes
+        // the same draws and gives the same country. RESIDUAL: an RA2 rules.ini
+        // that changes which countries are playable still draws 0..=8.
         let last = if crate::util::ra2_launch::enabled() {
             Self::Russia
         } else {
