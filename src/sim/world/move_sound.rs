@@ -79,7 +79,13 @@ impl Simulation {
                 .object_type(entity.type_ref(), rules)
                 .map_or(&[][..], |object| object.move_sound.as_slice());
             let mut started = false;
-            if !state.active && !sounds.is_empty() {
+            // Ares 3.0p1 FootClass_Update_MoveSound (4DAA68 -> 1004A0B0):
+            // with +53C clear and LocomotorSource (+2B0) present, Release
+            // (406060) leaves the latch clear and resumes 4DAAEE. The
+            // countdown refresh still runs, with no sound selection or draw.
+            if !state.active && entity.lift.source().is_some() {
+                sound_events.emit(SimSoundEvent::ObjectSoundReleased { owner: stable_id });
+            } else if !state.active && !sounds.is_empty() {
                 let world = Self::movement_sound_world(entity);
                 // 0x4DAA91 hard-stops any prior sound on the shared Foot handle,
                 // then 0x4DAACB draws Main once even for a singleton vector.

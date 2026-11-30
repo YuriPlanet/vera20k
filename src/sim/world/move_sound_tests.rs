@@ -239,6 +239,44 @@ fn visit(sim: &mut Simulation, rules: &RuleSet, id: u64, step: &Value, context: 
 }
 
 #[test]
+fn a_magnetron_held_foot_releases_the_handle_without_selecting_a_move_sound() {
+    let corpus = native();
+    let row = corpus["timelines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "ordered_two_sounds")
+        .unwrap();
+    let rules = fixture_rules(&corpus, &row["input"]);
+    assert!(!rules.ares());
+    let (mut sim, id) = scene(&row["input"], &row["steps"][0]["before"], &rules);
+    let actor = sim.substrate.entities.get_mut(id).unwrap();
+    actor.lift.set_source_for_test(Some(99));
+    let before = actor.body_frame_counter.get().wrapping_sub(1);
+    let rng_before = sim.main_rng.native_state_hex();
+    Simulation::tick_move_sound_after_process(
+        &sim.interner,
+        &sim.session,
+        &mut sim.main_rng,
+        &mut sim.substrate,
+        &mut sim.sound_events,
+        &sim.houses,
+        id,
+        before,
+        &rules,
+    );
+    let state = sim.substrate.entities.get(id).unwrap().move_sound;
+    assert!(!state.is_active());
+    assert_eq!(state.countdown(), 3);
+    assert_eq!(sim.main_rng.native_state_hex(), rng_before);
+    assert_eq!(sim.sound_events.len(), 1);
+    assert_eq!(
+        effects(&rules, id, &sim.sound_events, false),
+        vec![json!(["release"])]
+    );
+}
+
+#[test]
 fn native_idle_timelines_keep_latch_countdown_and_main_draw_history() {
     let corpus = native();
     let rows = corpus["timelines"].as_array().unwrap();

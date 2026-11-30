@@ -348,7 +348,7 @@
 <section class="category-card kind-supported" id="ares-index-already-supported" aria-labelledby="category-already-supported">
 <div class="category-card-heading">
 <h3 id="category-already-supported"><a href="#ares-already-supported">二、已支持或等效</a></h3>
-<span class="category-count">449 项 · 449 项已核</span>
+<span class="category-count">450 项 · 450 项已核</span>
 </div>
 <p>条目所述的游戏效果已可获得，也包括由 VERA 原生功能提供的等效效果。</p>
 <details class="category-directory"><summary>浏览已支持或等效条目</summary>
@@ -802,13 +802,14 @@
 <li><a class="entry-link kind-supported" href="#ares-entry-partially-supported-026">敞篷载具乘员的入水和离水声音</a></li>
 <li><a class="entry-link kind-supported" href="#ares-entry-already-supported-052"><code>[TechnoType]</code>：禁止玩家手动操作</a></li>
 <li><a class="entry-link kind-supported" href="#ares-entry-partially-supported-084"><code>[AircraftType]</code>：禁止飞机手动卸载乘客</a></li>
+<li><a class="entry-link kind-supported" href="#ares-entry-partially-supported-025">磁电牵引时抑制移动声音</a></li>
 </ul>
 </details>
 </section>
 <section class="category-card kind-partial" id="ares-index-partially-supported" aria-labelledby="category-partially-supported">
 <div class="category-card-heading">
 <h3 id="category-partially-supported"><a href="#ares-partially-supported">三、部分实现</a></h3>
-<span class="category-count">47 项 · 47 项已核</span>
+<span class="category-count">46 项 · 46 项已核</span>
 </div>
 <p>已有能实际生效的部分，另有特定对象、条件、配置键或流程尚未接通。</p>
 <details class="category-directory"><summary>浏览部分实现条目</summary>
@@ -850,7 +851,6 @@
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-083"><code>[General]</code>：观察者查看修理扳手</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-not-supported-006"><code>[InfantryType]</code>：自定义死亡动画与产生的步兵</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-difference-173"><code>[OverlayType]</code>：围墙与闸门的连接</a></li>
-<li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-025">磁电牵引时抑制移动声音</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-not-supported-002"><code>[BuildingType]</code>：间谍雷达共享</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-not-supported-003"><code>[Country]</code>：观察者素材</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-not-supported-011"><code>[BuildingType]</code> 与 <code>[General]</code>：隐形发生器</a></li>
@@ -15574,6 +15574,25 @@ Ares 支持最多 127 套炮塔和炮管模型。</p>
 <p>见<a href="https://ares-developers.github.io/Ares-docs/new/manual.html#no-manual-passenger-unload">官方手动卸载说明</a>、<a href="../../src/app/input/context_order/self_click.rs">点击自身卸载</a>及<a href="../../src/app/input/dispatch/unit_orders.rs">部署快捷键</a>。</p>
 </details>
 <p><a href="#ares-index-already-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
+<p><a id="ares-entry-partially-supported-025"></a></p>
+<h3 id="section-88" class="entry-heading kind-supported"><span class="status-label kind-supported">已支持或等效</span> 磁电牵引时抑制移动声音</h3>
+<p><strong><code>[TechnoType]►MoveSound=</code></strong></p>
+<p class="dll-evidence" data-dll-kind="verified" data-audit-version="3.0"><strong>Ares 3.0p1 DLL 指令</strong> <code>0x4DAA68</code>→<code>0x1004A0B0</code> 先读移动音效活动标志 <code>+0x53C</code>。标志为假且牵引源 <code>+0x2B0</code> 非空时，调用 <code>0x10049320</code>→<code>0x406060</code> 释放原声音句柄，然后跳到 <code>0x4DAAEE</code>，继续刷新冷却字段 <code>+0x540</code>。</p>
+<p><strong>VERA 现状</strong> 移动或机身帧变化触发移动声音更新时，被磁电牵引且尚未启动移动音效的对象会释放共享声音句柄，继续刷新原有倒计时。这个分支跳过 <code>MoveSound</code> 的选取、播放和随机数消耗，无需开启 Ares。</p>
+<p>对应源码 <a href="../../src/sim/world/move_sound.rs">移动声音</a> · <a href="../../src/sim/locomotor_lift.rs">磁电牵引源</a></p>
+<details class="prior-description"><summary>V2.0 旧记录</summary>
+<p><strong><code>[TechnoType]►MoveSound=</code></strong>（声音列表）</p>
+<p class="dll-evidence" data-prior-evidence><strong>Ares DLL 待定位。</strong> 本条保留待核记录。</p>
+
+<p><strong>旧版对照：</strong></p>
+<p>单位被磁电武器牵引时不会播放自身的移动声音。</p>
+
+<p><strong>VERA 旧记录：</strong></p>
+<p>设有 <code>MoveSound</code> 的单位被牵引时仍可能播放该声音。
+见<a href="https://ares-developers.github.io/Ares-docs/bugfixes/type1/unitsoundsplayedatinappropriatetimes.html">官方声音修复说明</a>
+及<a href="../../src/sim/world/move_sound.rs">移动声音处理</a>。</p>
+</details>
+<p><a href="#ares-index-already-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
 <p><a id="ares-partially-supported"></a></p>
 <h2 id="section-78" class="section-heading kind-partial">三、部分实现</h2>
 <p><a id="ares-entry-difference-168"></a></p>
@@ -16779,26 +16798,6 @@ VERA 会在移动单位缺少操作者时将其停用。建筑的普通开火判
 <p><strong>核对范围</strong> 当前具体墙种的闸门连接覆盖 GAWALL 和 NAWALL，原版的 GASAND 与 WallTower 分支仍缺。</p>
 <p>对应源码 <a href="../../src/sim/cell_kernel.rs" title="src/sim/cell_kernel.rs">cell_kernel.rs 第 121 行</a> · <a href="../../src/sim/world/sim_navigation_rebuild.rs" title="src/sim/world/sim_navigation_rebuild.rs">sim_navigation_rebuild.rs 第 514 行</a> · <a href="../../src/sim/world/world_spawn/wall_unlimbo_tests.rs" title="src/sim/world/world_spawn/wall_unlimbo_tests.rs">wall_unlimbo_tests.rs</a></p>
 <p>闸门放置时清理地基的行为见<a href="#ares-entry-difference-172">闸门覆盖自定义围墙</a>。对照<a href="https://ares-developers.github.io/Ares-docs/bugfixes/type2/hardcodedwallgateinteractions.html">官方闸门修复说明</a>和<a href="../../src/sim/overlay_grid.rs">围墙连接判断</a>。</p>
-<p><a href="#ares-index-partially-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
-<p><a id="ares-entry-partially-supported-025"></a></p>
-<h3 id="section-88" class="entry-heading kind-partial"><span class="status-label kind-partial">部分实现</span> 磁电牵引时抑制移动声音</h3>
-<p><strong><code>[TechnoType]►MoveSound=</code></strong></p>
-<p class="dll-evidence" data-dll-kind="verified" data-audit-version="2.5"><strong>Ares 3.0p1 DLL 指令</strong> 移动声音入口 <code>0x4DAA68</code>→<code>0x1004A0B0</code> 检查 Foot +<code>0x53C</code>，牵引状态为真直接跳 <code>0x4DAAEE</code>，绕过选择和开始 MoveSound。非牵引时保留旧声音，已有相关目标时还调用 <code>0x10049320</code>。</p>
-<p><strong>VERA现状</strong> 生产移动后声音阶段主要按帧变化、移动和下落/坠毁判定。牵引对象如果仍走这个阶段可以开始声音并消费随机数，没有 DLL 的独立牵引状态门槛。</p>
-<p><strong>核对范围</strong> 磁电牵引的独立播放禁止尚未接入。</p>
-<p>对应源码 <a href="../../src/sim/world/move_sound.rs" title="src/sim/world/move_sound.rs">move_sound.rs 第 48 行</a> · <a href="../../src/sim/world/move_sound.rs" title="src/sim/world/move_sound.rs">move_sound.rs 第 68 行</a></p>
-<details class="prior-description"><summary>V2.0 旧记录</summary>
-<p><strong><code>[TechnoType]►MoveSound=</code></strong>（声音列表）</p>
-<p class="dll-evidence" data-prior-evidence><strong>Ares DLL 待定位。</strong> 本条保留待核记录。</p>
-
-<p><strong>旧版对照：</strong></p>
-<p>单位被磁电武器牵引时不会播放自身的移动声音。</p>
-
-<p><strong>VERA 旧记录：</strong></p>
-<p>设有 <code>MoveSound</code> 的单位被牵引时仍可能播放该声音。
-见<a href="https://ares-developers.github.io/Ares-docs/bugfixes/type1/unitsoundsplayedatinappropriatetimes.html">官方声音修复说明</a>
-及<a href="../../src/sim/world/move_sound.rs">移动声音处理</a>。</p>
-</details>
 <p><a href="#ares-index-partially-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
 <p><a id="ares-entry-not-supported-002"></a></p>
 <h3 id="buildingtype-45" class="entry-heading kind-partial"><span class="status-label kind-partial">部分实现</span> <code>[BuildingType]</code>：间谍雷达共享</h3>
