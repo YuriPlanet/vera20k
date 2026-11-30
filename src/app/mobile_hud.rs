@@ -41,17 +41,18 @@ Y=6
 Parts=Messages,Timers,Banner,Powers
 ";
 
-/// Where the chat and EVA lines go, in the overlay's pixels: above its bottom
-/// bar, right of its stick, clear of the radar and the top row it covers the
-/// top left with, and short of its production column.
-const MESSAGES_DESIGN: [f64; 4] = [120.0, 56.0, 560.0, 110.0];
+/// Where the chat and EVA lines go, in the overlay's pixels: the
+/// battlefield's top left as in the original, right of the radar and under
+/// the overlay's top row and hint.
+const MESSAGES_DESIGN: [f64; 4] = [270.0, 100.0, 500.0, 160.0];
 
-/// The overlay's own layout size: it scales itself to the canvas by the
-/// smaller of the two ratios, kept within `0.75..=1.8` (`touchHud.ts`).
-const DESIGN_W: f64 = 844.0;
-const DESIGN_H: f64 = 390.0;
+/// The overlay's own stage: it scales itself to the canvas by the smaller of
+/// the two ratios, kept within `0.5..=1.25` (`touchHud.ts`).
+const DESIGN_W: f64 = 1280.0;
+const DESIGN_H: f64 = 590.0;
+const DESIGN_SCALE: (f64, f64) = (0.5, 1.25);
 /// How wide the radar's frame is in the overlay's pixels.
-const RADAR_DESIGN_W: f64 = 125.0;
+const RADAR_DESIGN_W: f64 = 190.0;
 /// The radar frame's width in the original sidebar's pixels.
 const RADAR_SIDEBAR_W: f64 = 168.0;
 
@@ -72,7 +73,7 @@ pub(crate) fn sidebar_percent(
         f64::from(window.width.max(1)) / dpr,
         f64::from(window.height.max(1)) / dpr,
     );
-    let scale = (css_w / DESIGN_W).min(css_h / DESIGN_H).clamp(0.75, 1.8);
+    let scale = (css_w / DESIGN_W).min(css_h / DESIGN_H).clamp(DESIGN_SCALE.0, DESIGN_SCALE.1);
     let window_px = RADAR_DESIGN_W * scale * dpr;
     let frame_px = window_px * f64::from(frame_width.max(1)) / f64::from(window.width.max(1));
     Some(((frame_px / RADAR_SIDEBAR_W * 100.0).round() as u32).max(50))
@@ -104,12 +105,11 @@ pub(crate) fn layout(
     let dpr = platform.window.scale_factor().max(0.5);
     let scale = (f64::from(window.width.max(1)) / dpr / DESIGN_W)
         .min(f64::from(window.height.max(1)) / dpr / DESIGN_H)
-        .clamp(0.75, 1.8)
+        .clamp(DESIGN_SCALE.0, DESIGN_SCALE.1)
         * dpr;
     let [x, y, w, h] = MESSAGES_DESIGN.map(|value| (value * scale).round() as i64);
-    let text = format!(
-        "{LAYOUT}\n[TouchHud.Messages]\nHold=BottomLeft\nX={x}\nY={y}\nWidth={w}\nHeight={h}\n"
-    );
+    let text =
+        format!("{LAYOUT}\n[TouchHud.Messages]\nX={x}\nY={y}\nWidth={w}\nHeight={h}\n");
     let ini = crate::rules::ini_parser::IniFile::from_bytes(text.as_bytes()).ok()?;
     Some(crate::ui::match_layout::MatchLayoutFile::from_ini(&ini))
 }
