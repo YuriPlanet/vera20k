@@ -1388,6 +1388,21 @@ const S = {
 const LANG_KEY = 'vera20k.atlas.lang';
 const savedLang = store.get(LANG_KEY, 'zh');
 if (LANGS.includes(savedLang)) LANG = savedLang;
+S.docLang = docLangForUi(LANG);
+
+/* Keep the document language in step with the page language: the header
+   switcher is a preference, while a review row or explicit link can still
+   choose an exact translation. */
+function docLangForUi(lang) {
+  return lang === 'zh' ? 'zh-CN' : lang;
+}
+function preferredDocLang(d, lang) {
+  const wanted = docLangForUi(lang);
+  if (d && d.langs && d.langs[wanted]) return wanted;
+  if (d && d.langs && d.defaultLang && d.langs[d.defaultLang]) return d.defaultLang;
+  const keys = d && d.langs ? Object.keys(d.langs) : [];
+  return keys[0] || wanted;
+}
 
 /* ========== language chrome ========== */
 function applyChrome() {
@@ -1404,9 +1419,13 @@ function setLang(lang) {
   if (!LANGS.includes(lang)) return;
   LANG = lang;
   store.set(LANG_KEY, lang);
+  const drawerOpen = document.body.classList.contains('drawer-open');
+  if (drawerOpen && S.current != null && byId[S.current]) {
+    S.docLang = preferredDocLang(byId[S.current], LANG);
+  }
   applyChrome();
   renderAll();
-  if (document.body.classList.contains('drawer-open')) renderDrawer();
+  if (drawerOpen) renderDrawer();
 }
 
 
@@ -1817,7 +1836,7 @@ function mdToHtml(md) {
 function openDrawer(id) {
   S.current = id; S.tab = 'body'; S.cmpLeft = null; S.cmpRight = null;
   const d = byId[id];
-  S.docLang = (d && d.defaultLang) || 'en';
+  S.docLang = preferredDocLang(d, LANG);
   renderDrawer();
   document.body.classList.add('drawer-open');
   document.getElementById('drawer').setAttribute('aria-hidden', 'false');
