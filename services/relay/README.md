@@ -250,7 +250,11 @@ That frame remains the barrier until an explicit resume appends its marker and
 displaces the paused wall time; buffered input retains its assigned frames.
 Pause and resume share the existing journal/cache writer, with both marker
 reservations made before accepting pause. Retries and stale epochs never toggle
-state. After a resume nobody can pause for 30 seconds; a refused pause returns
+state. The relay keeps each source's last request for the whole match, also for a
+process that replaces a departed one: a lower ID, or the same request again, gets
+the status, and the same ID with other content a ModifiedRetry error. A
+replacement numbers its requests past the ID its first PauseStatus names. After
+a resume nobody can pause for 30 seconds; a refused pause returns
 the unchanged status. Lost markers replay through Pull. Ticket loss does not
 resume a game;
 the last explicit Leave appends a resume marker so the departure tail can finish.

@@ -1359,6 +1359,54 @@ fn a_relay_room_that_cannot_pause_is_not_asked_again() {
     assert!(!session.pause_status().available);
 }
 
+/// A game that replaces a player's process asks the relay for its pause
+/// status though the history's pause marker shows the match can pause: only
+/// that status says which request the relay holds for this player, past
+/// which the game numbers its own.
+#[test]
+fn a_rejoined_game_asks_the_relay_for_its_pause_status() {
+    use vera20k_relay_protocol::envelope::{CONTROL, Direction, HEADER_LEN, peek};
+    use vera20k_relay_protocol::{OrderEntry, OrderEvent};
+
+    let (_, _, _, boundaries, mut relay) = sequenced_pair();
+    let mut live = boundaries[0].live.borrow_mut();
+    let endpoint = live.primary_addr().unwrap();
+    live.begin_match_restore();
+    for now in 1..=3 {
+        live.transport.service(now);
+        relay.pass(16_000, |_| true);
+    }
+    assert!(live.transport.relay_ready());
+    // Its Ready; the relay's STATUS says the match started.
+    live.service_transport(4);
+    let marker = OrderEntry::Pause {
+        sequence: 1,
+        frame: 0,
+        epoch: 1,
+        paused: true,
+        source: 1,
+    };
+    for event in [
+        OrderEvent::Status(sequenced::fixtures::started_status()),
+        OrderEvent::Entry(marker),
+    ] {
+        live.transport.push_ordering_received_for_test(event);
+    }
+    live.service_transport(5);
+    assert!(live.multiplayer_pause().unwrap().available);
+    // PAUSE_REQUEST with request ID 0.
+    let probes = relay
+        .received()
+        .into_iter()
+        .filter(|(from, bytes)| {
+            *from == endpoint
+                && peek(Direction::Up, bytes).is_ok_and(|header| header.kind == CONTROL)
+                && bytes.get(HEADER_LEN..HEADER_LEN + 2) == Some(&[5, 0][..])
+        })
+        .count();
+    assert_eq!(probes, 1);
+}
+
 #[test]
 fn sequenced_push_resubscribes_as_soon_as_a_renewed_lease_is_confirmed() {
     use crate::net::udp::{
