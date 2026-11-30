@@ -938,7 +938,10 @@ fn snapshot(state: &mut AppState) -> Value {
             out["building"] = json!({
                 "id": id,
                 "name": ui_name(object, type_name, csf),
-                "factory": object.is_some_and(|object| object.factory_type().is_some()),
+                // A unit factory: a construction yard has no primary or rally point.
+                "factory": object.and_then(|object| object.factory_type()).is_some_and(
+                    |factory| factory != crate::rules::object_type::FactoryType::BuildingType
+                ),
             });
         }
         let owner = crate::app::input::commands::preferred_local_owner_name(match_state)
