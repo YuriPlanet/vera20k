@@ -818,6 +818,19 @@ impl RuleSet {
         for (name, art, image) in processed.projectile_art_states() {
             if let Some(projectile) = rules.projectile_mut(name) {
                 art.apply_to(image, projectile);
+                if !projectile.rotates
+                    && projectile.anim_low == 0
+                    && projectile.anim_high == 0
+                    && projectile.bullet_type_ext.anim_length > 1
+                    && projectile.anim_rate == 0
+                {
+                    // P1 0x1001AFC7 would divide by zero. Warn at final
+                    // Rules/ART binding and retain each facing's first frame.
+                    log::warn!(
+                        "Projectile {name}: rotating AnimLength={} has AnimRate=0; using the first frame of each facing",
+                        projectile.bullet_type_ext.anim_length
+                    );
+                }
             }
         }
         for (name, (airburst, shrapnel)) in processed.projectile_weapon_states() {

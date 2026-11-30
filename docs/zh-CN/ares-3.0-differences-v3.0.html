@@ -3931,7 +3931,7 @@
 <p><strong><code>artmd.ini [ProjectileImage]►AnimRate=</code></strong>（整数，帧）</p>
 <p><strong><code>artmd.ini [ProjectileImage]►Rotates=yes</code></strong>、<strong><code>AnimLow=</code></strong>、<strong><code>AnimHigh=</code></strong>（关联设置）</p>
 <p class="dll-evidence" data-dll-kind="verified"><strong>Ares 3.0p1 DLL 指令</strong> DLL 弹体绘制钩子 <code>0x468000</code> 对不旋转的造型及启用普通帧区间的弹体走其他分支。旋转且 <code>AnimLength&gt;1</code> 时，<code>0x1001AFC7</code> 以 <code>AnimRate</code> 字节为除数。该字节为零才触发除零，例如填写 <code>0</code> 或截断后为零的 <code>256</code>。VERA 在这条边界返回当前朝向的第一帧。对照<a href="../../src/sim/projectile.rs">抛射体帧选择</a>。</p>
-<p><strong>VERA现状：</strong> <code>AnimLow</code> 或 <code>AnimHigh</code> 读入后不为零时，沿用抛射体普通动画的帧序列。两项均为零且使用旋转动画时，<code>AnimRate=0</code> 会显示当前朝向的第一帧。<code>AnimRate</code> 默认 <code>0</code>，读取时只保留低 8 位，所以 <code>AnimRate=256</code> 也按 <code>0</code> 处理。<code>AnimLength</code> 未填写时按每个朝向一帧处理。多帧动画按游戏帧选取画面，可能从中间帧开始。</p>
+<p><strong>VERA现状</strong> 关闭 Ares 后显式配置的 <code>AnimLength&gt;1</code> 同样细分朝向。普通 <code>AnimLow</code>、<code>AnimHigh</code> 仍先处理。末段字节为 0 时会在载入时记录警告，并显示该朝向的第一帧，包含 <code>AnimRate=0</code> 及截断后等价的 <code>256</code>。P1 对这两个无效值都会触发整数除零。</p>
 <p>见<a href="https://ares-developers.github.io/Ares-docs/new/projectiles/animations.html">官方抛射体动画说明</a>
 及<a href="../../src/rules/ares_bullet_type.rs">旋转动画选帧</a>、<a href="../../src/sim/projectile.rs">普通动画条件</a>。</p>
 <p><a href="#ares-index-difference">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>

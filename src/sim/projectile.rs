@@ -3227,10 +3227,10 @@ pub fn projectile_shp_frame(
     use native_math::{atan, d};
     // FCHS of the velocity Y, `Math::atan2 @ 0x004CAE30`.
     let angle = atan(X::neg(d(velocity.y)), d(velocity.x));
-    let facing = if ares {
-        // Ares BulletClass_GetAnimFrame (1001A840, hook 0x468000) replaces
+    let facing = if ares || projectile_type.bullet_type_ext.anim_length > 1 {
+        // P1 BulletClass_GetAnimFrame (0x1001AF30, hook 0x468000) replaces
         // the body with its own word, 0x3FFF less the truncated angle times
-        // 65535/2pi (1001A894..1001A8BB, constant 10097DB8), whose bucket can
+        // 65535/2pi (0x1001AF84..0x1001AF99, constant 0x10098E48), whose bucket can
         // differ at the edges; then AnimLength gives each facing its frames.
         const ARES_FACING_SCALE: crate::util::native_x87::NativeF64Bits =
             crate::util::native_x87::NativeF64Bits::from_bits(0x40c4_5f1c_0e99_5ab9);
@@ -3821,7 +3821,7 @@ mod tests {
         assert_eq!(projectile.visual.runtime_countdown, 3);
     }
 
-    /// Ares BulletClass_GetAnimFrame (1001A840, hook 0x468000): with
+    /// P1 BulletClass_GetAnimFrame (0x1001AF30, hook 0x468000): with
     /// `AnimLength=3` facing 20 owns frames 60..62, stepped every `AnimRate`
     /// frames of the frame counter.
     #[test]
@@ -3839,6 +3839,25 @@ mod tests {
         );
         let frame = |counter| projectile_shp_frame(store.get(id).unwrap(), &kind, counter, true);
         assert_eq!([frame(0), frame(3), frame(5), frame(6)], [60, 61, 62, 60]);
+    }
+
+    #[test]
+    fn authored_rotating_projectile_keeps_each_facing_on_zero_rate_without_ares() {
+        let _stock = crate::rules::ares_switch::read_ares_way(false);
+        let mut store = ProjectileStore::new();
+        let id = store.spawn(1, spawn(ProjectileTarget::Cell { rx: 0, ry: 0 }));
+        let projectile = store.get(id).unwrap();
+        for (rate, expected) in [(2, [60, 61, 62]), (0, [60; 3]), (256, [60; 3])] {
+            let ini = crate::rules::ini_parser::IniFile::from_str(&format!(
+                "[P]\nImage=P\nRotates=yes\nAnimRate={rate}\nAnimLength=3\n",
+            ));
+            let section = ini.section("P").unwrap();
+            let kind = crate::rules::projectile_type::ProjectileType::from_ini_section(
+                "P", section, Some(section),
+            );
+            let frames = [0, 3, 5].map(|frame| projectile_shp_frame(projectile, &kind, frame, false));
+            assert_eq!(frames, expected, "AnimRate={rate}");
+        }
     }
 
     #[test]

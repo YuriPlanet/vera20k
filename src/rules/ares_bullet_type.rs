@@ -48,7 +48,7 @@ pub(crate) struct BulletTypeExtRules {
     pub(crate) ignores_firestorm: bool,
     /// `AnimLength` (`+0x44`, Valueable<int>, 0): above one, each of a
     /// rotating projectile's 32 facings owns this many frames, which play at
-    /// `AnimRate` (BulletClass_GetAnimFrame, Ares.dll 1001A840, hook
+    /// `AnimRate` (P1 BulletClass_GetAnimFrame, 0x1001AF30, hook
     /// 0x468000).
     pub(crate) anim_length: i32,
     /// `Splits` (`+0x1C`, Valueable<bool>, false): split children target
@@ -100,13 +100,19 @@ impl BulletTypeExtRules {
             section.read_ares_nullable_leptons("BallisticScatter.Min", ext.ballistic_scatter_min);
         ext.ballistic_scatter_max =
             section.read_ares_nullable_leptons("BallisticScatter.Max", ext.ballistic_scatter_max);
-        ext.anim_length = section.read_ares_int("AnimLength", ext.anim_length);
+        ext.read_anim_length(section);
         ext.read_airburst(section);
         // Retail projectiles already set the TS key.
         ext.ignores_firestorm = crate::rules::ares_switch::not_ares_read(|| {
             section.read_bool("IgnoresFirestorm", ext.ignores_firestorm)
         });
         ext
+    }
+
+    /// P1 0x10019BB3..0x10019BC1, BulletTypeExt+0x44.
+    pub(crate) fn read_anim_length(&mut self, section: &IniSection) {
+        let _builtin = crate::rules::ares_switch::not_ares_reads();
+        self.anim_length = section.read_ares_int("AnimLength", self.anim_length);
     }
 
     /// P1 BulletTypeExt 10019B2A..10019B88 reads the airburst settings.
@@ -125,7 +131,7 @@ impl BulletTypeExtRules {
     }
 
     /// A rotating projectile's frame for the 32-step table frame `facing`
-    /// (BulletClass_GetAnimFrame, Ares.dll 1001A840, hook 0x468000): with
+    /// (P1 BulletClass_GetAnimFrame, 0x1001AF30, hook 0x468000): with
     /// `AnimLength` above one, `facing * AnimLength + (frame / AnimRate) %
     /// AnimLength`, else `facing`. `AnimRate=0` divides by zero in the DLL
     /// (an integer fault); VERA keeps each facing's first frame instead.

@@ -499,6 +499,7 @@ impl ProjectileType {
                     ignores_firestorm: section.read_bool("IgnoresFirestorm", false),
                     ..Default::default()
                 };
+                ext.read_anim_length(section);
                 ext.read_airburst(section);
                 ext
             },
