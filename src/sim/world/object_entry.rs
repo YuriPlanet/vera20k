@@ -2794,13 +2794,13 @@ mod tests {
             crate::sim::slave_manager::SlaveLink::for_test(Some(hut), Vec::new());
         let slav = sim.intern("SLAV");
         let manager = |slaves: &[u64]| {
-            Some(Box::new(crate::sim::slave_manager::SlaveManager::new(
+            Box::new(crate::sim::slave_manager::SlaveManager::new(
                 slav,
                 slaves.iter().copied().map(Some),
                 0,
                 0,
                 0,
-            )))
+            ))
         };
         sim.substrate
             .entities
