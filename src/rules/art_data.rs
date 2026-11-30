@@ -914,8 +914,8 @@ pub const fn anim_translucency_source_alpha(draw_bits: u32) -> f32 {
 }
 
 fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
-    // The Ares AnimTypeExt keys are read only for Rules read the Ares way.
     let ares_way = crate::rules::ares_switch::ares_way();
+    let is_veins = section.read_bool("IsVeins", false);
     // `End=`/`LoopEnd=` stay unresolved until the image loads; `None` marks an
     // absent key.
     let explicit_end = section
@@ -966,7 +966,11 @@ fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
         ares_make_infantry_owner: crate::rules::ares_switch::not_ares_read(|| {
             crate::rules::ares_warhead::HouseSelector::Invoker.read(section, "MakeInfantryOwner")
         }),
-        ares_custom_palette: if ares_way {
+        // P1 AnimTypeExt 0x1000A536..0x1000A544 stores the palette even
+        // for IsVeins: projectile draw 0x468379 can still use its Convert.
+        // In the stock-form reader this retains the key for that projectile arm.
+        ares_custom_palette: if ares_way || is_veins {
+            let _built_in = (!ares_way).then(crate::rules::ares_switch::not_ares_reads);
             crate::rules::ares_switch::ares_read(|| {
                 section.read_name("CustomPalette", 2048).map(str::to_owned)
             })
@@ -1003,7 +1007,7 @@ fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
         min_z_vel: section.read_double_bits("MinZVel", ANIM_MIN_Z_VEL_DEFAULT),
         max_xy_vel: section.read_double_bits("MaxXYVel", ANIM_MAX_XY_VEL_DEFAULT),
         is_meteor: section.read_bool("IsMeteor", false),
-        is_veins: section.read_bool("IsVeins", false),
+        is_veins,
         is_flaming_guy: section.read_bool("IsFlamingGuy", false),
         scorch: section.read_bool("Scorch", false),
         crater: section.read_bool("Crater", false),

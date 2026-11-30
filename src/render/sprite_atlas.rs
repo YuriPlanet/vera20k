@@ -1689,10 +1689,10 @@ impl AresCustomPalettes {
     /// into the theater extension and opens the name as written, adding no
     /// `.pal`. A file that does not load leaves the Convert unset.
     ///
-    /// A bullet's Image must name an existing AnimType: Find `1000D3E0`
-    /// searches only AnimTypeClass's array, and a miss keeps the stock arms.
-    /// An `IsVeins=yes` anim takes the player's scheme at `0x42312A` and
-    /// never reaches hook `0x4232CE`.
+    /// At P1 `0x468379 -> 0x1001AEA0 -> 0x10019A50`, a bullet's Image
+    /// must name a registered AnimType with a Convert. This lookup never tests
+    /// IsVeins. Drawing the animation itself takes the player's scheme at
+    /// `0x42312A` and skips the `0x4232CE` palette hook.
     fn register(
         &mut self,
         key: &ShpSpriteKey,
@@ -1737,7 +1737,9 @@ impl AresCustomPalettes {
         }
         let Some(name) = anim
             .and_then(|anim| art?.anim_runtime_config(anim))
-            .filter(|config| !config.is_veins)
+            .filter(|config| {
+                key.palette_context != ShpPaletteContext::GlobalAnim || !config.is_veins
+            })
             .and_then(|config| config.custom_palette())
         else {
             return;
