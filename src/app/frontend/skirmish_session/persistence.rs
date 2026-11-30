@@ -189,6 +189,10 @@ impl MultiplayerSetupSnapshot {
                         "HarvesterTruce",
                         yes_no(session.harvester_truce).to_string(),
                     ),
+                    (
+                        "NoHarvesterAutoAttack",
+                        yes_no(session.no_harvester_auto_attack).to_string(),
+                    ),
                 ]
                 .map(|(key, value)| (key.to_string(), value)),
             );
@@ -197,7 +201,7 @@ impl MultiplayerSetupSnapshot {
     }
 
     /// Apply this snapshot to raw `VERA.INI` bytes without rewriting any
-    /// unrelated byte. All seventeen keys, and Skirmish's five VERA keys
+    /// unrelated byte. All seventeen keys, and Skirmish's six VERA keys
     /// after them, are composed into one output buffer.
     pub fn update_ini_bytes(&self, content: &[u8]) -> Vec<u8> {
         let updates = self.ini_updates();
@@ -247,6 +251,9 @@ pub fn read_setup_snapshot(
         session.fog_of_war = section.read_bool("FogOfWar", session.fog_of_war);
         session.multi_engineer = section.read_bool("MultiEngineer", session.multi_engineer);
         session.harvester_truce = section.read_bool("HarvesterTruce", session.harvester_truce);
+        // VERA's own option beside them.
+        session.no_harvester_auto_attack =
+            section.read_bool("NoHarvesterAutoAttack", session.no_harvester_auto_attack);
     }
     Ok(snapshot)
 }
@@ -304,6 +311,7 @@ mod tests {
             fog_of_war: true,
             multi_engineer: true,
             harvester_truce: true,
+            no_harvester_auto_attack: true,
         };
         snapshot.session = Some(session);
         let updated = snapshot.update_ini_bytes(b"");
@@ -457,7 +465,8 @@ Credits=10000\r\nUnitCount=10\r\nShortGame=no\r\nSuperWeaponsAllowed=yes\r\n\
 BuildOffAlly=yes\r\nMCVRepacks=yes\r\nCratesAppear=yes\r\nSlot01=6,8,1\r\n\
 Slot02=1,-2,-2\r\nSlot03=1,-2,-2\r\nSlot04=1,-2,-2\r\n\
 Slot05=1,-2,-2\r\nSlot06=1,-2,-2\r\nSlot07=1,-2,-2\r\n\
-TechLevel=10\r\nBases=yes\r\nFogOfWar=no\r\nMultiEngineer=no\r\nHarvesterTruce=no\r\n";
+TechLevel=10\r\nBases=yes\r\nFogOfWar=no\r\nMultiEngineer=no\r\nHarvesterTruce=no\r\n\
+NoHarvesterAutoAttack=no\r\n";
         assert_eq!(output, expected);
     }
 

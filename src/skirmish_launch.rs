@@ -499,6 +499,12 @@ pub struct SkirmishLaunchOptions {
     pub tiberium_grows: bool,
     pub multi_engineer: bool,
     pub harvester_truce: bool,
+    /// VERA's No Harvester Auto-Attack ([`GameOptions::no_harvester_auto_attack`]).
+    /// Left out while off, so a room without it sends the options it sent
+    /// before the option; a game or lobby from before it cannot read options
+    /// that carry it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_harvester_auto_attack: bool,
     pub ally_change_allowed: bool,
     /// VERA's room bans. Left out when empty, so a room without bans sends
     /// the same options as before them.
@@ -646,6 +652,7 @@ impl Default for SkirmishLaunchOptions {
             tiberium_grows: defaults.tiberium_grows,
             multi_engineer: defaults.multi_engineer,
             harvester_truce: defaults.harvester_truce,
+            no_harvester_auto_attack: defaults.no_harvester_auto_attack,
             ally_change_allowed: defaults.ally_change_allowed,
             bans: RoomBans::default(),
             teams: None,
@@ -683,6 +690,7 @@ impl SkirmishLaunchOptions {
             tiberium_grows: options.tiberium_grows,
             multi_engineer: options.multi_engineer,
             harvester_truce: options.harvester_truce,
+            no_harvester_auto_attack: options.no_harvester_auto_attack,
             ally_change_allowed: options.ally_change_allowed,
             bans: options.bans,
             teams: None,
@@ -706,6 +714,7 @@ impl SkirmishLaunchOptions {
             tiberium_grows: self.tiberium_grows,
             multi_engineer: self.multi_engineer,
             harvester_truce: self.harvester_truce,
+            no_harvester_auto_attack: self.no_harvester_auto_attack,
             ally_change_allowed: self.ally_change_allowed,
             bans: self.bans,
             starting_credits: self.starting_credits,
@@ -733,7 +742,8 @@ pub struct RoomOptions {
 /// (`Dialog0xC2__DlgProc`, `0x0078F7F0`) handles but YR's skirmish and room
 /// dialogs never show: Tech Level, Bases (`0x00A8B258`), Fog of War
 /// (`0x00A8B31F`), Multi-Engineer (`0x00A8B26C`) and Harvester Truce
-/// (`0x00A8B31D`). VERA's Game Options show them.
+/// (`0x00A8B31D`). VERA's Game Options show them, with VERA's own No
+/// Harvester Auto-Attack beside Harvester Truce.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionOptions {
     pub tech_level: i32,
@@ -741,6 +751,8 @@ pub struct SessionOptions {
     pub fog_of_war: bool,
     pub multi_engineer: bool,
     pub harvester_truce: bool,
+    /// VERA's; no rules key seeds it ([`GameOptions::no_harvester_auto_attack`]).
+    pub no_harvester_auto_attack: bool,
 }
 
 /// C2's Short Game click (`Dialog0xC2__DlgProc`, `0x0078FB8D..0x0078FBB0`):
@@ -792,6 +804,7 @@ impl SkirmishLaunchOptions {
             fog_of_war: self.fog_of_war,
             multi_engineer: self.multi_engineer,
             harvester_truce: self.harvester_truce,
+            no_harvester_auto_attack: self.no_harvester_auto_attack,
         }
     }
 
@@ -801,6 +814,7 @@ impl SkirmishLaunchOptions {
         self.fog_of_war = session.fog_of_war;
         self.multi_engineer = session.multi_engineer;
         self.harvester_truce = session.harvester_truce;
+        self.no_harvester_auto_attack = session.no_harvester_auto_attack;
     }
 }
 

@@ -772,6 +772,7 @@
           },
           "mcv_redeploy": true,
           "multi_engineer": false,
+          "no_harvester_auto_attack": true,
           "queue": [
             "Player28",
             "Player29"

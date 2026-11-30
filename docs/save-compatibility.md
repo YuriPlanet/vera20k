@@ -96,13 +96,18 @@ merged writer's layout `0xC3475E7D`, which v0.4.3 released, stores that
 setting beside the warp-out flag; a later save preserves which effect last
 wrote the flag.
 
-The current writer's layout `0x990DEC1E` adds what Wasm modules set on a
+The `91a672bbb` writer's layout `0x990DEC1E` adds what Wasm modules set on a
 house's production (RFC 0001 0.3.0): each house's `IgnorePrerequisites` and
 `InstantProduction`, the rules a module changed during the match, and the
 types a `ProductionAllowed` answer let past the gates. v0.4.3 and older saves
 convert with all three empty, since no module had set them. It also stores the
 cell each unit's `SensorsSight=` circle sits at. Converted units have none, so
 the game looks for each circle at the unit's last Unlimbo or PerCell cell.
+
+The current writer's layout `0xD9EF86C1` adds VERA's
+[No Harvester Auto-Attack](no-harvester-auto-attack.md) match option
+(`GameOptions::no_harvester_auto_attack`). Every older save converts with it
+off, as those matches played.
 
 Run the menu and compatibility tests with this command.
 

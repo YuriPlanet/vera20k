@@ -1205,7 +1205,45 @@ impl ScenarioSession {
         rules: &crate::rules::ruleset::RuleSet,
         interner: &crate::sim::intern::StringInterner,
     ) -> Vec<InternedId> {
-        if !self.harvester_immune {
+        Self::harvester_unit_ids(self.harvester_immune, rules, interner)
+    }
+
+    /// VERA's No Harvester Auto-Attack ([`GameOptions::no_harvester_auto_attack`]),
+    /// which a match plays only where it plays its room's options, as the
+    /// session's Harvester Truce reaches bit `0x800` only there
+    /// ([`ScenarioDescriptor::with_authored_special_flags`]); a campaign
+    /// never plays it.
+    pub const fn no_harvester_auto_attack(&self) -> bool {
+        self.rule_policy.uses_room_options() && self.game_options.no_harvester_auto_attack
+    }
+
+    /// Whether automatic target picks leave harvesters out: bit `0x800`'s
+    /// pick gates, which VERA's No Harvester Auto-Attack also turns on,
+    /// without the bit's damage skip.
+    pub const fn spares_harvesters_from_auto_targeting(&self) -> bool {
+        self.harvester_immune || self.no_harvester_auto_attack()
+    }
+
+    /// The `HarvesterUnit=` types no automatic target pick takes while
+    /// [`Self::spares_harvesters_from_auto_targeting`]; empty otherwise.
+    pub fn untargeted_harvester_types(
+        &self,
+        rules: &crate::rules::ruleset::RuleSet,
+        interner: &crate::sim::intern::StringInterner,
+    ) -> Vec<InternedId> {
+        Self::harvester_unit_ids(
+            self.spares_harvesters_from_auto_targeting(),
+            rules,
+            interner,
+        )
+    }
+
+    fn harvester_unit_ids(
+        on: bool,
+        rules: &crate::rules::ruleset::RuleSet,
+        interner: &crate::sim::intern::StringInterner,
+    ) -> Vec<InternedId> {
+        if !on {
             return Vec::new();
         }
         rules
@@ -2411,6 +2449,11 @@ impl ScenarioSession {
         opts.game_speed.hash(hasher);
         opts.ai_difficulty.hash(hasher);
         opts.ai_players.hash(hasher);
+        // VERA's own option, folded only while on, so a match without it
+        // hashes as it did before the option.
+        if opts.no_harvester_auto_attack {
+            b"no-harvester-auto-attack-v1".hash(hasher);
+        }
     }
 
     /// Scenario+34B4 (`[Basic] IgnoreGlobalAITriggers=`): the computer's

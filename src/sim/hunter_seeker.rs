@@ -106,10 +106,13 @@ impl crate::sim::world::Simulation {
             let Some(ty) = self.interner.object_type(candidate.type_ref(), rules) else {
                 continue;
             };
+            // HarvesterImmune skips `Harvester=` units, as stock's pick does
+            // (`0x004CFFB1..0x004CFFD6`); VERA's No Harvester Auto-Attack
+            // leaves them out too.
             if ty.invisible
                 || !ty.legal_target
                 || ty.hunter_seeker_ignored()
-                || (self.session.harvester_immune()
+                || (self.session.spares_harvesters_from_auto_targeting()
                     && candidate.category() == EntityCategory::Unit
                     && ty.harvester)
             {

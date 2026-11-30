@@ -263,6 +263,8 @@ struct StockRoomSettings {
     tiberium_grows: bool,
     multi_engineer: bool,
     harvester_truce: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    no_harvester_auto_attack: bool,
     ally_change_allowed: bool,
     #[serde(
         default,

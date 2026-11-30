@@ -23,7 +23,7 @@ pub(crate) use service::{
 };
 mod team_menus;
 mod teams;
-pub(crate) use teams::{lobby_refused_building_queue, lobby_refused_option, starts_needed};
+pub(crate) use teams::{lobby_refused_newest_option, lobby_refused_option, starts_needed};
 pub(crate) mod view;
 mod wol;
 pub(crate) use actions::{
