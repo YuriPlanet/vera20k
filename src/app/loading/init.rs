@@ -3644,7 +3644,11 @@ fn load_map_first_step(
                             // constructor now mutate the same Simulation identity that reaches gameplay.
                             let (mut staged_simulation, scenario_prefix_projection) = bootstrap_rng
                                 .into_fresh_staged_simulation(&scenario_descriptor, fresh_prefix)?;
-                            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+                            #[cfg(all(
+                                feature = "wasm",
+                                target_arch = "wasm32",
+                                target_os = "unknown"
+                            ))]
                             crate::util::memory_stage::log("the staged simulation");
                             install_startup_session_mode(&mut staged_simulation, &startup);
                             if let Some(native_id_prefix) = startup.native_id_prefix() {
@@ -3729,7 +3733,11 @@ fn load_map_first_step(
                             None,
                         ),
                     };
-                            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+                            #[cfg(all(
+                                feature = "wasm",
+                                target_arch = "wasm32",
+                                target_os = "unknown"
+                            ))]
                             crate::util::memory_stage::log("the resolved terrain");
                             let materialized_dimensions = resolved_terrain
                                 .as_ref()

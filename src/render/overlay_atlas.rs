@@ -521,7 +521,10 @@ struct RenderedOverlay {
 /// Loads SHP sprites for each unique overlay type and packs into a GPU texture.
 /// Returns None if no overlays can be rendered.
 // The browser build hands the overlay atlas's rubble shadows over in a crate type.
-#[cfg_attr(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"), allow(private_interfaces))]
+#[cfg_attr(
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+    allow(private_interfaces)
+)]
 pub fn build_overlay_atlas(
     gpu: &GpuContext,
     batch: &BatchRenderer,

@@ -1389,7 +1389,11 @@ fn browser_effect_names(
         .flat_map(|object| crate::render::sprite_atlas_demand::object_anim_names(rules, object));
     let mut grown = names;
     for name in demand.live.iter().cloned().chain(object_anims) {
-        if !atlas.effects.deferred.contains_key(&name.to_ascii_uppercase()) {
+        if !atlas
+            .effects
+            .deferred
+            .contains_key(&name.to_ascii_uppercase())
+        {
             continue;
         }
         // Looked for now, found or not: it asks for no growth again.

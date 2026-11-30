@@ -257,10 +257,16 @@ mod tests {
         let model = Arc::new(lazy(&glb));
         let skeleton = model.admission();
         assert_eq!(skeleton.body_bounds(), full.body_bounds());
-        assert_eq!(skeleton.part(ModelPart::Turret(0)), full.part(ModelPart::Turret(0)));
+        assert_eq!(
+            skeleton.part(ModelPart::Turret(0)),
+            full.part(ModelPart::Turret(0))
+        );
         assert!(skeleton.meshes[0].primitives[0].indices.is_empty());
         end_binding([&model, &model].into_iter());
-        assert!(model.admission.lock().unwrap().is_none(), "skeleton dropped");
+        assert!(
+            model.admission.lock().unwrap().is_none(),
+            "skeleton dropped"
+        );
         assert!(!model.is_decoded());
         assert_eq!(*model.drawn(), Arc::new(full));
         let first = Arc::as_ptr(model.drawn());

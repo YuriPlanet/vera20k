@@ -250,12 +250,8 @@ fn admit_declared_model(
                 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
                 Ok(model) => {
                     let digest = fnv1a64(bytes);
-                    let lazy = lazy_model::LazyModel::admitting(
-                        decl.file.clone(),
-                        source,
-                        digest,
-                        model,
-                    );
+                    let lazy =
+                        lazy_model::LazyModel::admitting(decl.file.clone(), source, digest, model);
                     Some((Arc::new(lazy), digest))
                 }
                 Err(error) => {

@@ -211,6 +211,12 @@ const PANIC_PINS: &[(&str, &str, usize, &str)] = &[
         "binary search splits only after getting its midpoint entry; every entry range is checked against the archive length",
     ),
     (
+        "assets/mix_archive/external.rs",
+        "index",
+        1,
+        "a chunk read takes the smaller of a piece and the bytes the entry has left, and its buffer is the smaller of a piece and the whole entry",
+    ),
+    (
         "assets/mix_crypto.rs",
         "index",
         2,

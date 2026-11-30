@@ -173,7 +173,9 @@ impl Drop for ExternalMix {
             .entries
             .iter()
             .filter_map(|slot| slot.get()?.as_ref())
-            .fold((0, 0), |(count, bytes), kept| (count + 1, bytes + kept.len()));
+            .fold((0, 0), |(count, bytes), kept| {
+                (count + 1, bytes + kept.len())
+            });
         KEPT_ENTRIES.fetch_sub(count, Ordering::Relaxed);
         KEPT_BYTES.fetch_sub(bytes, Ordering::Relaxed);
     }
@@ -580,7 +582,10 @@ mod tests {
         let kept = read_stats();
         assert!(near(kept.kept_bytes, before.kept_bytes + BIG));
         // A share of an unread entry is counted as read, not kept.
-        assert_eq!(external.get_shared_by_id(2).map(|bytes| bytes.len()), Some(BIG));
+        assert_eq!(
+            external.get_shared_by_id(2).map(|bytes| bytes.len()),
+            Some(BIG)
+        );
         let shared = read_stats();
         assert!(near(shared.kept_bytes, before.kept_bytes + BIG));
         assert!(shared.shared_bytes >= before.shared_bytes + BIG);
@@ -605,13 +610,32 @@ mod tests {
         assert!(external.get_shared_by_id(named).is_some());
         let since = take_kept_since(usize::MAX);
         assert!(since.largest.contains(&("KEPT_NAMED.SHP".to_owned(), 5)));
-        assert!(since.largest.contains(&("entry 00000007 of an archive".to_owned(), 9)));
-        assert!(since.by_extension.iter().any(|(extension, ..)| extension == "shp"));
-        assert!(since.by_extension.iter().any(|(extension, ..)| extension == "?"));
+        assert!(
+            since
+                .largest
+                .contains(&("entry 00000007 of an archive".to_owned(), 9))
+        );
+        assert!(
+            since
+                .by_extension
+                .iter()
+                .any(|(extension, ..)| extension == "shp")
+        );
+        assert!(
+            since
+                .by_extension
+                .iter()
+                .any(|(extension, ..)| extension == "?")
+        );
         assert!(since.entries >= 2 && since.bytes >= 14);
         // Taken once: the next stage starts empty of these.
         let next = take_kept_since(usize::MAX);
-        assert!(!next.largest.iter().any(|(name, _)| name == "KEPT_NAMED.SHP"));
+        assert!(
+            !next
+                .largest
+                .iter()
+                .any(|(name, _)| name == "KEPT_NAMED.SHP")
+        );
     }
 
     #[test]
@@ -624,10 +648,16 @@ mod tests {
         assert_eq!(arc.as_ptr(), pointer);
         // A kept entry's share is the kept allocation itself.
         let kept = external.get_by_id(2).unwrap().as_ptr();
-        assert_eq!(external.get_shared_by_id(2).unwrap().into_arc().as_ptr(), kept);
+        assert_eq!(
+            external.get_shared_by_id(2).unwrap().into_arc().as_ptr(),
+            kept
+        );
         // A view into an archive in memory is copied out.
         let in_memory = MixArchive::from_bytes(archive(&[(3, b"view")])).unwrap();
-        assert_eq!(&in_memory.get_shared_by_id(3).unwrap().into_arc()[..], b"view");
+        assert_eq!(
+            &in_memory.get_shared_by_id(3).unwrap().into_arc()[..],
+            b"view"
+        );
     }
 
     #[test]
@@ -643,7 +673,15 @@ mod tests {
         // A kept entry's reread shares the kept bytes and reads nothing.
         let kept = external.get_by_id(2).unwrap().as_ptr();
         let read = fake::bytes_read(file);
-        assert_eq!(external.get_reread_by_id(2).unwrap().read().unwrap().as_ptr(), kept);
+        assert_eq!(
+            external
+                .get_reread_by_id(2)
+                .unwrap()
+                .read()
+                .unwrap()
+                .as_ptr(),
+            kept
+        );
         assert_eq!(fake::bytes_read(file), read);
         assert!(external.get_reread_by_id(3).is_none());
     }

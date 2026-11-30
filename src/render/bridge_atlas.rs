@@ -108,7 +108,10 @@ fn needed_bridge_body_names(overlay_names: &BTreeMap<u8, String>) -> HashSet<&st
 }
 
 // The browser build hands the overlay atlas's rubble shadows over in a crate type.
-#[cfg_attr(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"), allow(private_interfaces))]
+#[cfg_attr(
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+    allow(private_interfaces)
+)]
 pub fn build_bridge_atlas(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
