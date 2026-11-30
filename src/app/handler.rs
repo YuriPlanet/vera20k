@@ -1747,8 +1747,14 @@ impl ApplicationHandler for App {
         }
         // The browser's window size and pointer positions in render pixels
         // (`browser_render_scale`); events startup held arrive here again.
+        // The mouse events a touch maps to come back through here from a
+        // touch already in render pixels, so they pass as they are.
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        let event = crate::browser_render_scale::event(event);
+        let event = if self.dispatching_touch {
+            event
+        } else {
+            crate::browser_render_scale::event(event)
+        };
         // The hidden window only waits for its network goodbyes to finish.
         if self
             .state
