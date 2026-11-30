@@ -61,7 +61,17 @@ impl CrewTypeRules {
             section.read_ares_nullable_int("Crew.EngineerChance", self.engineer_chance);
     }
 
-    /// Ares GetCrewCount1004C870; negative leaves the original6F3950 result.
+    /// An Aircraft can opt into the survivor transaction with effective
+    /// retained rules. Negative counts/chances still request native defaults.
+    pub(crate) fn has_aircraft_survivor_overrides(&self) -> bool {
+        self.pilots >= 0
+            || self.pilot_chances.iter().any(|&chance| chance >= 0)
+            || self.passenger_chances.iter().any(|&chance| chance >= 0)
+            || self.side_pilots.iter().any(Option::is_some)
+            || self.technician_chance.is_some()
+    }
+
+    /// Ares 3.0p1 0x6F3950 -> 0x1004D4D0; negative uses the Crewed byte.
     pub(crate) fn pilot_count(&self, native_default: i32) -> i32 {
         if self.pilots >= 0 {
             self.pilots

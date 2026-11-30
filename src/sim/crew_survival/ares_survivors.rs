@@ -225,6 +225,10 @@ impl Simulation {
                 unit.driver_killed()
                     || (unit.seldom.capture_infantry_type_index.get() >= 0
                         && unit.seldom.ares.vehicle_driver.captured().owner().is_some())
+                    || (unit.category() == EntityCategory::Aircraft
+                        && self.entity_object_type(unit, rules).is_some_and(|object| {
+                            object.crew_rules().has_aircraft_survivor_overrides()
+                        }))
             })
     }
 

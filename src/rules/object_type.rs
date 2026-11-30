@@ -598,6 +598,9 @@ pub struct ObjectType {
     /// `0x005241FB`): the corpse anims its Die1..Die5 completion picks from
     /// (`0x00520BC6`). Empty for other classes; no retail infantry sets it.
     pub dead_bodies: Vec<String>,
+    /// InfantryType `DeathAnims=`: zero-based by InfDeath, with slot 0 as
+    /// fallback (518460..51848A). Empty for other classes.
+    pub death_anims: Vec<String>,
     /// An InfantryType's `NotHuman=` (`+0xEAD`, read at `0x005243D2`,
     /// constructor 0 at `0x0052375A`): a death completion with no own
     /// `DeadBodies=` leaves no `[General] DeadBodies=` corpse (`0x00520C42`).
@@ -1668,7 +1671,7 @@ pub struct ObjectType {
     /// such a type answers its Jumpjet's impact notice (`0x0074619D`).
     pub crashable: bool,
     /// Ares TypeExt+323/+324: the optional Aircraft Crashable override,
-    /// independent of original Unit TechnoType+D95 (10048CB5..10048CDB).
+    /// independent of original Unit TechnoType+D95 (P1 10049911..1004992B).
     aircraft_crashable: Option<bool>,
     /// Ares TypeExt+150 `IronCurtain.Modifier` and +158
     /// `ForceShield.Modifier` (constructor 1.0), projected from the retained

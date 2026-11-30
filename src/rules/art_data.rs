@@ -961,11 +961,11 @@ fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
         phobos_make_infantry_owner: crate::rules::ares_switch::not_ares_read(|| {
             crate::rules::ares_warhead::HouseSelector::Victim.read(section, "MakeInfantryOwner")
         }),
-        ares_make_infantry_owner: if ares_way {
+        // P1 AnimTypeExt 1000A51A..1000A52C, also used by the built-in
+        // InfantryType DeathAnims path.
+        ares_make_infantry_owner: crate::rules::ares_switch::not_ares_read(|| {
             crate::rules::ares_warhead::HouseSelector::Invoker.read(section, "MakeInfantryOwner")
-        } else {
-            crate::rules::ares_warhead::HouseSelector::Invoker
-        },
+        }),
         ares_custom_palette: if ares_way {
             crate::rules::ares_switch::ares_read(|| {
                 section.read_name("CustomPalette", 2048).map(str::to_owned)

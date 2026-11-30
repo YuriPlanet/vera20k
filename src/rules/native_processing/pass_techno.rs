@@ -181,7 +181,8 @@ impl RulesPassProcessor {
                 }
                 // Installed suffix hooks716123/716132 ->10040DF0 ->1003DEC0
                 // reach the common TechnoType extension before subclass reads.
-                if ares_way {
+                if ares_way || family == RulesTypeFamily::Aircraft {
+                    let _built_in = (!ares_way).then(crate::rules::ares_switch::not_ares_reads);
                     let _ares = crate::rules::ares_switch::ares_reads();
                     //1003E01B sizes to the live Side array;1003E040..1003E070
                     // reads each Survivor.Side%u through Infantry Find only.
@@ -199,6 +200,9 @@ impl RulesPassProcessor {
                         })
                         .collect::<Vec<_>>();
                     self.family_mut(family)[index].crew.read_pass(&raw, &pilots);
+                }
+                if ares_way {
+                    let _ares = crate::rules::ares_switch::ares_reads();
                     // 1003E093..1003E0F1 and on: the prerequisite lists after
                     // the Survivor reads. List 0 is the type's own `Prerequisite`.
                     let member = &mut self.family_mut(family)[index];
@@ -233,8 +237,18 @@ impl RulesPassProcessor {
                             }
                         },
                     );
+                }
+                if ares_way || family == RulesTypeFamily::Aircraft {
+                    let _built_in = (!ares_way).then(crate::rules::ares_switch::not_ares_reads);
+                    let member = &mut self.family_mut(family)[index];
+                    // P1 1003F74D keeps presence independent of the stock
+                    // TechnoType Crashable byte used by the Unit receiver.
                     member.aircraft_crashable =
                         raw.read_ares_nullable_bool("Crashable", member.aircraft_crashable);
+                }
+                if ares_way {
+                    let _ares = crate::rules::ares_switch::ares_reads();
+                    let member = &mut self.family_mut(family)[index];
                     // TechnoTypeExt Initialize (1003DEC0) and the chain's
                     // LoadFromINIFile reads (1003DFB0): Find-only pointers.
                     let mut techno_combat = std::mem::take(&mut member.techno_combat);
@@ -293,7 +307,29 @@ impl RulesPassProcessor {
                     if family == RulesTypeFamily::Building {
                         retained.read_building_storage(raw);
                     }
+                    if family == RulesTypeFamily::Aircraft {
+                        retained.read_crash_spin(raw);
+                    }
                     self.family_mut(family)[index].techno_combat = retained;
+                }
+                {
+                    let _builtin = crate::rules::ares_switch::not_ares_reads();
+                    let list = |key| {
+                        let value = raw.read_name(key, 0x800)?;
+                        if value.eq_ignore_ascii_case("<default>") {
+                            Some(None)
+                        } else {
+                            self.resolve_existing_list_from(raw, key, RulesTypeFamily::ParticleSystem, 0x800)
+                                .map(Some)
+                        }
+                    };
+                    let smoke = list("DamageSmokeParticleSystems");
+                    let sparks = list("DamageSparksParticleSystems");
+                    let retained = &mut self.family_mut(family)[index].techno_combat;
+                    if !ares_way {
+                        retained.read_damage_sparks(raw);
+                    }
+                    retained.project_damage_particle_systems(smoke, sparks);
                 }
                 if ares_way {
                     self.process_factory_owners(family, index, &raw);
@@ -748,12 +784,17 @@ impl RulesPassProcessor {
                         ) {
                             self.family_mut(family)[index].techno_references.dead_bodies = anims;
                         }
-                        self.allocate_list_from(
+                        // InfantryType5242E9..52435B replaces the list on a
+                        // nonempty ReadString. AnimType428B80's null (none or
+                        // <none>) is skipped at 52432F, leaving no index hole.
+                        if let Some(anims) = self.resolve_list_from(
                             &raw,
                             "DeathAnims",
                             RulesTypeFamily::Animation,
                             0x80,
-                        );
+                        ) {
+                            self.family_mut(family)[index].techno_references.death_anims = anims;
+                        }
                         // InfantryRead5246A1..52472D: Crawls and the four
                         // discharge frames from this pass's Image section.
                         self.family_mut(family)[index]

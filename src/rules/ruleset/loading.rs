@@ -273,7 +273,15 @@ impl RuleSet {
                 }
             }
         }
-        if crate::rules::ares_switch::ares_way() {
+        let ares_way = crate::rules::ares_switch::ares_way();
+        for (category, name, crew) in processed.crew_states() {
+            if (ares_way || category == ObjectCategory::Aircraft)
+                && let Some(handle) = rules.object_category_index.get(category, name)
+            {
+                rules.object_list[handle.0 as usize].bind_crew_rules(crew);
+            }
+        }
+        if ares_way {
             for (category, name, enabled, options) in processed.ares_spotlight_states() {
                 if let Some(handle) = rules.object_category_index.get(category, name) {
                     rules.object_list[handle.0 as usize].bind_ares_spotlight(enabled, options);
@@ -287,11 +295,6 @@ impl RuleSet {
             for (category, name, bounty) in processed.bounty_states() {
                 if let Some(handle) = rules.object_category_index.get(category, name) {
                     rules.object_list[handle.0 as usize].bind_bounty_rules(bounty);
-                }
-            }
-            for (category, name, crew) in processed.crew_states() {
-                if let Some(handle) = rules.object_category_index.get(category, name) {
-                    rules.object_list[handle.0 as usize].bind_crew_rules(crew);
                 }
             }
             for (name, infiltration) in processed.infiltration_states() {

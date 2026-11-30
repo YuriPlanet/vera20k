@@ -345,7 +345,7 @@
 <section class="category-card kind-supported" id="ares-index-already-supported" aria-labelledby="category-already-supported">
 <div class="category-card-heading">
 <h3 id="category-already-supported"><a href="#ares-already-supported">二、已支持或等效</a></h3>
-<span class="category-count">472 项 · 472 项已核</span>
+<span class="category-count">476 项 · 476 项已核</span>
 </div>
 <p>条目所述的游戏效果已可获得，也包括由 VERA 原生功能提供的等效效果。</p>
 <details class="category-directory"><summary>浏览已支持或等效条目</summary>
@@ -822,13 +822,17 @@
 <li><a class="entry-link kind-supported" href="#ares-entry-partially-supported-008"><code>[Warhead]</code>：毒气弹头斩杀树木</a></li>
 <li><a class="entry-link kind-supported" href="#ares-entry-partially-supported-044"><code>artmd.ini [Animation]</code>：动画引爆分裂弹</a></li>
 <li><a class="entry-link kind-supported" href="#ares-entry-partially-supported-068">飞行航母发射子机</a></li>
+<li><a class="entry-link kind-supported" href="#ares-entry-partially-supported-042"><code>[AircraftType]</code>：SHP 飞机的幸存者</a></li>
+<li><a class="entry-link kind-supported" href="#ares-entry-partially-supported-043"><code>[AircraftType]</code>：SHP 飞机的坠毁</a></li>
+<li><a class="entry-link kind-supported" href="#ares-entry-not-supported-006"><code>[InfantryType]</code>：自定义死亡动画与产生的步兵</a></li>
+<li><a class="entry-link kind-supported" href="#ares-entry-not-supported-030"><code>[TechnoType]</code>：自定义受伤粒子列表</a></li>
 </ul>
 </details>
 </section>
 <section class="category-card kind-partial" id="ares-index-partially-supported" aria-labelledby="category-partially-supported">
 <div class="category-card-heading">
 <h3 id="category-partially-supported"><a href="#ares-partially-supported">三、部分实现</a></h3>
-<span class="category-count">24 项 · 24 项已核</span>
+<span class="category-count">20 项 · 20 项已核</span>
 </div>
 <p>已有能实际生效的部分，另有特定对象、条件、配置键或流程尚未接通。</p>
 <details class="category-directory"><summary>浏览部分实现条目</summary>
@@ -841,8 +845,6 @@
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-022"><code>[Side]</code>：侧栏文字颜色</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-028">疯狂伊文进入回收厂</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-038"><code>[Weapon]</code>：手动引爆伊文炸弹</a></li>
-<li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-042"><code>[AircraftType]</code>：SHP 飞机的幸存者</a></li>
-<li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-043"><code>[AircraftType]</code>：SHP 飞机的坠毁</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-058"><code>[TechnoType]</code>：操作者</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-061"><code>[TechnoType]</code>：变形后的状态</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-062"><code>[Weapon]</code>：超空间监狱与 <code>Abductor</code></a></li>
@@ -850,13 +852,11 @@
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-069"><code>[VehicleType]</code>：无子机时的替代车体与炮塔</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-070"><code>[BuildingType]</code>：间谍查看生产和建筑信息</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-078"><code>[BuildingType]</code>：战壕通行</a></li>
-<li><a class="entry-link kind-partial" href="#ares-entry-not-supported-006"><code>[InfantryType]</code>：自定义死亡动画与产生的步兵</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-not-supported-002"><code>[BuildingType]</code>：间谍雷达共享</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-not-supported-003"><code>[Country]</code>：观察者素材</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-not-supported-011"><code>[BuildingType]</code> 与 <code>[General]</code>：隐形发生器</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-not-supported-016"><code>[AudioVisual]</code>：探测隐形与地下单位的语音</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-not-supported-029"><code>[InfantryType]</code>：对自身的区域警戒</a></li>
-<li><a class="entry-link kind-partial" href="#ares-entry-not-supported-030"><code>[TechnoType]</code>：自定义受伤粒子列表</a></li>
 </ul>
 </details>
 </section>
@@ -1422,19 +1422,19 @@
 <li><code>[TechnoType]►</code><a class="entry-link kind-supported" href="#ares-entry-already-supported-083"><code>Crew.TechnicianChance</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[TechnoType]：幸存人员类型）</li>
 <li><code>[Unit]►</code><a class="entry-link kind-not-needed" href="#ares-entry-difference-147"><code>Survivor.Pilots</code></a>（<span class="status-label kind-not-needed">无需实现</span>：[Unit]：驾驶员数量上限）</li>
 <li><code>[Unit]►</code><a class="entry-link kind-supported" href="#ares-entry-difference-151"><code>Survivor.Pilots</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[Unit]：未设乘员的载具产生驾驶员）</li>
-<li><code>[AircraftType]►</code><a class="entry-link kind-partial" href="#ares-entry-partially-supported-042"><code>Survivor.Pilots</code></a>（<span class="status-label kind-partial">部分实现</span>：[AircraftType]：SHP 飞机的幸存者）</li>
+<li><code>[AircraftType]►</code><a class="entry-link kind-supported" href="#ares-entry-partially-supported-042"><code>Survivor.Pilots</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[AircraftType]：SHP 飞机的幸存者）</li>
 <li class="index-reference"><code>[Unit]►</code><a href="#ares-entry-difference-147"><code>Crewed=yes</code></a>（<span class="reference-label">默认条件</span>：[Unit]：驾驶员数量上限）</li>
 <li><code>[Unit]►</code><a class="entry-link kind-supported" href="#ares-entry-difference-151"><code>Crewed</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[Unit]：未设乘员的载具产生驾驶员）</li>
 <li class="index-reference"><code>[AircraftType]►</code><a href="#ares-entry-partially-supported-042"><code>Crewed</code></a>（<span class="reference-label">默认条件</span>：[AircraftType]：SHP 飞机的幸存者）</li>
-<li><code>[AircraftType]►</code><a class="entry-link kind-partial" href="#ares-entry-partially-supported-042"><code>Survivor.RookiePilotChance</code></a>（<span class="status-label kind-partial">部分实现</span>：[AircraftType]：SHP 飞机的幸存者）</li>
-<li><code>[AircraftType]►</code><a class="entry-link kind-partial" href="#ares-entry-partially-supported-042"><code>Survivor.VeteranPilotChance</code></a>（<span class="status-label kind-partial">部分实现</span>：[AircraftType]：SHP 飞机的幸存者）</li>
-<li><code>[AircraftType]►</code><a class="entry-link kind-partial" href="#ares-entry-partially-supported-042"><code>Survivor.ElitePilotChance</code></a>（<span class="status-label kind-partial">部分实现</span>：[AircraftType]：SHP 飞机的幸存者）</li>
+<li><code>[AircraftType]►</code><a class="entry-link kind-supported" href="#ares-entry-partially-supported-042"><code>Survivor.RookiePilotChance</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[AircraftType]：SHP 飞机的幸存者）</li>
+<li><code>[AircraftType]►</code><a class="entry-link kind-supported" href="#ares-entry-partially-supported-042"><code>Survivor.VeteranPilotChance</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[AircraftType]：SHP 飞机的幸存者）</li>
+<li><code>[AircraftType]►</code><a class="entry-link kind-supported" href="#ares-entry-partially-supported-042"><code>Survivor.ElitePilotChance</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[AircraftType]：SHP 飞机的幸存者）</li>
 <li class="index-reference"><code>[General]►</code><a href="#ares-entry-partially-supported-042"><code>CrewEscape</code></a>（<span class="reference-label">默认值</span>：[AircraftType]：SHP 飞机的幸存者）</li>
-<li><code>[AircraftType]►</code><a class="entry-link kind-partial" href="#ares-entry-partially-supported-042"><code>Survivor.RookiePassengerChance</code></a>（<span class="status-label kind-partial">部分实现</span>：[AircraftType]：SHP 飞机的幸存者）</li>
-<li><code>[AircraftType]►</code><a class="entry-link kind-partial" href="#ares-entry-partially-supported-042"><code>Survivor.VeteranPassengerChance</code></a>（<span class="status-label kind-partial">部分实现</span>：[AircraftType]：SHP 飞机的幸存者）</li>
-<li><code>[AircraftType]►</code><a class="entry-link kind-partial" href="#ares-entry-partially-supported-042"><code>Survivor.ElitePassengerChance</code></a>（<span class="status-label kind-partial">部分实现</span>：[AircraftType]：SHP 飞机的幸存者）</li>
-<li><code>[AircraftType]►</code><a class="entry-link kind-partial" href="#ares-entry-partially-supported-042"><code>Survivor.PilotChance</code></a>（<span class="status-label kind-partial">部分实现</span>：[AircraftType]：SHP 飞机的幸存者）</li>
-<li><code>[AircraftType]►</code><a class="entry-link kind-partial" href="#ares-entry-partially-supported-042"><code>Survivor.PassengerChance</code></a>（<span class="status-label kind-partial">部分实现</span>：[AircraftType]：SHP 飞机的幸存者）</li>
+<li><code>[AircraftType]►</code><a class="entry-link kind-supported" href="#ares-entry-partially-supported-042"><code>Survivor.RookiePassengerChance</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[AircraftType]：SHP 飞机的幸存者）</li>
+<li><code>[AircraftType]►</code><a class="entry-link kind-supported" href="#ares-entry-partially-supported-042"><code>Survivor.VeteranPassengerChance</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[AircraftType]：SHP 飞机的幸存者）</li>
+<li><code>[AircraftType]►</code><a class="entry-link kind-supported" href="#ares-entry-partially-supported-042"><code>Survivor.ElitePassengerChance</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[AircraftType]：SHP 飞机的幸存者）</li>
+<li><code>[AircraftType]►</code><a class="entry-link kind-supported" href="#ares-entry-partially-supported-042"><code>Survivor.PilotChance</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[AircraftType]：SHP 飞机的幸存者）</li>
+<li><code>[AircraftType]►</code><a class="entry-link kind-supported" href="#ares-entry-partially-supported-042"><code>Survivor.PassengerChance</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[AircraftType]：SHP 飞机的幸存者）</li>
 <li class="index-reference"><code>[VehicleType]►</code><a href="#ares-entry-already-supported-214"><code>Survivor.Pilots</code></a>（<span class="reference-label">关联设置</span>：[VehicleType]：载具幸存者的几率）</li>
 <li><code>[VehicleType]►</code><a class="entry-link kind-supported" href="#ares-entry-already-supported-214"><code>Survivor.PilotChance</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[VehicleType]：载具幸存者的几率）</li>
 <li><code>[VehicleType]►</code><a class="entry-link kind-supported" href="#ares-entry-already-supported-214"><code>Survivor.RookiePilotChance</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[VehicleType]：载具幸存者的几率）</li>
@@ -1795,8 +1795,8 @@
 <details>
 <summary>飞机坠毁控制</summary>
 <ul>
-<li><code>[AircraftType]►</code><a class="entry-link kind-partial" href="#ares-entry-partially-supported-043"><code>Crashable</code></a>（<span class="status-label kind-partial">部分实现</span>：[AircraftType]：SHP 飞机的坠毁）</li>
-<li><code>[AircraftType]►</code><a class="entry-link kind-partial" href="#ares-entry-partially-supported-043"><code>CrashSpin</code></a>（<span class="status-label kind-partial">部分实现</span>：[AircraftType]：SHP 飞机的坠毁）</li>
+<li><code>[AircraftType]►</code><a class="entry-link kind-supported" href="#ares-entry-partially-supported-043"><code>Crashable</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[AircraftType]：SHP 飞机的坠毁）</li>
+<li><code>[AircraftType]►</code><a class="entry-link kind-supported" href="#ares-entry-partially-supported-043"><code>CrashSpin</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[AircraftType]：SHP 飞机的坠毁）</li>
 </ul>
 </details>
 <details>
@@ -2081,8 +2081,8 @@
 <li class="index-reference"><code>[InfantryType]►</code><a href="#ares-entry-already-supported-009"><code>Cyborg</code></a>（<span class="reference-label">默认值</span>：[TechnoType]：受伤火花）</li>
 <li class="index-reference"><code>[ParticleSystem]►</code><a href="#ares-entry-not-supported-030"><code>BehavesLike=Smoke</code></a>（<span class="reference-label">关联条件</span>：[TechnoType]：自定义受伤粒子列表）</li>
 <li class="index-reference"><code>[ParticleSystem]►</code><a href="#ares-entry-not-supported-030"><code>BehavesLike=Spark</code></a>（<span class="reference-label">关联条件</span>：[TechnoType]：自定义受伤粒子列表）</li>
-<li><code>[TechnoType]►</code><a class="entry-link kind-partial" href="#ares-entry-not-supported-030"><code>DamageSmokeParticleSystems</code></a>（<span class="status-label kind-partial">部分实现</span>：[TechnoType]：自定义受伤粒子列表）</li>
-<li><code>[TechnoType]►</code><a class="entry-link kind-partial" href="#ares-entry-not-supported-030"><code>DamageSparksParticleSystems</code></a>（<span class="status-label kind-partial">部分实现</span>：[TechnoType]：自定义受伤粒子列表）</li>
+<li><code>[TechnoType]►</code><a class="entry-link kind-supported" href="#ares-entry-not-supported-030"><code>DamageSmokeParticleSystems</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[TechnoType]：自定义受伤粒子列表）</li>
+<li><code>[TechnoType]►</code><a class="entry-link kind-supported" href="#ares-entry-not-supported-030"><code>DamageSparksParticleSystems</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[TechnoType]：自定义受伤粒子列表）</li>
 </ul>
 </details>
 <details>
@@ -2676,7 +2676,7 @@
 <li><code>[General]►</code><a class="entry-link kind-supported" href="#ares-entry-difference-009"><code>InfantryHeadPop</code></a>（<span class="status-label kind-supported">已支持或等效</span>：步兵死亡动画的默认所属方）</li>
 <li><code>[General]►</code><a class="entry-link kind-supported" href="#ares-entry-difference-009"><code>InfantryNuked</code></a>（<span class="status-label kind-supported">已支持或等效</span>：步兵死亡动画的默认所属方）</li>
 <li><code>[General]►</code><a class="entry-link kind-supported" href="#ares-entry-difference-009"><code>InfantryBrute</code></a>（<span class="status-label kind-supported">已支持或等效</span>：步兵死亡动画的默认所属方）</li>
-<li><code>[InfantryType]►</code><a class="entry-link kind-partial" href="#ares-entry-not-supported-006"><code>DeathAnims</code></a>（<span class="status-label kind-partial">部分实现</span>：[InfantryType]：自定义死亡动画与产生的步兵）</li>
+<li><code>[InfantryType]►</code><a class="entry-link kind-supported" href="#ares-entry-not-supported-006"><code>DeathAnims</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[InfantryType]：自定义死亡动画与产生的步兵）</li>
 </ul>
 </details>
 </details>
@@ -16236,6 +16236,109 @@ RadialIndicatorRadius=6
 及<a href="../ares-techno-hooks.md#residuals">当前限制</a>。</p>
 </details>
 <p><a href="#ares-index-already-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
+<p><a id="ares-entry-partially-supported-042"></a></p>
+<h3 id="aircrafttypeshp" class="entry-heading kind-supported"><span class="status-label kind-supported">已支持或等效</span> <code>[AircraftType]</code>：SHP 飞机的幸存者</h3>
+<p><strong><code>[AircraftType]►Survivor.Pilots=</code>、<code>Survivor.RookiePilotChance=</code>、<code>Survivor.VeteranPilotChance=</code>、<code>Survivor.ElitePilotChance=</code></strong></p>
+<p><strong><code>[AircraftType]►Survivor.RookiePassengerChance=</code>、<code>Survivor.VeteranPassengerChance=</code>、<code>Survivor.ElitePassengerChance=</code></strong></p>
+<p><strong><code>[AircraftType]►Survivor.PilotChance=</code>、<code>Survivor.PassengerChance=</code></strong></p>
+<p class="dll-evidence" data-dll-kind="verified" data-audit-version="2.5"><strong>Ares 3.0p1 DLL 指令</strong> 飞机致死 <code>0x41668B</code>→<code>0x100498A0</code> 在 <code>0x10049900</code> 先进入共用幸存者处理；这在 Crashable 判断前发生，也没有按 SHP 绘制类型筛选。</p>
+<p><strong>VERA现状</strong> SHP 与体素飞机共用致死处理。先按等级与所属方求飞行员和乘客的幸存设置，再处理坠毁或移除。新对局可直接填写这些键。</p>
+<p>对应源码 <a href="../../src/sim/combat/world_receiver.rs" title="src/sim/combat/world_receiver.rs">world_receiver.rs 第 3028 行</a> · <a href="../../src/sim/combat/world_receiver.rs" title="src/sim/combat/world_receiver.rs">world_receiver.rs 第 3055 行</a></p>
+<details class="prior-description"><summary>V2.0 旧记录</summary>
+<p><strong><code>[AircraftType]►Survivor.Pilots=</code></strong>、<strong><code>Survivor.RookiePilotChance=</code></strong>、<strong><code>Survivor.VeteranPilotChance=</code></strong>、<strong><code>Survivor.ElitePilotChance=</code></strong></p>
+<p><strong><code>[AircraftType]►Survivor.RookiePassengerChance=</code></strong>、<strong><code>Survivor.VeteranPassengerChance=</code></strong>、<strong><code>Survivor.ElitePassengerChance=</code></strong></p>
+<p><strong><code>[AircraftType]►Survivor.PilotChance=</code></strong>、<strong><code>Survivor.PassengerChance=</code></strong>（整数百分比）</p>
+<details class="dll-evidence" data-prior-evidence><summary>Ares DLL 发现读取线索，行为待核</summary>
+<p>列出键文本的引用及后续通往读取器的短调用链。实际读取的节、默认值和生效条件待核。</p>
+<p><code>Survivor.Pilots</code> 键址引用 <code>0x1003EC3A</code>，读取调用 <code>0x1003EC4C</code>，通向原版读取器 <code>0x00528A10</code>。</p>
+</details>
+
+<p><strong>旧版对照：</strong></p>
+<p>这些设置控制载具和飞机被摧毁时驾驶员、乘客的生还数量与几率。
+<code>Survivor.Pilots</code> 在 <code>Crewed=yes</code> 时默认 <code>1</code>，否则默认 <code>0</code>；各军衔生还概率默认 <code>-1</code>。
+不带军衔的概率设置同时作用于所有军衔，带军衔的设置可以单独覆盖。
+概率按被毁载具或飞机的军衔选择；驾驶员概率未设置或为负数时取 <code>[General]►CrewEscape</code>。
+乘客概率为正数时逐人判定，为 <code>0</code> 时不逃生，为负数时使用原有逃生条件；找到合适的落点后才会出现幸存者。
+中文版说明书称空中乘客不能生还，贴地飞行除外；英文官方说明书称，为空中载具明确设置乘客生还概率后，空中的乘客也可以跳伞生还。</p>
+
+<p><strong>VERA 旧记录：</strong></p>
+<p>在 <code>[AircraftTypes]</code> 注册并按 SHP 创建的飞机被击毁时，不会按这些设置放出驾驶员和乘客。按 VXL 创建的飞机走正常的幸存者处理。在 <code>[VehicleTypes]</code> 注册的 SHP Jumpjet 载具也可按载具规则产生幸存者。
+见<a href="https://ares-developers.github.io/Ares-docs/new/survivors.html#unit-specific">官方幸存者说明</a>
+及<a href="../../src/sim/combat/world_receiver.rs">飞机受击处理</a>。</p>
+</details>
+<p><a href="#ares-index-already-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
+<p><a id="ares-entry-partially-supported-043"></a></p>
+<h3 id="aircrafttypeshp-1" class="entry-heading kind-supported"><span class="status-label kind-supported">已支持或等效</span> <code>[AircraftType]</code>：SHP 飞机的坠毁</h3>
+<p><strong><code>[AircraftType]►Crashable=</code>、<code>CrashSpin=</code></strong></p>
+<p class="dll-evidence" data-dll-kind="verified" data-audit-version="2.5"><strong>Ares 3.0p1 DLL 指令</strong> 飞机致死在 <code>0x10049911</code>–<code>0x1004992B</code> 对显式 Crashable=no 跳过原版 Crash，其余照常调用 <code>0x416694</code>；Foot 坠毁 <code>0x4DECAE</code>→<code>0x10049CA0</code> 按 CrashSpin 选择是否跳过旋转初始化。这两段没有 SHP 例外。</p>
+<p><strong>VERA现状</strong> SHP 飞机也经过正常坠毁入口。显式 <code>Crashable=no</code> 在幸存者处理后立即移除飞机，<code>CrashSpin=no</code> 省略坠毁旋转及其随机抽取。</p>
+<p>对应源码 <a href="../../src/sim/combat/world_receiver.rs" title="src/sim/combat/world_receiver.rs">world_receiver.rs 第 3028 行</a> · <a href="../../src/sim/combat/world_receiver.rs" title="src/sim/combat/world_receiver.rs">world_receiver.rs 第 3085 行</a></p>
+<details class="prior-description"><summary>V2.0 旧记录</summary>
+<p><strong><code>[AircraftType]►Crashable=</code></strong>、<strong><code>CrashSpin=</code></strong>（布尔值；默认均为 <code>yes</code>）</p>
+<details class="dll-evidence" data-prior-evidence><summary>Ares DLL 发现读取线索，行为待核</summary>
+<p>列出键文本的引用及后续通往读取器的短调用链。实际读取的节、默认值和生效条件待核。</p>
+<p><code>Crashable</code> 键址引用 <code>0x1003F73C</code>，读取调用 <code>0x1003F74D</code>，通向原版读取器 <code>0x00528A10</code>。</p>
+<p><code>CrashSpin</code> 键址引用 <code>0x1003F752</code>，读取调用 <code>0x1003F763</code>，通向原版读取器 <code>0x00528A10</code>。</p>
+</details>
+
+<p><strong>旧版对照：</strong></p>
+<p><code>Crashable</code> 决定被击毁的飞机是否坠落，<code>CrashSpin</code> 决定坠落时是否旋转。</p>
+
+<p><strong>VERA 旧记录：</strong></p>
+<p>在 <code>[AircraftTypes]</code> 注册并按 SHP 创建的飞机不进入空中坠毁处理。按 VXL 创建的飞机可用 <code>Crashable=no</code> 关闭坠落，或用 <code>CrashSpin=no</code> 关闭坠落时的旋转。Jumpjet 载具的情况见<a href="#ares-entry-difference-152">载具的坠毁旋转</a>。
+见<a href="https://ares-developers.github.io/Ares-docs/new/crashableaircraft.html">官方飞机坠毁说明</a>
+及<a href="../../src/sim/combat/world_receiver.rs">飞机受击处理</a>。</p>
+</details>
+<p><a href="#ares-index-already-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
+<p><a id="ares-entry-not-supported-006"></a></p>
+<h3 id="infantrytype-3" class="entry-heading kind-supported"><span class="status-label kind-supported">已支持或等效</span> <code>[InfantryType]</code>：自定义死亡动画与产生的步兵</h3>
+<p><strong><code>[InfantryType]►DeathAnims=</code></strong></p>
+<p><strong><code>artmd.ini [Animation]►MakeInfantryOwner=</code></strong></p>
+<p class="dll-evidence" data-dll-kind="verified" data-audit-version="2.5"><strong>Ares 3.0p1 DLL 指令</strong> 原版 <code>0x518460</code> 用步兵类型 DeathAnims 向量选 InfDeath 索引，越界或空项试第一项；Ares 在 <code>0x51849A</code> 转入 <code>0x10026880</code> 建立选出的动画，并于 <code>0x100268EB</code> 用死者 House 作默认并解析 MakeInfantryOwner。</p>
+<p><strong>VERA现状</strong> 步兵致死时以 <code>InfDeath</code> 为零基索引选 <code>DeathAnims</code>，索引越界时回退首项。配置此向量时优先于弹头的 <code>InfDeathAnim</code>。动画生成的步兵按 <code>MakeInfantryOwner</code> 解析所属方，默认归死者所属方。</p>
+<p>对应源码 <a href="../../src/sim/world/infantry_death.rs" title="src/sim/world/infantry_death.rs">infantry_death.rs 第 377 行</a> · <a href="../../src/sim/combat/destruction_effects.rs" title="src/sim/combat/destruction_effects.rs">destruction_effects.rs 第 281 行</a></p>
+<details class="prior-description"><summary>V2.0 旧记录</summary>
+<p><strong><code>[InfantryType]►DeathAnims=</code></strong>（动画列表）</p>
+<p><strong><code>artmd.ini [Animation]►MakeInfantryOwner=</code></strong>（所属方）</p>
+<details class="dll-evidence" data-prior-evidence><summary>Ares DLL 发现读取线索，行为待核</summary>
+<p>列出键文本的引用及后续通往读取器的短调用链。实际读取的节、默认值和生效条件待核。</p>
+<p><code>MakeInfantryOwner</code> 键址引用 <code>0x1000A51A</code>，读取调用 <code>0x1000A52C</code>，通向原版读取器 <code>0x00528A10</code>。</p>
+</details>
+
+<p><strong>旧版对照：</strong> <code>DeathAnims</code> 可以指定步兵死亡动画；动画的 <code>MakeInfantryOwner</code> 可以指定该动画产生的步兵归谁所有。</p>
+
+<p><strong>VERA 旧记录：</strong> <code>DeathAnims</code> 不能按步兵类型切换死亡动画。要按弹头指定普通人类步兵的死亡动画，可使用 <code>[Warhead]►InfDeathAnim</code>。在对应动画节设置 <code>MakeInfantry</code> 和 <code>MakeInfantryOwner=victim</code> 时，产生的步兵归死者原所属方。见<a href="#ares-entry-already-supported-110">步兵死亡动画</a>及<a href="#ares-entry-already-supported-076">动画产生步兵的所属方</a>。</p>
+<p>见<a href="https://ares-developers.github.io/Ares-docs/new/makeinfantryowner.html">官方步兵归属说明</a>
+及<a href="../../src/sim/world/infantry_death.rs">步兵死亡处理</a>。</p>
+</details>
+<p><a href="#ares-index-already-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
+<p><a id="ares-entry-not-supported-030"></a></p>
+<h3 id="technotype-62" class="entry-heading kind-supported"><span class="status-label kind-supported">已支持或等效</span> <code>[TechnoType]</code>：自定义受伤粒子列表</h3>
+<p><strong><code>[TechnoType]►DamageSmokeParticleSystems=</code></strong></p>
+<p><strong><code>[TechnoType]►DamageSparksParticleSystems=</code></strong></p>
+<p class="dll-evidence" data-dll-kind="verified" data-audit-version="2.5"><strong>Ares 3.0p1 DLL 指令</strong> <code>0x1003FA0A</code>、<code>0x1003FA20</code>、<code>0x1003FA36</code> 读开关、烟及火花列表。烟钩子 <code>0x702894</code>→<code>0x1004BA80</code> 在 <code>0x1004BAB2</code> 选择扩展列表，火花钩子 <code>0x6FAD49</code>→<code>0x1004C4D0</code> 选择扩展列表并遍历行为与已有系统。</p>
+<p><strong>VERA现状</strong> 受伤烟雾与火花分别读取、解析并使用各自的系统列表。显式列表保留已识别项的顺序，不按系统的表现类型过滤。<code>&lt;default&gt;</code> 选回原列表的对应类型候选。</p>
+<p><strong>回归</strong> 通过关掉 Ares 后的实际受伤烟雾和火花入口验证列表、未知项与原列表回退。</p>
+<p>对应源码 <a href="../../src/rules/ares_techno_type.rs" title="src/rules/ares_techno_type.rs">ares_techno_type.rs 第 1065 行</a> · <a href="../../src/sim/particles/spawn.rs" title="src/sim/particles/spawn.rs">spawn.rs 第 123 行</a> · <a href="../../src/sim/particles/spawn.rs" title="src/sim/particles/spawn.rs">spawn.rs 第 482 行</a></p>
+<details class="prior-description"><summary>V2.0 旧记录</summary>
+<p><strong><code>[TechnoType]►DamageSmokeParticleSystems=</code></strong>（粒子系统列表；默认使用 <code>DamageParticleSystems</code> 中的烟雾项）</p>
+<p><strong><code>[TechnoType]►DamageSparksParticleSystems=</code></strong>（粒子系统列表；默认使用 <code>DamageParticleSystems</code> 中的火花项）</p>
+<details class="dll-evidence" data-prior-evidence><summary>Ares DLL 发现读取线索，行为待核</summary>
+<p>列出键文本的引用及后续通往读取器的短调用链。实际读取的节、默认值和生效条件待核。</p>
+<p><code>DamageSparks</code> 键址引用 <code>0x1003FA0A</code>，读取调用 <code>0x1003FA1B</code>，通向原版读取器 <code>0x00528A10</code>。</p>
+<p><code>DamageSmokeParticleSystems</code> 键址引用 <code>0x1003FA20</code>，读取调用 <code>0x1003FA31</code>，通向原版读取器 <code>0x00528A10</code>。</p>
+<p><code>DamageSparksParticleSystems</code> 键址引用 <code>0x1003FA36</code>，读取调用 <code>0x1003FA47</code>，通向原版读取器 <code>0x00528A10</code>。</p>
+</details>
+
+<p><strong>旧版对照：</strong></p>
+<p>分别指定对象受伤后随机产生的烟雾及火花粒子系统。对象进入黄色或红色血量时随机产生烟雾；启用 <code>DamageSparks</code> 后，处于黄色或红色血量时会反复产生火花。中文版说明书称粒子系统须使用 <code>BehavesLike=Smoke</code> 或 <code>Spark</code>；英文说明书称列表也可填写其他类型，但完整支持的仍是这两种。</p>
+
+<p><strong>VERA 旧记录：</strong></p>
+<p>VERA 不会使用这两个列表。
+见<a href="https://ares-developers.github.io/Ares-docs/new/damageparticlesystems.html">官方受伤粒子说明</a>
+及<a href="../../src/sim/particles/spawn.rs">粒子生成处理</a>。</p>
+</details>
+<p><a href="#ares-index-already-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
 <p><a id="ares-partially-supported"></a></p>
 <h2 id="section-78" class="section-heading kind-partial">三、部分实现</h2>
 <p><a id="ares-entry-partially-supported-024"></a></p>
@@ -16565,60 +16668,6 @@ VERA 直接使用指定色盘的颜色，
 及<a href="../../src/app/input/context_order/self_click.rs">点选自身的处理</a>。</p>
 </details>
 <p><a href="#ares-index-partially-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
-<p><a id="ares-entry-partially-supported-042"></a></p>
-<h3 id="aircrafttypeshp" class="entry-heading kind-partial"><span class="status-label kind-partial">部分实现</span> <code>[AircraftType]</code>：SHP 飞机的幸存者</h3>
-<p><strong><code>[AircraftType]►Survivor.Pilots=</code>、<code>Survivor.RookiePilotChance=</code>、<code>Survivor.VeteranPilotChance=</code>、<code>Survivor.ElitePilotChance=</code></strong></p>
-<p><strong><code>[AircraftType]►Survivor.RookiePassengerChance=</code>、<code>Survivor.VeteranPassengerChance=</code>、<code>Survivor.ElitePassengerChance=</code></strong></p>
-<p><strong><code>[AircraftType]►Survivor.PilotChance=</code>、<code>Survivor.PassengerChance=</code></strong></p>
-<p class="dll-evidence" data-dll-kind="verified" data-audit-version="2.5"><strong>Ares 3.0p1 DLL 指令</strong> 飞机致死 <code>0x41668B</code>→<code>0x100498A0</code> 在 <code>0x10049900</code> 先进入共用幸存者处理；这在 Crashable 判断前发生，也没有按 SHP 绘制类型筛选。</p>
-<p><strong>VERA现状</strong> 普通飞机这条幸存者链已实现。已经进入单独 SHP 死亡序列的非步兵对象会绕过后面的飞机分支，故不处理对应幸存者。</p>
-<p>对应源码 <a href="../../src/sim/combat/world_receiver.rs" title="src/sim/combat/world_receiver.rs">world_receiver.rs 第 3028 行</a> · <a href="../../src/sim/combat/world_receiver.rs" title="src/sim/combat/world_receiver.rs">world_receiver.rs 第 3055 行</a></p>
-<details class="prior-description"><summary>V2.0 旧记录</summary>
-<p><strong><code>[AircraftType]►Survivor.Pilots=</code></strong>、<strong><code>Survivor.RookiePilotChance=</code></strong>、<strong><code>Survivor.VeteranPilotChance=</code></strong>、<strong><code>Survivor.ElitePilotChance=</code></strong></p>
-<p><strong><code>[AircraftType]►Survivor.RookiePassengerChance=</code></strong>、<strong><code>Survivor.VeteranPassengerChance=</code></strong>、<strong><code>Survivor.ElitePassengerChance=</code></strong></p>
-<p><strong><code>[AircraftType]►Survivor.PilotChance=</code></strong>、<strong><code>Survivor.PassengerChance=</code></strong>（整数百分比）</p>
-<details class="dll-evidence" data-prior-evidence><summary>Ares DLL 发现读取线索，行为待核</summary>
-<p>列出键文本的引用及后续通往读取器的短调用链。实际读取的节、默认值和生效条件待核。</p>
-<p><code>Survivor.Pilots</code> 键址引用 <code>0x1003EC3A</code>，读取调用 <code>0x1003EC4C</code>，通向原版读取器 <code>0x00528A10</code>。</p>
-</details>
-
-<p><strong>旧版对照：</strong></p>
-<p>这些设置控制载具和飞机被摧毁时驾驶员、乘客的生还数量与几率。
-<code>Survivor.Pilots</code> 在 <code>Crewed=yes</code> 时默认 <code>1</code>，否则默认 <code>0</code>；各军衔生还概率默认 <code>-1</code>。
-不带军衔的概率设置同时作用于所有军衔，带军衔的设置可以单独覆盖。
-概率按被毁载具或飞机的军衔选择；驾驶员概率未设置或为负数时取 <code>[General]►CrewEscape</code>。
-乘客概率为正数时逐人判定，为 <code>0</code> 时不逃生，为负数时使用原有逃生条件；找到合适的落点后才会出现幸存者。
-中文版说明书称空中乘客不能生还，贴地飞行除外；英文官方说明书称，为空中载具明确设置乘客生还概率后，空中的乘客也可以跳伞生还。</p>
-
-<p><strong>VERA 旧记录：</strong></p>
-<p>在 <code>[AircraftTypes]</code> 注册并按 SHP 创建的飞机被击毁时，不会按这些设置放出驾驶员和乘客。按 VXL 创建的飞机走正常的幸存者处理。在 <code>[VehicleTypes]</code> 注册的 SHP Jumpjet 载具也可按载具规则产生幸存者。
-见<a href="https://ares-developers.github.io/Ares-docs/new/survivors.html#unit-specific">官方幸存者说明</a>
-及<a href="../../src/sim/combat/world_receiver.rs">飞机受击处理</a>。</p>
-</details>
-<p><a href="#ares-index-partially-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
-<p><a id="ares-entry-partially-supported-043"></a></p>
-<h3 id="aircrafttypeshp-1" class="entry-heading kind-partial"><span class="status-label kind-partial">部分实现</span> <code>[AircraftType]</code>：SHP 飞机的坠毁</h3>
-<p><strong><code>[AircraftType]►Crashable=</code>、<code>CrashSpin=</code></strong></p>
-<p class="dll-evidence" data-dll-kind="verified" data-audit-version="2.5"><strong>Ares 3.0p1 DLL 指令</strong> 飞机致死在 <code>0x10049911</code>–<code>0x1004992B</code> 对显式 Crashable=no 跳过原版 Crash，其余继续 <code>0x41668B</code>；Foot 坠毁 <code>0x4DECAE</code>→<code>0x10049CA0</code> 按 CrashSpin 选择是否跳过旋转初始化。这两段没有 SHP 例外。</p>
-<p><strong>VERA现状</strong> 通常飞机路径支持坠毁设置。已进入 SHP 死亡动画处理的对象会绕过对应飞机坠毁入口。</p>
-<p>对应源码 <a href="../../src/sim/combat/world_receiver.rs" title="src/sim/combat/world_receiver.rs">world_receiver.rs 第 3028 行</a> · <a href="../../src/sim/combat/world_receiver.rs" title="src/sim/combat/world_receiver.rs">world_receiver.rs 第 3085 行</a></p>
-<details class="prior-description"><summary>V2.0 旧记录</summary>
-<p><strong><code>[AircraftType]►Crashable=</code></strong>、<strong><code>CrashSpin=</code></strong>（布尔值；默认均为 <code>yes</code>）</p>
-<details class="dll-evidence" data-prior-evidence><summary>Ares DLL 发现读取线索，行为待核</summary>
-<p>列出键文本的引用及后续通往读取器的短调用链。实际读取的节、默认值和生效条件待核。</p>
-<p><code>Crashable</code> 键址引用 <code>0x1003F73C</code>，读取调用 <code>0x1003F74D</code>，通向原版读取器 <code>0x00528A10</code>。</p>
-<p><code>CrashSpin</code> 键址引用 <code>0x1003F752</code>，读取调用 <code>0x1003F763</code>，通向原版读取器 <code>0x00528A10</code>。</p>
-</details>
-
-<p><strong>旧版对照：</strong></p>
-<p><code>Crashable</code> 决定被击毁的飞机是否坠落，<code>CrashSpin</code> 决定坠落时是否旋转。</p>
-
-<p><strong>VERA 旧记录：</strong></p>
-<p>在 <code>[AircraftTypes]</code> 注册并按 SHP 创建的飞机不进入空中坠毁处理。按 VXL 创建的飞机可用 <code>Crashable=no</code> 关闭坠落，或用 <code>CrashSpin=no</code> 关闭坠落时的旋转。Jumpjet 载具的情况见<a href="#ares-entry-difference-152">载具的坠毁旋转</a>。
-见<a href="https://ares-developers.github.io/Ares-docs/new/crashableaircraft.html">官方飞机坠毁说明</a>
-及<a href="../../src/sim/combat/world_receiver.rs">飞机受击处理</a>。</p>
-</details>
-<p><a href="#ares-index-partially-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
 <p><a id="ares-entry-partially-supported-058"></a></p>
 <h3 id="technotype-59" class="entry-heading kind-partial"><span class="status-label kind-partial">部分实现</span> <code>[TechnoType]</code>：操作者</h3>
 <p><strong><code>[TechnoType]►Operator=</code></strong></p>
@@ -16815,28 +16864,6 @@ VERA 会在移动单位缺少操作者时将其停用。建筑的普通开火判
 及<a href="../ares-building-hooks.md">现有操作限制</a>。</p>
 </details>
 <p><a href="#ares-index-partially-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
-<p><a id="ares-entry-not-supported-006"></a></p>
-<h3 id="infantrytype-3" class="entry-heading kind-partial"><span class="status-label kind-partial">部分实现</span> <code>[InfantryType]</code>：自定义死亡动画与产生的步兵</h3>
-<p><strong><code>[InfantryType]►DeathAnims=</code></strong></p>
-<p><strong><code>artmd.ini [Animation]►MakeInfantryOwner=</code></strong></p>
-<p class="dll-evidence" data-dll-kind="verified" data-audit-version="2.5"><strong>Ares 3.0p1 DLL 指令</strong> 原版 <code>0x518460</code> 用步兵类型 DeathAnims 向量选 InfDeath 索引，越界或空项试第一项；Ares 在 <code>0x51849A</code> 转入 <code>0x10026880</code> 建立选出的动画，并于 <code>0x100268EB</code> 用死者 House 作默认并解析 MakeInfantryOwner。</p>
-<p><strong>VERA现状</strong> 动画自身的 MakeInfantryOwner 和弹头 InfDeathAnim 已接入。步兵类型 DeathAnims 的选项向量在生产死亡路径仍未实现。</p>
-<p>对应源码 <a href="../../src/sim/world/infantry_death.rs" title="src/sim/world/infantry_death.rs">infantry_death.rs 第 377 行</a> · <a href="../../src/sim/combat/destruction_effects.rs" title="src/sim/combat/destruction_effects.rs">destruction_effects.rs 第 281 行</a></p>
-<details class="prior-description"><summary>V2.0 旧记录</summary>
-<p><strong><code>[InfantryType]►DeathAnims=</code></strong>（动画列表）</p>
-<p><strong><code>artmd.ini [Animation]►MakeInfantryOwner=</code></strong>（所属方）</p>
-<details class="dll-evidence" data-prior-evidence><summary>Ares DLL 发现读取线索，行为待核</summary>
-<p>列出键文本的引用及后续通往读取器的短调用链。实际读取的节、默认值和生效条件待核。</p>
-<p><code>MakeInfantryOwner</code> 键址引用 <code>0x1000A51A</code>，读取调用 <code>0x1000A52C</code>，通向原版读取器 <code>0x00528A10</code>。</p>
-</details>
-
-<p><strong>旧版对照：</strong> <code>DeathAnims</code> 可以指定步兵死亡动画；动画的 <code>MakeInfantryOwner</code> 可以指定该动画产生的步兵归谁所有。</p>
-
-<p><strong>VERA 旧记录：</strong> <code>DeathAnims</code> 不能按步兵类型切换死亡动画。要按弹头指定普通人类步兵的死亡动画，可使用 <code>[Warhead]►InfDeathAnim</code>。在对应动画节设置 <code>MakeInfantry</code> 和 <code>MakeInfantryOwner=victim</code> 时，产生的步兵归死者原所属方。见<a href="#ares-entry-already-supported-110">步兵死亡动画</a>及<a href="#ares-entry-already-supported-076">动画产生步兵的所属方</a>。</p>
-<p>见<a href="https://ares-developers.github.io/Ares-docs/new/makeinfantryowner.html">官方步兵归属说明</a>
-及<a href="../../src/sim/world/infantry_death.rs">步兵死亡处理</a>。</p>
-</details>
-<p><a href="#ares-index-partially-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
 <p><a id="ares-entry-not-supported-002"></a></p>
 <h3 id="buildingtype-45" class="entry-heading kind-partial"><span class="status-label kind-partial">部分实现</span> <code>[BuildingType]</code>：间谍雷达共享</h3>
 <p><strong><code>[BuildingType]►SpyEffect.RevealRadar=</code>、<code>SpyEffect.KeepRadar=</code></strong></p>
@@ -16957,33 +16984,6 @@ VERA 会在移动单位缺少操作者时将其停用。建筑的普通开火判
 <p>VERA 的治疗步兵点击自身不会触发区域警戒；此键无论设为 <code>yes</code> 还是 <code>no</code>，都不会切换自身指针。
 见<a href="https://ares-developers.github.io/Ares-docs/new/manual.html#no-guard-area-on-self">官方手动控制说明</a>
 及<a href="../../src/rules/ares_techno_type.rs">读取器</a>。</p>
-</details>
-<p><a href="#ares-index-partially-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
-<p><a id="ares-entry-not-supported-030"></a></p>
-<h3 id="technotype-62" class="entry-heading kind-partial"><span class="status-label kind-partial">部分实现</span> <code>[TechnoType]</code>：自定义受伤粒子列表</h3>
-<p><strong><code>[TechnoType]►DamageSmokeParticleSystems=</code></strong></p>
-<p><strong><code>[TechnoType]►DamageSparksParticleSystems=</code></strong></p>
-<p class="dll-evidence" data-dll-kind="verified" data-audit-version="2.5"><strong>Ares 3.0p1 DLL 指令</strong> <code>0x1003FA0A</code>、<code>0x1003FA20</code>、<code>0x1003FA36</code> 读开关、烟及火花列表。烟钩子 <code>0x702894</code>→<code>0x1004BA80</code> 在 <code>0x1004BAB2</code> 选择扩展列表，火花钩子 <code>0x6FAD49</code>→<code>0x1004C4D0</code> 选择扩展列表并遍历行为与已有系统。</p>
-<p><strong>VERA现状</strong> 受伤效果已有 Ares DamageSparks 布尔调节和原版烟/火花系统。当前类型读取与产生系统的生产链还没有两种自定义列表配置。</p>
-<p><strong>核对范围</strong> 自定义烟雾与火花粒子列表缺完整生产消费。</p>
-<p>对应源码 <a href="../../src/rules/ares_techno_type.rs" title="src/rules/ares_techno_type.rs">ares_techno_type.rs 第 1065 行</a> · <a href="../../src/sim/particles/spawn.rs" title="src/sim/particles/spawn.rs">spawn.rs 第 123 行</a> · <a href="../../src/sim/particles/spawn.rs" title="src/sim/particles/spawn.rs">spawn.rs 第 482 行</a></p>
-<details class="prior-description"><summary>V2.0 旧记录</summary>
-<p><strong><code>[TechnoType]►DamageSmokeParticleSystems=</code></strong>（粒子系统列表；默认使用 <code>DamageParticleSystems</code> 中的烟雾项）</p>
-<p><strong><code>[TechnoType]►DamageSparksParticleSystems=</code></strong>（粒子系统列表；默认使用 <code>DamageParticleSystems</code> 中的火花项）</p>
-<details class="dll-evidence" data-prior-evidence><summary>Ares DLL 发现读取线索，行为待核</summary>
-<p>列出键文本的引用及后续通往读取器的短调用链。实际读取的节、默认值和生效条件待核。</p>
-<p><code>DamageSparks</code> 键址引用 <code>0x1003FA0A</code>，读取调用 <code>0x1003FA1B</code>，通向原版读取器 <code>0x00528A10</code>。</p>
-<p><code>DamageSmokeParticleSystems</code> 键址引用 <code>0x1003FA20</code>，读取调用 <code>0x1003FA31</code>，通向原版读取器 <code>0x00528A10</code>。</p>
-<p><code>DamageSparksParticleSystems</code> 键址引用 <code>0x1003FA36</code>，读取调用 <code>0x1003FA47</code>，通向原版读取器 <code>0x00528A10</code>。</p>
-</details>
-
-<p><strong>旧版对照：</strong></p>
-<p>分别指定对象受伤后随机产生的烟雾及火花粒子系统。对象进入黄色或红色血量时随机产生烟雾；启用 <code>DamageSparks</code> 后，处于黄色或红色血量时会反复产生火花。中文版说明书称粒子系统须使用 <code>BehavesLike=Smoke</code> 或 <code>Spark</code>；英文说明书称列表也可填写其他类型，但完整支持的仍是这两种。</p>
-
-<p><strong>VERA 旧记录：</strong></p>
-<p>VERA 不会使用这两个列表。
-见<a href="https://ares-developers.github.io/Ares-docs/new/damageparticlesystems.html">官方受伤粒子说明</a>
-及<a href="../../src/sim/particles/spawn.rs">粒子生成处理</a>。</p>
 </details>
 <p><a href="#ares-index-partially-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
 <p><a id="ares-not-supported"></a></p>

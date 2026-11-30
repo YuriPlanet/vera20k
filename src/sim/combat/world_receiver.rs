@@ -2895,7 +2895,7 @@ fn finish_concrete_death(
         .rfind(|event| event.target_id == dead_id)
         .map(|event| event.receiver_flags);
     let ignore_defenses = killing_flags.is_some_and(|flags| flags.ignore_defenses);
-    // Ares's survivor release (`0x100464C0`) reads only IgnoreDefenses.
+    // Ares 3.0p1 survivor release (0x10047030) reads only IgnoreDefenses.
     let prevent_crew_escape = killing_flags.is_some_and(|flags| flags.arg6);
 
     // BuildingClass runs DestructionEffects/SpawnSurvivors only after
@@ -3022,9 +3022,13 @@ fn finish_concrete_death(
         // The house InfDeath 8 and 9 give their anim (`0x0051887B`,
         // `0x00518A96`): the source's owner (`+0x21C`), else the house
         // argument.
-        let anim_house = killing_attacker(world, damage_events, dead_id)
-            .and_then(|attacker| world.substrate.entities.get(attacker))
-            .map(|attacker| attacker.owner())
+        let attacker = killing_attacker(world, damage_events, dead_id)
+            .and_then(|attacker| world.substrate.entities.get(attacker));
+        let killed_by_laser_fence = attacker.is_some_and(|attacker| {
+            attacker.category() == EntityCategory::Structure
+                && world.object_type(attacker.type_ref(), rules).is_some_and(|object| object.laser_fence)
+        });
+        let anim_house = attacker.map(|attacker| attacker.owner())
             .or_else(|| {
                 damage_events
                     .iter()
@@ -3038,6 +3042,7 @@ fn finish_concrete_death(
                 .and_then(|combat| combat.inf_death_anim())
         } else {
             None
+            killed_by_laser_fence,
         };
         let postlude = world.begin_infantry_receiver_death(
             dead_id,
@@ -3050,7 +3055,8 @@ fn finish_concrete_death(
         );
         concrete_smudge_plans.push(ConcreteDeathSmudgePlan::Infantry(postlude));
         effects.despawned_ids.push(dead_id);
-    } else if has_animation
+    } else if category != EntityCategory::Aircraft
+        && has_animation
         && deferred_death.is_none()
         && !world
             .substrate
@@ -3058,9 +3064,8 @@ fn finish_concrete_death(
             .get(dead_id)
             .is_some_and(|entity| entity.sinking.is_active())
     {
-        // Non-Infantry SHP lifetime remains on its existing, VERA-only path.
-        // Natively only InfantryClass::ReceiveDamage reads InfDeath; this
-        // corpse borrows the infantry table's Die1/Die2 arms.
+        // The VERA SHP death sequence borrows the Infantry Die1/Die2
+        // arms. Aircraft 0x4165C0 reaches 0x41668B for either art format.
         if let Some(entity) = world.substrate.entities.get_mut(dead_id) {
             entity.death.begin();
             if let (Some(sequence), Some(anim)) = (
@@ -3072,8 +3077,7 @@ fn finish_concrete_death(
         }
         // VERA-only death sequence: native's UnInit would Limbo the object
         // here, whose ReReveal (`0x006F6B16`) takes its sight off the maps.
-        // An aircraft's corpse defers that UnInit to the sequence's end (a
-        // Unit's receiver runs it next), so its sight leaves now.
+        // It removes the corpse's sight before the sequence ends.
         world.release_object_sight_with_context(
             dead_id,
             crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),
@@ -3092,7 +3096,7 @@ fn finish_concrete_death(
                 .get(dead_id)
                 .is_some_and(|aircraft| {
                     aircraft.seldom.selection.is_selected()
-                        && world.owner_is_human(aircraft.owner())
+                        && world.house_is_human_player(aircraft.owner())
                 });
             let dying = crate::sim::crew_survival::DyingTransport {
                 attacker: killing_attacker(world, damage_events, dead_id),
@@ -3107,15 +3111,14 @@ fn finish_concrete_death(
                 frame_effects,
             );
         }
-        let may_crash = !rules.ares()
-            || world
-                .substrate
-                .entities
-                .get(dead_id)
-                .and_then(|aircraft| world.entity_object_type(aircraft, rules))
-                .is_none_or(|object| object.aircraft_crashable_override() != Some(false));
-        //10048CB5..10048CDB skips the original Crash only for an explicit
-        //Crashable=no; absence still takes Aircraft416694's original call.
+        // P1 10049911..1004992B returns AL=0 and resumes 0x41669A on
+        // explicit Crashable=no. The other values replay the call at 0x416694.
+        let may_crash = world
+            .substrate
+            .entities
+            .get(dead_id)
+            .and_then(|aircraft| world.entity_object_type(aircraft, rules))
+            .is_none_or(|object| object.aircraft_crashable_override() != Some(false));
         if !may_crash
             || !world.foot_crash(
                 dead_id,

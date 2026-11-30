@@ -752,6 +752,27 @@ impl RuleSet {
                 ammo_rules.hash(&mut hasher);
             }
         }
+        if !self.ares {
+            // An earlier Process pass can retain these aircraft-specific
+            // values when the current source leaves them out.
+            let aircraft_death = self
+                .object_list
+                .iter()
+                .filter(|object| object.category == ObjectCategory::Aircraft)
+                .filter_map(|object| {
+                    let crew = object.crew_rules();
+                    let crew = crew.has_aircraft_survivor_overrides().then_some(crew);
+                    let refuse_crash = object.aircraft_crashable_override() == Some(false);
+                    let skip_spin = !object.techno_combat().movement().crash_spin();
+                    (crew.is_some() || refuse_crash || skip_spin)
+                        .then(|| (object.id.to_ascii_uppercase(), (crew, refuse_crash, skip_spin)))
+                })
+                .collect::<BTreeMap<_, _>>();
+            if !aircraft_death.is_empty() {
+                b"builtin-aircraft-death-v1".hash(&mut hasher);
+                aircraft_death.hash(&mut hasher);
+            }
+        }
         if self.ares {
             let aircraft_crash_overrides = self
                 .object_list
@@ -1257,6 +1278,13 @@ impl RuleSet {
             .projectile_entries()
             .filter(|(_, projectile)| projectile.airburst)
             .map(|(id, _)| id.to_ascii_uppercase())
+        let death_anims = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
+            (!object.death_anims.is_empty()).then_some((&object.id, &object.death_anims))
+        }));
+        if !death_anims.is_empty() {
+            b"infantry-type-death-anims".hash(&mut hasher);
+            death_anims.hash(&mut hasher);
+        }
             .collect::<std::collections::BTreeSet<_>>();
         if !airburst_flags.is_empty() {
             b"airburst-retained-flag-v1".hash(&mut hasher);
@@ -1593,6 +1621,22 @@ impl RuleSet {
         }
         // Ares TiberiumExt and the TechnoTypeExt tiberium/harvester keys keep
         // retained reads. Defaults leave the stock hash unchanged.
+        let damage_particles = self.object_list.iter().filter_map(|object| {
+            let settings = object.techno_combat().damage().builtin_particle_settings()?;
+            Some(((object.category, object.id.to_ascii_uppercase()), settings))
+        }).collect::<std::collections::BTreeMap<_, _>>();
+        if !damage_particles.is_empty() {
+            b"damage-particle-settings-v1".hash(&mut hasher);
+            damage_particles.hash(&mut hasher);
+        }
+        let terrain_culling = Self::by_upper_id(self.warhead_entries().filter_map(|(id, warhead)| {
+            (warhead.wood && warhead.culling)
+                .then(|| (id, [0, 1, 2].map(|rank| warhead.culling_controls(rank))))
+        }));
+        if !terrain_culling.is_empty() {
+            b"terrain-culling-warheads-v1".hash(&mut hasher);
+            terrain_culling.hash(&mut hasher);
+        }
         if self.ares {
             let tiberium_ext = self
                 .tiberium_types

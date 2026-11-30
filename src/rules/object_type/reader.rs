@@ -176,6 +176,7 @@ impl ObjectType {
             }),
             // Constructor empty; only the ordered Process owner reads it.
             dead_bodies: Vec::new(),
+            death_anims: Vec::new(),
             not_human: category == ObjectCategory::Infantry && section.read_bool("NotHuman", false),
             strength: section.read_int("Strength", 0),
             dont_score: section.read_bool("DontScore", false),

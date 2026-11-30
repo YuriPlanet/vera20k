@@ -220,17 +220,14 @@ impl Simulation {
             UninitContext::new(rules).with_effects(frame_effects),
         );
         // RTTI is read after the synchronous tail calls at 0x004DECA2.
-        // Ares FootClass_Crash_Spin (Ares.dll 10049050, hook 0x4DECAE):
-        // `CrashSpin=no` skips the spin and its draws.
-        let crash_spin = if rules.ares() {
-            self.substrate
-                .entities
-                .get(id)
-                .and_then(|entity| self.object_type(entity.type_ref(), rules))
-                .is_none_or(|object| object.techno_combat().movement().crash_spin())
-        } else {
-            true
-        };
+        // Ares 3.0p1 0x4DECAE -> 0x10049CA0 jumps to 0x4DED4B on
+        // CrashSpin=no. Otherwise the stock placement guard and draws run.
+        let crash_spin = self
+            .substrate
+            .entities
+            .get(id)
+            .and_then(|entity| self.entity_object_type(entity, rules))
+            .is_none_or(|object| object.techno_combat().movement().crash_spin());
         if self
             .substrate
             .entities

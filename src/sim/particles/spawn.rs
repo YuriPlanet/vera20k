@@ -111,20 +111,12 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
         };
-        let Some(object) = self.object_type(entity.type_ref(), rules) else {
+        let Some(object) = self.entity_object_type(entity, rules) else {
             return;
         };
-        // Ares TechnoClass_Update_DamageSparks (Ares.dll 1004B760, hook
-        // 0x6FACD9): the type's `DamageSparks`, else its own flag.
-        let sparks = if rules.ares_form() {
-            object
-                .techno_combat()
-                .damage()
-                .damage_sparks(object.emits_damage_spark())
-        } else {
-            object.emits_damage_spark()
-        };
-        if !sparks {
+        // Ares 3.0p1 6FACD9: the type's DamageSparks, else its own flag.
+        let settings = object.techno_combat().damage();
+        if !settings.damage_sparks(object.emits_damage_spark()) {
             return;
         }
         let ratio = entity.health.ratio(object.strength);
@@ -143,15 +135,14 @@ impl Simulation {
         {
             return;
         }
-        // 6FAD51..6FADA1 retains Spark entries in authored list order.
-        let systems: Vec<_> = object
-            .damage_particle_systems
-            .iter()
-            .filter_map(|name| rules.ps_type_id_by_name(name))
-            .filter(|&type_id| {
-                rules.particle_system_type(type_id).behaves_like == ParticleSystemBehavesLike::Spark
-            })
-            .collect();
+        // P1 6FAD49 -> 1004C4D0 -> 6FADB3 includes every configured
+        // entry. The stock fallback filters its list to Spark.
+        let systems = damage_particle_types(
+            settings.spark_systems(),
+            &object.damage_particle_systems,
+            ParticleSystemBehavesLike::Spark,
+            rules,
+        );
         if systems.is_empty() {
             return;
         }
@@ -488,7 +479,7 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(stable_id) else {
             return;
         };
-        let Some(object) = self.object_type(entity.type_ref(), rules) else {
+        let Some(object) = self.entity_object_type(entity, rules) else {
             return;
         };
         let above_yellow = entity
@@ -514,7 +505,7 @@ impl Simulation {
 
         let Some((coords, owner_entity, system_types)) =
             self.substrate.entities.get(stable_id).and_then(|entity| {
-                let object = self.interner.object_type(entity.type_ref(), rules)?;
+                let object = self.entity_object_type(entity, rules)?;
                 let offset = damage_particle_offset(object);
                 let raw = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
                 let coords = IVec3::new(
@@ -522,7 +513,20 @@ impl Simulation {
                     raw.y.wrapping_add(offset.y),
                     raw.z.wrapping_add(offset.z),
                 );
-                let smoke = smoke_types_last_first(&object.damage_particle_systems, rules);
+                // P1 702894 -> 1004BA80 -> 702938 admits the full explicit
+                // list and scans its fallback forward, leaving the stock
+                // last-first walk for types without the extension reader.
+                let custom = object.techno_combat().damage().smoke_systems();
+                let smoke = if custom.is_some() || rules.ares_form() {
+                    damage_particle_types(
+                        custom.flatten(),
+                        &object.damage_particle_systems,
+                        ParticleSystemBehavesLike::Smoke,
+                        rules,
+                    )
+                } else {
+                    smoke_types_last_first(&object.damage_particle_systems, rules)
+                };
                 Some((coords, stable_id, smoke))
             })
         else {
@@ -674,6 +678,20 @@ impl Simulation {
             entity.building.destroy_smoke_particle_system.bind(system);
         }
     }
+}
+
+fn damage_particle_types(
+    custom: Option<&[String]>,
+    default: &[String],
+    behavior: ParticleSystemBehavesLike,
+    rules: &RuleSet,
+) -> Vec<ParticleSystemTypeId> {
+    custom
+        .unwrap_or(default)
+        .iter()
+        .filter_map(|name| rules.ps_type_id_by_name(name))
+        .filter(|&id| custom.is_some() || rules.particle_system_type(id).behaves_like == behavior)
+        .collect()
 }
 
 /// A `DamageParticleSystems=` or `DestroyParticleSystems=` list's Smoke types
@@ -904,6 +922,54 @@ mod tests {
         };
         assert!(draws("SPARKY"));
         assert!(!draws("PLAIN"));
+    }
+
+    #[test]
+    fn builtin_damage_particle_lists_use_the_authored_system_regardless_of_kind() {
+        use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+        use crate::sim::combat::damage::DamageState;
+        use crate::sim::game_entity::GameEntity;
+
+        let _builtin = crate::rules::ares_switch::read_ares_way(false);
+        let ini = IniFile::from_str(
+            "[General]\nConditionRedSparkingProbability=1\n[VehicleTypes]\n0=TANK\n\
+             [TANK]\nStrength=100\nDamageSparks=yes\nDamageParticleSystems=DefaultSmoke,OtherSmoke,DefaultSpark\n\
+             DamageSmokeParticleSystems=Missing,DefaultSpark\nDamageSparksParticleSystems=DefaultSmoke\n\
+             [ParticleSystems]\n0=DefaultSmoke\n1=DefaultSpark\n2=OtherSmoke\n\
+             [DefaultSmoke]\nBehavesLike=Smoke\n[OtherSmoke]\nBehavesLike=Smoke\n[DefaultSpark]\nBehavesLike=Spark\n",
+        );
+        for (overlay, mut expected) in [
+            ("[TANK]\nDamageSparksParticleSystems=\n", ["DefaultSpark", "DefaultSmoke"]),
+            ("[TANK]\nDamageSmokeParticleSystems=<default>\nDamageSparksParticleSystems=<default>\n", ["DefaultSmoke", "DefaultSpark"]),
+        ] {
+            let mut layers = RulesLayerStack::new(ini.clone()).with_ares_keys_off(true);
+            layers.push(RulesLayerKind::Scenario, IniFile::from_str(overlay));
+            let rules = RuleSet::from_rules_layers(&layers).unwrap();
+            assert!(!rules.ares());
+            let mut sim = Simulation::with_seed(9);
+            let id = sim.substrate.allocate_stable_id();
+            let mut tank = GameEntity::test_default(id, "TANK", "A", 3, 3);
+            tank.set_type_ref_for_test(sim.interner.intern("TANK"));
+            tank.set_owner_for_test(sim.interner.intern("A"));
+            tank.health.set_for_test(20);
+            sim.substrate.entities.insert(tank);
+
+            if expected[0] == "DefaultSmoke" {
+                // P1 walks the resolved fallback list forward even after <default>.
+                let index = sim.scenario_rng.clone().next_range_u32_inclusive(0, 1);
+                expected[0] = ["DefaultSmoke", "OtherSmoke"][index as usize];
+            }
+            sim.maintain_damage_smoke_after_receive(id, DamageState::Red, &rules);
+            sim.update_damage_spark_after_ai(id, &rules);
+            let entity = sim.entities().get(id).unwrap();
+            for (system, name) in [
+                entity.seldom.damage_smoke_system_id.system(),
+                entity.seldom.spark_particle_system.system(),
+            ].into_iter().zip(expected) {
+                let observed = system.and_then(|id| sim.particle_systems().get(id)).map(|system| system.type_id());
+                assert_eq!(observed, rules.ps_type_id_by_name(name), "{overlay}: {name}");
+            }
+        }
     }
 
     /// The constructor's colour seed (`0x0062BA51`) draws for any type with a

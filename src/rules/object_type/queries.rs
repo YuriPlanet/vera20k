@@ -346,7 +346,7 @@ impl ObjectType {
         if ares_way {
             self.cloak_allowed = cloak_allowed;
             self.turret_rot_override = turret_rot_override;
-            self.aircraft_crashable = aircraft_crashable;
+        self.aircraft_crashable = aircraft_crashable;
         }
     }
 

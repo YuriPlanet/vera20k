@@ -658,6 +658,9 @@ pub(crate) struct TechnoTypeReferences {
     pub(super) elite_occupy_weapon: Option<String>,
     /// InfantryType `DeadBodies=` (`0x005241F3`), AnimTypes.
     pub(super) dead_bodies: Vec<String>,
+    /// InfantryType `DeathAnims=` (+E6C vector, count +E7C; 5242E9..52435B).
+    #[serde(default)]
+    pub(super) death_anims: Vec<String>,
     /// BuildingType `FreeUnit=` (+EA0, `0x00460540..0x0046056D`), a UnitType,
     /// and `ToOverlay=`, which BuildingType ReadINI reads from the fixed ART
     /// section +1F8 names (`0x004611F5..0x0046121F`), an OverlayType.
@@ -700,6 +703,7 @@ impl TechnoTypeReferences {
             occupy_weapon: None,
             elite_occupy_weapon: None,
             dead_bodies: Vec::new(),
+            death_anims: Vec::new(),
             free_unit: None,
             to_overlay: None,
             convert_script: None,
@@ -743,6 +747,7 @@ impl TechnoTypeReferences {
             .elite_occupy_weapon
             .clone_from(&self.elite_occupy_weapon);
         object.dead_bodies.clone_from(&self.dead_bodies);
+        object.death_anims.clone_from(&self.death_anims);
         object.free_unit.clone_from(&self.free_unit);
         object.to_overlay.clone_from(&self.to_overlay);
         // Ares' Convert.* targets; only a read the Ares way sets them.

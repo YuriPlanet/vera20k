@@ -1448,9 +1448,9 @@ fn techno_crew_type(rng: &mut SimRng, rules: &RuleSet, side: i32, armed: bool) -
     crew
 }
 
-/// Installed Ares GetCrew707D20 hook1004C780..1004C867. This is the optional
-/// replacement of the retail query above, shared by every Ares crew caller.
-/// Side readers10021230/10021520 and1002DE60/1002E170 preserve explicit NULL.
+/// Ares 3.0p1 GetCrew 0x707D20 -> 0x1004D3E0. This replaces the retail
+/// query above for the shared survivor transaction and resumes at 0x707DCF.
+/// Side getters 0x10021CB0 and 0x10021F90 preserve explicit null pointers.
 fn ares_techno_crew_type(
     rng: &mut SimRng,
     rules: &RuleSet,
@@ -1469,7 +1469,7 @@ fn ares_techno_crew_type(
         .map(|value| value.map(str::to_owned))
         .unwrap_or_else(|| rules.general.technician.clone());
     // The HouseType's +BC guard and House's +1E8 selector are distinct reads.
-    //1004C7F0 precedes both the chance draw and per-side type override.
+    //1004D450 precedes both the chance draw and per-side type override.
     if rules
         .country_side_index_raw(interner.resolve(house.house_type_id()))
         .unwrap_or(-1)
@@ -1497,7 +1497,13 @@ fn ares_techno_crew_type(
     rules
         .side_crew(side_index)
         .map(|value| value.map(str::to_owned))
-        .unwrap_or_else(|| rules.general.technician.clone())
+        .unwrap_or_else(|| {
+            if entity.category() == EntityCategory::Aircraft && !rules.reads_ares_way() {
+                rules.ares_default_side_crew(side_index).map(str::to_owned)
+            } else {
+                rules.general.technician.clone()
+            }
+        })
 }
 
 impl crate::sim::world::ObjectSubstrate {

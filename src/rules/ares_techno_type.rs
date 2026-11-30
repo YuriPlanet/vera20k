@@ -421,7 +421,7 @@ impl MovementTypeRules {
     }
 
     /// `CrashSpin=no` skips Crash's spin and its three draws
-    /// (FootClass_Crash_Spin, Ares.dll 10049050, hook 0x4DECAE).
+    /// (Ares 3.0p1 FootClass_Crash_Spin, 0x4DECAE -> 0x10049CA0).
     pub(crate) fn crash_spin(&self) -> bool {
         self.crash_spin
     }
@@ -536,6 +536,10 @@ pub(crate) struct DamagePresentationRules {
     /// `DamageSparks` (Nullable<bool> +0x3F0), unset: the type's own
     /// `TechnoTypeClass+0xC8F`.
     damage_sparks: Option<bool>,
+    #[serde(default)]
+    smoke_systems: Option<Option<Vec<String>>>,
+    #[serde(default)]
+    spark_systems: Option<Vec<String>>,
 }
 
 impl DamagePresentationRules {
@@ -558,6 +562,19 @@ impl DamagePresentationRules {
     /// 1004B760, hook 0x6FACD9).
     pub(crate) fn damage_sparks(&self, type_default: bool) -> bool {
         self.damage_sparks.unwrap_or(type_default)
+    }
+
+    pub(crate) fn smoke_systems(&self) -> Option<Option<&[String]>> {
+        self.smoke_systems.as_ref().map(|systems| systems.as_deref())
+    }
+
+    pub(crate) fn spark_systems(&self) -> Option<&[String]> {
+        self.spark_systems.as_deref()
+    }
+
+    pub(crate) fn builtin_particle_settings(&self) -> Option<impl std::hash::Hash + '_> {
+        let settings = (self.damage_sparks, self.smoke_systems(), self.spark_systems());
+        (settings != (None, None, None)).then_some(settings)
     }
 }
 
@@ -1087,7 +1104,7 @@ impl AresTechnoTypeRules {
             pointer("Missile.EliteWeapon", TypeRef::Weapon, elite_weapon);
         }
         // After Missile.* and Crashable; AirRate after the cloak sounds.
-        self.movement.crash_spin = section.read_ares_bool("CrashSpin", self.movement.crash_spin);
+        self.read_crash_spin(section);
         self.movement.air_rate = section.read_ares_int("AirRate", self.movement.air_rate);
         // Right after AirRate the tiberium block, later the Harvester.* one.
         self.tiberium.read_pass(section);
@@ -1110,11 +1127,10 @@ impl AresTechnoTypeRules {
         // particle-system lists, the berserk, Assaulter and crush blocks.
         let combat = &mut self.combat;
         combat.civilian_enemy = section.read_ares_bool("CivilianEnemy", combat.civilian_enemy);
-        let damage = &mut self.damage;
-        damage.damage_sparks =
-            section.read_ares_nullable_bool("DamageSparks", damage.damage_sparks);
-        combat.berserk_rof_multiplier = section
-            .read_ares_nullable_double_bits("Berserk.ROFMultiplier", combat.berserk_rof_multiplier);
+        self.read_damage_sparks(section);
+        self.combat.berserk_rof_multiplier = section.read_ares_nullable_double_bits(
+            "Berserk.ROFMultiplier", self.combat.berserk_rof_multiplier,
+        );
         self.read_berserk_immunity(section);
         // After DesignatorRange/InhibitorRange.
         self.residual.assaulter_level =
@@ -1289,6 +1305,11 @@ impl AresTechnoTypeRules {
         self.residual.fake_of.as_ref()
     }
 
+    /// Ares 3.0p1 0x1003F763 reads the retained spin byte (+0x325).
+    pub(crate) fn read_crash_spin(&mut self, section: &IniSection) {
+        self.movement.crash_spin = section.read_ares_bool("CrashSpin", self.movement.crash_spin);
+    }
+
     /// Ares 3.0p1 1003FB14..1003FB67 reads the reload amounts before the
     /// empty-magazine weapon rule, retaining the prior values on misses.
     pub(crate) fn read_weapon_ammo(&mut self, section: &IniSection) {
@@ -1306,6 +1327,27 @@ impl AresTechnoTypeRules {
 
     pub(crate) fn damage(&self) -> &DamagePresentationRules {
         &self.damage
+    }
+
+    /// Ares 3.0p1 1003FA0A reads this nullable flag before the two lists.
+    pub(crate) fn read_damage_sparks(&mut self, section: &IniSection) {
+        self.damage.damage_sparks =
+            section.read_ares_nullable_bool("DamageSparks", self.damage.damage_sparks);
+    }
+
+    /// Ares 3.0p1 1003FA20/1003FA36 -> 10040350. A reached list can
+    /// retain no entries; only `<default>` clears the override.
+    pub(crate) fn project_damage_particle_systems(
+        &mut self,
+        smoke: Option<Option<Vec<String>>>,
+        sparks: Option<Option<Vec<String>>>,
+    ) {
+        if smoke.is_some() {
+            self.damage.smoke_systems = smoke;
+        }
+        if let Some(sparks) = sparks {
+            self.damage.spark_systems = sparks;
+        }
     }
 
     pub(crate) fn movement(&self) -> &MovementTypeRules {
