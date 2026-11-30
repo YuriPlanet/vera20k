@@ -1,5 +1,6 @@
 //! Browser host boundary. App remains the owner of the frontend and match lifecycle.
 pub(crate) mod ime;
+pub(crate) mod mobile_hud;
 pub(crate) mod retail_reader;
 #[cfg(feature = "wasm-threads")]
 pub(crate) mod sim_worker;
@@ -123,6 +124,7 @@ pub(crate) fn engine_exited() {
     crate::audio::web_output::pause();
     remove_spawn_files();
     ime::remove();
+    mobile_hud::unmount();
     MUSIC.with(|slot| slot.borrow_mut().take());
     SFX.with(|slot| slot.borrow_mut().take());
     WAKE.with(|slot| slot.borrow_mut().take());
@@ -787,6 +789,7 @@ fn run(
         .map_err(|error| JsValue::from_str(&error))?;
     install_config();
     WAKE.with(|slot| *slot.borrow_mut() = Some(event_loop.create_proxy()));
+    mobile_hud::mount(&canvas);
     CANVAS.with(|slot| *slot.borrow_mut() = Some(canvas));
     STATUS.with(|slot| *slot.borrow_mut() = Some(on_status));
     status(&crate::i18n::tr("VERA:StartingEngine"));

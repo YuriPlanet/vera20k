@@ -1833,6 +1833,19 @@ impl ApplicationHandler for App {
                 }
                 let in_game = state.frontend.screen == GameScreen::InGame;
                 let scale = state.platform.window.scale_factor();
+                #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+                if matches!(touch.phase, winit::event::TouchPhase::Started) {
+                    let pans = crate::app::mobile_hud::one_finger_pans(
+                        state,
+                        touch.location.x,
+                        touch.location.y,
+                    );
+                    state
+                        .match_state
+                        .input
+                        .touch_mapper
+                        .set_one_finger_pan(pans);
+                }
                 let output = state.match_state.input.touch_mapper.translate(
                     touch,
                     Instant::now(),

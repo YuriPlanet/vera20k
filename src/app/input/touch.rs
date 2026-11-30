@@ -130,6 +130,10 @@ pub(crate) struct TouchMouseMapper {
     /// must not fire the context button. Cleared on the next fresh touch or
     /// when it turns into a select drag.
     suppress_tap: bool,
+    /// A lone finger's drag pans the camera instead of drawing the select
+    /// box: the browser touch HUD's default (`app::mobile_hud`), latched per
+    /// touch by [`Self::set_one_finger_pan`]. Off everywhere else.
+    one_finger_pan: bool,
 }
 
 impl TouchMouseMapper {
@@ -140,7 +144,14 @@ impl TouchMouseMapper {
             origin: PhysicalPosition::new(0.0, 0.0),
             started: None,
             suppress_tap: false,
+            one_finger_pan: false,
         }
+    }
+
+    /// Whether the next lone finger's drag pans the camera; the caller sets
+    /// it as that finger lands.
+    pub(crate) fn set_one_finger_pan(&mut self, on: bool) {
+        self.one_finger_pan = on;
     }
 
     /// Drop every tracked touch. A stream can end without an `Ended` — the
@@ -326,6 +337,22 @@ impl TouchMouseMapper {
                     // Long press: fire the context click right away.
                     self.gesture = Gesture::Done;
                     return TouchOutput::events(Self::click_at(touch, MouseButton::Right));
+                }
+                if self.one_finger_pan
+                    && self.tracked() == 1
+                    && distance(touch.location, self.origin) > threshold
+                {
+                    // The touch HUD's drag: the map follows the finger from
+                    // where it landed, as a two-finger pan does.
+                    self.gesture = Gesture::Pan {
+                        last: touch.location,
+                    };
+                    self.suppress_tap = false;
+                    let (last, now) = (self.origin, touch.location);
+                    return TouchOutput {
+                        events: [Some(Self::cursor_moved(touch)), None, None],
+                        pan: Some(((last.x - now.x) as f32, (last.y - now.y) as f32)),
+                    };
                 }
                 if distance(touch.location, self.origin) > threshold {
                     // Upgrade to the select box: press the left button where

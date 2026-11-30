@@ -1387,6 +1387,26 @@ pub(crate) fn dispatch_command_bar(
     );
 }
 
+/// The browser touch HUD's buttons (`app::mobile_hud`) take the keys' own
+/// endpoints, so a button does exactly what its key does.
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+pub(crate) fn dispatch_hud_hotkey(state: &mut AppState, command: HotkeyCommand) {
+    if crate::app::input::campaign_input::is_locked(&state.match_state) {
+        return;
+    }
+    dispatch_retail_hotkey(
+        &mut state.platform,
+        &mut state.renderer,
+        &state.diag,
+        &mut state.frontend,
+        &mut state.match_state,
+        &mut state.process_assets,
+        &mut state.audio,
+        &mut state.persistence,
+        command,
+    );
+}
+
 // Native 653952 -> GameState1 -> 48C9BA/4F10E0 opens the pause menu.
 // The button and ordinary Options hotkey share this modal entry.
 pub(super) fn open_pause_menu(
