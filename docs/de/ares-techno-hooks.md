@@ -4,12 +4,9 @@ title: "Optionale Ares TechnoClass-Haken: Heiler, Deploy-Facing, Lücken und meh
 lang: de
 ---
 
-# Optionale Ares TechnoClass-Haken: Heiler, Deploy-Facing, Lücken und mehr <a id="optional-ares-technoclass-hooks-healers-deploy-facing-gaps-and-more"></a>
-
-[English](../ares-techno-hooks.md) · [简体中文](../zh-CN/ares-techno-hooks.md) · **Deutsch**
+# Optionale Ares TechnoClass-Haken: Heiler, Deploy-Facing, Lücken und mehr
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Jeder Build benötigt diese Hooks, wenn das Spiel Ares ([Ares](ares.md)) spielt; Andere Spiele behalten alle unten genannten Aktienpfade bei. Diese Seite behandelt die Hooks von `Ext/Techno/Hooks.cpp`, `Hooks.Deactivated.cpp`, `Hooks.Gap.cpp`, `Hooks.Mechanical.cpp`, `Hooks.Spotlights.cpp` und `Ext/TechnoType/Hooks.Weapons.cpp`; Die Tabelle am Ende gibt die Disposition jedes Einzelnen wieder. Hooks, die `ares-techno-types.md`, `ares-cloak-power.md`, `ares-veterancy.md` und die anderen Seiten bereits beschreiben, werden als „früher portiert“ angezeigt.
 
@@ -26,19 +23,19 @@ SuperGapRadiusInCells=12     ; read as a whole int
 HasSpotlight=yes             ; any Techno, made at Unlimbo
 ```
 
-## Heiler <a id="healers"></a>
+## Heiler
 
 Jede Heilwaffe (`GetWeaponDamageValue` unter Null) scannt die Infanterie-, Fahrzeug- und Flugzeugklassen (`or ebx,403Ch`, 1004E4A0, Haken 0x6F8EE3/0x6F8F1F), ein Heilfahrzeug akzeptiert jeden beschädigten Verbündeten in Evaluate_Candidate (1004E490, 0x6F7FC5) und der Heiler eines Computerhauses behält ein verbündetes Ziel und lässt ein Nicht-Alliierte auf einmal (1004E4C0, 0x6FA361). Die Feuerfehler akzeptieren alle beschädigten Techno (Einheit 1004E540, 0x741113; Infanterie 1004E270, 0x51C913) und der Feuerstatus ILLEGAL behält sie bei (1004E6E0, 0x736E8E; 1004E420, 0x520731). Eine sich bewegende Einheit mit Turm und einer Temporal-Klasse feuert, es sei denn, ihre SelectWeapon(NULL)-Waffe ist Temporal (1004BC80, 0x741206). Ein Schützenpanzer mit einem Chrono-Schützen bewegt sich also immer noch und feuert seine anderen Modi ab.
 
-## Kampf, Transporte und Stimmen <a id="combat-transports-and-voices"></a>
+## Kampf, Transporte und Stimmen
 
 Die Vergeltung von ReceiveDamage richtet sich gegen den offenen Transporter eines reitenden Angreifers (1004AD10, 0x702A38). Die Rangfähigkeiten RADIMMUNE, POISONIMMUNE, PSIONICWEAPONIMMUNE und PSIONICSIMMUNE verbinden sich mit den Typflags im Empfänger (1004A950, 0x701BFE); RADIMMUNE überspringt auch den Fußstrahlungsimpuls (10049490, 0x4DA584); `ImmuneToBerserk` überschreibt die psychedelische Immunität im Empfänger und den Feuerfehler (10049EF0, 0x6FC417). Ein `Passengers.BySize=no` Unit Hold vergleicht in seinen drei Raumtests Köpfe mit `Passengers=` und behält dabei den SizeLimit-Test bei (1004C150/1004C1D0/1004C210). Detach_All eines getarnten Trägers tötet seine angedockten Spawns nicht mehr (1004A910, 0x707B19). Das Temporal-Update gibt die JammerClass des Ziels frei (1004BB60, 0x71A84E). Eine MindControl-Pip-Skala zählt den Schaden der ersten MindControl-Waffe (1004B910, 0x7162B0). Die Angriffsstimme übernimmt `VoiceRepair`, dann die Groß-/Kleinschreibung beachtende `FV` VoiceIFVRepair, dann die Rangüberschreibung mit einem Elite-zu-Rookie-Fallback, dann einen `RandomRanged` Hauptzug über VoiceAttack (1004B1D0, 0x7090A8).
 
-## Bewegung, Einsatz und Scheinwerfer <a id="movement-deploy-and-spotlights"></a>
+## Bewegung, Einsatz und Scheinwerfer
 
 `TurretROT` legt die Rate der sekundären Verkleidung im Einheiten- und Flugzeugbau fest (1004BC40, 0x735584; 10048AC0, 0x413FFA). Ein einfacher Deployer mit einem `DeployingAnim=` steht seinem `DeployDir` (sonst `[AudioVisual]`) in acht Runden gegenüber, bevor die Animation beginnt (1004C2D0, 0x739B8A), ein landender Jumpjet dreht sich nur mit einem DeployingAnim (100499F0, 0x54C767) und ein fliegender Deployer ohne DeployToLand setzt dort ein, wo er ist (1004C380, 0x739ADA). Jeder `HasSpotlight=` Techno erhält sein BuildingLight bei TechnoClass::Unlimbo (1004EDE0, 0x6F6D0E/0x6F6F20) und ersetzt damit die eigene Konstruktion des Gebäudes (1004EA10, 0x441163). Lückenradien sind die gesamten TechnoTypeExt-Ints (1004D330, 1004D250, 1004D170, 1004D1B0).
 
-## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
+## Wo VERA20K es besitzt
 
 - `sim/combat/threat_mask.rs`, `greatest_threat.rs`: Heilerklassen und Kandidaten; `sim/world/techno_ai.rs`: der alliierte Zielabwurf.
 - `sim/combat/fire_error.rs` und `fire_error_world.rs`: U6, U10, I2 und T26/T27; `sim/combat/world_fire.rs`: der ILLEGAL-Auslösezustand.
@@ -47,7 +44,7 @@ Die Vergeltung von ReceiveDamage richtet sich gegen den offenen Transporter eine
 - `sim/radio/receive.rs`: NachGröße; `sim/world/lifecycle.rs`: Spotlight-Konstruktion und Spawn-Manager vorwärts; `sim/temporal.rs`: der Störsender.
 - `sim/unit_simple_deploy.rs`, `sim/world/jumpjet_cruise.rs`: DeployDir; `sim/world/selection_voice.rs`: die feuernde Stimme; `sim/world/world_spawn/construction.rs`: TurretROT.
 
-## Reste <a id="residuals"></a>
+## Reste
 
 - Deaktivierte Cursor- und Klickaktionen (`Hooks.Deactivated.cpp`): Die Zelle What_Action antwortet bei ihrem einen Eintrag mit 0 (`Simulation::cell_move_action`), die ClickedAction-Ablehnungen lassen ein Deaktiviertes Objekt von den Empfängern des Klicks fallen (`Simulation::click_order_receivers`) und GetDeactivatedAction 10044AD0 bestimmt den Hover-Cursor des Objekts, das es besitzt (`capability_cursor_for_hover`). Die Klickpfade benötigen keine Sprossen pro Empfänger: Die Freigabe fragt jedes ausgewählte Objekt nach seiner eigenen What_Action und übergibt diese an seine ClickedAction (`0x4AE83A`, `0x4AE844`), deren deaktivierte Ablehnung nur „Detonate“ (0x37) weitergibt, und GetDeactivatedAction antwortet „Detonate“ nur für ein einzelnes ausgewähltes Objekt über sich selbst, das der Selbstklickproduzent sendet. Das Löschen der deaktivierten Empfänger ist daher gleichbedeutend. Wenn der Cursorbesitzer Deaktiviert ist, entscheidet seine Antwort über die gesamte Freigabe, sodass kein Objekt einen Befehl erhält (`ares_head_hook_selection_click`), auch unter Shift: Die Klassen-Hooks gehen Technos ToggleSelect (0x700107) voraus, und ihr Select oder 0 löscht die Auswahl, bevor sie auswählt (BandBox_LeftUp 0x4ABE4A). SelectBestObjectForAction ordnet einem EMPed-Objekt den Rang 1.
 - Die Heilungsarme: Eine Einheit (1004E5A0, Haken 0x73FDBD) ersetzt den Standardarm in `Simulation::unit_repair_action` und ein Infanterist (1004E2E0, Haken 0x51E710) ersetzt die Standardreihen nach dem Verbündetentest in `Simulation::infantry_heal_action`. Mit Ares heilen beide alle beschädigten Verbündeten in der Reichweite der ausgewählten Waffe, es sei denn, ForceMove wird gehalten, und legen InfantryHeal/UnitRepair fest; Der Standard-Infanterist heilt nur einen beschädigten Infanteristen (0x51E73C) unter der Zeile 0x3C von SetCursorFromAction. Der Klick sendet den gleichen Angriff (`healer_object_action`, der zuerst die Infanteriereihen vor dem Arm anfordert). Über einem Objekt eines Hauses, mit dem es nicht verbündet ist, einschließlich eines Terrain-Objekts, antwortet ein Heiler-Infanterist mit AttackSupport (0x51E797): dem Pfeil, und Foots Fall 0x3B (0x4D74E0) setzt es auf Area Guard von sich selbst. Vor allen anderen Verbündeten wählt es (0x51E78B), aber ein Transport geht weiter zu den späteren Zeilen und Alts Move und Strg+Alts GuardArea bleiben bestehen. Über sich selbst übernimmt es den Selbstarm bei 0x51E748, GuardArea, es sei denn, sein Typ setzt `NoSelfGuardArea=yes` (10049710; `Simulation::infantry_healer_guards_itself`) oder es handelt sich nicht um einen Ingenieur unter mehreren ausgewählten Objekten, der den Angriff von Ctrl zuerst ablehnt (0x51E6B4). Foots Fall 0x3B wählt die Mission aus dem Schaden von Waffe 0 (0x4D7C93): Ein Heiler, dessen Waffe 0 nicht heilt, geht auf Selbstverteidigung (`attack_support_command`). Über einem Geländeobjekt ersetzt der AttackSupport des Arms Alts Move und Strg+Alts GuardArea, jedoch nicht Shifts ToggleSelect (`healer_supports_over_terrain`, `healer_terrain_key_order`). In einer Kampagne hält der Schwanz die Leichentuchsprosse des Bewegungsfußes über einem verhüllten Verbündeten (0x51E77F, `heal_arm_keys`). Diese erreichen nur Mods, da kein Einzelhandels-Infanterist heilt. Die Arme folgen in jedem Build dem Ares-Schalter des Spiels (`RuleSet::ares`), ebenso wie ihre Cursor durch den Ares-Cursor-Besitzer (`app::input::ares_cursor`).
@@ -56,7 +53,7 @@ Die Vergeltung von ReceiveDamage richtet sich gegen den offenen Transporter eine
 - Präsentation und Audio: Schadensfunken- und Rauchpartikelsystemlisten (0x6FAD49, 0x702894), Bewegungsgeräusche (0x4DAA68, 0x7101CF). Die Luftangriffsstimmen (0x41D5AE, 0x41D940) sind in `sim/airstrike.rs` portiert.
 - Die AttachEffect-Animation, die den Temporal-Hook ausblendet.
 
-## Allgemeine RulesExt-Schlüssel <a id="rulesext-general-keys"></a>
+## Allgemeine RulesExt-Schlüssel
 
 In einem Spiel, in dem Ares gespielt wird, werden die folgenden RulesExt-Tasten `[General]` und `[AudioVisual]` von `AresGeneralRules` (`rules/native_processing.rs`) in LoadBeforeTypeData (`1002AB60`) oder LoadAfterTypeData (`1002A800`) mit den Standardeinstellungen des Konstruktors (`1002A360`) gelesen. Ein Spiel ohne Ares nutzt keinen von ihnen.
 
@@ -71,7 +68,7 @@ DiskLaserAnimEnabled=no
 InfantryElectrocuted=         ; Find only; unset: ELECTRO, else AnimTypes[1]
 ```
 
-### Wo VERA20K sie besitzt <a id="where-vera20k-owns-them"></a>
+### Wo VERA20K sie besitzt
 
 - `rules/ruleset.rs`: die InfDeath=5-Animation (InfantryClass_ReceiveDamage_ ElectricDeath `1002C930`, Hook `0x518744`), aufgelöst anhand der endgültigen AnimType-Registrierung.
 - `sim/team_script_vm/actions.rs`: Skriptaktion 54 gruppiert sein Argument plus `AIFriendlyDistance` (sonst `AISafeDistance`) Zellen aus der Basis (`1003A2A0`, Hook `0x6EFB69`); Aktion 53 sammelt ihr Argument plus `AISafeDistance` von der feindlichen Basis (`1003A270`, Haken `0x6EF8A1`).
@@ -79,7 +76,7 @@ InfantryElectrocuted=         ; Find only; unset: ELECTRO, else AnimTypes[1]
 - `sim/world/disk_laser.rs`: Der Treffer eines Scheibenlasers lässt seinen Sprengkopf aufblitzen und spielt mit `DiskLaserAnimEnabled` seine Schadensanimation ab (`1004CFF0`, Haken `0x4A76ED`).
 - `app/presentation/ui_overlays.rs`: `EnemyWrench`, die Warp-Tests, Rahmen und Versatz des Reparaturschlüssels und die Abschaltmarkierung über einem Gebäude, dessen Besitzer es ausgeschaltet hat, für diesen Spieler und Beobachter (`10049FE0`, Haken `0x6F526C`; es gilt nur für Gebäude, nicht für deaktivierte Einheiten). Die Passagier-Pips (`1004A280`, Hook `0x709D38`) nehmen TechnoExt::GetPassengerPips (`10044C90`): nur einen Typ `PipScale=Passengers`, der letzte Passagier zuerst, jeder an den linken Pips befestigt, einen Lückenschritt nach dem ersten Pips eines Schützen, `Passengers.BySize`, und das Netzwerk eines Tunnels; Ein anderer PipScale zeichnet stattdessen seine eigene Skala.
 
-### Nicht abgedeckt <a id="not-covered"></a>
+### Nicht abgedeckt
 
 - `TeamRetaliate` (`1003A180`, Hook `0x6EB432`) wird von `team_ai::ares_team_retaliate` ([ares-warhead-residuals.md](ares-warhead-residuals.md)) verbraucht.
 - `CanMakeStuffUp` (`100677B0`, Haken `0x687C16`; `100680F0`, Haken `0x55AFB3`): Ares' zufälliges VeteranRatio/BuildSpeed/BuildupTime schreibt die unveränderlichen Regeln, und seine 90-Frame-Infanterie-Panik wird nicht portiert.
@@ -87,11 +84,11 @@ InfantryElectrocuted=         ; Find only; unset: ELECTRO, else AnimTypes[1]
 - `UnitsUnsellable`: der Einheitenverkauf auf einem Depot ([ares-reverse-engineering.md](ares-reverse-engineering.md)).
 - Der Standardwert für `HunterSeeker*` lautet: [ares-hunter-seeker.md](ares-hunter-seeker.md).
 
-## Hakentisch <a id="hook-table"></a>
+## Hakentisch
 
 Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; Der Code zitiert jetzt den Hook. Nicht zutreffend: Es existiert kein VERA-Gegenstück. Hooks, die die 3.0-DLL entfernt hat (34 in diesen Dateien), werden nicht aufgeführt.
 
-### Hooks.cpp <a id="hookscpp"></a>
+### Hooks.cpp
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
@@ -222,7 +219,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `746C55` | UnitClass_GetUIName_Space | `1004BF90` | früher portiert |
 | `747BCF` | UnitTypeClass_LoadFromINI_Turrets | `1004C620` | früher portiert |
 
-### Hooks.Deactivated.cpp <a id="hooksdeactivatedcpp"></a>
+### Hooks.Deactivated.cpp
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
@@ -245,7 +242,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `73FD5A` | UnitClass_GetActionOnObject_Deactivated | `1004CF50` | portiert: deaktivierte Sprossen (siehe Reste) |
 | `7404B9` | UnitClass_GetActionOnCell_Deactivated | `1004CF30` | portiert: deaktivierte Sprossen (siehe Reste) |
 
-### Hooks.Gap.cpp <a id="hooksgapcpp"></a>
+### Hooks.Gap.cpp
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
@@ -263,7 +260,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `6FB4A3` | TechnoClass_CreateGap_LargeGap | `1004D330` | portiert: int GapRadiusInCells |
 | `6FB5F0` | TechnoClass_DeleteGap_Optimize | `1004D3A0` | Äquivalent: gleiche Zellenschreibvorgänge, weniger GetCellAt-Aufrufe |
 
-### Hooks.Mechanical.cpp <a id="hooksmechanicalcpp"></a>
+### Hooks.Mechanical.cpp
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
@@ -278,7 +275,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `73FDBD` | UnitClass_GetActionOnObject_Heal | `1004E5A0` | ported: `Simulation::unit_repair_action` (Ares arm) |
 | `741113` | UnitClass_CanFire_Heal | `1004E540` | portiert: Heileinheit feuert auf jedes beschädigte Techno |
 
-### Hooks.Spotlights.cpp <a id="hooksspotlightscpp"></a>
+### Hooks.Spotlights.cpp
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
@@ -295,7 +292,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `6F6D0E` | TechnoClass_Put_1 | `1004EDE0` | portiert: HasSpotlight Techno bekommt sein Licht bei Unlimbo |
 | `6F6F20` | TechnoClass_Put_2 | `1004EDE0` | portiert: HasSpotlight Techno bekommt sein Licht bei Unlimbo |
 
-### Hooks.Weapons.cpp <a id="hooksweaponscpp"></a>
+### Hooks.Weapons.cpp
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|

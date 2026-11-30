@@ -4,20 +4,17 @@ title: "Optionale Funktionen"
 lang: de
 ---
 
-# Optionale Funktionen <a id="optional-capabilities"></a>
-
-[English](../capabilities.md) · [简体中文](../zh-CN/capabilities.md) · **Deutsch**
+# Optionale Funktionen
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-
 Die Engine liefert optionale Feature-Flags, die kein Standard- oder Release-Build kompiliert: `phobos`, `npatch`, `npbug` und die Diagnose-Builds (`debug-tools`, `telemetry-dashboard`, `perf`). Sie sind orthogonal und mischbar (`--features phobos,npatch,npbug`); Eine implementierte Fähigkeit muss mit den anderen Anwesenden zusammenarbeiten, ohne davon auszugehen, dass sie abwesend sind. Ares gehört nicht dazu: Jeder Build enthält es und die Daten eines Spiels schalten es ein ([Ares](ares.md)). Eine Flagge, die nichts kompiliert, ist eine Lücke, die darauf wartet, von demjenigen gefunden zu werden, der sie zuerst versucht – diese Lücke wird als #2798 verfolgt, und #2789 (`telemetry-dashboard` für einen Tag nicht erstellbar von `main`) ist das, was sie kostet. `npbug` ist VERA20Ks eigene Opt-in-Bugfix-Erweiterung ([docs/npbug.md](npbug.md)).
 
-## Die eine Liste <a id="the-one-list"></a>
+## Die eine Liste
 
 Die Fähigkeitsliste existiert in `tools/capability_tests.py` und nirgendwo sonst: `CAPABILITIES` benennt jedes Flag mit seinen Frachtfunktionen und wie es ausgeführt wird, und `COMBINATIONS` benennt die Mischungen, die von der Kompilierung abgedeckt werden. Das Hinzufügen einer Funktion zu `Cargo.toml` ohne Registrierung schlägt bei `tools/tests/test_capability_tests.py` fehl, das der Funktionsworkflow ausführt, bevor er etwas kompiliert (die Python-Suite `python-tools.yml` führt dieselben Schutzfunktionen aus, ist jedoch manuell), sodass ein anderes Flag die Abdeckung nicht stillschweigend überspringen kann. Der CI-Workflow `.github/workflows/capability-tests.yml` führt den Befehl `check` der Registrierung täglich um 03:17 UTC beim letzten `main`-Commit aus. Es kann auch manuell über GitHub Actions gestartet werden. Der Wächter prüft auch `src/Cargo.toml`: Kernfunktionen müssen über eine registrierte Clientfunktion oder deren Testabhängigkeit aktiviert werden.
 
-## Ausführen einer Funktion <a id="running-one-capability"></a>
+## Ausführen einer Funktion
 
 ```
 python -m tools.capability_tests list                        # the registry
@@ -32,7 +29,7 @@ python -m tools.capability_tests check                       # the CI sequence
 
 Die Suiten weisen derzeit Fehler auf, die vor dieser Abdeckung liegen, daher läuft `check` in CI mit `--soft-tests`: Bibliothek und Testkompilierung/-verknüpfung bleiben blockiert, und Cargo fährt mit der anderen Kiste fort, wenn die Tests einer Kiste fehlschlagen. Suite-Fehler werden anhand des Funktionsnamens gemeldet, ohne dass der Job beim Eintreffen rot wird. Löschen Sie das Flag, sobald die Liste leer ist (`tools/tests/test_capability_tests.py` pinnt beide Verhaltensweisen, sodass das Flag einen Kompilierungsfehler nicht stillschweigend verschlucken kann).
 
-## Testkarten <a id="test-maps"></a>
+## Testkarten
 
 Für wiederholbare Kartenläufe enthält `tests/maps/` einen kleinen festgeschriebenen Satz speziell erstellter Formen, eine pro Szenario, das die Engine beweisen muss, wobei jede byteidentisch durch den `tools.scale_map`-Befehl und seine Eintragsdatensätze regeneriert wird (gepinnt durch `tools/tests/test_test_map.py`). Ein Einstiegspunkt führt sie aus:
 

@@ -4,18 +4,15 @@ title: "泰伯利亚太阳冰"
 lang: zh-CN
 ---
 
-# 泰伯利亚太阳冰 <a id="tiberian-sun-ice"></a>
-
-[English](../ts-ice.md) · **简体中文** · [Deutsch](../de/ts-ice.md)
+# 泰伯利亚太阳冰
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 《火焰风暴》的雪地地图上有冰块，它们会融化。一辆重型车辆驶入冰面，发出声音，冰面裂开；较重的车辆或冰上已经破裂的装置会使其破裂并下沉，停在那里的所有其他车辆也是如此。过了一会儿，裂缝结冰了，地图上标记为冰的开放水域又重新长出来。尤里的复仇仍然读取规则键，但没有冰代码。选择小冲突中的**冰湖**来尝试易碎的冰。两个基地隔着一条冰冻的捷径面对面。灰熊击碎新鲜的冰，犀牛和天启坦克突破，两岸都在湖周围提供了一条干燥的路线。
 
 **北极圈 16 - 冰雪通道**也可在遭遇战中找到。其30个起始位置和公路桥梁来自*北极圈16*，由LingGuGu上传到VERA地图库。冰变体为三个中央宝石岛各增加了一条南北通道，并在西北和东南两侧增加了交叉口。这两张地图都可以使用原始的 YR 游戏数据离线工作。 Windows 安装程序将[Arctic map](../maps/Arctic_Circle_16_Ice_Passages.map) 放入`VERA20k/Maps` 中。在 macOS 和 Linux 上，游戏会在首次启动时将其从应用程序复制到配置文件的 `Maps` 文件夹中。您可以编辑该文件或将其删除。选择小冲突中的地图来玩冰河穿越。地图会自动启用它们。
 
-## 在地图中使用捆绑的冰块 <a id="use-the-bundled-ice-in-a-map"></a>
+## 在地图中使用捆绑的冰块
 
 从尤里的复仇雪地地图开始。在地图本身中设置这些键：
 
@@ -42,7 +39,7 @@ IceBreakingWeight=4.0
 
 例如，在湖上涂上瓷砖 4096，至少有两个单元格宽，并为重型车辆留下一条干燥的路线。在 World-Altering Editor 中，选择 **Edit → Toggle IceGrowth** 并刷掉可能重新冻结的细胞。在永久性水上使用 **Clear IceGrowth**。每个`IsoMapPack5` 单元记录的最后一个字节保存该标志（1 或0）。新制作的裂缝也有自己的凝固计时器。地图的规则可以设置`IceGrowthRate=`、`IceSolidifyFrameTime=`以及每辆车的`Weight=`。 Retail YR 将两个权重阈值设置为 50.0。 Ice Lake 将阈值设置为 2 和 4，并赋予 `MTNK`、`HTNK` 和 `APOC` 权重 2、4 和 5。[Ice Lake map](../src/map/bundled/vera-ice-lake.map)
 
-### 在编辑器中绘制图块 <a id="paint-the-tiles-in-an-editor"></a>
+### 在编辑器中绘制图块
 
 安装程序将`vera_ice.mix` 和`vera_ice_tiles.ini` 一起提供。在 Windows 上，打开 `vera20k.exe` 旁边的 `Terrain` 文件夹。在 macOS 和 Linux 上，启动游戏一次，然后在 VERA20k 设置文件夹中打开`VERA.INI` 旁边的`Terrain`。 macOS 上的默认值为`~/Library/Application Support/VERA20k/Terrain`，Linux 上的默认值为`~/.local/share/VERA20k/Terrain`。 VERA 维护这些发布文件。在您自己的编辑器或 mod 文件夹中进行任何编辑。
 
@@ -55,7 +52,7 @@ IceBreakingWeight=4.0
 
 编辑器按影院中的顺序对图块进行编号，并在其文件管理器配置中支持命名的 MIX 存档。 [World-Altering Editor terrain loader](https://github.com/CnCNet/WorldAlteringEditor/blob/83596ba0b1bdbb5ab6ac229b781c330aac0e4333/src/TSMapEditor/Rendering/TheaterGraphics.cs#L290-L363)·[Editor file configuration](https://github.com/CnCNet/WorldAlteringEditor/blob/83596ba0b1bdbb5ab6ac229b781c330aac0e4333/src/TSMapEditor/Config/Default/FileManagerConfig.ini)
 
-## 使用模组的冰剧场 <a id="use-a-mods-ice-theater"></a>
+## 使用模组的冰剧场
 
 模组可以提供自己的雪冰图形。 Theatre INI 为三个冰组各分配了 64 个方块，冰岸组至少分配了一个方块。零售 `SNOWMD.INI` 用零块命名所有四组。因此，库存地图不运行冰计时器或额外的随机抽取，并且保存时会带有空的冰原。
 

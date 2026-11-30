@@ -4,12 +4,9 @@ title: "Optionaler Phobos AttachEffect"
 lang: de
 ---
 
-# Optionaler Phobos AttachEffect <a id="optional-phobos-attacheffect"></a>
-
-[English](../phobos-attach-effect.md) · [简体中文](../zh-CN/phobos-attach-effect.md) · **Deutsch**
+# Optionaler Phobos AttachEffect
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Erstellen Sie mit `--features phobos`, um `[AttachEffectTypes]` zu registrieren, fügen Sie diese Effekte von Sprengköpfen und TechnoTypes hinzu und lesen Sie die Werte, Waffen, Tönungen, Abwürfe und Blöcke für kritische Treffer, die jeder Effekt enthält. Standard-Builds haben nirgendwo im Spiel einen Anhängevektor, Instanzlebenszyklus oder Waffenauslöser.
 
@@ -132,7 +129,7 @@ AttachEffect.IgnoreFromSameSource=no
 AttachEffect.SameSourceOnly=no            ; match only same-source instances
 ```
 
-## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
+## Wo VERA20K es besitzt
 
 - `rules/attach_effect.rs`: der `[AttachEffectTypes]`-Katalog (`AttachEffectTypeClass`, ein `Enumerable`, dessen Einträge bei jedem erreichten Regeldurchlauf ihren eigenen Abschnitt neu lesen und dabei den vorherigen Wert für einen fehlenden Schlüssel beibehalten).
 - `rules/phobos_crit.rs` und `sim/combat/crit.rs`: der `Crit.*`-Block und der Gefechtskopfdurchgang pro Ziel; siehe [critical hits](phobos-critical-hit.md).
@@ -143,7 +140,7 @@ AttachEffect.SameSourceOnly=no            ; match only same-source instances
 - `sim/combat/fire_error.rs` und das waffenseitige Tor: `Required`/ `Disallowed` Typen und Gruppen, Zählungen, `CheckOnFirer`, `IgnoreFromSameSource`, `SameSourceOnly`, `Required.Any`/ `Disallowed.Any`, `Required.Houses`/`Disallowed.Houses` (`TechnoClass_CanFire 0x6FC339`).
 - Darstellung: Der Tönungsblock speist die vorhandene Schadens-Tönungsspur; Der `ForceDecloak` eines Trägers durchläuft die Stock-Cloak-Übergänge.
 
-## Reste <a id="residuals"></a>
+## Reste
 
 - `LaserTrail.Type` wird als Rohschlüsseltext beibehalten: VERA20K hat noch keinen LaserTrail-Katalog oder Trail-Besitzer, daher wird kein Trail gezeichnet.
 - `AllowTransfer` wird beibehalten (`Nullable<bool>`, `AllowTransfer.Convert` daneben), aber noch keine Übertragungsstelle verbraucht es.

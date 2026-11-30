@@ -4,12 +4,9 @@ title: "Superwaffenlimit"
 lang: de
 ---
 
-# Superwaffenlimit <a id="superweapon-limit"></a>
-
-[English](../superweapon-limit.md) · [简体中文](../zh-CN/superweapon-limit.md) · **Deutsch**
+# Superwaffenlimit
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Jede Superwaffe kann bis zu einem von Ihnen gewählten Limit von 2 bis 20 aufgebaut werden, und jedes Gebäude lädt seinen eigenen Schuss auf. Bei einem Limit von zehn laden zehn Nuklearraketensilos jeweils zehn Raketen mit einem eigenen Timer auf. Es ist standardmäßig deaktiviert. Drücken Sie im Scharmützel-Bildschirm **Spieloptionen** und verschieben Sie **Superwaffenlimit** vom linken Ende; jedes spätere Spiel spielt es. Ein LAN- oder Online-Raum spielt die Einstellungen seines Gastgebers ab, die der Gastgeber auf dem Schieberegler „Spieloptionen“ des Raums ändern kann. Beim Speichern bleiben die Regeln erhalten, mit denen es begonnen wurde. Quick Match spielt das Originalspiel, ohne es. Wie Terrain Deformation reicht das Setting auch für Kampagnenmissionen aus.
 
@@ -23,7 +20,7 @@ Jede Zeile lautet `<name> <time>`, wobei `<name>` der `UIName=`-Text der Superwa
 
 Jedes Haus ist gezeichnet, auch die Feinde: Ein feindlicher Silo, der herunterzählt, zeigt an, dass ein Angriff bevorsteht, und jede Linie erhält die eigene Farbe ihres Gebäudes, sodass sichtbar bleibt, wer sie ist. Ein Feind zieht ohnehin nur die Superwaffen, die seine Timer-Liste zieht – ein Zuschuss mit `SW.ShowTimer=no` (der Paradrop eines Radars, der Machtschild eines Battle Labs) behält keine rechte Linie, und eine Linie über dem Gebäude würde eine Fähigkeit preisgeben, die der Spieler sonst nicht lesen könnte – während die eigenen Anbieter des Spielers und der seiner Verbündeten alles ziehen. Einer unter dem Leichentuch zieht keine – ein Timer dort würde ein Silo verraten, das die Erkundung nicht gefunden hat. Die Beschriftungen werden für jede Struktur gezeichnet, die der Rahmen beibehält, unabhängig davon, ob der Gebäudekörper in diesem Rahmen geplant wurde oder nicht, und die Countdowns werden mit dem Rahmen erfasst und nicht während des Zeichnens aus der Simulation gelesen, sodass ein Countdown weder ausblendet noch mit der Timerliste übereinstimmt. Es handelt sich lediglich um eine Anzeigeeinstellung: Sie ändert nichts am Spiel und erfordert keine Vereinbarung zwischen den Spielern.
 
-## Regelschlüssel <a id="rules-keys"></a>
+## Regelschlüssel
 
 Die Einstellung schaltet diese Schlüssel für jedes Gebäude in `[BuildingTypes]` ein, das `SuperWeapon=` oder `SuperWeapon2=` und einen `BuildLimit=` von mindestens 1 und unter dem Grenzwert hat; `BuildLimit=` wird zum Grenzwert. `[VERA] SuperweaponLimit=` in VERA.INI behält es bei, 0 für aus. In den Einzelhandelsregeln sind dies die sechs Superwaffen: das Atomraketensilo, der Eiserne Vorhang, das Wetterkontrollgerät, die Chronosphäre, der psychische Dominator und der genetische Mutator. Kampflabore, Radare und andere Gebäude, die eine Superwaffe liefern, haben keine Begrenzung, sodass sie die einzige Ladung des Hauses behalten. Ein Mod oder eine Karte kann die Tasten ebenfalls mit beliebiger Begrenzung festlegen, und eine Karte kann sie für ihr eigenes Spiel ausschalten:
 

@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Optional Ares PCX sidebar icons"
+lang: en
+---
+
 # Optional Ares PCX sidebar icons
 
 Build with `--features ares` to read ART `CameoPCX` and `AltCameoPCX`, and

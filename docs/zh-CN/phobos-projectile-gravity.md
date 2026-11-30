@@ -4,12 +4,9 @@ title: "可选的Phobos弹丸重力"
 lang: zh-CN
 ---
 
-# 可选的Phobos弹丸重力 <a id="optional-phobos-projectile-gravity"></a>
-
-[English](../phobos-projectile-gravity.md) · **简体中文** · [Deutsch](../de/phobos-projectile-gravity.md)
+# 可选的Phobos弹丸重力
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 使用 `--features phobos` 进行构建，为射弹提供自己的弹道重力，以代替全局重力。
 
@@ -20,7 +17,7 @@ Gravity=                      ; double, defaults to [General] Gravity= (retail 6
 
 关键是 Phobos `Nullable<double>`：空、`<default>` 或无效值使其未设置，射弹使用 `[General] Gravity=`。Phobos的 `BulletTypeExt::GetAdjustedGravity` 将适用于 `Floater=yes` 射弹的值减半。
 
-## 本地站点 <a id="native-sites"></a>
+## 本地站点
 
 Retail 会在弹道弹需要的地方加载整数`[General] Gravity=` (`Rules+0x16B8`)，`0x0048ACF0` 会为漂浮物返回其中的一半。 Phobos 的 `ApplyGravity` 钩子改为加载调整后的值：
 
@@ -36,7 +33,7 @@ Retail 会在弹道弹需要的地方加载整数`[General] Gravity=` (`Rules+0x
 
 来源：`src/Ext/BulletType/Body.cpp` 和 `src/Ext/Bullet/Hooks.cpp`（由 secsome 提供），WeaponType 挂钩位于 `src/Ext/WeaponType/Hooks.cpp` 中。
 
-## 残差 <a id="residuals"></a>
+## 残差
 
 - `TechnoClass_FireAngle_6FDA00_ApplyGravity` (`0x006FDAA6`)：VERA20K 不会移植`TechnoClass` 虚拟`+0x2C8` (`0x006FDA00`)，因此该站点没有自身的重力。
 - `BuildingClass_Mission_Missile_ApplyGravity`（`0x0044D074`、`0x0044D264`、`0x0044D2AE`）：这些位于 Mission_Missile 的非发射井臂中，VERA20K 不移植（`sim/world/techno_ai/building_missile.rs`）。

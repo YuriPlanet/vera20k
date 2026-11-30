@@ -4,12 +4,9 @@ title: "可选的 Ares 随机地图生成器扩展"
 lang: zh-CN
 ---
 
-# 可选的 Ares 随机地图生成器扩展 <a id="optional-ares-random-map-generator-extensions"></a>
-
-[English](../ares-rmg.md) · **简体中文** · [Deutsch](../de/ares-rmg.md)
+# 可选的 Ares 随机地图生成器扩展
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 Ares 3.0 (`Misc/RMG.cpp`) 扩大了随机地图对话框，将城市区域添加到生成的地图中并修复了三个生成器错误。每个构建都会在加载 Ares.dll 时执行此操作：游戏以 Ares 方式读取，作为附带 `ares.mix` 或 [Ares setting](ares.md#the-ares-setting) On 的选定 mod。其他游戏会忽略下面的按键并保留常用对话框和生成器。
 
@@ -26,7 +23,7 @@ Vehicles=TRUCKA,TRUCKB,COP,EUROC,SUVW,SUVB,FTRK,AMBU
 
 列表仅以逗号分隔 (`VectorNames::Tokenize`)：空条目消失，空格保留在名称中。 Retail `RMGMD.INI` 不设置这些键，因此应用上面的默认值。
 
-## 它的作用 <a id="what-it-does"></a>
+## 它的作用
 
 - 地形列表从群岛开始，剧场列表获得雪后沙漠；维拉的厄本跟着他们。
 - 城市区域框打开城市区域。 Surprise Me 选择地形，然后剧院从列出的条目中，从一个原始主要抽奖的低位设置盒子，然后像库存一样抽出其余部分。
@@ -36,7 +33,7 @@ Vehicles=TRUCKA,TRUCKB,COP,EUROC,SUVW,SUVB,FTRK,AMBU
   - 桥梁和城市道路末端始终占据路端块；可以交换直线路段的硬币永远不会被抽出。
   - 没有 `[General] Medians=` (SNOWMD.INI) 的剧院读取图块集 71，即其铺好的道路位。这也改变了每个雪图（无论是否生成）的铺路 LAT 豁免。
 
-## 挂钩 <a id="hooks"></a>
+## 挂钩
 
 | 钩 | Ares.dll | 名称 |处置 |
 |---|---|---|---|
@@ -65,7 +62,7 @@ Vehicles=TRUCKA,TRUCKB,COP,EUROC,SUVW,SUVB,FTRK,AMBU
 
 `0x5FED00` (OverlayTypeClass_GetRadarColor, `1006ACC0`) 不是该链的一部分；参见[remaining work](ares-remaining.md)。
 
-## VERA20K 拥有它的地方 <a id="where-vera20k-owns-it"></a>
+## VERA20K 拥有它的地方
 
 - `map/rmg/phases/urban_areas.rs` 端口 gamemd 的城市通行证，库存生成从不调用：`0x005A5020`（驱动程序）、`0x005A5360`（区域增长）、`0x005A7640`（边界）、`0x005A5B50`（道路，包括 `0x005A6D80`、`0x005A7070`、`0x005A76E0` 和 `Tile_Is_Median @ 0x00486730`）、`0x005A6510`（结构）、 `0x005A6920`（脚），`0x005A78D0` 和`0x005A7B40`（广场）。 `AreaIsPavedClear @ 0x005A7250` 的覆盖字节位于`phases/area.rs` 中。
 - 城市交换机是`RmgOptions::urban_areas`，写入种子为`UrbanAreas=`（VERA密钥），因此启动再生和每个网络对等点都会生成相同的地图。没有密钥的种子需要`GenerateUrbanAreas=`。
@@ -73,7 +70,7 @@ Vehicles=TRUCKA,TRUCKB,COP,EUROC,SUVW,SUVB,FTRK,AMBU
 - `rules/native_processing.rs` `registers_urban_type` 回答类型查找； `rmg/tech_catalog.rs` `resolve_ares_urban` 解析了这些列表，其中有来自艺术 `Foundation=` 的足迹，如科技大楼。
 - 该对话框的城市区域框是位于 Ares 资源矩形的`RandomMapSetupControl::UrbanAreas5000`，以及`GUI:UrbanAreas` 和`STT:RMGUrbanAreas`。 VERA 的高级视图将其第七个滑块放在那里，因此该框仅显示在基本视图中。
 
-## 残差 <a id="residuals"></a>
+## 残差
 
 - Ares 将`0x005A5020` 与ESI 称为`this`。 `0x598FB8` ESI 是刚刚删除的自由循环区域 (`operator new(0x50)`)，因此城市计数`+0x60` 是从该块之后的堆内存中读取的。 VERA 读取`MapSeed+0x60` (UrbanPresence)，即接收者 Ares 的源名称。使用该接收器，土路分支（`0x005A89D0`、`0x005A82E0`、`0x005A8720`）是无法到达的：存在 0 给出的目标为 0，任何其他存在都采用城市分支。因此，山区地图（按其范围划分为“城市存在”0）和任何其他滚动存在为 0 的地图都不会出现城市区域。频率：每个城市地图；在本机Ares中，计数未定义。
 - Ares的脚挑引出了整个过程的主流。对话框的预览也是如此。启动再生会抽出一个以比赛种子为种子的主流，就像 VERA 的启动为 Main 种子一样，但比赛自己的主流不会继续超过这些抽签。效果：发布后主要抽奖（演示）与原版的脚数有所偏移。

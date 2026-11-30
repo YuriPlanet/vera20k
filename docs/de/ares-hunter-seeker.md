@@ -4,12 +4,9 @@ title: "Ares HunterSeeker-Start"
 lang: de
 ---
 
-# Ares HunterSeeker-Start <a id="ares-hunterseeker-launch"></a>
-
-[English](../ares-hunter-seeker.md) · [简体中文](../zh-CN/ares-hunter-seeker.md) · **Deutsch**
+# Ares HunterSeeker-Start
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Ein Spiel, das `ares.mix` ausliefert, erkennt `Type=HunterSeeker` und liest seine Erweiterungsschlüssel in jedem Build ([Ares](ares.md)); Bei anderen Spielen ist das nicht der Fall.
 

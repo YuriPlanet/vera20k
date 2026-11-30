@@ -4,12 +4,9 @@ title: "Optionale Ares-Animations- und Partikelerweiterungen"
 lang: de
 ---
 
-# Optionale Ares-Animations- und Partikelerweiterungen <a id="optional-ares-anim-and-particle-extensions"></a>
-
-[English](../ares-anim-particles.md) · [简体中文](../zh-CN/ares-anim-particles.md) · **Deutsch**
+# Optionale Ares-Animations- und Partikelerweiterungen
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Auf dieser Seite werden AnimTypeExt (`Ext/AnimType`), ParticleTypeExt (`Ext/ParticleType`) und ParticleSystemExt (`Ext/ParticleSystem`) von Ares 3.0 behandelt, die jeder Build ausführt, wenn das Spiel Ares spielt ([Ares](ares.md)). Die AnimType-Schlüssel werden aus dem ART-Abschnitt des Anims gelesen, indem `AnimTypeExt::LoadFromINIFile` (`1000A4B0`, `1000A760` bei `0x4287DC`/`0x4287E9` eingehängt wird, nach dem Originalkörper; die ParticleType-Schlüssel aus dem Regelabschnitt (`100291A0`, Haken Sie `10029230` an `0x645405`). Ein Spiel ohne Ares nutzt keinen von ihnen.
 
@@ -29,7 +26,7 @@ Deklarieren Sie reine Animationswaffen in der Regelliste `[WeaponTypes]`. Ares r
 | Partikeltyp `DamageRange` | `100291A0`; hook `0x62C23D` `100297C0` | Wertvoll<double>, 0. Über Null sammelt ein Gasteilchen die Objekte jeder Zelle innerhalb von `ceil(range)` in der CellSpreadEnumerator-Befehl, deren Standort innerhalb von `range * 256` Leptonen (höchstens 0x100) liegt, und beschädigt dann jedes noch lebende Objekt mit der ursprünglichen Entfernung, keinem Angreifer und dem Systembesitzer Haus | ported: `particles::gas::damage_in_range` |
 | Partikeltyp `Palette` | Haken `0x62D015` `10029790` | Partikel zeichnen sich durch die Palette ihres Typs | Präsentation: nicht portiert (auch die Ares-Rauchaufzeichnungen unten werden durch ANIM.PAL gezogen) |
 
-## ParticleSystemExt <a id="particlesystemext"></a>
+## ParticleSystemExt
 
 Ares 3.0 simuliert ein Smoke-, Spark- oder Railgun-System selbst, wenn sein Partikeltyp `HoldsWhat` kein `UseLineTrail` und keine AlphaImage-Grafik hat und sich wie das System verhält (Ares ordnet ein Partikel `BehavesLike` unter 2 `value == 0` zu, sodass ein Smoke-System, das einen Typ ohne `BehavesLike` enthält, ebenfalls zählt). Jedes im Einzelhandel erhältliche Smoke-, Spark- und Railgun-System ist qualifiziert. Ein solches System behält zwei Datensatzvektoren anstelle von ParticleClass-Kindern bei und greift in Ares‘ eigener Befehl auf den synchronisierten Scenario-Stream zurück, sodass die Datensätze Simulationsstatus haben: Sie werden mit dem System (`ParticleSystem::ares`) gespeichert und in den Welt-Hash gefaltet. Besitzer: `sim::particles::ares_system`. Der Konstruktor weist die Erweiterung immer dann zu, wenn der Ares-Schalter des Spiels (`RuleSet::ares`) eingeschaltet ist, sodass die Einzelhandelsdaten die Bestandspartikel behalten.
 

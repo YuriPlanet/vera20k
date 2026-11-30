@@ -4,12 +4,9 @@ title: "可选的 Phobos 俯卧移动速度"
 lang: zh-CN
 ---
 
-# 可选的 Phobos 俯卧移动速度 <a id="optional-phobos-prone-movement-speed"></a>
-
-[English](../phobos-prone-speed.md) · **简体中文** · [Deutsch](../de/phobos-prone-speed.md)
+# 可选的 Phobos 俯卧移动速度
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 使用`--features phobos` 进行构建，以将`InfantryClass::GetMovementSpeed` 中的两个硬编码的倾向速度倍增器替换为可配置的倍增器。
 
@@ -24,7 +21,7 @@ ProneSpeed=                   ; double, default: the [General] value Crawls= sel
 
 全局键通过类型的 `Crawls=` art 标志选择乘数； InfantryType 键（如果存在）会覆盖两者。
 
-## 本机站点 <a id="native-site"></a>
+## 本机站点
 
 `InfantryClass::GetMovementSpeed @ 0x00521D80` 读取潜在字节 (`InfantryClass+0x6DB`, `0x00521D8A`)，然后在类型的 `Crawls=` 字节 (`Type+0xEBD`, `0x00521D9A`) 上分支：
 
@@ -42,14 +39,14 @@ pTypeExt->ProneSpeed.Get(pType->Crawls ? RulesExt::Global()->ProneSpeed_Crawls
 
 并通过`0x00521DC5`处的共享尾声返回`static_cast<int>(static_cast<double>(currentSpeed) * multiplier)`。该乘积是一个简单的 IEEE 双精度截断为零的结果。默认的 1.5 与零售 `speed + speed / 2` 在每种速度下都匹配，但 0.67 与 `speed - speed / 3` 不同：在 10 个轻子时，爬行的人在这里移动 6，在那里移动 7，而在 1 个轻子时，移动 0 而不是 1。
 
-## VERA20K 拥有它的地方 <a id="where-vera20k-owns-it"></a>
+## VERA20K 拥有它的地方
 
 - `rules/ruleset.rs` — `GeneralRules::prone_speed_crawls` / `prone_speed_no_crawls` 和 `RuleSet::prone_speed_for`，首先解析类型值，然后解析标志选择的全局值。
 - `rules/object_type.rs` — `ObjectType::prone_speed`，只读`[InfantryTypes]` 部分，如`InfantryTypeExt` 一样。
 - `sim/infantry.rs` — `apply_prone_speed` 采用解析后的乘数； `None` 逐字节保存零售整数臂。
 - `sim/movement/walk_step.rs` — 将其应用于支付脚步的地方，并且 `sim/movement/movement_tick.rs` 从爬行字节使用的同一个 `is_prone_for_damage` 门中为每个俯卧步兵解析一次。
 
-## 残差 <a id="residuals"></a>
+## 残差
 
 - 乘数应用于 VERA20K 支付一步的地方，而不是在单个本机 `GetMovementSpeed` 端口内；每个询问俯卧步兵步速的消费者都会看到配置的值，但不步行读取该类型速度的调用者却看不到。
 - 非正速度返回不变，保持现有零售臂的警惕；钩子本身会使它们倍增。

@@ -4,12 +4,9 @@ title: "游戏结束画面"
 lang: zh-CN
 ---
 
-# 游戏结束画面 <a id="end-game-screens"></a>
-
-[English](../ini-end-game-screens.md) · **简体中文** · [Deutsch](../de/ini-end-game-screens.md)
+# 游戏结束画面
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 `[EndGameScreens]` 让规则集说明比赛结束时的情况。一场比赛有两个地方结束，他们曾经分享一张图片和一个主题；它们现在是具有单独密钥的单独两半：
 
@@ -18,7 +15,7 @@ lang: zh-CN
 
 这是一个产品扩展：gamemd 根本不读取`[EndGameScreens]`。它提供的唯一本机路径是它投影到的路径 - 上面的横幅槽和乐谱对话框自己的背景 (`0x0072D730`) 和主题文字 (`0x0082FEBC` `SCORE`)。
 
-## 登记处 <a id="registry"></a>
+## 登记处
 
 ```ini
 [EndGameScreens]
@@ -28,7 +25,7 @@ lang: zh-CN
 
 `N=Section` 将`[Section]` 注册为条目。适用的条目是按注册顺序排列的第一个条目，它命名了**本地玩家**国家/地区并说明了有关结果的内容 - 因此首先写狭窄的条目，最后写一个包罗万象的条目。没有 `Country=` 的部分涵盖每个国家/地区； `*` 或`All` 意思相同。国家名称是`[Countries]` 的键，不区分大小写。
 
-## 一项 <a id="one-entry"></a>
+## 一项
 
 ```ini
 [AlliedEnd]
@@ -61,7 +58,7 @@ ScoreDefeatMusic=SCORE
 
 **音乐是主题，而不是曲目。** 名称必须在 `[Themes]` 中声明（`theme.ini` 对于 RA2 的集合，`thememd.ini` 对于尤里的复仇，或 mod 的 [declared theme catalog](ini-roots.md)），并且该条目的 `Sound=` 命名音频。 Retail自己的比赛结束主题是`SCORE`；比赛中的播放列表主题（`Power`、`InDeep`、`Motorized`，... — 完整列表位于`[Themes]`）也有效，并且是一个独特的判决主题通常想要的。
 
-## 图片 <a id="pictures"></a>
+## 图片
 
 |一半|插槽|尺寸|
 |---|---|---|
@@ -76,7 +73,7 @@ python -m tools.end_game_cards --sources <ra3-art-dir> --out <game-dir>
 
 横幅以未剪辑的 354x512 尺寸显示（RA3 卡是横幅，而不是乐谱页 - 早期的混淆，为 2:1 的图片提供了 4:3 的插槽）；乐谱页面从壁纸中裁剪出来以填充对话框。
 
-## 节奏，按顺序 <a id="the-beat-in-order"></a>
+## 节奏，按顺序
 
 `Custom End Game Movie` **开启**，并且被击败的计算机指挥官有一个失败的片段：
 
@@ -93,7 +90,7 @@ python -m tools.end_game_cards --sources <ra3-art-dir> --out <game-dir>
 
 在结果之后，分数不再重要：击杀数、损失数和经过的时间会停止在发布的帧上。
 
-## 开关 <a id="switches"></a>
+## 开关
 
 选项中的三个切换，存储为`VERA.INI`中的`[VERA]`键，默认情况下全部打开：
 
@@ -105,7 +102,7 @@ python -m tools.end_game_cards --sources <ra3-art-dir> --out <game-dir>
 
 他们都没有改变模拟：无论他们说什么，结果都会在同一帧上发布。
 
-## 哪些模式得到什么 <a id="which-modes-get-what"></a>
+## 哪些模式得到什么
 
 | |判决卡|分数页面艺术|判决主题|丢失指挥官的剪辑|
 |---|---|---|---|---|

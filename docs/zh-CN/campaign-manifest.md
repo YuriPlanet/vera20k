@@ -6,8 +6,6 @@ lang: zh-CN
 
 # 战役系列
 
-[English](../campaign-manifest.md) · **简体中文** · [Deutsch](../de/campaign-manifest.md) · [العربية](../ar/campaign-manifest.md) · [Русский](../ru/campaign-manifest.md) · [Svenska](../sv/campaign-manifest.md) · [ไทย](../th/campaign-manifest.md) · [Türkçe](../tr/campaign-manifest.md)
-
 系列清单放在 `campaigns/<系列名>/campaign.ini`。每一关指定地图，可另写规则、角色、路线，以及要带入下一关的状态。先用一张图跑通，再按关卡需要增加角色。
 
 用 `asset campaign-check` 可直接检查关卡，无需开房。实际游玩时，作者关卡从房间启动，既可以一人开局，也可以按角色分给多位玩家。互联网房间还需要大厅支持。普通 **战役** 菜单读取游戏的 `battlemd.ini` 战役列表。

@@ -4,12 +4,9 @@ title: "电脑玩家选择最近的敌人"
 lang: zh-CN
 ---
 
-# 电脑玩家选择最近的敌人 <a id="computer-players-pick-the-nearest-enemy"></a>
-
-[English](../ai-nearest-enemy.md) · **简体中文** · [Deutsch](../de/ai-nearest-enemy.md)
+# 电脑玩家选择最近的敌人
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 VERA 选项，默认关闭。关闭它后，电脑玩家可以像原版游戏一样选择敌人。
 
@@ -20,7 +17,7 @@ AINearestEnemy=yes   ; default no
 
 mod的`rulesmd.ini`或地图可以设置它。在在线游戏中，每个玩家都需要相同的规则，规则兼容性检查会比较这些规则。
 
-## 原版是做什么的 <a id="what-the-original-does"></a>
+## 原版是做什么的
 
 没有敌人的计算机房会寻找敌人（`HouseClass::AI_Building_Strategy`，`0x004FD538..0x004FD71E`）。搜索意味着选取最近的房屋，但从搜索房屋本身（`0x004FD635..0x004FD657`）读取每个候选者的基地中心，因此所有距离都为零，并且房屋列表中的第一个房屋获胜。人类玩家在该列表中排在第一位，因此在混战中，每个计算机玩家都以人类为敌人。
 
@@ -28,7 +25,7 @@ mod的`rulesmd.ini`或地图可以设置它。在在线游戏中，每个玩家�
 
 如果该模式允许联盟（`AlliesAllowed=yes`，如在战斗中），或者在合作模式中，并且没有计算机玩家被分配一个团队，那么还有更多：每次计算机玩家部署​​其建筑场，并且当一个计算机玩家被击败时，每个计算机玩家都会与其他玩家结盟，并对每个人类采取愤怒点（`HouseClass::Computer_Paranoid`，`0x00501640`）。然后电脑玩家只与人类作战。
 
-## 选项发生了什么变化 <a id="what-the-option-changes"></a>
+## 选项发生了什么变化
 
 - **没有联合起来。** `Computer_Paranoid`什么也不做，所以电脑玩家彼此之间保持敌人状态，并且不会因此而对人类产生愤怒。
 

@@ -4,12 +4,9 @@ title: "Ghidra-Arbeitsnotizen"
 lang: de
 ---
 
-# Ghidra-Arbeitsnotizen <a id="ghidra-working-notes"></a>
-
-[English](../ghidra-workflow.md) · [简体中文](../zh-CN/ghidra-workflow.md) · **Deutsch**
+# Ghidra-Arbeitsnotizen
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 [AGENTS.md](../AGENTS.md) definiert Beweis und Zustellung. Diese Hinweise behandeln das Verhalten des Werkzeugs und wiederkehrende Interpretationsfehler. Wählen Sie die Untersuchungsmethode selbst.
 
@@ -19,7 +16,7 @@ Geladene PE-Bilder können mit Nullen gefüllte virtuelle Enden ohne Originaldat
 
 Für schreibgeschützte Vorher-/Probe-Vergleiche von Dekompilierungsartefakten, bekannten Aufrufern und nativen vs. P-Code-Stack-Frames verwenden Sie [`python -m tools.ghidra_compare`](../tools/ghidra_compare.md). Stellen Sie explizite Programme und Census-Pfade bereit. Unvollständige Lesevorgänge können nicht bestanden werden; Erkenntnisse erfordern immer noch eine Interpretation auf Instruktionsebene und nicht eine automatische Akzeptanz.
 
-## Stellen Sie eine Verbindung zum vorgesehenen Programm her <a id="connect-to-the-intended-program"></a>
+## Stellen Sie eine Verbindung zum vorgesehenen Programm her
 
 Entdecken Sie die Instanz und bestätigen Sie den Programmpfad, die binäre Identität und die Image-Basis, bevor Sie sich auf Adressen verlassen. Verwenden Sie explizite Programmselektoren, wenn das Tool sie verfügbar macht. Eine andere Sitzung kann das gemeinsam genutzte aktuelle Programm ändern.
 
@@ -39,7 +36,7 @@ Der `NativeFrames.code` des Repositorys überspringt Speicheroperanden beim Funk
 
 In installiertem GhidraMCP 5.14.2 mit Ghidra 12.1.2 kann `clone_data_type` eine gespeicherte Funktionsdefinition umbenennen, anstatt eine unabhängige Kopie zu erstellen. Der Handler ruft `source.clone(current_manager)` und dann `setName` auf; Sowohl `FunctionDefinitionDB` als auch `FunctionDefinitionDataType` geben das ursprüngliche Objekt zurück, wenn sie in ihren eigenen Manager geklont werden. Verwenden Sie diese Route nicht, um einen Rückruftyp zu forken.
 
-## Beweise interpretieren <a id="interpret-evidence"></a>
+## Beweise interpretieren
 
 - Namen, Signaturen und Pseudocode sind Interpretationen. Beheben Sie daraus resultierende Mehrdeutigkeiten aus Bytes/Anweisungen, Empfänger-/Argumentfluss und tatsächlichen Aufrufern. Ein in der Nähe befindliches Etikett oder eine attraktive Dekompilierung ist kein Identitätsnachweis.
 - Überprüfen Sie die Enumerationswerte anhand des nativen Readers und Dispatchers. YRpp `8468aab5` deklariert `BehavesLike::Smoke = 0` und `Gas = 1`, aber der INI-Reader von ParticleTypeClass verwendet `Gas, Smoke, Fire, Spark, Railgun` bei `0x8370BC` und speichert diesen Tabellenindex beim Typ `+0x314` (`0x6453D7..0x6453FF`). Der Dispatcher von ParticleClass liest dasselbe Feld und schaltet es ein (`0x62CE43..0x62CE54`), sodass diese beiden Headerwerte die nativen Partikelhandler falsch identifizieren würden.
@@ -61,7 +58,7 @@ In installiertem GhidraMCP 5.14.2 mit Ghidra 12.1.2 kann `clone_data_type` eine 
 
 Verfolgen Sie die Produktionsverbraucher weit genug, um das behauptete Ergebnis festzustellen. Die visuelle/audiotechnische Arbeit umfasst Komposition, aktive Flags, ausgewählte Assets/Frames, Timing und Ausgabe; Ein geladener Vermögenswert oder Arbeitshelfer beweist nicht das Endergebnis. Halten Sie Adresse, verifizierte Rolle und reproduzierbare Beweise zusammen und benennen Sie Unsicherheiten ehrlich.
 
-## Namen und ihre Quellen <a id="names-and-their-sources"></a>
+## Namen und ihre Quellen
 
 Verwenden Sie für aufgezeichnete Namens-/Kommentardurchläufe das [annotation replay runner](../tools/ghidra_pass.md). Überprüfen Sie nach dem Speichern sowohl `pending=0` als auch `conflict=0`: Ein nicht-atomarer Durchgang kann Konflikte überspringen und gleichzeitig null ausstehende Vorgänge erreichen. Vorhandene Namen und Kommentare bleiben Beweismittel; Durch deren Übertragung werden weder Klassenlayouts noch Empfängertypen festgelegt. Die Adressfunktionsheader `get_plate_comment` und `set_plate_comment` von GhidraMCP. Für ein Schild mit Schalterdaten lesen Sie `audit_global.plate_comment`, hängen Sie es an den vorhandenen Text an, schreiben Sie nur `batch_set_comments.plate_comment` und lesen Sie es erneut. Behandeln Sie einen Nur-Funktions-Lesefehler nicht als leeren Datenkommentar.
 
@@ -90,7 +87,7 @@ Destruktor- und COM-Schnittstellenmethodennamen basieren auf den Bytes. Für die
 
 Ein Name ohne datierten Absatz stammt aus der Zeit vor diesen Pässen; Beurteilen Sie es anhand seines eigenen Kennzeichens oder leiten Sie es neu ab. Die Skripte, Pläne und Ergebnisse der Durchgänge vom 30.09.2026 befinden sich im maschinenlokalen Forschungsordner, der unter `LOCAL.md` aufgeführt ist.
 
-## Funktionsgrenzen <a id="function-boundaries"></a>
+## Funktionsgrenzen
 
 Offline gibt am 30.09.2026 geänderte Funktionsumfänge weiter. Ihre Schilder benennen, was überprüft wurde:
 
@@ -142,7 +139,7 @@ Auf dem Schild jeder Funktion sind ihre Außerkraftsetzungen aufgeführt. Die Be
 
 Das Überschreiben einiger Aufrufe einer Funktion kann dazu führen, dass die anderen Aufrufe ihre Prototypen verlieren. Ein typisierter Funktionszeiger (IStream::Read über ein `IStreamVtbl`-Mitglied) oder ein Aufruf, den der Dekompiler in ein konstantes Ziel auflöst, erreicht seinen Aufruf nur, wenn der Dekompiler seine Analyse neu startet, und Überschreibungen bei anderen Aufrufen können entfernen, was den Neustart ausgelöst hat; Der Aufruf bringt dann wieder nichts hervor (BuildingClass__Load 0x453E20 und MPGameOptions__SelectScenario 0x5E7BF0 in den Proben vom 12.10.2026). Überschreiben Sie auch diese Aufrufe mit dem Prototyp, den die Dekompilierung angezeigt hat, zusammen mit den anderen Aufrufen der Funktion, deren Pops bekannt sind.
 
-## Klassenlayouts <a id="class-layouts"></a>
+## Klassenlayouts
 
 Seit dem 01.10.2026 wird bei diesen Strukturen jedes Feld im Code gegen die Konstruktoren, ReadINI, die anderen Methoden und die Lesevorgänge über ihre Typzeiger überprüft:
 
@@ -191,7 +188,7 @@ Auf den mit `[2026-10-01 BuildingTypeClass layout]`, `[2026-10-01 TechnoTypeClas
 
 Der UnitTypeClass-Durchgang korrigierte außerdem zwei falsche Namen: Die LandType-Namenskonverter 0x48DFD0 und 0x48DF80, die einst `MovementZone_*` hießen, lauten `LandType__ToName` und `LandType__FromName`. Der InfantryTypeClass-Durchlauf ergab, dass 0x522910 mit dem Namen `BuildingClass__AddGarrisonOccupant` mit der eintretenden Infanterie als `this` läuft; sein Schild trägt den Beweis. Der AircraftTypeClass-Durchlauf hat festgestellt, dass `HouseClass__CheckBuildLimit` AirportBound über sein Typargument liest, wobei kein Scan der Lesevorgänge über AircraftClass +0x6C4 es erkennen kann; Sein Teller hat die Regel. Der TechnoClass-Pass benannte neun Funktionen um, deren `this` oder Zweck der Code widerspricht: 0x4D0EF0 `FoggedObjectClass__Constructor_Building`, 0x6B7D80 `SpawnManagerClass__CountLaunchingSpawns`, 0x4C2BD0 `EBolt__SetOwner`, 0x56DC20 `MapClass__Find_Nearby_Passable_Cell`, 0x720440 `ThemeControl__Constructor` und der Eiserne Vorhang und Airstrike-Tönungsfunktionen 0x70E380, 0x70E4B0, 0x70E5A0 und 0x70E920 (einst nach zeitlichen, Warp-in- und Gap-Effekten benannt). Der FootClass-Pass wurde umbenannt in 0x4DFCB0 `FootClass__EnterBattleBunker` (einmal `Find_Nearest_Dock`) und 0x457CE0 `BuildingClass__CanBeOccupiedBy` (einmal `CanDock`; es testet CanBeOccupied, Occupier und Assaulter, nicht das Andocken). Der BuildingClass-Durchgang mit den Namen 0x459840 `BuildingClass__GetSecretProduction` und 0x68C050 `Assign_Secret_Lab_Production` hat die Platte HasTurret 0x4527D0 korrigiert (ihre Schleife durchläuft die Upgrades, nicht die Bewohner). Jede Tafel liefert den Beweis. Die feldbezogenen Hauptbücher, die Prüfungen und die Proben befinden sich im Forschungsordner, der in `LOCAL.md` aufgeführt ist. Reading stellte diese Tatsachen fest. Es wurde nichts ausgeführt, daher heftet ein Port die Konvertierungen an das native Oracle.
 
-## Bewahren Sie Ergebnisse auf, ohne die gemeinsame Analyse zu beeinträchtigen <a id="preserve-findings-without-polluting-shared-analysis"></a>
+## Bewahren Sie Ergebnisse auf, ohne die gemeinsame Analyse zu beeinträchtigen
 
 Bewahren Sie beim autorisierten Reverse Engineering nachgewiesene Identitäten und nützliche Beweise mit gezielten Beschriftungen, Kommentaren und fehlenden Referenzen. Schreibgeschützte Anfragen oder `--no-sync-ghidra-labels` deaktivieren diese Schreibvorgänge; `--sync-ghidra-labels` fordert sie ausdrücklich an. Diese Richtlinie gilt für Serien- und delegierte Arbeiten. Wenn eine prägnante Feststellung ausreicht, ist kein separates Kandidatenbuch erforderlich.
 

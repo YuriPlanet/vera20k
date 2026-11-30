@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Ares builtin warhead AttachEffect"
+lang: en
+---
+
 # Ares builtin warhead AttachEffect
 
 The `ares` feature enables ordinary ground-victim AttachEffect lifetime and

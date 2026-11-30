@@ -4,16 +4,13 @@ title: "Skriptaktion 10: Freundschaftsspiele verfolgen"
 lang: de
 ---
 
-# Skriptaktion 10: Freundschaftsspiele verfolgen <a id="script-action-10-follow-friendlies"></a>
-
-[English](../script-action-10.md) · [简体中文](../zh-CN/script-action-10.md) · **Deutsch**
+# Skriptaktion 10: Freundschaftsspiele verfolgen
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-
 `10,0` wählt ein freundliches mobiles Objekt in der Nähe aus und koordiniert die Bewegung des Teams damit. Das Argument wird nicht verwendet. Dies ist eine Vanilla-Skript-Aktion, keine Ares-Erweiterung. Der vorhandene ScriptType-Reader und seine Schrittbegrenzung bleiben unverändert.
 
-## Auswahl- und Mitgliederbestellungen <a id="selection-and-member-orders"></a>
+## Auswahl- und Mitgliederbestellungen
 
 Der Aktionszweig 10 von `Calc_Center` wählt eine aktive Einheit oder Infanterie außerhalb des aktuellen Teams aus, gemessen vom Listenkopf des Teams im vollständigen XYZ. Das Repräsentantenhaus des Kandidaten muss den Teambesitzer als verbündet betrachten; Dies ist richtungsweisend und kein gegenseitiger Bündnistest. Aktive Kandidaten mit einem Zustand ungleich Null müssen sich außerhalb der Schwebe befinden, es sei denn, der vorhandene Objektplatzierungsbereich ist aktiv. Zu dieser Auswahl werden keine Waffen-, Sichtbarkeits-, Spielfeld- oder Feindzielanforderungen hinzugefügt.
 
@@ -27,7 +24,7 @@ Wenn das Zentrum nach der Bewegungskoordination ein Objekt ist, verwerfen aktiv 
 
 Arrival kann diesen Skriptschritt abschließen: Das gemeinsam genutzte `Coordinate_Move` setzt das Vorwärts-Flag, wenn seine gefundenen/fertiggestellten/geformten Bedingungen erfüllt sind. Für die Aktion gibt es keine zusätzliche bedingungslose Beendigung oder erzwungene Warteregel. Insbesondere bedeutet „der Handler nicht explizit abgeschlossen“ **nicht**, dass „diese Aktion niemals fortgesetzt werden kann“.
 
-## Quellenkartierung und Anpassungen <a id="source-mapping-and-adaptations"></a>
+## Quellenkartierung und Anpassungen
 
 Diese Implementierung basiert auf der früheren Arbeit des Autors in ra2-mono und wurde unter der bestehenden GPLv3 dieses Repositorys bereitgestellt. Die C#-Simulationslaufzeit wird nicht kopiert; Das Verhalten hängt mit den bestehenden Eigentümern von VERA zusammen.
 
@@ -50,7 +47,7 @@ Es gibt keinen neuen beibehaltenen Status, RNG-Stream, Timer, Serialisierungsfel
 
 Der Handler selbst fügt keinen RNG-Draw-, Timer-Write- oder Detach-Aufruf hinzu. Bewegung, Missionsänderungen, Zielaktualisierungen und Zielbereinigung laufen über ihre bestehenden Eigentümer und behalten die dokumentierten Einschränkungen dieser Eigentümer bei. Insbesondere wird die unvollständige Linked-Effect-, C4- und Ivan-Bereinigung des Shared Target Setter durch diese Aktion nicht behoben oder neu nachgewiesen.
 
-## Beweisgrenze <a id="evidence-boundary"></a>
+## Beweisgrenze
 
 Referenzen auf Befehlsebene: `Calc_Center` Aktion-10-Arm `0x006EAF13..0x006EB1B2`, Aktionshandler `0x006EDB50..0x006EDC6B`, Versand `0x006E9832..0x006E984A`, gerichtete Hausabfrage `0x004F9A50` und gemeinsamer Bewegungsabschluss `0x006EBF25..0x006EBF45`. Der Mitwirkende überprüfte seine vorhandene gespeicherte Demontage eines lokalen `gamemd.exe` und die Anweisungen zur Koordinatengröße bei `0x0041C380`. Hierbei handelt es sich um statische Beweise auf Befehlsebene, nicht um einen neu erfassten Vergleich einer ausführbaren Einzelhandelsdatei. Der lokale Dump wird nicht als Repository-Artefakt hinzugefügt.
 

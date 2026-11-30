@@ -4,12 +4,9 @@ title: "可选的 Phobos AttachEffect"
 lang: zh-CN
 ---
 
-# 可选的 Phobos AttachEffect <a id="optional-phobos-attacheffect"></a>
-
-[English](../phobos-attach-effect.md) · **简体中文** · [Deutsch](../de/phobos-attach-effect.md)
+# 可选的 Phobos AttachEffect
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 使用`--features phobos`构建以注册`[AttachEffectTypes]`，附加来自弹头和TechnoType的这些效果，并读取每个效果所携带的统计数据、武器、色调、丢弃和致命一击块。默认构建在游戏中的任何位置都没有附加向量、实例生命周期或武器触发器。
 
@@ -132,7 +129,7 @@ AttachEffect.IgnoreFromSameSource=no
 AttachEffect.SameSourceOnly=no            ; match only same-source instances
 ```
 
-## VERA20K 拥有它的地方 <a id="where-vera20k-owns-it"></a>
+## VERA20K 拥有它的地方
 
 - `rules/attach_effect.rs`：`[AttachEffectTypes]`目录（`AttachEffectTypeClass`，`Enumerable`，其条目在每个到达的规则传递上重新读取自己的部分，保留缺失键的先前值）。
 - `rules/phobos_crit.rs` 和`sim/combat/crit.rs`：`Crit.*` 块和每目标弹头通过；参见[critical hits](phobos-critical-hit.md)。
@@ -143,7 +140,7 @@ AttachEffect.SameSourceOnly=no            ; match only same-source instances
 - `sim/combat/fire_error.rs`和武器侧门：`Required`/`Disallowed`类型和组、计数、`CheckOnFirer`、`IgnoreFromSameSource`、`SameSourceOnly`、`Required.Any`/`Disallowed.Any`、`Required.Houses`/`Disallowed.Houses` (`TechnoClass_CanFire 0x6FC339`)。
 - 演示：色调块为现有的损伤色调通道提供信息；航母的`ForceDecloak`贯穿了库存斗篷的过渡。
 
-## 残差 <a id="residuals"></a>
+## 残差
 
 - `LaserTrail.Type` 保留为原始关键文本：VERA20K 还没有 LaserTrail 目录或路径所有者，因此不会绘制任何路径。
 - `AllowTransfer` 被保留（`Nullable<bool>`、`AllowTransfer.Convert` 并列），但还没有传输站点消耗它。

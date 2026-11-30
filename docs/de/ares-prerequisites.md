@@ -4,12 +4,9 @@ title: "Optionale allgemeine Ares-Voraussetzungen"
 lang: de
 ---
 
-# Optionale allgemeine Ares-Voraussetzungen <a id="optional-ares-generic-prerequisites"></a>
-
-[English](../ares-prerequisites.md) · [简体中文](../zh-CN/ares-prerequisites.md) · **Deutsch**
+# Optionale allgemeine Ares-Voraussetzungen
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Ein Spiel, das `ares.mix` ausliefert, verwendet diese Rust-native vorausgesetzte Teilmenge in jedem Build ([Ares](ares.md)). Andere Spiele behalten die Einzelhandelsvoraussetzungen bei, einschließlich `PrerequisiteProcAlternate`, und ignorieren `[GenericPrerequisites]` und die anderen generischen Alternativlisten von Ares. Dieser Support stellt keine Mod-Regeln, Karten oder Ressourcen zur Verfügung.
 
@@ -34,7 +31,7 @@ Spezifische Gebäudeanforderungen akzeptieren eine positive aktive Zählung. And
 
 Passende alternative Lebenszyklus-Rückrufe fordern den vorhandenen Tech-Baum des Hauses und die Seitenleistenübergabe für Foot Put, erreichte Nicht-Gebäude-Entdeckungsschwänze, mobile Zerstörung und Eigentümerwechsel; Eigentümerwechsel beantragt beide Häuser. Der Katalog bleibt bei normalen Übergaben und Rust-Speichern/Laden in der Regelregistrierung. Bei einem destruktiven Szenario-Reset werden die sechs Standardeinstellungen wiederhergestellt. Definitionen geben den Simulationskonfigurations-Hash ein; Die Anzahl der Häuser und die Mitgliedschaft in der Seitenleiste verbleiben bei ihren derzeitigen Eigentümern.
 
-## Listen, Negative, Theater und gestohlene Technik <a id="lists-negatives-theaters-and-stolen-technology"></a>
+## Listen, Negative, Theater und gestohlene Technik
 
 TechnoTypeExt `LoadFromINIFile` (`1003DFB0`) liest nach den `Survivor.*`-Schlüsseln: `Prerequisite.Lists` (Standard-ReadInteger, standardmäßig die aktuelle Anzahl minus eins, mindestens 0, plus eins; der Vektor wächst oder schneidet ab), `Prerequisite.List0`..`Prerequisite.List<n>` durch denselben Parse `100085F0` wie `Prerequisite=`, `Prerequisite.Negative`, dann `Prerequisite.RequiredTheaters` (ein nicht leerer Wert ersetzt die Konstruktormaske für alle Theater durch die FindTheater-Bits ihrer Namen) und nach CameoPalette `Prerequisite.StolenTechs` (ein nicht leerer Wert ersetzt die Menge durch `atoi` jedes Tokens unter 32). Liste 0 ist `ObjectType::prerequisite`: Ares analysiert `Prerequisite=` mit dem Parser, den der Bestands-Read bereits verwendet, und es bleibt kein Bestandsleser der Bestandsliste übrig, sobald CanBuild, die Planerprüfung und die Kraftwerksauswahl ersetzt werden. Listen 1.. und die anderen Schlüssel befinden sich in `AresPrerequisiteRules` (`rules::ares_techno_type`), werden mit den Ares-Typdaten gespeichert und bei der Wiederherstellung mit der Registrierung abgeglichen.
 
@@ -42,7 +39,7 @@ TechnoTypeExt `LoadFromINIFile` (`1003DFB0`) liest nach den `Survivor.*`-Schlüs
 
 Residuen: Der Ares-Konstruktor lässt den Listenvektor leer, bis ein Regelabschnitt zum ersten Mal gelesen wird (Initialize `1003DEC0` verkleinert ihn auf eins), sodass ein aufgelisteter Typ ohne Abschnitt nativ mit keiner Liste übereinstimmt; VERA hat immer die Liste 0 (leer für einen solchen Typ). Ein solcher Typ behält `TechLevel=-1` bei, sodass ein Mensch ihn nicht so oder so aufbauen kann; Nur der Planer kann abweichen. Die Parser- und Theaterprotokolle werden nicht geschrieben.
 
-## Beweise und Grenzen <a id="evidence-and-bounds"></a>
+## Beweise und Grenzen
 
 Das [native control documentation](../tools/rules_oracle/ares_prerequisites.md) verknüpft Reproduktionsbefehle, das [57-control corpus](../tools/rules_oracle/ares_prerequisites.json) und [binary identities and execution boundaries](../tools/rules_oracle/ares_prerequisites.meta.json). Die ursprünglichen Ares 3.0-Anweisungen legen das Parser-/Ladeverhalten, eigene/geplante Prüfungen, Fallback für installierte Upgrades, Clear/Standard-Lebenszyklus und 11 alternative Aktualisierungs-Hook-Steuerelemente fest. Diese Steuerelemente stellen Registrierungen, Zähler, installierte Slots, ReadString-Ergebnisse und ausgewählte Laufzeitdienste bereit. Die gesamten Installations-, Put-, Zerstörungs-, Erkennungs- und Besitzübergänge werden von diesen Komponentenkontrollen nicht ausgeführt. Der Befehl durch den Anrufer beruht auf dem Lesen von Anweisungen. In den überprüften Voraussetzungskörpern erfolgt kein RNG-Draw-, Timer-Write- oder Detach-Aufruf. Unterstützende Konstrukteure und Zerstörung behalten ihre eigenen Lebenszykluseffekte.
 

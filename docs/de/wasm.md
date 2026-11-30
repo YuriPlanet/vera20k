@@ -4,18 +4,13 @@ title: "Browser-WebAssembly-Vorschau"
 lang: de
 ---
 
-# Browser-WebAssembly-Vorschau <a id="browser-webassembly-preview"></a>
-
-[English](../wasm.md) · [简体中文](../wasm.zh-CN.md) · **Deutsch**
+# Browser-WebAssembly-Vorschau
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-
-[English](wasm.md) | [简体中文](wasm.zh-CN.md)
-
 Wasm ist neben macOS, Windows und Linux ein optionales viertes Build-Ziel. Es nutzt den vorhandenen Client, die Regeln, die Simulation, das Menü und die Ladeeigentümer. Das Standardbrowserpaket ist Einzelspieler. Der optionale Online-Transport nutzt die separate `wasm-net`-Funktion; Ein erfolgreicher Build ist kein abgeschlossener Browser-Spieltest.
 
-## Bauen <a id="build"></a>
+## Bauen
 
 Anforderungen: stabiles Rust, Python 3.11 oder neuer und `wasm-bindgen-cli` in der für `wasm-bindgen` in `Cargo.lock` aufgezeichneten Version (derzeit 0.2.127).
 
@@ -48,7 +43,7 @@ python3 -m tools.cargo_run -- rustc -p vera20k --lib \
   --profile fast --locked --crate-type cdylib -- -C link-arg=-zstack-size=8388608
 ```
 
-## Lokale Vorschau <a id="local-preview"></a>
+## Lokale Vorschau
 
 ```sh
 python3 -m http.server 8000 --bind 127.0.0.1 --directory target/wasm-dist
@@ -60,7 +55,7 @@ Der Host installiert `Maps/Arctic_Circle_16_Ice_Passages.map` bei der ersten Ver
 
 Der Host stellt Einstellungen/Speicherschreibvorgänge in IndexedDB für diesen Ursprung wieder her und stellt sie in die Warteschlange. Auf der Seite werden Speicherfehler und ausstehende Schreibvorgänge angezeigt. Die Engine schreibt den Speicher vollständig, bevor die asynchrone Speichertransaktion abgeschlossen ist. Warten Sie auf den gespeicherten Status, bevor Sie schließen. Durch das Löschen der Site-Daten werden diese Kopien entfernt. Persistenzrückrufe melden nur `/saves/`, was `restore_user_file` akzeptiert. Die bereitgestellte Seite registriert auch das separate `set_replay_callback((name, bytes) => ...)` und speichert nur das letzte geschlossene Diagnosewiedergabesegment in einer separaten IndexedDB-Datenbank auf diesem Ursprung. Laden Sie die neueste Version von **Lokale Diagnosewiederholungen** herunter. Diese Dateien werden niemals in der Engine wiederhergestellt oder hochgeladen. Der normale Ausgang wartet auf beide Warteschlangen. Ein benutzerdefinierter Host, der keinen Replay-Callback registriert, verwirft diese Segmente. Importierte Einzelhandelsressourcen werden nicht beibehalten; sie werden bei jedem Besuch erneut gelesen. Wenn der Browser über die Dateisystemzugriffs-API verfügt (Chrome, Edge), behält der Launcher ein Lese-Handle für den ausgewählten Ordner in einer separaten `vera20k-wasm-launcher`-Datenbank und bietet beim nächsten Besuch mit einem Klick „Weiter“ an; andere Browser fragen erneut nach dem Ordner.
 
-## Multithread-Build (experimentell) <a id="multi-threaded-build-experimental"></a>
+## Multithread-Build (experimentell)
 
 `--threads` führt jeden Tick auf einem Simulations-Web-Worker neben der Auslosung und dessen parallele Arbeit auf einem Rayon-Pool von Web-Workern aus. Es wird mit `--network` und `--lan` kombiniert und muss jede Nacht angepinnt werden, da die Standardbibliothek mit Wasm-Atomics neu erstellt werden muss. Desktop- und Standardbrowser-Builds bleiben stabil. Die Option bleibt außerhalb von [build check](Networking.md#build-check): Ein Thread-Paket spielt mit demselben Paket, das ohne es erstellt wurde.
 
@@ -74,7 +69,7 @@ Shared Memory erfordert eine ursprungsübergreifende Isolierung, daher muss die 
 
 Rendering, Audio, Eingabe und die Netzwerksitzung bleiben im Hauptthread, der nie auf einen anderen Thread wartet, da es beim Warten dort zu Traps kommt. Eine Seite kann neben der Zeichnung auch Ticks für einen Simulationsarbeiter ausführen, wie es der Desktop-Simulationsthread tut ([The browser](sim-thread.md#the-browser)). Standardmäßig ist es deaktiviert: Rufen Sie `set_simulation_thread("1")` vor `start_game` oder `start_spawn` auf (der bereitgestellte Host übernimmt `?simulation-thread=1`). Ein Frame geht dann an den Worker, wenn sein Tick mehr kostet als die Veröffentlichung des Frames; `"always"` leiht dem Arbeiter jeden Rahmen, den er ertragen kann, und `"0"` hält ihn fern. Während ein Häkchen ausgeführt wird, zeichnet die Seite den zuletzt veröffentlichten Frame und hält Fensterereignisse zurück, bis das Häkchen wieder gesetzt ist. Frames, die im Hauptthread laufen (alle bei ausgeschaltetem Worker; andernfalls folgt ein weiterer Catch-up-Frame, Wiedergabeen und Netzwerkwiederherstellungen), drehen sich, während der Pool funktioniert, und führen in der Zwischenzeit keinen Engine-Code aus. Die Ergebnisse hängen nicht von der Poolgröße oder davon ab, wo ein Tick ausgeführt wurde. Eine Panik oder Falle beim Simulationsarbeiter oder eine Panik bei einem Poolarbeiter während seines Ticks wird im nächsten Frame als `engine-error` gemeldet; Eine auf einem Pool-Worker während eines Haupt-Thread-Ticks lässt den Haupt-Thread rotieren, sodass die Registerkarte stattdessen einfriert.
 
-## Kompatibilitätsgrenze <a id="compatibility-boundary"></a>
+## Kompatibilitätsgrenze
 
 Alle Browser-Implementierungen erfordern sowohl die `wasm` Cargo-Funktion als auch das `wasm32-unknown-unknown`-Ziel. Durch die Aktivierung von `wasm` auf einem Desktop-Ziel werden weiterhin die Desktop-Implementierungen ausgewählt. Ein Browser-Build ohne `wasm` wird abgelehnt.
 
@@ -89,7 +84,7 @@ Nur `wasm-net` ermöglicht zusammen mit dem Browserziel Fetch, WS-Sockets und ve
 
 Das Dialogfeld „Karte generieren“, das in einem eigenen Thread generiert, und die synchrone GPU-Screenshot/-Erfassung sind im Browser ebenfalls nicht verfügbar. Dies gilt auch für die Zeile „Online-Karten“ von „Choose Map“ und die Spielerzahlen auf der Online-Anmeldeseite, die das Spiel in eigenen Threads aus der Lobby liest (`src/app/worker.rs`). Eine Seite erstellt eine zufällige Map-Datei mit `generate_map(input)` statt ([random maps](spawn.md#random-maps)): Auf dem Thread-Paket mit gestartetem Pool wird es auf einem Pool-Worker ausgeführt, andernfalls auf dem Thread der Seite. Tastenkombinationen für verschobene Satzzeichen auf Tastaturlayouts außerhalb der USA werden nicht vollständig zugeordnet. Bei Chat-Änderungen wird der Text der Eingabemethode durch einen versteckten Textbereich geleitet, den die Engine der Seite hinzufügt, während einer aktiv ist (`src/web/ime.rs`), sodass eine Hostseite kein Markup dafür benötigt. Große Atlas-Arbeiten und synchrone Speichervorbereitungen können die Browser-Ereignisschleife weiterhin aufhalten; Die Laufzeit-/Leistungsvalidierung ist hervorragend.
 
-## Schecks <a id="checks"></a>
+## Schecks
 
 ```sh
 python3 -m unittest tools.tests.test_cargo_run
@@ -105,7 +100,7 @@ python3 -m unittest tools.tests.test_wasm_build
 
 Die Speicher-Dateisystem-Tests prüfen verschachtelte Ressourcen, gemeinsam genutzte Archivbytes, fehlende Dateien, Verzeichniserstellung, exklusive Speichererstellung und wiederhergestellte Änderungszeiten. Der Serienarbeitstest vergleicht geordnete Ergebnisse mit der nativen Ausführung. Der separate manuelle Wasm-Workflow bündelt Einzelspieler- und Online-Builds, ohne die Desktop-Workflows zu ändern. Netzwerkprüfungen umfassen Transportgrenzen und Plattformisolation; Vollständige Browser/Browser- und Browser/Desktop-Matches, Konvergenz, Wiederverbindung und Wiedereintritt nach dem Match erfordern tatsächliche Spieltests. Für vom Browser gerenderte Ausgabe, Audio, dauerhaftes Neuladen und Speichern/Laden ist ebenfalls eine Laufzeitvalidierung erforderlich.
 
-## Rückrufe im Lebenszyklus <a id="lifecycle-callbacks"></a>
+## Rückrufe im Lebenszyklus
 
 Registrieren Sie `set_lifecycle_callback(callback)` nach `init()` und vor `start_game` oder `start_spawn`. Der Rückruf empfängt ein JavaScript-Objekt:
 
@@ -130,7 +125,7 @@ Bei einem Start von `start_spawn` werden die Schaltfläche „Weiter“ auf dem 
 
 Sobald `engine-exited` zurückgekehrt ist, kann dieselbe Seite `start_spawn` erneut aufrufen: Importieren Sie die Dateien des nächsten Starts mit `import_spawn_file`, rufen Sie `prepare_audio` auf und übergeben Sie eine neue Leinwand. Die importierten Einzelhandelsdateien bleiben erhalten, daher wird `import_file` abgelehnt und das Ändern des Spielordners erfordert eine neue Seite; `restore_user_file`, `version`, `probe` und `generate_map` funktionieren zwischen den Starts, und bei jedem Start werden die Einstellungen neu gelesen. Die Ausgabe `AudioContext` bleibt ebenfalls erhalten, sodass für einen späteren Start keine neue Benutzergeste erforderlich ist. Die Dateien eines Starts unter `/spawn` werden beim Beenden entfernt. `can_start_spawn()` gibt an, ob ein weiterer Start gestartet werden kann. Es bleibt falsch, während ein Spiel läuft, nach `start_game` und nach einer Panik, die alle eine neue Seite/Instanz benötigen. Der lineare Speicher schrumpft nie, daher möchte ein Host möglicherweise auch eine neue Seite, sobald sich `memory.buffer.byteLength` der 4-GiB-Grenze nähert.
 
-### Mods und Importe in Teilen <a id="mods-and-imports-in-parts"></a>
+### Mods und Importe in Teilen
 
 Der Browser-Build spielt einen Mod ab, wie es der Desktop tut (`app::mods`, docs/modding.md): Seine Dateien lesen sich, als ob sie oben auf den Spielordner kopiert würden. Die Seite hat keinen eigenen Mods-Ordner, daher bringt sie den Mod zum Abspielen:
 

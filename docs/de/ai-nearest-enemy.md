@@ -4,12 +4,9 @@ title: "Computerspieler wählen den nächsten Feind aus"
 lang: de
 ---
 
-# Computerspieler wählen den nächsten Feind aus <a id="computer-players-pick-the-nearest-enemy"></a>
-
-[English](../ai-nearest-enemy.md) · [简体中文](../zh-CN/ai-nearest-enemy.md) · **Deutsch**
+# Computerspieler wählen den nächsten Feind aus
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Eine VERA-Option, standardmäßig deaktiviert. Wenn es ausgeschaltet ist, wählen Computerspieler ihren Feind wie im Originalspiel.
 
@@ -20,7 +17,7 @@ AINearestEnemy=yes   ; default no
 
 Das `rulesmd.ini` eines Mods oder eine Karte kann es festlegen. In einem Online-Spiel benötigt jeder Spieler die gleichen Regeln, die der Regelkompatibilitätscheck vergleicht.
 
-## Was das Original macht <a id="what-the-original-does"></a>
+## Was das Original macht
 
 Ein Computerhaus ohne Feind sucht nach einem (`HouseClass::AI_Building_Strategy`, `0x004FD538..0x004FD71E`). Die Suche bedeutet, das nächstgelegene Haus zu nehmen, liest aber das Basiszentrum jedes Kandidaten aus dem suchenden Haus selbst (`0x004FD635..0x004FD657`), sodass alle Abstände Null sind und das erste Haus in der Häuserliste gewinnt. In dieser Liste stehen die menschlichen Spieler an erster Stelle, sodass jeder Computerspieler in einem Wettkampf mit dem Menschen als Feind beginnt.
 
@@ -28,7 +25,7 @@ Die Wut wächst dann nur bei einem Haus, das Schaden verursacht, sinkt alle 100 
 
 Wenn der Modus Allianzen zulässt (`AlliesAllowed=yes`, wie im Kampf) oder im kooperativen Modus und kein Computerspieler ein Team erhalten hat, gibt es noch mehr: Jedes Mal, wenn ein Computerspieler seinen Bauhof aufstellt und wenn einer besiegt wird, verbündet sich jeder Computerspieler mit jedem anderen und erhält einen Wutpunkt gegen jeden Menschen (`HouseClass::Computer_Paranoid`, `0x00501640`). Die Computerspieler kämpfen dann nur noch gegen die Menschen.
 
-## Was sich durch die Option ändert <a id="what-the-option-changes"></a>
+## Was sich durch die Option ändert
 
 - **Kein Zusammenschluss.** `Computer_Paranoid` macht nichts, also bleiben die Computerspieler Feinde untereinander und nehmen dadurch keine Wut gegen die Menschen auf.
 

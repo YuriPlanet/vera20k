@@ -4,12 +4,9 @@ title: "Optionale Phobos-Scharmützel-KI-Dehardcodierung"
 lang: de
 ---
 
-# Optionale Phobos-Scharmützel-KI-Dehardcodierung <a id="optional-phobos-skirmish-ai-dehardcoding"></a>
-
-[English](../phobos-ai-dehardcode.md) · [简体中文](../zh-CN/phobos-ai-dehardcode.md) · **Deutsch**
+# Optionale Phobos-Scharmützel-KI-Dehardcodierung
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Diese Schlüssel stimmen das hartcodierte Verhalten der letzten Beine eines Scharmützel-Computerhauses und seine Neugruppierung nach einem MCV-Einsatz ab. Sie funktionieren in jedem Build: Jeder von ihnen in den Regeln, im Modus oder auf der Karte schaltet Phobos für das Spiel ein ([the Phobos switch](phobos.md#the-phobos-switch)), und ohne Phobos im Haus wird wie im Original verkauft, gejagt und neu gruppiert.
 
@@ -27,7 +24,7 @@ Wenn das MCV eines Computerhauses in seinem Bauhof stationiert wird, überspring
 
 Quelle: `src/Ext/House/Hooks.cpp` Hook bei `0x4FD8F7` (der `sell all and all in` Block), `AIFireSaleDelayTimer` in `src/Ext/House/Body.h` und `src/Ext/Techno/Hooks.Misc.cpp` Hook bei `0x739920` (`UnitClass::TryToDeploy`, wobei der `0x50C920` Aufruf übersprungen wird). Der Verzögerungstimer verwendet den gleichen aktuellen Frame-Anker und `start + delay` Ablauf wie YRpps `TimerStruct<FrameTimer>`; Sein `-1` Startwächter ist VERAs `None`.
 
-## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
+## Wo VERA20K es besitzt
 
 - `rules/ruleset.rs` – die vier `[General]` Lesevorgänge und ihr Konfigurations-Hash.
 - `rules/phobos_switch.rs` – ob Phobos (`RuleSet::phobos`) spielt, was jeder unten aufgeführte Verbraucher zuerst überprüft.
@@ -35,6 +32,6 @@ Quelle: `src/Ext/House/Hooks.cpp` Hook bei `0x4FD8F7` (der `sell all and all in`
 - `sim/house_state.rs` – der beibehaltene Timer für die Verkaufsverzögerung pro Haus.
 - `sim/world/world_spawn.rs` – überspringt den Aufruf zur Neugruppierung der Bodentruppen des Einsatzes.
 
-## Reste <a id="residuals"></a>
+## Reste
 
 - Die Ares/Phobos-Tasten gelten nur für den No-Factory-Block; Der Notstandsverkauf für den vierten Bundesstaat und die Jagden von `Manage_Build_Queue` bleiben bedingungslos, wie in Phobos.

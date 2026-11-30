@@ -4,12 +4,9 @@ title: "可选的Phobos空袭目标资格"
 lang: zh-CN
 ---
 
-# 可选的Phobos空袭目标资格 <a id="optional-phobos-airstrike-target-eligibility"></a>
-
-[English](../phobos-airstrike-targets.md) · **简体中文** · [Deutsch](../de/phobos-airstrike-targets.md)
+# 可选的Phobos空袭目标资格
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 使用`--features phobos`进行构建，以选择`Airstrike=`弹头可以指定的类型，独立于`CanC4=`，并让飞机跟随非建筑目标而不是它所在的单元。
 
@@ -27,7 +24,7 @@ AirstrikeTargets=buildings    ; none|infantry|units|buildings|aircraft|all
 
 武器选择部门应用了另一种普通默认设置：既是资源目的地又是资源收集者的建筑物将被拒绝，除非`AllowAirstrike`另有说明。游标不应用该子句，如 Phobos 中那样。
 
-## 本地站点 <a id="native-sites"></a>
+## 本地站点
 
 - `0x006F3477` 处的`TechnoClass::What_Weapon_Should_I_Use` Arm I 仅针对既不是资源目的地又不是资源收集者的支持C4 的建筑物返回辅助数据。 Phobos `TechnoClass_WhatWeaponShouldIUse_Airstrike` (`0x006F348F`) 返回主要类型，除非目标类型在 `AirstrikeTargets` 中并且目标类型允许攻击。
 - `TechnoClass::What_Action` `0x0051EAE0` 测试悬停建筑物的`CanC4`。Phobos`TechnoClass_WhatAction_AllowAirstrike` 读取`AllowAirstrike` 的每一种。
@@ -35,7 +32,7 @@ AirstrikeTargets=buildings    ; none|infantry|units|buildings|aircraft|all
 - `AirstrikeClass::Fire @ 0x0041D97B` 继续进入将目标转换为其仅适用于建筑物的单元格的代码 (`src/Ext/Techno/Hooks.Airstrike.cpp`)。所有其他目标都停留在该物体上，因此出击的飞机会追逐移动的单位。
 - `TechnoClass::DrawAirstrikeFlare`仅当管理者的目标是建筑物时才划清界限。Phobos`DEFINE_JUMP(LJMP, 0x6D481D, 0x6D482D)`（“允许空袭照明弹拉至英尺”）会跳过该门，因此该线也到达英尺目标。
 
-## VERA20K 拥有它的地方 <a id="where-vera20k-owns-it"></a>
+## VERA20K 拥有它的地方
 
 - `rules/airstrike_targets.rs` — 位设置、其名称列表和飞机读取单位规则。
 - `rules/warhead_type.rs` — `AirstrikeTargets=` 读取。

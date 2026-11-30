@@ -4,12 +4,9 @@ title: "Optionale NPatch-Kompatibilität"
 lang: de
 ---
 
-# Optionale NPatch-Kompatibilität <a id="optional-npatch-compatibility"></a>
-
-[English](../npatch.md) · [简体中文](../zh-CN/npatch.md) · **Deutsch**
+# Optionale NPatch-Kompatibilität
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 NPatch ist ein seit langem bestehender binärer Patch für Yuri's Revenge, der älter ist als die DLL-basierten Ares- und Phobos-Erweiterungen. VERA20K implementiert das unterstützte Verhalten in Rust. Aktivieren Sie es explizit:
 
@@ -33,7 +30,7 @@ Der alte `[General] EnableAIBuildLimitation=yes`-Schalter wendet den gleichen Ve
 
 Mobile Exits werden mit ihrem nativen Klassenzulassungspräfix freigegeben, bevor eine spätere Platzierung fehlschlagen kann. Gebäudefreigabe nach erfolgreichem Unlimbo (`0xC33940`, `0xC2F184`, `0xC2F1A3`). Durch Verlassen wird das Haus des gehaltenen Objekts vor der Rückerstattung freigegeben (`0xC2EFB4`). Fehlgeschlagene Starts und PointerExpired behalten ihre Reservierung. Freigaben laufen unabhängig vom Schalter und klemmen vorzeichenbehaftete negative Zählungen auf Null, passend zu den ursprünglichen Haken.
 
-## Originalprojekt und Autoren <a id="original-project-and-authors"></a>
+## Originalprojekt und Autoren
 
 VERA20K implementiert das dokumentierte Verhalten in Rust. `gamemd.exe` wird weder geladen noch gepatcht, und NPatch-Binärdateien werden nicht neu verteilt.
 
@@ -48,7 +45,7 @@ Das NPSE 2.0-Handbuch schreibt seinen Testern **我爱二次元**, **蓝天白�
 
 简体中文:[Erweiterungsunterstützung und ursprüngliche Autoren](zh-CN/credits.md).
 
-## Kompatibilität zwischen Erweiterungen <a id="cross-extension-compatibility"></a>
+## Kompatibilität zwischen Erweiterungen
 
 Ares, Phobos und NPatch sind orthogonal und mischbar. Ares ist in jedem Build und die Daten eines Spiels schalten es ein ([Ares](ares.md)); Die anderen beiden sind Build-Funktionen:
 

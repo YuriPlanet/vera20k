@@ -4,12 +4,9 @@ title: "可选的 Ares 传输、有效负载和转换"
 lang: zh-CN
 ---
 
-# 可选的 Ares 传输、有效负载和转换 <a id="optional-ares-transports-payloads-and-conversions"></a>
-
-[English](../ares-transports.md) · **简体中文** · [Deutsch](../de/ares-transports.md)
+# 可选的 Ares 传输、有效负载和转换
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 当游戏玩 Ares 时，每个版本都会运行这些扩展 ([Ares](ares.md))；其他游戏没有。
 
@@ -24,7 +21,7 @@ IsSimpleDeployer=yes
 Convert.Deploy=DEPLOYED
 ```
 
-## 移植 <a id="ported"></a>
+## 移植
 
 - `InitialPayload.Types`（TechnoTypeExt +0x104，ValueableVector<TechnoTypeClass*> 1000EDD0，仅查找）和`InitialPayload.Nums`（+0x110，ValueableVector<int> 1000ED00），在`Operator`（`rules/ares_techno_type.rs`）之后读取。一个对象产生一次有效负载，`TechnoExt::ExtData::CreateInitialPayload` 10043C10 (`sim/ares_transports.rs`)：
   - FootClass::Unlimbo 使其适用于单位或飞机（FootClass_Put_InitialPayload 100491B0，钩子 0x4D718C，`world/lifecycle.rs`），BuildingClass::Place 超过建筑物的空闲单位（BuildingClass_Place_InitialPayload 10048EB0，钩子 0x446EE2，`building_art.rs`）。
@@ -39,7 +36,7 @@ Convert.Deploy=DEPLOYED
 
 测试：`sim::ares_transports::tests`（运输和驻军有效载荷、军械库捕获和销售）、`sim::unit_simple_deploy::tests::ares_simple_deployer_converts_to_its_convert_deploy_type`、`sim::aircraft::carryall::tests::ares_carryall_keys_gate_the_tote`、`sim::radio::receive::tests::ares_aircraft_transport_refuses_a_disallowed_passenger` 和 `rules::ares_techno_type` 中的阅读器测试。
 
-## 剩下挂钩和钥匙 <a id="hooks-and-keys-left"></a>
+## 剩下挂钩和钥匙
 
 | 钩 | Ares.dll | 名称 |处置 |
 |---|---|---|---|

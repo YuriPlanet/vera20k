@@ -4,24 +4,21 @@ title: "Zugänglichkeit des Farbsehens: Endgültiger Umfang"
 lang: de
 ---
 
-# Zugänglichkeit des Farbsehens: Endgültiger Umfang <a id="color-vision-accessibility-final-scope"></a>
-
-[English](../color-vision-config.md) · [简体中文](../zh-CN/color-vision-config.md) · **Deutsch**
+# Zugänglichkeit des Farbsehens: Endgültiger Umfang
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 > Endgültiger Umfang, umgesetzt. Dies ist sowohl die Spezifikation als auch das Feature-Dokument (verlinkt von `docs/index.md`). In früheren Entwürfen wurden Alternativen und offene Fragen erfasst; Sie werden hier gelöst. Siehe „Implementierungsstatus“ für die ausgelieferte Form und „Residuen“ für was noch einer Validierung bedarf.
 
 All dies ist eine reine VERA-Präsentationserweiterung. gamemd hat kein Äquivalent, daher gibt es keine native Funktion/Adresse, die zitiert werden könnte, und die nativen Oracle-Regeln für von gamemd abgeleitete numerische Kernel gelten nicht. Nichts erreicht `sim/`, das Netzwerk, einen Speichervorgang oder eine Wiedergabe; Zwei Clients können sich unterscheiden, ohne dass es zu einer Desynchronisierung kommt.
 
-## Entscheidung <a id="decision"></a>
+## Entscheidung
 
 Liefern Sie **ein Dropdown-Menü in den Optionen und einen Daltonisierungsfilter für das gesamte Ansichtsfenster für das endgültig zusammengesetzte Bild.** Die Auswahl wird beim nächsten Bild wirksam. Der Filter wird zuletzt im Frame ausgeführt, nachdem die Spielwelt, die Seitenleiste, die Benutzeroberfläche, die Menüs und jedes Overlay gezeichnet wurden, sodass der gesamte Bildschirm gemeinsam neu eingefärbt wird. `Off` ist die Standardeinstellung und schließt den Durchgang kurz.
 
 Keine Stärkekontrolle, keine CVD-sichere Palette, keine Formredundanz, keine gemeinsam genutzte Laufzeitkonfigurationsdatei, keine Machado-Matrizen. Die Gründe sind unten aufgeführt.
 
-## Die Kontrolle <a id="the-control"></a>
+## Die Kontrolle
 
 Ein `Setting::List` auf der Seite `Display` blieb als `[VERA] ColorVisionMode=<int>` bestehen.
 
@@ -37,7 +34,7 @@ Ein `Setting::List` auf der Seite `Display` blieb als `[VERA] ColorVisionMode=<i
 
 Die Statuszeilenhilfe muss in jeder ausgelieferten Sprache (`shell_text::every_status_help_fits_the_status_line_in_every_language`) in eine Zeile passen, sodass der ausgelieferte Text nur das enthält, was ein Spieler benötigt, bevor er den Schalter umlegt: Er wird sofort angewendet (im Gegensatz zu `HouseColorStrength`s „Die nächste Schlacht nutzt es“), die Farbtöne werden verschoben, anstatt dass das Originalbild wiederhergestellt wird, und `Off` kehrt in den Einzelhandel zurück. „Nicht sicher? (rot-grün)“ sagt, was `Generic` macht; Die geringe Zuverlässigkeit und Seltenheit des blau-gelben Modells (< 0,01 % der Männer) werden hier erfasst und im einzeiligen Statustext nicht berücksichtigt. Der Einstellungsbildschirm selbst wird durch den Filter gezeichnet und dient daher gleichzeitig als Live-Vorschau.
 
-## Abdeckung: Warum keine Kraftkontrolle <a id="coverage-why-no-strength-control"></a>
+## Abdeckung: Warum keine Kraftkontrolle
 
 Der Schweregrad wurde berücksichtigt, weil etwa drei Viertel der Menschen mit einem Rot-Grün-Mangel farbenschwach und nicht farbenblind sind: Ihre Zapfenreaktionskurven liegen zu nahe beieinander und fehlen nicht. Eine Dichromatmatrix voller Stärke ist für Dichromate kalibriert und korrigiert diese über.
 
@@ -54,7 +51,7 @@ Der Band-Boost betrifft nur die 16-Farben-`[Colors]`-Rampen und ihre Verbraucher
 
 Rest, aufgezeichnet, aber nicht umgesetzt: Band-Boost hilft farbschwachen Spielern nicht, *Nicht-Team*-UI-Farben zu lesen. Sollte sich herausstellen, dass dies bei Spieltests von Bedeutung ist, handelt es sich bei der Lösung um eine mildere Voreinstellung desselben Filters und nicht um einen zweiten Mechanismus.
 
-## Matrixdaten (kompilierbar) <a id="matrix-data-compile-ready"></a>
+## Matrixdaten (kompilierbar)
 
 Die Simulation zeigt einem normalen Betrachter, was ein CVD-Betrachter bereits sieht; Es hilft diesem Betrachter nicht. Durch die Daltonisierung wird der verlorene Fehler in einen Kanal geleitet, den das mangelhafte Auge noch trennen kann:
 
@@ -92,9 +89,9 @@ CORRECT.tritanopia   = [ 1.000000, -0.332500,  0.332500;
 
 Das frühere Problem „zwei nicht übereinstimmende Matrixmodelle“ wird durch den Umfang gelöst, nicht durch die Auswahl eines Gewinners: Die dE00-Messungen von #3453 gehören zur CVD-safe-Palette-Kette, die nicht erstellt wird. Wenn diese Kette jemals wiederbelebt wird, muss sie separat kalibriert werden und darf diese Filtermatrizen **nicht** als Auswahlmodell wiederverwenden.
 
-## Implementierungskarte <a id="implementation-map"></a>
+## Implementierungskarte
 
-### Einstellung, Enumeration, Benutzeroberfläche <a id="setting-enum-ui"></a>
+### Einstellung, Enumeration, Benutzeroberfläche
 
 | Sorge | Standort / Vorlage |
 |---|---|
@@ -118,7 +115,7 @@ Bei der Überprüfung des Codes wurden zwei nicht offensichtliche Einschränkung
 
 Fügen Sie die Aufzählung in `src/ui/` neben `HealthBarMode` ein (es besitzt seine i18n-Labels) und die Matrixkonstanten in `src/render/` neben dem Pass. `rules/` ist der Kern und dies ist ein reines Präsentationsproblem; Stellen Sie dort keinen Tisch auf. Behalten Sie einen Besitzer für den Modus: das Profilfeld, lesen Sie jeden Frame über einen Accessor.
 
-### Final-Frame-Pass <a id="final-frame-pass"></a>
+### Final-Frame-Pass
 
 | Sorge | Standort / Vorlage |
 |---|---|
@@ -146,7 +143,7 @@ Voraussetzungen für den Pass:
 
 **Browser-Builds benötigen keinen zweiten Pfad.** In wasm ist `GpuFrame.texture` bereits gegen die Offscreen-sRGB-Textur `WebPresent` (`src/render/gpu.rs:594-599`) ausgetauscht; `WebPresent::present` liest seine codierten Bytes über eine unnormierte Ansicht und kopiert sie anschließend in die unnormierte Leinwand. Der Filter schreibt sRGB-kodierte Bytes in dieselbe Textur, sodass die Darstellung unverändert bleibt.
 
-## Tests und Abnahme <a id="tests-and-acceptance"></a>
+## Tests und Abnahme
 
 Fokussierte Tests durch Produktionscode, mit Grenzen statt Sweeps:
 
@@ -157,7 +154,7 @@ Fokussierte Tests durch Produktionscode, mit Grenzen statt Sweeps:
 
 Objektives Akzeptanzziel aus den Messungen von #3453 (Machado 2009 + CIEDE2000, `dE00 < 10` liest sich als die gleiche Farbe): Erhöhen Sie die schlechtesten Paare – DarkSky/Magenta 2,7 unter Deuteranopie, DarkGreen/Orange 1,4 unter Protanopie, DarkGreen/DarkSky 7,7 unter Tritanopie – über 10 unter dem passenden Modell. Ein normalsichtiger Rezensent kann nicht beurteilen, inwieweit die Farbtonverschiebung angenehm bleibt, daher ist **die endgültige Freigabe eines Spieltests durch einen Spieler mit Farbsehbehinderung erforderlich**; dE00 ist ein Proxy, kein Ersatz. Stellen Sie außerdem sicher, dass der zusätzliche Vollbilddurchgang bei 20.000 Einheiten keine messbare Regression der Framekosten darstellt, bevor Sie ihn als kostenlos betrachten.
 
-## Implementierungsstatus <a id="implementation-status"></a>
+## Implementierungsstatus
 
 Alles davon ist reiner VERA-Präsentationscode:
 
@@ -170,7 +167,7 @@ Vorgeschlagene Validierung: `cargo check`; die vier oben aufgeführten Schwerpun
 
 Noch nicht verifiziert: ein wasm/WebGL2-Build, ein Bildvergleich im Spiel, ein 20.000-Einheiten-Frame-Kosten-Benchmark und ein Spieltest durch einen Spieler mit Farbsehbehinderung.
 
-## Reste <a id="residuals"></a>
+## Reste
 
 - Die Matrizen, die dE00-Zahlen und die Prävalenzschätzungen stammen aus den beiden PR-Beschreibungen und veröffentlichten Bevölkerungsdaten und sind keine Wiedergabe der VERA-Einzelhandelspalette in diesem Repository. Hierbei handelt es sich um Dichromatiematrizen, die auf ein farbenblindes Publikum angewendet werden. Sie sind bewusst nicht auf anomale Trichromie abgestimmt, wozu die mitgelieferte Bandverstärkung dient.
 - Eine Matrix kann keine Informationen erfinden, die nicht vorhanden sind. Wenn ein Farbpaar vollständig zusammenbricht, kann es das Paar auseinanderziehen, aber das Ergebnis sieht möglicherweise nicht wie eine der ursprünglichen Farben aus. In schweren Fällen ist immer noch ein Hinweis ohne Farbe erforderlich (Minimap-Punktformen, Build-Cell-Markierungen); Das Follow-up zu #3453 nennt es und es liegt ausdrücklich **außerhalb dieses Bereichs** und wird nicht als Idee gelöscht.

@@ -4,12 +4,9 @@ title: "Optionale Phobos-Kraftwerksverstärker"
 lang: de
 ---
 
-# Optionale Phobos-Kraftwerksverstärker <a id="optional-phobos-power-plant-enhancers"></a>
-
-[English](../phobos-power-plant-enhancer.md) · [简体中文](../zh-CN/phobos-power-plant-enhancer.md) · **Deutsch**
+# Optionale Phobos-Kraftwerksverstärker
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Bauen Sie mit `--features phobos`, damit Gebäude die Leistung von Kraftwerken in der Nähe erhöhen, den Schadensverlust einer Anlage skalieren und beim Platzieren einer Anlage die Reichweite der Verstärker anzeigen können.
 
@@ -37,14 +34,14 @@ Ein Gebäude ist ein Enhancer, wenn seine Liste nicht leer ist und `Amount` nich
 
 Während ein Gebäude platziert wird, zeichnet jeder aktive Verstärker des aktuellen Spielers, der den Platzierungstyp nennt und über eine Reichweite verfügt, seinen Reichweitenring, wenn beide Schalter eingeschaltet sind und sich der Verstärker innerhalb von 1,5 Reichweiten vom Fundamentzentrum befindet (`TacticalClass_DrawRadialIndicator_Building_Extras`, `0x6DBEA3`).
 
-## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
+## Wo VERA20K es besitzt
 
 - `rules/object_type.rs`: die Schlüssel pro Typ, gelesen mit den Lesegeräten von Phobos (`Valueable<Leptons>` bis `ReadDouble`, `Nullable<float>` für `Factor`, deren `<default>` und `none` es auf 0 zurücksetzen).
 - `rules/phobos_power_plant_enhancer.rs`: der `[AudioVisual]` Schalter.
 - `sim/power_system.rs`: `enhanced_power` und `scaled_power_plant_output` in der Machtbeurteilung des Repräsentantenhauses; `util/native_x87.rs`s `object_planar_distance` ist die gemeinsame `0x5F6440`-Arithmetik.
 - `app/presentation/radial_indicators.rs`: die Platzierungsringe; `app/persistence/phobos_settings.rs` liest den Client-Switch.
 
-## Reste <a id="residuals"></a>
+## Reste
 
 - Verstärker gelten in der Baureihenfolge des Hauses, nicht in der Listenreihenfolge von Phobos (Unlimbo- und Eroberungsreihenfolge). Nur das Float-Produkt der Faktoren verschiedener Verstärkertypen kann unterschiedlich runden.
 - Phobos's `BuildingClass_GetRadialIndicatorRange_Extras` (`0x45670D`), das einem ausgewählten Verstärker seinen eigenen Reichweitenring verleiht, ist nicht portiert.

@@ -4,12 +4,9 @@ title: "INI-Dateianweisungen"
 lang: de
 ---
 
-# INI-Dateianweisungen <a id="ini-file-directives"></a>
-
-[English](../ini-directives.md) · [简体中文](../zh-CN/ini-directives.md) · **Deutsch**
+# INI-Dateianweisungen
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 VERA erweitert Includes in seinem bestehenden INI-Quellenauswahlpfad. Ares `[#include]` läuft in jedem Build in einem Spiel, gelesen im Ares-Stil ([Ares](ares.md)), da ein ausgewählter Mod, der `ares.mix` ausliefert, es schafft; Phobos `[$Include]` wird mit `--features phobos` kompiliert. Andere Spiele und Builds behandeln sie als gewöhnliche, ungenutzte INI-Inhalte. Dies sind Erweiterungsanweisungen, keine native YR-Syntax. Dateien ohne Anweisungen behalten ihre native geparste Darstellung, ihr Verhalten bei doppelten Abschnitten, ihren Inhalts-Hash und ihre gespeicherte Codierung. Der rohe `IniFile`-Byte-Parser und Deserialisierer lädt niemals andere Dateien.
 
@@ -25,7 +22,7 @@ $Inherits=CommonUnit
 Strength=250
 ```
 
-## Vorrang und Grenzen <a id="precedence-and-boundaries"></a>
+## Vorrang und Grenzen
 
 - Mit `--features phobos` läuft der `[$Include]` eines Dokuments und übernimmt dessen `[#include]`, wie es Phobos `-Include` tut, indem es die Vanilla-Bytes an den Ares-Hooks wiederherstellt (gamemd `0x474200`/`0x474314`). In einem Spiel, das nach Ares' Art gelesen wird, erweitert ein Dokument ohne `[$Include]` sein `[#include]`, auch in einem `phobos` Build: VERA hat keinen `-Include` Startschalter, während ein Start nativ einen Dialekt ausführt.
 - Einschlusslisten werden in der gespeicherten Eintragsreihenfolge gelesen, während Ares sie mit `INIClass::GetKeyName` (`0x00526CC0`) durchläuft. Phobos iteriert den `EntryIndex` des Abschnitts, den CRC-Suchindex von gamemd; Auch hier sorgt VERA für Ordnung. Numerisch aussehende Tasten liefern nur eindeutige Namen; Sie ordnen Lesevorgänge nicht neu.
@@ -42,7 +39,7 @@ Strength=250
 
 Es gelten weiterhin native lexikalische Regeln, einschließlich der genauen Abschnitts-/Schlüssel-Schreibweise, weggelassener leerer Werte und eintragsloser Abschnitte, Byte-Erweiterung und der physischen Zeilenbegrenzung. Dadurch wird absichtlich weder der UTF-8-Parser von Mono übertragen noch die Vanilla-YR-Lexierung geändert, um sie an einen anderen Erweiterungsdialekt anzupassen. Insbesondere kann ein leerer Direktivenabschnitt, der vom nativen Parser verworfen wurde, keinen anderen analysierten Abschnitt überschreiben. Die Tiefenbeschränkung begrenzt die aktive Rekursion, nicht die gesamte Diagrammgröße oder die wiederholte DAG-Erweiterungsarbeit; Stattdessen funktionieren das Einschluss-Referenz-Limit, das 32-MiB-Inclusive-Source-Budget und das Expanded-Text-Budget-Budget. Undurchsichtige Ressourcenaliase sind keine Dateisystem-/Symlink-Sandbox. Optionale Ebenen behalten ihre bestehende Fehlerrichtlinie bei: Ein nicht verfügbares oder fehlgeschlagenes `langrule.ini`, `soundmd.ini` oder `evamd.ini` wird mit einer Warnung übersprungen, sodass ein schwerwiegender Phobos-Include-Fehler in einer dieser optionalen Dateien den Start nicht abbricht. Erforderliche Regeln, ART, KI und Kartenauswahl verbreiten es. Original/Kein Mod überspringt `langrule.ini` vollständig; Die optionale Auswahl und Erweiterung gilt nur für ausgewählte Mods.
 
-## Produktionsintegration <a id="production-integration"></a>
+## Produktionsintegration
 
 In einem Spiel im Ares-Stil oder einem `phobos` Build erweitert `rules::retail_sources::select_ini` die Anweisungen, bevor die ausgewählten physischen Snapshots an den vorhandenen geordneten Regeleigentümer übertragen werden. `DirectiveOptions::production` ermöglicht das Lesen des Ares-Dialekts in einem Spiel auf Ares-Art und den Phobos-Dialekt in einem `phobos`-Build, und `[$Include]` eines Dokuments ersetzt dessen `[#include]`, wenn die Phobos-Fähigkeit vorhanden ist. Dieser gemeinsame Eintrag dient Regeln, fester Grafik, KI, Modus-/Kampagnendefinitionen, Sound und EVA. Der Themenkatalog verwendet denselben Eintrag, behält aber seine separate YR/RA2-Wiedergabelistenverwaltung bei. Asset-gestütztes Kartenspiel und Metadaten erweitern die dekodierte Karten-INI, bevor ihre Felder gelesen werden. Maps behalten die vorhandene physische Root-Quellenidentität, einschließlich MMX-Wrapper-Bytes.
 
@@ -50,7 +47,7 @@ Der Root `IniSourceIdentity` hasht immer noch die genauen Root-Bytes. `SelectedI
 
 Durch die Änderung werden keine anderen Spiel-Roots ausgewählt, kein beliebiger Archivstapel konfiguriert, andere Ares/Phobos-Gameplay-Tags portiert oder die Kompatibilität mit einem Mod hergestellt. Rohmetadaten-Helfer ohne Asset-Anbieter bleiben physische Leser. Ares- oder Phobos-DLLs werden nicht geladen.
 
-## Nur-Lese-Probe <a id="read-only-probe"></a>
+## Nur-Lese-Probe
 
 ```text
 asset ini-expand rulesmd.ini --ra2-dir <YR directory> --strict

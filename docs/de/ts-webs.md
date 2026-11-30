@@ -4,12 +4,9 @@ title: "Tiberianische Sonnennetze"
 lang: de
 ---
 
-# Tiberianische Sonnennetze <a id="tiberian-sun-webs"></a>
-
-[English](../ts-webs.md) · [简体中文](../zh-CN/ts-webs.md) · **Deutsch**
+# Tiberianische Sonnennetze
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Der Cyborg Reaper von Firestorm feuerte Netzkapseln ab, die die Infanterie an Ort und Stelle festhielten. Yuri's Revenge hat die Webschlüssel fallengelassen. VERA liest sie wie Firestorm 2.0. Sie bleiben ausgeschaltet, bis eine Regeldatei oder eine Karte `Webby=yes` auf einen Sprengkopf setzt. Für Yuri's Revenge INI gibt es keinen Einzelhandelstitel, daher werden Standardspiele wie zuvor gespielt.
 

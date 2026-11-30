@@ -4,16 +4,13 @@ title: "Ares战斗和模拟挂钩"
 lang: zh-CN
 ---
 
-# Ares战斗和模拟挂钩 <a id="ares-combat-and-simulation-hooks"></a>
-
-[English](../ares-combat-sim-hooks.md) · **简体中文** · [Deutsch](../de/ares-combat-sim-hooks.md)
+# Ares战斗和模拟挂钩
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-
 这些是 2026-11-08 钩子通行证的Ares 3.0 战斗、模拟和 INI 钩子，之前的链没有引用过；当游戏玩Ares ([Ares](ares.md)) 时，每个版本都会使用它们。每一行都给出了 gamemd 钩子、Ares.dll 函数，以及 VERA20K 用它做什么：移植（Rust 引用了代码旁边的两个地址）、等效（引擎已经像钩子一样运行）、不适用或残留（以及它被保留的原因）。
 
-## 移植 <a id="ported"></a>
+## 移植
 
 | 挂钩 | Ares.dll | 名称 | 位置 |
 |---|---|---|---|
@@ -69,7 +66,7 @@ lang: zh-CN
 - `HunterSeeker=` Fly 在起飞时在 `HunterSeeker.EmergeSpeed` 处爬升，否则在 `.AscentSpeed` 处爬升，并且（当不是运输船时）在 `.DescentSpeed` 处下降，每个都由剩余距离限制并回落到 `[General]` 值。它永远不会着陆：它的着陆回调会在没有目标时获取目标，一旦成功，就会停止着陆，爬回该类型的飞行高度，取消其第一次接触和攻击。
 - 铁幕下的时空扭曲者不再在其着陆单元上挤压自己。在水瓷砖上，因缺电而离线的单元不会漂浮，而 `SpeedType=Hover` `JumpJet=` 单元会在没有进入测试的情况下下沉 (`0x718A66`)。
 
-## 相等的 <a id="equivalent"></a>
+## 相等的
 
 | 挂钩 | Ares.dll | 名称 | 原因 |
 |---|---|---|---|
@@ -83,7 +80,7 @@ lang: zh-CN
 | `0x643BB9` | `1002F890` | ProgressScreenClass_UpdateSingleProgressBar | the campaign meter row shows no colour scheme: DrawFill `0x643400` draws through the SPLDBR convert at `+0x74`, `+0x71` draws no outline in mode 0, and the label is empty (`app::loading::pump::render`) |
 | `0x55403D` | `1002F850` | LoadProgressMgr_Draw_SkipShadowOnNullString3 | the loading text draw adds its backing only behind laid-out glyphs, in every build (`app::loading::pump::render`); stock blends a box under an empty `GUI:LoadingEx` |
 
-## 不适用 <a id="not-applicable"></a>
+## 不适用
 
 | 挂钩 | Ares.dll | 名称 | 原因 |
 |---|---|---|---|
@@ -94,7 +91,7 @@ lang: zh-CN
 | `0x474E8E` | `10067740` | INIClass_GetMovementZone | 相同 |
 | `0x477007` | `10067760` | INIClass_GetSpeedType | 相同 |
 
-## 残差 <a id="residual"></a>
+## 残差
 
 | 挂钩 | Ares.dll | 名称 | 原因 |
 |---|---|---|---|
@@ -106,11 +103,10 @@ lang: zh-CN
 - 地形火灾：`TerrainObjectState` 上的 IsOnFire (`+0xCC`)，设置后保存并进行散列处理。树拥有它的火动画（`AnimObject::owner_terrain`，绝对存储，因为树永远不会移动）； SetOwnerObject 的最后一个分离回调是 Finish_Fire_Death，指针到期将它们分离，并且致命臂清除它们的循环（ClearLoopsForOwner `0x00422B80`）。 `Sparky=` (WarheadTypeClass+0x14A)、`TreeFire=` 和 `TreeFlammability=` (Rules+0x588，构造函数 0.1) 被读取。残差：Finish_Fire_Death 的零生命树崩溃无法到达（在同一调用中致命一击 UnInits 树）；展开在整个舞台步骤之后运行，而不是在 IsAnimated 绘制之后运行，这仅对于到达该帧中点的动画易燃非生成器树有所不同；缺少的 `TreeFire=` 条目不会在未检查本机索引的情况下构建任何动画。
 - 库存查找：当房屋没有任何一种起始单元候选时，gamemd 的 `GenerateStartingUnits` (`0x5D70F0`) 返回 false，其调用者 `Generate_Starting_Units` (`0x5D6D80`，`0x5D6F77` 之后的 vt+0xCC 调用) 立即返回，因此后面的房屋既没有单位也没有积分；维拉只跳过那所房子。
 
-## 测试 <a id="tests"></a>
+## 测试
 
 `StartInMultiplayer.WithConst` 有`ares_start_with_const_places_a_construction_yard_for_the_base_unit` (`sim::scenario_bootstrap`)；地形火灾`ares_a_sparky_hit_sets_a_flammable_tree_alight_until_its_fire_anim_ends`和`ares_a_burning_tree_spreads_to_its_flammable_neighbours` (`sim::terrain_fire`)； HunterSeeker 步骤`ares_hunter_seeker_detonates_and_descends_inside_its_proximities` (`sim::hunter_seeker`)。 `StartInMultiplayer.Types`有`ares_start_in_multiplayer_types_replace_the_starting_candidates`和`ares_start_in_multiplayer_types_enter_the_unit_cost_average` (`sim::scenario_bootstrap`)；码头行`ares_a_harrier_enters_its_listed_dock_and_keeps_select_elsewhere`（`sim::world::passenger_entry_tests`，零售），它取​​代了服务站上空的喷气式飞机回答NoEnter的库存零售检查； HunterSeeker 航班 `ares_hunter_seeker_climbs_and_descends_at_its_speeds` (`sim::movement::fly_height`) 和 `ares_hunter_seeker_skips_the_landing_callback` (`sim::world::fly_landing`)。
 
 激光波有`ares_laser_wave_damages_its_cells_on_each_update_until_it_fades`（`sim::world::world_tests`，零售）和`laser_wave_constructor_extends_its_beam_and_takes_its_type_size`（`sim::wave`）。
 
 Ares 空爆具有 `ares_airburst_sends_one_child_to_each_cell_within_the_spread` 和 `ares_splits_send_cluster_children_to_nearby_technos_or_random_cells` (`sim::combat::airburst`)，取代了 Ares 没有尾巴的旧检查。 Ares 取代了两个现有的原生比较：band-11 细胞传播预言机和繁忙工厂重定向行仅在没有 Ares 的情况下运行，并且激光出生语料库在 Ares 下跳过其宽度和支持检查。 Ares 行为旁边有自己的测试（`ares_area_damage_walks_the_cell_spread_enumerator_ring_order`、`ares_busy_factory_exit_takes_another_type_that_can_build_the_product`、`ares_laser_thickness_sets_the_fire_at_and_spawn_laser_widths`）。
-

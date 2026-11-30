@@ -4,12 +4,9 @@ title: "Optionale Erweiterungen für den Ares-Zufallskartengenerator"
 lang: de
 ---
 
-# Optionale Erweiterungen für den Ares-Zufallskartengenerator <a id="optional-ares-random-map-generator-extensions"></a>
-
-[English](../ares-rmg.md) · [简体中文](../zh-CN/ares-rmg.md) · **Deutsch**
+# Optionale Erweiterungen für den Ares-Zufallskartengenerator
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Ares 3.0 (`Misc/RMG.cpp`) erweitert den Zufallskartendialog, fügt städtische Gebiete zu generierten Karten hinzu und behebt drei Generatorfehler. Jeder Build tut dies, wenn Ares.dll geladen wird: Das Spiel wird auf die Ares-Art gelesen, da ein ausgewählter Mod, der `ares.mix` oder das [Ares setting](ares.md#the-ares-setting) On ausliefert, es schafft. Andere Spiele ignorieren die Tasten unten und behalten den Standarddialog und den Standardgenerator bei.
 
@@ -26,7 +23,7 @@ Vehicles=TRUCKA,TRUCKB,COP,EUROC,SUVW,SUVB,FTRK,AMBU
 
 Die Listen werden nur durch Kommas getrennt (`VectorNames::Tokenize`): Leere Einträge verschwinden und Leerzeichen bleiben in den Namen. Retail `RMGMD.INI` legt keinen dieser Schlüssel fest, daher gelten die oben genannten Standardwerte.
 
-## Was es bewirkt <a id="what-it-does"></a>
+## Was es bewirkt
 
 - Die Landschaftsformliste beginnt mit „Archipel“ und die Theaterliste erhält „Wüste nach Schnee“. VERA's Urban folgt ihnen.
 - Das Feld „Städtische Gebiete“ aktiviert städtische Gebiete. „Surprise Me“ wählt die Landschaftsform aus, dann setzt das Theater aus den aufgelisteten Einträgen das Kästchen auf den unteren Teil einer rohen Hauptziehung und zieht dann den Rest, wie es bei „Stock“ der Fall ist.
@@ -36,7 +33,7 @@ Die Listen werden nur durch Kommas getrennt (`VectorNames::Tokenize`): Leere Ein
   - Brücken- und städtische Straßenenden nehmen immer das Straßenendstück ein; Die Münze, die ein gerades Straßenstück eintauschen könnte, wird nie gezogen.
   - Ein Theater ohne `[General] Medians=` (SNOWMD.INI) liest Tileset 71, seine gepflasterten Straßenstücke. Dadurch ändern sich auch die Pave LAT-Ausnahmen jeder Schneekarte, ob generiert oder nicht.
 
-## Haken <a id="hooks"></a>
+## Haken
 
 | Haken | Ares.dll | Name | Disposition |
 |---|---|---|---|
@@ -65,7 +62,7 @@ Die Listen werden nur durch Kommas getrennt (`VectorNames::Tokenize`): Leere Ein
 
 `0x5FED00` (OverlayTypeClass_GetRadarColor, `1006ACC0`) ist nicht Teil dieser Kette; siehe [remaining work](ares-remaining.md).
 
-## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
+## Wo VERA20K es besitzt
 
 - `map/rmg/phases/urban_areas.rs` Ports GameMd's Urban Pass, der Stock Generate niemals aufruft: `0x005A5020` (Fahrer), `0x005A5360` (Flächenwachstum), `0x005A7640` (Grenzen), `0x005A5B50` (Straßen, mit `0x005A6D80`, `0x005A7070`, `0x005A76E0` und `Tile_Is_Median @ 0x00486730`), `0x005A6510` (Strukturen), `0x005A6920` (Fuß), `0x005A78D0` mit `0x005A7B40` (Plätze). Die Override-Bytes von `AreaIsPavedClear @ 0x005A7250` befinden sich in `phases/area.rs`.
 - Der städtische Switch ist `RmgOptions::urban_areas` und wird als `UrbanAreas=` (ein VERA-Schlüssel) in den Seed geschrieben, sodass die Startregeneration und jeder Netzwerk-Peer dieselbe Karte generieren. Ein Seed ohne Schlüssel benötigt `GenerateUrbanAreas=`.
@@ -73,7 +70,7 @@ Die Listen werden nur durch Kommas getrennt (`VectorNames::Tokenize`): Leere Ein
 - `rules/native_processing.rs` `registers_urban_type` beantwortet die Typsuche; `rmg/tech_catalog.rs` `resolve_ares_urban` löst die Listen auf, mit Fußabdrücken von Kunstwerken `Foundation=` wie den Technikgebäuden.
 - Das Feld „Stadtgebiete“ des Dialogs ist `RandomMapSetupControl::UrbanAreas5000` im Ressourcenrecht von Ares, mit `GUI:UrbanAreas` und `STT:RMGUrbanAreas`. In der erweiterten Ansicht von VERA wird dort der siebte Schieberegler platziert, sodass das Feld nur in der Basisansicht angezeigt wird.
 
-## Reste <a id="residuals"></a>
+## Reste
 
 - Ares nennt `0x005A5020` mit ESI als `this`. Bei `0x598FB8` ist ESI die Region, in der die freie Schleife gerade gelöscht wurde (`operator new(0x50)`), daher wird die städtische Anzahl `+0x60` aus dem Heap-Speicher hinter diesem Block gelesen. VERA liest `MapSeed+0x60` (UrbanPresence), die Quellennamen des Empfängers Ares. Mit diesem Empfänger ist der unbefestigte Zweig (`0x005A89D0`, `0x005A82E0`, `0x005A8720`) nicht erreichbar: Präsenz 0 ergibt ein Ziel von 0, jede andere Präsenz übernimmt den städtischen Zweig. Eine Gebirgskarte (UrbanPresence 0 aufgrund ihrer Reichweite) und jede andere Karte, die eine Präsenz von 0 hat, erhalten also kein städtisches Gebiet. Häufigkeit: jede Stadtkarte; Die Zählung ist im einheimischen Ares undefiniert.
 - Ares‘ Fußtipps zeichnen den Mainstream des Prozesses. Die Vorschau des Dialogs bewirkt dasselbe. Die Launch-Regeneration zieht einen Main-Stream, der mit dem Match-Seed gesetzt ist, so wie VERAs Launch-Seed den Main, aber der eigene Main-Stream des Matches wird nach diesen Draws nicht fortgesetzt. Auswirkung: Die Hauptauslosungen (Präsentation) nach dem Start werden um die Fußzahl von der nativen Auslosung abgesetzt.

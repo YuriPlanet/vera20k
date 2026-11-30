@@ -4,27 +4,24 @@ title: "Ares 3.0：剩余工作"
 lang: zh-CN
 ---
 
-# Ares 3.0：剩余工作 <a id="ares-30-remaining-work"></a>
-
-[English](../ares-remaining.md) · **简体中文** · [Deutsch](../de/ares-remaining.md)
+# Ares 3.0：剩余工作
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-
 本页列出了 Ares 3.0 端口仍然缺乏的内容，以及每个差距所依赖的 gamemd 逻辑。 [ares.md](ares.md)中列出了支持的链；每个链的地址、配置和较小的残差都在它自己的`docs/ares-*.md`中，而故意跳过的钩子在[ares-skipped-hooks.md](ares-skipped-hooks.md)中。
 
-## 它的立场 <a id="where-it-stands"></a>
+## 它的立场
 
 - 一切都在每个构建中，并在游戏运行 Ares 时运行 ([ares.md](ares.md))；其他游戏保持其行为。每款游戏都有一个特意的改变：建筑物和飞机不再从`Cloakable=`中隐身（原生香草从来没有这样做过；参见[ares-bugfixes.md](ares-bugfixes.md)）。
 - INI 键：恢复的 Ares 源读取 684 个不同的键。引擎读取其中的每个游戏键。仍未读取的键是 UI 和前端键（uimd.ini `[UISettings]`、活动 `HoverSound`、电影列表、`DebugKeysEnabled`、`DirectX.Force`）以及演示键 `DamageSmokeParticleSystems` / `DamageSparksParticleSystems`。 Ares 3.0 本身从不加载`[RadiationTypes]` 或`AttachEffect.Damage`/`.DamageDelay`（DLL 中没有读取器；请参阅[ares-radiation.md](ares-radiation.md) 和[ares-attach-effect.md](ares-attach-effect.md)）。 `ares-src/report/ini_coverage.tsv` 并不详尽；使用“工具”下的按键扫描。
 - 挂钩：Ares 3.0 安装了 1448 个（`report/hooks.tsv` 还列出了 3.0 删除的 234 个 0.A 挂钩）。引擎来源引用1060；链文档给了 384 更多的处置（移植到其他地方，等效，不适用，跳过或残留）； 4 个未受影响，列在最后。残差处理仍然是一个缺口：链文档中的所有残差都收集在这个页面上，游戏玩法的残差在[Smaller gameplay residuals](#smaller-gameplay-residuals)下。
 - 在添加此页面的提交中进行测试，当时 Ares 仍是一个构建功能（RA2_DIR 设置为零售安装）：除了随后修复的一个固定装置期望（WithConst 测试）之外，失败仅是环境方面的：本地零售安装是繁体中文，因此`rules::campaign_loading::tests::campaign_mission_names_use_physical_mission_and_csf_inputs` 和六个客户端 CSF 测试（selection_navigation x4、`messages::trigger_message_csf_labels_match_original_lookup_through_retail_archive_reader`、`tooltips::retail_ifv_tip_names_its_turret_or_passenger`）与英文文本进行比较。他们在 main 上以同样的方式失败。
 
-## 路过发现库存缺口 <a id="stock-gap-found-in-passing"></a>
+## 路过发现库存缺口
 
 没有 Ares 依赖性：当一个房屋没有候选起始单元时，Generate_Starting_Units (0x5D6D80) 会针对后面的每个房屋停止；维拉只跳过那所房子。
 
-## Ares机制部分移植 <a id="ares-mechanisms-ported-in-part"></a>
+## Ares机制部分移植
 
 |机制|缺少什么|哪里 |
 |---|---|---|
@@ -61,7 +58,7 @@ lang: zh-CN
 
 不需要在其链文档中保留端口的等效注释：INI `+` 编号和部分缓存 ([ares-ini-syntax.md](ares-ini-syntax.md))、随机地图的城市接收器和主要绘图 ([ares-rmg.md](ares-rmg.md))、国家选择和旗帜 ([ares-country-presentation.md](ares-country-presentation.md)) 以及侧面主题和对话缓存 ([ares-side-defaults.md](ares-side-defaults.md))。
 
-## WaterImage 索引枪 <a id="waterimage-indexed-guns"></a>
+## WaterImage 索引枪
 
 `WaterImage=` 被移植：`rules::native_processing::pass_techno` 中的读取 (`715320`, body `10041DC0`)，`app::presentation::instances::units` 中的 VXL 绘制 (`73B4A0`, body `100481E0`)，以及 `app::presentation::instances::units` 中的 SHP 绘制 (`73C5FC`, `73C655`, `73C69D`, `73C702`) `app::presentation::instances::shp`。
 
@@ -69,7 +66,7 @@ Open：一对，其两种类型的 TurretCount 或 IsGattling 不同。 Native �
 
 [Ares WaterImage specification](https://ares-developers.github.io/Ares-docs/restored/amphibiousimagechanges.html)
 
-## 演示和 UI 未移植 <a id="presentation-and-ui-not-ported"></a>
+## 演示和 UI 未移植
 
 - 单位艺术仍然需要上面的混合索引枪图。 `Turret=yes` NoSpawnAlt 单位在其 WO 机体 (`0x73B6E3`) 上的炮塔是 [ares-techno-hooks.md](ares-techno-hooks.md) 中的残留物。
 - 技术：伤害火花和烟雾粒子系统列表（`DamageSparksParticleSystems`、`DamageSmokeParticleSystems`；`0x6FAD49`、`0x702894`）。请参阅[ares-techno-hooks.md](ares-techno-hooks.md)。
@@ -81,7 +78,7 @@ Open：一对，其两种类型的 TurretCount 或 IsGattling 不同。 Native �
 - 前端挂钩在以下未触及的部分中：小冲突 MultiEngineer 选项和 uimd.ini 设置。 DLL 管道（校验和、保存流、复制保护、日志、调配、启动和命令行）位于[ares-skipped-hooks.md](ares-skipped-hooks.md) 中。
 - 叠加雷达颜色（OverlayTypeClass_GetRadarColor、`1006ACC0`、钩子`0x5FED00`）：Ares 返回 OverlayType 的 `RadarColor` 字段，VERA 在其中读取地图预览的 SHP 帧标题颜色。 `Misc/RMG.cpp` 的其余部分位于[ares-rmg.md](ares-rmg.md) 中。
 
-## 如何继续 <a id="how-to-continue"></a>
+## 如何继续
 
 证据，按照以下权威顺序：`ares-src/decompiled/functions/<addr>.c`（真实 3.0 DLL 的 Ghidra C）、`ares-src/reference/gamemd_hooks/<addr>.c`（每个钩子周围的 gamemd 函数，钩线标记）、带注释的 gamemd Ghidra 数据库和 `ares-src/src`（恢复源代码，用于定位；如果它与 DLL 不一致，则 DLL 获胜）。这些不在存储库中。
 
@@ -92,7 +89,7 @@ Open：一对，其两种类型的 TurretCount 或 IsGattling 不同。 Native �
 - 每个机制一到三个重点测试。已安装的 Ares 钩子更改的库存预言机测试在没有 Ares 的游戏中保持其期望，并且 Ares 案例通过引用钩子获得了 Ares 期望。
 - 将项目的行从此页面移动到其链文档中，并将链添加到[ares.md](ares.md)。
 
-## 工具 <a id="tools"></a>
+## 工具
 
 引擎未引用的 Ares INI 键（在 `ares-src/` 和 `vera20k/` 旁边运行）：
 
@@ -133,7 +130,7 @@ gamemd 反编译器：在存储库外部的带注释数据库上的无头 Ghidra
 
 用于零售测试的零售 INI：将存储库的`extract-ini` 运行到`ini/` 中并设置`RA2_DIR`。
 
-## 未触及的钩子 <a id="untouched-hooks"></a>
+## 未触及的钩子
 
 这 4 个 Ares 3.0 钩子在引擎或其他链文档中没有引用（上面的钩子脚本跳过此页面）。
 

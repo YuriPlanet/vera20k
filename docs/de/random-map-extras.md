@@ -4,12 +4,9 @@ title: "Zufällige Karten-Extras"
 lang: de
 ---
 
-# Zufällige Karten-Extras <a id="random-map-extras"></a>
-
-[English](../random-map-extras.md) · [简体中文](../zh-CN/random-map-extras.md) · **Deutsch**
+# Zufällige Karten-Extras
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Eine VERA-Funktion für Skirmish-, LAN- und Online-Räume; Das Originalspiel hat keine solche Ansicht.
 
@@ -17,7 +14,7 @@ Im Dialogfeld „Karte generieren“ wechselt die Schaltfläche „Erweitert“ 
 
 Nachdem Sie eine Karte erstellt haben, klicken Sie auf **Speichern** und geben Sie ihr einen Namen. Um es später abzuspielen, öffnen Sie **Karte auswählen → Zufällige Karten**, wählen Sie den Namen aus und klicken Sie auf **Karte verwenden**. VERA behält neue Speicherungen in `Maps/Random Maps/`. Der Ordner unter „Karte auswählen“ listet auch die von früheren Versionen gespeicherten Seeds auf.
 
-## Fortgeschritten – Slider erstellen <a id="advanced-building-sliders"></a>
+## Fortgeschritten – Slider erstellen
 
 Drei VERA-Schieberegler öffnen den erweiterten Bildlaufbereich nach den ursprünglichen sieben. Alle sind 0..100 und standardmäßig 0, wodurch das Verhalten des ursprünglichen Generators unverändert bleibt:
 
@@ -31,7 +28,7 @@ Wrackteile sind immer stromlos und beschädigt. Schäden betreffen technische Ge
 
 Der Schieberegler „Tech-Gebäude“ behält die ursprünglichen Platzierungen des Startwerts bei und fügt Gebäude auf offenem Gelände zur gewünschten Gesamtzahl hinzu. Auf einer überfüllten Karte passen möglicherweise weniger. Wracks werden abgeschaltet; Tech-Gebäude und -Städte behalten ihre gewohnte Energie.
 
-## Fortgeschritten – neutrale Fußschieber <a id="advanced-neutral-foot-sliders"></a>
+## Fortgeschritten – neutrale Fußschieber
 
 Drei weitere VERA-Schieberegler folgen den Gebäudeschiebereglern im erweiterten Bildlaufbereich. Alle sind 0..100 und der Standardwert ist 0, was nichts hinzufügt. Jeder verteilt fußgroße Einheiten über freies, offenes Gelände – und für die Typen, die laut Regeln nur auf Wasser stehen, über offenes Meer – weg von den Starts, auf dem **Neutral**-Haus, von einem zufälligen eigenen Fluss. Objekte teilen sich den verfügbaren Platz. Der Samen behält sein Terrain, Erz und beginnt.
 
@@ -45,14 +42,14 @@ Für die neutralen Verteidiger wird ein Typ von `TechLevel>=0` ausgewählt, ein 
 
 Die Typen werden aus den Regeln gelesen und nie fest codiert, sodass ein Mod seine eigenen Zivilisten, Tiere und baubaren Einheiten kostenlos erhält: Es können nur Typen erscheinen, die der Mod definiert. Infanterie behält ihre Infanteriekategorie und Fahrzeuge ihre Fahrzeugkategorie, genau so, wie sie im Typenregister des Spiels angegeben sind. Diese Schieberegler werden als `VeraCivilians`, `VeraAnimals` und `VeraWild` (0..100, nur geschrieben, wenn über 0) gespeichert und im Freigabecode gespeichert. Ein Code aus der Zeit vor ihrer Existenz liest zurück, wobei alle drei auf 0 stehen.
 
-## Werkzeuge <a id="tools"></a>
+## Werkzeuge
 
 - **Freigabecode:** kopiert einen Kurzcode der Optionen. Ein Freund, der es nutzt, erhält die gleiche Karte.
 - **Verwenden Sie einen Code:** liest einen Code aus der Zwischenablage und erstellt diese Karte sofort.
 - **Vorherige Karte:** geht zurück zur Karte, die vor dieser erstellt wurde.
 - **Meine Voreinstellung:** behält die Optionen als eine von bis zu fünf eigenen Voreinstellungen bei, die dann über die Schaltfläche „Voreinstellungen“ angeboten werden.
 
-## Auswahlmöglichkeiten <a id="choices"></a>
+## Auswahlmöglichkeiten
 
 | Zeile | Werte | Was es tut |
 |---|---|---|
@@ -71,7 +68,7 @@ Die Typen werden aus den Regeln gelesen und nie fest codiert, sodass ein Mod sei
 
 Base Room und Sea Access suchen die Samen auf die Art und Weise, wie Fair Starts es tut. Die anderen Auswahlmöglichkeiten laufen, nachdem der Generator fertig ist, jeweils aus einem eigenen Zufallsstrom, sodass sie nie das verschieben, was der Startwert erzeugt hat.
 
-## Für Modder <a id="for-modders"></a>
+## Für Modder
 
 Ein Mod kann ändern, wo die Extras platziert sind und wie die Stimmungen eine Karte beleuchten, und zwar in einem `[Extras]` Abschnitt seines eigenen `RMGMD.INI`: einer Kopie der Spieldatei, die diese dann ersetzt (siehe [modding](modding.md)). Die eigene Kopie des Spiels hat kein `[Extras]`, daher gelten die folgenden Standardeinstellungen:
 
@@ -102,13 +99,13 @@ ToxicHaze=70,80,120,60
   - Die Marinewerft und der Schleifer – eine Werft auf offenem Gelände sieht falsch aus, und ein Schleifer ist kein Kampfgebäude.
 - Eine Stimmung besteht aus vier ganzen Zahlen, in den Prozentangaben geben `[General] TemperateAmbientLight=` und `TemperateAmbientRed=`, `TemperateAmbientGreen=` und `TemperateAmbientBlue=` eine Tageszeit an. Eine Stimmung mit weniger Zahlen behält ihre Standardeinstellung. Das ebene Licht bleibt die Tageszeit.
 
-## Gespeicherte Karten und Codes <a id="saved-maps-and-codes"></a>
+## Gespeicherte Karten und Codes
 
 Eine gespeicherte Zufallszuordnung (`.SED`) behält jede Auswahl, die nicht ausgeschaltet ist, als eigenen Schlüssel in `[RandomMap]`: `VeraOreVariant=`, `VeraTownVariant=`, `VeraMood=`, `VeraRuins=`, `VeraCountryside=`, `VeraLandmark=`, `VeraFences=`, `VeraCentreGems=`, `VeraFairTech=`, `VeraRoads=`, `VeraBaseRoom=` und `VeraSeaAccess=`, jeweils eine Zahl ab 1. Die sechs erweiterten Schieberegler speichern als `VeraTechBuildings=`, `VeraDerelicts=`, `VeraDamage=`, `VeraCivilians=`, `VeraAnimals=` und `VeraWild=`, jeweils 0..100 und werden nur geschrieben, wenn sie über 0 liegen.
 
 Ein Freigabecode ist `VR1-` und dann Gruppen von fünf Zeichen. Es enthält die VERA20k-Version, die es erstellt hat, jede Option, den Startwert und die Extras und endet mit einer Prüfung, sodass ein falsch eingegebener Code abgelehnt wird. Die Beschreibung der Karte wird weggelassen. Buchstaben können in beiden Fällen lauten und `I`, `L` und `O` als `1`, `1` und `0` gelesen werden. Ein Code aus einer anderen VERA20k-Version liest sich immer noch, aber der Dialog warnt davor, dass die Karte abweichen kann, da der Generator einer anderen Version eine andere Karte aus denselben Optionen erstellen kann. Neue Codes mit sechs Schiebereglern markieren explizit die Bevölkerungsfelder. Codes von vor dem Laden der Schieberegler, wobei alle sechs auf Null stehen. In einem frühen Entwicklungs-Build wurde die Flagge mit drei Schiebereglern für sechs Werte verwendet. Wenn die gleichen Bytes in beide Formate passen, liest VERA das ursprüngliche Drei-Slider-Layout.
 
-## Code <a id="code"></a>
+## Code
 
 - `src/map/rmg/extras.rs`: die Auswahlmöglichkeiten und `[Extras]`.
 - `src/map/rmg/embellish.rs`: Was die Auswahlmöglichkeiten, der Derelicts-Schieberegler und die drei Neutralfuß-Schieberegler einer Karte hinzufügen.

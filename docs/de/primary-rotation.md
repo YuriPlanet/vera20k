@@ -4,12 +4,9 @@ title: "Primärrotation"
 lang: de
 ---
 
-# Primärrotation <a id="primary-rotation"></a>
-
-[English](../primary-rotation.md) · [简体中文](../zh-CN/primary-rotation.md) · **Deutsch**
+# Primärrotation
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Eine VERA-Funktion; Das Originalspiel hat keine solche Befehl.
 
@@ -23,7 +20,7 @@ Wählen Sie zwei oder mehr Fabriken einer Art aus und drücken Sie die Taste **P
 - **Verluste.** Eine Fabrik, die zerstört, verkauft oder erobert wird, verlässt ihre Gruppe. Eine Gruppe mit weniger als zwei Fabriken endet.
 - **Eine neue Auswahl ersetzt die Gruppe** dieser Art.
 
-## Was es ist und was nicht <a id="what-it-is-and-is-not"></a>
+## Was es ist und was nicht
 
 - Das Spiel sendet nur den Auftrag, den es bereits für die Herstellung einer Fabrik-Grundschule hat, nämlich den, den ein Klick auf eine Fabrik sendet. Über das Netzwerk geht nichts Neues, und die Ein-Primär-Regel selbst bleibt unverändert.
 - Der Zug wird ausgeführt, wenn ein Objekt fertig ist, sodass das erste Objekt nach dem Drücken der Taste möglicherweise noch aus der alten Primärseite kommt.
@@ -32,10 +29,10 @@ Wählen Sie zwei oder mehr Fabriken einer Art aus und drücken Sie die Taste **P
 - Es funktioniert immer noch, auf eine Fabrik zu klicken, um sie selbst zur Primärfabrik zu machen. Die Gruppe macht von dieser Fabrik aus weiter.
 - Eine Gruppe gehört zum eigenen Spiel des Spielers. Es endet mit dem Spiel, es wird nicht in einem gespeicherten Spiel gespeichert und Computerspieler verwenden es nicht.
 
-## Schlüssel <a id="keys"></a>
+## Schlüssel
 
 Der Schlüssel ist **Rotate Primary** in der VERA-Kategorie der Tastaturoptionen und kann dort geändert oder entfernt werden. Durch Entfernen wird die Funktion deaktiviert. Die Original-Tastaturdatei lasse ich ungenutzt.
 
-## Code <a id="code"></a>
+## Code
 
 `src/app/input/primary_rotation.rs`.

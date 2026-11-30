@@ -4,16 +4,13 @@ title: "改装 VERA20k"
 lang: zh-CN
 ---
 
-# 改装 VERA20k <a id="modding-vera20k"></a>
-
-[English](../modding.md) · **简体中文** · [Deutsch](../de/modding.md)
+# 改装 VERA20k
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-
 VERA20k 是一个新的游戏引擎，可以读取与《红色警戒 2：尤里的复仇》相同的文件。它不是 `gamemd.exe` 上的补丁。 Mods提供数据文件； VERA20k 实现了读取它们的行为。 Mod 的兼容性取决于 VERA20k 支持的密钥、资产和扩展功能。
 
-## 与原版有何不同 <a id="how-it-differs-from-the-original"></a>
+## 与原版有何不同
 
 | |原创游戏| VERA20k |
 | --- | --- | --- |
@@ -27,7 +24,7 @@ VERA20k 是一个新的游戏引擎，可以读取与《红色警戒 2：尤里�
 
 武器和守卫的范围可以覆盖整个地图。 VERA20k 限制单个规则条目可以一次创建的对象数量。 `Cluster`、`ShrapnelCount`（数量级）和碎片数量限制为 256，`SpawnsNumber` 限制为 128。游戏将 `CrateMinimum` 和 `CrateMaximum` 限制为 512，`[AI] AIBaseSpacing` 限制为 −16 到 16 个单元。
 
-## 你能做什么和不能做什么 <a id="what-you-can-and-cant-do"></a>
+## 你能做什么和不能做什么
 
 **你可以：**
 
@@ -51,11 +48,11 @@ VERA20k 是一个新的游戏引擎，可以读取与《红色警戒 2：尤里�
 - 使用脚本或插件添加新行为。 VERA20k 两者都没有，所以这意味着更改其代码。
 - 无需原版游戏即可玩。
 
-## 事情去哪儿了 <a id="where-things-go"></a>
+## 事情去哪儿了
 
 VERA20k 使用两个文件夹：它自己的文件夹和游戏文件夹。你的模组放在第一个，游戏文件夹永远不会改变。
 
-### VERA20k 文件夹 <a id="the-vera20k-folder"></a>
+### VERA20k 文件夹
 
 |系统|它在哪里|
 | --- | --- |
@@ -111,7 +108,7 @@ mod 是一个外部数据包。 VERA20k 读取其文件，但从不运行其可�
 | `mod.ini` | 提供显示信息、资源文件名和扩展要求。选修的。 |
 | `mod-files.txt` | 列出模组的文件，以便玩家可以检查其副本。游戏会为您编写：请参阅[Check a mod's files](#check-a-mods-files)。选修的。 |
 
-#### 模组分布在各个部分 <a id="mods-distributed-in-parts"></a>
+#### 模组分布在各个部分
 
 在桌面游戏中，将一个模组的下载内容放入一个 `Mods` 文件夹条目中。每个部分可以是 ZIP 存档或包含该存档中的文件的文件夹。例如，对于 ZIP，请使用 `Mods/My Mod/01 Base.zip` 和 `Mods/My Mod/02 Patch.zip`。如果已提取，请使用`Mods/My Mod/01 Base/` 和`Mods/My Mod/02 Patch/`。
 
@@ -214,13 +211,13 @@ mod 可以携带其文件列表`mod-files.txt`。其中，检查文件还会显�
 
 在线玩游戏永远不会信任该列表：游戏仍然会比较文件本身，如 [Playing with others](#playing-with-others) 所说。
 
-#### 如果模组没有启动 <a id="if-a-mod-doesnt-start"></a>
+#### 如果模组没有启动
 
 - 如果该文件夹不存在，或者 mod 需要更新的 VERA20k，游戏将在没有 mod 的情况下启动，并在主菜单中说明原因。要停止显示该消息，请打开“选项”，按“模组”，选择“**无模组**”，然后按“**使用此模组**”。
 - 如果清单的加载声明无效，请修复指定条目并重新启动。如果设置为“关闭”时该模组需要Ares，请在“游戏选项”中选择“自动”或“打开”，重新启动并再次选择该模组。拒绝后，保留了Ares的偏好。
 - 如果游戏无法使用模组启动，则下次启动时将不使用模组，因此您始终会返回菜单。再次启动游戏以再次尝试该模组。
 
-### 游戏文件夹 <a id="the-game-folder"></a>
+### 游戏文件夹
 
 这是您的《红色警戒 2：尤里的复仇》文件夹，其中包含 `.mix` 文件。 VERA20k 只能读取它。 `config.toml` 中的 `ra2_dir` 行表示它在哪里。在那里使用正斜杠，即使在 Windows 上也是如此。使用反斜杠游戏无法读取文件：
 
@@ -230,9 +227,9 @@ ra2_dir = "C:/Games/Red Alert 2"
 
 您无需在此文件夹中放置任何内容。你放在那里的文件，就像你在原始游戏中一样，可以与每个模组一起使用，也可以不与任何模组一起使用。
 
-## 基础知识 <a id="the-basics"></a>
+## 基础知识
 
-### 找到要改变的地方 <a id="find-what-to-change"></a>
+### 找到要改变的地方
 
 Mod 会更改游戏 INI 文件中的设置，因此请先阅读它们。您想要的大部分内容都在`rulesmd.ini`（单位、建筑物和武器）和`artmd.ini`（它们的外观）中。 [New Mod](#start-a-new-mod) 将这些和另外四个复制到 mod 文件夹中。
 
@@ -245,7 +242,7 @@ Mod 会更改游戏 INI 文件中的设置，因此请先阅读它们。您想�
 
 [ModEnc](https://modenc.renegadeprojects.com/) 解释了按键的作用。个股选择为`rulesmd.ini` 和`artmd.ini`；其他根名称需要在 `mod.ini` 中声明。
 
-### 更改单位 <a id="change-a-unit"></a>
+### 更改单位
 
 使用[New Mod](#start-a-new-mod)制作一个模组，打开其`rulesmd.ini`并找到该单位的部分，例如GI的`[E1]`。更改您想要的键并保留其余键不变。这使得 GI 更便宜、更坚固：
 
@@ -257,7 +254,7 @@ Strength=200
 
 然后[pick the mod](#pick-a-mod)。与原版游戏一样，地图自己的规则胜过模组的规则。
 
-### 替换艺术、声音、人工智能或主要规则 <a id="replace-art-sounds-the-ai-or-the-main-rules"></a>
+### 替换艺术、声音、人工智能或主要规则
 
 将您的版本以相同的名称放入模组文件夹中，例如`rulesmd.ini` 或`aimd.ini`。要添加新的单位、建筑物或武器，请像原来一样将它们添加到`rulesmd.ini`和`artmd.ini`，并将它们的艺术作品放在同一文件夹中。使用其他根名称的 mod 在 `[Files]` 中声明它们。
 
@@ -274,7 +271,7 @@ Strength=200
 - 游戏启动时会读取一次文件：更改文件后重新启动。在线比赛中的每个人都需要相同的文件，就像任何 mod 一样。
 - 如果无法读取文件，游戏会在比赛开始时为其命名。修复文件，或选择另一个模组。
 
-### 添加地图 <a id="add-a-map"></a>
+### 添加地图
 
 将`.yrm`、`.map` 或`.mpr` 文件放入VERA20k 的`Maps` 文件夹中，然后重新启动游戏即可在Skirmish 中找到它。小冲突还可以直接在游戏文件夹或所选模组的文件夹中找到松散的多人游戏 `.mpr` 和 `.yrm` 文件。将需要特定模组的地图放入该模组的文件夹中。与原始地图一样，地图可以更改该比赛的任何规则。
 
@@ -288,7 +285,7 @@ VERA20k 还支持这些地图设置：
 
 如果您编写地图编辑器或工具，[map format](map-format.md) 包含详细信息。
 
-### 如果改变不起作用 <a id="if-a-change-doesnt-work"></a>
+### 如果改变不起作用
 
 - 重新启动游戏并开始新的比赛。加载的保存会保留保存时所用的规则。
 - 检查游戏是否使用您的模组。主菜单显示其名称，并且在其开头`logs/ra2.log` 附近有一行以`Mod in use:` 开头。
@@ -302,7 +299,7 @@ VERA20k 还支持这些地图设置：
 
 快速匹配将您与相同 VERA20k 版本的任何人配对，因此它可以玩原始游戏，没有任何人的地形变形、超级武器限制或构建生产队列。使用模组时，它会告诉您首先在模组菜单中选择**无模组**。它还命名游戏文件夹中更改原始规则的任何文件，例如松散的`rulesmd.ini`或`expandmd99.mix`留在那里的旧mod。那里的地形文件并不重要：它的匹配读取原始地形。
 
-## 分享你的模组 <a id="sharing-your-mod"></a>
+## 分享你的模组
 
 - 向人们提供您的 mod 文件夹，其中仅包含您创建或更改的文件。他们将其放入自己的 `Mods` 文件夹中，然后在 Mods 菜单中选择它。
 - 在`mod.ini` 的`Terms=` 中说明其他人可能会如何处理您的工作。 Mods 菜单显示了它。
@@ -316,6 +313,6 @@ VERA20k 还支持这些地图设置：
 - [Interface layout](interface-layout.md)：用`veraui.ini`布置比赛屏幕。
 - [Ares](ares.md)、[Phobos](phobos.md)、[NPatch](npatch.md)、[VeraX](verax.md) 和 [Kratos](kratos.md)：每个扩展涵盖的内容以及如何打开它或用它构建 VERA20k。官方下载的内容包含游戏数据打开的所有《Ares》，而不包含其他内容。奎托斯的第一部分是：每场比赛的切换和俯卧射击偏移。
 
-## 有事吗？ <a id="something-wrong"></a>
+## 有事吗？
 
 战役尚未结束，所以请在小冲突中测试你的模组。如果仅更改数据文件的 mod 在此处的外观或播放方式与原始版本不同，则这是一个错误。请通过[Discord](https://discord.gg/kmjRUn5m5F) 或[open an issue](https://github.com/YuriPlanet/vera20k/issues) 告诉我们。

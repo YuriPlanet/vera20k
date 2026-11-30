@@ -4,12 +4,9 @@ title: "Optionale Ares-Schusslinie, solide Gebäude und Projektilstreuung"
 lang: de
 ---
 
-# Optionale Ares-Schusslinie, solide Gebäude und Projektilstreuung <a id="optional-ares-line-of-fire-solid-buildings-and-projectile-scatter"></a>
-
-[English](../ares-line-of-fire.md) · [简体中文](../zh-CN/ares-line-of-fire.md) · **Deutsch**
+# Optionale Ares-Schusslinie, solide Gebäude und Projektilstreuung
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Wenn ein Spiel Ares ([Ares](ares.md)) spielt, ersetzt jeder Build den gesamten Schussliniengang (`0x4CC100`, `0x4CC310`, `0x4CC360`) durch Ares‘ `AresTrajectoryHelper` und lässt ein Projektil an Gebäuden stoppen. Andere Spiele behalten den ursprünglichen Gang mit seinem Geometrieschwanz bei (`combat::line_of_fire`) und ignorieren jede Taste unten.
 
@@ -33,7 +30,7 @@ BallisticScatter.Max=1.5        ;   (Inaccurate=yes Arcing=yes)
 AlliedSolidTransparency=yes     ; buildings let their owner's allies through
 ```
 
-## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
+## Wo VERA20K es besitzt
 
 - `rules/ares_bullet_type.rs`: BulletTypeExt `SubjectToBuildings`, `SolidLevel`, `SubjectToTrenches`, `BallisticScatter.Min/.Max` (`100193C0`, Konstruktor `100192C0`), mit dem Projektil lesen. `rules/ares_building_type.rs`: `SolidHeight` (Kunst, dann Regeln) und `SolidLevel` (`1000DD40`) und RulesExt `AlliedSolidTransparency` (`1002AB60`).
 - `sim/combat/line_of_fire.rs`, der einzige Besitzer des Spaziergangs, hat den Ares-Zweig jedes einheimischen Körpers: `GetObstacle 1006E540` (Klippen- und Wandtests auf nicht signierten Ebenen, ein fehlender Feuerschütze ist kein Wandverbündeter, der Gebäudetest, kein Geometrieschwanz), `FindFirstObstacle 1006E2B0` (derselbe ganzzahlige Schritt, Zielzelle wird vor der Quelle gesucht) und `FindFirstImpenetrableObstacle 1006E1F0` (eine zerbrechliche Wand wie zuvor; andernfalls ist der Zellbau eines Hauses, mit dem der Feuerschütze nicht verbündet ist wird durchbohrt, wenn sein `SolidLevel` höchstens dem des Projektils entspricht). Der Gebäudetest (`CellClass::GetBuilding 0x47C520`) überspringt den Schützen und sein Ziel, einen Verbündeten unter `AlliedSolidTransparency` und ein offenes Tor (`0x4525F0`) und vergleicht das Z der Probe mit `SolidHeight * 256` über `MapClass::GetCellFloorHeight 0x578080`.
@@ -47,7 +44,7 @@ Die wiederhergestellte Quelle führt den Weg mit `(target - source) * (1.0 / ste
 
 `AnimLength` und Ares' eigene Blendenumwandlung eines rotierenden Geschosses, `0x3FFF - ftol(angle * 65535/2pi)`, das eine benachbarte Blende an Schaufelkanten auswählen kann (`projectile_shp_frame`, `1001A840`, Haken `468000`): mit `AnimLength` über einer verfügt jede Blende über so viele Frames, alle `AnimRate` Frames abgestuft; `AnimRate=0` würde in der DLL durch Null dividieren, VERA behält den ersten Frame der Blende.
 
-## Nicht abgedeckt <a id="not-covered"></a>
+## Nicht abgedeckt
 
 - Die anderen BulletTypeExt-Schlüssel: `Parachuted` (`46867F`) und `AttachedSystem` (`5F4FE7`). Beides ist nicht durch Einzelhandelsregeln festgelegt; Das einzige im Einzelhandel erhältliche `Airburst=` Projektil (`V3AirburstP`) wird von keiner Waffe abgefeuert. Die Split-Keys und das Airburst-Heck sind in [ares-combat-sim-hooks.md](ares-combat-sim-hooks.md), die Animationspalette (`468379`) in [ares-anim-particles.md](ares-anim-particles.md).
 - Die Oracle-Vektoren der ursprünglichen gemeinsamen Sonde (`shared_collision_vectors.json`, die Ankerbit-Klippen enthalten) decken nur den ursprünglichen Spaziergang ab; Die Ares-Körper werden durch eigene Tests abgedeckt.

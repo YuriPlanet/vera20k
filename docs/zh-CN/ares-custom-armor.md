@@ -4,12 +4,9 @@ title: "普通武器可选Ares定制装甲"
 lang: zh-CN
 ---
 
-# 普通武器可选Ares定制装甲 <a id="optional-ares-custom-armor-for-ordinary-weapons"></a>
-
-[English](../ares-custom-armor.md) · **简体中文** · [Deutsch](../de/ares-custom-armor.md)
+# 普通武器可选Ares定制装甲
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 在每个版本 ([Ares](ares.md)) 中，发布 `ares.mix` 的游戏会注册 `[ArmorTypes]`、绑定对象 `Armor` 名称，并读取弹头 `Versus.<name>` 及其 `.ForceFire`、`.Retaliate` 和 `.PassiveAcquire` 开关。其他游戏保留了原来的十一个盔甲名称和原始的本地诗篇阅读器。
 

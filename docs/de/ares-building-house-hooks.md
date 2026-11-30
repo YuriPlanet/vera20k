@@ -4,12 +4,9 @@ title: "Optionale Ares-Gebäude-, Haus-, Infanterie- und SWType-Haken"
 lang: de
 ---
 
-# Optionale Ares-Gebäude-, Haus-, Infanterie- und SWType-Haken <a id="optional-ares-building-house-infantry-and-swtype-hooks"></a>
-
-[English](../ares-building-house-hooks.md) · [简体中文](../zh-CN/ares-building-house-hooks.md) · **Deutsch**
+# Optionale Ares-Gebäude-, Haus-, Infanterie- und SWType-Haken
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Jeder Build benötigt diese Hooks, wenn das Spiel Ares ([Ares](ares.md)) spielt; Andere Spiele behalten alle unten genannten Aktienpfade bei. Diese Seite behandelt die Hooks von `Ext/Building/Hooks.cpp`, `Hooks.Foundation.cpp`, `Ext/House/*.cpp`, `Ext/HouseType/Hooks.cpp`, `Ext/Infantry/*.cpp` und `Ext/SWType/Hooks.cpp`. Die Tabelle am Ende gibt die Disposition jedes Einzelnen wieder; Hooks, die andere Seiten bereits beschreiben, werden als „früher portiert“ angezeigt.
 
@@ -25,7 +22,7 @@ AllowBypassBuildLimit=no,no,yes  ; also lets a hard AI team ignore BuildLimit
 AllowParallelAIQueues=no         ; a computer house builds in one factory per category at a time
 ```
 
-## KI-Basispläne, Teams und Produktion <a id="ai-base-plans-teams-and-production"></a>
+## KI-Basispläne, Teams und Produktion
 
 Der Basisplan kopiert die gesamte Prioritätenliste (0x505B58, 0x505C34) und füllt bei der Planung von Verteidigungen vor jeder Ziehung eine Liste mit weniger als vier Verteidigungsknoten auf (10023B30, 0x505CF1). Ein TaskForce-Eintrag ist in einer Fabrik nur zugelassen, solange `BuildLimit` seines Typs Platz für den gesamten Eintrag lässt, es sei denn, der Schwierigkeitsgrad `AllowBypassBuildLimit` ist festgelegt; andernfalls wird der Rekrutierungspfad (100240D0, 0x50965E) verwendet. Die Auswahl von Einheiten, Infanterie und Flugzeugen zieht `RandomRanged(0, 99)` gegen `FillEarliestTeamProbability` anstelle des Standardschwellenwerts `RandomRanged(0, 0x7FFFFFFE)` und der Harvester-Zweig vergleicht TechLevels mit Vorzeichen (HouseExt::GetTypeToProduce 100216A0, Hooks 0x4FEA60, 0x4FEEE0, 0x4FF210). Wut gegen ein `MultiplayPassive` Haus wird außerhalb von Kampagnen ignoriert (10023FB0, 0x504796). Das Warteschlangen-Update eines Bauhofs aktualisiert auch den Verteidigungsstreifen (10025100, 0x509140).
 
@@ -33,34 +30,34 @@ Das fertige Gebäude eines Spielers wartet auf eine angetriebene Fabrik. Sein Ca
 
 Mit `AllowParallelAIQueues=no` beginnt ein Computerhaus mit der Produktion in jeweils einem Fabrikgebäude pro Kategorie (Gebäude, Infanterie, Fahrzeuge, Schiffe, Flugzeuge): Der erste, der es versucht, beansprucht den Platz des Hauses, auch wenn er zu schlecht zum Starten ist, und alle anderen warten (10024E00, 0x4502F4). Der Steckplatz wird freigegeben, wenn eine Einheit, ein Infanterist oder ein Flugzeug abreist (0x444119, 0x444131, 0x443CCA), wenn eine Fabrik ihr Produkt aufgibt (0x4CA07A) oder wenn das Gebäude entfernt wird (Ares' `AnnounceInvalidPointer`, 0x7258D0). Eine platzierte Struktur behält den Gebäudeplatz: Der Hook des Gebäudeausgangs (0x44531F) wird nie erreicht, da der Ausgang die Gebäudeauswahl des Hauses zu Beginn auf -1 setzt (0x444F3F) und der Vergleich vor dem Hook (0x44531B) dann fehlschlägt. Der Schlüssel ist standardmäßig auf „Ja“ eingestellt, wodurch die parallele Produktion auf Lager gehalten wird. Es handelt sich um dasselbe Tor, das Phobos verbietet, zu lesen ([phobos-parallel-ai-queues.md](phobos-parallel-ai-queues.md)), daher agieren die beiden nie in einem Spiel und teilen sich die Plätze des Hauses (`sim::ai_base_building`).
 
-## Gebäude <a id="buildings"></a>
+## Gebäude
 
 Eine FreeUnit ohne `Harvester=` startet auf Area_Guard (10014390, 0x446E9F). Der Auszubildende einer Waffenkammer nimmt den Ausgangsposten des Krankenhauses (10014100, 0x444D26) und ein Krankenhaus oder eine Waffenkammer auf Mission_Unload wirft seinen ersten Passagier raus (100145B0, 0x44D8A1). Ein EMP-Kraftwerk liefert keinen Strom (10014440, 0x44E855). GoOnline und GoOffline erinnern sich an den Schalter, der durch eine temporäre Freigabe wiederhergestellt wird, anstatt das Gebäude einzuschalten (0x452287, 0x452393, 0x452210). Ein nicht konstruiertes `NeedsEngineer=`-Gebäude gilt für seine Animationen als angetrieben (0x4467D6, 0x451A54, 0x454BF7). `MassSelectable` entscheidet über die Bandauswahl (10013CF0, 0x459C03). Eine `Deliver.BaseNormal=no`-Lieferung bietet keine eigene Basis-Adjazenz, bedient aber dennoch BuildOffAlly (10014890, 0x4A8FF5).
 
-## Infanterie <a id="infantry"></a>
+## Infanterie
 
 Die Animationen der InfDeath-Tabelle (InfantryExplode, FlamingInfantry, die Stromschlaganimation, InfantryHeadPop, InfantryNuked, InfantryBrute) benötigen SetMakeInfOwner ohne Aufrufer; InfantryVirus und InfantryMutate nehmen es mit dem Haus des Mörders auf, und eine `invoker`-Virusanimation verliert ihre Neuzuordnung (10025D20, 10025F50, 10025EB0). Die Paradrop- und NotHuman-Virusanimationen werden auf die gleiche Weise verwaltet und behalten, wenn ihr Typ kein `SpawnsParticle` (10025EF0) hat. TAction PlayAnimAt besitzt eine `MakeInfantry=` Animation im Haus des Auslösers (10025C20, 0x6E232E). Ein Rang, der die C4-Fähigkeit besitzt, pflanzt sich ein und betritt die Zelle des Zielgebäudes wie ein `C4=`-Typ (0x51A4D2, 0x51C325). In Panik geratene Infanterie geht am Strand oder auf dem Wasser nicht in Bauchlage (100256F0, 0x5201CC).
 
-## Superwaffen <a id="superweapons"></a>
+## Superwaffen
 
 Ein Super, der nach Fire_SW (ClickFire abgelehnt) noch aufgeladen ist, alarmiert kein Computerhaus (10034C70, 0x4FAF2A). Der offensive SW-Zielscan der KI überspringt getarnte Objekte ohne deren Anziehung (10034C50, 0x50CFAA).
 
-## Bereits gleichwertig <a id="already-equivalent"></a>
+## Bereits gleichwertig
 
 Benutzerdefinierte Fundamente nutzen bereits ihre gesamten Zellenlisten, die exakte Deduplizierung abgedeckter Zellen, ihre eigene Breite und Radarform sowie unbegrenzte Platzierungsvorschauen. Das Ländermenü hat keine Obergrenze von 0,9 und die Zufallsauswahl verwendet die Ares-Gewichte. eine fehlende Werft oder Basiseinheit wird behandelt; FindBuildable ist der bestehende Kandidatentest; Die zweite SuperWeapon-Animation ist erfolgreich und das Super-Update des Zerstörers stimmt überein. Kampagne GameOptions hält SuperWeapons an. Der Code zitiert jeden Hook.
 
-## Reste <a id="residuals"></a>
+## Reste
 
 - Die Speicher-Pips (0x44D755, 0x709B4E; ares-tiberium.md). Der Speicher selbst ist in `sim::ares_tiberium_storage` portiert.
 - Doggie (0x51F628, 0x518CB3, 0x51ABD7, 0x5200C1), Besitzer von `DeathAnims=` (0x51849A), SW-Tor von Mission_Guard (0x449716) und der Ares-Nuke-Typ der Interkontinentalraketenkiste (0x6CEEB0): ruhend auf Einzelhandelsdaten.
 - Präsentation und Eingabe: `Message.SilosNeeded` (0x4F8C23), der Money SW-Tooltip (0x6A932B), der Beobachterstreifen (0x6AA0CA, 0x6AA164), das amphibische Wassergeräusch (0x51D799) und der MakeInfantryOwner der Bullet-Animation außerhalb von Phobos (0x469C4E).
 - GarrisonedIn (0x51DF38, 0x51DFFD, 0x518434).
 
-## Hakentisch <a id="hook-table"></a>
+## Hakentisch
 
 Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; Der Code zitiert den Hook. Nicht zutreffend: Es existiert kein VERA-Gegenstück. Von der 3.0-DLL entfernte Hooks werden nicht aufgeführt.
 
-### Building/Hooks.cpp <a id="buildinghookscpp"></a>
+### Building/Hooks.cpp
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
@@ -102,7 +99,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `7376D9` | UnitClass_ReceivedRadioCommand_DockUnload_Facing | `10014970` | früher portiert |
 | `73DF66` | UnitClass_Mi_Unload_DockUnload_Facing | `10014910` | früher portiert |
 
-### Gebäude/Hooks.Foundation.cpp <a id="buildinghooksfoundationcpp"></a>
+### Gebäude/Hooks.Foundation.cpp
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
@@ -119,7 +116,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `6D50FB` | sub_6D5030_CustomFoundation | `100155C0` | früher portiert |
 | `6D5573` | sub_6D5030_CustomFoundation | `100155C0` | früher portiert |
 
-### Haus/Hooks.BasePlan.cpp <a id="househooksbaseplancpp"></a>
+### Haus/Hooks.BasePlan.cpp
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
@@ -136,7 +133,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `5D705E` | MPGameMode_SpawnBaseUnit_BaseUnit | `10023C80` | Äquivalent: Keine Basiseinheit überspringt den Bau (`scenario_bootstrap`) |
 | `688B37` | MPGameModeClass_CreateStartingUnits_B | `10023BF0` | nicht anwendbar: Generate_Random_Units läuft nur ohne Spielmodusobjekt (0x686937); VERA startet Scharmützelhäuser über den Modus |
 
-### Haus/Hooks.cpp <a id="househookscpp"></a>
+### Haus/Hooks.cpp
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
@@ -165,7 +162,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `522D75` | InfantryClass_Slave_UnloadAt_Storage | `10024B60` | ported: `sim::ares_tiberium_storage` (ares-tiberium.md) |
 | `73E4A2` | UnitClass_Mi_Unload_Storage | `10024BC0` | ported: `sim::ares_tiberium_storage` (ares-tiberium.md) |
 
-### Haus/Haken.100.cpp <a id="househooks100cpp"></a>
+### Haus/Haken.100.cpp
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
@@ -173,7 +170,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `4FEEE0` | HouseClass_AI_InfantryProduction | `100233B0` | ported: GetTypeToProduce draw (`ai_unit_choice::pick`) |
 | `4FF210` | HouseClass_AI_AircraftProduction | `10023350` | portiert: GetTypeToProduce draw |
 
-### House/Hooks.Queue.cpp <a id="househooksqueuecpp"></a>
+### House/Hooks.Queue.cpp
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
@@ -190,7 +187,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `6A9822` | StripClass_Draw_Power | `100251D0` | ported: a finished building shows Ready only while `FindFactory(1, 1)` finds a powered factory (`SidebarProjectionState::factory_statuses`) |
 | `6AB312` | SidebarClass_ProcessCameoClick_Power | `10025170` | ported: the cameo click asks `HouseExt::FindFactory(owner, type, 0, 1, 0, 1)` and ends silently with only unpowered factories (`dispatch::ready_cameo_factory`, `production::ares_object_factory`) |
 
-### House/Hooks.Academy.cpp <a id="househooksacademycpp"></a>
+### House/Hooks.Academy.cpp
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
@@ -204,14 +201,14 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `735678` | UnitClass_Init_Academy | `100237C0` | früher portiert |
 | `74689B` | UnitClass_Init_Academy | `100237C0` | früher portiert |
 
-### House/Hooks.Firewall.cpp <a id="househooksfirewallcpp"></a>
+### House/Hooks.Firewall.cpp
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
 | `6FF008` | TechnoClass_Fire_FSW | `10024C00` | früher portiert (Firestorm-Kette) |
 | `6FF860` | TechnoClass_Fire_FSW | `10024C00` | früher portiert (Firestorm-Kette) |
 
-### Haus/Körper.cpp <a id="housebodycpp"></a>
+### Haus/Körper.cpp
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
@@ -223,7 +220,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `504080` | HouseClass_SaveLoad_Prefix | `10023230` | nicht anwendbar: ExtMap-Stream-Präfix |
 | `5046DE` | HouseClass_Save_Suffix | `10023270` | nicht anwendbar: ExtMap-Speichersuffix |
 
-### HouseType/Hooks.cpp <a id="housetypehookscpp"></a>
+### HouseType/Hooks.cpp
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
@@ -249,7 +246,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `72B690` | LoadScreenPal_Load | `1001E0E0` | früher portiert |
 | `752B70` | PlayTaunt | `1001E130` | früher portiert (File.Taunt) |
 
-### Infanterie/Hooks.MakeInf.cpp <a id="infantryhooksmakeinfcpp"></a>
+### Infanterie/Hooks.MakeInf.cpp
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
@@ -268,7 +265,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `518B93` | InfantryClass_ReceiveDamage_Anims | `10025D20` | portiert: InfantryBrute Besitzer |
 | `6E232E` | ActionClass_PlayAnimAt | `10025C20` | portiert: TAction PlayAnimAt MakeInfantry Besitzer (`trigger_play_anim_at_waypoint`) |
 
-### Infanterie/Hooks.cpp <a id="infantryhookscpp"></a>
+### Infanterie/Hooks.cpp
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
@@ -286,7 +283,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `51EB48` | InfantryClass_GetActionOnObject_IvanGrinder | `100254B0` | ported: a Crazy Ivan over an allied Grinder answers Grind (mission Eaten) unless the force-fire key is down (`context_order::ares_ivan_grinds`) |
 | `5201CC` | InfantryClass_UpdatePanic_ProneWater | `100256F0` | portiert: keine Panikneigung am Strand/Wasser (`infantry_fear_turn`) |
 
-### Infanterie/Hooks.Doggie.cpp <a id="infantryhooksdoggiecpp"></a>
+### Infanterie/Hooks.Doggie.cpp
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
@@ -295,7 +292,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `51F628` | InfantryClass_Guard_Doggie | `10025960` | Rest: Hundesitz auf Tiberium (ruhend: kein Einzelhandel `Doggie=yes`) |
 | `5200C1` | InfantryClass_UpdatePanic_Doggie | `10025B50` | Rest: Hundepanik auf Tiberium (ruhend) |
 
-### Infanterie/Haken.Saboteur.cpp <a id="infantryhookssaboteurcpp"></a>
+### Infanterie/Haken.Saboteur.cpp
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
@@ -304,7 +301,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `51EE6B` | InfantryClass_GetActionOnObject_Saboteur | `10025FC0` | früher portiert |
 | `7004AD` | TechnoClass_GetActionOnObject_Saboteur | `100261F0` | früher portiert |
 
-### SWType/Hooks.cpp <a id="swtypehookscpp"></a>
+### SWType/Hooks.cpp
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|

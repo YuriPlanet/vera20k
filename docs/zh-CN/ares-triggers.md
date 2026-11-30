@@ -4,12 +4,9 @@ title: "可选的Ares触发事件和动作"
 lang: zh-CN
 ---
 
-# 可选的Ares触发事件和动作 <a id="optional-ares-trigger-events-and-actions"></a>
-
-[English](../ares-triggers.md) · **简体中文** · [Deutsch](../de/ares-triggers.md)
+# 可选的Ares触发事件和动作
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 当游戏玩 Ares ([Ares](ares.md)) 时，每个构建都会运行这些。其他游戏保留库存触发器主体：始终满足 0..61 之外的事件类型，并且库存 TechTypeExists/DoesNotExist (60/61) 保持原样。
 
@@ -24,7 +21,7 @@ POWER=1,146,11,0,0,0,0,0,200 ; House 0 (Value) gains 200 power (token 8)
 
 这些端口遵循 Rust 旁边引用的已安装的 Ares 3.0 主体：TEventExt HasOccured `0x1004F7A0`（挂钩 `0x71E949`）、GetFlags `0x1004F6A0`（挂钩 `0x71F683`）、TActionExt 执行 `0x100396C0`（挂钩 `0x6DD8D7`）和 GetFlags `0x10039930`（挂钩 `0x6E3EE0`）。未加载 Ares DLL。
 
-## 活动 <a id="events"></a>
+## 活动
 
 在股票转换之前，Ares给出了自己的答案。没有人写入持久性标志或锁存器：库存 StateA (`0x71F950`) 在 59 以上为假，因此 Ares 的 Persistable 答案（钩子 `0x71F9C0`）永远不会到达锁存器。
 
@@ -52,11 +49,11 @@ House Value 是 House 数组索引； 87/88 解决如下。类型名称匹配，
 
 GetFlags 使 62..74、79、80、83 和 84 个附加对象事件、75..78、81、82、85、87 和 88 个 House Tag 事件以及 86 个 Logic Tag 事件。
 
-## 房屋参数 <a id="house-parameters"></a>
+## 房屋参数
 
 HasOccured 的事件值查找（挂钩 `0x71ED01`、`0x71ED33`、`0x71F06C`、`0x71F1C9`、`0x71F1ED`）将 `<Player @ X>` 选择器作为起始槽的 House，将 8997 作为无 House；其他值保留在国家/地区。大多数事件结束的共享查找对于没有 House 的 Player@X 槽位返回 false（股票：true）。受到 House 攻击 (44) 首先将 Player@X 值转换为该 House 的索引（钩子 `0x71EE79`）。
 
-## 行动 <a id="actions"></a>
+## 行动
 
 - 146：House Value 名称（股票 House 选择器）获得 Value2（代币 8，参数类型 11）辅助权力。
 - 147：每只脚的标签持有此触发器，活着，放置在 Limbo 之外，具有 CanKillDriver(1.0) 承认的实时发球手，将其发球手丢失给 House Value 名称，否则丢失给 `Special`；当任何脚符合条件时为真。
@@ -67,13 +64,13 @@ HasOccured 的事件值查找（挂钩 `0x71ED01`、`0x71ED33`、`0x71F06C`、`0
 
 147 和 149 是附加对象动作。
 
-## VERA20K 拥有它的地方 <a id="where-vera20k-owns-it"></a>
+## VERA20K 拥有它的地方
 
 - `sim/trigger_runtime_ares.rs`：HasOccured、TechTypeExists、Ares 提出条目和操作； `sim/trigger_runtime.rs` 首先调用它们并拥有 GetFlags 和 House 参数查找。
 - 引发位点：`sim/combat/object_health.rs`、`sim/combat/record_kill.rs`、`sim/world/spotlight.rs`、`sim/abduction.rs`、`sim/reverse_engineering.rs`、`sim/superweapon/fire.rs` 和 `sim/superweapon/mod.rs`。
 - `sim/house_tracking.rs`（KeepAlive 建筑物）、`sim/power_system.rs`（AuxPower）、`sim/vehicle_theft/driver_kill.rs`（KillDriver）、`sim/world/object_sound.rs`（行动 98）、`audio/vox.rs`（声音）。
 
-## 不包括在内 <a id="not-included"></a>
+## 不包括在内
 
 - 76 从排水管用完或保持运行其触发器，而没有框架的声音边界和覆盖表，这些众议院通行证不会收到。
 - PrepareSaveToINI 的参数类型（钩子`0x71F39B`）和操作写入模式（钩子`0x6E3B60`）：VERA 从不写入触发INI。

@@ -4,16 +4,13 @@ title: "Ares Reverse Engineering, Einheitenverkauf, produziertes Geld und das Se
 lang: de
 ---
 
-# Ares Reverse Engineering, Einheitenverkauf, produziertes Geld und das Secret Lab <a id="ares-reverse-engineering-unit-sale-produced-cash-and-the-secret-lab"></a>
-
-[English](../ares-reverse-engineering.md) · [简体中文](../zh-CN/ares-reverse-engineering.md) · **Deutsch**
+# Ares Reverse Engineering, Einheitenverkauf, produziertes Geld und das Secret Lab
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-
 Jeder Build führt diese Kette aus, wenn das Spiel Ares ([Ares](ares.md)) spielt. Andere Spiele verwenden keinen seiner Schlüssel und behalten das Stock-Grinding bei, das reine Gebäude-SELL-Event, Stock-ProduceCash und die Stock-Secret-Lab-Ziehung allein.
 
-## Reverse Engineering <a id="reverse-engineering"></a>
+## Reverse Engineering
 
 Ein Opfer landet in einem `ReverseEngineersVictims=yes` Gebäude (BuildingExt::ExtData::ReverseEngineer `10012E00`), dessen Typ `CanBeReversed=yes` (Standard) ist, und zeichnet `ReversedAs=` (oder einen eigenen Typ) in der HouseExt `ReverseEngineered` Liste des Mühleneigentümers auf (`+0x34`, HouseExt::ExtData::ReverseEngineer `10022360`): `sim/reverse_engineering.rs`, Zustand in `HouseState::ares_reverse_engineered` (gespeichert, gehasht, solange es nicht leer ist). Wenn der Typ zuvor nicht erstellbar war (PrereqValidate `10021B00`, `production::can_build`), wird House+1FC festgelegt. Die beiden Haken laufen zuerst im PerCellProcess-Schleifarm (`building_entry::foot_per_cell_eaten`):
 
@@ -21,13 +18,13 @@ Ein Opfer landet in einem `ReverseEngineersVictims=yes` Gebäude (BuildingExt::E
 - Anforderungen erfüllt (`10021FF0`) antwortet Überschrieben für einen aufgelisteten Typ: Der Typ überspringt seine Voraussetzungen, Tech-Level und Hauslisten, benötigt aber weiterhin eine Fabrik und das Build-Limit (`production::requirements_met`, gefragt von `production::can_build`).
 - Triggerereignis 78 fragt nach der Liste des Triggerhauses (`trigger_runtime_ares`); `SpyEffect.UndoReverseEngineer` (`10012000`) leert es und setzt Haus+1FC (`spy_infiltration`).
 
-## Verkauf von Einheiten auf einem Depot <a id="unit-sale-on-a-depot"></a>
+## Verkauf von Einheiten auf einem Depot
 
 - FootClass::CanBeSold (`0x004D9E70`) ist `production::foot_can_be_sold`: eine Einheit oder ein Flugzeug, deren erster Funkkontakt ein Gebäude mit `UnitSell.Get(UnitRepair)` ist und deren Typ `Unsellable.Get([General] UnitsUnsellable)` fehlt (Hook `0x4D9EBD`, `10048FD0`), innerhalb von 0x80 Leptonen von der Dockkoordinate des Gebäudes dafür (Hook `0x4D9EE1`, `1005CA30`).
 - Der Verkaufsmodus über einem solchen eigenen Objekt zeigt SellUnit (Hook `0x6929FC`, `10057E70`, `app/input/cursor.rs`) und der Klick stellt das SELL-Ereignis in die Warteschlange (`app/input/commands.rs`, BandBox_LeftUps Aktion 0xD-Arm).
 - Der Einheitenarm des SELL-Events (`0x004C6F5A..0x004C6F96`, `world_commands`) ruft On_Sold (`0x004D9F70`, `production::foot_on_sold`, gemeinsam mit dem Computerverkauf des Depots) auf, wenn ein Gebäude in der Zelle der Einheit steht: `EVA_UnitSold` und `SellSound` für den Spieler des Besitzers, die Rückerstattung, Stun, Limbo, UnInit.
 
-## Bargeld produziert <a id="produced-cash"></a>
+## Bargeld produziert
 
 Beide serienmäßigen ProduceCash-Blöcke werden ersetzt (`credit_income`):
 
@@ -35,7 +32,7 @@ Beide serienmäßigen ProduceCash-Blöcke werden ersetzt (`credit_income`):
 - `0x4482BD` / `10013D40`: Bei der Erfassung aus einem `MultiplayPassive` Haus fügen der Typ und Upgrades mit einem Start oder einer Menge ihren Start hinzu und starten ihre Timer neu; Ein Betrag ungleich Null geht an einen nicht passiven neuen Eigentümer.
 - `ProduceCashDisplay` (`100117C0`) fügt jede Zahlung der schwebenden Geldanzeige des Gebäudes hinzu (`sim::bounty`).
 
-## Geheimlabor <a id="secret-lab"></a>
+## Geheimlabor
 
 Der Place-Hook (`0x445F80` / `100100B0`, am Eintrag von `Simulation::grand_opening`, erfasst und wiederholte Aufrufe eingeschlossen) führt UpdateSecretLab (`10013700`, `sim::secret_lab`) für einen `SecretLab=`-Typ aus, bevor er Fabrikpläne gewährt:
 
@@ -45,7 +42,7 @@ Der Place-Hook (`0x445F80` / `100100B0`, am Eintrag von `Simulation::grand_openi
 
 Die Stock-Startup-Ziehung (`68C050`, Post_Map_Init) ist nicht gebunden und überschreibt immer noch den Segen jedes Labors; Ares' Buf_General legt die benötigte Anzahl fest. Auf Einzelhandelskarten würfeln daher die neutralen (passiven) Labore, wenn sie zum ersten Mal erobert werden, und zwar von den Typen, die der Entführer noch nicht bauen kann.
 
-## Haken und Reste <a id="hooks-and-residuals"></a>
+## Haken und Reste
 
 | Haken | Ares.dll | Name | Disposition |
 |---|---|---|---|

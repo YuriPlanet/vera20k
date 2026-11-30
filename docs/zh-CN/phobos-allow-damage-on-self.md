@@ -4,12 +4,9 @@ title: "可选的Phobos弹头自毁"
 lang: zh-CN
 ---
 
-# 可选的Phobos弹头自毁 <a id="optional-phobos-warhead-self-damage"></a>
-
-[English](../phobos-allow-damage-on-self.md) · **简体中文** · [Deutsch](../de/phobos-allow-damage-on-self.md)
+# 可选的Phobos弹头自毁
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 使用`--features phobos`构建，让弹头损坏发射它的物体，即使该物体的类型保留`DamageSelf=no`。
 
@@ -23,7 +20,7 @@ AllowDamageOnSelf=            ; boolean, defaults to [General]
 
 弹头键是Phobos `Nullable<bool>`：`yes`和`no`覆盖全局，而空、`none`或无效值则将其留给`[General]`。
 
-## 本地站点 <a id="native-sites"></a>
+## 本地站点
 
 - `MapClass::DamageArea @ 0x00489280` 将发射器排除在其地面和桥甲板列表之外，除非发射器的类型为`DamageSelf=yes` 或弹头为`[CombatDamage] CrushWarhead=` (`0x004896DD..0x004896FC`)。当弹头允许自毁时，Phobos `Explosion_Damage_DamageSelf` (`0x004896EC`) 会跳过该测试，跳转到 `0x00489702`。
 - 对于`0x00442262` 建筑物自身的射击，`BuildingClass::ReceiveDamage` 返回零。Phobos `BuildingClass_ReceiveDamage_DamageSelf` (`0x0044224F`) 会跳过返回 `0x00442268` 以获得允许的弹头。
@@ -31,7 +28,7 @@ AllowDamageOnSelf=            ; boolean, defaults to [General]
 
 来源：`src/Ext/WarheadType/Hooks.cpp`、`src/Ext/WarheadType/Body.cpp`、`src/Ext/Rules/Body.cpp`（开关，由 Starkku 提供）和 `src/Misc/Hooks.BugFixes.cpp`（机载修复，由 NetsuNegi 提供）。
 
-## VERA20K 拥有它的地方 <a id="where-vera20k-owns-it"></a>
+## VERA20K 拥有它的地方
 
 - `rules/warhead_type.rs`：每个弹头`AllowDamageOnSelf`。
 - `rules/ruleset.rs`：`[General] AllowDamageOnSelf`和`RuleSet::allow_damage_on_self_for`，从弹头回落到全局。非 Phobos 版本的答案是否定的。

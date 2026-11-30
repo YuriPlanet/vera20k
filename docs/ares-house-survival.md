@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Optional Ares House survival"
+lang: en
+---
+
 # Optional Ares House survival
 
 Build with `--features ares` to enable this multiplayer defeat-rule extension.

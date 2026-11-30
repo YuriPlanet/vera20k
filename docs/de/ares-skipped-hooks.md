@@ -4,16 +4,13 @@ title: "Ares-Hooks wurden absichtlich übersprungen"
 lang: de
 ---
 
-# Ares-Hooks wurden absichtlich übersprungen <a id="ares-hooks-skipped-on-purpose"></a>
-
-[English](../ares-skipped-hooks.md) · [简体中文](../zh-CN/ares-skipped-hooks.md) · **Deutsch**
+# Ares-Hooks wurden absichtlich übersprungen
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-
 Diese Ares 3.0-Hooks haben absichtlich keinen Rust-Port. Jedes entspricht entweder dem, was VERA20K bereits leistet, oder es gibt kein Gegenstück in der Engine. Hooks, die eine Kette aus eigenen Gründen überspringt, werden im Dokument dieser Kette aufgeführt, nicht hier.
 
-## ExtData-Lebenszyklus (äquivalent) <a id="extdata-lifecycle-equivalent"></a>
+## ExtData-Lebenszyklus (äquivalent)
 
 Ordnen Sie das Ares ExtData-Objekt neben seinem GameMD-Eigentümer zu, geben Sie es frei, speichern Sie es und laden Sie es. VERA20K behält den gleichen Zustand in Rust-Strukturen bei, die dem Typ oder Objekt gehören, wird durch Serde gespeichert und in den Welt-Hash gefaltet, sodass nichts eingehängt werden muss.
 
@@ -113,7 +110,7 @@ Ordnen Sie das Ares ExtData-Objekt neben seinem GameMD-Eigentümer zu, geben Sie
 | `0x772F8C` | `10055EF0` | WeaponTypeClass_Save | `Ext/WeaponType/Body.cpp` |
 | `0x77311D` | `10055EC0` | WeaponTypeClass_SDDTOR | `Ext/WeaponType/Body.cpp` |
 
-## Einstiegspunkte des ExtData-Readers (äquivalent) <a id="extdata-reader-entry-points-equivalent"></a>
+## Einstiegspunkte des ExtData-Readers (äquivalent)
 
 Führen Sie ExtData `LoadFromINI` nach dem nativen Lesevorgang aus. VERA20K führt den passenden `src/rules/ares_*.rs` Reader am gleichen Punkt seines Typdurchlaufs aus; Jeder Schlüssel, den sie lesen, ist abgedeckt.
 
@@ -125,7 +122,7 @@ Führen Sie ExtData `LoadFromINI` nach dem nativen Lesevorgang aus. VERA20K füh
 | `0x6CEE50` | `100345B0` | SuperWeaponTypeClass_LoadFromINI | `Ext/SWType/Body.cpp` |
 | `0x75DEAF` | `10052EC0` | WarheadTypeClass_LoadFromINI | `Ext/WarheadType/Body.cpp` |
 
-## Ausbau der Erweiterung (äquivalent) <a id="extension-teardown-equivalent"></a>
+## Ausbau der Erweiterung (äquivalent)
 
 Freier Ares-Zustand pro Objekt, wenn dessen Ionenstoß, Bolzen, Bombe oder Welle gelöscht wird. Rust-Besitz löscht diesen Zustand mit seinem Besitzer.
 
@@ -137,7 +134,7 @@ Freier Ares-Zustand pro Objekt, wenn dessen Ionenstoß, Bolzen, Bombe oder Welle
 | `0x4393F2` | `100569F0` | BombClass_SDDTOR | `Ext/WeaponType/Hooks.IvanBomb.cpp` |
 | `0x763226` | `10056F40` | WaveClass_DTOR | `Ext/WeaponType/Hooks.Wave.cpp` |
 
-## Seitliches Speichern und Laden (nicht anwendbar) <a id="side-save-and-load-not-applicable"></a>
+## Seitliches Speichern und Laden (nicht anwendbar)
 
 Schreiben und überspringen Sie den SideExt-Vektor von Ares um den Speicherstream von gamemd. Das Speicherformat von VERA20K ist ein eigenes.
 
@@ -148,7 +145,7 @@ Schreiben und überspringen Sie den SideExt-Vektor von Ares um den Speicherstrea
 | `0x67E74A` | `1002F7A0` | LoadGame_EarlyLoadSides | `Ext/Side/Hooks.cpp` |
 | `0x67F281` | `1002F800` | LoadGame_LateSkipSides | `Ext/Side/Hooks.cpp` |
 
-## Stream und Header speichern (äquivalent) <a id="save-stream-and-header-equivalent"></a>
+## Stream und Header speichern (äquivalent)
 
 Ares schreibt seine eigenen Daten nach dem Save-Stream von gamemd, liest sie zurück, stempelt den Save-Header mit dem Mod und der Ares-Version und verbirgt einen Save vor einem anderen Mod oder einer anderen Ares-Version im Ladedialog (`0x559F48` setzt das Flag für andere Versionen der Zeile). VERA20K speichert den Ares-Status in seinem eigenen Snapshot (serde) mit den verarbeiteten Regeln des Spiels, und sein Ladevorgang verweigert eine Speicherung aus einem anderen Spiel durch den festen ARTMD-Hash und die Ares-Lesewegprüfung (`app::persistence::resource_load`, `rules::process_owner`). Die Start-Hooks und die Protokollzeile reparieren nur das Protokoll.
 
@@ -162,7 +159,7 @@ Ares schreibt seine eigenen Daten nach dem Save-Stream von gamemd, liest sie zur
 | `0x559F31` | `1006AE70` | LoadOptionsClass_GetFileInfo | `Misc/Savegame.cpp` |
 | `0x67CEFE` | `1006ADF0` | Game_Save_FixLog | `Misc/Savegame.cpp` |
 
-## Prüfsummen und Synchronisierungsprotokolle (nicht anwendbar) <a id="checksums-and-sync-logs-not-applicable"></a>
+## Prüfsummen und Synchronisierungsprotokolle (nicht anwendbar)
 
 Ares ersetzt die Checksummer-Addierer von gamemd, protokolliert die INI-Prüfsummen, wenn ein Netzwerkspiel startet, und schreibt bei einem Desync ein eigenes Synchronisierungsprotokoll. VERA20K vergleicht seinen eigenen Welt-Hash und Regel-Digest zwischen Kollegen und verwendet niemals die Prüfsummen von gamemd.
 
@@ -177,7 +174,7 @@ Ares ersetzt die Checksummer-Addierer von gamemd, protokolliert die INI-Prüfsum
 | `0x52E9AA` | `1005F680` | Frontend_WndProc_Checksum | `Misc/Checksum.cpp` |
 | `0x6516F0` | `1005F720` | Multiplay_LogToSync_MPDEBUG | `Misc/Checksum.cpp` |
 
-## Start der ausführbaren Datei, CD und Befehlszeile (nicht anwendbar) <a id="executable-start-cd-and-command-line-not-applicable"></a>
+## Start der ausführbaren Datei, CD und Befehlszeile (nicht anwendbar)
 
 Ares' Start- und Exit-Hooks, seinen Befehlszeilenschalter (`-LOG`, `-CD`, `-NOLOGO`, `-STRICT`, `-AI-CONTROL`, `-LOG-CSF`, `-AFFINITY:`), die CD-Dateisuche und die Einstellung `Ares.ini` `DirectX.Force`. VERA20K verfügt über einen eigenen Launcher, liest keine CDs und zeichnet mit wgpu.
 
@@ -191,7 +188,7 @@ Ares' Start- und Exit-Hooks, seinen Befehlszeilenschalter (`-LOG`, `-CD`, `-NOLO
 | `0x7CD8EF` | `10003B60` | ExeTerminate | `Ares.cpp` |
 | `0x6BC0CD` | `10005820` | LoadRA2MD | `Ares.GlobalControls.cpp` |
 
-## Kopierschutz (äquivalent) <a id="copy-protection-equivalent"></a>
+## Kopierschutz (äquivalent)
 
 Ares beantwortet die CD- und Launcher-Prüfungen als bestanden und überspringt die Kopierschutzprüfung, die die Basis des Players sprengt (`0x55CFDF` -> `0x55D059`). VERA20K verfügt über keine dieser Prüfungen und spielt sich daher wie Ares.
 
@@ -203,7 +200,7 @@ Ares beantwortet die CD- und Launcher-Prüfungen als bestanden und überspringt 
 | `0x49F7A0` | `1005F810` | CopyProtection_CheckProtectedData | `Misc/CopyProtection.cpp` |
 | `0x55CFDF` | `1005F7A0` | BlowMeUp | `Misc/CopyProtection.cpp` |
 
-## Debug-Protokoll und Absturzberichte (nicht anwendbar) <a id="debug-log-and-crash-reports-not-applicable"></a>
+## Debug-Protokoll und Absturzberichte (nicht anwendbar)
 
 Die Protokolldatei von Ares, ihr Ausnahmedialog und -handler sowie der Desynchronisierungsbericht, den sie anstelle des Wiederherstellungsfehlers anbietet. VERA20K verfügt über ein eigenes Protokoll, einen eigenen Absturzbericht und eine eigene Desynchronisierungsbehandlung.
 
@@ -217,7 +214,7 @@ Die Protokolldatei von Ares, ihr Ausnahmedialog und -handler sowie der Desynchro
 | `0x4C8FE0` | `100641A0` | Exception_Handler | `Misc/Exception.cpp` |
 | `0x64CCBF` | `1006A280` | DoList_ReplaceReconMessage | `Misc/Network.cpp` |
 
-## Schwenken des Speicherzeigers (nicht anwendbar) <a id="save-pointer-swizzling-not-applicable"></a>
+## Schwenken des Speicherzeigers (nicht anwendbar)
 
 Ares' Ersatz für GameMDs Zeigerkorrektur nach einem Ladevorgang. Die Speicherung von VERA20K enthält IDs, keine Zeiger, sodass nichts vertauscht wird.
 
@@ -227,7 +224,7 @@ Ares' Ersatz für GameMDs Zeigerkorrektur nach einem Ladevorgang. Die Speicherun
 | `0x6CF2C0` | `1006C540` | SwizzleManagerClass_Here_I_Am | `Misc/Swizzle.cpp` |
 | `0x6CF350` | `1006C440` | SwizzleManagerClass_ConvertNodes | `Misc/Swizzle.cpp` |
 
-## Win32-Frontend (nicht anwendbar) <a id="win32-front-end-not-applicable"></a>
+## Win32-Frontend (nicht anwendbar)
 
 Hauptmenü, Schaltflächen für Einzelspieler- und Filmdialoge, Farben für die Besitzerzeichnung von uimd.ini, Dialogressourcen und Subtext, die Filmliste und den Versionstext. VERA20K zeichnet sein eigenes Frontend und verfügt über keinen dieser GameMD-Dialoge.
 
@@ -274,7 +271,7 @@ Hauptmenü, Schaltflächen für Einzelspieler- und Filmdialoge, Farben für die 
 | `0x60411B` | `10075EC0` | Game_DialogFunc_Subtext_Load | `UI/Dialogs.cpp` |
 | `0x604136` | `10075F30` | Game_DialogFunc_Subtext_Propagate | `UI/Dialogs.cpp` |
 
-## DirectDraw-Oberflächen (nicht anwendbar) <a id="directdraw-surfaces-not-applicable"></a>
+## DirectDraw-Oberflächen (nicht anwendbar)
 
 Oberflächenerstellung, VRAM- und WOL-Auflösungsprüfungen sowie ein Blitter-Puffer. VERA20K rendert über seinen eigenen GPU-Pfad.
 
@@ -285,7 +282,7 @@ Oberflächenerstellung, VRAM- und WOL-Auflösungsprüfungen sowie ein Blitter-Pu
 | `0x78997B` | `1006C000` | sub_789960_RemoveWOLResolutionCheck | `Misc/Surfaces.cpp` |
 | `0x7C89D4` | `1006BBE0` | DirectDrawCreate | `Misc/Surfaces.cpp` |
 
-## Dropship-Ausrüstung (nicht anwendbar) <a id="dropship-loadout-not-applicable"></a>
+## Dropship-Ausrüstung (nicht anwendbar)
 
 Der Landungsschiff-Ausrüstungsbildschirm von Tiberian Sun; Kein YR-Szenario öffnet es.
 
@@ -296,7 +293,7 @@ Der Landungsschiff-Ausrüstungsbildschirm von Tiberian Sun; Kein YR-Szenario öf
 | `0x4B93BD` | `1002CCC0` | ScenarioClass_GenerateDropshipLoadout_FreeAnims | `Ext/Rules/Hooks.Dropships.cpp` |
 | `0x4B99A2` | `1002CA30` | DropshipLoadout_WriteUnit | `Ext/Rules/Hooks.Dropships.cpp` |
 
-## Teardown der EVA-Sprachtabelle (äquivalent) <a id="eva-voice-table-teardown-equivalent"></a>
+## Teardown der EVA-Sprachtabelle (äquivalent)
 
 Befreien Sie Ares' zusätzlichen EVA-Sprachtisch am Ausgang; Die EVA-Tabellen von VERA20K sind Eigentum von Rust-Werten.
 

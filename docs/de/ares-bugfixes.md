@@ -4,12 +4,9 @@ title: "Optionale Ares-Gameplay-Bugfixes"
 lang: de
 ---
 
-# Optionale Ares-Gameplay-Bugfixes <a id="optional-ares-gameplay-bugfixes"></a>
-
-[English](../ares-bugfixes.md) · [简体中文](../zh-CN/ares-bugfixes.md) · **Deutsch**
+# Optionale Ares-Gameplay-Bugfixes
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Ares 3.0 korrigiert eine Reihe von Gamemd-Verhalten in `Misc/Bugfixes.cpp`, `Misc/Bugfixes.Safeguards.cpp`, `Misc/Bugfixes.Buffer.cpp` und `Misc/Bugfixes.Perf.cpp` sowie den Crate-Fix in `Misc/Savegame.cpp`; diese benötigen keine INI-Schlüssel. Jeder Build nimmt diese Korrekturen vor, wenn das Spiel Ares ([Ares](ares.md)) spielt; Andere Spiele behalten das ursprüngliche Verhalten bei, einschließlich Fehlern. Jeder Rust-Port befindet sich im Engine-Besitzer der eingehängten Gamemd-Funktion, hinter dem Ares-Schalter des Spiels (`rules::ares_switch`), mit der Ares.dll-Funktion und dem Gamemd-Hook daneben. Teil 2 (die Zeilen „Puffer“ und „Perf“ am Ende der Tabelle) enthält auch `sim::ares_bugfixes_buffer_tests` und `sim::combat::ares_cliff_tests`.
 

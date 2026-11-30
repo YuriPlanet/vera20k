@@ -4,12 +4,9 @@ title: "可选的 NPatch 兼容性"
 lang: zh-CN
 ---
 
-# 可选的 NPatch 兼容性 <a id="optional-npatch-compatibility"></a>
-
-[English](../npatch.md) · **简体中文** · [Deutsch](../de/npatch.md)
+# 可选的 NPatch 兼容性
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 NPatch 是尤里的复仇 (Yuri's Revenge) 的一个长期存在的二进制补丁，早于基于 DLL 的 Ares 和 Phobos 扩展。 VERA20K 实现了 Rust 中支持的行为。显式启用它：
 
@@ -33,7 +30,7 @@ NPSE 的海军车辆选择使用现有的移动选择所有者。众议院更新
 
 移动设备在其本地班级入学前缀处退出释放，之后的安置可能会失败； Unlimbo 成功后释放建筑物（`0xC33940`、`0xC2F184`、`0xC2F1A3`）。放弃在退款前释放所持有对象的房屋（`0xC2EFB4`）。启动失败和 PointerExpired 保留其保留。释放独立于开关运行，并将带符号的负计数钳位为零，与原始挂钩相匹配。
 
-## 原始项目和作者 <a id="original-project-and-authors"></a>
+## 原始项目和作者
 
 VERA20K 实现了 Rust 中记录的行为。它既不加载也不修补`gamemd.exe`，并且不重新分发 NPatch 二进制文件。
 
@@ -48,7 +45,7 @@ NPSE 2.0手册将其测试人员归功于**我爱二次元**、**蓝天白云fd*
 
 简体中文：[扩展支持与原作者](zh-CN/credits.md)。
 
-## 跨扩展兼容性 <a id="cross-extension-compatibility"></a>
+## 跨扩展兼容性
 
 Ares、Phobos 和 NPatch 是正交且可混合的。 Ares 存在于每个版本中，并且游戏的数据会将其打开 ([Ares](ares.md))；另外两个是构建功能：
 

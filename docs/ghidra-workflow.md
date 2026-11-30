@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Ghidra working notes"
+lang: en
+---
+
 # Ghidra working notes
 
 [AGENTS.md](../AGENTS.md) defines evidence and delivery. These notes cover tool

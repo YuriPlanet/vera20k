@@ -4,16 +4,13 @@ title: "Ares-Fallschirmspringer überschreibt"
 lang: de
 ---
 
-# Ares-Fallschirmspringer überschreibt <a id="ares-paradrop-overrides"></a>
-
-[English](../ares-country-paradrop.md) · [简体中文](../zh-CN/ares-country-paradrop.md) · **Deutsch**
+# Ares-Fallschirmspringer überschreibt
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-
 Ein Spiel, das `ares.mix` ausliefert, liest diese Schlüssel in jedem Build ([Ares](ares.md)). Ares übergibt beide Paradrop-Typen (`ParaDrop`, `AmerParaDrop`) an seinen SW_ParaDrop-Handler, der seine eigenen Flugzeuge pro Superwaffe liest und auf einen Paradrop-Block für jedes Land vor den SideExt-Werten zurückgreift, sodass ein Haus, das diese Schlüssel festlegt, seine eigene Liste, sein eigenes Flugzeug und seine eigene Kappe abwirft.
 
-## Länderschlüssel <a id="country-keys"></a>
+## Länderschlüssel
 
 | Schlüssel | Auflösung |
 | --- | --- |
@@ -24,7 +21,7 @@ Ein Spiel, das `ares.mix` ausliefert, liest diese Schlüssel in jedem Build ([Ar
 
 Jeder Schlüssel ist `Valueable`, nicht `Nullable`. Ein fehlender oder leerer Wert behält das Feld (ReadString gibt 0 zurück), ebenso wie ein unbekannter Typname; `none`/`<none>` löscht das Flugzeug und die Kabinenhaube, und ein Listenwert ersetzt die gesamte Liste. Es gibt kein `<default>`-Formular: Wenn Sie die Typliste leer lassen, wird auf die Seite verschoben. Der Block wird vom gemeinsamen Länderleser `0x1001C5D0` gelesen, der für jede INI (Regeln, Modus und Karte) direkt nach der One-Shot-Kopie `ParentCountry=` (`HouseTypeExt::InheritSettings @ 0x1001BDC0`) ausgeführt wird, sodass die eigenen Schlüssel eines Kindes überschreiben, was es erbt. Welche Einheiten ein Paradrop sendet, ist der Simulationsstatus, daher geben die Felder sowohl die beibehaltene Ländererweiterung als auch den Status-Hash unter `ares-country-paradrop-v1` ein.
 
-## Superwaffenschlüssel <a id="superweapon-keys"></a>
+## Superwaffenschlüssel
 
 SW_ParaDrop::LoadFromINI (`0x10073F70`) liest im Abschnitt der Superwaffe Flugzeuge für die Standardeinstellung (`ParaDrop`), jede Seite (`ParaDrop.<Side>`) und jedes Land (`ParaDrop.<Country>`), jeweils über GetParadropPlane (`0x100739E0`):
 
@@ -37,7 +34,7 @@ SW_ParaDrop::LoadFromINI (`0x10073F70`) liest im Abschnitt der Superwaffe Flugze
 
 Bei jedem Durchgang werden die gespeicherten Ebenen analysiert, sodass nicht gesetzte Schlüssel frühere Werte behalten. Initialisieren (`0x10073DC0`) gibt einem `AmerParaDrop` eine Standardebene von `[General] AmerParaDropInf=`/`AmerParaDropNum=`, da Rules sie beim ersten Lesen festhält. SendParadrop (`0x10074350`) fliegt so viele Flugzeuge wie die spezifischste der Länder-, Seiten- und Standardlisten hat; plane i beginnt mit den Fallbacks des Hauses (den Länderschlüsseln oben) und nimmt, von Ebene 1 und dann Ebene i der Standard-, Seiten- und Länderlisten in dieser Befehl, die Listen aller Flugzeuge, die beides haben, und die Flugzeuge aller Flugzeuge, die eines nennen. Jedes Flugzeug (SendPDPlane `0x100741A0`) trägt die Zählzeiten jedes aufgelisteten Infanterietyps und Einheitentyps. Die Flugzeuge leben im `AresSuperWeaponLaunch` der Superwaffe, das von den Metadaten der Superwaffe gehasht wird.
 
-## Verbraucher <a id="consumers"></a>
+## Verbraucher
 
 `[TechnoType] Parachute.Anim=` wählt die eigene Kabinenhaube einer fallenden Infanterie, eines Fahrzeugs oder Flugzeugs vor dem Land und der Seite aus. Der Konstruktor von TechnoTypeExt initialisiert den Zeiger auf Null (`1003C884`) und sein Layer-Reader (`1003E385`, `Valueable::Read1000EB20`) behält fehlende, leere und unbekannte Namen bei. `none` oder `<none>` löscht den Zeiger und stellt den Länder-/Seiten-Fallback wieder her. Der `ObjectClass_SpawnParachuted_Animation`-Hook (`5F5ADD`, Ares.dll `10047C60`) ersetzt den standardmäßigen Rules+BBC-Ladevorgang und wird mit dieser Auswahl bei `5F5AE3` fortgesetzt. Der gemeinsame Baldachin-Asset-Abschluss bindet alle drei Ebenen für Simulation und Zeichnung. Der Schlüssel auf Typebene aktiviert auch sein Lese- und Ares-Verhalten, wenn er allein in einer Regel- oder Kartenebene bereitgestellt wird.
 
@@ -45,7 +42,7 @@ Bei jedem Durchgang werden die gespeicherten Ebenen analysiert, sodass nicht ges
 - `sim::aircraft::drop_payload` lässt einen Nicht-Infanterie-Passagier aus der Mitte der Zelle unter dem Flugzeug fallen (AircraftClass_Paradrop_Units `0x10048BA0`, Haken `0x415CA6`).
 - `sim::movement::parachute_descent::attach_parachute_anim` beantwortet den Baldachinnamen durch der Befehl Typ → Land → Seite → Regeln.
 
-## Reste <a id="residuals"></a>
+## Reste
 
 - Ein Fallschirmabwurfflugzeug, das Put ablehnt, bleibt mit seinen Passagieren in der Schwebe, als Ares es verlässt. VERA bringt es auch nie zur Sprache.
 - Ein nicht registrierter Name im `[General]` listet die Boards nicht auf (der Rest des unbekannten Namens in `sim::superweapon::paradrop`); Das Flugzeug trägt seine anderen Typen.

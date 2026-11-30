@@ -4,16 +4,13 @@ title: "Ares integriert AttachEffect"
 lang: de
 ---
 
-# Ares integriert AttachEffect <a id="ares-builtin-attacheffect"></a>
-
-[English](../ares-attach-effect.md) · [简体中文](../zh-CN/ares-attach-effect.md) · **Deutsch**
+# Ares integriert AttachEffect
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-
 Wenn ein Spiel Ares ([Ares](ares.md)) spielt, führt jeder Build normale Bodenopfer- und typeigene Selbsteffekte mit geordneter Fußgeschwindigkeit, Techno-Feuerkraft/Rüstung/ROF und vorübergehender Tarnbarkeit aus. Ein Spiel ohne Ares hat keinen Anhangsvektor, kein Update, keinen Schadensvoreffekt oder keine Animationswurzel. Snapshots enthalten den neuen Status im automatischen Snapshot-Layout-Digest; alte Layouts werden abgelehnt.
 
-## Besitzer und Ordnung <a id="owners-and-order"></a>
+## Besitzer und Ordnung
 
 Das beibehaltene Regelregister besitzt `AresWarheadRules`: EMP und AttachEffect teilen sich die bestehende House-Zulassungsfunktion, anstatt separate Kopien zu verwalten. Der WarheadExt-Konstruktor `10051890` liefert die Standardeinstellungen. Reader `10058A50` liest die 15 AttachEffect-Schlüssel in nativer Befehl über die vorhandenen Ares-Skalarreader und die registrierte AnimType-Suche. Fehlende und ungültige Schlüssel behalten den Live-Wert. `AttachEffect.Damage`, `AttachEffect.DamageDelay` und `AttachEffect.Warhead` (die Restschaden-Idee von `Misc/AttachEffect.cpp`) sind in der Quelle auskommentiert und fehlen in `10058A50`; Installierte Ares liest sie nirgendwo, daher verursacht ein angehängter Effekt keinen Schaden über die Zeit und VERA liest keinen Schlüssel. `RuleSet` projiziert diese Konfiguration; Seine Animation geht vor der Simulationskonstruktion in den vorhandenen Asset-Abschluss und die physische rahmengebundene Bindung ein.
 
@@ -27,7 +24,7 @@ Die Animationserstellung `100586E0` verwendet den vorhandenen Anim-Konstruktor, 
 
 Remove `6F6AC9 -> 1004B140 -> 100588E0` zerstört angehaltene Animationen und setzt das Hidden-Flag nur für nicht leere Vektoren. Standardeffekte bleiben pausiert; diejenigen mit DiscardOnEntry werden entfernt. Der Techno-Destruktor `6F4500 -> 10046FA0 -> 10042C30` zerstört die verbleibenden Animationen vor dem Stock-Voice-Tail. Beide verwenden den vorhandenen Besitzer von Anim UnInit/expiry/sound/deferred-deletion wieder.
 
-## Angebrachte Geschwindigkeit <a id="attached-speed"></a>
+## Angebrachte Geschwindigkeit
 
 `GameEntity::recompute_ares_attached_stats` besitzt den Geschwindigkeitsarm des einheimischen `100460A0`. Es liest denselben geordneten Instanzvektor. `FootSpeedState` hält die permanente Crate-Basislinie (Ares TechnoExt+90) von der abgeleiteten Foot+580-Ausgabe getrennt; Nur seine Methoden schreiben diese privaten Felder. Der abgeleitete Cache wird gespeichert und gehasht, und die regelgebundene Snapshot-Wiederherstellung lehnt einen Cache ab, der nicht mit seiner Grundlinie und seinen beibehaltenen Effekten übereinstimmt. Der automatische Layout-Digest deckt den Cache ab.
 
@@ -41,7 +38,7 @@ Der vorhandene `current_type_speed`/Foot-Getter verbraucht den effektiven Multip
 
 In diesen begrenzten Steuerelementen speichert der Text `0.2` `3FC9999999999999`; Rohgeschwindigkeit 10 wird zu 1, nicht zu 2. Eine Kiste vor 1.2 verlangsamt die Geschwindigkeit2 und stellt sie nach Ablauf wieder her11. Drive Process und das übergeordnete Bullet sind Integrationsprüfungen für die Rust-Produktion, keine nativen Bewegungsentfernungs-Goldwerte. Die übergeordnete Airburst-Detonation erreicht den gemeinsamen Voreffekt vor ihrem späteren untergeordneten Fan. Der nicht implementierte Airburst-Lüfter bleibt ein separater Projektilrest; Diese Kette fabriziert es nicht.
 
-## Angebaute Feuerkraft <a id="attached-firepower"></a>
+## Angebaute Feuerkraft
 
 Derselbe `100460A0`-Besitzer faltet jetzt FirepowerMultiplier von der permanenten Firepower-Crate-Basislinie (Ext+80). Jeder geordnete Eintrag verschüttet Binary64 bei `10046180`; Dies unterscheidet sich vom beibehaltenen x87-Stack des Foot-Speed-Akkumulators. `CrateMultipliers` besitzt privat diese Basislinie und die zugesagte Techno+160-Ausgabe. Die Auswahl- und Duplikatempfängerprüfung liest die Basislinie, während die vorhandenen FireAt- und EstimateDamage-Abfragen die effektive Ausgabe lesen. Die Rangmultiplikatoren für Haus und FEUERKRAFT bleiben in ihrer bestehenden nachgeordneten Befehl. Es gibt keinen zweiten Multiplikator oder Effektliste pro Schuss/Zielscan.
 
@@ -51,7 +48,7 @@ Der akzeptierte Crate-Empfänger wird unmittelbar vor seinem Rückruf und dem n�
 
 Beim Speichern wird der private, optional abgeleitete Feuerkraftwert beibehalten und vor der Wiederherstellung anhand der permanenten Basislinie und der kanonisch geordneten Einträge validiert. Ein Spiel ohne Ares behält seinen Hash-Stream; Unterschiedliche effektive und Basiswerte fügen einen Nur-Ares-Hash-Datensatz hinzu. Akteure mit ausstehender Löschung behalten das native DTOR-Verhalten ohne Neuberechnung bei.
 
-## Beweise und Grenzen <a id="evidence-and-limits"></a>
+## Beweise und Grenzen
 
 [Native controls](../tools/rules_oracle/ares_attach_effect.json) und ihr [reproducible harness](../tools/rules_oracle/ares_attach_effect.py) führen sechs Historien aus: wiederholte Treffer mit einer anderen Quelle, Ablauf des externen Animationszeigers, Remove/unlimbo/destructor, DiscardOnEntry, ein neuer Treffer vor dem Einblenden und das Zurücksetzen der Animation über einen Cloak-Übergang hinweg. Die letzten beiden wurden als ein inkrementeller Stapel ausgeführt, ohne die ursprünglichen vier erneut abzuspielen. Das [metadata](../tools/rules_oracle/ares_attach_effect.meta.json) legt die Identität von Ares, ausgeführte Einstiegspunkte und explizite Grenzen des Weltdienstes fest. Animationsinterne RNG-, Rendering-, Konstruktor- und Detach-Kaskaden werden hier nicht nativ emuliert; Die Rust-Integration übt die Produktionseigentümer separat aus. Aus diesen Steuerelementen ergibt sich kein Anspruch auf Gesamtmod oder Pixelparität.
 
@@ -61,7 +58,7 @@ Bodensprengkopfpanzerungseffekte nutzen den vorhandenen Kistenmultiplikatorbesit
 
 Die aktuelle Kette lässt Effekte zu, bei denen TemporalHidesAnim deaktiviert ist. Das zeitliche Versteckverhalten und die Sammlung aus halber Distanz in der Luft bleiben spätere Mechanismen und keine stillschweigenden rein visuellen Effekte. Ihre aktiven Anrufer halten das umfassendere Kompatibilitätsziel offen. Der gemeinsam genutzte Kollektor behält sein dokumentiertes Bruchteilrundungsresiduum. Über die tatsächlichen Besuche mit positiver Dauer hinaus wird keine explizite RNG-Ziehung oder ein expliziter Timer hinzugefügt; Der vorhandene Anim-Konstruktor besitzt seinen eigenen RNG und der synchrone UnInit besitzt die Trenn-/Ablaufarbeit. Die manuelle Spielannahme bleibt ausstehend.
 
-## Selbsteffekte und vorübergehende Tarnbarkeit <a id="self-effects-and-temporary-cloakability"></a>
+## Selbsteffekte und vorübergehende Tarnbarkeit
 
 Der eingebettete Deskriptor von TechnoTypeExt (Konstruktor `0x1003CA84`) verwendet denselben `ReadINI` Reader (`0x10058A50`, Aufrufer `0x1003E8D4`) wie Sprengköpfe. Beibehaltene Ebenen, Standardeinstellungen und die Suche nach registrierten Animationen verwenden den vorhandenen Regeleigentümer. `Cloakable.Allowed` ist standardmäßig wahr (`0x1003C9D7`, gelesen bei `0x1003EBEF`).
 
@@ -73,7 +70,7 @@ Der vorhandene Foot-Coak-Produzent verbraucht diese Fähigkeit. Installiertes Sh
 
 Dies deckt den Weg der unbewaffneten Selbsttarnung am Boden ab. Leistungsabhängige und nur bereitgestellte Tarnung, benutzerdefinierte Tarnstufen/Höhen- und Tonüberschreibungen, Treiberverlust- und CloakSkipTimer-Erzeuger, Passivgenerator-Höhenzulassung und Gebäude-Tarn-KI benötigen weiterhin ihre eigenen Ketten. Konfigurationen, die diese Mechanismen nutzen, werden durch diese Änderung nicht als gleichwertig eingestuft. Es werden keine neuen RNG-Ziehungen hinzugefügt. Effektanimationen behalten den vorhandenen Konstruktor bei und trennen den Lebenszyklus.
 
-## Nachladezeit beigefügt <a id="attached-reload-time"></a>
+## Nachladezeit beigefügt
 
 Derselbe Anhangseigentümer faltet `AttachEffect.ROFMultiplier` aus dem gemeinsamen Deskriptor-Leser (`0x10058AF4`, Deskriptor+28). Installiertes Ares `TechnoExt::RecalculateStats` (`0x10046184..0x1004618B`) beginnt bei eins und gibt nach jedem geordneten Faktor Binär64 aus, dann wird Ext+78 bei `0x10046130..0x10046134` festgeschrieben. Der abgeleitete Wert wird gespeichert, gehasht und bei der Wiederherstellung mit den kanonischen Einträgen verglichen. Es verwendet die vorhandenen Erstellungs-, Ablauf- und DiscardOnEntry-Neuberechnungsgrenzen, einschließlich Selbsteffekten.
 

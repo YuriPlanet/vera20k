@@ -4,12 +4,9 @@ title: "可选的Phobos FlyNoWobbles"
 lang: zh-CN
 ---
 
-# 可选的Phobos FlyNoWobbles <a id="optional-phobos-flynowobbles"></a>
-
-[English](../phobos-fly-no-wobbles.md) · **简体中文** · [Deutsch](../de/phobos-fly-no-wobbles.md)
+# 可选的Phobos FlyNoWobbles
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 使用`--features phobos` 进行构建，以决定`Locomotor=Fly` 上的技术是否会独立于`IsDropship` 摆动。
 
@@ -25,7 +22,7 @@ FlyNoWobbles=          ; boolean, defaults to [AudioVisual] FlyNoWobbles
 
 来源：`0x4CF8B1` (`src/Ext/Techno/Hooks.cpp`) 中的`FlyLocomotionClass_Draw_Point_NoWobbles`、`src/Ext/AircraftType/Body.cpp` 中的`AircraftTypeExt` 字段以及从`src/Ext/Rules/Body.cpp` 中的`[AudioVisual]` 读取的`RulesExt`。Phobos仅持有飞机类型的密钥，因此地面类型的重复密钥在这里也被忽略。
 
-## VERA20K 拥有它的地方 <a id="where-vera20k-owns-it"></a>
+## VERA20K 拥有它的地方
 
 - `rules/phobos_fly_wobble.rs` — 钩子执行的分辨率阶梯。
 - `rules/object_type.rs` — 每个类型的值，读取`AircraftTypes`。
@@ -33,6 +30,6 @@ FlyNoWobbles=          ; boolean, defaults to [AudioVisual] FlyNoWobbles
 - `render/locomotor_visual.rs` — `fly_draw_point_y`，其第一个门就是该分支。
 - `app/presentation/instances/units.rs` — 解析机身点加上 `Draw_Point` 增量的值。
 
-## 残差 <a id="residuals"></a>
+## 残差
 
 - 摆动算法保持零售`Draw_Point` 1；只有其上的门是可配置的。

@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Team script action 56: chronoshift to a building"
+lang: en
+---
+
 # Team script action 56: chronoshift to a building
 
 Action `56,<argument>` uses the selected leader's House's Chronosphere to

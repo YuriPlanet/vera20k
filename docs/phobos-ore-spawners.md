@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Optional Phobos custom ore spawners"
+lang: en
+---
+
 # Optional Phobos custom ore spawners
 
 Build with `--features phobos` to read Phobos `TerrainTypeExt`'s five

@@ -4,12 +4,9 @@ title: "规模基准"
 lang: zh-CN
 ---
 
-# 规模基准 <a id="the-scale-benchmark"></a>
-
-[English](../scale-benchmark.md) · **简体中文** · [Deutsch](../de/scale-benchmark.md)
+# 规模基准
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 VERA20k 旨在运行 20,000 台设备和 30 名玩家。这是一场衡量索赔额、时间安排以及人数的战斗。
 
@@ -22,7 +19,7 @@ python -m tools.scale_bench hashes     # equal state hashes across thread counts
 python -m tools.scale_bench sim --pools 4   # only the four-thread tick
 ```
 
-## 战斗 <a id="the-battle"></a>
+## 战斗
 
 战斗是一张地图，所以基准测试和游戏玩法是一样的。 `python -m tools.scale_map target/scale/battle30.map --size 250 --starts 30 --battle` 写道：平坦的 500 x 500 单元格匹配地图，包含 30 个起始点、矿石和树木，并在其自己的 `[TaskForces]`、`[ScriptTypes]`、`[TeamTypes]`、`[Tags]` 和 `[Triggers]` 中，每个起始点所在的房屋都拥有一支军队（[tools/scale_battle.py](../tools/scale_battle.py) 说明了具体情况，并附有其所依赖的引擎事实）。游戏将其加载为任何冲突地图。
 
@@ -37,7 +34,7 @@ python -m tools.scale_bench sim --pools 4   # only the four-thread tick
 
 `sim-bench --scenario battle` 检查战斗是否是真正的战斗：每 100 帧它都会打印出存活、丢失和生成的移动对象，并且当测量的窗口没有丢失任何内容或战斗低于 20,000 个移动对象时，运行就会失败。使军队停止战斗的改变不可能以更快的速度过去。 `python -m tools.run_test_map battle` 在小型中进行同样的战斗（四场比赛，每栋房屋 60 个单位，`tests/maps/battle.map`）。
 
-## 什么是定时的 <a id="what-is-timed"></a>
+## 什么是定时的
 
 这两个程序都是使用 `shipping` 配置文件构建的，就像发布的游戏一样（`cargo build --profile shipping`；带有 `--no-default-features` 的游戏）。
 
@@ -46,7 +43,7 @@ python -m tools.scale_bench sim --pools 4   # only the four-thread tick
 
 每个数字都拍摄三次，每次运行都在 `tools.cargo_run` 使用的构建锁下运行，因此旁边没有协作的 Cargo 构建运行。该报告给出了运行的中位数和分布，当数字的运行差异超过 5% 时，基准测试失败。无论线程数如何，每次战斗都必须以相同的状态哈希结束。
 
-## 数字 <a id="numbers"></a>
+## 数字
 
 在 Apple M4 Mac mini（4 个性能核心和 6 个效率核心，16 GB）上测量。
 
@@ -65,7 +62,7 @@ python -m tools.scale_bench sim --pools 4   # only the four-thread tick
 
 目标：平均刻度最多为 15 毫秒，第 99 个百分位刻度、四线程刻度和客户端帧各最多为其基线的一半。
 
-## 模拟尺度偏差 <a id="sim-scale-deviations"></a>
+## 模拟尺度偏差
 
 如果引擎与 gamemd 达到这些数字不同，则差异会记录在其代码旁边作为 sim 比例偏差 (AGENTS.md) 并在此处列出。
 

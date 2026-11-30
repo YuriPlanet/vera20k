@@ -4,12 +4,9 @@ title: "Optionale individuelle Ares-Rüstung für gewöhnliche Waffen"
 lang: de
 ---
 
-# Optionale individuelle Ares-Rüstung für gewöhnliche Waffen <a id="optional-ares-custom-armor-for-ordinary-weapons"></a>
-
-[English](../ares-custom-armor.md) · [简体中文](../zh-CN/ares-custom-armor.md) · **Deutsch**
+# Optionale individuelle Ares-Rüstung für gewöhnliche Waffen
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Ein Spiel, das `ares.mix` ausliefert, registriert `[ArmorTypes]`, bindet Objektnamen `Armor` und liest Sprengkopf `Versus.<name>` sowie seine Schalter `.ForceFire`, `.Retaliate` und `.PassiveAcquire` in jedem Build ([Ares](ares.md)). Andere Spiele behalten die ursprünglichen elf Rüstungsnamen und den rohen nativen Verses-Reader bei.
 

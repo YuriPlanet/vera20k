@@ -4,12 +4,9 @@ title: "Ares辐射类型"
 lang: zh-CN
 ---
 
-# Ares辐射类型 <a id="ares-radiation-types"></a>
-
-[English](../ares-radiation.md) · **简体中文** · [Deutsch](../de/ares-radiation.md)
+# Ares辐射类型
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 安装的Ares3.0没有实时辐射型机制。恢复的源仍然带有`Enum/RadTypes.cpp`（带有`Warhead`，`Color`，`DurationMultiple`，`ApplicationDelay`，`LevelMax`，`LevelDelay`，`LightDelay`，`LevelFactor`，`LightFactor`和`TintFactor`的`[RadiationTypes]`枚举）和武器`Rad_Type`指针，但3.0 DLL永远不会读取其中任何一个：
 

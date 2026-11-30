@@ -6,8 +6,6 @@ lang: zh-CN
 
 # Kratos 兼容
 
-[English](../kratos.md) · **简体中文**
-
 VERA20K 正在用 Rust 原生移植 [Kratos PP](https://github.com/ChrisLv-CN/KratosPP) ——
 《尤里的复仇》的 C++ 扩展。和 Ares 一样，每个构建（包括发布构建）都内置此扩展。默认的 Auto 设置会根据游戏数据决定是否启用。
 

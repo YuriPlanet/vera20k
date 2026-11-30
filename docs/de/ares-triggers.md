@@ -4,12 +4,9 @@ title: "Optionale Ares lösen Ereignisse und Aktionen aus"
 lang: de
 ---
 
-# Optionale Ares lösen Ereignisse und Aktionen aus <a id="optional-ares-trigger-events-and-actions"></a>
-
-[English](../ares-triggers.md) · [简体中文](../zh-CN/ares-triggers.md) · **Deutsch**
+# Optionale Ares lösen Ereignisse und Aktionen aus
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Jeder Build führt diese aus, wenn das Spiel Ares spielt ([Ares](ares.md)). Andere Spiele behalten die Standard-Triggerkörper bei: Eine Ereignisart außerhalb von 0..61 wird immer erfüllt und die Standard-TechTypeExists/DoesNotExist (60/61) bleiben unverändert.
 
@@ -24,7 +21,7 @@ POWER=1,146,11,0,0,0,0,0,200 ; House 0 (Value) gains 200 power (token 8)
 
 Die Ports folgen den neben dem Rust genannten installierten Ares 3.0-Körpern: TEventExt HasOccured `0x1004F7A0` (Hook `0x71E949`), GetFlags `0x1004F6A0` (Hook `0x71F683`), TActionExt Execute `0x100396C0` (Hook `0x6DD8D7`) und GetFlags `0x10039930` (Hook `0x6E3EE0`). Es ist keine Ares-DLL geladen.
 
-## Veranstaltungen <a id="events"></a>
+## Veranstaltungen
 
 Ares beantwortet seine eigenen Fragen vor dem Aktienwechsel. Keiner schreibt das Persistenz-Flag oder die Latches: Der Bestand StateA (`0x71F950`) ist über 59 falsch, daher erreicht die Persistable-Antwort von Ares (Hook `0x71F9C0`) nie einen Latch.
 
@@ -52,11 +49,11 @@ Der Schaden erhöht sich auch ohne Angreifer um 6 und 44, dann um 84 und 83, sol
 
 GetFlags erstellt 62..74, 79, 80, 83 und 84 Ereignisse für angehängte Objekte, 75..78, 81, 82, 85, 87 und 88 Haus-Tag-Ereignisse und 86 ein Logik-Tag-Ereignis.
 
-## Hausparameter <a id="house-parameters"></a>
+## Hausparameter
 
 HasOccureds Lookups des Ereigniswerts (Hooks `0x71ED01`, `0x71ED33`, `0x71F06C`, `0x71F1C9`, `0x71F1ED`) nehmen einen `<Player @ X>`-Selektor als Haus dieses Startslots und 8997 als kein Haus; andere Werte bleiben Länder. Die gemeinsame Suche, mit der die meisten Ereignisse enden, gibt für einen Player@X-Slot ohne Haus „false“ zurück (Standardwert: „true“). Von Haus angegriffen (44) wandelt einen Player@X-Wert zuerst in den Index dieses Hauses um (Hook `0x71EE79`).
 
-## Aktionen <a id="actions"></a>
+## Aktionen
 
 - 146: Die Hauswertnamen (der Standardhausselektor) erhalten die Hilfsenergie Wert2 (Token 8, Parametertyp 11).
 - 147: Jeder Foot, dessen Tag diesen Trigger hält, lebendig, außerhalb von Limbo platziert, mit einem Live-Driver, den CanKillDriver(1.0) zulässt, verliert seinen Driver an die Hauswertnamen, sonst an `Special`; wahr, wenn sich ein Fuß qualifiziert hat.
@@ -67,13 +64,13 @@ HasOccureds Lookups des Ereigniswerts (Hooks `0x71ED01`, `0x71ED33`, `0x71F06C`,
 
 147 und 149 sind Aktionen für angehängte Objekte.
 
-## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
+## Wo VERA20K es besitzt
 
 - `sim/trigger_runtime_ares.rs`: HasOccured, TechTypeExists, die Ares erhöhen Einträge und die Aktionen; `sim/trigger_runtime.rs` ruft sie zuerst auf und besitzt GetFlags und die House-Parametersuche.
 - Raise-Sites: `sim/combat/object_health.rs`, `sim/combat/record_kill.rs`, `sim/world/spotlight.rs`, `sim/abduction.rs`, `sim/reverse_engineering.rs`, `sim/superweapon/fire.rs` und `sim/superweapon/mod.rs`.
 - `sim/house_tracking.rs` (KeepAlive Buildings), `sim/power_system.rs` (AuxPower), `sim/vehicle_theft/driver_kill.rs` (KillDriver), `sim/world/object_sound.rs` (Aktion 98), `audio/vox.rs` (die Stimme).
 
-## Nicht im Lieferumfang enthalten <a id="not-included"></a>
+## Nicht im Lieferumfang enthalten
 
 - 76 aus einem Drain Running Out oder einem Hold führt seine Trigger ohne die Soundgrenze und Overlay-Tabelle des Frames aus, die diese House-Pässe nicht erhalten.
 - Die Parameterarten von PrepareSaveToINI (Hook `0x71F39B`) und die Aktionsschreibmodi (Hook `0x6E3B60`): VERA schreibt niemals Trigger-INIs.

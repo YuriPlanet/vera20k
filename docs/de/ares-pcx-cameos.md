@@ -4,12 +4,9 @@ title: "Optionale Ares PCX-Seitenleistensymbole"
 lang: de
 ---
 
-# Optionale Ares PCX-Seitenleistensymbole <a id="optional-ares-pcx-sidebar-icons"></a>
-
-[English](../ares-pcx-cameos.md) · [简体中文](../zh-CN/ares-pcx-cameos.md) · **Deutsch**
+# Optionale Ares PCX-Seitenleistensymbole
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Ein Spiel, das [Ares](ares.md) spielt, zeichnet ART `CameoPCX` und `AltCameoPCX` sowie den SuperWeaponType-Regelschlüssel `SidebarPCX` in jedem Build auf. Andere Spiele ignorieren diese Tasten. Dateinamen enthalten ihre Erweiterung. Normale und heraufgestufte Schlüssel werden nur aus dem Regelabschnitt `Image` ART des Typs gelesen; Die eigene `Image`-Umleitung dieses Abschnitts leitet diese Lesevorgänge nicht um. Ein aktueller Name wird in Kleinbuchstaben geschrieben und ist auf 31 Bytes begrenzt. `none` und `<none>` sind wörtlich versuchte Dateinamen, keine klaren Token.
 

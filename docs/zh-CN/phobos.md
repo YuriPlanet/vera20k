@@ -4,16 +4,13 @@ title: "可选的 Phobos 兼容性"
 lang: zh-CN
 ---
 
-# 可选的 Phobos 兼容性 <a id="optional-phobos-compatibility"></a>
-
-[English](../phobos.md) · **简体中文** · [Deutsch](../de/phobos.md)
+# 可选的 Phobos 兼容性
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-
 VERA20K 可以为某些 Phobos 扩展构建部分 Rust 原生支持。它不加载 Phobos DLL，并且不支持一般 mod。
 
-## Phobos开关 <a id="the-phobos-switch"></a>
+## Phobos开关
 
 其中四个扩展存在于每个版本中，发布版本中也是如此，并且在其规则、模式或地图持有其关键之一的游戏中进行游戏。这样的键会为该游戏打开 Phobos，就像加载 Phobos.dll 一样，并且游戏的日志将其命名为，例如`Phobos plays in this game: [GlobalControls] ForbidParallelAIQueues.Building is a Phobos key`。 `AllowParallelAIQueues`（Ares也读取该内容）不会打开这两个扩展。零售数据没有这样的密钥，因此零售游戏就像原始游戏一样进行。一次保存、一次回放以及在线比赛中的每个玩家都从相同的规则、模式和地图中得出相同的答案（[Networking](Networking.md)）。这四个是：
 
@@ -74,7 +71,7 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [Semantic locomotor aliases](phobos-locomotor-aliases.md)（`Locomotor=Drive` 和带括号的 CLSID 旁边的朋友）
 - [Airstrike target eligibility](phobos-airstrike-targets.md)（每个技术类型`AllowAirstrike`，每个弹头`AirstrikeTargets`，以及非建筑物的物体目标）
 
-## 原始项目和作者 <a id="original-project-and-authors"></a>
+## 原始项目和作者
 
 VERA20K 在 Rust 中实现了该行为。它不会加载 `Phobos.dll`、导入 Phobos C++ 源代码或重新分发 Phobos 二进制文件；这些页面引用的本地身份是每页中指定的Phobos来源。
 
@@ -122,7 +119,7 @@ Phobos 由 **Belonit** (Gluk-v48) 和 **Kerbiter** (Metadorius) 于 2020 年创�
 - AttachEffect - **Starkku**，具有目标过滤 **Flactine** 和附加事件 606 **FS-21**。
 - 暴击 - **Starkku**（逻辑）、**AutoGavy**（弹头暴击）和 **Trsdy**（护盾`ImmuneToCrit`）。
 
-## VERA20K 移植积分 <a id="vera20k-porting-credits"></a>
+## VERA20K 移植积分
 
 Rust 移植是个人 VERA20K 的贡献； GitHub 用户名命名承载每个链的合并拉取请求：
 

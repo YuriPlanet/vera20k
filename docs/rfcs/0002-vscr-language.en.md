@@ -4,16 +4,13 @@ title: "VSCR — VERA Script Language Design Draft (RFC 0002 draft, not yet subm
 lang: en
 ---
 
-# VSCR — VERA Script Language Design Draft (RFC 0002 draft, not yet submitted) <a id="vscr-vera-script-语言设计草案rfc-0002-草案尚未提交"></a>
-
-**English** · [简体中文](0002-vscr-language.md) · [Deutsch](../de/rfcs/0002-vscr-language.md)
+# VSCR — VERA Script Language Design Draft (RFC 0002 draft, not yet submitted)
 
 *Machine first translation; terms, code and paths are kept as-is. The Chinese source is authoritative where wording differs.*
 
-
 Status: Draft (not submitted, not pushed, not yet an RFC). Scope: A mod script language that is plain text, zero-compiled, interpreted and executed by the engine, and shares the same set of host semantics as the wasm module.
 
-## 1. Positioning <a id="1-定位"></a>
+## 1. Positioning
 
 VSCR is for mods that "change some rules and react to events": the author writes a `.vscr` text file and puts it into the mod or map. It is parsed and statically checked when the game is loaded. When the event arrives, it is interpreted and executed by the engine. It does not seek to run arbitrary algorithms.
 
@@ -23,7 +20,7 @@ VSCR is for mods that "change some rules and react to events": the author writes
 
 Reason: These either break determinism/archiving or eat up the frame budget at 20k units (see §13 vs. RFC 0001 for budget measurements). Mods that need to re-algorithm use the wasm module.
 
-## 2. File and loading <a id="2-文件与加载"></a>
+## 2. File and loading
 
 - The extension is `.vscr`, UTF-8, LF or CRLF; `//` is a line comment and `/* */` is a block comment.
 - First line statement: `script "First Shot Nuke" version 1`. `version` is the language version, not the mod version; unfamiliar language versions will be directly refused to load and explained.
@@ -42,7 +39,7 @@ Budget=100000
 
 The map can also write a segment with the same name, `File=` is relative to the map directory; `Stride=` covers the step size of `OnFrame`, and `Budget=` covers the single callback step budget.
 
-## 3. Type <a id="3-类型"></a>
+## 3. Type
 
 | Type | Representation | Semantics |
 |---|---|---|
@@ -57,7 +54,7 @@ The map can also write a segment with the same name, `File=` is relative to the 
 - There are no arrays, structures, or string concatenation; if you need "multiple slots", use the named global/per-object flag (§9), and there is an upper limit on the number of slots.
 - Rules for handle reads: `Alive(u)` / `Exists(u)` are always safe; other reads of `null` or vanished objects are runtime faults (§12), silently returning 0 is not allowed.
 
-## 4. Lexicon <a id="4-词法"></a>
+## 4. Lexicon
 
 ```
 ident      := [A-Za-z_][A-Za-z0-9_]*
@@ -71,7 +68,7 @@ keyword    := script | version | void | decide | if | else | for | in | while
 
 Language identifiers are case-sensitive; engine names (type IDs, INI keys, section names) are folded according to ASCII case-insensitivity, consistent with gamemd's INI handling.
 
-## 5. Expressions <a id="5-表达式"></a>
+## 5. Expressions
 
 Priority from low to high: `||`, `&&`, `== != < <= > >=`, `+ -`, `* / %`, one yuan `! -`, call/member.
 
@@ -80,7 +77,7 @@ Priority from low to high: `||`, `&&`, `== != < <= > >=`, `+ -`, `* / %`, one yu
 - No implicit type conversion: `int + Fixed` is a static type error.
 - Only built-in function calls, no user functions (so no recursion/call graph issues). Multiple pieces of logic are expressed using multiple handlers.
 
-## 6. Statement <a id="6-语句"></a>
+## 6. Statement
 
 ```
 stmt := decl | assign | call ";" | if | for | while | return | break | continue | block
@@ -97,7 +94,7 @@ block := "{" stmt* "}"
 - `while` There is no static upper limit, and the budget is used to cover the bottom; infinite loop → the script is deactivated (§12), and the game continues.
 - `return` does not have a value in the `void` handler; it must have a value in the `decide` handler, and all paths must have return values ​​(static check).
 
-## 7. Handler and event table (v1 ten points) <a id="7-handler-与事件表v1-十个点"></a>
+## 7. Handler and event table (v1 ten points)
 
 The name and signature of each handler are fixed; writing unimplemented names → loads errors and lists available names (does not silently ignore). All handlers are registered in the same script in declaration order and across scripts in loading order.
 
@@ -122,7 +119,7 @@ Timing rules (consistent with the wasm module to avoid future conflicts between 
 
 Subsequent versions will add `TargetChanged`, `FireAllowed`, `Retaliate`, `DeployAllowed`, `Promoted`, `Cloaked`, etc.; each time a point is added, the clearing call point and possible actions must be written in the table.
 
-## 8. Host function (v1 manifest) <a id="8-host-函数v1-清单"></a>
+## 8. Host function (v1 manifest)
 
 The namespace uses the form `Owner.Verb`, all are built-in functions, and user-defined names with the same name are not accepted.
 
@@ -150,14 +147,14 @@ constraint:
 - Host names that are not listed will report an error during the loading period and will not be covered at runtime.
 - In addition to the number of steps, each host call counts an additional "workload" (scanned objects are calculated according to the number of objects), which is consistent with the billing caliber of wasm to prevent one call from bypassing the budget.
 
-## 9. State model <a id="9-状态模型"></a>
+## 9. State model
 
 - Script global: `Global`/`SetGlobal`, the key is the symbol name, and the value is `int`. Limit per script 64 keys, 64 bit values.
 - Per-object flag: `Flag`/`SetFlag`, key symbol name + `int` value; only allowed to be hung on `Unit`/`House`, each script has an upper limit of 16 keys per object.
 - Timer/Queue: Only the queue to be delivered on the engine side counts with `Stride`, and the script cannot build its own clock.
 - All states enter archiving, state hashing and online verification (§10).
 
-## 10. Archive and online <a id="10-存档与联机"></a>
+## 10. Archive and online
 
 A new script status is added to the archive:
 
@@ -171,44 +168,44 @@ ScriptState {
 - A new wire field is added, and the old layout is always filled with blanks and the script state is transferred (the switch is "no script"), which is consistent with the `npatch_inputs` approach of NPatch.
 - Multiplayer lobby: `(name, version, bytes_hash)` of the script slot enters `multiplayer_rules_digest`, and gives a player-readable entry name in `app::rules_parts` ("Script inconsistency: nuke.vscr version 2 ≠ 3"); `src/lib/rulesDiff.ts` adds corresponding copywriting. If there is any inconsistency, refuse to start the game and don’t get stuck.
 
-## 11. Budget and Execution <a id="11-预算与执行"></a>
+## 11. Budget and Execution
 
 - The single callback step budget defaults to `100000` steps (configurable), and the total budget per frame is `1000000` steps; both numbers are frozen after measurement and written into the document instead of scattered in the code.
 - Billing: 1 step for statements, 1 step for expression nodes, host calls appended based on workload (attribute read 1, single object scan 1 per object, aggregation based on return size).
 - Over budget processing: This callback is **postponed once** to the next frame; if the next frame is still over budget → discard the callback and record the log, and the script will not be deactivated. `decide` Class over budget → Return the "unchanged" default value (`OnTakeDamage` returns the original value, `OnProductionAllowed` returns `true`) to ensure that the engine continues.
 - A maximum of `4096` records are delivered per frame; when the queue is full, the oldest is discarded and `Notify` is notified to the host (single machine/host only).
 
-## 12. Error handling <a id="12-错误处理"></a>
+## 12. Error handling
 
 - Loading period: file name, row, column, error code, readable information; all errors are reported at one time (does not stop with the first error), up to 32 errors. Scripts that fail to load will not participate in this game, and the game will prompt "Script X failed to load and has been skipped."
 - Runtime: Type errors cannot occur (statically checked); `null` Dereference, division by zero, out-of-bounds handle, over-budget → The script is deactivated, the effects that have been generated are not rolled back, the game prompts once and writes a log. Never panic, never interrupt the game.
 - All external data (INI values, map segments, files) are clamped at the exit: `Budget` is clamped in `[1000, 1000000]`, `Stride` is clamped in `[1, 450]`, oversized/negative numbers will be returned to the default and logged.
 
-## 13. Certainty <a id="13-确定性"></a>
+## 13. Certainty
 
 - The rounding rules for integer wrapping, `Fixed` saturation, and `util::fixed_math` are frozen in this document; cross-platform relies only on these rules and does not use any `f32/f64`.
 - Sequence: script loading order → same as file declaration order → queue FIFO; cross-object events are created by creation serial; queries are broken by `(距离, creation serial)`.
 - Random: `Random` takes the value from an independent substream derived from `(scenario seed, script slot, frame, handler, 调用序号)`, and the domain label is separated from the native and wasm streams; scripts that do not call `Random` have zero impact on the native random sequence.
 - Does not read wall clocks, does not read environment variables, does not rely on `HashMap` iteration order; the host scans through indexes instead of hash traversal.
 
-## 14. Relationship with wasm <a id="14-与-wasm-的关系"></a>
+## 14. Relationship with wasm
 
 - Common: event points, host semantics (properties/actions/decorators/budget calibers), archive bits, online digest entries.
 - Not shared: execution method (interpretation vs sandbox bytecode), author tool chain, performance ceiling.
 - At the product level, only vscr can be sent; if wasm is connected in the future, a second execution backend will be added to the same host table instead of a second set of rules. In this way, "can it replace wasm" will degenerate into "should we retain the heavy algorithm module", and will not become two sets of semantics that drift with each other.
 
-## 15. Tools <a id="15-工具"></a>
+## 15. Tools
 
 - `vscrc` (checker under `src/bin/`): `--check <file>` Parse + static check and print diagnosis; `--hooks` List the handler and host functions available in this version; `--hash` Print script hash. CI requires no new workflow, the checker runs within existing Rust tests.
 - TextMate syntax file (`.vscr` highlighted), distributed with docs.
 - There are 3 sample scripts: first nuclear bomb, damage halved shield, and regular check of remaining soldiers to determine defeat.
 
-## 16. Version <a id="16-版本"></a>
+## 16. Version
 
 - `version 1` The interface is frozen for this document. The small language version only adds the handler/host name and does not change the semantics; the large version can change the semantics, and the old version files continue to execute according to the old semantics (the engine retains two sets of interpreter rules, or refuses to load and explain).
 - The script hash covers the file bytes; the language version and the host version are digested to avoid "different semantics for scripts with the same name".
 
-## 17. Example <a id="17-示例"></a>
+## 17. Example
 
 ```c
 script "First Shot Nuke" version 1
@@ -239,7 +236,7 @@ void OnFrame() {
 }
 ```
 
-## 18. Realize the landing point <a id="18-实现落点"></a>
+## 18. Realize the landing point
 
 - The language core is placed in the core crate: `src/script/{lexer,parser,ast,check,ir,eval,state}.rs`. It has no external dependencies and can be compiled under wasm32.
 - Sampling/wiring amplifier `src/sim/script_host.rs`: The owner of the sim provides reading, writing and actions. The script side only holds the handle and does not copy the state.
@@ -247,7 +244,7 @@ void OnFrame() {
 - Archive: `sim/snapshot` Added `ScriptState`, and the migration chain will be processed according to the precedent of `npatch_inputs`.
 - Tests: parser (no panic for malformed input), static checking, budget (delay/discard when exceeded), determinism (same script is run twice with the same hash), archive round trip, online digest inconsistency rejection, loading failure isolation.
 
-## 19. Milestones <a id="19-里程碑"></a>
+## 19. Milestones
 
 | Stage | Content | Size Estimate |
 |---|---|---|
@@ -257,7 +254,7 @@ void OnFrame() {
 | M4 | archive/hash/online digest + migrate + freeze fixture | ~400 lines |
 | M5 | Documentation, examples, TextMate syntax | Documentation |
 
-## 20. Pending issues <a id="20-待定问题"></a>
+## 20. Pending issues
 
 1. `Fixed` Multiplication and division are finally done by `fixed` The default path of the crate is still the existing path of `util::fixed_math` - it must be determined before M1, otherwise the cross-platform hashing will be unstable.
 2. `OnFrame` Whether to open by default (default is once every second), and the actual cost of `CountUnits` under 20k units, M2 needs to post-test before freezing the budget number.

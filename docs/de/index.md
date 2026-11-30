@@ -6,7 +6,7 @@ lang: de
 
 # VERA20k
 
-[Svenska](../sv/) · [简体中文](../zh-CN/) · **Deutsch** · [العربية](../ar/) · [Русский](../ru/) · [ไทย](../th/) · [Türkçe](../tr/) · [English](../)
+[English](../) · [简体中文](../zh-CN/) · **Deutsch** · [العربية](../ar/) · [Русский](../ru/) · [Svenska](../sv/) · [ไทย](../th/) · [Türkçe](../tr/)
 
 Red Alert 2: Yuri's Revenge — in Rust von Grund auf neu entwickelt.
 

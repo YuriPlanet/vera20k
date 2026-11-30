@@ -4,16 +4,13 @@ title: "Android-Build"
 lang: de
 ---
 
-# Android-Build <a id="android-build"></a>
-
-[English](../android.md) · [简体中文](../zh-CN/android.md) · **Deutsch**
+# Android-Build
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-
 **Status: anfängliche Android-Unterstützung.** Der Mitwirkende berichtete von einem Debug-APK, das den Einführungsfilm abspielte, das Hauptmenü erreichte und eine Einzelhandelsinstallation auf einem Android 16 arm64-Tablet (OnePlus Pad 2 Pro) importierte. Die Überprüfungskorrekturen wurden nicht auf Android-Hardware erstellt oder getestet; die früheren Ergebnisse unten bestätigen sie nicht. Die offenen Posten unten unterscheiden dies noch von einer Veröffentlichung.
 
-## Layout <a id="layout"></a>
+## Layout
 
 Alles Android-spezifische befindet sich in `android/`: Es ist sowohl das `vera20k-android` Cargo-Paket als auch das Gradle-Projektstammverzeichnis.
 
@@ -28,7 +25,7 @@ Alles Android-spezifische befindet sich in `android/`: Es ist sowohl das `vera20
 
 Der Bibliotheksname muss synchron bleiben: Die Kiste ist `vera20k-android`, also ist das Artefakt `libvera20k_android.so` und das `android.app.lib_name` des Manifests ist `vera20k_android`.
 
-## Gebäude <a id="building"></a>
+## Gebäude
 
 Voraussetzungen: `platforms;android-36`, `build-tools;36.1.0`, `ndk;28.2.13676358`, `cargo-ndk`, ein JDK 17+, dem `JAVA_HOME` und `PATH` zustimmen. Der Gradle-Wrapper ist festgeschrieben, daher ist keine separate Gradle-Installation erforderlich – beim ersten `gradlew`-Lauf wird die angeheftete Distribution heruntergeladen.
 
@@ -62,7 +59,7 @@ android\gradlew.bat -p android :app:assembleDebug
 
 `x86_64` ist nur für den Emulator; Installieren Sie `x86_64-linux-android` mit `rustup` und fügen Sie `-t x86_64` hinzu, wenn Sie es benötigen. Lassen Sie es für Veröffentlichungen fallen. Verwenden Sie unter macOS/Linux `mkdir -p android/.android`, Schrägstrichpfade, eine Shell-Umgebungszuweisung für `CARGO_PROFILE_SHIPPING_STRIP` und `./android/gradlew -p android :app:assembleDebug`.
 
-## Launcher-Symbol <a id="launcher-icon"></a>
+## Launcher-Symbol
 
 Der Desktop wählt zur Laufzeit sein Fenstersymbol aus (`src/app/window_icon.rs`): der rote Einzelhandelsstern, der aus dem `GAME.EXE` des Players gelesen wird, oder das VERA-Bild, wenn das Kontrollkästchen VERA-Symbol auf der Optionsseite aktiviert ist. Ein Launcher-Symbol muss eine im Paket kompilierte Ressource sein, daher trägt Android stattdessen beides:
 
@@ -85,7 +82,7 @@ Das VERA-Symbolfeld (`[VERA] VeraIcon`) der Optionsseite wählt zur Laufzeit zwi
 
 Zwei Verhaltensweisen, die zu erwarten sind. Erstens schließt das Ändern des Kästchens **das Spiel** ab: Durch das Deaktivieren des Alias, der die Aufgabe gestartet hat, wird diese Aufgabe entfernt, und ein Prozess kann keinen zweiten bedienen (winit erstellt eine einzelne Ereignisschleife pro Prozess), sodass die Aktivität absichtlich endet, anstatt einen Prozess ohne Kopf zurückzulassen. Öffnen Sie das Spiel erneut über sein neues Symbol. Es wurde versucht, es automatisch neu zu starten, aber aufgegeben: Es braucht einen Hintergrundaktivitätsstart, den Android ablehnt, sobald der Prozess nicht mehr im Vordergrund steht. Zweitens übernimmt der Startbildschirm das neue Symbol, wenn der Launcher seine Liste das nächste Mal neu lädt, und eine vor dem Schalter angeheftete Verknüpfung behält das Symbol der alten Komponente (der Launcher besitzt angeheftete Verknüpfungen, nicht die App). Der Eintrag des App-Umschalters wird sofort anhand der Aufgabenbeschreibung aktualisiert.
 
-## LAN-Spiel auf Android <a id="lan-play-on-android"></a>
+## LAN-Spiel auf Android
 
 Für die LAN-Wiedergabe zwischen Geräten ist Folgendes erforderlich, und wenn etwas fehlt, sieht es genauso aus wie ein Entdeckungsfehler:
 
@@ -102,7 +99,7 @@ Zwei weitere Bedingungen ergeben sich aus dem Spiel:
 
 Ein Gast benötigt außerdem die Karte des Gastgebers in seiner eigenen Kartenbibliothek.
 
-## Bewusste Entscheidungen <a id="deliberate-choices"></a>
+## Bewusste Entscheidungen
 
 - **`NativeActivity`, nicht `GameActivity`.** Kleinster M0. Es verfügt über keinen IME, daher ist die Texteingabe (Spielername, Chat, Passwörter) unbrauchbar, bis P6 wählt: Winit auf `android-game-activity` umstellen oder ein Java `EditText` überlagern und JNI hinzufügen.
 - **Nur Vulkan.** Das Manifest erfordert `android.hardware.vulkan.level 0`; Nur GLES-Geräte können nicht installiert werden. Ob das vorhandene `webgl`-Fallback auf eine Laufzeitfähigkeitsprüfung portiert werden soll, liegt in der Entscheidung von P4.
@@ -112,7 +109,7 @@ Ein Gast benötigt außerdem die Karte des Gastgebers in seiner eigenen Kartenbi
 
 Führen Sie die Importregressionstests mit `./android/gradlew -p android :app:testDebugUnitTest` (`android\\gradlew.bat -p android :app:testDebugUnitTest` unter Windows) aus.
 
-## Was ist noch offen <a id="what-is-still-open"></a>
+## Was ist noch offen
 
 1. **Release-Validierung.** Das Rezept verwendet `--profile shipping` und entfernt Symbole, aber die früheren Geräteergebnisse des Mitwirkenden stammten von einem Debug-APK. Erstellen Sie den aktuellen Code neu, überprüfen Sie die ELF/APK-Ausrichtung und -Signatur und wiederholen Sie die Gerätetests, bevor Sie ihn als Release behandeln.
 2. **Live-Importfortschritt.** Das Dialogfeld zeigt den Schritt der Kopie und den Ordner an, in dem sie gelandet ist, und die Kopie weist einen Ordner ohne `ra2md.mix`/`ra2.mix` zurück, bevor sie irgendetwas berührt, aber der Bytezähler ist verdrahtet und nicht beansprucht: Die Kopie meldet alle 16 MB und die Karte rendert `Copying: N MB` nur, wenn zwischen zwei Berichten ein Frame gezeichnet wird, den eine schnelle lokale Kopie vollständig überspringen kann.
@@ -120,7 +117,7 @@ Führen Sie die Importregressionstests mit `./android/gradlew -p android :app:te
 4. **Keine Fehleroberfläche auf dem Gerät.** `system_dialog` hat keinen Android-Zweig, daher ist ein schwerwiegender Startfehler hier nur in `files/logs/ra2.log` sichtbar. Ein `Toast`/`AlertDialog` über JNI ist noch offen.
 5. **Ein Prozess, ein Spiel.** Das Verlassen des Menüs beendet den Prozess absichtlich: Winit kann keine zweite Ereignisschleife erstellen, daher würde ein zwischengespeicherter Prozess beim nächsten Tippen des Launchers nur zu einem Spritzer führen. Ein zukünftiges Multiaktivitätsdesign müsste den Eintrag um diese Einschränkung herum überarbeiten.
 
-## Von Mitwirkenden gemeldete Ergebnisse vor Überprüfungskorrekturen <a id="contributor-reported-results-before-review-fixes"></a>
+## Von Mitwirkenden gemeldete Ergebnisse vor Überprüfungskorrekturen
 
 Dies sind die Ergebnisse des ursprünglichen Autors, die als historischer Kontext beibehalten wurden. Sie wurden für den aktuellen Code nicht unabhängig reproduziert.
 
@@ -135,12 +132,12 @@ Dies sind die Ergebnisse des ursprünglichen Autors, die als historischer Kontex
 - Erstellen Sie die native Seite mit `--profile fast` (oder `shipping`) für alles, was Sie auf dem Gerät ausführen: Das `dev`-Profil ist langsam genug, dass der Intro-Film den Hauptthread aushungert und Android die App für eine ANR beendet.
 - Verwendete Toolchain: cmdline-tools 23.0, platform/android-36, build-tools 36.1.0, NDK 28.2.13676358, AGP 8.11.1, Gradle 8.13, JDK 19.
 
-## Fallstricke beim lokalen Windows-Build <a id="windows-local-build-gotchas"></a>
+## Fallstricke beim lokalen Windows-Build
 
 - Führen Sie Cargo über eine Entwickler-PowerShell aus. Ohne `INCLUDE`/`LIB` stirbt der C-Build von `ring` mit `D8050: cannot execute 'c1.dll'`.
 - Zeigen Sie `TMP`/`TEMP` auf ein Verzeichnis innerhalb der Kasse. Andernfalls schlägt der Android Clang-Treiber `unable to make temporary file: Permission denied` fehl, während `ring` seine Assembly parallel erstellt.
 - Zeigen Sie `GRADLE_USER_HOME` innerhalb der Kasse, wenn `%USERPROFILE%\.gradle` nicht beschreibbar ist: Gradle schlägt andernfalls mit `Could not initialize native services … Failed to load native library 'native-platform.dll'` fehl.
 
-## TODO <a id="todo"></a>
+## TODO
 
 Speichern/Zuordnen von Dateien importieren/exportieren, Touch-Benutzeroberfläche, Audiofokus, LAN-Sperren, CI.

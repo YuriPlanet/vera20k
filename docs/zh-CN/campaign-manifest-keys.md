@@ -6,8 +6,6 @@ lang: zh-CN
 
 # 战役清单键词典
 
-[English](../campaign-manifest-keys.md) · **简体中文** · [Deutsch](../de/campaign-manifest-keys.md) · [العربية](../ar/campaign-manifest-keys.md) · [Русский](../ru/campaign-manifest-keys.md) · [Svenska](../sv/campaign-manifest-keys.md) · [ไทย](../th/campaign-manifest-keys.md) · [Türkçe](../tr/campaign-manifest-keys.md)
-
 以下各节写在 `campaign.ini` 中，`<id>` 换成关卡 ID。布尔值接受 `Yes`、`No`、`True`、`False`、`1`、`0`。默认栏为从该清单加载的关卡使用的值。 表中的「—」表示省略该项。用不到的可选项直接留掉，键后不写空值。 [开房、清单示例与检查命令](campaign-manifest.md)
 
 ## `[Campaign]`

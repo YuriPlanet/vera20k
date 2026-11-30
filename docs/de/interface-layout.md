@@ -4,18 +4,15 @@ title: "Schnittstellenlayout (`veraui.ini`)"
 lang: de
 ---
 
-# Schnittstellenlayout (`veraui.ini`) <a id="interface-layout-c0"></a>
-
-[English](../interface-layout.md) · [简体中文](../zh-CN/interface-layout.md) · **Deutsch**
+# Schnittstellenlayout (`veraui.ini`)
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Ein Mod kann den Spielbildschirm mit einer Datei namens `veraui.ini` gestalten: Platzieren Sie die Seitenleiste an einem beliebigen Rand des Bildschirms, platzieren Sie die Befehlsleiste oben oder lassen Sie sie weg, verschieben Sie die Teile der Seitenleiste, lassen Sie Teile weg, ändern Sie, wie viele Spalten mit Build-Bildern sie hat und wie groß sie ist, platzieren Sie die Nachrichten, die Timer, das Banner und die Tooltips und fügen Sie eigene Schaltflächen und Texte hinzu. Ohne die Datei sieht das Spiel genauso aus wie das Original.
 
 Ein Spieler kann auch [die Teile im Spiel ziehen](#a-players-own-layout) und dort behalten, wo er sie platziert hat, über dem Layout eines beliebigen Mods.
 
-## Wohin die Datei geht <a id="where-the-file-goes"></a>
+## Wohin die Datei geht
 
 Fügen Sie `veraui.ini` in Ihr [Mod-Ordner](modding.md#the-mods-folder) ein, neben die anderen Dateien oder in das `expandmdNN.mix` des Mods. Ein `veraui.ini` im [Spielordner](modding.md#the-game-folder) funktioniert auch, mit jedem Mod und ohne; Die eigene Datei des Mods gewinnt. Starten Sie das Spiel neu, nachdem Sie es geändert haben.
 
@@ -31,7 +28,7 @@ Jedes Layout beginnt mit der Originalschnittstelle, die selbst ein in das Spiel 
 - Die Sowjets erhalten die Seitenleiste am unteren Bildschirmrand mit nebeneinander liegenden Feldern und den beiden eigenen Schaltflächen des Layouts, der Spieluhr und einem zweiten Raster mit Aufbaubildern, das immer die Infanterie zeigt.
 - Yuri erhält eine breitere Seitenleiste mit drei Spalten mit Build-Bildern und ohne Schaltflächen oben, weshalb breitere eigene Bilder erforderlich sind, um fertig auszusehen. Seine Timer befinden sich oben rechts auf dem Schlachtfeld und seine Tooltips bleiben in einer Ecke des Bildschirms.
 
-## Ein kleines Beispiel <a id="a-small-example"></a>
+## Ein kleines Beispiel
 
 ```ini
 [Layouts]
@@ -46,7 +43,7 @@ X=33
 
 Dadurch wird das Radar der Alliierten um 4 Pixel nach unten verschoben und die Schaltfläche „Reparieren“ dorthin verschoben, wo die Sowjets sie haben. Alles andere bleibt wie es war.
 
-## Aktualisieren eines älteren Layouts <a id="updating-an-older-layout"></a>
+## Aktualisieren eines älteren Layouts
 
 Das Spiel liest vorhandene Dateien, ohne sie zu konvertieren. Wenn Ihr Mod oder Ihre handbearbeitete Player-Datei die älteren Tasten verwendet, aktualisieren Sie die Abschnitte unter ihrem vorhandenen Layoutnamen. Die Beispiele hier verwenden `Mine`.
 
@@ -64,7 +61,7 @@ Wenn Sie `Type` auf die Originalteile geschrieben haben, können Sie es weglasse
 
 Mit dem alten Befehl **Layout bearbeiten** gespeicherte Positionen lauten bereits `X` und `Y` unter dem Namen des Teils, zum Beispiel `[OwnGDI.Radar]`. Sie gelten weiterhin, wenn das Layout und das Teil ihre Namen behalten. Wenn ein Mod umbenannt wird, aktualisieren Sie diesen Abschnitt in Ihrer Player-Datei oder ziehen Sie den Teil erneut und speichern Sie ihn.
 
-## Welche Seite bekommt welches Layout? <a id="which-side-gets-which-layout"></a>
+## Welche Seite bekommt welches Layout?
 
 `[Layouts]` hat eine Zeile für jede Seite: den Namen der Seite und dann den Namen, den Sie dem Layout geben.
 
@@ -80,7 +77,7 @@ Default=Plain
 - Eine Seite ohne Linie und ohne `Default=` behält die ursprüngliche Schnittstelle bei.
 - Mehrere Seiten können ein Layout verwenden.
 
-## Ein Layout <a id="a-layout"></a>
+## Ein Layout
 
 Ein Layout ist ein Baum aus Teilen. Jeder Teil hat einen Abschnitt, der nach dem Layout und dem Teil benannt ist, mit einem Punkt dazwischen: `[Mine.Radar]`. Seine Schlüssel sind die Eigenschaften des Teils:
 
@@ -95,7 +92,7 @@ Ein Layout beginnt als ursprüngliche Schnittstelle der Seite, die es verwendet.
 
 Alle Zahlen sind Pixel der ursprünglichen Seitenleiste, die 168 breit ist. Die Option „Seitenleistengröße“ im Spiel vergrößert die gesamte Benutzeroberfläche, einschließlich Ihres Layouts.
 
-### Ausgehend von einem anderen Layout oder Teil <a id="starting-from-another-layout-or-part"></a>
+### Ausgehend von einem anderen Layout oder Teil
 
 Der eigene Abschnitt des Layouts, `[Mine]`, enthält einen Schlüssel, `Base=`: das Layout, von dem aus es beginnt.
 
@@ -121,7 +118,7 @@ Y=60
 
 Ein Teil kann auch `Base=` haben: den Namen eines anderen Teils des Layouts. Jeder Schlüssel, den das Teil nicht schreibt, stammt von diesem Teil. Die Registerkarten und Schaltflächen des Originals verwenden es, daher ist `Options` `Diplomacy` mit eigenem Ort, Bild und Befehl.
 
-### Eigene Bilder einer Seite <a id="a-sides-own-pictures"></a>
+### Eigene Bilder einer Seite
 
 Ein Schlüssel mit `@` und den Bildern einer Seite nach ihrem Namen gilt nur für diese Seite: `Art@Yuri=radary.shp` ist der Radarrahmen für Yuri. Die drei sind `Allied`, `Soviet` und `Yuri`; ein Schlüssel ohne `@` gilt für jede Seite, die keine eigene Zeile hat.
 
@@ -174,7 +171,7 @@ SideText@Soviet=255,96,64
 LabelColor=255,255,255
 ```
 
-### Knöpfe und das Geld <a id="buttons-and-the-money"></a>
+### Knöpfe und das Geld
 
 Eine Originaltaste kann einen anderen Befehl geben: `Command=` auf `Diplomacy`, `Options`, `Repair`, `Sell`, `ScrollDown` oder `ScrollUp` nimmt einen beliebigen Namen von [Commands](#commands) an. Ein Klick gibt dann diesen Befehl anstelle des Befehls der Schaltfläche aus; Das Bild und die Art und Weise, wie es angezeigt wird, bleiben unverändert.
 
@@ -192,7 +189,7 @@ Die Geldzahl kann einen anderen Wert aufweisen und an einer anderen Stelle auf i
 
 Beide Schlüssel haben `@` und eine Seite, wie auf den Bildern. Ein Befehl oder ein Wert, den das Spiel nicht hat, behält das Original bei.
 
-## Der Bildschirm <a id="the-screen"></a>
+## Der Bildschirm
 
 Der Bildschirm besteht aus drei großen Teilen:
 
@@ -231,7 +228,7 @@ Parts=Field,Side
 
 Die Tasten sind dann weg, aber ihre Hotkeys funktionieren immer noch. `Field` und `Side` dürfen noch nicht weggelassen werden.
 
-### Eine Seitenleiste oben oder unten <a id="a-sidebar-on-the-top-or-the-bottom"></a>
+### Eine Seitenleiste oben oder unten
 
 Links oder rechts ist die Seitenleiste so hoch wie der Bildschirm und `Width` breit. Oben oder unten ist es so breit wie der Bildschirm und `Height` hoch.
 
@@ -259,7 +256,7 @@ Das Geld, die oberen Tasten und das Radar bleiben in den ersten 168 Pixeln. Das 
 
 Wo kein Teil gezeichnet wird, ist die Seitenleiste schwarz. Größere Bilder von Ihnen füllen es aus.
 
-## Die Teile und wo sie sitzen <a id="the-parts-and-where-they-sit"></a>
+## Die Teile und wo sie sitzen
 
 `X` und `Y` geben an, wo sich die obere linke Ecke eines Teils befindet, gemessen von der oberen linken Ecke des Teils, in dem es sich befindet. Wenn Sie ein Teil verschieben, bewegen sich die darin enthaltenen Teile mit.
 
@@ -318,7 +315,7 @@ Größen, die aus Ihren Bildern stammen:
 - Die Reihen hinter den Baubildern wiederholen sich auf der Höhe von `side2.shp`. Wenn Ihr Bild nicht 50 hoch ist, geben Sie `RowHeight` die gleiche Höhe ein.
 - Ein Bild wird niemals gestreckt. Eine breitere Seitenleiste oder mehr Spalten benötigen breitere eigene Bilder dahinter.
 
-## Teile weglassen <a id="leaving-parts-out"></a>
+## Teile weglassen
 
 `Parts=` auf einem Teil, der andere Teile enthält, gibt an, welches davon es hat. Ein Teil, das nicht in der Liste enthalten ist, wird nicht gezeichnet und erfordert keine Klicks, und die darin enthaltenen Teile werden ebenfalls angezeigt. Die Originallisten sind:
 
@@ -401,7 +398,7 @@ Parts=Messages,Timers,Banner,Powers,Tooltip
 
 Ein Teil, das nicht in der Liste enthalten ist, wird nicht gezeichnet. Das Spiel spielt weiterhin seine Sounds ab und die Chat-Tasten funktionieren weiterhin.
 
-### Tooltips <a id="tooltips"></a>
+### Tooltips
 
 `Tooltip` ist das kleine Textfeld am Cursor. Es befindet sich auf der `Parts=` Liste des Schlachtfelds, darf aber noch nicht weggelassen werden.
 
@@ -464,7 +461,7 @@ Dadurch wird eine Stopp-Schaltfläche in der Seitenleiste und die Spieluhr in de
 - Ein Teil mit einem Abschnitt, aber in keiner `Parts=` Liste wird nicht angezeigt.
 - Ein neues Teil benötigt einen eigenen Namen: nicht `Money`, `Radar` oder einen anderen Originalteil.
 
-### Zeilen und Spalten <a id="rows-and-columns"></a>
+### Zeilen und Spalten
 
 Ein `Row` oder ein `Column` hält Schaltflächen und Texte und platziert sie hintereinander, sodass sie kein eigenes `X` und `Y` benötigen:
 
@@ -511,7 +508,7 @@ Dadurch werden drei Knöpfe nebeneinander in der Mitte des unteren Randes des Sc
 
 Mit einer Zeile können Sie eine eigene Befehlsleiste erstellen. Lassen Sie das Original mit `Parts=Field,Side` auf `Screen` weg und verwenden Sie die eigenen Bilder der Bar: `button00.shp` bis `button10.shp` sind `Team01`, `Team02`, `Team03`, `TypeSelect`, `Deploy`, `AttackMove`, `Guard`, `Beacon`, `Stop`, `PlanningMode` und `Cheer`.
 
-### Weitere Raster mit Baubildern <a id="more-grids-of-build-pictures"></a>
+### Weitere Raster mit Baubildern
 
 Ein `CameoGrid` zeigt die Build-Bilder einer Registerkarte in der Seitenleiste neben dem eigenen Raster der Seitenleiste:
 
@@ -583,7 +580,7 @@ Das Spiel behält alles, was Sie bewegt haben, in einem eigenen `veraui.ini`, im
 - Durch Zurücksetzen und Speichern wird das Layout Ihrer Seite aus Ihrer Datei übernommen: seine Abschnitte und die `[Layouts]` Zeilen, die es benennen, sodass auch eine andere Seite, die dasselbe Layout verwendet, zurückgesetzt wird. Wenn nichts mehr übrig ist, wird die Datei gelöscht. Sie können einen Abschnitt oder die gesamte Datei auch manuell löschen.
 - Das Platzieren der Seitenleiste oder der Befehlsleiste an einer anderen Kante erfolgt nicht durch Ziehen: Schreiben Sie `Hold=` in Ihre Datei.
 
-## Noch nicht <a id="not-yet"></a>
+## Noch nicht
 
 Die integrierte Datei schreibt diese Schlüssel für jedes Originalteil, diese Version kann sie jedoch noch nicht ändern. Sie können sie weglassen oder den Originalwert schreiben. Alle anderen Werte werden übersprungen und das Spiel teilt Ihnen dies mit.
 
@@ -598,7 +595,7 @@ Die integrierte Datei schreibt diese Schlüssel für jedes Originalteil, diese V
 
 Die drei großen Teile halten an ihren Rändern fest: Sie haben kein `X` oder `Y`. Der Befehlsleiste kann weder links noch rechts stehen und ihre Schaltflächen können hier noch nicht geändert werden. Ein Layout kann [buttons, text, rows, columns and grids of build pictures](#adding-buttons-and-text) hinzufügen, aber noch keinen anderen Teiltyp, und ein Abschnitt, der weder ein Originalteil noch einer dieser Teile ist, wird übersprungen.
 
-## Wenn Sie einen Fehler machen <a id="if-you-make-a-mistake"></a>
+## Wenn Sie einen Fehler machen
 
 Ein Fehler in der Datei stoppt das Spiel nie.
 
@@ -617,7 +614,7 @@ Wenn ein Spiel beginnt, wird in einer Meldung die erste Zeile genannt, die über
 
 Großbuchstaben zählen in dieser Datei nicht: `rowheight=` funktioniert wie `RowHeight=`. In den anderen INI-Dateien des Spiels zählen sie.
 
-## Mit Phobos <a id="with-phobos"></a>
+## Mit Phobos
 
 In einem Build mit [Phobos](phobos.md) wählt die [`Sidebar.GDIPositions=`](phobos-sidebar-gdi.md) einer Seite immer noch aus, ob die Seite mit den alliierten oder den sowjetischen Zahlen beginnt. Die Nummern des Layouts stehen dann oben.
 

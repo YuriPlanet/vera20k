@@ -4,16 +4,13 @@ title: "VSCR – VERA Script Language Design Draft (RFC 0002-Entwurf, noch nicht
 lang: de
 ---
 
-# VSCR – VERA Script Language Design Draft (RFC 0002-Entwurf, noch nicht eingereicht) <a id="vscr-vera-script-语言设计草案rfc-0002-草案尚未提交"></a>
-
-[English](../../rfcs/0002-vscr-language.en.md) · [简体中文](../../rfcs/0002-vscr-language.md) · **Deutsch**
+# VSCR – VERA Script Language Design Draft (RFC 0002-Entwurf, noch nicht eingereicht)
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-
 Status: Entwurf (nicht eingereicht, nicht gepusht, noch kein RFC). Geltungsbereich: Eine Mod-Skriptsprache, die aus reinem Text besteht, von der Engine nullkompiliert, interpretiert und ausgeführt wird und die gleiche Host-Semantik wie das Wasm-Modul aufweist.
 
-## 1. Positionierung <a id="1-定位"></a>
+## 1. Positionierung
 
 VSCR ist für Mods gedacht, die „einige Regeln ändern und auf Ereignisse reagieren“: Der Autor schreibt eine `.vscr` Textdatei und fügt sie in den Mod oder die Map ein. Es wird analysiert und statisch überprüft, wenn das Spiel geladen wird. Wenn das Ereignis eintrifft, wird es von der Engine interpretiert und ausgeführt. Es wird nicht versucht, beliebige Algorithmen auszuführen.
 
@@ -23,7 +20,7 @@ VSCR ist für Mods gedacht, die „einige Regeln ändern und auf Ereignisse reag
 
 Grund: Diese unterbrechen entweder den Determinismus/die Archivierung oder verschlingen das Rahmenbudget bei 20.000 Einheiten (siehe §13 vs. RFC 0001 für Budgetmessungen). Mods, die einen neuen Algorithmus benötigen, verwenden das WASM-Modul.
 
-## 2. Datei und Laden <a id="2-文件与加载"></a>
+## 2. Datei und Laden
 
 - Die Erweiterung ist `.vscr`, UTF-8, LF oder CRLF; `//` ist ein Zeilenkommentar und `/* */` ist ein Blockkommentar.
 - Anweisung der ersten Zeile: `script "First Shot Nuke" version 1`. `version` ist die Sprachversion, nicht die Mod-Version; Das Laden unbekannter Sprachversionen wird direkt verweigert und erklärt.
@@ -42,7 +39,7 @@ Budget=100000
 
 Die Karte kann auch ein Segment mit demselben Namen schreiben, `File=` ist relativ zum Kartenverzeichnis; `Stride=` deckt die Schrittgröße von `OnFrame` ab und `Budget=` deckt das Budget für einen einzelnen Callback-Schritt ab.
 
-## 3. Geben Sie ein <a id="3-类型"></a>
+## 3. Geben Sie ein
 
 | Geben Sie | ein Darstellung | Semantik |
 |---|---|---|
@@ -57,7 +54,7 @@ Die Karte kann auch ein Segment mit demselben Namen schreiben, `File=` ist relat
 - Es gibt keine Arrays, Strukturen oder String-Verkettungen; Wenn Sie „mehrere Slots“ benötigen, verwenden Sie das benannte globale/objektbezogene Flag (§9), und es gibt eine Obergrenze für die Anzahl der Slots.
 - Regeln für Handle-Lesevorgänge: `Alive(u)` / `Exists(u)` sind immer sicher; Andere Lesevorgänge von `null` oder verschwundenen Objekten sind Laufzeitfehler (§12), eine stille Rückgabe von 0 ist nicht zulässig.
 
-## 4. Lexikon <a id="4-词法"></a>
+## 4. Lexikon
 
 ```
 ident      := [A-Za-z_][A-Za-z0-9_]*
@@ -71,7 +68,7 @@ keyword    := script | version | void | decide | if | else | for | in | while
 
 Bei Sprachbezeichnern muss die Groß-/Kleinschreibung beachtet werden. Engine-Namen (Typ-IDs, INI-Schlüssel, Abschnittsnamen) werden entsprechend der ASCII-Groß-/Kleinschreibung gefaltet, im Einklang mit der INI-Behandlung von gamemd.
 
-## 5. Ausdrücke <a id="5-表达式"></a>
+## 5. Ausdrücke
 
 Priorität von niedrig nach hoch: `||`, `&&`, `== != < <= > >=`, `+ -`, `* / %`, ein Yuan `! -`, Anruf/Mitglied.
 
@@ -80,7 +77,7 @@ Priorität von niedrig nach hoch: `||`, `&&`, `== != < <= > >=`, `+ -`, `* / %`,
 - Keine implizite Typkonvertierung: `int + Fixed` ist ein statischer Typfehler.
 - Nur integrierte Funktionsaufrufe, keine Benutzerfunktionen (also keine Probleme mit Rekursion/Aufrufdiagrammen). Mehrere Logikelemente werden mithilfe mehrerer Handler ausgedrückt.
 
-## 6. Erklärung <a id="6-语句"></a>
+## 6. Erklärung
 
 ```
 stmt := decl | assign | call ";" | if | for | while | return | break | continue | block
@@ -97,7 +94,7 @@ block := "{" stmt* "}"
 - `while` Es gibt keine statische Obergrenze und das Budget wird zur Deckung der Untergrenze verwendet; Endlosschleife → das Skript wird deaktiviert (§12) und das Spiel geht weiter.
 - `return` hat keinen Wert im `void`-Handler; Es muss einen Wert im `decide`-Handler haben und alle Pfade müssen Rückgabewerte haben (statische Prüfung).
 
-## 7. Handler- und Ereignistabelle (v1 zehn Punkte) <a id="7-handler-与事件表v1-十个点"></a>
+## 7. Handler- und Ereignistabelle (v1 zehn Punkte)
 
 Der Name und die Unterschrift jedes Handlers sind festgelegt; Schreiben nicht implementierter Namen → lädt Fehler und listet verfügbare Namen auf (wird nicht stillschweigend ignoriert). Alle Handler werden im selben Skript in der Deklarationsreihenfolge und in den Skripten in der Ladereihenfolge registriert.
 
@@ -122,7 +119,7 @@ Timing-Regeln (im Einklang mit dem Wasm-Modul, um zukünftige Konflikte zwischen
 
 Nachfolgende Versionen werden `TargetChanged`, `FireAllowed`, `Retaliate`, `DeployAllowed`, `Promoted`, `Cloaked` usw. hinzufügen; Jedes Mal, wenn ein Punkt hinzugefügt wird, müssen der Clearing-Anrufpunkt und mögliche Aktionen in die Tabelle geschrieben werden.
 
-## 8. Host-Funktion (v1-Manifest) <a id="8-host-函数v1-清单"></a>
+## 8. Host-Funktion (v1-Manifest)
 
 Der Namespace verwendet die Form `Owner.Verb`, alle sind integrierte Funktionen und benutzerdefinierte Namen mit demselben Namen werden nicht akzeptiert.
 
@@ -150,14 +147,14 @@ Zwang:
 - Hostnamen, die nicht aufgeführt sind, melden während des Ladezeitraums einen Fehler und werden zur Laufzeit nicht abgedeckt.
 - Zusätzlich zur Anzahl der Schritte zählt jeder Host-Aufruf eine zusätzliche „Arbeitslast“ (gescannte Objekte werden anhand der Anzahl der Objekte berechnet), was mit dem Abrechnungskaliber von wasm übereinstimmt, um zu verhindern, dass ein Anruf das Budget umgeht.
 
-## 9. Staatsmodell <a id="9-状态模型"></a>
+## 9. Staatsmodell
 
 - Skript global: `Global`/`SetGlobal`, der Schlüssel ist der Symbolname und der Wert ist `int`. Beschränkung pro Skript auf 64 Schlüssel, 64-Bit-Werte.
 - Flag pro Objekt: `Flag`/`SetFlag`, Schlüsselsymbolname + `int` Wert; Darf nur an `Unit`/`House` aufgehängt werden, jedes Skript hat eine Obergrenze von 16 Schlüsseln pro Objekt.
 - Timer/Warteschlange: Bei `Stride` zählt nur die auf der Engine-Seite zu liefernde Warteschlange, und das Skript kann keine eigene Uhr erstellen.
 - Alle Staaten umfassen Archivierung, Status-Hashing und Online-Verifizierung (§10).
 
-## 10. Archiv und online <a id="10-存档与联机"></a>
+## 10. Archiv und online
 
 Dem Archiv wird ein neuer Skriptstatus hinzugefügt:
 
@@ -171,44 +168,44 @@ ScriptState {
 - Es wird ein neues Drahtfeld hinzugefügt, das alte Layout wird immer mit Leerzeichen gefüllt und der Skriptstatus wird übertragen (der Schalter ist „kein Skript“), was mit dem `npatch_inputs`-Ansatz von NPatch konsistent ist.
 - Mehrspieler-Lobby: `(name, version, bytes_hash)` des Skript-Slots gibt `multiplayer_rules_digest` ein und gibt einen für Spieler lesbaren Eintragsnamen in `app::rules_parts` („Skript-Inkonsistenz: nuke.vscr Version 2 ≠ 3“); `src/lib/rulesDiff.ts` fügt entsprechende Texterstellung hinzu. Wenn es Unstimmigkeiten gibt, verweigern Sie den Start des Spiels und bleiben Sie nicht hängen.
 
-## 11. Budget und Ausführung <a id="11-预算与执行"></a>
+## 11. Budget und Ausführung
 
 - Das Budget für einen einzelnen Callback-Schritt beträgt standardmäßig `100000` Schritte (konfigurierbar), und das Gesamtbudget pro Frame beträgt `1000000` Schritte; Beide Zahlen werden nach der Messung eingefroren und in das Dokument geschrieben, anstatt im Code verstreut zu sein.
 - Abrechnung: 1 Schritt für Anweisungen, 1 Schritt für Ausdrucksknoten, Hostaufrufe werden basierend auf der Arbeitslast angehängt (Attribut lesen 1, Einzelobjektscan 1 pro Objekt, Aggregation basierend auf der Rückgabegröße).
 - Verarbeitung bei Überschreitung des Budgets: Dieser Rückruf wird **einmal** auf den nächsten Frame verschoben; Wenn der nächste Frame immer noch über dem Budget liegt → verwerfen Sie den Rückruf und zeichnen Sie das Protokoll auf, und das Skript wird nicht deaktiviert. `decide` Klasse über Budget → Den „unveränderten“ Standardwert zurückgeben (`OnTakeDamage` gibt den Originalwert zurück, `OnProductionAllowed` gibt `true` zurück), um sicherzustellen, dass die Engine weiterläuft.
 - Pro Frame werden maximal `4096` Datensätze geliefert; Wenn die Warteschlange voll ist, wird die älteste verworfen und `Notify` dem Host mitgeteilt (nur Einzelmaschine/Host).
 
-## 12. Fehlerbehandlung <a id="12-错误处理"></a>
+## 12. Fehlerbehandlung
 
 - Ladezeitraum: Dateiname, Zeile, Spalte, Fehlercode, lesbare Informationen; Alle Fehler werden gleichzeitig gemeldet (hört nicht beim ersten Fehler auf), bis zu 32 Fehler. Skripte, die nicht geladen werden können, nehmen nicht an diesem Spiel teil und das Spiel meldet „Skript X konnte nicht geladen werden und wurde übersprungen“.
 - Laufzeit: Typfehler können nicht auftreten (statisch geprüft); `null` Dereferenzierung, Division durch Null, Out-of-Bounds-Handle, Budgetüberschreitung → Das Skript ist deaktiviert, die generierten Effekte werden nicht zurückgesetzt, das Spiel fordert einmal dazu auf und schreibt ein Protokoll. Niemals in Panik geraten, niemals das Spiel unterbrechen.
 - Alle externen Daten (INI-Werte, Kartensegmente, Dateien) werden am Ausgang geklemmt: `Budget` wird in `[1000, 1000000]` geklemmt, `Stride` wird in `[1, 450]` geklemmt, übergroße/negative Zahlen werden auf den Standardwert zurückgesetzt und protokolliert.
 
-## 13. Gewissheit <a id="13-确定性"></a>
+## 13. Gewissheit
 
 - Die Rundungsregeln für Ganzzahlumbruch, `Fixed` Sättigung und `util::fixed_math` sind in diesem Dokument eingefroren; Cross-Platform verlässt sich nur auf diese Regeln und verwendet kein `f32/f64`.
 - Befehl: Skript-Ladereihenfolge → wie Dateideklarationsreihenfolge → Warteschlangen-FIFO; Objektübergreifende Ereignisse werden durch serielle Erstellung erstellt. Abfragen werden durch `(距离, creation serial)` unterbrochen.
 - Zufällig: `Random` übernimmt den Wert aus einem unabhängigen Substream, der von `(scenario seed, script slot, frame, handler, 调用序号)` abgeleitet ist, und die Domänenbezeichnung wird von den nativen und wasm-Streams getrennt; Skripte, die `Random` nicht aufrufen, haben keinen Einfluss auf die native Zufallssequenz.
 - Liest keine Wanduhren, liest keine Umgebungsvariablen, verlässt sich nicht auf die Iterationsreihenfolge von `HashMap`; Der Host durchsucht Indizes anstelle der Hash-Durchquerung.
 
-## 14. Beziehung zu wasm <a id="14-与-wasm-的关系"></a>
+## 14. Beziehung zu wasm
 
 - Gemeinsam: Ereignispunkte, Hostsemantik (Eigenschaften/Aktionen/Dekoratoren/Budgetkaliber), Archivbits, Online-Digest-Einträge.
 - Nicht geteilt: Ausführungsmethode (Interpretation vs. Sandbox-Bytecode), Autoren-Toolkette, Leistungsobergrenze.
 - Auf Produktebene kann nur vscr gesendet werden; Wenn wasm in Zukunft verbunden wird, wird anstelle eines zweiten Regelsatzes ein zweites Ausführungs-Backend zur gleichen Hosttabelle hinzugefügt. Auf diese Weise degeneriert „Kann es wasm ersetzen?“ zu „Sollten wir das schwere Algorithmusmodul beibehalten“ und wird nicht zu zwei Sätzen von Semantiken, die miteinander driften.
 
-## 15. Werkzeuge <a id="15-工具"></a>
+## 15. Werkzeuge
 
 - `vscrc` (Prüfer unter `src/bin/`): `--check <file>` Analysieren + statische Prüfung und Diagnose drucken; `--hooks` Listen Sie die in dieser Version verfügbaren Handler- und Hostfunktionen auf; `--hash` Skript-Hash drucken. CI erfordert keinen neuen Workflow, der Checker läuft innerhalb vorhandener Rust-Tests.
 - TextMate-Syntaxdatei (`.vscr` hervorgehoben), mit Dokumenten verteilt.
 - Es gibt 3 Beispielskripte: erste Atombombe, halbierter Schildschaden und regelmäßige Überprüfung der verbleibenden Soldaten, um die Niederlage festzustellen.
 
-## 16. Version <a id="16-版本"></a>
+## 16. Version
 
 - `version 1` Die Schnittstelle ist für dieses Dokument eingefroren. Die kleine Sprachversion fügt nur den Handler-/Hostnamen hinzu und ändert nichts an der Semantik; Die große Version kann die Semantik ändern, und die Dateien der alten Version werden weiterhin gemäß der alten Semantik ausgeführt (die Engine behält zwei Sätze von Interpreterregeln bei oder weigert sich, sie zu laden und zu erklären).
 - Der Skript-Hash deckt die Dateibytes ab; Die Sprachversion und die Hostversion werden verdaut, um „unterschiedliche Semantiken für Skripte mit demselben Namen“ zu vermeiden.
 
-## 17. Beispiel <a id="17-示例"></a>
+## 17. Beispiel
 
 ```c
 script "First Shot Nuke" version 1
@@ -239,7 +236,7 @@ void OnFrame() {
 }
 ```
 
-## 18. Erkennen Sie den Landepunkt <a id="18-实现落点"></a>
+## 18. Erkennen Sie den Landepunkt
 
 - Der Sprachkern befindet sich in der Kernkiste: `src/script/{lexer,parser,ast,check,ir,eval,state}.rs`. Es hat keine externen Abhängigkeiten und kann unter wasm32 kompiliert werden.
 - Sampling-/Verkabelungsverstärker `src/sim/script_host.rs`: Der Besitzer der Sim sorgt für Lesen, Schreiben und Aktionen. Die Skriptseite enthält nur das Handle und kopiert nicht den Status.
@@ -247,7 +244,7 @@ void OnFrame() {
 - Archiv: `sim/snapshot` `ScriptState` hinzugefügt und die Migrationskette wird gemäß dem Präzedenzfall von `npatch_inputs` verarbeitet.
 - Tests: Parser (keine Panik bei fehlerhaften Eingaben), statische Prüfung, Budget (bei Überschreitung verzögern/verwerfen), Determinismus (dasselbe Skript wird zweimal mit demselben Hash ausgeführt), Archiv-Roundtrip, Ablehnung von Online-Digest-Inkonsistenzen, Isolierung von Ladefehlern.
 
-## 19. Meilensteine <a id="19-里程碑"></a>
+## 19. Meilensteine
 
 | Bühne | Inhalt | Größenschätzung |
 |---|---|---|
@@ -257,7 +254,7 @@ void OnFrame() {
 | M4 | Archiv/Hash/Online-Digest + Migration + Fixierung einfrieren | ~400 Zeilen |
 | M5 | Dokumentation, Beispiele, TextMate-Syntax | Dokumentation |
 
-## 20. Ausstehende Probleme <a id="20-待定问题"></a>
+## 20. Ausstehende Probleme
 
 1. `Fixed` Multiplikation und Division werden schließlich von `fixed` durchgeführt. Der Standardpfad der Kiste ist immer noch der vorhandene Pfad von `util::fixed_math` – er muss vor M1 ermittelt werden, sonst wird das plattformübergreifende Hashing instabil.
 2. `OnFrame` Ob standardmäßig geöffnet werden soll (Standard ist einmal pro Sekunde) und ob die tatsächlichen Kosten von `CountUnits` unter 20.000 Einheiten liegen, muss M2 nachtesten, bevor die Budgetzahl eingefroren wird.

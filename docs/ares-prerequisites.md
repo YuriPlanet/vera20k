@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Optional Ares generic prerequisites"
+lang: en
+---
+
 # Optional Ares generic prerequisites
 
 Build with `--features ares` to enable this Rust-native prerequisite subset.

@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Optional Phobos Shields"
+lang: en
+---
+
 # Optional Phobos Shields
 
 Build with `--features phobos` to register `[ShieldTypes]`, bind a techno with

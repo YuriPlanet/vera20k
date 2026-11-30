@@ -4,12 +4,9 @@ title: "Der Skalenmaßstab"
 lang: de
 ---
 
-# Der Skalenmaßstab <a id="the-scale-benchmark"></a>
-
-[English](../scale-benchmark.md) · [简体中文](../zh-CN/scale-benchmark.md) · **Deutsch**
+# Der Skalenmaßstab
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 VERA20k ist für 20.000 Einheiten und 30 Spieler ausgelegt. Dies ist der einzige Kampf, an dem der Anspruch gemessen wird, an der Zeit und den Zahlen.
 
@@ -22,7 +19,7 @@ python -m tools.scale_bench hashes     # equal state hashes across thread counts
 python -m tools.scale_bench sim --pools 4   # only the four-thread tick
 ```
 
-## Die Schlacht <a id="the-battle"></a>
+## Die Schlacht
 
 Der Kampf ist eine Karte, daher spielen der Benchmark und das Spiel dasselbe. `python -m tools.scale_map target/scale/battle30.map --size 250 --starts 30 --battle` schreibt es: die flache 500 x 500-Zellen-Match-Karte mit ihren 30 Starts, Erzen und Bäumen und in ihren eigenen `[TaskForces]`, `[ScriptTypes]`, `[TeamTypes]`, `[Tags]` und `[Triggers]` einer Armee für das Haus, das an jedem Start sitzt ([tools/scale_battle.py](../tools/scale_battle.py) sagt wie, mit den Engine-Fakten, auf die es sich verlässt). Das Spiel lädt es wie jede Gefechtskarte.
 
@@ -37,7 +34,7 @@ Bei einem Durchlauf von 3.000 Bildern enthält die Karte zwischen 20.900 und 23.
 
 `sim-bench --scenario battle` überprüft, ob der Kampf der gemeinte ist: Alle 100 Frames werden die beweglichen Objekte lebendig, verloren und hergestellt ausgegeben, und der Lauf schlägt fehl, wenn ein gemessenes Fenster nichts verliert oder der Kampf unter 20.000 bewegliche Objekte fällt. Eine Änderung, die dazu führt, dass die Armeen aufhören zu kämpfen, kann nicht als schnellerer Tick durchgehen. `python -m tools.run_test_map battle` spielt die gleiche Schlacht im kleinen Format (vier Starts, 60 Einheiten pro Haus, `tests/maps/battle.map`).
 
-## Was ist zeitgesteuert <a id="what-is-timed"></a>
+## Was ist zeitgesteuert
 
 Beide Programme werden mit dem Profil `shipping` erstellt, ebenso wie veröffentlichte Spiele (`cargo build --profile shipping`; das Spiel mit `--no-default-features`).
 
@@ -46,7 +43,7 @@ Beide Programme werden mit dem Profil `shipping` erstellt, ebenso wie veröffent
 
 Jede Figur wird dreimal genommen, jeder Lauf unter der Build-Sperre, die `tools.cargo_run` verwendet, sodass kein kooperierender Cargo-Build daneben läuft. Der Bericht gibt den Median und die Streuung der Läufe an, und der Benchmark schlägt fehl, wenn die Läufe einer Zahl um mehr als 5 % voneinander abweichen. Jeder Lauf des Kampfes muss unabhängig von der Thread-Anzahl mit demselben Status-Hash enden.
 
-## Zahlen <a id="numbers"></a>
+## Zahlen
 
 Gemessen an einem Apple M4 Mac mini (4 Leistungs- und 6 Effizienzkerne, 16 GB).
 
@@ -65,7 +62,7 @@ Der mittlere Tick betrug 84,2 ms und der größte 222 ms; Die 99. Perzentile der
 
 Das Ziel: ein mittlerer Tick von höchstens 15 ms und der 99. Perzentil-Tick, der Vier-Thread-Tick und der Client-Frame jeweils höchstens die Hälfte ihrer Grundlinie.
 
-## Abweichungen vom Sim-Maßstab <a id="sim-scale-deviations"></a>
+## Abweichungen vom Sim-Maßstab
 
 Wenn sich die Engine von gamemd unterscheidet, um diese Zahlen zu erreichen, wird die Differenz neben ihrem Code als Abweichung im Sim-Maßstab (AGENTS.md) aufgezeichnet und hier aufgeführt.
 

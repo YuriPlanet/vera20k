@@ -4,12 +4,9 @@ title: "Optionales Phobos DigitalDisplay"
 lang: de
 ---
 
-# Optionales Phobos DigitalDisplay <a id="optional-phobos-digitaldisplay"></a>
-
-[English](../phobos-digital-display.md) · [简体中文](../zh-CN/phobos-digital-display.md) · **Deutsch**
+# Optionales Phobos DigitalDisplay
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Erstellen Sie mit `--features phobos`, um `[DigitalDisplayTypes]` zu registrieren und numerische Einheiteninformationen in der Nähe der Gesundheitsleiste anzuzeigen. Das Feature folgt Phobos `DigitalDisplayTypeClass` (`src/New/Type/DigitalDisplayTypeClass.{h,cpp}`) und `TechnoExt::ProcessDigitalDisplays`/`GetValuesForDisplay` (`src/Ext/Techno/Body.Visuals.cpp`), die innerhalb von `TechnoClass::DrawHealthBar` an den Hooks `0x6F65D1` (Gebäude) und `0x6F683C` (Mobile) laufen. Die Wertezuordnung befindet sich in `sim::digital_display`; Positionierung, Sichtbarkeit und Zeichnen live in `app::presentation::digital_display`.
 
@@ -71,7 +68,7 @@ DigitalDisplayTypes=            ; List of DigitalDisplayTypes
 DigitalDisplay.Health.FakeAtDisguise= ; boolean; unset inherits [AudioVisual] (true)
 ```
 
-## Wertquelle <a id="value-source"></a>
+## Wertquelle
 
 `sim::digital_display::values_for_display` ist der einzige Eigentümer der Zuordnung von einem Infotyp zu `(value, maximum)`; es liest nur den beibehaltenen Zustand. Die Präsentation überspringt eine Anzeige, wenn der Wert negativ oder das Maximum nicht positiv ist, passend zu Phobos.
 
@@ -86,14 +83,14 @@ DigitalDisplay.Health.FakeAtDisguise= ; boolean; unset inherits [AudioVisual] (t
 - TemporalLife liest `WarpRemaining` aus dem zeitlichen Glied des Kettenkopfes und verwendet `Strength * 10` als Maximum.
 - `PassengerKill` und `AutoDeath` haben keinen Phobos-Besitzer in VERA und ziehen nie.
 
-## Position und Zeichnung <a id="position-and-drawing"></a>
+## Position und Zeichnung
 
 - Mobile Positionen verwenden `GetFootSelectBracketPosition`: ein 8-Pip-Infanterie- oder 17-Pip-Mobilrechteck, dann `Anchor.Horizontal`/`Anchor.Vertical`. Gebäude verwenden `GetBuildingSelectBracketPosition`: die projizierte Dimension2-Kante und den Sechseckscheitelpunkt von `Anchor.Building`.
 - `PixelSelectionBracketDelta` und `BracketDelta` des Schildtyps gelten für beide Zweige. `Offset`, dann `Offset.ShieldDelta` (oder die Standardeinstellung des Schild-Infotyps `0,-10`), dann folgen die Gebäudeanpassungen `Top`/`LeftTop`.
 - Der Text verwendet GAME.FNT, `FullShadow`, einen optionalen schwarzen Hintergrund und das grün/gelb/rote `Text.Color`-Triplett, ausgewählt durch das Gesundheitsverhältnis. Der obere Anker subtrahiert die native Texthöhe von 12 Pixel plus 4 Pixel, wenn ein Schild vorhanden ist.
 - `Shape=` Ziffern verwenden rohe (nicht zentrierte) SHP-Zeichnungen. Ziffern sind die Frames 0-9 (grün), 10-19 (gelb) und 20-29 (rot); Trennzeichen beginnen am 30/32/34. Bei der rechten Ausrichtung werden der Befehl und der Abstand der Zeichen umgekehrt, wie es bei Phobos der Fall ist. `Shape.PercentageFrame=yes` zeichnet stattdessen einen aus dem Verhältnis zugeordneten Frame. Eine fehlende Form- oder Palettendatei protokolliert eine Warnung und greift auf Text zurück.
 
-## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
+## Wo VERA20K es besitzt
 
 - `rules/digital_display.rs` – der `[DigitalDisplayTypes]` Katalog, Enum-Schreibweisen, Standardwerte und `[AudioVisual]` Globals.
 - `rules/object_type.rs` – `DigitalDisplayTypes=`, `DigitalDisplay.Disable=` und `DigitalDisplay.Health.FakeAtDisguise=`.
@@ -106,7 +103,7 @@ DigitalDisplay.Health.FakeAtDisguise= ; boolean; unset inherits [AudioVisual] (t
 
 Es wird kein Simulationsstatus hinzugefügt: Die Funktion besteht aus Regeln plus Zeichnung, sodass beim Speichern das vorhandene Layout vom neuen Katalog in der Prozessregelregistrierung getrennt bleibt. Der Katalog und jede Bindung pro Typ werden unter `phobos-digital-display-v1` gehasht.
 
-## Reste <a id="residuals"></a>
+## Reste
 
 - `HealthBar.Permanent=` ist nicht portiert. Sein `0x6F5E37` Hook führt die Verkleidungsprüfungen durch, fügt einen Shroud-Test hinzu und `HealthBar.Permanent.PipScale`; Bis das landet, werden nur schwebende oder ausgewählte Technos-Shows angezeigt und `ShowType=idle` zeichnet nie.
 - `Shape=` erhält `.shp`, wenn der Name fehlt, wie es beim SHP-Reader von Phobos der Fall ist, aber ein späterer Durchgang, bei dem eine Datei benannt wird, die nicht geladen werden kann, ersetzt das frühere Bild, anstatt es beizubehalten.

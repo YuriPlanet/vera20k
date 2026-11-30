@@ -4,12 +4,9 @@ title: "INI 文件指令"
 lang: zh-CN
 ---
 
-# INI 文件指令 <a id="ini-file-directives"></a>
-
-[English](../ini-directives.md) · **简体中文** · [Deutsch](../de/ini-directives.md)
+# INI 文件指令
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 VERA 扩展了其现有 INI 源选择路径中的内容。 Ares `[#include]` 在游戏中的每个版本中运行，读取 Ares 方式 ([Ares](ares.md))，作为 `ares.mix` 附带的选定 mod； Phobos `[$Include]` 与 `--features phobos` 一起编译。其他游戏和构建将它们视为普通的、未使用的 INI 内容。这些是扩展指令，而不是本机 YR 语法。没有指令的文件保留其本机解析表示、重复部分行为、内容哈希和保存的编码。原始`IniFile`字节解析器和反序列化器从不加载其他文件。
 
@@ -25,7 +22,7 @@ $Inherits=CommonUnit
 Strength=250
 ```
 
-## 优先级和边界 <a id="precedence-and-boundaries"></a>
+## 优先级和边界
 
 - 使用 `--features phobos`，文档的 `[$Include]` 运行并接管其 `[#include]`，就像 Phobos `-Include` 通过在 Ares 挂钩 (gamemd `0x474200`/`0x474314`) 处恢复普通字节所做的那样。在游戏阅读 Ares 的方式中，没有 `[$Include]` 的文档会扩展其 `[#include]`，在 `phobos` 构建中也是如此：VERA 没有 `-Include` 启动开关，而本机一次启动运行一种方言。
 - 包含列表按存储的条目顺序读取，因为 Ares 使用 `INIClass::GetKeyName` (`0x00526CC0`) 遍历它们。 Phobos 迭代该节的 `EntryIndex`、gamemd 的 CRC 查找索引； VERA 也保留了它的存储顺序。看起来数字的键仅提供唯一的名称；他们不会重新排序读取。
@@ -42,7 +39,7 @@ Strength=250
 
 本机词汇规则仍然适用，包括精确的部分/键大小写、省略空值和无条目部分、字节加宽和物理行限制。这故意不移植 mono 的 UTF-8 解析器或更改普通 YR 词法分析以匹配不同的扩展方言。特别是被本机解析器丢弃的空指令部分不能覆盖另一个已解析的部分。深度限制限制主动递归，而不是总图大小或重复 DAG 扩展工作；包含引用限制、32 MiB 包含源预算和扩展文本预算界限都有效。不透明资源别名不是文件系统/符号链接沙箱。可选层保留其现有的错误策略：跳过不可用或失败的 `langrule.ini`、`soundmd.ini` 或 `evamd.ini` 并发出警告，因此这些可选文件之一内的致命 Phobos 包含错误不会中止启动。所需的规则、ART、AI 和地图选择会传播它。原始/无模组完全跳过`langrule.ini`；其可选选择和扩展仅适用于选定的模组。
 
-## 生产一体化 <a id="production-integration"></a>
+## 生产一体化
 
 在游戏中，读取 Ares 方式或 `phobos` 构建，`rules::retail_sources::select_ini` 在将选定的物理快照传输给现有的有序规则所有者之前扩展指令。 `DirectiveOptions::production` 使游戏中的 Ares 方言能够以 Ares 方式读取，而在 `phobos` 版本中，`[$Include]` 可以读取 Phobos 的方言，并且当 Phobos 功能存在时，文档的 `[$Include]` 会取代其 `[#include]` 。该共享条目服务于规则、固定艺术、人工智能、模式/战役定义、声音和 EVA。主题目录使用相同的条目，同时保留其单独的 YR/RA2 播放列表处理。资产支持的地图游戏玩法和元数据在读取其字段之前扩展解码的地图 INI；映射保留现有的物理根源标识，包括 MMX 包装字节。
 
@@ -50,7 +47,7 @@ Strength=250
 
 这一更改不会选择其他游戏根目录、配置任意存档堆栈、移植其他 Ares/Phobos 游戏标签或与任何一个 mod 建立兼容性。没有资产提供者的原始元数据助手仍然是物理读者。它不加载 Ares 或 Phobos DLL。
 
-## 只读探头 <a id="read-only-probe"></a>
+## 只读探头
 
 ```text
 asset ini-expand rulesmd.ini --ra2-dir <YR directory> --strict

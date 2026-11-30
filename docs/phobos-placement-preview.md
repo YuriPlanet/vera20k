@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Optional Phobos placement preview"
+lang: en
+---
+
 # Optional Phobos placement preview
 
 Build with `--features phobos` to draw a building's artwork on the placement

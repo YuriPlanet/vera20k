@@ -4,18 +4,15 @@ title: "Kompatibilität mit Spielerspeichern"
 lang: de
 ---
 
-# Kompatibilität mit Spielerspeichern <a id="player-save-compatibility"></a>
-
-[English](../save-compatibility.md) · [简体中文](../zh-CN/save-compatibility.md) · **Deutsch**
+# Kompatibilität mit Spielerspeichern
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Das Standard-Desktopspiel unterstützt Spielerspeicherungen ab Version 0.3.8. Ein passender Speichervorgang erfolgt über den normalen Loader. Wählen Sie für ein unterstütztes älteres Layout die Datei in einem der Lademenüs aus und wählen Sie „Konvertieren“. Der Speicherdialog wird geöffnet. Der leere Steckplatz ist ausgewählt und die ursprüngliche Beschreibung kann bearbeitet werden. Erstellen Sie damit einen neuen Slot oder wählen Sie einen kompatiblen Speicher aus und bestätigen Sie das Überschreiben. Ältere Speicherungen bleiben als Referenz sichtbar. Bei der Konvertierung wird das Original gesichert und das Ergebnis in der Ladeliste ausgewählt. Wählen Sie „Laden“, um das Spiel fortzusetzen. Nachdem ein Überschreiben während der Konvertierung bestätigt wurde, kann der vorherige Inhalt des Zielslots von `saves/backups/replaced/` wiederhergestellt werden.
 
 Das Laden erfordert die vom Speichern verwendeten Ressourcen. Bei einer konvertierten Speicherung bleiben die gespeicherten verarbeiteten Regeln erhalten, jedoch nicht der Regelauszug des alten Autors: Er wird mit den Regeln und Assets geladen, über die dieses Spiel verfügt, und beim nächsten normalen Speichern wird der aktuelle Auszug aufgezeichnet. Ein Spielstand aus einem modifizierten Spiel sollte mit der gleichen installierten Mod konvertiert werden.
 
-## Ändern des Speicherformats <a id="changing-the-save-format"></a>
+## Ändern des Speicherformats
 
 Vergleichen Sie Quelle und Ziel mit `snapshot-layout --describe`, um die gespeicherten Felder, Typen und der Befehl der Enum-Varianten anzuzeigen. Überprüfen Sie auch deren Bedeutung, da benachbarte Versionen sowohl die Layout-ID als auch die Beschreibung gemeinsam nutzen können. Eine Änderung am Regel-Digest erfordert keinen Konvertierungsschritt: Konvertierte Speicherungen tragen `CONVERTED_RULES_HASH` und überspringen den Vergleich.
 

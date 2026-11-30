@@ -4,12 +4,9 @@ title: "可选配Phobos AI备用电源"
 lang: zh-CN
 ---
 
-# 可选配Phobos AI备用电源 <a id="optional-phobos-ai-spare-power"></a>
-
-[English](../phobos-power-surplus.md) · **简体中文** · [Deutsch](../de/phobos-power-surplus.md)
+# 可选配Phobos AI备用电源
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 这些键使计算机房在规划其基地时保留一些备用电源。它们在每个版本中都可以工作：在规则、模式或地图中键入 Phobos 即可打开游戏中的 Phobos ([the Phobos switch](phobos.md#the-phobos-switch))，并且计算机房中没有 Phobos 时就没有备用电源，就像原始版本一样。
 
@@ -26,14 +23,14 @@ PowerSurplus.ScaleToDrainAmount=0 ; integer
 
 来源：`RulesExt` 读取 `src/Ext/Rules/Body.cpp`（`LoadBeforeTypeData`，钩子 0x679A15）和 `src/Ext/House/Body.cpp` 中的 `HouseExt::CalculatePowerSurplus`，House 构造函数钩子（0x4F6532，同一文件）和 `HouseClass_UpdatePower_AfterBuildings`（0x508D8D，`src/Ext/House/Hooks.cpp`）运行。它写入原始`AI_Choose_Building`在0x4FE6FC..0x4FE71D处取下输出的House字段（+0x160B4）。
 
-## VERA20K 拥有它的地方 <a id="where-vera20k-owns-it"></a>
+## VERA20K 拥有它的地方
 
 - `rules/ruleset.rs` — 三个 `[AI]` 读取及其配置哈希。
 - `rules/phobos_switch.rs` — Phobos是否播放 (`RuleSet::phobos`)。
 - `sim/power_system.rs` — `PowerState::power_surplus` (House+0x160B4) 和它的排水沟，保存在房屋建筑的每个计数中。
 - `sim/ai_base_building.rs` — 发电厂检查。
 
-## 残差 <a id="residuals"></a>
+## 残差
 
 - Phobos 的 `AI.Power` 键及其单位功耗 (`UnitPowerDrain`) 未移植。如果没有它们，Phobos 会计算原件的消耗量并进行原件的检查，就像 VERA 所做的那样。
 - `HouseClass::ComputerTakeover` (0x50A5C0) 也读取备用量。只有原始的空调制解调器断开连接才调用它（0x5F031A），而 VERA 没有它的端口。

@@ -4,18 +4,15 @@ title: "Simulationsthread"
 lang: de
 ---
 
-# Simulationsthread <a id="simulation-thread"></a>
-
-[English](../sim-thread.md) · [简体中文](../zh-CN/sim-thread.md) · **Deutsch**
+# Simulationsthread
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Ziel: Führen Sie die Simulation in einem eigenen Thread aus, damit die Zeichnung ihre Framerate beibehält, wenn ein Tick mehr kostet als das Framebudget. In einem 1v29-Gefecht kostet ein Tick bei etwa 2.000 Objekten etwa 25 ms gegenüber einem 22-ms-Schritt. Als sich Tick und Draw den Hauptthread teilten, sank die Bildrate auf etwa 30. Mit einem eigenen Thread verlangsamt eine langsame Simulation nur die Spielzeit: Die Kamera, der Cursor und die Benutzeroberfläche behalten die Bildrate bei, während sich Objekte einmal pro Tick bewegen, da sie immer ihren aktuellen Zustand zeichnen (`RenderPose`).
 
 Dadurch ändert sich nichts am Gameplay. Jede Phase muss `sim-bench --frame-hashes` Frame für Frame identisch halten.
 
-## Wo der Hauptthread gekoppelt ist <a id="where-the-main-thread-coupled"></a>
+## Wo der Hauptthread gekoppelt ist
 
 Der Ausgangspunkt vor Phase 0; Die folgenden Phasen nehmen sie auseinander.
 
@@ -34,16 +31,16 @@ Der Ausgangspunkt vor Phase 0; Die folgenden Phasen nehmen sie auseinander.
    - Anhalten, Speichern, Laden und Wiederherstellen;
    - Netzabgänge.
 
-## Keine Hindernisse <a id="not-obstacles"></a>
+## Keine Hindernisse
 
 - `SimRuntime` ist `Send`. Eine Assertion zur Kompilierungszeit in `sim/runtime.rs` sorgt dafür, dass dies so bleibt. `src/sim` enthält kein `Rc`; seine `thread_local!`s sind Test- und Trace-Hooks.
 - Die Besitzer der Mid-Tick-Effekte sind ebenfalls `Send`: `SfxPlayer`, `SoundEventQueue`, `MatchSession`, `LiveCommandSession`, `PlanningInputState`, `SelectionState`, `ClientRadarEvents` und `ScenarioPauseClock`. Eine Sonde zur Kompilierungszeit überprüfte dies, als dieser Plan geschrieben wurde. Phase 1 sollte es dahingehend bestätigen, wohin es sie bewegt.
 - Der Haupt-RNG des Prozesses wird außerhalb von Speichern und dem Status-Hash gespeichert. Die Zelle der App (`sim/rng.rs` `MainRng`) ist `Arc<Mutex<_>>` und wird im Haupt-Thread und im Audio-Ausgabe-Thread gezeichnet; Die Simulation besitzt ihr Main als einfaches `SimRng`. Lediglich der Befehl der Präsentationszüge (Stimmen, Laser-Jitter) kann sich von einem Single-Threaded-Lauf unterscheiden.
 - Befehle sind bereits nach Frame geplant, sodass Wiedergabeen und Lockstep nicht davon abhängen, wann der Hauptthread sie übermittelt.
 
-## Planen <a id="plan"></a>
+## Planen
 
-### Phase 0: Beim Zeichnen wird die Simulation nie geschrieben <a id="phase-0-drawing-never-writes-the-simulation"></a>
+### Phase 0: Beim Zeichnen wird die Simulation nie geschrieben
 
 - [x] Die Hauptauslosungen benötigen eine gemeinsame Referenz (`app::state::process_main_draws`).
 - [x] Radar-Geländemarkierungen verlassen die Simulation einmal pro Frame (`SimRuntime::take_radar_terrain_dirty`, `App::drain_radar_terrain_marks`). Der `RadarTerrainBacklog` der Minikarte besitzt Wiedergabesversuche und Bestätigungen.
@@ -51,7 +48,7 @@ Der Ausgangspunkt vor Phase 0; Die folgenden Phasen nehmen sie auseinander.
 - [x] Kein `sim_runtime.as_mut()` verbleibt unter `app/presentation` oder `render`.
 - [x] Das Zeichnen kann die Objekte der Live-Welt nicht erreichen: Es liest den Präsentationsrahmen und die Weltkopie (Phase 2) und Debug-Builds zeichnen jeden Rahmen aus einer Kopie, deren Entitätsspeicher bei einem Lesevorgang in Panik gerät. `render_game` selbst nimmt immer noch `&mut AppState` an.
 
-### Phase 1: ein Häkchen, das keinen App-Status übernimmt <a id="phase-1-a-tick-that-borrows-no-app-state"></a>
+### Phase 1: ein Häkchen, das keinen App-Status übernimmt
 
 Der Host lebt so lange wie der Prozess, wie der Thread, zu dem er wird. Mehrere Besitzer, die ein Tick erreicht, sind Prozessglobale in GameMD, sodass sie den Start und das Laden überleben: Der Prüfsummenring `B04474` ist eins. Ein Wirt, der mit jedem Szenario lebte und starb, konnte sie nicht halten.
 
@@ -77,7 +74,7 @@ Erledigt:
   - Bei einem versteckten 1v29-Client-Lauf mit 600–800 Objekten sank die Frame-Zeit von 22,9 ms auf 14,5 ms und die Renderzeit von 10,5 ms auf 3,7 ms.
   - Das Häkchen nimmt jetzt den größten Teil jedes Frames ein.
 
-### Phase 2: Beim Zeichnen wird eine Momentaufnahme gelesen, niemals die lebendige Welt <a id="phase-2-drawing-reads-a-snapshot-never-the-live-world"></a>
+### Phase 2: Beim Zeichnen wird eine Momentaufnahme gelesen, niemals die lebendige Welt
 
 Drawing liest zwei Dinge, die beide dem Hauptthread gehören, und teilt keinen Speicher mit der Welt, die der Simulationsthread tickt:
 
@@ -100,13 +97,13 @@ Was der Schnappschuss kostet im Hauptthread:
 
 Aktuelle Kosten: siehe Status.
 
-### Phase 3: Ausleihen der Laufzeit <a id="phase-3-lending-the-runtime"></a>
+### Phase 3: Ausleihen der Laufzeit
 
 `SimHost::lend` übergibt die Laufzeit für einen Job an einen persistenten Simulationsthread. Während es abwesend ist, bedient `runtime()` den veröffentlichten Präsentationsrahmen, sodass die Seitenleiste, Tooltips und die anderen Kaltleser das letzte Häkchen sehen, ohne zu warten; Ein Leser, der die Objekte braucht, hält eine Antwort mit der Welt nach Hause (Phase 2). Jede Schreibroute (`write_sim`, `tick_parts`, `install`, `take_runtime`) nimmt zunächst die Laufzeit zurück und wartet auf den Job; sein Ergebnis wartet dann im Host. Eine Panik im Job wird im Hauptthread fortgesetzt.
 
 Ein Spielerbefehl wartet daher auf den Tick im Flug, höchstens einen Tick. Schwere Abfragen können immer noch zu Anfragen führen, die nach dem nächsten Tick beantwortet werden, wenn diese Wartezeit angezeigt wird.
 
-### Phase 4: der Thread <a id="phase-4-the-thread"></a>
+### Phase 4: der Thread
 
 `advance_one_simulation_frame` ist in drei Teile aufgeteilt:
 
@@ -149,7 +146,7 @@ Restbestände:
 - Bei 20.000 Einheiten und 30 Häusern (`sim-bench --scenario march --presentation-frame`) erhöht sich die mittlere Tick-Zeit von 54,0 ms auf 64,6 ms, wenn bei jedem Tick ein Frame beibehalten wird. Der endgültige Hash bleibt unverändert. Ein verliehener Tick gewinnt daher nur dann, wenn der Draw, neben dem er läuft, mehr kostet als sein Rahmen.
 - Ein Tick, dessen Ende nicht ausgeführt wurde, wenn ein Debug-Tool oder ein Ladevorgang die Laufzeit zurücknimmt, behält sein Ergebnis bis zum nächsten Durchgang oder verwirft es, wenn ein Szenario installiert wird.
 
-### Der Browser <a id="the-browser"></a>
+### Der Browser
 
 Die Standardbrowserpakete haben keine Threads und ticken inline. Das Multithread-Paket (`tools/wasm/build.py --threads`, [Wasm guide](wasm.md#multi-threaded-build-experimental)) verleiht Ticks wie der Desktop, aber der Haupt-Thread des Browsers stoppt, wann immer er auf einen anderen Thread wartet, sodass sich zwei Dinge unterscheiden:
 
@@ -164,7 +161,7 @@ Restbestände:
 - Ein Durchgang, der feststellt, dass der Tick läuft, pumpt kein Audio und bedient kein Netzwerk bis zum nächsten, höchstens einen Tick später. Auf dem Desktop bringt die Spur der Zecke diesen Pass sofort.
 - Die Panik eines Poolarbeiters während eines Inline-Ticks führt immer noch dazu, dass sich der Hauptthread in Rayon dreht, sodass die Registerkarte einfriert, anstatt dies zu melden.
 
-## Status (Snapshot rendern, Phasen 2–3) <a id="status-render-snapshot-phases-23"></a>
+## Status (Snapshot rendern, Phasen 2–3)
 
 Fertig: Die Zeichnung liest nur den Präsentationsrahmen und die Weltkopie. Die Welt, in der der Simulationsthread tickt, teilt keinen Speicher mit ihnen (abgesehen vom schreibgeschützten `SimResources`). Entitäten, das Zonenraster, Nebelebenen und Teamskriptdefinitionen können nicht mehr beim Schreiben kopiert werden. Die App und die Simulation nutzen separate Haupt-RNG-Generatoren.
 
@@ -173,14 +170,14 @@ Nicht erledigt:
 - **Snapshot-Kosten.** Das Ziel sind 2 ms pro Tick bei 20.000 Objekten. Gemessen in einem Release-Build auf dem Sim-Bench-Marsch mit 20.000 Einheiten und 30 Häusern auf einer 12-Kern-Maschine. Andere Builds wurden bei einer Auslastung von 30–40 gehalten, dem Teil des Hauptthreads pro verliehenem Tick: Erfassen des Frames 5,0–5,6 ms (Aufzeichnungen und Szenenframe nebeneinander), Synchronisieren der Weltkopie 3,5–3,8 ms, Freigeben des alten Frames 0 ms (1,6–1,9 ms Poolarbeit), insgesamt 8,5–9,4 ms. Der Code vor diesen Änderungen wird daneben ausgeführt: 9,3–10,6 + 2,7–3,0 ms Erfassung, 6,4–7,4 ms Kopieren, 3,4–3,5 ms Freigeben, insgesamt 21,8–24,5 ms. Ein Datensatz ist 1.104 Bytes groß. Die Datensätze werden durch das Lesen von 20.000 im Speicher verstreuten Objekten gebunden: Jedes berührt mehrere Cache-Zeilen seines `GameEntity`. Links: Antwortplatzierung, Beleuchtung und Statusleiste nur für Objekte in der Nähe des Bildschirms (Radarinformationen bleiben für jedes Objekt erhalten).
 - **Der Simulationsthread tickt von alleine**, mehrere Ticks pro Übergabe (der erste Rest von Phase 4), ist die nächste Phase.
 
-## Validierung <a id="validation"></a>
+## Validierung
 
 - `sim-bench --frame-hashes` bleibt vor und nach jeder Phase identisch: 1v29 auf der 30-Start-Karte und Einzelhandel `xmp34u4.map` für Brücken.
 - Wiedergabesdeterminismustests bestehen.
 - Browser (Multithread-Paket): Ein Offline-1v29-Gefecht mit `set_simulation_thread("always")` erfordert kein vorzeitiges Zurücksetzen und akzeptiert Eingaben, und `tools/spawn/run.sh browser` mit `SIM_THREAD=always,0` und `always` endet ohne Desynchronisation.
 - Messen Sie vor Phase 2 die CPU-Auslastung des Clients bei 2.000 Einheiten. Übersteigt die Zeichnung allein das Rahmenbudget, bedarf es eigener Arbeit.
 
-## Wohin ein 30-Häuser-Rahmen gehört <a id="where-a-30-house-frame-goes"></a>
+## Wohin ein 30-Häuser-Rahmen gehört
 
 Gemessen auf der 30-Häuser-Match-Karte (`python -m tools.scale_map target/scale/match30.map --starts 30`, dann `sim-bench --scenario match --map target/scale/match30.map --houses 30 --ticks 300`): 22.142 Live-Objekte, 21.059 KI-Besuche und 18.114 Bodenprozesse pro Frame. Der Release-Build benötigt 52,2 ms pro Frame; Der 45-fps-Schritt benötigt 22 ms.
 
@@ -199,7 +196,7 @@ Innerhalb des Prozesses: Schleife für ausstehende Arbeiten 16.2, Gleis-/Wendeto
 
 Keine einzelne Site kostet 5 ms. Um den Rahmen zu halbieren, ist entweder der Sharding-Durchgang unten oder ein allgemeiner Schnitt in der Arbeit pro Objekt erforderlich. Keine Zeile erreicht alleine den 22-ms-Schritt.
 
-### Inline-Pfadsuchen <a id="inline-path-searches"></a>
+### Inline-Pfadsuchen
 
 95 Suchvorgänge pro Frame laufen inline: 9.147 Erweiterungen und 6,2 ms, davon besitzen 14 Suchvorgänge über 100 µs (die langsamsten 1,6 ms) etwa 5 ms. Nach Standort: Fahren/Schiff 61 Suchen und 4,6 ms, Gehen 14,8 und 0,6, Gehen-Zulassung 19,2 und 1,0, Schweben und verbundene Autos keine. Es handelt sich um unmittelbare Anfragen, einen Missionsauftrag oder einen Fahr-/Versandprozesspfad. Der Umzugsunternehmen benötigt diesen Frame. Eine Verschiebung in den Batch würde also das Verhalten ändern, was beim Batch bereits bei Laufanfragen ohne Warteschlange der Fall ist. `defer_path_search` lehnt etwa 292 Anfragen nach einem Frame ab, aber nur, weil der Foot bereits eine Antwort auf seinen Anspruch hat; Der Schlüssel einer beanspruchten Antwort stimmt 0,4-mal pro Frame nicht überein.
 
@@ -208,7 +205,7 @@ Zwei Versuche, sie zu entfernen, wurden gemessen und rückgängig gemacht:
 - Durch das Zurückstellen nur der Anfragen für die eigene Zelle blieb die Inline-Zählung bei 95 und der Status-Hash wurde geändert.
 - Durch die Beantwortung mehrerer Anfragen pro Fuß und Frame ((`ready` hält einen Slot pro Registrierung, `pending` nicht mehr einen pro Fuß) wurde die Anzahl von 95,2 auf 94,1 und der Frame von 53,8 auf 54,2 ms erhöht und der Status-Hash geändert. Die Ein-Antwort-pro-Fuß-Regel ist nicht das, was diese Suchen inline hält: Von den 298 Slots, die ein Durchgang durchführte, enthielten 202 eine Antwort und 96 waren leer, weil `batched_search` die Anfrage ablehnte (eine Zielumleitung, die eigene Zelle des Fußes, eine `Stopped`- oder `CellEntryUnavailable`-Suche oder kein Ziel). Jeder dieser Füße sucht dann in seinem eigenen Zug, und eine Inline-Suche kostet etwa das Zehnfache des Batches pro Erweiterung, da sie ihre eigenen Code-2-Ketten durchläuft, wobei der Batch bei jeder Suche, die danach fragt, die Kette einer Zelle teilt.
 
-## Geteilter Objektdurchgang, Kosten <a id="sharded-object-pass-costed"></a>
+## Geteilter Objektdurchgang, Kosten
 
 Der Pass (`Simulation::advance_live_object_pass`) durchläuft lebende Objekte in Stable-ID-Befehl, und jede Runde schreibt neben seiner eigenen Entität mehrere Besitzer: die Zellen- und Belegungsaufzeichnungen des Substrats, Geländeobjekte, Produktionswarteschlangen, Nebel und Leichentuch, Schallereignisse, die Gesundheit und den Lebenszyklus einer anderen Entität durch Schaden und Tötungen sowie die Registrierungen des Pfadstapels. Eine Ausnahme bilden die Sichtebenen: Der Pass verschiebt sie bereits und wendet sie parallel an.
 

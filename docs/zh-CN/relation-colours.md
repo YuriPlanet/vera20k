@@ -4,12 +4,9 @@ title: "关系颜色"
 lang: zh-CN
 ---
 
-# 关系颜色 <a id="relation-colours"></a>
-
-[English](../relation-colours.md) · **简体中文** · [Deutsch](../de/relation-colours.md)
+# 关系颜色
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 VERA 功能；原版游戏没有这样的观点。
 
@@ -21,15 +18,15 @@ VERA 功能；原版游戏没有这样的观点。
 - **联盟。** 比赛期间与您结盟的家族会变成绿色，而联盟结束的家族会变成红色。
 - **观察者**没有自己的一面，因此钥匙对他们来说没有任何改变。
 
-## 它是什么和不是什么 <a id="what-it-is-and-is-not"></a>
+## 它是什么和不是什么
 
 - 只有您自己的屏幕发生变化。网络上没有任何内容，其他玩家可以看到自己的颜色，并且回放和保存不受影响。
 - 每场比赛都以真实球员的颜色开始。
 
-## 按键 <a id="keys"></a>
+## 按键
 
 关键是“键盘选项”VERA 类别中的“关系颜色”，可以在那里更改或删除。在键盘文件中，它是`[Hotkey] RelationColors=`，`RelationColors=0` 将其删除。
 
-## 代码 <a id="code"></a>
+## 代码
 
 `src/app/presentation/state.rs`中的`MatchPresentationState::rebuild_relation_color_map`和`relation_house_colors`；三种颜色是`src/rules/house_colors.rs` 中的`RELATION_*` 条目。

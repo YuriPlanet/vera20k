@@ -4,18 +4,15 @@ title: "每种类型的 SHP 建筑调色板"
 lang: zh-CN
 ---
 
-# 每种类型的 SHP 建筑调色板 <a id="per-type-shp-building-palettes"></a>
-
-[English](../ares-building-palettes.md) · **简体中文** · [Deutsch](../de/ares-building-palettes.md)
+# 每种类型的 SHP 建筑调色板
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 在 [Ares](ares.md) 玩的游戏 (`RuleSet::ares`) 中，每个构建都让每个达到的 TechnoType ART `Palette=` 请求加载自己的 SHP 主体调色板并构建 `Buildup=` 框架。没有 Ares 的游戏保留原始兼容性策略：只有请求第一个成功加载的自定义组的类型才能使用该组。失败的请求不能隐藏有效的请求，也不能继承其在任一游戏中的颜色。
 
 固定的 ART 部分是类型的保留规则`Image=`，而不是 ART 图像重定向。本机读取器保留已到达的规则传递中的最后一个非空请求，包括新 ART 调色板为空的图像更改。省略的规则类型部分不会读取它。 `Palette=` 是没有扩展名或剧院后缀的名称； `Palette=custom`在温和的情况下解析`customtem.pal`。现有的容量为32 位的本机名称读取器和PAL 解码器被重新使用。丢失/无效的资源选择现有的普通调色板后备。 `TerrainPalette=yes` 保持建筑主体和 MAKE 的优先级。
 
-## 所有权和生命周期 <a id="ownership-and-lifecycle"></a>
+## 所有权和生命周期
 
 原始[reached binding mechanism](../tools/rules_oracle/techno_palette_binding.md) 拥有保留：NativeRulesRegistryState 将绑定投影到现有的ObjectType 中。它的`custom_palette_name()`是唯一的请求源； ART 安装和图集刷新不会重新读取或从最终映像推断它。共享的 `RuleSet::load_extra_building_palette` 解析请求的名称，或者在调用者提供 None 时选择第一个成功加载的保留名称。其可选的 requests-name 参数仅在启用了 Ares 的情况下才允许不同的组。跨核心和客户端有一种文件查找/解码器实现。
 
@@ -27,7 +24,7 @@ lang: zh-CN
 
 wgpu27 资源模型通过 [BindGroup](https://docs.rs/wgpu/27.0.1/wgpu/struct.BindGroup.html) 绑定具体纹理视图。因此，替换行纹理会重建驻留页面绑定；仅保留行号无法将旧绑定重定向到新存储。所选高度受实际设备 [`max_texture_dimension_2d`](https://docs.rs/wgpu-types/27.0.1/wgpu_types/struct.Limits.html#structfield.max_texture_dimension_2d) 限制，而不是假定的适配器限制。
 
-## 本土证据和边界 <a id="native-evidence-and-boundaries"></a>
+## 本土证据和边界
 
 原始指令标识、主动调用者和复制命令记录在[binding reference](../tools/rules_oracle/techno_palette_binding.md) 中。 TechnoType71582B..715852 读取容量为 0x20 的 ART Palette 并调用 717820。非空名称bind6263D0的组，包括失败文件的空值；空读取会跳过组存储。 Palette loader627590 构建剧院特定的文件名。 GetRemapColour705D70 读取实际类型的组，而 DrawSHP705EC7 则赋予 TerrainPalette 优先权。
 
@@ -35,7 +32,7 @@ Ares hook715857 在 715876 处恢复，消除了原来的成功组限制，而�
 
 这些是主体/调用者和已安装的挂钩控制流发现。没有引入新的本机算术、RNG 绘制、计时器写入或分离调用。 PAL 字节转换保留在现有的经过测试的解码器中。早期原始的多名称缓存/计数/历史残留仍然存在：此实现不会重现缓存退休717840、历史名称基数或没有 Ares 的游戏中多个成功组的原始中止行为。它也没有声明在不同时间绑定到一种类型的两个不同的历史名称保留所有原始缓存对象。所选路径是当前保留的 body/MAKE 和生产者冻结的 DestroyAnim 绑定，包括空读取保留和丢失文件回退。本机 SAV 互操作性仍然超出范围：现有本机自定义组负载可以选择方案 0，而 VERA 自己的快照保留选定的房屋和组。
 
-## 重点回归 <a id="focused-regressions"></a>
+## 重点回归
 
 执行结果必须单独报告；以下是回归覆盖范围，而不是全场景零售/原生像素平价认证。
 

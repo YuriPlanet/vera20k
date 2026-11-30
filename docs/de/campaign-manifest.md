@@ -6,8 +6,6 @@ lang: de
 
 # Kampagnenserien
 
-[English](../campaign-manifest.md) · [简体中文](../zh-CN/campaign-manifest.md) · **Deutsch** · [العربية](../ar/campaign-manifest.md) · [Русский](../ru/campaign-manifest.md) · [Svenska](../sv/campaign-manifest.md) · [ไทย](../th/campaign-manifest.md) · [Türkçe](../tr/campaign-manifest.md)
-
 In `campaigns/<Serie>/campaign.ini` steht, welche Karte zu jeder Mission einer Serie gehört. Dort legst du auch Regeln, Rollen, Routen und die Übergabe an die nächste Mission fest. Für den ersten Versuch reicht eine Karte.
 
 Mit `asset campaign-check` startest du eine Prüfung ohne Raum. Zum Spielen öffnest du einen Raum für eine Person oder für mehrere Spieler mit eigenen Rollen. Für Internetspiel muss die Lobby Kampagnenräume unterstützen. Das normale Menü **Kampagne** verwendet die Kampagnenliste aus `battlemd.ini`.

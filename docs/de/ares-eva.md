@@ -4,12 +4,9 @@ title: "Optionale Ares EVA-Stimmen"
 lang: de
 ---
 
-# Optionale Ares EVA-Stimmen <a id="optional-ares-eva-voices"></a>
-
-[English](../ares-eva.md) · [简体中文](../zh-CN/ares-eva.md) · **Deutsch**
+# Optionale Ares EVA-Stimmen
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Ein Spiel, das `ares.mix` ausliefert, liest in jedem Build ([Ares](ares.md)) zusätzliche EVA-Voice-Tags. Andere Spiele behalten die ursprünglichen drei Stimmspalten und das ursprüngliche Verhalten der Seitenbindung bei.
 

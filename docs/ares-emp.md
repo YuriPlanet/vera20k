@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Ares ordinary ground and powered-tower EMP"
+lang: en
+---
+
 # Ares ordinary ground and powered-tower EMP
 
 This optional chain requires the compile-time `ares` feature. Default builds do

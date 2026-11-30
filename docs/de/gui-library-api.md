@@ -4,12 +4,9 @@ title: "wgpu-gui: reservierte Schnittstellenbibliotheks-API (v6)"
 lang: de
 ---
 
-# wgpu-gui: reservierte Schnittstellenbibliotheks-API (v6) <a id="wgpu-gui保留式界面库-apiv6"></a>
-
-[English](../gui-library-api.en.md) · [简体中文](../gui-library-api.md) · **Deutsch**
+# wgpu-gui: reservierte Schnittstellenbibliotheks-API (v6)
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Status: Entwurf v6. Zu Änderungen gegenüber Version 5 siehe §18. v6 füllt die Lücken in der Typ- und Attributtabelle, die durch die Blindprüfung von v5 entstanden sind, und trifft eine Entscheidung für jede Regel- und Designlücke.
 
@@ -20,13 +17,13 @@ Diese Bibliothek wird aus vera20k extrahiert und verwendet einen beibehaltenen K
 - `docs/interface-layout.md`: Das vom Modulautor verwendete `veraui.ini`-Format, die Schlüsselnamen bleiben lange stabil;
 - `docs/rfcs/0001-wasm-extension-modules*.md`: UI-Baum, Knotentyp und `client_*` Schnittstelle des Client-WASM-Moduls.
 
-## 0. Beweise und Zustimmung <a id="0-证据与约定"></a>
+## 0. Beweise und Zustimmung
 
 - Der Codenachweis stammt aus der schreibgeschützten Analyse des aktuellen `main`, die Zeilennummer wird als `Datei:Zeile` geschrieben und muss vor dem Schreiben überprüft werden.
 - Rust-Signaturen beschreiben nur die Semantik, keinen endgültigen kompilierbaren Code.
 - Der Text verwendet nur die Methoden- und Eigenschaftsnamen, die in den Tabellen in §2.1 und §2.3 aufgeführt sind.
 
-## 1. Ziele und Nichtziele <a id="1-目标与非目标"></a>
+## 1. Ziele und Nichtziele
 
 Ziel:
 
@@ -38,9 +35,9 @@ Ziel:
 
 Nichtziele: Fenster und Ereignisschleifen, Spielregeln und Simulation, Ressourcendekodierung, online, Startvorgang, Seeds und Kartenspeicher.
 
-## 2. Kern-API <a id="2-核心-api"></a>
+## 2. Kern-API
 
-### 2.1 `Gui` und Host-Schleife <a id="21-c16-与宿主循环"></a>
+### 2.1 `Gui` und Host-Schleife
 
 ```rust
 pub struct Gui { /* 节点树, 对话框栈, 动画, 事件队列, 布局表。不持有 GPU 对象 */ }
@@ -122,7 +119,7 @@ Regel:
 - `Gui` enthält keine GPU-Objekte; Der Renderer wird vom Host gehalten und an `draw` übergeben (§12.1).
 - Thread: `Gui` wird nur im UI-Thread verwendet (nicht `Sync`). Der Simulationsthread sendet den Wert über den eigenen Kanal des Hosts an den UI-Thread und ruft dann `bind` oder `set` auf.
 
-### 2.2 Knotentypen `NodeKind` <a id="22-节点种类-c27"></a>
+### 2.2 Knotentypen `NodeKind`
 
 | Kategorie | Zweck | Untergeordneter Knoten (API) | Fokussierbar |
 |---|---|---|---|
@@ -151,7 +148,7 @@ Regel:
 
 Das INI-Layout erlaubt immer noch nur, dass Zeilen und Spalten nicht verschachtelt werden (`interface-layout.md`, „Eine Zeile oder Spalte kann noch keine andere Zeile oder Spalte enthalten“), und der Loader meldet `LayoutProblem` zur Verschachtelung.
 
-### 2.3 Attribut `Prop` und Wert `Value` (vollständige Tabelle) <a id="23-属性-c55-与值-c56完整表"></a>
+### 2.3 Attribut `Prop` und Wert `Value` (vollständige Tabelle)
 
 ```rust
 pub enum Value {
@@ -239,7 +236,7 @@ pub enum Value {
 
 `set` Gibt `Refused::WrongKind` für Werte zurück, die nicht mit dem Typ übereinstimmen. `Command`, `Target`, `Result`, `ActivateOn` können nur mit `Button` verwendet werden. `Result` Die Schaltfläche schließt das Dialogfeld nicht, wenn es leer ist.
 
-### 2.4 Rust-Beispiel: Kontrollkästchen auf der Optionsseite <a id="24-rust-示例选项页的复选框"></a>
+### 2.4 Rust-Beispiel: Kontrollkästchen auf der Optionsseite
 
 ```rust
 let cb = gui.create(NodeKind::Checkbox, Some(page), Owner::Mod)?;
@@ -248,9 +245,9 @@ gui.set(cb, Prop::Checked, Value::Bool(settings.shadows))?;
 // 用户切换后，drain_events() 返回 UiEvent::Changed { node: cb, value: Value::Bool(true), final_: true }
 ```
 
-## 3. Veranstaltung <a id="3-事件"></a>
+## 3. Veranstaltung
 
-### 3.1 `UiEvent` (vollständige Aufzählung) <a id="31-c165完整枚举"></a>
+### 3.1 `UiEvent` (vollständige Aufzählung)
 
 ```rust
 pub enum UiEvent {
@@ -286,7 +283,7 @@ pub enum PointerPhase { Down, Move, Up }
 - `Changed` von `final_` ist `false` für Zwischenwerte im Drag (höchstens einmal pro Frame, §5.7) und `true` für Endwerte. `Checkbox`, `Combo` immer `final_ = true`.
 - Siehe §6.4 für der Befehl von `Dismissed`, `DialogClosed`; Der Befehl der Ereignisse stimmt immer mit der Befehl der Eingaben überein, die sie generiert haben.
 
-### 3.2 Mapping mit RFC-Ereignissen <a id="32-与-rfc-事件的映射"></a>
+### 3.2 Mapping mit RFC-Ereignissen
 
 | RFC-Ereignisse | Bibliotheksveranstaltungen |
 |---|---|
@@ -296,19 +293,19 @@ pub enum PointerPhase { Down, Move, Up }
 | `MapClick` | Wird vom Host verwaltet (§13.3) |
 | `Render` | Frame-Schleife des Hosts (kein Bibliotheksereignis) |
 
-### 3.3 Mapping mit RFC-Knoten <a id="33-与-rfc-节点的映射"></a>
+### 3.3 Mapping mit RFC-Knoten
 
 Die Knotentypen von RFC §7.10 sind alle in §2.2. Es wird empfohlen, zusätzliche Bibliothekstypen (`Panel`, `Dialog`, `ScrollArea`, `Edit`, `Checkbox`, `Combo`, `Trackbar`, `ScrollBar`, `ChatLog`, `Tooltip`, `External`, `Custom` hinzuzufügen v1-Liste der RFCs (Antwort auf offene RFC-Frage 14).
 
-### 3.4 Unterschiede in den Attributen zwischen RFC und INI <a id="34-rfc-与-ini-的属性差异"></a>
+### 3.4 Unterschiede in den Attributen zwischen RFC und INI
 
 - `Clickable`: INIs `Button` ist standardmäßig auf 1 und der Rest auf 0 (wie RFC).
 - `Dismissable`: Wirkt nur auf sichtbare Knoten (§8.4).
 - `Visible`: INI ist nicht verfügbar. Das Verstecken wird immer noch durch „nicht in `Parts=`“ ausgedrückt.
 
-## 4. Stil und Thema <a id="4-样式与主题"></a>
+## 4. Stil und Thema
 
-### 4.1 `Theme` <a id="41-c200"></a>
+### 4.1 `Theme`
 
 ```rust
 pub struct Theme {
@@ -326,11 +323,11 @@ pub struct Theme {
 
 Die Engine stellt das Einzelhandelsthema bereit. Mod-Themen liegen außerhalb des Geltungsbereichs von Version 5 (§17).
 
-### 4.2 Textfarbe <a id="42-文字颜色"></a>
+### 4.2 Textfarbe
 
 `Text.Color` und die Textfarbe der Schaltfläche werden von `Theme` übernommen und der Knoten kann überschrieben werden. Die Statuszeile ändert ihre Farbe (z. B. schlägt die Anmeldung fehl und wird rot): Host-Einstellungen `Color`.
 
-### 4.3 Farbe des Fortschrittsbalkens <a id="43-进度条颜色"></a>
+### 4.3 Farbe des Fortschrittsbalkens
 
 ```rust
 pub struct Segment { pub from: u8, pub to: u8, pub color: Rgba, pub blink: bool }  // 按 Fill 0..100 映射
@@ -338,14 +335,14 @@ pub struct Segment { pub from: u8, pub to: u8, pub color: Rgba, pub blink: bool 
 
 Die grünen, gelben und roten Segmente der Energieleiste in der Seitenleiste sind drei `Segment`. Das Segment von `blink = true` blinkt unter `Anim::Flash` (§9.2). Die Anzahl der Segmente entspricht der Länge von `Segments`; Durchgehende Balken verwenden ein Segment, das 0..100 abdeckt.
 
-### 4.4 Standort der Eingabeaufforderungsbox <a id="44-提示框位置"></a>
+### 4.4 Standort der Eingabeaufforderungsbox
 
 - Hover-Tipp (`Tooltip`): Befindet sich 12 × 16 Pixel unterhalb und rechts vom Zeiger; kippt nach links oben, wenn es das Ansichtsfenster überschreitet; klemmt, wenn es noch außerhalb des Ansichtsfensters liegt. `TooltipDelay` wird später angezeigt.
 - Der Tooltip ist eine Überlagerung und wird von keinem `ScrollArea` abgeschnitten.
 
-## 5. Sammlungskontrollen <a id="5-集合类控件"></a>
+## 5. Sammlungskontrollen
 
-### 5.1 `Item` (Combo und CameoGrid) <a id="51-c211combo-与-cameogrid"></a>
+### 5.1 `Item` (Combo und CameoGrid)
 
 ```rust
 pub struct Item { pub label: String, pub enabled: bool, pub swatch: Option<Rgba>, pub picture: Option<Picture>, pub tooltip: Option<String> }
@@ -358,14 +355,14 @@ pub struct Item { pub label: String, pub enabled: bool, pub swatch: Option<Rgba>
 - `OpenAnywhere` (Bool): Drücken Sie auf eine beliebige Stelle im Feld, um die Liste zu öffnen, nicht nur auf den Pfeilbereich (VERAs Optionsseitenliste).
 - `PopupBottom` (Int): Verschieben Sie die Dropdown-Liste nach oben, sodass ihr unterer Rand nicht tiefer als dieses y ist, aber nicht über den oberen Rand des Fensters hinaus (Esc-Menü von VERA).
 
-### 5.2 `ScrollArea` <a id="52-c224"></a>
+### 5.2 `ScrollArea`
 
 - Wenn der untergeordnete Knoten größer ist, wird er um `ScrollArea` beschnitten; Das `ScrollBar`-Attribut (Standard 1) bestimmt, ob die angehängte Bildlaufleiste gezeichnet werden soll.
 - `Scroll` ist der Pixel-Offset, der Bereich ist `0..content_height − viewport_height`.
 - Das Rad scrollt `ScrollArea` um einen Schritt (Standard 30 Pixel); Die Bibliothek scrollt von selbst und gibt `Scrolled` aus.
 - Jede Zeile der Einstellungsseite ist ein untergeordneter Knoten von `ScrollArea` `Row` (API erlaubt Verschachtelung, INI nicht).
 
-### 5.3 `List` <a id="53-c233"></a>
+### 5.3 `List`
 
 ```rust
 pub struct Column { pub title: Option<String>, pub width: Size, pub align: Align }   // Size 只能是 Px 或 Rest
@@ -383,7 +380,7 @@ pub struct Cell { pub text: String, pub color: Option<Rgba>, pub picture: Option
 - Programmeinstellungen `Selected` geben keine Ereignisse aus.
 - `row_rect(id, row)` Gibt das Rechteck zurück, das das Ansichtsfenster auskleidet (§7.5).
 
-### 5.4 `ChatLog` <a id="54-c255"></a>
+### 5.4 `ChatLog`
 
 ```rust
 pub struct ChatLine { pub text: String, pub color: Rgba, pub expires: Option<Expiry>, pub sticky: bool }
@@ -399,7 +396,7 @@ pub struct Expiry { pub ms: u32, pub clock: Clock }
 - `ChatLog` Nicht fokussierbar, verfügt aber über ein Scrollrad (§8.8).
 - `chat_clear(id)` Alle Zeilen löschen und `Dropped` auf Null zurücksetzen.
 
-### 5.5 `CameoGrid` <a id="55-c273"></a>
+### 5.5 `CameoGrid`
 
 | Eigenschaften | Beschreibung |
 |---|---|
@@ -417,28 +414,28 @@ pub struct Expiry { pub ms: u32, pub clock: Clock }
 - `GridClicked` Wird beim Drücken ausgesendet und trägt die Taste (der Abbruch durch Rechtsklick wird vom Host übernommen).
 - Das Scrollrad wird von der Bibliothek verwaltet: Die Bibliothek aktualisiert `Scroll` und gibt `GridWheel` aus.
 
-### 5.6 `Bar` <a id="56-c313"></a>
+### 5.6 `Bar`
 
 - `Segments` (§4.3), `Fill` (0..100), `Bind` (Bindungsname, §7.4), `Smooth` (Millisekunden). Die Anzahl der Segmente entspricht der Länge von `Segments`.
 - Zeichnung (`vera20k_gui::shell::bar`, Originalversion 0x0064A7B0): `Background` ist der Ein-Pixel-Außenrahmen (Standard 255,0,0), `Color` ist der Abstand darauf (Standard weiß; das Dialogfeld wird mit der Farbe des Host-Stils gezeichnet), der Abstand ist um 2 Pixel verkleinert und mindestens 6 Pixel breit, `Fill` ist standardmäßig eingestellt 100. Die Zeichnungsliste des HUD und die Zeichnung des Host-Dialogfelds haben nur diese Bedeutung.
 - Batterieleiste: `Bind = "PowerRatio"`. Der Host berechnet das Verhältnis von `Power` zu `Drain` und bindet es an eine ganze Zahl (0..100). Die Bibliothek ist sich der Existenz von Power and Drain nicht bewusst.
 - Glättung: `Bind` Zielwert festlegen; Die Bibliothek verschiebt den angezeigten `Fill` innerhalb von `Smooth` Millisekunden vom aktuellen Wert auf den Zielwert. Die Animation wird intern von der Bibliothek gestartet und der Host beteiligt sich nicht. Wird sofort angezeigt, wenn `Smooth = 0`. Die gebundene Leiste akzeptiert `Anim::Fill` nicht (gibt `Refused::Locked` zurück), daher besteht kein Konflikt zwischen den beiden. Der ursprüngliche Batteriebalken ist CdTimer-gestuft, im Gegensatz zur linearen Glättung, die als bekannter Unterschied aufgeführt ist (§16).
 
-### 5.7 `Trackbar` und `ScrollBar` <a id="57-c332-与-c333"></a>
+### 5.7 `Trackbar` und `ScrollBar`
 
 - `Trackbar` Horizontal zeichnen; `ShowValue = true` Zeigt den aktuellen Wert (Format ist eine Ganzzahl) auf dem Schieberegler an. `ShowValue = false` Wenn keine Wertkarte vorhanden ist, belegt die Spur das gesamte Fenster (`0x4AC` ist auf 0 gesetzt).
 - `Changed` wird während des Ziehens höchstens einmal pro Frame ausgegeben (`final_ = false`), und `final_ = true` wird beim Loslassen ausgegeben.
 - Tastatur: Verwenden Sie die linke und rechte Richtungstaste, um ein `Step` zu subtrahieren oder zu addieren und `Changed` (`final_ = true`) auszugeben.
 
-### 5.8 `Checkbox` <a id="58-c344"></a>
+### 5.8 `Checkbox`
 
 - Leertaste (Fokus auf `Checkbox`) schaltet `Checked` um und sendet `Changed` (`final_ = true`).
 - Wenn Sie auf den Schalter klicken, wird auch `Changed` ausgegeben.
 - `HitRect` (Rect, jeder interaktive Knoten): der vom Zeiger getroffene Bereich, der `Rect` ersetzt. Hat es `Checkbox` ein Umschalten, wenn irgendwo darin gedrückt wird (VERAs Esc-Menüzeile), andernfalls akzeptiert nur das 18x18-Symbol oben links das Drücken (`0x006163A0`).
 
-## 6. Dialogfelder, Modalboxen und Meldungsboxen <a id="6-对话框模态框与消息框"></a>
+## 6. Dialogfelder, Modalboxen und Meldungsboxen
 
-### 6.1 `NodeSpec`, `DialogSpec` <a id="61-c354c355"></a>
+### 6.1 `NodeSpec`, `DialogSpec`
 
 ```rust
 pub struct NodeSpec {
@@ -476,7 +473,7 @@ pub enum Side { Left, Right, Above, Below }
 - `default_button`, `cancel_button`, `initial_focus` sind lokale Namen und werden beim Drücken in `NodeId` aufgelöst. Wenn der Name nicht existiert, gibt `push_dialog` `Refused::NoSuchName` zurück.
 - Die Position von `Beside` und `Near`: Drücken Sie zuerst `side` und `offset`, um sie zu platzieren; Wenn es über das Sichtfenster hinausgeht, drehen Sie es auf die andere Seite. Wenn es immer noch außerhalb des Ansichtsfensters liegt, klemmen Sie es fest. Das `target` von `Near` muss ein vorhandener Knoten sein; Das Rechteck von `Beside` wird beim Pushen erhalten und danach nicht mehr befolgt (nachdem die Liste gescrollt wurde, sollte der Host erneut pushen oder stattdessen `Near` verwenden).
 
-### 6.2 Taste `Result` und automatische Abschaltung <a id="62-按钮的-c370-与自动关闭"></a>
+### 6.2 Taste `Result` und automatische Abschaltung
 
 - Wenn die Schaltfläche mit `Result` aktiviert ist: `Activated` wird ausgegeben; Wenn das `AutoClose` im Dialogfeld 1 ist, wird das Dialogfeld sofort mit dem `Result` geschlossen (Ausgabe von `DialogClosed`).
 - Schaltflächen ohne `Result` geben nur `Activated` aus und das Dialogfeld wird nicht geschlossen. Der Host kann dann `pop_dialog` aufrufen.
@@ -488,19 +485,19 @@ pub enum Side { Left, Right, Above, Below }
 - Es gibt kein separates Ereignis für das Öffnen des Bildschirms: Der Rückgabewert von `push_dialog` ist, dass das Öffnen abgeschlossen ist. Arbeiten, die nach der Eröffnung erledigt werden müssen, werden vom Gastgeber nach dem Anruf durchgeführt.
 - Alle Schaltflächen des Meldungsfelds (§6.5) haben `Result` und `AutoClose` ist 1.
 
-### 6.3 `DialogClosed` und Werteschnappschuss <a id="63-c395-与值快照"></a>
+### 6.3 `DialogClosed` und Werteschnappschuss
 
 - Wenn das Dialogfeld geschlossen wird (automatisch oder `pop_dialog`), sammelt die Bibliothek zunächst `values`: alle lokalen Namen im Dialogbaum. Die aktuellen Werte von `Edit` (`Text`), `Checkbox` (`Bool`), `Trackbar`, `Combo`, `List` (`Selected`, `Int`); Schließen Sie ausgeblendete und deaktivierte Knoten ein, schließen Sie Knoten anderer Dialogfelder aus, geben Sie dann `DialogClosed { result, values }` aus und entfernen Sie schließlich die Knoten des Dialogfelds.
 - Der Host muss das Textfeld vor dem Schließen nicht mehr lesen (das Problem „Text geht beim Schließen verloren“ in Version 4 wurde behoben).
 - Nach dem Schließen werden die IDs in `dialog_root` und `named` ungültig (kehren zu `Stale` zurück).
 
-### 6.4 Befehl der Eingabe und des Schließens <a id="64-输入与关闭的顺序"></a>
+### 6.4 Befehl der Eingabe und des Schließens
 
 - Externes Drücken von `Popup` (der Zeiger wird gedrückt, nicht innerhalb des Rechtecks ​​des Dialogfelds): Die Bibliothek sendet nacheinander `Dismissed { node: popup_root }`, `DialogClosed { result: Cancel }` aus und übergibt das Drücken dann zur Verarbeitung an die untere Ebene (das Ereignis liegt später). Der Host kann neues `Popup` pushen, während er `DialogClosed` verarbeitet.
 - Äußeres Pressen von `Modal` und `Page`: verbraucht, nicht durchdrungen.
 - Nur das obere Dialogfeld akzeptiert Tastatur- und Zeigereingaben. Alle Ebenen unterhalb von `Modal` ignorieren die Eingabe. `Page` Ersetzt die Seite über dem unteren Rand des Stapels und hat keinen Einfluss auf `Modal`.
 
-### 6.5 `ModalResult` und `message_box` <a id="65-c421-与-c422"></a>
+### 6.5 `ModalResult` und `message_box`
 
 ```rust
 pub enum ModalResult { Ok, Cancel, Yes, No, Custom(u16) }
@@ -517,13 +514,13 @@ pub enum MsgKind { Info, Warning, Error, Question }
 - Das Literal ist ein Lokalisierungsschlüssel oder Literal. Der zu buchstabierende Text, z. B. der Seed-Name, wird vom Host zunächst in Literalwerte buchstabiert.
 - Langer Text: `Wrap = true`, die Höhe erhöht sich auf `MaxHeight` und darüber hinaus erscheint `ScrollArea`.
 
-### 6.6 Hintergrundverdunkelung <a id="66-背景压暗"></a>
+### 6.6 Hintergrundverdunkelung
 
 `Backdrop::Dim(alpha)` Zeichnen Sie ein halbtransparentes Rechteck, das das Ansichtsfenster darunter abdeckt `Modal`.
 
-## 7. Layout, Bindung und Datenfluss <a id="7-布局绑定与数据流"></a>
+## 7. Layout, Bindung und Datenfluss
 
-### 7.1 Datenfluss <a id="71-数据流"></a>
+### 7.1 Datenfluss
 
 ```
 宿主游戏状态 ──set / bind──► 节点树 ──layout──► 矩形 ──draw──► 渲染器
@@ -534,7 +531,7 @@ pub enum MsgKind { Info, Warning, Error, Question }
 - Der Host ruft nach jedem Simulationsupdate `bind` oder `set` auf. Die Bibliothek fragt den Hoststatus nicht ab.
 - Die `Items`, `ItemProgress`, `ItemReady` des Schöpfungsgitters werden vom Host festgelegt. Spieler können sie nicht über die Benutzeroberfläche ändern.
 
-### 7.2 Positionierungsregeln <a id="72-定位规则"></a>
+### 7.2 Positionierungsregeln
 
 Die Position jedes Knotens wird durch einen der folgenden Faktoren bestimmt, mit einer Priorität von hoch nach niedrig:
 
@@ -558,7 +555,7 @@ pub enum Space { Dlu, Logical, Screen }
 - Seitenleiste ändert Kanten: `set(sidebar, Prop::Hold, ...)` Wird zur Laufzeit wirksam, Bibliotheks-Relayout (§11.2).
 - Die Verschiebung der Animation verwendet `OffsetX`, `OffsetY` (§9.2) und `Anchor` ändert sich nicht.
 
-### 7.3 Abmessungen <a id="73-尺寸"></a>
+### 7.3 Abmessungen
 
 ```rust
 pub enum Size { Px(i32), Rest, Auto }
@@ -569,7 +566,7 @@ pub enum Size { Px(i32), Rest, Auto }
 - `Auto`: Drücken Sie Text oder Bild.
 - `Auto` kann nicht für Spaltenbreiten von `List` verwendet werden (nur Px oder Rest).
 
-### 7.4 Bindung <a id="74-绑定"></a>
+### 7.4 Bindung
 
 ```rust
 pub enum BoundValue { Text(String), Int(i32), Time(GameTime), Credits(i64), Power(i32), Drain(i32), Count(u32) }
@@ -580,15 +577,15 @@ pub enum BoundValue { Text(String), Int(i32), Time(GameTime), Credits(i64), Powe
 - Timer: `Timers` sind `Column`; Jeder Timer ist `Row` und besteht aus einem `Text` (Label, `Label`) und einem `Text` (Wert, `Bind = "Timer.<n>"`, `Format`). API erlaubt (§2.2); INI zeigt nur numerische Werte an (§13.1).
 - `Value=Credits` im Layout entspricht `Text.Bind = "Credits"` und der Host ist für `bind("Credits", ...)` verantwortlich.
 
-### 7.5 Positionierung des Popup-Fensters <a id="75-弹窗定位"></a>
+### 7.5 Positionierung des Popup-Fensters
 
 - Zeigen Sie auf die Listenzeile: `row_rect(list, row)` Holen Sie sich das Rechteck, `DialogAnchor::Beside { rect, side: Right, offset: 4 }`.
 - Zeigender Knoten: `DialogAnchor::Near`.
 - Zentriert: `DialogAnchor::Center`.
 
-## 8. Input und Fokus <a id="8-输入与焦点"></a>
+## 8. Input und Fokus
 
-### 8.1 Eingabeereignisse <a id="81-输入事件"></a>
+### 8.1 Eingabeereignisse
 
 ```rust
 pub enum InputEvent {
@@ -606,7 +603,7 @@ pub enum ImeEvent { Preedit { text: String, cursor: Option<(usize, usize)> }, Co
 - `Key` ist die eigene Enumeration der Bibliothek (konsistent mit dem RFC-Schlüsselnamen).
 - Vorbearbeiteter IME-Text ist in `Edit` unterstrichen; `focus_rect()` gibt die Position des Kandidatenfensters an.
 
-### 8.2 Zeitpunkt der Tastenaktivierung <a id="82-按钮的激活时机"></a>
+### 8.2 Zeitpunkt der Tastenaktivierung
 
 - Standard `ActivateOn::Release`: wird ausgegeben, wenn das Drücken und Loslassen auf denselben Knoten fällt `Activated`.
 - `ActivateOn::Press`: Wird beim Drücken ausgegeben (Seitenleistenschaltfläche, Erstellungsraster, Registerkarte).
@@ -615,18 +612,18 @@ pub enum ImeEvent { Preedit { text: String, cursor: Option<(usize, usize)> }, Co
 pub enum ActivateOn { Release, Press }
 ```
 
-### 8.3 Programmierung und Benutzerbedienung <a id="83-程序化与用户操作"></a>
+### 8.3 Programmierung und Benutzerbedienung
 
 - Benutzeraktionen (Klick, Tastatur, Ziehen) geben Ereignisse aus.
 - Das von `set` `Selected`, `Checked`, `Pos`, `Fill`, `Items`, `Rows`, `Toggled`, `Text` (`Edit`) geänderte Programm gibt keine Ereignisse aus. `TextChanged` Wird nur durch Benutzereingabe generiert.
 
-### 8.4 Fokusbereich <a id="84-焦点范围"></a>
+### 8.4 Fokusbereich
 
 - Der Fokus existiert in zwei Situationen: im Dialogfeld oben im Stapel (der anfängliche Fokus ist `initial_focus`, andernfalls ist es der erste fokussierbare Knoten); oder `Edit` vom Host über `set_focus` festgelegt (z. B. Chat-Eingabe, auch wenn kein Dialogfeld vorhanden ist). Keine anderen Knoten im HUD können den Fokus erlangen. Wenn kein Dialogfeld vorhanden ist und kein Fokus auf `Edit` liegt, wird Tab nicht verwendet.
 - Tab-Befehl: Vorbestellungsdurchlauf innerhalb des Dialogfelds oben im Stapel, einschließlich nur sichtbarer, aktivierter und fokussierbarer Knoten. `Shift+Tab` Rückwärts. Die Tabulatortaste ändert nur den Fokus.
 - Wenn der Fokusknoten entfernt wird oder unsichtbar wird, verschiebt sich der Fokus auf den nächsten fokussierbaren Knoten (oder keinen).
 
-### 8.5 Tastaturregeln <a id="85-键盘规则"></a>
+### 8.5 Tastaturregeln
 
 - `Enter`:
   - Konzentrieren Sie sich auf `Button`: aktivieren Sie es;
@@ -640,7 +637,7 @@ pub enum ActivateOn { Release, Press }
   - Der Rest: `EscapePolicy`. `Cancel` aktiviert `cancel_button` (falls nicht vorhanden, wird `Cancel` geschlossen und zurückgegeben); `Ignore` verbraucht Eingaben, führt aber nichts aus; `Dismiss` gibt `Dismissed` aus und schließt.
 - Richtungstasten: `Trackbar`, `ScrollBar` Links und rechts subtrahieren und addieren; `Combo` Auswahl nach oben und unten ändern (`final_ = true`); `List` Nach oben und unten scrollen (§5.3).
 
-### 8.6 `InputResult` und Hierarchie <a id="86-c565-与层次"></a>
+### 8.6 `InputResult` und Hierarchie
 
 - `input()` gibt `consumed` zurück.
 - Host-Regeln (§14.2): Von der Bibliothek verbrauchte Ereignisse werden nicht mehr an den Spiel-Hotkey weitergeleitet; Nicht verbrauchte Ereignisse kommen ins Spiel.
@@ -653,7 +650,7 @@ pub enum ActivateOn { Release, Press }
   - Wenn kein Dialogfeld vorhanden ist und der Fokus nicht auf `Edit` liegt, werden die Navigationstasten nicht belegt.
 - Im Layoutbearbeitungsmodus (§11.6) verbraucht die Bibliothek alle Zeigerereignisse und Esc.
 
-### 8.7 Zeiger erfassen, ziehen und verlassen <a id="87-指针捕获拖动与离开"></a>
+### 8.7 Zeiger erfassen, ziehen und verlassen
 
 - `PointerDown` Nach dem Erreichen eines Knotens erfasst der Knoten den Zeiger bis `PointerUp`.
 - `Movable` Knoten (nur Bearbeitungsmodus): Move gibt `Dragged` aus, wenn er gedrückt wird, und die Position wird von der Bibliothek aktualisiert.
@@ -661,17 +658,17 @@ pub enum ActivateOn { Release, Press }
 - Die Maus verlässt den Knoten und sendet `PointerLeave`.
 - Treffertest: Nehmen Sie die letzte Zeichnungsreihenfolge unter den Knoten, die den Punkt abdecken, sichtbar, interaktiv und `HitTest = 1` (letzte Zeichnungspriorität) sind.
 
-### 8.8 Walze <a id="88-滚轮"></a>
+### 8.8 Walze
 
 - Der Host wandelt Pixelinkremente in Zeilen um (eine Zeile alle 30 Pixel, begrenzt auf ±3, `app/handler.rs` Radverarbeitung, Analysebericht ergibt ungefähr `:1916`).
 - Wenn es auf `ScrollArea`, `ChatLog`, `List`, `CameoGrid` fällt, wird es vom Knoten verarbeitet; andernfalls wird es nicht verbraucht.
 
-### 8.9 Geltungsbereich von `Enabled` <a id="89-c591-的作用范围"></a>
+### 8.9 Geltungsbereich von `Enabled`
 
 - `Enabled = 0` Wirkt auf einen Knoten und seinen gesamten Unterbaum: Interaktive Knoten im Unterbaum erhalten keine Eingaben und werden grau angezeigt.
 - Wenn ein Dialogfeld oder Panel deaktiviert ist, können seine Schaltflächen nicht aktiviert werden, aber Esc funktioniert weiterhin als `EscapePolicy` (das Deaktivieren betrifft nur interaktive Knoten, nicht das Schließen des Dialogfelds selbst).
 
-### 8.10 Chromschicht (implementiert) <a id="810-chrome-层已实现"></a>
+### 8.10 Chromschicht (implementiert)
 
 Die eigenen residenten Steuerelemente des Hosts (Schaltflächen in der Seitenleiste des Spiels, Erstellungsraster, Befehlsleiste, Timer-Dock, Schaltflächen zum Hinzufügen von Layouts, Superwaffenspalte, Schlachtfeld und Radarempfangsbereich) werden auf der Chrome-Ebene platziert: `Button`-Knoten unter der Wurzel eines Baums `Dialog`, der sich unter allen Dialogfeldern befindet. Die Regeln sind die Regeln der ursprünglichen Gadget-Liste.
 
@@ -710,16 +707,16 @@ Routing (nur wenn kein Dialog die Chrome-Ebene überschreibt):
 
 Die Drückreihenfolge der Seitenleiste und der Befehlsleiste wird vom Host beibehalten, sodass das richtige Steuerelement ausgewählt wird, wenn sich die Schaltflächenbilder überlappen. Siehe [Eingaberouting im Match](../src/app/input/chrome_input.rs) und [Treffertests](../gui/src/chrome_tests.rs).
 
-## 9. Animation und Zeit <a id="9-动画与时间"></a>
+## 9. Animation und Zeit
 
-### 9.1 Zwei Uhren <a id="91-两个时钟"></a>
+### 9.1 Zwei Uhren
 
 - `Clock::Ui`: Wandzeit, verwendet für Schweben, Blinken, Aufforderungsverzögerung, wörtliche Anzeige und Menügleiten.
 - `Clock::Game`: Spielzeit (gestoppt, wenn pausiert), wird für Timer, Energieleiste, Erstellungsfortschritt, Chat-Ablauf (optional) verwendet.
 
 `update(ui_now, game_now)` Wird bei jedem Frame aufgerufen.
 
-### 9.2 Animation <a id="92-动画"></a>
+### 9.2 Animation
 
 ```rust
 pub enum Anim {
@@ -746,18 +743,18 @@ pub struct RetailWave { pub tick_ms: u32, pub tail_ticks: u32, pub ramp_steps: u
 - Takt und Schrittlänge folgen der Originalversion: Menüfolie 30 Millisekunden, 6 Tailbeats, 6 Verlaufsschritte (`ui/shell/slide.rs` über `:29-34`); Titel wörtlich `step_ms=30, step_chars=1`; Statuszeile `step_ms=15, step_chars=3` (`ui/shell/static_reveal.rs:13`).
 - `cancel_anim(id)` Abbrechen, ohne Abschlussereignis auszugeben.
 
-### 9.3 Schwebeblitz <a id="93-悬停闪烁"></a>
+### 9.3 Schwebeblitz
 
 `Button` Das Flackern beim Schweben wird automatisch von `Theme.hover_flash_hz` gesteuert und kann nicht für einzelne Schaltflächen ausgeschaltet werden (Themenwert wird global wirksam). `Anim::Flash` Wird nicht für Schaltflächen verwendet.
 
-## 10. Lesen von Ereignissen <a id="10-事件的读取"></a>
+## 10. Lesen von Ereignissen
 
 - Der Host ruft `drain_events()` einmal pro Frame auf und erhält `Vec<UiEvent>` in der Befehl des Auftretens.
 - Ereignisse innerhalb desselben Frames können auf gelöschte Knoten verweisen. Der Host verwendet die Algebra von `find`, `get` oder `NodeId`, um zu bestimmen, ob sie noch gültig ist.
 
-## 11. Layout und Bearbeitung <a id="11-布局与编辑"></a>
+## 11. Layout und Bearbeitung
 
-### 11.1 Struktur und Schlüssel von Layoutdateien <a id="111-布局文件的结构与键"></a>
+### 11.1 Struktur und Schlüssel von Layoutdateien
 
 ```ini
 [Layouts]
@@ -794,25 +791,25 @@ Zulässige Werte für INI `Type` (vollständige Tabelle):
 
 Korrespondenz zwischen INI-Schlüsseln und Attributen: `Art` → `Picture` (Button, Bild, Dekoration); `Rows` → `GridRows` im Raster, nicht anwendbar in der Liste; `Columns` → `Columns` (Anzahl der Spalten im Raster); `Movable=yes|no` → `Movable` (Standard: Seitenleiste `Credits`, `Top`, `Radar`, `Middle`, `Cameos`, `Power` und Battlefield `Messages`, `Timers`, `Banner`, Liste bearbeiten von `interface-layout.md`).
 
-### 11.2 Wert von `Hold` <a id="112-c709-的取值"></a>
+### 11.2 Wert von `Hold`
 
 Neun Positionen (`TopLeft`, `Top`, `TopRight`, `Left`, `Middle`, `Right`, `BottomLeft`, `Bottom`, `BottomRight`) oder vier Seiten (Seitenleisten `Left`, `Right`, `Top`, `Bottom`). INI unterscheidet nicht zwischen Groß- und Kleinschreibung. Die `Left`, `Right` Kanten der Seitenleiste: untergeordnete Knoten sind vertikal gestapelt (`Column`); die Kanten `Top`, `Bottom`: Die untergeordneten Knoten sind horizontal angeordnet (`Row`).
 
-### 11.3 So schreiben Sie die Größen-INI <a id="113-尺寸的-ini-写法"></a>
+### 11.3 So schreiben Sie die Größen-INI
 
 - `Rest` wird nur verwendet, wenn die Dokumentation dies zulässt; anderswo ist es `LayoutProblem`.
 
-### 11.4 `Field` <a id="114-c731"></a>
+### 11.4 `Field`
 
 - `Field` ist ein Knoten im `Screen` Raum. Die Größe ist der im Ansichtsfenster verbleibende Platz abzüglich der Seitenleiste und der Befehlsleiste.
 - Untergeordnete Knoten: `Messages` (`ChatLog`), `Timers` (`Column`), `Banner` (`Text`, `Space { Screen, Middle }`), `Powers` (`Column`’s `Button`).
 - Die Bannerzentrierung unterliegt `Field`.
 
-### 11.5 Timer <a id="115-计时器"></a>
+### 11.5 Timer
 
 `Timers` ist `Column`, `Hold=BottomRight`. Die INI-Version hat nur numerische Werte, die API-Version ist `Row { Text(Label), Text(Bind="Timer.<n>") }` für jeden Timer.
 
-### 11.6 Bearbeiten des Player-Layouts <a id="116-玩家布局编辑"></a>
+### 11.6 Bearbeiten des Player-Layouts
 
 Die Bibliothek ist für die gesamte Bearbeitungsoberfläche verantwortlich:
 
@@ -824,7 +821,7 @@ Die Bibliothek ist für die gesamte Bearbeitungsoberfläche verantwortlich:
 - `end_edit(side, save)`: Der Host beendet die Bearbeitung (z. B. wenn das Spiel beginnt). `save = true` entspricht Speichern (gibt `LayoutEdited` aus), `save = false` entspricht Esc (gibt `LayoutCancelled` aus).
 - Die Bibliothek führt keine E/A durch. `OverrideChange { section: String, key: String, value: Option<String> }`; `section` ist der vollständige Abschnittsname, z. B. `Mine.Side`; `value = None` bedeutet Löschen.
 
-### 11.7 Layoutlader und Zusammenführung <a id="117-布局加载器与合并"></a>
+### 11.7 Layoutlader und Zusammenführung
 
 ```rust
 pub fn parse_layout(bytes: &[u8], ctx: &LayoutContext) -> LayoutOutcome;
@@ -855,13 +852,13 @@ pub struct LayoutProblem { pub line: u32, pub section: String, pub key: String, 
 - Verschachtelte Zeilen oder Spalten: Das Problem wird protokolliert und verschachtelte Teile werden ignoriert.
 - Unbekannter Schlüssel, unbekannter Teil, nicht zulässig `Type`: Problem protokollieren, überspringen.
 
-### 11.8 Originallayout <a id="118-原始布局"></a>
+### 11.8 Originallayout
 
 - `RetailLayout` ist der integrierte Wert der Bibliothek (`retail_layout()`), und die ursprüngliche Wertetabelle wird vom Spiel bereitgestellt (der ursprüngliche Wert von `ui/match_layout.rs`). Die Bibliothek verfügt nicht über integrierte Ressourcen.
 
-## 12. Rendering und Backend <a id="12-渲染与后端"></a>
+## 12. Rendering und Backend
 
-### 12.1 Renderer <a id="121-渲染器"></a>
+### 12.1 Renderer
 
 ```rust
 pub struct Renderer { /* wgpu 管线, 字形图集, 纹理表。由宿主持有 */ }
@@ -887,7 +884,7 @@ pub struct FrameTarget<'a> {
 - Das Zielformat ist festgelegt: Um das Format zu ändern, müssen Sie ein neues `Renderer` erstellen.
 - `Gui::draw(&mut frame, &mut renderer)`: Rufen Sie zuerst `pre_pass` auf, zeichnen Sie dann die Schnittstelle und übergeben Sie schließlich (falls aktiviert) den Filter.
 
-### 12.2 Bilder und Vorschauen <a id="122-图片与预览"></a>
+### 12.2 Bilder und Vorschauen
 
 ```rust
 pub enum Picture { Named(String), Texture(TextureId) }
@@ -902,13 +899,13 @@ pub trait Assets {
 - `pub enum Fit { Native, Contain, Cover, Stretch }`.
 - `Fit`: `Native` Die Originalgröße ist nicht skaliert; `Contain` wird in gleichen Anteilen platziert; `Cover` wird in gleichen Anteilen verteilt und beschnitten; `Stretch` ist gestreckt. Verwenden Sie `Contain` für Vorschaubilder.
 
-### 12.3 Filter <a id="123-滤镜"></a>
+### 12.3 Filter
 
 - `set_smooth(true)`: Der Ausgang des Schnittstellenkanals wird durch einen Glättungsfilter geleitet (ursprünglicher `SmoothOnlineMenus` Effekt).
 - Befehl: `pre_pass` (Host-Arbeit) → Schnittstellenzeichnung → Filter (gilt nur für die Schnittstellenschicht; die Bibliothek rendert die Schnittstellenschicht in die interne Zwischentextur und setzt sie dann nach dem Filtern alphakomposit auf den Inhalt von `pre_pass`) → Host-Quantisierung.
 - Interne Zwischentexturen verwenden dasselbe Format wie `Renderer::new`s `format`; Die Bibliothek wählt kein anderes Format.
 
-### 12.4 Texte und Schriftarten <a id="124-文字与字体"></a>
+### 12.4 Texte und Schriftarten
 
 ```rust
 pub enum FontRole { Body, Title, Small, Bitmap }
@@ -918,7 +915,7 @@ pub enum FontRole { Body, Title, Small, Bitmap }
 - `is_cjk_sized` (`i18n/mod.rs:121`) gehört zur Textmessung und wird in die Datenbank verschoben.
 - `CustomCanvas` kann keinen Text zeichnen; Wenn Text benötigt wird, rendert der Host ihn zunächst in eine Textur und verwendet dann `Picture::Texture`, um ihn anzuzeigen.
 
-### 12.5 Externe Texturen (Minikarte) <a id="125-外部纹理小地图"></a>
+### 12.5 Externe Texturen (Minikarte)
 
 - Das Radar ist der Knoten `External`, `Texture` zeigt auf `ExternalId` und `Mapping` ist die Position und Größe des Bildes innerhalb des Knotens (INIs `MapX`, `MapY`, `MapWidth`, `MapHeight`).
 - `ExternalPointer.local` sind **Texel-Koordinaten** (Bereich 0..Breite, 0..Höhe, dasselbe wie `size` für `register_external`). Die Bibliothek gibt die Zeigerposition innerhalb des Knotens nach der inversen Transformation von `Mapping` und `Fit` an, unabhängig von der oberen linken Ecke des Knotens.
@@ -927,7 +924,7 @@ pub enum FontRole { Body, Title, Small, Bitmap }
 - Die Größe und Position der Minikarte: `Width`, `Height`, `Mapping` zur Laufzeit ändern; Neugestaltung der Bibliothek.
 - Das „Radar“-Widget der ursprünglichen Seitenleiste (`Radar`) wird zum Knoten `External` im Layout (§13.1).
 
-### 12.6 `Custom` Knoten <a id="126-c845-节点"></a>
+### 12.6 `Custom` Knoten
 
 ```rust
 pub type CustomDraw = Box<dyn FnMut(&mut CustomCanvas, Rect, Option<Rect>)>;  // 节点矩形，宿主每帧数据（Prop::Rect）
@@ -938,13 +935,13 @@ pub struct CustomCanvas { /* fill(rect, rgba), outline(rect, rgba, width), pictu
 - Der dritte Parameter ist der vom Host über `set(id, Prop::Rect, Value::Rect(r))` in jedem Frame festgelegte Wert (`None`, falls nicht festgelegt), der für alle Frame-Daten wie den Viewport-Frame verwendet wird.
 - `set_custom(id, draw)` Rückruf registrieren (§2.1).
 
-### 12.7 Cursor <a id="127-光标"></a>
+### 12.7 Cursor
 
 Die Bibliothek zeichnet den Cursor nicht. `InputResult.cursor` Gibt die Form zurück, die der Host anzeigen soll; Der SHP-Cursor des Spiels wird vom Host gezeichnet.
 
-## 13. Konsistenz mit INI <a id="13-与-ini-的一致性"></a>
+## 13. Konsistenz mit INI
 
-### 13.1 Einheitliche Regeln und bekannte Unterschiede <a id="131-统一规则与已知差异"></a>
+### 13.1 Einheitliche Regeln und bekannte Unterschiede
 
 | Regeln | Entscheidungen |
 |---|---|
@@ -959,17 +956,17 @@ Die Bibliothek zeichnet den Cursor nicht. `InputResult.cursor` Gibt die Form zur
 | Radar | Die Komponente `Radar` von INI entspricht `External`; `MapX` usw. entsprechen `Mapping` |
 | Seitenleistenkante | INI 的 `Hold` 在布局加载时决定；运行时改变用 `set(Prop::Hold)`（§7.2） |
 
-### 13.2 Laufzeitform des Radars <a id="132-雷达的运行时形状"></a>
+### 13.2 Laufzeitform des Radars
 
 - Minikarte ein- oder ausblenden: `Visible`.
 - Größenwechsel: Hosteinstellungen `Width`, `Height` und `Mapping`, Neuanordnung der Bibliothek.
 
-### 13.3 Kartenklick <a id="133-地图点击"></a>
+### 13.3 Kartenklick
 
 - Ein Klick auf die Karte (Links- oder Rechtsklick auf das Schlachtfeld) führt nicht durch den Knoten `External` der Schnittstellenbibliothek, `External` deckt nur die Minikarte ab.
 - Wenn `input()` das Ereignis nicht verbraucht hat, beurteilt der Host, ob der Klick auf dem Schlachtfeld erfolgt und verarbeitet den Kartenklick. Die `CaptureMapClick`-Semantik des RFC wird von der Host-WASM-Brücke implementiert.
 
-## 14. Host-Adapter <a id="14-宿主适配器"></a>
+## 14. Host-Adapter
 
 Die Bibliothek ist nicht von winit abhängig. Der Host-Adapter ist verantwortlich für:
 
@@ -980,20 +977,20 @@ Die Bibliothek ist nicht von winit abhängig. Der Host-Adapter ist verantwortlic
 - Neuzeichnung der Tür, Änderungen der Oberflächengröße;
 - Gestaffelte Verteilung (§14.2).
 
-### 14.1 Der auf der Spielseite verbleibende Teil <a id="141-游戏侧留下的部分"></a>
+### 14.1 Der auf der Spielseite verbleibende Teil
 
 `ModalPage`, `ScreenPage`, `GameScreen` Aufzählungen; Planmodus und Hotkeys; Netzwerk-Warteseiten; Ereignishaltung für simulierte Threads; RGB565-Rendering; SHP-Cursor; CSF-Text; Original-Layout-Wertetabelle (`RetailLayout`); Kartenklicks (§13.3).
 
-### 14.2 Eingabeebenen <a id="142-输入的层次"></a>
+### 14.2 Eingabeebenen
 
 1. Wenn sich der IME in der Zusammensetzung befindet, übergibt der Host das Ereignis zuerst an den IME.
 2. Rufen Sie `Gui::input(event, now)` an; Wenn `consumed` wahr ist, beenden.
 3. Wenn `passthrough` `Some(node)` ist, wird es an den Host des Empfangsbereichs (Schlachtfeld oder Radar im Spiel) übergeben.
 4. Ansonsten überlassen Sie es dem Spiel (Hotkeys, Befehle, Kartenklicks).
 
-## 15. ABI-Übersetzung von RFC <a id="15-rfc-的-abi-翻译"></a>
+## 15. ABI-Übersetzung von RFC
 
-### 15.1 Anrufkorrespondenz <a id="151-调用对应"></a>
+### 15.1 Anrufkorrespondenz
 
 | RFC-Schnittstelle | Bibliotheksaufruf |
 |---|---|
@@ -1003,17 +1000,17 @@ Die Bibliothek ist nicht von winit abhängig. Der Host-Adapter ist verantwortlic
 | `client_set`, `client_set_bytes` | `set`（字节值转为 `Value::Bytes` 或 `Value::Text`） |
 | `client_get` | `get` |
 
-### 15.2 Veranstaltungskorrespondenz <a id="152-事件对应"></a>
+### 15.2 Veranstaltungskorrespondenz
 
 `Click`, `Hover`, `Dismiss` entsprechen `Activated`, `Hovered`, `Dismissed` (§3.2).
 
-### 15.3 Eigentum <a id="153-所有权"></a>
+### 15.3 Eigentum
 
 - `Owner` Vom Host festgelegt.
 - Die Berechtigungsregeln von RFC werden von der Host-WASM-Bridge überprüft. Die Bibliothek lehnt nur nicht vorhandene Knoten, Typkonflikte und gesperrte Schreibvorgänge ab (`Refused`).
 - `MapUI=overlay`: Der neue Top-Level-Knoten des Kartenmoduls wird mit `Popup` oder einem separaten Overlay-Wurzelknoten implementiert.
 
-## 16. Offene Fragen <a id="16-开放问题"></a>
+## 16. Offene Fragen
 
 1. INI-Schlüssel von `ActivateOn=Press`: Ob hinzugefügt werden soll (es wird empfohlen, ihn hinzuzufügen).
 2. Modulthema (Farbe, Schriftüberlagerung): Es wird empfohlen, sich für v6 zu entscheiden.
@@ -1025,11 +1022,11 @@ Die Bibliothek ist nicht von winit abhängig. Der Host-Adapter ist verantwortlic
 8. Der Unterschied zwischen der Glätte der Leistungsleiste (`Smooth`, linear) und dem Schritt des ursprünglichen CdTimers: Er muss mit der Originalversion im Prototyp verglichen werden, und bei Bedarf wird der Schrittmodus hinzugefügt.
 9. Ob die Option Seiten-Scrollschritt (Standard 30 Pixel) eine Modulkonfiguration zulässt: Es wird empfohlen, in v7 zu entscheiden.
 
-## 17. Migrationsschritte <a id="17-迁移步骤"></a>
+## 17. Migrationsschritte
 
 Wie v2 §14 und in Schritt 0 hinzugefügt: Schreiben Sie zuerst die Testvorrichtungen von `UiEvent`, `Value`, `Prop`, um zu überprüfen, ob `NodeSpec` jeder Schnittstelle erstellt werden kann.
 
-## 18. Änderungen gegenüber v4 <a id="18-相对-v4-的变更"></a>
+## 18. Änderungen gegenüber v4
 
 | v4 Blind Review-Frage | v5-Entscheidung |
 |---|---|
@@ -1088,6 +1085,6 @@ Wie v2 §14 und in Schritt 0 hinzugefügt: Schreiben Sie zuerst die Testvorricht
 | `OverrideChange.section` Format | Vollständiger Abschnittsname `Mine.Side` (§11.7) |
 | Die Definitionsorte von `ActivateOn`, `FontRole`, `Fit` | definiert in §8.2, §12.4 bzw. §12.2 |
 
-## 19. Inhalte, die nicht in diesem Dokument enthalten sind <a id="19-不在本文档中的内容"></a>
+## 19. Inhalte, die nicht in diesem Dokument enthalten sind
 
 Spielregeln, Simulation, Erstellungsreihenfolge, Leistungs- und Produktionslogik, Radarnebel- und Ping-Verlauf, Online-Protokoll, Startvorgang, Dekodierung des Ressourcenformats, zufällige Kartengenerierung (RMG), Seed- und Kartenspeicherformat, WASM-Laufzeit selbst.

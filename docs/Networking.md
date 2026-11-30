@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Multiplayer behavior and ownership"
+lang: en
+---
+
 # Multiplayer behavior and ownership
 
 Current macOS and Linux source builds provide LAN and online multiplayer through

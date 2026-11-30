@@ -1,3 +1,9 @@
+---
+layout: default
+title: "INI root profiles"
+lang: en
+---
+
 # INI root profiles
 
 I adapted configurable root-file selection from my ra2-mono

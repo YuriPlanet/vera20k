@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Optional Phobos DigitalDisplay"
+lang: en
+---
+
 # Optional Phobos DigitalDisplay
 
 Build with `--features phobos` to register `[DigitalDisplayTypes]` and show

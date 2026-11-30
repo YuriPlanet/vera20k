@@ -6,8 +6,6 @@ lang: de
 
 # Schlüssel in campaign.ini
 
-[English](../campaign-manifest-keys.md) · [简体中文](../zh-CN/campaign-manifest-keys.md) · **Deutsch** · [العربية](../ar/campaign-manifest-keys.md) · [Русский](../ru/campaign-manifest-keys.md) · [Svenska](../sv/campaign-manifest-keys.md) · [ไทย](../th/campaign-manifest-keys.md) · [Türkçe](../tr/campaign-manifest-keys.md)
-
 Ersetze `<id>` durch die Missions-ID. Boolesche Schlüssel akzeptieren `Yes`, `No`, `True`, `False`, `1` und `0`. Die Tabelle nennt die Standardwerte für Missionen aus dieser Datei. Ein Strich bedeutet, dass der Schlüssel fehlt. Lass unbenutzte optionale Einträge ganz weg. [Installation, Beispiele und Prüfung](campaign-manifest.md)
 
 ## `[Campaign]`

@@ -4,12 +4,9 @@ title: "可选的Ares一般先决条件"
 lang: zh-CN
 ---
 
-# 可选的Ares一般先决条件 <a id="optional-ares-generic-prerequisites"></a>
-
-[English](../ares-prerequisites.md) · **简体中文** · [Deutsch](../de/ares-prerequisites.md)
+# 可选的Ares一般先决条件
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 发行 `ares.mix` 的游戏在每个构建中都使用这个 Rust 原生先决条件子集 ([Ares](ares.md))。其他游戏保留零售先决条件，包括`PrerequisiteProcAlternate`，并忽略`[GenericPrerequisites]`和Ares的其他通用备用列表。此支持不提供模组的规则、地图或资源。
 
@@ -34,7 +31,7 @@ Prerequisite=custom
 
 匹配备用生命周期回调请求现有的 House 技术树和侧边栏通过 Foot Put，到达非建筑发现尾部、移动销毁和所有权变更；所有权变更要求两院。在普通的切换和 Rust 保存/加载过程中，该目录仍然保留在规则注册表中。破坏性场景重置会重建六个默认值。定义输入模拟配置哈希；房屋数量和侧边栏会员资格仍归其现有所有者所有。
 
-## 清单、底片、剧院和被盗技术 <a id="lists-negatives-theaters-and-stolen-technology"></a>
+## 清单、底片、剧院和被盗技术
 
 TechnoTypeExt `LoadFromINIFile` (`1003DFB0`) 在 `Survivor.*` 键后读取：`Prerequisite.Lists`（默认读取整数，默认当前计数减一，至少为 0，加一；向量增长或截断），`Prerequisite.List0`..`Prerequisite.List<n>` 通过与 `Prerequisite=` 相同的 Parse `100085F0`， `Prerequisite.Negative`，然后`Prerequisite.RequiredTheaters`（非空值用其名称的 FindTheater 位替换所有剧院构造函数掩码），在 CameoPalette 之后，`Prerequisite.StolenTechs`（非空值用低于 32 的每个标记的 `atoi` 替换集合）。列表 0 是 `ObjectType::prerequisite`：Ares 使用库存读取已经使用的解析器将 `Prerequisite=` 解析到其中，一旦 CanBuild、规划器检查和电厂选择被替换，库存列表的库存读取器就不再保留。列表 1.. 和其他密钥位于 `AresPrerequisiteRules` (`rules::ares_techno_type`) 中，与 Ares 类型数据一起保存，并在恢复时对照注册表进行检查。
 
@@ -42,7 +39,7 @@ TechnoTypeExt `LoadFromINIFile` (`1003DFB0`) 在 `Survivor.*` 键后读取：`Pr
 
 残差：Ares 构造函数将列表向量留空，直到第一次读取规则部分（初始化 `1003DEC0` 将其大小调整为 1），因此，没有任何部分的列出类型本身就不会与列表匹配； VERA 始终具有列表 0（对于此类类型为空）。这样的类型保留`TechLevel=-1`，因此人类无法以任何方式构建它；只有计划者可以有所不同。解析器和剧院日志不会被写入。
 
-## 证据和界限 <a id="evidence-and-bounds"></a>
+## 证据和界限
 
 [native control documentation](../tools/rules_oracle/ares_prerequisites.md)链接再现命令、[57-control corpus](../tools/rules_oracle/ares_prerequisites.json)和[binary identities and execution boundaries](../tools/rules_oracle/ares_prerequisites.meta.json)。原始 Ares 3.0 指令建立解析器/加载行为、拥有/计划检查、安装升级回退、清除/默认生命周期和 11 个备用刷新挂钩控件。这些控件提供注册表、计数器、已安装的插槽、ReadString 结果和选定的运行时服务。整个安装、放置、销毁、发现和所有权转换不是由这些组件控件执行的。调用者排序取决于指令读取。在检查的先决条件主体中没有发生 RNG 绘制、计时器写入或分离调用；支持构造函数和销毁保留它们自己的生命周期效果。
 

@@ -4,12 +4,9 @@ title: "Ares HunterSeeker 发射"
 lang: zh-CN
 ---
 
-# Ares HunterSeeker 发射 <a id="ares-hunterseeker-launch"></a>
-
-[English](../ares-hunter-seeker.md) · **简体中文** · [Deutsch](../de/ares-hunter-seeker.md)
+# Ares HunterSeeker 发射
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 搭载 `ares.mix` 的游戏可识别 `Type=HunterSeeker` 并在每个版本中读取其扩展密钥 ([Ares](ares.md))；其他游戏没有。
 

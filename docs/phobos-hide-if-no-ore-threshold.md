@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Optional Phobos ore-stage animation hiding"
+lang: en
+---
+
 # Optional Phobos ore-stage animation hiding
 
 Build with `--features phobos` to read Phobos `AnimTypeExt`'s

@@ -4,12 +4,9 @@ title: "Tiberianische Sonnenionenkanone"
 lang: de
 ---
 
-# Tiberianische Sonnenionenkanone <a id="tiberian-sun-ion-cannon"></a>
-
-[English](../ts-ion-cannon.md) · [简体中文](../zh-CN/ts-ion-cannon.md) · **Deutsch**
+# Tiberianische Sonnenionenkanone
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Die GDI-Ionenkanone der Tiberian Sun feuerte einen Strahl aus dem Orbit auf eine Zelle. Yuri's Revenge behielt die Explosion bei, die seine Auslöseaktion „Ionenkanonenschlag“ immer noch verwendet, ließ aber die Superwaffe fallen, sodass gamemd `Type=IonCannon` als unbekannten Namen liest. VERA fügt es wieder hinzu und liest es so, wie Firestorm 2.0 es liest. Retail RULESMD.INI enthält immer noch Tiberian Suns `[IonCannonSpecial]` mit `Type=IonCannon`, listet es jedoch nicht unter `[SuperWeaponTypes]` auf, und keine Einzelhandelskarte tut dies, sodass Aktienspiele wie zuvor ablaufen.
 

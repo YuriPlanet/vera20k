@@ -4,12 +4,9 @@ title: "构建生产队列"
 lang: zh-CN
 ---
 
-# 构建生产队列 <a id="building-production-queue"></a>
-
-[English](../phobos-building-queue.md) · **简体中文** · [Deutsch](../de/phobos-building-queue.md)
+# 构建生产队列
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 每个构建都会读取 Phobos 的规则密钥； mod、模式或地图可以设置它。默认为`no`。
 
@@ -24,7 +21,7 @@ BuildingProductionQueue=no ; boolean
 
 来源：`0x4FA520` 跳过`HouseClass_BeginProduction` 繁忙拒绝，`0x4C9C7B` 跳过`FactoryClass_QueueProduction` 的持有产品放弃，`0x6AB689` (`src/Ext/Building/Hooks.cpp`) 跳过`SelectClass::Action` 繁忙结构检查。
 
-## VERA20K 拥有它的地方 <a id="where-vera20k-owns-it"></a>
+## VERA20K 拥有它的地方
 
 - `rules/ruleset.rs` — `[General]` 读取及其配置哈希。
 - `rules/personal_rules.rs` — 组成场景根的选项框。
@@ -36,7 +33,7 @@ BuildingProductionQueue=no ; boolean
 - `app/presentation/sidebar_build.rs` — 在`phobos` 功能或规则开关下打开建筑/防御队列计数徽章。
 - `sim/production/factory.rs` — `cancel_one` 遵循 Phobos 的 `HouseClass_AbandonProduction_RewriteForBuilding @ 0x004FAAD8`，它取代了普通的 `BuildCat == DontCare` 测试，因此结构取消会删除保留产品之前的排队副本。在 Phobos 中重写是无条件的，并且规则开关也在默认构建中启用它：`cancel_one` 遵循 `phobos` 功能或 `[General] BuildingProductionQueue=`。这就是为什么 Shift + 右键单击​​ ABANDON_ALL 会耗尽所单击类型的每个排队副本（`Shift-Click Batch Queue` 也打开），而不是仅放弃保留的建筑物。
 
-## 残差 <a id="residuals"></a>
+## 残差
 
 - 计算机的基本规划器仍然一次请求一栋建筑；交换机不会添加新的 AI 规划或队列深度。
 - 排队建筑客串使用现有的通用队列计数。徽章的工厂查找仅在 Phobos 的 `StripClass_DrawStrip_FindFactoryDehardCode @ 0x006A9C54` 下解析结构的工厂，这是无条件的，因此 `shows_queue_badge` 在 `phobos` 功能下或每当规则开关打开时打开建筑/防御类别。
@@ -44,7 +41,7 @@ BuildingProductionQueue=no ; boolean
 - 结构取消命令来自`0x004FAAC4..0x004FAB2F`的静态解码。 `factory::tests` 现在执行结构 ABANDON_ALL 先漏后放弃序列（`cancel_all_structures_drain_the_queue_then_the_held_product` 和 `building_queue_option_drains_copies_in_a_default_build`），因此它不再仅受指令支持。
 - 按住 Shift 键并单击对建筑物进行批处理是 VERA 的便利，而不是本机行为；它仍然受`[VERA] ShiftQueue=` 和`[General] MaximumQueuedObjects=` 管辖。
 
-## 设计立场 / 设计立场 <a id="design-stance-设计立场"></a>
+## 设计立场 / 设计立场
 
 建筑生产队列起源于 Phobos，但 VERA20K 将其提升为**每个**构建中可用的第一方播放器选项 - 没有功能标志，也不依赖于 Phobos 规则集。它改变了制作的方式，因此它可以将模拟作为每个同行、保存和回放读取的场景的规则，而不是作为某个客户的偏好。它极大地改善了游戏体验。网络房间播放主机的选择，就像播放主机的地形变形一样。这遵循了 VERA 的 Shift-Click 批处理队列的先例，该队列是从 Ares 中采用的，并且同样升级为正常的、始终可用的便利。
 

@@ -4,12 +4,9 @@ title: "SHP baut Geschütztürme"
 lang: de
 ---
 
-# SHP baut Geschütztürme <a id="shp-building-turrets"></a>
-
-[English](../ini-shp-turret-anims.md) · [简体中文](../zh-CN/ini-shp-turret-anims.md) · **Deutsch**
+# SHP baut Geschütztürme
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Ein Gebäudeturm ist ein Voxelmodell, wenn sein Typ `TurretAnimIsVoxel=yes` festlegt. Ohne diesen Schlüssel benennt `TurretAnim=` eine gewöhnliche Animation mit 32 gegenüberliegenden Frames, die im Animationsslot 9 des Gebäudes gezeigt wird. Dies ist das ursprüngliche Verhalten von `gamemd`; Kein Einzelhandelsgebäude nutzt es, daher erreichen es nur Mods und Karten.
 
@@ -26,7 +23,7 @@ TurretAnimYSort=0
 
 All dies ist dem Abschnitt über die Gebäudeordnung zu entnehmen. `TurretAnim` in der Grafikdatei wird nicht gelesen. Ein Name, der nicht in `[Animations]` aufgeführt ist oder dessen SHP kein Archiv enthält, verlässt das Gebäude ohne Turmbild.
 
-## Rahmenreihenfolge <a id="frame-order"></a>
+## Rahmenreihenfolge
 
 Die Animation wird nicht abgespielt. In jedem Rahmen schreibt das Gebäude den Rahmen für seine Überschrift hinein und stoppt seinen Rahmenschritt. Mit `bucket` der 32-stufigen Überschrift (0 = Norden, 8 = Osten, 16 = Süden, 24 = Westen):
 
@@ -36,7 +33,7 @@ frame = (28 - bucket) & 31
 
 Bild 0 zeigt also nach Nordwesten (gerade nach oben auf dem Bildschirm) und der Ring verläuft gegen den Uhrzeigersinn: 28 ist Norden, 20 Osten, 12 Süden, 4 Westen. Schattenrahmen folgen, sofern das SHP vorhanden ist, den 32 gegenüberliegenden Rahmen.
 
-## Native Websites <a id="native-sites"></a>
+## Native Websites
 
 - `BuildingTypeClass::ReadINI` `0x00464450..0x00464647` liest die Schlüssel aus der Regel-INI.
 - Grand_Opening `0x00446580..0x004466D5` erstellt die Slot-9-Animation beim ersten Öffnen eines Gebäudes, für ein Gebäude, das einen Turm hat und nicht `TurretAnimIsVoxel` ist.
@@ -44,7 +41,7 @@ Bild 0 zeigt also nach Nordwesten (gerade nach oben auf dem Bildschirm) und der 
 
 In VERA20K ist die Zeile `rules::art_data::building_turret_anim_config`, die Öffnung ist `Simulation::open_turret_anim` und das Rahmenschreiben ist `Simulation::aim_building_turret_anim`.
 
-## Nicht erledigt <a id="not-done"></a>
+## Nicht erledigt
 
 - `TurretAnimGarrisoned=` wird nicht gelesen; Ein Garnisonsgebäude behält seine normale Turmanimation.
 - Der Map-Load-Schreibvorgang ist kein separater Schritt. Beim Schreiben in jedem Frame wird derselbe Frame auf den ersten Spielframe gesetzt.

@@ -4,12 +4,9 @@ title: "可选的 Phobos 发电厂增强器"
 lang: zh-CN
 ---
 
-# 可选的 Phobos 发电厂增强器 <a id="optional-phobos-power-plant-enhancers"></a>
-
-[English](../phobos-power-plant-enhancer.md) · **简体中文** · [Deutsch](../de/phobos-power-plant-enhancer.md)
+# 可选的 Phobos 发电厂增强器
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 使用 `--features phobos` 进行建造，让建筑物提高附近发电厂的输出，衡量发电厂的损坏损失，并在放置发电厂时显示增强剂的范围。
 
@@ -37,14 +34,14 @@ ShowPowerPlantEnhancerRange=false
 
 当放置建筑物时，当两个开关都打开且增强器位于基础中心 1.5 个范围内时（`TacticalClass_DrawRadialIndicator_Building_Extras`、`0x6DBEA3`），当前玩家的每个激活增强器（命名放置类型并具有范围）都会绘制其范围环。
 
-## VERA20K 拥有它的地方 <a id="where-vera20k-owns-it"></a>
+## VERA20K 拥有它的地方
 
 - `rules/object_type.rs`：每个类型的密钥，用Phobos的阅读器读取（`Valueable<Leptons>`到`ReadDouble`，`Nullable<float>`用于`Factor`，其`<default>`和`none`将其重置为0）。
 - `rules/phobos_power_plant_enhancer.rs`：`[AudioVisual]` 开关。
 - `sim/power_system.rs`：众议院权力评估中的`enhanced_power`和`scaled_power_plant_output`； `util/native_x87.rs` 的`object_planar_distance` 是共享的`0x5F6440` 算术。
 - `app/presentation/radial_indicators.rs`：放置环； `app/persistence/phobos_settings.rs` 读取客户端开关。
 
-## 残差 <a id="residuals"></a>
+## 残差
 
 - 增强器适用于房屋的建筑顺序，而不是Phobos的列表顺序（脱离困境和捕获顺序）。只是不同增强剂类型的因子的浮动乘积可以不同地舍入。
 - Phobos 的 `BuildingClass_GetRadialIndicatorRange_Extras` (`0x45670D`) 为选定的增强器提供了自己的射程环，但未移植。

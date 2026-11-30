@@ -4,12 +4,9 @@ title: "Optionaler Phobos-Zielzonenscan"
 lang: de
 ---
 
-# Optionaler Phobos-Zielzonenscan <a id="optional-phobos-target-zone-scan"></a>
-
-[English](../phobos-target-zone.md) · [简体中文](../zh-CN/phobos-target-zone.md) · **Deutsch**
+# Optionaler Phobos-Zielzonenscan
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Dieser Schlüssel entscheidet darüber, ob eine Einheit, die etwas zum Angriff sucht, ein Ziel auswählen darf, zu dem sie nicht fahren kann: über das Wasser, eine Klippe hinauf oder in einer abgeschlossenen Bucht. Es funktioniert in jedem Build: Der Schlüssel in den Regeln, im Modus oder auf der Karte schaltet Phobos für das Spiel ein ([the Phobos switch](phobos.md#the-phobos-switch)).
 
@@ -28,13 +25,13 @@ Flugzeuge und Gebäude haben keine Bewegungszone und sind nie eingeschränkt, un
 
 Quelle: `TechnoTypeExt` liest den Schlüssel (`src/Ext/TechnoType/Body.cpp`) und `TechnoExt::AllowedTargetByZone` (`src/Ext/Techno/Body.cpp`) führt den Test über die Hooks `TechnoClass_GreatestThreat_MapZoneSetContext` (0x6F9C67) und `TechnoClass_EvaluateObject_MapZone` (0x6F7E47) in `src/Ext/Techno/Hooks.TargetEvaluation.cpp` durch, die den Originaltest bei 0x6F7E47..0x6F7EA1 in ersetzen `TechnoClass::Evaluate_Candidate`.
 
-## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
+## Wo VERA20K es besitzt
 
 - `rules/object_type.rs` – der Lesevorgang pro Typ (`TargetZoneScanType`).
 - `rules/phobos_switch.rs` – ob Phobos spielt (`RuleSet::phobos`).
 - `sim/combat/greatest_threat.rs` – der Zonentest (`zone_admits`) beim Scannen jedes Objekts.
 
-## Reste <a id="residuals"></a>
+## Reste
 
 - Die eigenen Angriffsskriptaktionen von Phobos, die denselben Test durchführen, werden nicht portiert.
 - Bei `inrange` führt ein Waffenplatz, der keine Waffe enthält (ein Typ ohne Waffe), dazu, dass die Einheit das Ziel überspringt; Phobos würde die fehlende Waffe erkennen.

@@ -4,12 +4,9 @@ title: "vera20k-gui: reservierte Schnittstellenbibliothek (aktuelle Situation)"
 lang: de
 ---
 
-# vera20k-gui: reservierte Schnittstellenbibliothek (aktuelle Situation) <a id="vera20k-gui保留式界面库现状"></a>
-
-[English](../gui-library-impl.en.md) · [简体中文](../gui-library-impl.md) · **Deutsch**
+# vera20k-gui: reservierte Schnittstellenbibliothek (aktuelle Situation)
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Dieser Artikel beschreibt die API und das Verhalten, die derzeit von `gui/` (Crate `vera20k-gui`) bereitgestellt werden. Siehe `docs/gui-library-api.md` für den Designentwurf (v6); In diesem Artikel werden die implementierten Teile und tatsächlichen Unterschiede aufgeführt. Die nicht implementierten Teile des Entwurfs sind in §9 aufgeführt.
 
@@ -17,7 +14,7 @@ Die Bibliothek ist nur für den Knotenbaum, das Eingaberouting, den Dialogstapel
 
 Das Steuerungsverhalten wird von der Shell-Owner-Draw-Steuerung von gamemd übertragen, und jedes Modul gibt neben dem Code die native Funktionsadresse an.
 
-## 1. Modul <a id="1-模块"></a>
+## 1. Modul
 
 | Modul | Inhalt |
 |---|---|
@@ -34,7 +31,7 @@ Das Layoutwissen des Yuri's Revenge-Frontends befindet sich nicht in der Bibliot
 
 Die Bibliothekstests verwenden nur Dinge in `gui/`. Testen nativer Ausführungsergebnisse mit `tools/storage_oracle/` (Dialog-Reflow, statische Timer und native Steuerelemente für Schaltflächenrahmen, Listenschiebereglerhöhen und Schieberegler) in der Gruppe `src/ui/shell/native_fixtures.rs` (`tests_ui`) der Engine.
 
-## 2. Bäume und Knoten <a id="2-树与节点"></a>
+## 2. Bäume und Knoten
 
 - `Gui::new(max_nodes)`: Wenn die Anzahl der Knoten die Obergrenze erreicht, gibt `create` `Refused::Limit` zurück.
 - `create(kind, parent)`, `set(id, prop, value)`, `get(id, prop)`, `remove(id)` (zusammen mit Teilbäumen). `NodeId` Bei Algebra gibt die alte ID nach dem Löschen `Refused::Stale` zurück; Wenn der Attributwerttyp oder Knotentyp nicht übereinstimmt, wird `Refused::WrongKind` zurückgegeben.
@@ -43,11 +40,11 @@ Die Bibliothekstests verwenden nur Dinge in `gui/`. Testen nativer Ausführungse
 - `Rect` ist das Bildschirmpixel (nicht relativ zum übergeordneten Knoten). `Visible` und `Enabled` werden entlang der Vorfahren vererbt.
 - `Label`, `Text`, `Tooltip` sind CSF-Schlüssel oder wörtlicher Text, der vom Host analysiert und gezeichnet wird.
 
-### 2.1 `NodeKind` <a id="21-c96"></a>
+### 2.1 `NodeKind`
 
 `Panel`, `Dialog` (Behälter); `Text`; `Button`, `Checkbox`, `Combo`, `List`, `Trackbar`, `Edit`, `ScrollBar` (interaktiv). `ScrollBar` ist eine unabhängige vertikale Bildlaufleiste, die die vom Host selbst angeordneten Zeilen umdreht.
 
-### 2.2 `Prop` <a id="22-c108"></a>
+### 2.2 `Prop`
 
 | Eigentum | Wird für | verwendet Bedeutung |
 |---|---|---|
@@ -73,7 +70,7 @@ Die Bibliothekstests verwenden nur Dinge in `gui/`. Testen nativer Ausführungse
 | `PressThrough` | Alle | Bewegen Sie den Mauszeiger, aber durch Drücken und Loslassen gelangen Sie zum Knoten darunter |
 | `Draggable`, `DragThreshold`, `DropTarget` | Alle | Drücken Sie, um den Pixelabstand vor dem Hochziehen nach oben zu ziehen und den gezogenen Knoten zu erhalten (§4.1) |
 
-## 3. Dialogstapel <a id="3-对话框栈"></a>
+## 3. Dialogstapel
 
 - `push_dialog(root, DialogKind::Page | Modal)`: `root` muss ein vorhandener `Dialog` Knoten sein. Nur das obere Dialogfeld empfängt Eingaben; `Modal` verbraucht alle verpassten Eingaben. Das `Modal`, dessen Wurzelknoten auf `Rect` gesetzt ist, gibt `PressedOutside { dialog }` aus, wenn es außerhalb des Rechtecks ​​gedrückt wird.
 - `pop_dialog` (Knoten gleichzeitig löschen), `raise_dialog`, `top_dialog`, `dialog_root`, `dialogs`.
@@ -81,7 +78,7 @@ Die Bibliothekstests verwenden nur Dinge in `gui/`. Testen nativer Ausführungse
 - `set_dialog_scale(id, ShellScale)`: Native Steuerungsarithmetik, die Gerätekoordinaten wieder den Basisabmessungen zuordnet.
 - `set_base_scale(ShellScale)`: Die unskalierte Zuordnung des Hosts, d. h. die Skalierung des neuen Dialogfelds vor `set_dialog_scale` und der Basis des Schiebereglers `ScaleScreen` entsprechend seiner rechteckigen Größe `in_window`; Wenn es nicht festgelegt ist, ist es `ShellScale::IDENTITY` (das Rechteck wird so zugeordnet, wie es ist).
 
-## 4. Geben Sie ein <a id="4-输入"></a>
+## 4. Geben Sie ein
 
 `input(InputEvent, now: UiMs) -> InputResult { consumed }`. Die Zeit wird vom Host bereitgestellt (Millisekunden); `poll(now)` führt den Timer aus (Bildlaufpfeil platzt) und gibt die nächste Frist zurück.
 
@@ -89,7 +86,7 @@ Die Bibliothekstests verwenden nur Dinge in `gui/`. Testen nativer Ausführungse
 
 `Key`: `Enter`, `Escape`, `Tab`, `BackTab` (Umschalt+Tab), Richtungstasten, `Home`, `End`, `PageUp`, `PageDown`, `Backspace`, `Delete`.
 
-### 4.1 Hinweise <a id="41-指针"></a>
+### 4.1 Hinweise
 
 - Treffer: Unter den sichtbaren Knoten enthält der Trefferbereich den Punkt und der Typ ist interaktiv (oder `Text` mit `Tooltip`), der **erste** in der Baumreihenfolge** (Shell-Steuerelemente überlappen sich nicht). `PressThrough` überspringen, wenn gedrückt.
 - Schaltfläche: erfasst gleichzeitig `Pressed` beim Drücken; zeigt das gedrückte Erscheinungsbild (`shows_pressed`) an, während es noch darauf ist; sendet `Activated`, wenn es auf derselben Taste losgelassen und aktiviert wird. Die Aufnahme geht verloren, wenn sie deaktiviert wird, solange sie gedrückt gehalten wird.
@@ -103,11 +100,11 @@ Die Bibliothekstests verwenden nur Dinge in `gui/`. Testen nativer Ausführungse
 - Ziehen: Drücken Sie auf den Knoten `Draggable` (und dieses Drücken wird vom geöffneten Dropdown-Fenster nicht empfangen), um ein Ziehen zu starten. Der Zeiger verlässt den gedrückten Punkt auf einer beliebigen Achse und erreicht `DragThreshold` (Pixel, 0 ist die erste Bewegung) des Knotens vor dem Ziehen: Schließen Sie das offene Dropdown-Fenster (kein Ereignis) und senden Sie gleichzeitig `DragStarted`, und jede weitere Bewegung sendet `DragMoved { x, y, target }`, `target` Der erste sichtbare Knoten `DropTarget` in der Baumreihenfolge unter dem Zeiger (es muss kein Druck erfolgen). Wenn es beim Freigeben nach oben gezogen wurde, senden Sie zuerst `Dropped { node, target }` und führen Sie dann die Freigabe wie gewohnt durch. Drücken, ohne nach oben zu ziehen, ist immer noch ein Klick. `drop_pointer_in` / `cancel_pointer` Ziehen beenden. Der Host verwendet `drag()` (`DragView { node, at, carrying, target }`), um den gezogenen Inhalt zu zeichnen und zu bestimmen, ob das Ziel ihn akzeptiert.
 - Drücken Sie außerhalb des modalen Felds: Wenn die Oberseite des Stapels `Modal` ist und sein Wurzelknoten auf `Rect` gesetzt ist, drücken Sie außerhalb des Rechtecks, um `PressedOutside { dialog }` zu senden (klicken Sie auf das geschlossene Feld außerhalb).
 
-### 4.2 Walze <a id="42-滚轮"></a>
+### 4.2 Walze
 
 Scrollt durch die Zeile `WheelStep`, wenn Sie auf einem schwebenden `List` landen; ansonsten nicht verbraucht (außer bei Modalboxen). Wenn das Kombinationsfeld, zu dem das geöffnete Dropdown-Fenster gehört, auf `WheelPicks` eingestellt ist, empfängt das Scrollrad es unabhängig von der Zeigerposition: Wählen Sie die angrenzende Zeile aus (ein Leerzeichen nach oben ist die vorherige Zeile, auf die Zeile beschränkt), schließen Sie das Dropdown-Fenster ohne `ComboClosed` (kein schließender Soundeffekt) und senden Sie `Changed { Int }` nur, wenn die Auswahl geändert wird. Zusätzlicher Host-Eintrag: `wheel_list(node, lines, now)` (unabhängig von der Zeigerposition, je nach Zoom des Dialogfelds, in dem sich die Liste befindet), `wheel_popup(rows, x, y, now)` (offenes Dropdown-Fenster).
 
-### 4.3 Tastatur <a id="43-键盘"></a>
+### 4.3 Tastatur
 
 - Der Fokus liegt ausschließlich auf `Edit`. Ein ausgeblendetes oder deaktiviertes (einschließlich Vorgänger) fokussiertes Bearbeitungsfeld behält den Fokus, erhält jedoch keine Tasten oder Text. Geben Sie die Bearbeitungstaste und den Text in das fokussierte Bearbeitungsfeld ein und filtern Sie nach `MaxLen`, `MaxBytes` (der Host verwendet `set_byte_len`, um die Codepagelänge anzugeben), `ByteOnly`, `Rejected`, `Allowed`; Textänderungen werden an `TextChanged` gesendet.
 - Wenn sich das Dropdown-Fenster öffnet, erhält es zuerst `Enter` und `Escape`: `Enter` wählt die heiße Zeile aus und schließt sie (`ComboClosed`, `Changed`) und aktiviert die Schaltfläche `Default` nicht mehr; `Escape` schließt es einfach (kein Ereignis).
@@ -117,19 +114,19 @@ Scrollt durch die Zeile `WheelStep`, wenn Sie auf einem schwebenden `List` lande
 - Tastatur für das Dropdown-Fenster (vom Gastgeber ausgewählt): `key_popup(key, now)`: Hotline nach oben und unten bewegen, Enter zum Auswählen, Esc zum Schließen (`ComboClosed` senden).
 - Verbrauch: Der vom Bearbeitungsfeld akzeptierte Schlüssel, die Schaltfläche wird aktiviert, der Fokus wird verschoben oder die Oberseite des Stapels ist `Modal`.
 
-### 4.4 Fokus und Cursor <a id="44-焦点与光标"></a>
+### 4.4 Fokus und Cursor
 
 `focus`, `focus_in(dialog)`, `set_focus` (blinkt ohne Neustart), `focus_edit` / `focus_edit_in` (blinkt zwei Sekunden lang beim Neustart von NewEdit, wenn sich der Fokus ändert), `caret_visible(node, now)`, `caret_visible_in`.
 
 Das horizontale Scrollen des Bearbeitungsfelds (NewEdit `scroll_to_caret`, `0x00623880` wird von der ersten sichtbaren Einheit gezeichnet) wird von der GUI berechnet: `keep_caret_in_view(node, measure)` Setzen Sie `Top` auf die erste Einheit, die dafür sorgt, dass der Text vor dem Cursor in den Textbereich passt. Der Textbereich ist die Breite des Knotens `Rect`, der entsprechend der Skalierung seines Dialogfelds zurück in die Basispixelbreite konvertiert wird, minus 3 Pixel von NewEdit; Das umrahmte Bearbeitungsfeld mit `TextInset` wird auf minus 2 Pixel des linken und rechten Abstands und des Cursors geändert. `measure` ist die Textbreite der Host-Schriftart (übergeben von der Engine `BitFont::text_width`). Die Schriftart gehört dem Renderer und ist in jedem Frame variabel ((`begin_frame`, Szenenrekonstruktion, Web-Schriftarten kommen nacheinander an). Die GUI kann sie nicht für längere Zeit halten, sodass der Host ihr die Messfunktion bei der ursprünglichen Scroll-Möglichkeit verleiht; Wiederholte Anrufe ändern das Ergebnis nicht.
 
-## 5. Ereignisse <a id="5-事件"></a>
+## 5. Ereignisse
 
 `drain_events()` Rückkehr in der Befehl des Auftretens `UiEvent`：`Activated`, `Hovered`, `Pressed`, `Changed { value, final_ }`, `ListSelected`, `ListDoubleClicked`, `Scrolled { top }`, `ComboOpened`,  `ComboClosed`, `TextChanged`, `Submitted`, `Cancelled`, `FocusMoved`, `PressedOutside`, `DragStarted`, `DragMoved`, `Dropped`. Der Host selbst ruft `set` auf, ohne ein Ereignis zu generieren. Soundeffekte werden vom Moderator basierend auf Ereignissen abgespielt.
 
 Ereignisse, die nicht entfernt wurden, werden zusammengeführt (`append_events`, das `DialogController` der Engine wird auch beim Sammeln verwendet): Der nicht entfernte Eintritts-Hover wird beim Verlassen ausgeglichen; Das `Scrolled` neben demselben Knoten behält nur den neuesten (die erste Zeile wird vom Knoten gelesen). Andere Ereignisse werden nicht zusammengeführt.
 
-## 6. Lese- und Gastgeberunterstützung <a id="6-读取与宿主辅助"></a>
+## 6. Lese- und Gastgeberunterstützung
 
 - Status: `pressed`, `hovered`, `pressed_in`, `hovered_in`, `dragging`, `drag`, `shows_pressed`, `popup`.
 - Liste: `list_view` (`ListView { rows, top, selected, pressed }`), `list_geometry`, `list_row_at`, `selected_rows` / `set_selected_rows`, `log_rows(node, rows, dropped)` (Chat-Protokoll: neue Zeile am Ende folgen, andernfalls weiterhin dieselbe Zeile anzeigen), `ensure_row_visible(node, row)` (die gesamte Zeile mit minimalem Scrollen anzeigen: über der ersten Zeile wird die erste Zeile, unter der letzten sichtbaren Zeile wird die letzte Zeile; die erste Zeile ist auf den Scrollbereich beschränkt;
@@ -138,19 +135,19 @@ Ereignisse, die nicht entfernt wurden, werden zusammengeführt (`append_events`,
 - Bearbeitungsfeld: `edit_state(node)` (`NewEdit`: Text, Cursor, `Top`, Maske, ob der obere Fokus des Stapels gehalten werden soll), `set_edit_state(node, &NewEdit)` (Text zurückschreiben, Cursor, `Top`, kein Ereignis).
 - Drücken Sie: `hit_at(root, x, y, press)`, damit der Host Hover- und Statuszeilen-Beurteilungen unterhalb des Dropdown-Fensters vornehmen kann.
 
-## 7. Motorseitiger Zugang (vera20k) <a id="7-引擎侧接入vera20k"></a>
+## 7. Motorseitiger Zugang (vera20k)
 
 - `ui::shell::controller::DialogController` Beim Erstellen von `Gui` legen Sie `set_base_scale(RETAIL_SCALE)` fest, ordnen Sie die Dialog-ID der Engine dem Dialogstapel von `Gui` zu und geben Sie `push`, `push_modal`, `push_overlay`, `reset_to`, `ensure_active`, `on_input`, `poll`, read an und schreiben Sie Eigenschaften und Fokus nach Steuer-ID.
 - Nur Tastaturadapter: `controller::gui_key(KeyCode, shift)` und `gui_input(code, shift, text)`. System-Doppelklick-Zeit und -Bereich (`set_double_click`s Eingabe): `controller::host_double_click_limits`.
 - `ui::shell::page`: `ensure_built`, `sync_rects` (Steuerelemente ohne Rechteck ausblenden), `page_events` (`UiEvent` in `PageEvent` und Soundeffekte nach Steuerelement-ID konvertieren).
 - Das Nachrichtenfeld (`ui::shell::modal::ShellBox`) verfügt über eine versteckte IDOK-Schaltfläche (`Default`+`Cancel`), sodass Enter und Esc beide die Antwort 1 erhalten, konsistent mit MessageBoxProc `0x005D36A0`.
 
-## 8. Vereinbarung <a id="8-约定"></a>
+## 8. Vereinbarung
 
 - Eingabe und Zeit werden vom Host gespeist, Test und Wiedergabe sind steuerbar.
 - Verhaltensänderungen unterliegen dem nativen Code und die Adresse wird neben dem Code angegeben. Das für den Spieler sichtbare Verhalten (Pixel, Interaktionen, Schlüsseleffekte auf jedem Bildschirm) bleibt während der Migration unverändert.
 
-## 9. Noch nicht realisiert/zukünftig <a id="9-尚未实现-未来"></a>
+## 9. Noch nicht realisiert/zukünftig
 
 Die folgenden Elemente aus früheren Entwürfen wurden nicht implementiert und werden bei Bedarf für bestimmte Bildschirme hinzugefügt:
 

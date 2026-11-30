@@ -4,16 +4,13 @@ title: "Ares-Länderpräsentation"
 lang: de
 ---
 
-# Ares-Länderpräsentation <a id="ares-country-presentation"></a>
-
-[English](../ares-country-presentation.md) · [简体中文](../zh-CN/ares-country-presentation.md) · **Deutsch**
+# Ares-Länderpräsentation
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-
 Jeder Build verwendet diese, wenn das Spiel im Ares-Stil ([Ares](ares.md)) gelesen wird, da ein ausgewählter Mod, der `ares.mix` liefert, es schafft. Dies umfasst die Ares 3.0-Länderschlüssel, die die Shell, der Ladebildschirm und der Taunt-Stream verbrauchen. Die zehn Aktien-Länder-IDs (`Americans` … `YuriCountry`) behalten ihre Aktienpräsentation, wo auch immer sie in `[Countries]` sitzen; Jede andere ID verwendet die Standardeinstellungen für unbekannte Länder der installierten DLL.
 
-## Schlüssel <a id="keys"></a>
+## Schlüssel
 
 | Schlüssel | Wirkung |
 | --- | --- |
@@ -31,7 +28,7 @@ Die standardmäßigen und unbekannten Standardwerte sind die Initialisierungstab
 
 Bei der zufälligen Länderauswahl wird der Ares-Pool von `Multiplay=yes` Ländern mit positivem Gewicht verwendet. Eine begrenzte Szenario-Ziehung über die kumulativen Gewichte wählt ein Land aus; AI-Zeilen verwenden `AIRandomSelectionWeight`. Versteckte Zeilen sind weiterhin zulässig, solange ihre Gewichtung positiv bleibt, wie in der Ares-Dokumentation beschrieben.
 
-## Verbraucher <a id="consumers"></a>
+## Verbraucher
 
 - `RuleSet::country_flag`, `country_status_key`, `country_taunt_pattern`, `country_list_index`, `country_random_weight`, `country_ai_random_weight` projizieren die beibehaltenen CountryExt-Werte.
 - `ui::skirmish_shell::country_choices` sortiert/versteckt; `CountryMenuCatalog` trägt neben jedem sichtbaren Land die Flagge und den Status.
@@ -39,7 +36,7 @@ Bei der zufälligen Länderauswahl wird der Ares-Pool von `Multiplay=yes` Lände
 - `app::loading::pump::loading_row_insignia` löst jede Ladefortschrittszeile aus ihrem eigenen HouseType-Index auf und `render::loading_screen_chrome` dekodiert diesen Namen in den Atlas des Versuchs. Eine Zeile für ein Land nach Index 9 zeichnet jetzt eine eigene Flagge, wenn die Aktienkette keinen Eintrag hatte; Eine Beobachterzeile behält `obsi.pcx`.
 - `app::input::taunt` und `SfxPlayer::play_taunt` ersetzen die Taunt-Nummer in das Ländermuster; Ein fehlendes benutzerdefiniertes Muster greift nur für die Indizes 0..9 auf die Standardbyte-Zuordnung zurück.
 
-## Reste <a id="residuals"></a>
+## Reste
 
 - **Observer-Kunst** (`File.ObserverFlag`, `File.ObserverBackground`, `File.ObserverFlagAltPalette`) wird analysiert, standardmäßig eingestellt und geerbt, aber kein Renderer konsumiert es. Die installierte DLL bindet die beiden Zeichenseiten in `StripClass::Draw` ein: `0x6AA0CA` (6 Bytes) ersetzt den Beobachter-Hintergrund-SHP des Landes oder fügt das PCX in die Seitenleiste am Zeilenursprung mit der Größe 121x96 ein; `0x6AA164` (6 Bytes) ersetzt das Beobachter-Flag SHP durch den Palettenindex 9, wenn `File.ObserverFlagAltPalette` gesetzt ist, andernfalls 0, oder blittet den PCX 45x21 am Zeilenursprung + (70, 70). Der Beobachterstreifen von VERA zeichnet die Stockfotos (`render::sidebar_chrome` `ObserverArt`) für jedes Land; Das eigene SHP oder PCX eines Landes und seine Palettenauswahl benötigen neben diesem Atlas eine länderspezifische Bildladung. Nur ein Ares-Mod, der diese Schlüssel in einem LAN- oder Online-Spiel mit einem Beobachter festlegt, sieht den Unterschied.
 - Ein `File.Flag`, dessen PCX fehlt oder nicht analysierbar ist, verlässt die Zeile ohne Insignia in VERA. Ares löscht den Namen, wenn das Laden fehlschlägt (`0x1001C7CA..0x1001C7E5`), sodass gamemd eine Nulloberfläche sieht und den Zweig `0x4E3567` `rani.pcx` beantwortet. Nur ein `none`-Schlüssel erreicht diesen Zweig hier.

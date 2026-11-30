@@ -4,16 +4,13 @@ title: "Ares逆向工程、单位销售、产生现金和秘密实验室"
 lang: zh-CN
 ---
 
-# Ares逆向工程、单位销售、产生现金和秘密实验室 <a id="ares-reverse-engineering-unit-sale-produced-cash-and-the-secret-lab"></a>
-
-[English](../ares-reverse-engineering.md) · **简体中文** · [Deutsch](../de/ares-reverse-engineering.md)
+# Ares逆向工程、单位销售、产生现金和秘密实验室
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-
 当游戏玩 Ares ([Ares](ares.md)) 时，每个构建都会运行此链。其他游戏不使用它的任何键，并保持股票研磨，仅建筑销售活动，股票 ProduceCash 和股票秘密实验室抽奖。
 
-## 逆向工程 <a id="reverse-engineering"></a>
+## 逆向工程
 
 `ReverseEngineersVictims=yes` 建筑物 (BuildingExt::ExtData::ReverseEngineer `10012E00`) 上的受害者地面，其类型在研磨机所有者的 HouseExt `ReverseEngineered` 列表（`+0x34`、HouseExt::ExtData::ReverseEngineer `10022360`）中具有 `CanBeReversed=yes`（默认）记录 `ReversedAs=`（或其自己的类型）：`sim/reverse_engineering.rs`，在 `HouseState::ares_reverse_engineered` 中注明（保存，非空时散列）。当类型之前不可构建时（PrereqValidate `10021B00`、`production::can_build`），将设置 House+1FC。这两个钩子首先在 PerCellProcess Grinding 臂 (`building_entry::foot_per_cell_eaten`) 中运行：
 
@@ -21,13 +18,13 @@ lang: zh-CN
 - requirementsMet (`10021FF0`) 回答对于列出的类型被覆盖：该类型跳过其先决条件、技术水平和房屋列表，但仍然需要工厂和构建限制（`production::requirements_met`，`production::can_build` 询问）。
 - 触发事件78询问触发者之家的列表（`trigger_runtime_ares`）； `SpyEffect.UndoReverseEngineer` (`10012000`) 清空它并设置 House+1FC (`spy_infiltration`)。
 
-## 仓库单位销售 <a id="unit-sale-on-a-depot"></a>
+## 仓库单位销售
 
 - FootClass::CanBeSold (`0x004D9E70`) 是 `production::foot_can_be_sold`：一个单位或飞机，其第一个无线电联系是带有 `UnitSell.Get(UnitRepair)` 的建筑物，并且其类型缺少 `Unsellable.Get([General] UnitsUnsellable)` (钩子 `0x4D9EBD`, `10048FD0`)，在该建筑物的停靠坐标的 0x80 轻子内 (钩子 `0x4D9EE1`, `1005CA30`)。
 - 这样一个自己的对象上的销售模式显示 SellUnit（钩子 `0x6929FC`、`10057E70`、`app/input/cursor.rs`），并且单击将 SELL 事件排队（`app/input/commands.rs`、BandBox_LeftUp 的操作 0xD 臂）。
 - 当建筑物位于单元单元格中时，SELL 事件的单元臂（`0x004C6F5A..0x004C6F96`、`world_commands`）调用 On_Sold（`0x004D9F70`、`production::foot_on_sold`，与仓库的计算机销售共享）：`EVA_UnitSold` 和 `SellSound` 用于所有者的玩家、退款、Stun、Limbo、UnInit。
 
-## 产生现金 <a id="produced-cash"></a>
+## 产生现金
 
 两个 Stock ProduceCash 块均被替换 (`credit_income`)：
 
@@ -35,7 +32,7 @@ lang: zh-CN
 - `0x4482BD` / `10013D40`：从`MultiplayPassive`房屋捕获时，通过启动或数量添加和重新启动计时器的类型和升级；非零的总和归非被动的新所有者所有。
 - `ProduceCashDisplay` (`100117C0`) 将每笔付款添加到建筑物的浮动货币显示 (`sim::bounty`) 中。
 
-## 秘密实验室 <a id="secret-lab"></a>
+## 秘密实验室
 
 Place 钩子（`0x445F80` / `100100B0`，在 `Simulation::grand_opening` 的入口处，包括捕获和重复调用）在授予工厂计划之前为 `SecretLab=` 类型运行 UpdateSecretLab (`10013700`, `sim::secret_lab`)：
 
@@ -45,7 +42,7 @@ Place 钩子（`0x445F80` / `100100B0`，在 `Simulation::grand_opening` 的入�
 
 股票启动抽奖（`68C050`，Post_Map_Init）没有被吸引，并且仍然覆盖每个实验室的福利； Ares 的 Buf_General 设置它需要的计数。因此，在零售地图上，中立（被动）实验室在首次捕获时会从捕获者尚无法构建的类型中滚动。
 
-## 钩子和残差 <a id="hooks-and-residuals"></a>
+## 钩子和残差
 
 | 钩 | Ares.dll | 名称 |处置 |
 |---|---|---|---|

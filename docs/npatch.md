@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Optional NPatch compatibility"
+lang: en
+---
+
 # Optional NPatch compatibility
 
 NPatch is a long-standing binary patch for Yuri's Revenge that predates the DLL-based Ares and

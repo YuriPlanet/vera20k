@@ -4,12 +4,9 @@ title: "Tiberische Sonnenschnecken"
 lang: de
 ---
 
-# Tiberische Sonnenschnecken <a id="tiberian-sun-limpets"></a>
-
-[English](../ts-limpets.md) · [简体中文](../zh-CN/ts-limpets.md) · **Deutsch**
+# Tiberische Sonnenschnecken
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Die Napfschneckendrohne von Firestorm wird in einer Mine eingesetzt, die sich an dem ersten vorbeifahrenden feindlichen Fahrzeug festklammert: Das Fahrzeug wird langsamer und sein Angreifer sieht, was er sieht, bis ein Heiler oder ein Servicedepot die Napfschnecke abnimmt. Yuri's Revenge hat den Code und seine Schlüssel fallen gelassen. VERA liest sie wie Firestorm 2.0. Sie werden von keiner Einzelhandels-INI festgelegt, sodass Standardspiele wie zuvor ablaufen.
 

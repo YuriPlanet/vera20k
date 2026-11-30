@@ -4,12 +4,9 @@ title: "可选的 Ares PCX 侧边栏图标"
 lang: zh-CN
 ---
 
-# 可选的 Ares PCX 侧边栏图标 <a id="optional-ares-pcx-sidebar-icons"></a>
-
-[English](../ares-pcx-cameos.md) · **简体中文** · [Deutsch](../de/ares-pcx-cameos.md)
+# 可选的 Ares PCX 侧边栏图标
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 在每个构建中，[Ares](ares.md) 游戏都会绘制 ART `CameoPCX` 和 `AltCameoPCX`，以及 SuperWeaponType 规则键 `SidebarPCX`。其他游戏会忽略这些键。文件名包括其扩展名。普通键和升级键只能从类型的规则 `Image` ART 部分读取；该部分自己的 `Image` 重定向不会重定向这些读取。当前名称采用小写形式，且长度限制为 31 个字节。 `none` 和 `<none>` 是字面尝试的文件名，而不是明确的标记。
 

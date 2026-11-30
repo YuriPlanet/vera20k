@@ -4,12 +4,9 @@ title: "VERA20k Lobby-Protokoll v4"
 lang: de
 ---
 
-# VERA20k Lobby-Protokoll v4 <a id="vera20k-lobby-protocol-v4"></a>
-
-[English](../lobby-protocol.md) · [简体中文](../zh-CN/lobby-protocol.md) · **Deutsch**
+# VERA20k Lobby-Protokoll v4
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Nur HTTPS JSON. Die Authentifizierung ist `Authorization: Bearer <token>`; Token, Relay-Tickets und Paketschlüssel dürfen niemals protokolliert werden. Namen sind ASCII-Buchstaben, Ziffern, `_` oder `-`, 1–24 Bytes, eindeutig ohne Groß-/Kleinschreibung unter aktiven Sitzungen. Anforderungstexte sind höchstens 64 KiB und 64 verschachtelte Container und kommen innerhalb von 5 Sekunden an; Ein Spieler darf 4 und ein Netzwerk 8 Request-Bodies gleichzeitig senden, und ein weiterer POST gibt 429 `rate_limited` zurück. Anfragen ohne Body warten nie auf eintreffende Request-Bodies. Jeder JSON-String und Eigenschaftsname muss wohlgeformter Unicode sein. Entkommene ungepaarte Surrogate werden abgelehnt und nicht ersetzt, bevor ein Ereignis oder ein dauerhafter Zustand erstellt wird.
 
@@ -141,7 +138,7 @@ Ein Spiel sagt in den Headern auf `POST /v1/sessions`, was es ist und was es tun
 
 Zwei Spiele vergleichen ihre Builds, wenn beide einen nennen, ansonsten ihre Versionen. Sie befinden sich in einer anderen Version, in der beide benennen, was sie vergleichen, und es sich unterscheidet: Sie könnten niemals gemeinsam ein Spiel starten, also sieht keiner den Spielraum des anderen oder das Spiel, das er sich ansehen möchte. Quick Match ordnet nur Spiele zu, deren verglichene Werte gleich sind, während zwei Spiele, die nichts benennen, gleich sind.
 
-## Zusammenfassungen der Raumlisten <a id="room-list-summaries"></a>
+## Zusammenfassungen der Raumlisten
 
 Die öffentliche Spielraumliste (`kind=41`) und jedes aufgelistete, sichtbare Spiel können auch `room_summary: {map?, teams?, forming?, observers?, computers?}` tragen. Die Lobby leitet die Zahlen eines Raums aus den veröffentlichten Optionen des Gastgebers und der aktuellen Mitgliedschaft ab. Ein laufendes Match verwendet seine eingefrorenen Optionen. Die Felder sind schreibgeschützt. Ein Kunde sendet sie niemals zum Erstellen oder Bewerben.
 
@@ -216,7 +213,7 @@ Der Betreiber startet eine Saison mit einer Länge von 7 bis 366 Tagen oder ohne
 
 Während eine Saison läuft, geben die Optionen des Gastgebers für einen Spielraum, dessen Spieler alle in Teams sind, oder in einem Modus ohne Allianzen, eine Quotenlinie an, die der Raum bei jeder Änderung vom Absender der `VERA20k`-Benachrichtigung hört: die Gewinnchance jeder Seite, wie z. B. `Team A 54%, Team B 46%. Ranked.` (ein Wettkampf nennt seine Spieler) oder `Unranked:` und warum. Quick Match- und Cooperative-Räume erhalten keine. In einem Spielzimmer ist die Chatzeile des Gastgebers `/balance` ein Befehl, kein Chat. Der Raum hört, wie seine spielenden Menschen in die Anzahl seiner Teams (`launch.options.teams`) oder in zwei Teams ohne eines aufgeteilt werden, wobei jeder Spieler nach seinem Betriebssystem gewichtet wird, und das Spiel des Gastgebers erhält ein `balance`-Ereignis mit den `team` aller spielenden Menschen (0 für A, 1 für B und so weiter). Zwei Teams erhalten die ausgeglichensten Quoten und behalten so viele Spieler wie möglich in ihren Teams. Drei oder mehr Spieler werden als Verlierer ausgewählt: Vom stärksten Spieler abwärts schließt sich jeder dem Team mit dem bisher geringsten OS unter den Spielern unter den Teams an, aufgerundet; Jedes Team behält dann den Buchstaben, den die meisten seiner Spieler haben, und die Teams bleiben so, wie die Picks so bleiben, wie sie sind. Das Spiel des Gastgebers verschiebt jeden benannten Spieler in dieses Team, wie es sein eigenes Team tun würde, und veröffentlicht die Optionen. Bei einem Spiel, bei dem das Ereignis ignoriert wird, sind die Mannschaften dem Gastgeber überlassen. Der Gastgeber allein hört, warum sich nichts bewegt: ein Quick-Match-Raum, ein Modus ohne Teams, KI-Spieler, weniger als zwei Spieler oder Teams, die bereits so ausgeglichen sind, wie sie nur sein können. Jeder andere, der `/balance` eingibt, hört, dass nur der Host dies kann. Die Balance-Teams des Gastgebers senden im Quick Team Setup `/balance` im Chat des Raums. Ein Host auf 0.3.2 bis 0.3.4 mit automatisch aktiviertem Balance sendet den Befehl `balance` 5 Sekunden nach der letzten Änderung des Spielers oder der Anzahl der Teams; Die Lobby balanciert wie bei `/balance`, sagt aber nichts, wenn sich nichts bewegt, und lehnt den Befehl von irgendjemandem außer dem Host mit 403 `forbidden` ab. Aktuelle Spiele senden es nie. Der Gastgeber kann einen Spieler auch per Hand verschieben: zu einer anderen Mannschaft, auf einen freien Platz oder zu den Zuschauern. Das Spiel des Hosts veröffentlicht die Optionen wie nach `/balance`, ohne neues Feld, und das Spiel des verschobenen Spielers teilt ihnen dies im Chat mit.
 
-### Bestätigen eines Verbundspielergebnisses <a id="confirming-a-federated-match-result"></a>
+### Bestätigen eines Verbundspielergebnisses
 
 Bei einem Spiel auf drei oder mehr Staffeln kann die Lobby die Staffeln bitten, zu bestätigen, ob sie einen Befehlshistorie geführt haben. Jede ausgewählte Staffel muss für die Meldung von Ergebnissen konfiguriert und mit `settlement: true` in der Staffelflotte der Lobby aufgeführt sein. Wenn ein Raum mit Rang drei oder mehr Häuser beanspruchen würde und einem der ausgewählten Relais diese Fähigkeit fehlt, wählt die Lobby den gewöhnlichen zentralen Relais aus und behält den Rang des Raums bei. Bereits erstellte Spiele behalten die Zuschüsse und Bewertungsrichtlinien bei, mit denen sie begonnen haben.
 

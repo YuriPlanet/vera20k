@@ -4,12 +4,9 @@ title: "Optionale kritische Treffer von Phobos"
 lang: de
 ---
 
-# Optionale kritische Treffer von Phobos <a id="optional-phobos-critical-hits"></a>
-
-[English](../phobos-critical-hit.md) · [简体中文](../zh-CN/phobos-critical-hit.md) · **Deutsch**
+# Optionale kritische Treffer von Phobos
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Bauen Sie mit `--features phobos`, um Sprengköpfen eine Chance auf einen kritischen Treffer zu geben: Ein Treffer kann zusätzlichen Schaden verursachen, einen zweiten Sprengkopf auf das Ziel abfeuern und eine Animation abspielen. Standard-Builds führen nie zu einem kritischen Treffer.
 
@@ -42,13 +39,13 @@ VeteranCritChance=0.05              ; the rank ability's per-rank bonus
 
 `Crit.Multiplier`, `Crit.ExtraChance`, `Crit.AllowWarheads` und `Crit.DisallowWarheads` eines AttachEffectTypes skalieren oder steuern die Chance, während der Effekt gehalten wird; siehe [AttachEffect](phobos-attach-effect.md).
 
-## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
+## Wo VERA20K es besitzt
 
 - `rules/phobos_crit.rs`: der Sprengkopf-`Crit_*`-Block (`WarheadTypeExt::LoadFromINI`-Befehl), die `[CombatDamage]`/`[General]`-Standardeinstellungen und die Rangfähigkeitsanalyse (`ReadAdditionalAbilities`).
 - `sim/combat/crit.rs`: `GetCritChance`/`ApplyCrit` (`Detonate.cpp:525..608, 735..778`) innerhalb des Gefechtskopfdurchgangs pro Ziel, aufgerufen von `BulletClass_Detonate 0x46920B` und `MapClass_DamageArea 0x489286`. Der Durchgang verläuft vor dem Schaden im ursprünglichen Gebiet, sodass ein von ihm getötetes Ziel verschwunden ist, wenn der Hauptsprengkopf abfeuert.
 - `rules/object_type.rs`: `ImmuneToCrit`.
 
-## Reste <a id="residuals"></a>
+## Reste
 
 - Der Pro-Ziel-Pass läuft nur im normalen Schadenszweig der Kugeldetonation und in `DamageArea`; Phobos lässt es vor dem gesamten Kugelarm laufen, sodass ein Sprengkopf an einem speziellen Arm (Ivan-Bombe, Gedankenkontrolle, Temporal, Bewegungsapparat, ...) seinen kritischen Wurf und das Präfix-Ziehen überspringt.
 - Von den Mitgliedern von `PossibleCellSpreadDetonate` liest VERA nur die AttachEffect-Listen; Ein Sprengkopf, der nur ein ungelesenes Mitglied einstellt, überspringt die beiden Pufferentnahmen, die das System pro Detonation durchführt, und verschiebt so den RNG-Strom des Szenarios.

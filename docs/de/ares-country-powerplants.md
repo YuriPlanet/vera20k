@@ -4,12 +4,9 @@ title: "KI-Kraftwerke im Ares-Land"
 lang: de
 ---
 
-# KI-Kraftwerke im Ares-Land <a id="ares-country-ai-power-plants"></a>
-
-[English](../ares-country-powerplants.md) · [简体中文](../zh-CN/ares-country-powerplants.md) · **Deutsch**
+# KI-Kraftwerke im Ares-Land
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Ares ersetzt die Art und Weise, wie ein Computerhaus das Kraftwerk auswählt, das es in seinen Basisplan einfügt, wenn ihm der Strom ausgeht, und `[Country] AI.PowerPlants=` listet die Kandidaten dieses Hauses auf. Jeder Build tut dies in einem Spiel, das `ares.mix` ([Ares](ares.md)) ausliefert; Andere Spiele behalten die Aktienauswahl.
 
@@ -21,11 +18,11 @@ Der Verbraucher ist der Power-Splice von `AI_Choose_Building`: Die installierte 
 
 Bei den Einzelhandelsdaten legt kein Land den Schlüssel fest, also verbindet ein sowjetisches Computerhaus, das ein Battle Lab besitzt (NANRCTs `Prerequisite=NATECH,NACNST`), nach dem Zufallsprinzip einen Kernreaktor oder einen Tesla-Reaktor, während Stock Gamemd immer NAPOWR verbindet.
 
-## Verbraucher <a id="consumers"></a>
+## Verbraucher
 
 - `sim::ai_base_building::power_plant_to_splice`: Nach den Stock-Short-Power-Gates (`0x4FE74D..0x4FE77C`) fragt es `RuleSet::ares_power_plants` nach den Kandidaten und filtert sie durch `production::can_build` und `production::owns_prerequisites`, dann zieht es oder fällt wie oben zurück.
 
-## Reste <a id="residuals"></a>
+## Reste
 
 - Ein Haus ohne Kandidaten (eine Seite nach 2 oder nicht gesetzte `[General]` Pflanzen) ist von Natur aus ein schwerwiegender Fehler (`0x1001DEF6`); VERA verbindet nichts.
 - Die Debug-Protokollzeile des Fallbacks wird nicht geschrieben.

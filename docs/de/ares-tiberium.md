@@ -4,12 +4,9 @@ title: "Optionales Ares-Tiberium, Erz und Erntemaschinen"
 lang: de
 ---
 
-# Optionales Ares-Tiberium, Erz und Erntemaschinen <a id="optional-ares-tiberium-ore-and-harvesters"></a>
-
-[English](../ares-tiberium.md) · [简体中文](../zh-CN/ares-tiberium.md) · **Deutsch**
+# Optionales Ares-Tiberium, Erz und Erntemaschinen
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Wenn ein Spiel Ares ([Ares](ares.md)) spielt, lässt jeder Build jeden `[Tiberiums]`-Typ seinen Schaden, seine Heilung und seine Kettenreaktionsexplosion auswählen, um Objekte Schaden zu erleiden, sich zu heilen, Tiberium zu verschütten und zu verlassen (und in Viszeroide zu zerfallen), um `ChainReaction=yes` Erz explodieren zu lassen, Harvester-Scans pro Typ abzustimmen und Raffinerien Erz in Silos lagern zu lassen (`Refinery.UseStorage`). Andere Spiele behalten das Lagermineral Anim.Start (`0x00424CE0`), Apply_area_damage Explodes tail (`0x0048A2D9`), UnitClass::Death_Explosion (`0x00738680`), Mission_Harvest und Slave-Miner-Scans.
 
@@ -57,7 +54,7 @@ TiberiumSpill=yes              ; its destruction spills the store too
 Message.SilosNeeded=MSG:Silos  ; read; its print is a client residual
 ```
 
-## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
+## Wo VERA20K es besitzt
 
 - `rules/ares_tiberium.rs`: TiberiumExt (`ExtMap.LoadFromINI @ 100508D0`, jeder erreichte `TiberiumClass::ReadINI` Exit, wird pro Durchgang des verarbeiteten Typs beibehalten), seine Getter (`100507A0..100508B0`), die RulesExt-Globals (`LoadBeforeTypeData @ 1002AB60`) und die TechnoTypeExt-Schlüssel (`1003DFB0`); Sprengköpfe und Animationen können nur gefunden werden. Der Bestand `Power=`, `[General]TiberiumHeal`, `TiberiumTransmogrify` (auf Null gesetzt durch `1002C990`), `[CombatDamage]TiberiumExplosive` und TechnoType `TiberiumHeal=` werden nur in einem Spiel gelesen, das nach der Ares-Methode gelesen wird. `RandomCrateMoney` und `RepairStopOnInsufficientFunds` sitzen zusammen mit den anderen RulesExt-Steuerelementen in `rules/native_processing.rs`.
 - `sim/anim_class.rs`: Die `Debris.Chance`-Ziehung des Minerals (`10050D50`, Haken `424DD3`) und sein `ExplosionDamage`/`ExplosionWarhead` (`10050DA0`, Haken `424EC5`).
@@ -71,7 +68,7 @@ Message.SilosNeeded=MSG:Silos  ; read; its print is a client residual
 
 - `sim/ares_tiberium_storage.rs`: Raffinerielager. `AresTiberiumStorage`, aufbewahrt in der Brieftasche jedes Hauses (`sim/economy.rs`), besitzt den Hausladen (`+0x2FC`) und den Laden (`+0x33C`) jedes seiner Gebäude im Spiel; Limbo übergibt den Laden eines Gebäudes an seinen `BuildingStorage`, dessen Kunst (Raffinerieebenen, `SiloDamage=` Rahmen) das Hauptbuch liest, während das Haus es hält. `TechnoExt::DepositTiberium @ 10044230` ersetzt beide Raffineriezahlungen (`miner::pay_refinery_owner`: die Einheit entladen, Haken `73E4A2` und den Sklaven `RefineTiberium @ 100461B0`, Haken `522D75`): den Reinigungsbonus und, ohne `Refinery.UseStorage`, den Rohbetrag, zahlen `ftol(amount * Value * IncomeMult)` in bar über Add_Credits, mit **keine Punktzahl** für irgendeine Raffinerie; Eine `UseStorage` Raffinerie übergibt die Rohmenge an `GiveTiberium`, was Ares' `10024290` (Haken `4F9610`) ergibt: Punktestand `ftol(amount * 5)`; Eine Kampagne oder ein menschliches Haus füllt seine `Storage=` Gebäude auf der Karte in der Befehl Haus+68 bis zur freien Kapazität (`+0x310` minus der gespeicherten Gesamtmenge; der Rest geht verloren), jedes andere Haus nimmt Bargeld. Ein Schalter bringt die Geschäfte zum Leben: Das Geld des Spiels nimmt seine Ares-Form an (`RuleSet::ares_form`), die die Einzahlung, die Auszahlung des Verkaufs, die Zusammenführung, die Auszahlung, der Spill und der Silo-Nörgler unten alle erfordern. Jeder Build portiert auch die Aktienarme, die die Speicher lesen, was nichts an einem Spiel ändert, dessen Speicher leer bleiben: Spend_Money's Drain (`0x004F97DD..0x004F9925`, einzelne Einheiten zu jeweils `ftol(Value * IncomeMult)`, der Überschuss zurück als Restbetrag), Available_Money's `GetTotalAsInt(+0x2FC) * IncomeMult` (`0x004F6990`, `0x006C9600`), die Added_To_Game-Zusammenführung (`0x00502B83`), die Removed_From_Game-Auszahlung (`0x00502801..0x00502821`, aufgerufen von Limbo und ChangeOwner) und die Store-Auszahlung des Verkaufs über GiveTiberium (`0x0044A232..0x0044A285`, `production/production_sell.rs`). `[Basic] FillSilos=` (`Fill_In_Data 0x00684F02..0x00684F7C`, `sim/scenario_post_map.rs`) gibt jedem Haus jeweils eine Einheit über GiveTiberium, während sein Startgeld, ein Budget, das die `Value=` Einheit des ersten Typs verliert, diesen Wert überschreitet und der verfügbare_Speicher (`0x004F69D0`) positiv bleibt: Eine Kampagne oder die Silos eines menschlichen Hauses füllen sich, jedes andere Haus wird bar bezahlt. Jeder GiveTiberium-Anrufer nimmt `Simulation::tiberium_gift`, das Ares‘ Körper oder den Standardkörper auswählt (FillSilos liest ihn einmal pro Haus). Ein zerstörtes Gebäude verliert `ceil` jedes Slots aus seinem Vorrat und dem des Hauses (`10023DA0`, Haken `441B30`, `combat/destruction_effects.rs`); Mit `TiberiumSpill` zieht jede Einheit `RandomRanged(256, 768)` und zieht in eine Richtung (`0x0049F420`, zellzentriert) und lässt dort ein Tiberium seines Slots wachsen. `UpdateAllSilos @ 0x004F9970` markiert nur `SiloDamage=` Gebäude zum Neuzeichnen. Der Silo-Nörgler (`10024AE0`, Haken `4F8C23`, `sim/house_eva.rs`): Wenn der Sprech-Timer abgelaufen ist, spricht eine Kapazität über 50 innerhalb von 30 der gespeicherten Gesamtmenge `EVA_SilosNeeded` und aktiviert den Timer erneut. Keine Einzelhandels-Raffinerie-Sets `Refinery.UseStorage`, aber die Raffinerie-Lagerstätte jedes Ares-Builds bringt jetzt keine Punkte.
 
-## Hakendispositionen <a id="hook-dispositions"></a>
+## Hakendispositionen
 
 | Haken | Ares.dll | Name | Disposition |
 |---|---|---|---|
@@ -86,7 +83,7 @@ Message.SilosNeeded=MSG:Silos  ; read; its print is a client residual
 | `44D755` | `10013FD0` | BuildingClass_GetPipFillLevel_Tiberium | Rest: Speicher-Pips (Client) |
 | `709B4E` | `100148B0` | TechnoClass_DrawPipscale_SkipSkipTiberium | Rest: Speicher-Pips (Client) |
 
-## Nicht abgedeckt <a id="not-covered"></a>
+## Nicht abgedeckt
 
 - Visceroid-Verschmelzung (`UnitClass_UpdatePosition_Visceroid`, `1004C530`, Haken `739F21` in `UnitClass::PerCellProcess @ 0x00739EC0`): Ein SmallVisceroid, das in der Zelle des kleinen Visceroids ankommt, auf das es zusteuert (sein Ziel), verwandelt dieses in `[General] LargeVisceroid` mit voller Stärke und UnInits. Nur der Bestand `UnitClass__UpdateVisceroid` (aufgerufen von `UnitClass::AI @ 0x007360C0`) gibt einem Visceroid ein solches Ziel, und VERA hat keinen Port davon, sodass die Zusammenführung nie ausgeführt werden könnte. Der Einzelhandel definiert keine `SmallVisceroid=yes` Einheit.
 - Speicher-Pips (Client): `10013FD0` (Hook `44D755`) füllt die Tiberium-Pips eines Gebäudes aus seinem Speicher über `Storage=` oder aus dem `GetStoragePercentage @ 0x004F6E70` des Hauses für einen Typ ohne Speicher; `100148B0` (Hook `709B4E`) zeichnet die Tiberium-Pip-Skala auf einer Raffinerie oder einem Ressourcenziel mit `Storage=` nur mit `Refinery.UseStorage` (andere Gebäude immer). VERAs Pip-Zeichnung (`app/presentation/ ui_overlays.rs`, Lager `0x00709B61`) überspringt den Bau von Tiberium-Pips und die Grundfüllung lautet Frachtballen. Nur mit UseStorage sichtbar.

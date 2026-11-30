@@ -4,16 +4,13 @@ title: "INI-Roots und Archivnamen"
 lang: de
 ---
 
-# INI-Roots und Archivnamen <a id="ini-roots-and-archive-names"></a>
-
-[English](../ini-roots.md) · [简体中文](../zh-CN/ini-roots.md) · **Deutsch**
+# INI-Roots und Archivnamen
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-
 Ein Mod kann seine Regeln, Kunst, KI und Kataloge in `mod.ini` benennen. Das Spiel liest diese Namen über die vorhandenen Loose-File- und MIX-Loader. Archivnamen sind getrennt: Durch die Änderung eines INI-Namens wird nicht geändert, welche Archive gemountet werden. Es gibt keine integrierten benannten Mod-Profile oder Vermutungen, die auf dem Namen eines Ordners basieren.
 
-## Die Dateien eines Mods <a id="a-mods-files"></a>
+## Die Dateien eines Mods
 
 Platziere `mod.ini` direkt im Ordner des Mods und [select the mod](modding.md#pick-a-mod). Zum Beispiel:
 
@@ -62,13 +59,13 @@ Die Katalogformate bleiben gleich. `Modes` liest die nativen MPModes-Abschnitte 
 
 Optionale Kataloge behalten ihr bestehendes Verhalten bei fehlenden Dateien bei. Sound und EVA können leere Kataloge erzeugen; Fehlende Kampagnen- oder Missionsdateien werden nicht zu Standardkampagnendaten. Durch die Auswahl eines anderen Stammverzeichnisses wird keine Unterstützung für einen nicht implementierten Gameplay-Schlüssel hinzugefügt.
 
-## Klassische Red Alert 2-Ordner-Mods <a id="classic-red-alert-2-folder-mods"></a>
+## Klassische Red Alert 2-Ordner-Mods
 
 Für einen ausgewählten Mod ohne Ladedeklarationen oder einen CnCNet-Client-Katalog sucht VERA im Mod selbst nach `rules.ini`, `art.ini`, `ai.ini` oder `mpmodes.ini`, einschließlich standardmäßig nummerierter `expandNN.mix`-Archive. Die RA2-Familie wird nur dann ausgewählt, wenn das Paket keine entsprechenden Yuri’s Revenge-Wurzeln oder nummerierten YR-Erweiterungsarchive enthält. Ein explizites benutzerdefiniertes INI-Profil hat Vorrang.
 
 In dieser Familie werden `rules.ini`, `art.ini` und `ai.ini` durch die normale Mod- und Installationssuche aufgelöst. `mpmodes.ini` benennt die eigentlichen Modus-INIs und Skirmish verwendet `missions.pkt` und `multi.mix` für den klassischen Kartenkatalog. Wenn Sie **Kein Mod** auswählen, kehren Sie zu den konfigurierten Installationsstandardwerten zurück.
 
-## Archivnamen <a id="archive-names"></a>
+## Archivnamen
 
 `[Archives]` ändert Namen in den vorhandenen Startup-Slots:
 
@@ -88,7 +85,7 @@ Die Mount-Befehl und die Fallback-Regeln ändern sich nicht. Erweiterungen werde
 
 Der Prozess-Asset-Eigentümer friert die ausgewählten Dateien und Archivnamen ein. Die Wiederherstellung nutzt dieselbe Auswahl, anstatt ein geändertes Manifest erneut zu lesen oder anhand neu verfügbarer Dateien zu raten. Starten Sie neu, nachdem Sie die Definition eines Mods geändert haben.
 
-## Host-Konfiguration <a id="host-configuration"></a>
+## Host-Konfiguration
 
 Ohne die `[Files]`-Deklaration eines Mods kann `config.toml` INI-Roots auswählen:
 
@@ -111,7 +108,7 @@ map_catalog = "example-maps.pkt"
 
 `yr` ist das Standardprofil und verwendet das Standard-Triplett. `custom` erfordert alle drei Regel-/Art-/KI-Namen. `auto` validiert das Stammtriplett; Es wird kein Mod entdeckt. Die optionalen Einträge verwenden dieselben Standardeinstellungen und dieselben Validierungen wie `[Files]`. Host-`[ini]`-Einstellungen wählen keine Archivnamen aus.
 
-## Inspektion <a id="inspection"></a>
+## Inspektion
 
 Verwenden Sie dieselbe Definition mit dem Asset-Tool:
 
@@ -124,7 +121,7 @@ asset ini-get TEST Voxel --domain art --reader bool --default false --ra2-dir <g
 
 `ini-roots --all-mixes` bleibt eine explizite, nur auf Tools beschränkte, umfassendere Suche, nicht die Bereitstellungsrichtlinie des Spiels. Quellnamen und Hashes beschreiben verbrauchte Eingaben; Sie stellen keine Kompatibilität mit einem ganzen Mod her.
 
-## Quelle und Umfang <a id="source-and-scope"></a>
+## Quelle und Umfang
 
 baixiong443 hat die Root-Auswahl aus den ra2-Mono-Dateien `Ra2.Shared/GameConfig.cs`, `Ra2.IO/GameIniLoader.cs` und `Ra2.IO/IniMerger.cs` angepasst. VERA behält eine Wurzel pro Familie. Der Autor hat die Adaption unter VERAs GPLv3 beigesteuert. [Original contribution](https://github.com/YuriPlanet/vera20k/commit/abe98da40b836f73de99902bc109f1aa43ce14af)
 

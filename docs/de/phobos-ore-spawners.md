@@ -4,12 +4,9 @@ title: "Optionale benutzerdefinierte Phobos-Erz-Spawner"
 lang: de
 ---
 
-# Optionale benutzerdefinierte Phobos-Erz-Spawner <a id="optional-phobos-custom-ore-spawners"></a>
-
-[English](../phobos-ore-spawners.md) · [简体中文](../zh-CN/phobos-ore-spawners.md) · **Deutsch**
+# Optionale benutzerdefinierte Phobos-Erz-Spawner
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Erstellen Sie mit `--features phobos`, um die fünf `SpawnsTiberium.*`-Schlüssel von Phobos `TerrainTypeExt` auf einem `TerrainTypes`-Eintrag zu lesen. Standard-Builds behalten den Standard-Spawner: eine Zelle der Dichte 3 des eigenen Ressourcentyps der Quelle in einem der acht Nachbarn.
 

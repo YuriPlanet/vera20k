@@ -4,12 +4,9 @@ title: "Optionale Phobos-Superwaffen-Seitenleiste"
 lang: de
 ---
 
-# Optionale Phobos-Superwaffen-Seitenleiste <a id="optional-phobos-superweapon-sidebar"></a>
-
-[English](../phobos-superweapon-sidebar.md) · [简体中文](../zh-CN/phobos-superweapon-sidebar.md) · **Deutsch**
+# Optionale Phobos-Superwaffen-Seitenleiste
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Erstellen Sie mit `--features phobos` und setzen Sie `[Sidebar] SuperWeaponSidebar=yes` in `uimd.ini`, um Superwaffen-Cameos in einer Spalte am linken Rand wie C&C3 zu platzieren. Der Standardwert ist `no`.
 
@@ -70,7 +67,7 @@ Die linke Seitenleiste wird in nativen Bildschirmpixeln angezeigt, sodass die Se
 
 Quelle: `SWSidebarClass::AddButton`/`AddColumn`/`SortButtons` (`src/Ext/Sidebar/SWSidebar/SWSidebarClass.cpp`), `SWColumnClass::Draw`/`AddButton`/`SetHeight` (`src/Ext/Sidebar/SWSidebar/SWColumnClass.cpp`), `SWButtonClass::Draw`/`Action`/`LaunchSuper` (`src/Ext/Sidebar/SWSidebar/SWButtonClass.cpp`), `ToggleSWButtonClass::{Draw,Action,UpdatePosition,SwitchSidebar}`, das `[Sidebar]` liest ein `src/Phobos.INI.cpp`, `RulesExt`/`SWTypeExt` Haupttext und `src/Commands/FireTacticalSW.h`.
 
-## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
+## Wo VERA20K es besitzt
 
 - `rules/phobos_sw_sidebar.rs` — `uimd.ini`, globale Schalter und Seitengrafiknamen.
 - `rules/superweapon_type.rs` – Erlaubnis pro Typ, Hauslisten, Bedeutung und `SW.ShowCameo`.
@@ -79,11 +76,11 @@ Quelle: `SWSidebarClass::AddButton`/`AddColumn`/`SortButtons` (`src/Ext/Sidebar/
 - `app/presentation/sw_sidebar_build.rs` und `render/sw_sidebar_art.rs` – der PCX-Atlas und die fünf Zeichenebenen.
 - `app/input/sw_sidebar.rs` und `app/input/dispatch.rs` – Zeigereingabe und die Positions-/Umschaltbefehle.
 
-## Originalprojekt und Autoren <a id="original-project-and-authors"></a>
+## Originalprojekt und Autoren
 
 Phobos‘ „Exclusive SuperWeapon Sidebar“ wird **NetsuNegi** und **CrimRecya** in Phobos‘ `CREDITS.md` zugeschrieben. VERA20K implementiert das Verhalten in Rust und lädt oder verteilt die Phobos-DLL nicht.
 
-## Reste <a id="residuals"></a>
+## Reste
 
 - Bei einer Ares-Einschränkungsverweigerung wird der Cameo-Klickton abgespielt, es wird jedoch keine `Message.CannotFire`-Zeile angezeigt. lediglich der Start wird zurückgehalten.
 - Durch einen zulässigen Klick auf einen `SW.UseAITargeting=yes`-Typ wird dieser in einer der Seitenleisten für die manuelle Ausrichtung ausgewählt. Phobos‘ `LaunchSuper` und Ares‘ Click-Hook in der rechten Seitenleiste (10034EB7..10034EE4) feuern stattdessen sofort auf die Zelle, auf die Ares‘ KI-Zielauswahl trifft.

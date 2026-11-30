@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Scene render interpolation"
+lang: en
+---
+
 # Scene render interpolation
 
 This local experiment compares native tick-stepped presentation with read-only

@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Optional Phobos custom gather animations"
+lang: en
+---
+
 # Optional Phobos custom gather animations
 
 Build with `--features phobos` to read Phobos `UnitTypeExt`'s three

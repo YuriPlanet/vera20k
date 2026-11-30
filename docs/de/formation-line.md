@@ -4,12 +4,9 @@ title: "Formationslinie"
 lang: de
 ---
 
-# Formationslinie <a id="formation-line"></a>
-
-[English](../formation-line.md) · [简体中文](../zh-CN/formation-line.md) · **Deutsch**
+# Formationslinie
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Eine VERA-Funktion; Das Originalspiel hat keine solche Befehl.
 
@@ -21,7 +18,7 @@ Wählen Sie zwei oder mehr Einheiten aus, halten Sie die **Formationslinie**-Tas
 - Gebäude in der Auswahl haben keinen Punkt.
 - Wenn weniger als zwei Einheiten ausgewählt sind, bewirkt die Taste keine Wirkung und das Ziehen erfolgt im üblichen Auswahlfeld.
 
-## Formationsblock <a id="formation-block"></a>
+## Formationsblock
 
 Halten Sie **Shift** zusammen mit der Formationslinientaste gedrückt und ziehen Sie mit der linken Maustaste. Der Drag ist jetzt die vordere Reihe des Blocks und die Punkte zeigen die ausgewählten Einheiten, die in Reihen dahinter stehen. Beim Loslassen bewegt sich jede Einheit zu ihrem Punkt.
 
@@ -32,7 +29,7 @@ Halten Sie **Shift** zusammen mit der Formationslinientaste gedrückt und ziehen
 - Ein Klick ohne Ziehen ergibt einen Block auf dem Bildschirm, der ungefähr so ​​breit wie tief ist und dessen Ecke sich am Klick befindet.
 - Die Umschalttaste zählt, wenn die Maustaste gedrückt wird. Der Befehle sind die gleichen gewöhnlichen Bewegungen wie für die Linie.
 
-## Formationssperre <a id="formation-lock"></a>
+## Formationssperre
 
 Wählen Sie zwei oder mehr Einheiten aus und drücken Sie **Formationssperre** (standardmäßig O). Die Einheiten bilden jetzt eine geschlossene Formation: Jede merkt sich, wo sie im Verhältnis zu den anderen steht, und nimmt die Zelle ein, auf die sie zusteuert, wenn sie noch in Bewegung ist. In einer Meldung wird angezeigt, wie viele Einheiten gesperrt waren.
 
@@ -46,12 +43,12 @@ Wählen Sie zwei oder mehr Einheiten aus und drücken Sie **Formationssperre** (
 - Andere Befehle (Angriff, Einmarsch, Einsatz, Planungsmodus) sind die Originalbefehle.
 - Das Schloss ist die eigene Notiz dieses Spielers über seine Einheiten. Es wird nicht an andere Spieler gesendet und nicht gespeichert: Es endet mit dem Spiel, und ein geladenes Spiel beginnt, ohne dass etwas gesperrt ist.
 
-## Schlüssel <a id="keys"></a>
+## Schlüssel
 
 Die Tasten sind **Formation Line** und **Formation Lock** in der VERA-Kategorie der Tastaturoptionen und können dort geändert oder entfernt werden. Durch das Abziehen eines Schlüssels wird diese Funktion deaktiviert. Der Block gehört zum Schlüssel der Leitung. Die Umschalttaste mit der Formationslinientaste gehört zum Block: diesem Paar kann kein anderer Befehl gegeben werden, und ein Befehl, der ihn bereits hat, wird nicht mehr ausgeführt.
 
 F ist der Originalschlüssel für **Follow**. Während „Formation Line“ über die Standardtaste verfügt, wechselt „Folgen“ zu „V“. Wenn Sie „Folgen“ in den Tastaturoptionen wieder auf „F“ setzen, wird die Taste von „Formation Line“ entfernt und bleibt entfernt, bis wieder eine Taste dafür festgelegt wird.
 
-## Code <a id="code"></a>
+## Code
 
 `src/app/input/formation_line.rs` enthält die Zeile, den Block und das Matching; `src/app/input/formation_lock.rs` hält die Sperre.

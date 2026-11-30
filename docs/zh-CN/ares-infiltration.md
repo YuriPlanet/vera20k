@@ -4,12 +4,9 @@ title: "可选的Ares建筑渗透和破坏"
 lang: zh-CN
 ---
 
-# 可选的Ares建筑渗透和破坏 <a id="optional-ares-building-infiltration-and-sabotage"></a>
-
-[English](../ares-infiltration.md) · **简体中文** · [Deutsch](../de/ares-infiltration.md)
+# 可选的Ares建筑渗透和破坏
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 当游戏玩Ares ([Ares](ares.md)) 时，每个构建都会让 BuildingType 选择间谍对其执行的操作，并让步兵在进入时炸毁建筑物。其他游戏保留了原来的单臂潜入（`BuildingClass::Infiltrate @ 0x004571E0`）。
 
@@ -31,13 +28,13 @@ Infiltrate=yes
 Saboteur=yes                            ; plants a C4Delay charge and is spent
 ```
 
-## VERA20K 拥有它的地方 <a id="where-vera20k-owns-it"></a>
+## VERA20K 拥有它的地方
 
 - `rules/ares_infiltration.rs`：每个`SpyEffect.*` 键和`ImmuneToSaboteurs`，按照DLL 的顺序传递的规则进行读取(Ares `1000DD40`) 和`IsSabotagable` (`1000D790`)。 `Saboteur=` 与 `rules/object_type.rs` 中的其他 TechnoType 扩展键一起读取。
 - `sim/spy_infiltration.rs`：`InfiltratedBy`（`10012000`，钩`0x004571E0`）：盟军的间谍没有任何改变，自定义类型采用每个Ares手臂的按键名称（重新裹尸布，断电，超级重置和授予，C4保险丝，金钱，退伍军人，透露生产），并且应用程序选择每个手臂的EVA线。房子的海军、飞机和建筑老兵住在`HouseState`；结构和侧边栏的精英客串读取它们（Ares`100237C0`，`10023600`，`100236D0`，`1003D800`）。
 - `sim/world/world_orders.rs`：`GetInfiltrateAction`（`100252D0`）决定点击（`0x0051EE6B`），步行到目标（`0x0051B2CB`），攻击梯级（`0x007004AD`）和到达（`0x00519FF8`）； `sim/c4_plant.rs` 植入破坏者指控。
 
-## 未涵盖 <a id="not-covered"></a>
+## 未涵盖
 
 - `SpyEffect.RevealRadar`/`KeepRadar` 仅将间谍添加到建筑物的 DisplayProductionTo 中：VERA 不保留 RadarVisibleTo，因此间谍看不到所有者的视线。
 - `Cursor.Spy` 而非其默认 `Enter`。

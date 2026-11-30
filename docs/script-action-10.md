@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Script action 10: follow friendlies"
+lang: en
+---
+
 # Script action 10: follow friendlies
 
 `10,0` selects a nearby friendly mobile object and coordinates the team's

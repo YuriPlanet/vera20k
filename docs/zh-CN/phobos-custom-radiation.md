@@ -4,12 +4,9 @@ title: "可选的 Phobos 定制辐射类型"
 lang: zh-CN
 ---
 
-# 可选的 Phobos 定制辐射类型 <a id="optional-phobos-custom-radiation-types"></a>
-
-[English](../phobos-custom-radiation.md) · **简体中文** · [Deutsch](../de/phobos-custom-radiation.md)
+# 可选的 Phobos 定制辐射类型
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 使用`--features phobos`构建以注册`[RadiationTypes]`，将物体武器与`RadType=`绑定，并读取每种类型的辐射密钥。默认构建保留原始的单个全局 `[Radiation]` 配置。
 

@@ -4,12 +4,9 @@ title: "Optionaler Phobos-zentrierter Pausenmenü-Hintergrund"
 lang: de
 ---
 
-# Optionaler Phobos-zentrierter Pausenmenü-Hintergrund <a id="optional-phobos-centred-pause-menu-background"></a>
-
-[English](../phobos-center-pause-menu.md) · [简体中文](../zh-CN/phobos-center-pause-menu.md) · **Deutsch**
+# Optionaler Phobos-zentrierter Pausenmenü-Hintergrund
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Erstellen Sie mit `--features phobos` und setzen Sie `[Sidebar] CenterPauseMenuBackground=yes` in `uimd.ini`, um den modalen Hintergrund des aktiven Szenarios in seiner eigenen Größe in der Mitte des Schlachtfelds zu platzieren. Der Standardwert ist `no`, wobei VERA die Grafik stattdessen über das gesamte Schlachtfeld ausdehnt, da VERAs Rahmen jede Größe annehmen (`InGameShellLayout::with_battlefield_background`).
 
@@ -22,13 +19,13 @@ CenterPauseMenuBackground=false  ; boolean, default no
 
 Quelle: der `[Sidebar]` eingelesene `src/Phobos.INI.cpp` (Standard `false`) und der `InitSideRectangles_CenterBackground` Hook bei `0x72FCB5` (`src/Ext/Sidebar/Hooks.cpp`). Diese Adresse ist `mov [0x00B0FC30], eax`, die das gerade gefüllte Rechteck `0x0072FC60` speichert; Der Hook schreibt die X/Y-Achse des Rechtecks, auf das `eax` zeigt, neu, bevor der Speicher ausgeführt wird.
 
-## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
+## Wo VERA20K es besitzt
 
 - `rules/phobos_pause_menu.rs` – liest den Schlüssel vom geladenen `UIMD.INI`.
 - `ui/shell/in_game_shell.rs` – `InGameShellLayout::with_centered_background`, die Hook-Arithmetik, angewendet auf das Layout, das `0x0072FC60` erzeugt.
 - `app/loading/init_helpers.rs` – liest den Schalter neben den Superwaffen-Seitenleisteneinstellungen aus derselben Datei.
 - `app/frontend/skirmish_shell_render/in_game_shell.rs` – wendet es an, wenn ein aktives Spiel-Shell angelegt wird, sodass das Pausenmenü, die Spielsteuerung, Abbruch und Diplomatie alle die Platzierungsfarben `0x72F540` teilen.
 
-## Reste <a id="residuals"></a>
+## Reste
 
 - Der Hintergrund wird immer noch auf den gesamten Rahmen beschränkt, während `0x72F540` ihn zeichnet: Kunst, die breiter als das Schlachtfeld ist, verläuft unter der rechten Spalte, die danach malt, anstatt am Rand der Spalte abgeschnitten zu werden.

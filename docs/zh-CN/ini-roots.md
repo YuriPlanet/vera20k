@@ -4,16 +4,13 @@ title: "INI 根目录和存档名称"
 lang: zh-CN
 ---
 
-# INI 根目录和存档名称 <a id="ini-roots-and-archive-names"></a>
-
-[English](../ini-roots.md) · **简体中文** · [Deutsch](../de/ini-roots.md)
+# INI 根目录和存档名称
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-
 模组可以在`mod.ini`中命名其规则、艺术、AI和目录。游戏通过现有的松散文件和 MIX 加载器读取这些名称。存档名称是独立的：更改 INI 名称不会更改装载的存档。没有内置的命名 mod 配置文件或基于文件夹名称的猜测。
 
-## mod的文件 <a id="a-mods-files"></a>
+## mod的文件
 
 将`mod.ini`直接放入mod的文件夹中，然后将[select the mod](modding.md#pick-a-mod)。例如：
 
@@ -62,13 +59,13 @@ Ares=yes
 
 可选目录保留其现有的丢失文件行为。声音和EVA可以产生空目录；缺少的战役或任务文件不会成为库存战役数据。选择不同的根不会添加对未实现的游戏键的支持。
 
-## 经典红色警戒2文件夹模组 <a id="classic-red-alert-2-folder-mods"></a>
+## 经典红色警戒2文件夹模组
 
 对于未加载声明或 CnCNet 客户端目录的选定 mod，VERA 在 mod 本身中查找 `rules.ini`、`art.ini`、`ai.ini` 或 `mpmodes.ini`，包括标准编号的 `expandNN.mix` 存档。仅当软件包没有相应的《尤里的复仇》根源或编号的 YR 扩展档案时，它才会选择 RA2 系列。显式自定义 INI 配置文件优先。
 
 在该系列中，`rules.ini`、`art.ini` 和`ai.ini` 通过正常的 mod 和安装查找进行解析。 `mpmodes.ini` 命名实际模式 INI，Skirmish 使用 `missions.pkt` 和 `multi.mix` 作为经典地图目录。选择**无 mod** 将返回到配置的安装默认值。
 
-## 档案名称 <a id="archive-names"></a>
+## 档案名称
 
 `[Archives]` 更改现有启动槽中的名称：
 
@@ -88,7 +85,7 @@ Ares=yes
 
 流程资产所有者冻结所选文件和归档名称。恢复使用相同的选择，而不是重新读取更改的清单或从新的可用文件中猜测。更改 mod 的定义后重新启动。
 
-## 主机配置 <a id="host-configuration"></a>
+## 主机配置
 
 如果没有 mod 的 `[Files]` 声明，`config.toml` 可以选择 INI 根：
 
@@ -111,7 +108,7 @@ map_catalog = "example-maps.pkt"
 
 `yr` 是默认配置文件并使用库存三元组。 `custom` 需要所有三个规则/艺术/AI 名称。 `auto` 验证库存三元组；它没有发现mod。可选条目使用与 `[Files]` 相同的默认值和验证。主机`[ini]` 设置不选择存档名称。
 
-## 检查 <a id="inspection"></a>
+## 检查
 
 使用与 asset 工具相同的定义：
 
@@ -124,7 +121,7 @@ asset ini-get TEST Voxel --domain art --reader bool --default false --ra2-dir <g
 
 `ini-roots --all-mixes` 仍然是一个明确的工具，仅更广泛的搜索，而不是游戏的安装策略。源名称和哈希描述了消耗的输入；它们不与整个模组建立兼容性。
 
-## 来源和范围 <a id="source-and-scope"></a>
+## 来源和范围
 
 baixiong443 改编了 ra2-mono 文件 `Ra2.Shared/GameConfig.cs`、`Ra2.IO/GameIniLoader.cs` 和 `Ra2.IO/IniMerger.cs` 的根选择。 VERA 每个家庭保留一根根。作者在 VERA 的 GPLv3 下贡献了改编。 [Original contribution](https://github.com/YuriPlanet/vera20k/commit/abe98da40b836f73de99902bc109f1aa43ce14af)
 

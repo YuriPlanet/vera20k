@@ -4,12 +4,9 @@ title: "可选的Ares门、墙壁、沟渠、隧道和基础挂钩"
 lang: zh-CN
 ---
 
-# 可选的Ares门、墙壁、沟渠、隧道和基础挂钩 <a id="optional-ares-gate-wall-trench-tunnel-and-foundation-hooks"></a>
-
-[English](../ares-building-hooks.md) · **简体中文** · [Deutsch](../de/ares-building-hooks.md)
+# 可选的Ares门、墙壁、沟渠、隧道和基础挂钩
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 当游戏玩 Ares 时，每个构建都会采用这些钩子 ([Ares](ares.md))；其他游戏保留下面指定的每个库存路径。本页涵盖了其他页面未引用的`Ext/Building/Hooks.Gates.cpp`、`Hooks.Infiltrate.cpp`（侧边栏和AllyWith）、`Hooks.Sensor.cpp`（重绘）、`Hooks.Trenches.cpp`、`Hooks.Tunnels.cpp` 和`Ext/BuildingType/Hooks.cpp`（点、大纲、取消部署）的钩子。最后的表格给出了每个人的性格。
 
@@ -30,7 +27,7 @@ Tunnel=Subway             ; an entrance of the Subway network
 SizeLimit=15              ; the largest Size= that may enter
 ```
 
-## 它的作用 <a id="what-it-does"></a>
+## 它的作用
 
 - **Walls.** `CellClass::IsWallConnectableInDirection`（`0x00480510`，类型为 -1）的任意墙查询回答 OverlayType 的 `Wall=` 的任何索引，而不是普通的 GAWALL、NAWALL 和 GAFWLL 文字（Ares `10015740`、hook `0x480534`；`sim::cell_kernel::wall_connection_step`）。零售沙袋 (GASAND)、民用围栏 (CAFNCB、CAFNCW、CAFNCP) 和克里姆林宫墙 (CAKRMW) 现在都算在内：`Wall=yes` 弹头可能会向其后面的目标开火 (`combat::line_of_fire`)，直弹会停在其上 (`world::projectile_collision`)，弹跳会停在其上 (`world::bounce_terrain`)。 Sparks 保留文字：Ares 模拟 Spark 系统，无需 LineTrail 或 AlphaImage 本身 (ParticleSystemExt)，VERA 不会移植 ([ares-anim-particles.md](ares-anim-particles.md))。
 - **墙上的门。** `CellClass::Is_Clear_To_Build` (`0x0047C620`) 仅当配售房屋拥有墙时才承认墙上覆盖物上的建筑物；那么任何`Gate=`类型都站在任何`Wall=yes`覆盖层上，并且一个类型站在其自己的`ToOverlay=`覆盖层上的任何索引处的损坏阶段上，而不仅仅是GASAND、GAWALL和NAWALL。否则，`[General]` WallTower 和门列表将像以前一样决定（Ares `10015780`，钩 `0x47C8AB`；`sim::build_site`）。然后，放置的门会出售其所有者在其地基下的任何`Wall=yes`覆盖层的墙（Ares`100156F0`，钩子`0x440709`；`world_spawn::wall_unlimbo`）。每个登机门的零售名称均为 GADUMY； GAGATE_A 是 `Gate=yes` 类型，技术级别为 -1。
@@ -40,13 +37,13 @@ SizeLimit=15              ; the largest Size= that may enter
 - **隧道。** 具有 `Tunnel=` 的建筑物是其所有者的该类型网络的入口（HouseExt `+0x64`、`sim::ares_tunnel`，已保存并散列）。当网络在`Passengers=`下有空间并且其`Size=`在建筑物的`SizeLimit=`内时，CAN_LOAD允许英尺，跳过接触容量门，并拒绝控制器或具有捕获管理器的精神控制发送器（`100174E0`）； DOCK_NOW 回答 ROGER (`100176B0`)。步兵可以点击任何入口（`100176E0`）；一个单元的命令将其停放为待处理入口，其牢房入口可像 `UnitAbsorb=` 建筑（`10017830`、`100177F0`）一样进入建筑物。到达后，步兵进入建筑物所有者的网络并单位他们自己的房屋（`10017760`，`10017870`）：集中，加特林和捕获者下降，`EnterTransportSound=`播放，陷入困境（进入隧道`10009000`）。自点击网络持有脚的入口卸载它（`100173A0`）：点击是`BuildingClass::ClickedAction_Object`，`ClickedMission(Unload)`在建筑物（vt+0x378，`0x443534`）上的吸收器臂，Ares打开隧道入口（`100172F0`，钩子`0x44351A`；VERA的自点击`UnloadPassengers`）。卸载任务将成员置于后进先出的位置，每次派遣一名成员（UnloadOne `100098A0`、`sim::transport_unload`）。 `PipScale=Passengers` 入口的乘客点显示网络，与 GetPipMax 和隧道的 MaxCap 允许的数量一样多（GetPassengerPips `10044C90`：步兵的 `Pip=`，其他帧 4；`ui_overlays::scale_pip_draws`）。当最后一个入口（没有其他活着的、未建造或出售的类型的无生命建筑物）死亡或被擦除时，网络随之死亡，归功于 C4 种植者或橡皮擦（`100093C0`）；当它被出售时，每个成员都被放在自己的牢房里并分散(PlaceOne `10009810`)。
 - **自定义地基点数。** `Foundation=Custom` 地基上的建筑物使用其 `Foundation.X` 作为库存 BuildingType GetPipMax 中的地基宽度（Ares `10010150`、钩 `0x45ECE0`、在 `0x45ECED` 处恢复；`ObjectType::pip_max`）：其泰伯利亚矿和能量点数上限为 `width * 60 / 8`，任何其他 `PipScale=` 都保留技术型答案。
 
-## 不包括在内 <a id="not-included"></a>
+## 不包括在内
 
 - 壕沟遍历：光标和点击行仅是选定建筑物的行；带有战壕的混合选择不会提供它们，并且在友方战壕上按 Ctrl+Alt 会保持其库存空答案。乘员的 TechnoExt `GarrisonedIn` 不会被保留（3.0 中没有任何内容读取它）； VERA 改为移动乘员的载体链接。在网上，VERA 的网络门拒绝源建筑是Ares信任的另一座房屋的事件。
 - 隧道：EnterTunnel 在 Limbo 之后而不是之前清除 OnBridge（如`board_passenger` 所做的那样）； UnloadOne 保留最近单元搜索或 Unlimbo 失败的成员，其中本机将车辆放置在单元 (0, 0) 上或将其丢弃。
 - `Passengers.Allowed`/`.Disallowed` 还可以控制飞机货舱（`10048D10`、挂钩`0x41949F`），VERA 并不代表这些（没有零售飞机载客）。
 
-## 挂钩 <a id="hooks"></a>
+## 挂钩
 
 | 钩 | Ares.dll | 名称 |处置 |
 |---|---|---|---|

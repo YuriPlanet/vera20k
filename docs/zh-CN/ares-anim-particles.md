@@ -4,12 +4,9 @@ title: "可选的Ares动画和粒子扩展"
 lang: zh-CN
 ---
 
-# 可选的Ares动画和粒子扩展 <a id="optional-ares-anim-and-particle-extensions"></a>
-
-[English](../ares-anim-particles.md) · **简体中文** · [Deutsch](../de/ares-anim-particles.md)
+# 可选的Ares动画和粒子扩展
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 本页涵盖了 Ares 3.0 的 AnimTypeExt (`Ext/AnimType`)、ParticleTypeExt (`Ext/ParticleType`) 和 ParticleSystemExt (`Ext/ParticleSystem`)，每个版本在游戏玩 Ares ([Ares](ares.md)) 时都会运行。 AnimType 键由 `AnimTypeExt::LoadFromINIFile`（`1000A4B0`、`1000A760` 处 `0x4287DC`/`0x4287E9`）在原始主体之后从动画的 ART 部分读取；来自其规则部分的 ParticleType 键（`100291A0`，在 `0x645405` 处挂钩 `10029230`）。没有Ares的游戏不会使用它们。
 
@@ -29,7 +26,7 @@ lang: zh-CN
 | ParticleType `DamageRange` | `100291A0`; hook `0x62C23D` `100297C0` | Valueable<double>, 0. Above zero a Gas particle collects the objects of every cell within `ceil(range)` in CellSpreadEnumerator order whose Location is within `range * 256` leptons (at most 0x100), then damages each still alive with the original distance, no attacker and the system's owner House | ported: `particles::gas::damage_in_range` |
 | 粒子类型 `Palette` | 钩`0x62D015` `10029790` | 粒子通过其类型的调色板绘制 | 演示：未移植（下面的Ares烟雾记录也是通过 ANIM.PAL 绘制的） |
 
-## 粒子系统扩展 <a id="particlesystemext"></a>
+## 粒子系统扩展
 
 当 `HoldsWhat` 粒子类型没有 `UseLineTrail` 且没有 AlphaImage 艺术且行为类似于系统时，Ares 3.0 会模拟烟雾、火花或轨道炮系统本身（Ares 将低于 2 的粒子 `BehavesLike` 映射到 `value == 0`，因此持有没有 `BehavesLike` 类型的烟雾系统也算在内）。每个零售 Smoke、Spark 和 Railgun 系统均符合资格。这样的系统保留两个记录向量而不是 ParticleClass 子项，并按照 Ares 自己的顺序从同步的 Scenario 流中提取，因此记录是模拟状态：它们与系统 (`ParticleSystem::ares`) 一起保存并折叠到世界哈希中。所有者：`sim::particles::ares_system`。只要游戏的 Ares 开关 (`RuleSet::ares`) 打开，构造函数就会分配扩展，因此零售数据会保留库存粒子。
 

@@ -4,12 +4,9 @@ title: "Optionale benutzerdefinierte Phobos-Sammelanimationen"
 lang: de
 ---
 
-# Optionale benutzerdefinierte Phobos-Sammelanimationen <a id="optional-phobos-custom-gather-animations"></a>
-
-[English](../phobos-harvester-gather-animations.md) · [简体中文](../zh-CN/phobos-harvester-gather-animations.md) · **Deutsch**
+# Optionale benutzerdefinierte Phobos-Sammelanimationen
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Erstellen Sie mit `--features phobos`, um die drei `OreGathering.*`-Schlüssel von Phobos `UnitTypeExt` auf einem `VehicleTypes`-Eintrag zu lesen. Standard-Builds zeichnen das wörtliche `OREGATH.SHP` mit seinen 15 Frames pro Fläche, genau wie das Original.
 

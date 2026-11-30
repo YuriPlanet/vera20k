@@ -4,16 +4,13 @@ title: "Ares 侧边栏、字符串表和界面挂钩"
 lang: zh-CN
 ---
 
-# Ares 侧边栏、字符串表和界面挂钩 <a id="ares-sidebar-string-table-and-interface-hooks"></a>
-
-[English](../ares-sidebar-ui-hooks.md) · **简体中文** · [Deutsch](../de/ares-sidebar-ui-hooks.md)
+# Ares 侧边栏、字符串表和界面挂钩
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-
 这72个Ares 3.0钩子来自`Ext/Rules/Hooks.CameoList.cpp`、`Ext/Rules/Hooks.Selects.cpp`、`Misc/Gadgets.cpp`、`Misc/CSFLoader.cpp`、`Misc/Interface.cpp`和`Misc/Interface.PlayerColors.cpp`。其中大多数改变了 gamemd 自己的侧边栏、小工具和 Win32 对话框的行为方式。 VERA20K 绘制自己的侧边栏和外壳，因此每个钩子都列出了它为玩家所做的更改以及引擎在何处执行此操作。当 Ares 在游戏中玩时（`RuleSet::ares`、[Ares](ares.md)），标记为 Ported 的每一行在每个构建中都采用其 Ares 形式；其他游戏保持原版行为。
 
-## 移植 <a id="ported"></a>
+## 移植
 
 - **无客串限制和 Ares 自己的客串列表** (`SidebarClass_AddCameo_SkipSizeCheck` 0x6A63B7、`StripClass_AddCameo_ReplaceItAll` 0x6A8710、`SidebarClass_FlashCameo` 0x6AC6D9、`StripClass_RecheckCameos` 0x6AA600)：Ares 游戏从不拒绝其条带大小 (`strip_rejects_entry`) 的客串，当触发器闪烁时扫描整个条带客串 (`flash_scan_limit`)，使用`std::lower_bound` 插入（在现有客串 `cameo_lower_bound` 之后输入相同的键），并通过再次查找旧的顶部客串而不是本机 `TopRow` 调整 (`CameoStrips::retain`) 来重新计算顶行。全部在`src/ui/sidebar/cameo_order.rs`；保存的顺序界限位于`src/app/sidebar_projection.rs`中。
 - **按住 Shift 键并单击队列五个** (`SelectClass_ProcessInput_ProduceUnsuspended` 0x6AB773)：`src/app/input/sidebar_eva.rs` 中的 `produce_copies`，由 `src/app/input/dispatch.rs` 中的 `sidebar_cameo_press` 使用。选项页面的 Shift-Click 批处理队列在勾选时会保留自己的计数；举行的构建、完成的构建和结构条保持其单一事件。
@@ -22,12 +19,12 @@ lang: zh-CN
 
 - **单独小规模冲突**（`Ares_AllowSinglePlay` 0x6AD0ED，Ares.dll 10003AD0）：在前端 Ares 参与游戏时，Start 在容量检查后跳过“至少两名玩家”和“多于一支队伍”大门，就像`[VERA] SoloSkirmish=` 所做的那样（`src/ui/skirmish_shell/state/launch.rs` 中的`start_skips_side_gates`）。前端的规则决定了，所以一张地图，其自己的钥匙打开了Ares，保留了大门。
 
-## 残差 <a id="residuals"></a>
+## 残差
 
 - **R1，Ares 战役菜单配置。** 触发器：uimd.ini `[UISettings]` `CampaignList`、`CampaignListSize`、`ShowSummary`、`ShowDebugCampaigns`、`Campaign1` 到 `Campaign4` 以及 `.Image`、`.Palette`、`.Subline`、`.Tooltip` 和规则战役密钥`DebugOnly`、`HoverSound`、`Summary`。效果：最多四个带有自己的艺术、标题和战役的徽章（Ares默认为盟军和苏联，如引擎中所示，徽章击中区域的宽度为五分之四），或者每个战役的列表，带有摘要、悬停声音和播放按钮。为什么开放：它需要一个uimd.ini `[UISettings]` 阅读器、一个活动扩展、四个标志的 shell 状态（`CampaignSide` 通过七个文件有两个固定变体，包括捕获诊断）和一个列表页面；目前还不存在。
 - **R2，无限的玩家颜色。** 触发：uimd.ini `[Colors]` `Count` 以上 8 个（最多 16 个）、`Slot%d.ColorScheme`、`.Tooltip`、`.DisplayColor` 和 `Observer.*` 键。效果：大厅提供按方案名称选择的`Count`颜色，从`Count`中随机抽取颜色，观察者采用颜色`Count`，`SessionClass`按名称将颜色槽映射到`[Colors]`方案。为什么打开：不存在uimd.ini阅读器，并且引擎自己的列表与Ares的编号不同。 VERA 的大厅从规则 `[SkirmishColors]` ([lobby player colours](skirmish-colors.md)) 中列出最多三十种颜色：前八种保留优先级 0..=7，观察者保留 8，其他采用 9..=30，并且随机颜色保留在前八种，而一种是空闲的。 Ares 将其插槽编号为 0..`Count`-1，为观察者提供 `Count` 并从所有插槽中绘制随机颜色。如果没有 uimd.ini `[Colors]` 部分，Ares 的默认值等于引擎的前八种颜色，下面的每个颜色行都适用它们。
 
-## 处置 <a id="dispositions"></a>
+## 处置
 
 | 钩 | Ares.dll | 名称 |来源 |处置 |原因或引擎位置|
 |---|---|---|---|---|---|

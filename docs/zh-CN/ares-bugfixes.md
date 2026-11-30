@@ -4,12 +4,9 @@ title: "可选的Ares游戏错误修复"
 lang: zh-CN
 ---
 
-# 可选的Ares游戏错误修复 <a id="optional-ares-gameplay-bugfixes"></a>
-
-[English](../ares-bugfixes.md) · **简体中文** · [Deutsch](../de/ares-bugfixes.md)
+# 可选的Ares游戏错误修复
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 Ares 3.0 纠正了 `Misc/Bugfixes.cpp`、`Misc/Bugfixes.Safeguards.cpp`、`Misc/Bugfixes.Buffer.cpp` 和 `Misc/Bugfixes.Perf.cpp` 中的一组 gamemd 行为，以及 `Misc/Savegame.cpp` 中的 crate 修复；这些不需要 INI 键。当游戏玩 Ares ([Ares](ares.md)) 时，每个版本都会进行这些更正；其他游戏保留原始行为，包括错误。每个 Rust 端口都位于钩子 gamemd 函数的引擎所有者中，位于游戏的 Ares 开关 (`rules::ares_switch`) 后面，旁边引用了 Ares.dll 函数和 gamemd 钩子。第 2 部分（表末尾的 Buffer 和 Perf 行）也有 `sim::ares_bugfixes_buffer_tests` 和 `sim::combat::ares_cliff_tests`。
 

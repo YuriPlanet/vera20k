@@ -4,12 +4,9 @@ title: "Ares之国AI发电厂"
 lang: zh-CN
 ---
 
-# Ares之国AI发电厂 <a id="ares-country-ai-power-plants"></a>
-
-[English](../ares-country-powerplants.md) · **简体中文** · [Deutsch](../de/ares-country-powerplants.md)
+# Ares之国AI发电厂
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 Ares 取代了计算机房屋在电力不足时选择其拼接发电厂的方式并将其纳入其基本计划，并 `[Country] AI.PowerPlants=` 列出了该房屋的候选者。每个构建都会在发布 `ares.mix` ([Ares](ares.md)) 的游戏中执行此操作；其他游戏保留选股权。
 
@@ -21,11 +18,11 @@ Ares 取代了计算机房屋在电力不足时选择其拼接发电厂的方式
 
 对于零售数据，没有国家设定密钥，因此拥有战斗实验室（NANRCT 的 `Prerequisite=NATECH,NACNST`）的苏联计算机公司随机拼接核反应堆或特斯拉反应堆，而股票 gamemd 总是拼接 NAPOWR。
 
-## 消费者 <a id="consumers"></a>
+## 消费者
 
 - `sim::ai_base_building::power_plant_to_splice`：在库存短功率门（`0x4FE74D..0x4FE77C`）之后，它向`RuleSet::ares_power_plants`询问候选者，并通过`production::can_build`和`production::owns_prerequisites`过滤它们，然后如上所述进行抽选或回落。
 
-## 残差 <a id="residuals"></a>
+## 残差
 
 - 完全没有候选项的房子（一侧超过 2，或未设置 `[General]` 植物）本身就是一个致命错误 (`0x1001DEF6`)； VERA 不拼接任何东西。
 - 后备的调试日志行不会被写入。

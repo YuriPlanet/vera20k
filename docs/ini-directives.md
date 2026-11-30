@@ -1,3 +1,9 @@
+---
+layout: default
+title: "INI file directives"
+lang: en
+---
+
 # INI file directives
 
 I adapted Include and inheritance processing from my ra2-mono implementation

@@ -4,12 +4,9 @@ title: "Optionale Eignung für Phobos-Luftangriffsziele"
 lang: de
 ---
 
-# Optionale Eignung für Phobos-Luftangriffsziele <a id="optional-phobos-airstrike-target-eligibility"></a>
-
-[English](../phobos-airstrike-targets.md) · [简体中文](../zh-CN/phobos-airstrike-targets.md) · **Deutsch**
+# Optionale Eignung für Phobos-Luftangriffsziele
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Bauen Sie mit `--features phobos`, um zu wählen, welche Typen ein `Airstrike=` Sprengkopf unabhängig von `CanC4=` bezeichnen kann, und um das Flugzeug einem Ziel zu folgen, das sich nicht im Gebäude befindet, anstatt der Zelle, auf der es stand.
 
@@ -27,7 +24,7 @@ AirstrikeTargets=buildings    ; none|infantry|units|buildings|aircraft|all
 
 Der Waffenwahlarm wendet eine weitere Vanilla-Standardeinstellung an: Ein Gebäude, das sowohl Ressourcenziel als auch Ressourcensammler ist, wird abgelehnt, sofern `AllowAirstrike` nichts anderes angibt. Der Cursor wendet diese Klausel nicht an, wie in Phobos.
 
-## Native Websites <a id="native-sites"></a>
+## Native Websites
 
 - `TechnoClass::What_Weapon_Should_I_Use` Arm I bei `0x006F3477` gibt die Sekundärseite nur für ein C4-fähiges Gebäude zurück, das nicht sowohl Ressourcenziel als auch Ressourcensammler ist. Phobos `TechnoClass_WhatWeaponShouldIUse_Airstrike` (`0x006F348F`) gibt die primäre zurück, es sei denn, der Zieltyp ist in `AirstrikeTargets` und der Zieltyp erlaubt den Angriff.
 - `TechnoClass::What_Action` `0x0051EAE0` testet den `CanC4` des schwebenden Gebäudes. Phobos `TechnoClass_WhatAction_AllowAirstrike` liest `AllowAirstrike` für jede Art.
@@ -35,7 +32,7 @@ Der Waffenwahlarm wendet eine weitere Vanilla-Standardeinstellung an: Ein Gebäu
 - `AirstrikeClass::Fire @ 0x0041D97B` fährt mit dem Code fort, der das Ziel nur für ein Gebäude (`src/Ext/Techno/Hooks.Airstrike.cpp`) in seine Zelle umwandelt. Jedes andere Ziel bleibt das Objekt, sodass die Flugzeuge des Einsatzes eine sich bewegende Einheit verfolgen.
 - `TechnoClass::DrawAirstrikeFlare` zieht seine Grenze nur, wenn das Ziel des Managers ein Gebäude ist. Phobos `DEFINE_JUMP(LJMP, 0x6D481D, 0x6D482D)` („Airstrike Flare Draw to Foot erlauben“) überspringt dieses Tor, sodass die Linie auch ein Fußziel erreicht.
 
-## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
+## Wo VERA20K es besitzt
 
 - `rules/airstrike_targets.rs` – das gesetzte Bit, seine Namensliste und die Regel zum Lesen von Einheiten des Flugzeugs.
 - `rules/warhead_type.rs` – die `AirstrikeTargets=`-Lesung.

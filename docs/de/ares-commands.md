@@ -4,16 +4,13 @@ title: "Ares-Tastaturbefehle"
 lang: de
 ---
 
-# Ares-Tastaturbefehle <a id="ares-keyboard-commands"></a>
-
-[English](../ares-commands.md) · [简体中文](../zh-CN/ares-commands.md) · **Deutsch**
+# Ares-Tastaturbefehle
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-
 Ares 3.0 registriert seine Tastaturbefehle dort, wo gamemd UnitTabs zuweist (CommandClassCallback_Register, Hook `0x533058`, Ares.dll `10002A80`, `Ares.Commands.cpp`), in dieser Befehl: AIControl (nur mit `-AI-CONTROL`), MapSnapshot, DumpTypes, DumpMemory, DumpAIBasePlan, FPSCounter und TogglePower. VERA registriert sie an der gleichen Stelle in ihrer Befehlsliste (`app::input::hotkeys::catalog`) und listet sie auf der Tastaturseite auf, während Ares spielt. Ihre Namen, Kategorien und Beschreibungen stammen aus dem CSF (`TXT_TOGGLE_POWER`, `TXT_INTERFACE`, `TXT_TOGGLE_POWER_DESC`, ...). Keiner hat einen Standardschlüssel.
 
-## FPSCounter und die Versionshinweise <a id="fpscounter-and-the-release-note"></a>
+## FPSCounter und die Versionshinweise
 
 Der FPSCounter-Befehl (`src/Commands/FPSCounter.h`, Ares.dll `100022F0`; Texte `TXT_FPS_COUNTER`, `TXT_DEVELOPMENT`, `TXT_FPS_COUNTER_DESC`) zeigt oder verbirgt einen Frame-Zähler. Es beginnt verborgen und bleibt von einem Spiel zum nächsten so eingestellt.
 
@@ -24,7 +21,7 @@ TacticalClass_Draw_TheDarkSideOfTheMoon (Ares.dll `1006BE80`, Hook `0x006D4B25`,
 
 Jede Linie befindet sich auf einem schwarzen Kästchen in ihrer eigenen Größe am linken Rand des Schlachtfelds. Die Stabilitätswarnung, die Ares 3.0 zuerst drucken könnte, ist nie gesetzt (`Ares::GetStabilityWarning`, `10003650`, gibt nichts zurück).
 
-## TogglePower <a id="togglepower"></a>
+## TogglePower
 
 ```ini
 [General]
@@ -39,7 +36,7 @@ Der Befehl (`src/Commands/TogglePower.h`) ruft `SetTogglePowerMode(-1)` (`0x004A
 
 Ein neues Szenario beginnt mit ausgeschaltetem Energiemodus, wie bei „Reparieren und Verkaufen“ (Display Init_Clear `0x004A88C0`). Eine im Energiemodus erstellte Speicherung wird bei ausgeschaltetem Modus geladen (`sim::snapshot::saved_local_view`).
 
-## Nicht zutreffend <a id="not-applicable"></a>
+## Nicht zutreffend
 
 - AIControl übergibt das Haus des Spielers an den Computer. Ares registriert es nur, wenn es mit `-AI-CONTROL` gestartet wird, einem Schalter. VERAs Launcher hat kein Gegenstück für ([ares-skipped-hooks.md](ares-skipped-hooks.md)).
 - DumpTypes und DumpAIBasePlan schreiben die Typlisten und die Basispläne der Computerspieler in das Debug-Protokoll von Ares; DumpMemory schreibt einen Windows-Minidump. VERA hat weder das Log noch den Dump.

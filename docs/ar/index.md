@@ -8,7 +8,7 @@ lang: ar
 
 # VERA20k
 
-[Svenska](../sv/) · [简体中文](../zh-CN/) · [Deutsch](../de/) · **العربية** · [Русский](../ru/) · [ไทย](../th/) · [Türkçe](../tr/) · [English](../)
+[English](../) · [简体中文](../zh-CN/) · [Deutsch](../de/) · **العربية** · [Русский](../ru/) · [Svenska](../sv/) · [ไทย](../th/) · [Türkçe](../tr/)
 
 لعبة Red Alert 2: Yuri's Revenge — أُعيد بناؤها من الصفر بلغة Rust.
 

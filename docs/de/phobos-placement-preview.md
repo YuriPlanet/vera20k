@@ -4,12 +4,9 @@ title: "Optionale Phobos-Platzierungsvorschau"
 lang: de
 ---
 
-# Optionale Phobos-Platzierungsvorschau <a id="optional-phobos-placement-preview"></a>
-
-[English](../phobos-placement-preview.md) · [简体中文](../zh-CN/phobos-placement-preview.md) · **Deutsch**
+# Optionale Phobos-Platzierungsvorschau
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Bauen Sie mit `--features phobos`, um die Grafik eines Gebäudes auf dem Platzierungsraster zu zeichnen. Die Funktion folgt den Phobos `BuildingTypeExt`-Platzierungsfeldern und ihren beiden Hooks: `TacticalClass_DrawPlacement_PlacementPreview @ 0x6D528A` (`src/Ext/BuildingType/Hooks.cpp`) und `CellClass_Draw_It_SetPlacementGridTranslucency @ 0x47EFAE`.
 
@@ -37,7 +34,7 @@ PlacementPreview.Translucency=          ; 0|25|50|75; unset inherits the global
 
 Die oben genannten b36-Namen ersetzen die älteren `BuildingPlacementGrid.TranslucentLevel`, `BuildingPlacementPreview.DefaultTranslucentLevel`, `PlacementPreview.Show` und `PlacementPreview.TranslucentLevel`. Es werden nur die b36-Schlüssel gelesen. `ShowBuildingPlacementPreview` wird ebenfalls durch `ShowPlacementPreview` ersetzt.
 
-## Bild und Palette <a id="image-and-palette"></a>
+## Bild und Palette
 
 `PlacementPreview.Shape` benennt ein SHP; `~~~` im Namen wird durch die aktive Theatererweiterung ersetzt und `.shp` wird angehängt, wenn es fehlt, passend zu `TheaterSpecificSHP::Read`. Ohne eine nutzbare Form wird das `Buildup=` SHP des Gebäudes bei `Frames / 2 - 1` (dem letzten Aufbaurahmen vor seiner Schattenhälfte) verwendet; Ohne Aufbau wird der Rahmen 0 der Karosserie SHP verwendet. `PlacementPreview.ShapeFrame=` überschreibt diesen Frame.
 
@@ -45,13 +42,13 @@ Die oben genannten b36-Namen ersetzen die älteren `BuildingPlacementGrid.Transl
 
 Die Vorschau wird auf `Cell2Coord(cell, floor + Offset.Z)` zentriert, auf den Bildschirm projiziert und dann um `Offset.X/Y` Pixel verschoben. Die Zelle ist der Fundamentursprung: Die `0x88095C` Mitte des Hakens plus `0x880960` Versatz entspricht dem von `tools/spatial_oracle/placement_render.py` aufgezeichneten Markierungsursprung, der derselbe ist, den `BuildingPlacementPreview.rx/ry` VERA bereits berechnet hat. Seine Transluzenz ist der Wert pro Typ, sonst `[AudioVisual] PlacementPreview.Translucency`.
 
-## Raster und Zeichnung <a id="grid-and-drawing"></a>
+## Raster und Zeichnung
 
 `PlacementGrid.Translucency` gilt, während ein Gebäude platziert wird. `PlacementGrid.TranslucencyWithPreview` ersetzt es, wenn sowohl `PlacementPreview` als auch `ShowPlacementPreview` aktiviert sind, auch wenn das aktuelle Gebäude `PlacementPreview=no` festlegt (der native Grid-Hook konsultiert den Typ nicht). Die Werte verwenden die native Zuordnung 0/25/50/75 (0 = undurchsichtig, 25 = 75 % Deckkraft, 50 = 50 %, 75 = 25 %).
 
 Der Geist wird nach den PLACE-Zellen im Platzierungsdurchgang durch das vorhandene alpha-gemischte Oberflächenmaterial übermittelt. Der Strip-Cache ist pro Spiel und nach Typ, erstellter Form/Palette und Platzierungshausfarbe codiert.
 
-## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
+## Wo VERA20K es besitzt
 
 - `rules/phobos_placement_preview.rs` – der `Translucency` Wert (über die gemeinsame Animationstransluzenztabelle) und `[AudioVisual]` globale Werte.
 - `rules/object_type.rs` – die Felder pro Gebäudetyp `PlacementPreview*`.
@@ -60,7 +57,7 @@ Der Geist wird nach den PLACE-Zellen im Platzierungsdurchgang durch das vorhande
 - `app/presentation/placement_preview.rs` – SHP-/Palettenauflösung, Cache und Bildschirmpunkt. Die Einheitenpalette stammt vom Theaterbesitzer (`map::theater::load_theater_unit_and_iso_palettes`) und die Aufbaudateien von `render::sprite_atlas::buildup_shp_candidates`.
 - `app/presentation/render/build_instances.rs` / `draw_passes.rs` – Raster-Alpha und der Vorschaudurchlauf.
 
-## Reste <a id="residuals"></a>
+## Reste
 
 - Die Vorschau verwendet die Theatereinheitenpalette für `Remap=yes`; Ein Gebäude, dessen native Schublade eine separate zusätzliche Gebäudepalette auswählt, wird nicht reproduziert.
 - Die Bodenhöhe ergibt sich aus der vorzeichenbehafteten Ebene der Platzierungszelle. Brückendecks und ungewöhnliche höhenkorrigierte Zellen werden nicht separat abgefragt.

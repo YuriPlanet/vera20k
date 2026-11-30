@@ -4,12 +4,9 @@ title: "可选的 Phobos 数字显示器"
 lang: zh-CN
 ---
 
-# 可选的 Phobos 数字显示器 <a id="optional-phobos-digitaldisplay"></a>
-
-[English](../phobos-digital-display.md) · **简体中文** · [Deutsch](../de/phobos-digital-display.md)
+# 可选的 Phobos 数字显示器
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 使用`--features phobos` 进行构建以注册`[DigitalDisplayTypes]` 并在健康栏附近显示数字单位信息。该功能遵循 Phobos `DigitalDisplayTypeClass` (`src/New/Type/DigitalDisplayTypeClass.{h,cpp}`) 和 `TechnoExt::ProcessDigitalDisplays`/`GetValuesForDisplay` (`src/Ext/Techno/Body.Visuals.cpp`)，它们在 `TechnoClass::DrawHealthBar` 内的钩子 `0x6F65D1`（建筑物）和`0x6F683C`（移动设备）上运行。值映射位于`sim::digital_display`；定位、可见性和绘图都在 `app::presentation::digital_display` 中进行。
 
@@ -71,7 +68,7 @@ DigitalDisplayTypes=            ; List of DigitalDisplayTypes
 DigitalDisplay.Health.FakeAtDisguise= ; boolean; unset inherits [AudioVisual] (true)
 ```
 
-## 价值来源 <a id="value-source"></a>
+## 价值来源
 
 `sim::digital_display::values_for_display` 是从信息类型到`(value, maximum)` 映射的单一所有者；它只读取保留状态。当值为负数或最大值不是正数时，演示文稿会跳过显示，与 Phobos 匹配。
 
@@ -86,14 +83,14 @@ DigitalDisplay.Health.FakeAtDisguise= ; boolean; unset inherits [AudioVisual] (t
 - TemporalLife 从链头的时间链接读取 `WarpRemaining` 并使用 `Strength * 10` 作为最大值。
 - `PassengerKill` 和 `AutoDeath` 在 VERA 中没有Phobos所有者，也从不抽奖。
 
-## 位置和绘图 <a id="position-and-drawing"></a>
+## 位置和绘图
 
 - 移动位置使用`GetFootSelectBracketPosition`：8点步兵或17点移动矩形，然后`Anchor.Horizontal`/`Anchor.Vertical`。建筑物使用`GetBuildingSelectBracketPosition`：从`Anchor.Building`投影的Dimension2边和六边形顶点。
 - `PixelSelectionBracketDelta` 和屏蔽类型的 `BracketDelta` 适用于两个分支。 `Offset`，然后`Offset.ShieldDelta`（或护盾信息类型的默认`0,-10`），然后是建筑物`Top`/`LeftTop` 调整。
 - 文本使用GAME.FNT、`FullShadow`、可选的黑色背景和按健康比例选择的绿/黄/红`Text.Color`三元组。当屏蔽存在时，顶部锚点减去原始 12px 文本高度加上 4px。
 - `Shape=` 数字使用原始（非中心）SHP 抽签。数字为帧 0-9（绿色）、10-19（黄色）和 20-29（红色）；分隔符从 30/32/34 开始。与 Phobos 一样，右对齐会反转字符顺序和间距。 `Shape.PercentageFrame=yes` 相反，绘制根据比例映射的一帧。丢失的形状或调色板文件会记录警告并退回到文本。
 
-## VERA20K 拥有它的地方 <a id="where-vera20k-owns-it"></a>
+## VERA20K 拥有它的地方
 
 - `rules/digital_display.rs` — `[DigitalDisplayTypes]` 目录、枚举拼写、默认值和 `[AudioVisual]` 全局变量。
 - `rules/object_type.rs` — `DigitalDisplayTypes=`、`DigitalDisplay.Disable=` 和`DigitalDisplay.Health.FakeAtDisguise=`。
@@ -106,7 +103,7 @@ DigitalDisplay.Health.FakeAtDisguise= ; boolean; unset inherits [AudioVisual] (t
 
 不添加模拟状态：该功能是规则加绘图，因此保存时将其现有布局与流程规则注册表中的新目录分开。目录和每个类型的绑定都在 `phobos-digital-display-v1` 下进行哈希处理。
 
-## 残差 <a id="residuals"></a>
+## 残差
 
 - `HealthBar.Permanent=` 未移植。它的`0x6F5E37`钩子保留了伪装检查，添加了护罩测试和`HealthBar.Permanent.PipScale`；在着陆之前，只有悬停或选定的技术显示，`ShowType=idle` 永远不会绘制。
 - 当名称缺少 `.shp` 时，`Shape=` 会获得 `.shp`，正如 Phobos 的 SHP 阅读器所做的那样，但稍后命名无法加载的文件会替换较早的图像，而不是保留它。

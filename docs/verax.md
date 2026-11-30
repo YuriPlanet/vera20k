@@ -1,3 +1,9 @@
+---
+layout: default
+title: "VeraX extension"
+lang: en
+---
+
 # VeraX extension
 
 VeraX is VERA20K's own first-party extension namespace, separate from the Ares, Phobos and

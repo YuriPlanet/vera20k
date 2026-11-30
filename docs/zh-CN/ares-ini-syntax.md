@@ -4,12 +4,9 @@ title: "Ares INI 语法"
 lang: zh-CN
 ---
 
-# Ares INI 语法 <a id="ares-ini-syntax"></a>
-
-[English](../ares-ini-syntax.md) · **简体中文** · [Deutsch](../de/ares-ini-syntax.md)
+# Ares INI 语法
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 Ares 的启动会挂钩 gamemd 的 INI 文本阅读器 `INIClass::LoadFromStraw` (`0x525A60`)，因此它加载的每个 INI 都会获得三个扩展：`+=` 键、`[Child]:[Base]` 部分和后来赢得的重复键。在游戏中，阅读Ares方式 ([Ares](ares.md))，作为 `ares.mix` 附带的选定模组，每个构建都会在阅读器移植的位置添加它们：`IniFile::from_str` / `from_bytes` ([`ini_ares_syntax.rs`](../src/rules/ini_ares_syntax.rs))。规则、美术、AI、模式、地图、声音、EVA、主题、UI 和设置 INI 都通过它加载。其他游戏保留了本地读者。
 
@@ -22,7 +19,7 @@ Sight=9
 Sight=10         ; the later Sight wins
 ```
 
-## 行为 <a id="behaviour"></a>
+## 行为
 
 `LoadFromStraw` 有两个臂，根据 INI 是否已经持有一个节来选择。新的负载构建每个部分并在结束后链接它。加载到具有部分 (`0x525BFA`) 的 INI 时，会用 `INIClass::PutString` (`0x528660`) 写入每个条目，这会替换一个键并将其列在最后。 `ReadCCFile` 以这种方式将每个 Ares `[#include]` 和 Phobos `$Include` 文件加载到列出它的 INI 中，因此游戏会读取 Ares 方式将包含的文件加载到根 INI (`IniFile::merge_load`) 中，而不是将它们与 `IniFile::merge` 组合在一起。这在 `phobos` 版本中也成立，它使 `merge` 游戏以常规方式读取。文件的 `[#include]` 条目加入根目录，因此 include 遍历接下来会读取它们。这些条目包括该臂加载的未终止的最后一行。
 
@@ -32,7 +29,7 @@ Sight=10         ; the later Sight wins
 
 解析是确定性的。地图和 INI 摘要、多人游戏内容哈希和 `GetCRC` 所有哈希结果条目。已保存的游戏会存储已处理的 INI，并且不会再次解析它们。 `+` 计数器未保存：没有任何内容加载到已保存的 INI 中。
 
-## 挂钩 <a id="hooks"></a>
+## 挂钩
 
 |游戏MD | Ares.dll | 名称 |维拉 |
 |---|---|---|---|
@@ -46,7 +43,7 @@ Sight=10         ; the later Sight wins
 
 `put_string` 端口`INIClass::PutString`。按名称进行查找遵循 `INIClass::GetSection` (`0x526810`)，包括在索引排序之前应答的缓存对。这些查找决定稍后的基本查找找到哪个同名部分。
 
-## 残差 <a id="residuals"></a>
+## 残差
 
 - 自上次清除场景以来，本机 `+` 编号在加载的每个 INI 中继续进行，因为 `Ares::Clear` (`10004D90`) 会重置它。 VERA 的名称在每个 INI 中都是唯一的，但数量可以不同。字面上名为 `var_<n>` 和 `GetCRC` 的 mod 密钥与本机对等项相比，可以看出区别。两个层也可以在本机共享一个名称，因为每个层都有自己的 INI。
 - 缓存的部分对仅在一次加载中遵循。 VERA 的读者搜索排序索引，仅当读者首先询问负载查找的姓氏时，该索引才会有所不同，并且该名称有两个部分。

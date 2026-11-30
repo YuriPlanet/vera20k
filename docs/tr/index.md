@@ -6,7 +6,7 @@ lang: tr
 
 # VERA20k
 
-[Svenska](../sv/) · [简体中文](../zh-CN/) · [Deutsch](../de/) · [العربية](../ar/) · [Русский](../ru/) · [ไทย](../th/) · **Türkçe** · [English](../)
+[English](../) · [简体中文](../zh-CN/) · [Deutsch](../de/) · [العربية](../ar/) · [Русский](../ru/) · [Svenska](../sv/) · [ไทย](../th/) · **Türkçe**
 
 Red Alert 2: Yuri's Revenge — Rust ile sıfırdan yeniden yazıldı.
 

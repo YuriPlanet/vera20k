@@ -4,12 +4,9 @@ title: "Optionale Phobos-Schilde"
 lang: de
 ---
 
-# Optionale Phobos-Schilde <a id="optional-phobos-shields"></a>
-
-[English](../phobos-shields.md) · [简体中文](../zh-CN/phobos-shields.md) · **Deutsch**
+# Optionale Phobos-Schilde
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Erstellen Sie mit `--features phobos`, um `[ShieldTypes]` zu registrieren, binden Sie einen Techno mit `ShieldType=` und lesen Sie die `Shield.*`-Überschreibungen auf der Sprengkopfseite. Standard-Builds haben keinen Schildstatus und lassen den Empfänger von gamemd unberührt.
 
@@ -74,7 +71,7 @@ Shield.ReceivedDamage.MaxMultiplier=1.0 ; floating point value
 
 Ein Techno erzeugt nur dann einen Schild, wenn der gebundene Eintrag aufgelöst wird und `Strength` über Null liegt; Die Punkte beginnen bei `min(InitialStrength, Strength)`.
 
-## Schaden <a id="damage"></a>
+## Schaden
 
 Der von Phobos installierte Hook `0x701900+0x6` läuft am Eingang von `TechnoClass::ReceiveDamage` und läuft, bevor sich die Rüstung von gamemd teilt (`src/Ext/Techno/Hooks.ReceiveDamage.cpp`). VERAs Bühne befindet sich an der gleichen Stelle: `sim::shield::pre_receive_damage` läuft vor `combat::damage::receive_damage` und ersetzt den Empfängereingang durch seinen verbleibenden Schaden.
 
@@ -87,7 +84,7 @@ Der von Phobos installierte Hook `0x701900+0x6` läuft am Eingang von `TechnoCla
 - Ein negatives Paket heilt den Schild und stoppt bei vollen Punkten, ohne die Gesundheit zu beeinträchtigen.
 - Echter Schaden startet die Wiederherstellungstimer über `Respawn.RestartInCombat*` und `SelfHealing.RestartInCombat*` neu, unabhängig davon, ob der Schild ihn absorbiert hat oder nicht.
 
-## Schildstange <a id="shield-bar"></a>
+## Schildstange
 
 `ShieldClass::DrawShieldBar_Building`/`DrawShieldBar_Other` werden in `TechnoClass::DrawHealthBar` (`0x6F65D1` Gebäuden, `0x6F683C` Mobilgeräten) installiert und ausgeführt, bevor der Lagerzustand aufgefüllt wird. VERAs `ui_overlays` gibt die gleichen Befehle aus:
 
@@ -98,13 +95,13 @@ Der von Phobos installierte Hook `0x701900+0x6` läuft am Eingang von `TechnoCla
 
 Benutzerdefinierte `Pips.Background`-Namen und der Hintergrund pro Typ werden analysiert, aber die Zeichnung verwendet weiterhin den Standard-PIPBRD-Streifen; Das Laden des benutzerdefinierten Hintergrunds bleibt geöffnet.
 
-## Erholung <a id="recovery"></a>
+## Erholung
 
 `TechnoExt::OnEarlyUpdate -> ShieldClass::AI` läuft von `TechnoClass_AI @ 0x6F9E50+0x5`. VERAs `sim::shield::tick` läuft an derselben Grenze nach dem zeitlichen Prolog der Kategorie in `sim::world::techno_ai`. Zeitstrahlbesuche unterbrechen die Wiederherstellung durch `ShieldClass::AI_Temporal`-Semantik; Die normale Wiederherstellung wird erst ausgeführt, nachdem das Objekt seine Techno-KI wieder aufnehmen kann.
 
 Bei einem kaputten Schild zählt der Respawn-Timer herunter und stellt `Respawn` wieder her (Prozent von `Strength` bei -1..=1, andernfalls der wörtliche Betrag); Bei einem beschädigten Schild macht der Selbstheilungstimer dasselbe mit `SelfHealing`. Die Preise betragen `* 900` Frames. `Powered` Shields gehen offline, während ihr Gebäude keinen Strom hat. Durch das Offlineschalten oder einen temporalen Strahl wird der aktive Wiederherstellungstimer angehalten und an der Stelle fortgesetzt, an der er angehalten wurde. Ein Chronosphären-Warp unterdrückt die Wiederherstellung, während das Objekt bewegungsunfähig ist, aber sein Countdown läuft weiter, bis der Warp-In die KI wieder aufnimmt.
 
-## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
+## Wo VERA20K es besitzt
 
 - `rules/phobos_shields.rs` — `[ShieldTypes]` Katalog-, Global- und Sprengkopf-Override-Lesevorgänge.
 - `rules/native_processing.rs` – der geordnete Lesevorgang pro Durchgang, der bei den anderen Erweiterungskatalogen beibehalten wird.
@@ -117,7 +114,7 @@ Bei einem kaputten Schild zählt der Respawn-Timer herunter und stellt `Respawn`
 
 Der Schildstatus wird gespeichert, unter `phobos-shield-v1` gehasht und bei einer Speicherung wird die Build-Fähigkeit aufgezeichnet. Ein Katalog ohne gebundenen Eintrag lässt das Objekt schutzlos zurück.
 
-## Reste <a id="residuals"></a>
+## Reste
 
 Diese Kette besitzt Schaden, Erholung, Break/Respawn-Status, die Schildleiste und die Schildtönung. Das folgende Phobos-Schutzschildverhalten ist noch nicht implementiert und bleibt offen:
 

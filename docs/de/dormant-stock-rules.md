@@ -4,16 +4,13 @@ title: "Der Einzelhandel lässt die Lagerregeln aus"
 lang: de
 ---
 
-# Der Einzelhandel lässt die Lagerregeln aus <a id="stock-rules-retail-leaves-off"></a>
-
-[English](../dormant-stock-rules.md) · [简体中文](../zh-CN/dormant-stock-rules.md) · **Deutsch**
+# Der Einzelhandel lässt die Lagerregeln aus
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-
 gamemd liest einige Regelschlüssel, die die Einzelhandels-INIs niemals einschalten. Ein Mod oder eine Karte, die sie festlegt, erhält in jedem Build auch das Verhalten von gamemd in VERA. Die Erweiterungsteile, die denselben Code einbinden, werden mit dem Kettendokument ihrer Erweiterung aufgelistet.
 
-## Angreifer <a id="assaulters"></a>
+## Angreifer
 
 ```ini
 [SomeInfantry]
@@ -29,7 +26,7 @@ Ein Infanterist, der kein `Occupier=`, sondern ein `Assaulter=` ist, darf ein Ga
 
 Code: `sim::passenger::can_dock_occupier_garrison`, `add_garrison_occupant` und `passenger::garrison_eject::kill_building_occupants`. Bei Ares begrenzt `Assaulter.Level` die Gebäude, die ein Angreifer erobern darf, und der Kill wird ihm zugewiesen ([ares-transports.md](ares-transports.md), [ares-bugfixes.md](ares-bugfixes.md)).
 
-## Mit einem Klick eine Bombe zünden <a id="detonating-a-bomb-on-a-click"></a>
+## Mit einem Klick eine Bombe zünden
 
 ```ini
 [CombatDamage]
@@ -43,7 +40,7 @@ Der Klick sendet das DETONATE-Ereignis (Opcode 0x0A, das Objekt-Token des Träge
 
 Nicht dargestellt: ein Flugzeug oder Gebäude, das die Bombe trägt, und eine Heilereinheit, die zuerst über sich selbst antwortet. Code: `sim::bomb` (`bomb_detonate_action`, `execute_detonate_event`), `app::input::context_order::self_detonates`.
 
-## Viszeroide <a id="visceroids"></a>
+## Viszeroide
 
 ```ini
 [General]

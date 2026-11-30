@@ -4,12 +4,9 @@ title: "可选的Ares隐形、电源、雷达干扰器和传感器阵列"
 lang: zh-CN
 ---
 
-# 可选的Ares隐形、电源、雷达干扰器和传感器阵列 <a id="optional-ares-stealth-power-sources-radar-jammers-and-sensor-arrays"></a>
-
-[English](../ares-cloak-power.md) · **简体中文** · [Deutsch](../de/ares-cloak-power.md)
+# 可选的Ares隐形、电源、雷达干扰器和传感器阵列
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 当游戏玩 Ares ([Ares](ares.md)) 时，每个版本都会按下下面的键。其他游戏会忽略它们并保留库存斗篷、机器人坦克、雷达和传感器阵列行为。
 
@@ -32,7 +29,7 @@ DeactivateDimEMP=0.8       ; ... while under EMP
 DeactivateDimOperator=0.65 ; ... while missing its Operator
 ```
 
-## VERA20K 拥有它的地方 <a id="where-vera20k-owns-it"></a>
+## VERA20K 拥有它的地方
 
 - `rules/ares_cloak_power.rs`：TypeExt 和 RulesExt 读取器（`1003DFB0`、`1002AB60`、`1002A800`），每次由注册表保留；这些声音与其他固定目录声音绑定。 ValidateThings `100677B0` 清除 PoweredBy 类型上的 `PoweredUnit=` 和 `PowersUnit=` 命名类型。
 - `sim/world/techno_ai_cloak.rs`：在一个斗篷生产者中使用 CloakDisallowed `10043A40` 和 CloakAllowed `10043990`（钩子 `6FB757`、`6FBDC0`、`6FBC90`）；钩子`7036EB`、`703A79`、`70380A`和`70375B`的舞台和声音经过`ObjectType::cloaking_stages`和`emit_configured_cloak_sound`。隐形寄生虫宿主保留其寄生虫（`10048280`，`100482D0`）。
@@ -42,7 +39,7 @@ DeactivateDimOperator=0.65 ; ... while missing its Operator
 - `sim/sensor_lifecycle.rs`：传感器阵列激活计数器（`10016D60`、`10016DB0`、`10016E30`）及其捕获/破坏移动。
 - `app/presentation/lighting.rs`：单位体素暗淡（`1004CEA0`）； `render/radar/tracker.rs`：`SensorArray.Warn` (`10016E60`)； `app/presentation/ui_overlays.rs`：地表以下感应物体的健康条（`10048350`）。
 
-## 未涵盖 <a id="not-covered"></a>
+## 未涵盖
 
 - `EVA_CloakedUnitDetected`/`EVA_SubterraneanUnitDetected` 线和 `[AudioVisual]StealthSpeakDelay`/`SubterraneanSpeakDelay` 线：雷达跟踪器没有 EVA 通道。读取按键；没有台词播放。
 - 声纳脉冲的 TechnoExt SonarTimer 术语 CloakDisallowed。

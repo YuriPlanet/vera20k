@@ -6,8 +6,6 @@ lang: zh-CN
 
 # VERA20k 行为与规则引擎设计
 
-[English](../behavior-rule-engine-roadmap.md) · **简体中文**
-
 本文档说明 VERA20k 原生行为与规则引擎（Behavior & Rule Engine）的整体结构、配置语法、与现有 Phobos `AttachEffect` 及原版地图触发器的关系，以及从 `main` 分阶段落地的开发计划（`Phase 0 – Phase 6`，步骤 `B01–B20`）。这套系统解决两个问题：让单位身上的持续效果、事件触发、历史记录与数值改写能通过 INI 自由组合，同时把触发宿主从单一单位扩展到全局、阵营、空间区域与对象组。
 
 当前 `main` 主干上的相关代码分布在两处：Phobos `AttachEffect` 位于 [rules/attach_effect.rs](../../src/rules/attach_effect.rs)（`1,644` 行）、[sim/attach_effect.rs](../../src/sim/attach_effect.rs)（`6,087` 行）和 [game_entity/attach_effect.rs](../../src/sim/game_entity/attach_effect.rs)（`1,095` 行），全仓共有 `59` 个文件引用它（其中生产代码 `43` 个）；原版与 Ares 地图触发器位于 [trigger_runtime.rs](../../src/sim/trigger_runtime.rs)（`6,508` 行）。开发约束参见 [项目规则](../../AGENTS.md)、[联机规范](../Networking.md)、[Wasm 构建说明](../wasm.md)、[扩展开关说明](../capabilities.md) 与 [依赖检查守卫](../../src/architecture_guards.rs)。

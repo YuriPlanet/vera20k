@@ -4,12 +4,9 @@ title: "Scharmützel-Cheat-Codes"
 lang: de
 ---
 
-# Scharmützel-Cheat-Codes <a id="skirmish-cheat-codes"></a>
-
-[English](../skirmish-cheats.md) · [简体中文](../zh-CN/skirmish-cheats.md) · **Deutsch**
+# Scharmützel-Cheat-Codes
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Drücken Sie während eines Offline-Gefechts **Enter** oder **Rücktaste**, um den Chat zu öffnen. Geben Sie eine Nachricht ein und drücken Sie die Eingabetaste, um sie in Ihrem Match anzuzeigen. Lange Nachrichten werden während der Eingabe abschnittsweise angezeigt. **Esc** löscht den Text, der sich noch in der Zeile befindet. Der lokale Chat funktioniert auch ohne Cheats.
 

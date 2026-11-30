@@ -4,12 +4,9 @@ title: "Optionale Schwerkraft des Phobos-Projektils"
 lang: de
 ---
 
-# Optionale Schwerkraft des Phobos-Projektils <a id="optional-phobos-projectile-gravity"></a>
-
-[English](../phobos-projectile-gravity.md) · [简体中文](../zh-CN/phobos-projectile-gravity.md) · **Deutsch**
+# Optionale Schwerkraft des Phobos-Projektils
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Bauen Sie mit `--features phobos`, um einem Projektil seine eigene ballistische Schwerkraft anstelle der globalen zu verleihen.
 
@@ -20,7 +17,7 @@ Gravity=                      ; double, defaults to [General] Gravity= (retail 6
 
 Der Schlüssel ist ein Phobos `Nullable<double>`: Ein leerer, `<default>` oder ungültiger Wert lässt ihn nicht gesetzt und das Projektil verwendet `[General] Gravity=`. Phobos' `BulletTypeExt::GetAdjustedGravity` halbiert den Wert, der für ein `Floater=yes` Projektil gilt.
 
-## Native Websites <a id="native-sites"></a>
+## Native Websites
 
 Retail lädt die Ganzzahl `[General] Gravity=` (`Rules+0x16B8`) überall dort, wo ein ballistisches Projektil sie benötigt, und `0x0048ACF0` gibt die Hälfte davon für einen Floater zurück. Die `ApplyGravity`-Hooks von Phobos laden stattdessen den angepassten Wert:
 
@@ -36,7 +33,7 @@ Schrapnellkinder tragen den Wert ihres eigenen Projektils. Der Flight-Step-Hook 
 
 Quelle: `src/Ext/BulletType/Body.cpp` und `src/Ext/Bullet/Hooks.cpp` (von secsome), mit den WeaponType-Hooks in `src/Ext/WeaponType/Hooks.cpp`.
 
-## Reste <a id="residuals"></a>
+## Reste
 
 - `TechnoClass_FireAngle_6FDA00_ApplyGravity` (`0x006FDAA6`): VERA20K portiert `TechnoClass` nicht virtuell `+0x2C8` (`0x006FDA00`), sodass diese Site keine eigene Schwerkraft behält.
 - `BuildingClass_Mission_Missile_ApplyGravity` (`0x0044D074`, `0x0044D264`, `0x0044D2AE`): Diese sitzen im Nicht-Silo-Arm von Mission_Missile, den VERA20K nicht portiert (`sim/world/techno_ai/building_missile.rs`).

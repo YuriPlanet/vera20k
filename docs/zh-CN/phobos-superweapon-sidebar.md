@@ -4,12 +4,9 @@ title: "可选的Phobos超级武器侧边栏"
 lang: zh-CN
 ---
 
-# 可选的Phobos超级武器侧边栏 <a id="optional-phobos-superweapon-sidebar"></a>
-
-[English](../phobos-superweapon-sidebar.md) · **简体中文** · [Deutsch](../de/phobos-superweapon-sidebar.md)
+# 可选的Phobos超级武器侧边栏
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 使用`--features phobos` 进行构建，并在`uimd.ini` 中设置`[Sidebar] SuperWeaponSidebar=yes`，以将超级武器客串放置在左边缘列中，如C&C3。默认为`no`。
 
@@ -70,7 +67,7 @@ SuperWeaponSidebar.RequiredSignificance=0 ; integer, default 0
 
 来源：`SWSidebarClass::AddButton`/`AddColumn`/`SortButtons` (`src/Ext/Sidebar/SWSidebar/SWSidebarClass.cpp`)、`SWColumnClass::Draw`/`AddButton`/`SetHeight` (`src/Ext/Sidebar/SWSidebar/SWColumnClass.cpp`)、`SWButtonClass::Draw`/`Action`/`LaunchSuper` (`src/Ext/Sidebar/SWSidebar/SWButtonClass.cpp`)、`ToggleSWButtonClass::{Draw,Action,UpdatePosition,SwitchSidebar}`、`[Sidebar]`读取`src/Phobos.INI.cpp`、`RulesExt`/`SWTypeExt` 主体读取以及`src/Commands/FireTacticalSW.h`。
 
-## VERA20K 拥有它的地方 <a id="where-vera20k-owns-it"></a>
+## VERA20K 拥有它的地方
 
 - `rules/phobos_sw_sidebar.rs` — `uimd.ini`，全局开关和侧面图稿名称。
 - `rules/superweapon_type.rs` — 每个类型允许、房屋列表、重要性和`SW.ShowCameo`。
@@ -79,11 +76,11 @@ SuperWeaponSidebar.RequiredSignificance=0 ; integer, default 0
 - `app/presentation/sw_sidebar_build.rs` 和`render/sw_sidebar_art.rs` — PCX 图集和五个绘制层。
 - `app/input/sw_sidebar.rs` 和 `app/input/dispatch.rs` — 指针输入和位置/切换命令。
 
-## 原始项目和作者 <a id="original-project-and-authors"></a>
+## 原始项目和作者
 
 Phobos 的“独家超级武器侧栏”归功于 Phobos `CREDITS.md` 中的 **NetsuNegi** 和 **CrimRecya**。 VERA20K 实现 Rust 中的行为，并且不加载或重新分发 Phobos DLL。
 
-## 残差 <a id="residuals"></a>
+## 残差
 
 - Ares 约束拒绝会播放客串咔嗒声，但不显示 `Message.CannotFire` 线；仅保留发射。
 - 允许单击 `SW.UseAITargeting=yes` 类型时，可以在任一侧栏上选择它进行手动定位。 Phobos 的 `LaunchSuper` 和 Ares 的右侧栏点击钩 (10034EB7..10034EE4) 相反，会立即向细胞 Ares 的 AI 瞄准选择发射它。

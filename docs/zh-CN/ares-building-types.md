@@ -4,12 +4,9 @@ title: "可选的Ares建筑类型：瓦砾、驻军和工程师"
 lang: zh-CN
 ---
 
-# 可选的Ares建筑类型：瓦砾、驻军和工程师 <a id="optional-ares-building-types-rubble-garrisons-and-engineers"></a>
-
-[English](../ares-building-types.md) · **简体中文** · [Deutsch](../de/ares-building-types.md)
+# 可选的Ares建筑类型：瓦砾、驻军和工程师
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 当游戏玩Ares ([Ares](ares.md)) 时，每个构建都会让建筑类型在死亡时变成废墟，并在工程师重建它时返回，调整城市战斗的驻军，并改变工程师对敌对建筑的操作。其他游戏保留了原来的破坏（`BuildingClass::DestructionEffects @ 0x004415F0`），驻军入场（`BuildingClass::CanBeOccupiedBy @ 0x00457CE0`）和工程兵种（`InfantryClass::What_Action_OnObject @ 0x0051E3B0`，`InfantryClass::PerCellProcess @ 0x00519630`）。
 
@@ -43,7 +40,7 @@ EngineerDamage=0.25                     ; 0 (default) bars entry above the captu
 EngineerAlwaysCaptureTech=yes
 ```
 
-## VERA20K 拥有它的地方 <a id="where-vera20k-owns-it"></a>
+## VERA20K 拥有它的地方
 
 - `rules/ares_building_type.rs`：BuildingTypeExt 键，按 DLL 顺序传递的规则读取（Ares `1000DD40`；仅限查找类型、anim 和 InfantryType 读取器 `1000CA20`、`1000C9C0`、`1000ED90` 属于规则注册表）、`CompleteInitialization` (`1000D380`) 的瓦砾基础检查和 RulesExt 工程师键 (`LoadAfterTypeData 1002A800`)。 `SubjectToTrenches=` 使用射弹读取（`rules/ares_bullet_type.rs`、BulletTypeExt `100193C0`）。
 - `sim/ares_rubble.rs`：`SwitchRubble`（`1000F2B0`），破坏钩子（`10017160`在SpawnSurvivors之前`0x441F12`，`10017130`和`KickOutOfRubble 10012970`在`0x441F2C`之后KillPassengers，都来自`combat::world_receiver`）和工程师的重建（`100257A0`，钩子`0x519FAF`），这让他被踢出了未花完的新大楼。
@@ -52,7 +49,7 @@ EngineerAlwaysCaptureTech=yes
 - `sim/world/object_entry.rs`和`object_turn.rs`：`IsPassable`在步兵和单位`Can_Enter_Cell`建筑兵种（`10014D70`，钩子`0x51C4C8`；`10015100`，钩子`0x73F7B0`）和闲置步兵从建筑物中分散（`10014DB0`，钩子`0x51BD4C`）。
 - `sim/combat/world_receiver.rs`：`BulletClass_Detonate`的Ares效果中的`DamageOccupants`（`10019AC0`）（`100536E0`，钩`0x46920B`），仅用于快照，在AttachEffect之后和永久精神控制之前；穿过的子弹就被中和了。
 
-## 未涵盖 <a id="not-covered"></a>
+## 未涵盖
 
 - 一对具有不同基础的瓦砾阻止了Ares，导致了致命的错误； VERA 记录它并删除链接。
 - `EngineerRepairable` (`0x51FA82`) 的雾状建筑细胞臂没有 VERA 对应物。 RepairTrench (`0x5E`) 和 EngineerDamage (`0x57`) 光标位于 [ares-cursors.md](ares-cursors.md) 中。
@@ -60,7 +57,7 @@ EngineerAlwaysCaptureTech=yes
 - `SolidHeight`、`SolidLevel`、`SubjectToBuildings` 和`AlliedSolidTransparency` 属于[line-of-fire chain](ares-line-of-fire.md)。
 - 销售、捕获、降级和电源键：下面的第 2 部分。
 
-## 第 2 部分：销售、退货、捕获、电源和 AI 密钥 <a id="part-2-sale-return-capture-power-and-ai-keys"></a>
+## 第 2 部分：销售、退货、捕获、电源和 AI 密钥
 
 ```ini
 [GAPOWR]                                ; rulesmd.ini BuildingType
@@ -111,7 +108,7 @@ TogglePower=-1                          ; the IQ a computer needs to balance
 
 `SlamSound` 替换放置类型的`BuildingSlam`（`app/match_runtime/sound_dispatch.rs`、`10010290`、钩子`0x4FB2FD`）。读取`UnitSell`、`SecretLab.GenerateOnCapture`、`ReverseEngineersVictims`、`ProduceCashDisplay` 和`AIInnerBase`（`rules/ares_building_type.rs` 中的`ResidualBuildingTypeRules`），以及RulesExt `UnitsUnsellable` 和其他`[General]` 键（`AresGeneralRules`）。 `UnitSell`、`UnitsUnsellable`、`ReverseEngineersVictims` 和 `ProduceCashDisplay` 被消耗 ([ares-reverse-engineering.md](ares-reverse-engineering.md))。
 
-### 第 2 部分中未涵盖 <a id="not-covered-in-part-2"></a>
+### 第 2 部分中未涵盖
 
 - `SecretLab.GenerateOnCapture`：Ares秘密实验室重做的一部分（`SecretLab.PossibleBoons`、`UpdateSecretLab`），VERA 未移植（[ares-reverse-engineering.md](ares-reverse-engineering.md)）。
 - `MassSelectable`（`10013CF0`，钩`0x459C03`）：股票波段选择测试保持不变。

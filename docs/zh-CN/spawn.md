@@ -4,12 +4,9 @@ title: "外部发布"
 lang: zh-CN
 ---
 
-# 外部发布 <a id="external-launches"></a>
-
-[English](../spawn.md) · **简体中文** · [Deutsch](../de/spawn.md)
+# 外部发布
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 游戏外的启动器以 `-SPAWN` 和 `spawn.ini` 开始比赛。在此之前，无头命令会回答该启动所需的内容：版本说明这是哪个版本，探针说明该安装的启动要检查什么，而 random-map 命令会创建随机地图房间的文件。探针和随机映射命令在 `config.toml` 命名为游戏文件夹的文件夹中运行；该版本不需要。每个都不打开窗口，在 stdout 上打印一行 JSON 并退出 0；失败时，它会以非零值退出，原因在 stderr 上。浏览器包将它们导出为函数 ([Wasm guide](wasm.md))。
 
@@ -30,7 +27,7 @@ vera20k --probe --version
 
 此命令之前的构建将 `--version` 视为未知的启动参数并启动游戏，同时它拒绝 `--probe --version` 并出现使用错误。可能满足此类构建的启动器会询问 `--probe --version` 并将失败视为“此构建无法说明”。在浏览器中，`version()` 返回相同的 JSON 文本；它不需要导入文件，并且没有它的包缺少导出。
 
-## 探测 <a id="probe"></a>
+## 探测
 
 ```sh
 vera20k --probe [--ra2-dir <dir>] [--map <map-file>] [--mod <folder> | --no-mod] [--ares Auto|On|Off]
@@ -40,7 +37,7 @@ vera20k --probe [--ra2-dir <dir>] [--map <map-file>] [--mod <folder> | --no-mod]
 
 模式目录是所选模组的`[Files] Modes`，默认为`MPModesMD.ini`。当探测器的类支持小冲突时，探测器的默认值为加载模式 1，否则首先加载小冲突模式。对于选择另一个`GameMode` 的启动，请使用来自`game_modes` 的该行摘要。自定义 ID 也会被报告；如果目录没有模式 1，启动器必须在 `spawn.ini` 中显式命名其选择的 id。
 
-### 规则部分 <a id="rules-parts"></a>
+### 规则部分
 
 `rules_parts`，`rules_digest` 旁边和每个 `game_modes` 行中，是部分摘要，因此启动器可以说出两个玩家的摘要有什么不同。缺少该字段的构建仅报告摘要。这些部分永远不会决定一场比赛：当它们的 `rules_digest` 一致时，游戏就会一起进行。
 
@@ -67,7 +64,7 @@ vera20k --probe [--ra2-dir <dir>] [--map <map-file>] [--mod <folder> | --no-mod]
 
 在玩家可以共享开始的模式（战斗、自由混战、ManBattle、围攻、邪恶；非合作）中，两个或更多玩家可以编写相同的明确`[SpawnLocations] MultiN`开始。然后他们一起控制一个学院，就像在 VERA 自己的房间中选择相同开始的玩家一样 ([Networking](Networking.md))。起始时`SourceIndex` 最低的人类领先：众议院扮演领导者的`Side`、`Color` 和团队，而其他玩家的则被忽略。无论何时计算房屋，房屋都计算一次：地图的开始、最多八个房屋的不同颜色、多人游戏启动所需的两名游戏参与者以及模式允许的团队。每个玩家都有自己的`SourceIndex`、接力补助金和`ResumePings` 条目，因此`PlayerCount` 和 30 名参与者的限制仍然算作每个人。人工智能永远不会与人类或另一个人工智能共享起点；观众仍然没有；在合作中，像以前一样拒绝重复启动。首先检查探头的`shared_starts`。
 
-## 随机地图 <a id="random-maps"></a>
+## 随机地图
 
 随机地图房间没有地图文件。它携带随机地图的共享代码（`VR1-…`，“生成地图”对话框的[Share Code](random-map-extras.md#tools)）以及主机根据其创建的文件的 SHA-256。每个玩家都根据代码创建文件，检查摘要，然后将文件作为普通地图播放，摘要为`ExpectedMapDigest`。
 

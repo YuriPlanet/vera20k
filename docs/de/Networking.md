@@ -4,12 +4,9 @@ title: "Verhalten und Besitz im Mehrspielermodus"
 lang: de
 ---
 
-# Verhalten und Besitz im Mehrspielermodus <a id="multiplayer-behavior-and-ownership"></a>
-
-[English](../Networking.md) · [简体中文](../zh-CN/Networking.md) · **Deutsch**
+# Verhalten und Besitz im Mehrspielermodus
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Windows-, macOS- und Linux-Builds bieten LAN- und Online-Multiplayer über die normalen Spielmenüs; Android-Builds spielen LAN ([Android](android.md#lan-play-on-android)), und das Netzwerkpaket des Browsers spielt online und, erstellt mit `--lan`, LAN nur mit anderen Browsern ([browser networking](wasm-net.en.md#lan-wasm-lan)). Beide Pfade nutzen die vorhandenen Besitzer für den Sitzungsaufbau, synchronisierte Befehle, zuverlässige UDP-Zustellung, Frame-Pacing, Prüfsummen, Verbindungsabbrüche, Ergebnisse und erneute Übereinstimmungen.
 
@@ -73,7 +70,7 @@ Das Relay speichert einen begrenzten RAM-Cache und das vollständige Spieljourna
 
 Ein geschlossenes Desktop-Spiel sendet zuerst den Relay-Befehl „Leave“ und die Lobby seinen „`finish`“ und wartet bis zu drei Sekunden auf sie. Ein Prozess, der ein Spiel ohne Verlassen verlassen hat (ein Absturz, ein geschlossener Browser-Tab oder ein geschlossenes Spiel, dessen Verlassen nicht rechtzeitig eingetroffen ist), kann innerhalb dieser Schweigegrenze ersetzt werden. Der Launcher erhält einen neuen Abschnitt `[Relay]` mit `ResumePings`, dem Zeitvektor, mit dem jeder Client gestartet ist, und `ResumeCursor`, dem Ende der Lobby-Ereignisse, die bereits verbraucht wurden. Der neue Prozess überspringt die Startbarrieren, lädt dieselbe Welt, ohne den anderen den Fortschritt zu melden, und liest den gesamten Stream aus Sequenz 1 als gewöhnliches Aufholen. Es lernt seinen Batch-Zähler aus diesem Stream und übermittelt daher nichts, bis die Welt aufgeholt hat. Bis dahin erteilte örtliche Befehle werden fallen gelassen, Wirkungen und Stimmen bleiben stumm. Die Staffel lehnt eine andere Welt, ein anderes Gebäude oder andere Regeln als Vereinbarungsinkongruenz ab. „Mission abbrechen“ bleibt während dieser Wiedergabe wie beim Wiederherstellen der Verbindung bestehen.
 
-### Diagnosewiederholungen <a id="diagnostic-replays"></a>
+### Diagnosewiederholungen
 
 Verfasste Spiele zeichnen rekonstruierbare JSON-Wiedergabeen in `replays/` auf, einschließlich Offline-Gefechten gegen Computerspieler. Eine Wiedergabe wird geschrieben, wenn das Spiel endet oder das Spiel endet, und auch, wenn ein interner Fehler (eine Panik) das Spiel beendet. Der Ordner behält die neuesten 20. `vera20k --replay <replay.json> --ra2-dir <retail-directory>` öffnet die schreibgeschützte Wiedergabe mit Kamerasteuerung und Esc zum Schließen. `vera20k --replay-verify <replay.json> --ra2-dir <retail-directory>` rekonstruiert den akzeptierten Start und spielt die Produktionsrahmentransaktion erneut ab, ohne eine Verbindung zur Lobby herzustellen. Startversion, Regeln, Map-Bytes, Seed und Anfangszustand müssen übereinstimmen. Die Wiedergabe überprüft die aufgezeichneten Status-Hashes. Behalten Sie eine Multiplayer-Kampagnenkarte in ihrem aufgezeichneten logischen Pfad unter `campaigns/<series>/` bei. Wenn Namen kollidieren, wählt der Loader anhand des aufgezeichneten Digests eine installierte Kopie aus. Für Aufnahmen mit einem bloßen Kartendateinamen kann der Launcher eine exakte SHA-256-Übereinstimmung aus dem Wiedergabeverzeichnis oder seinem übergeordneten Verzeichnis verwenden. Generierte Karten, Solokampagnen und wiederhergestellte Segmente in der Mitte des Spiels verfügen nicht über einen eigenständigen Diagnosestart. `--replay-verify` verwendet Einzelhandelsregeln.
 
@@ -181,7 +178,7 @@ Der Raum eines Werfers beobachtet die gleiche Art und Weise, außerhalb der Lobb
 
 Ein Spiel, das nicht `Vera-Watch-AI: 1` sendet, wie beispielsweise jedes zuvor veröffentlichte, erhält kein markiertes Zertifikat, spielt wie zuvor das Spiel einer Person ohne die Staffel und sieht nie ein Spiel, bei dem nur KI-Spiel aufgeführt ist. Eine Lobby aus der Zeit davor markiert kein Zertifikat, also spielt eine Person, die AI beim Spielen zuschaut, ohne die Staffel, unbeobachtet, und es wird kein solches Spiel aufgeführt. Eine frühere Lobby wird das Zertifikat eines markierten Spiels nicht erneut signieren, sodass das Staffelticket dieses Spiels irgendwann abläuft. Aktivieren Sie `ordered_alone` erst nach der Aktualisierung des ausgewählten Relais. Entfernen Sie vor einem Rollback das Feld aus der Flottenkonfiguration, um neue Solo-Matches lokal zu halten. Warten Sie, bis bestehende markierte Spiele beendet sind, bevor Sie die Lobby oder Staffel zurücksetzen.
 
-### Rückkehr nach einem Spiel <a id="returning-after-a-match"></a>
+### Rückkehr nach einem Spiel
 
 Das akzeptierte Match ist für die Rückkehr in einen behaltenen LAN/WOL-Raum verantwortlich, einschließlich der LAN-Wiederbeitrittsfrist des Gastes und der von Continue gewählten Standard-Kooperationsstufe. Die Lobby zeigt die aktuelle Disposition an und sendet die ausgegebenen Beitritts- oder Abschlussanfragen. Bei einer Standard-LAN-Kooperativen-Fortsetzung oder einem Wiedergabesversuch werden die vorhandenen Begin-, Options-, Ack- und Go-Pakete von BC6 verwendet. Nur spielende Verbindungen stimmen oder bestätigen. Der Host sendet Optionen, nachdem er Aufgaben gelöst hat, und startet dann nach einer Bestätigung von jedem erforderlichen Gast. Bei einer Übergabe, bei der eine Zeitüberschreitung auftritt, wird die vorhandene bereichsbezogene Departure-Verbindung gesendet, sodass ein Peer, der bereits dieselbe Zulassung lädt, seinen Loader freigibt. Geht der Abgang verloren, setzt die Ladefrist der nächsten Mission dennoch die gesamte Fortsetzung außer Kraft, wenn eine erforderliche Spielverbindung fehlt. Ein Rollback stellt die Rückgabebehandlung dieses Builds wieder her. Gemischte Bauten werden durch die Raumvereinbarung abgelehnt, bevor eine Seite eine Fortsetzung eingehen kann.
 
@@ -189,7 +186,7 @@ Das akzeptierte Match ist für die Rückkehr in einen behaltenen LAN/WOL-Raum ve
 
 Wählen Sie in den Modus- und Kartensteuerungen des Raums eine installierte Serie und Bühne aus. Der Gastgeber legt den Schwierigkeitsgrad fest und weist jeder Spielverbindung eine bestimmte Rolle zu. Kunden überprüfen die minimale und effektive maximale Spieleranzahl der Bühne und stellen dann die gleichen Hausbindungen, Regelrichtlinien und Kontrollzuschüsse zusammen. Das effektive Maximum berücksichtigt auch die Anzahl der Rollen und die Raumkapazität. Da es keine Rollen gibt, stellt `[Basic] Player` der Karte ein spielendes Haus zur Verfügung. Die Spielquellen werden in der kanonischen Befehl der Spielernamen aufgeführt. Rollen, die sich ein Haus teilen, behalten separate Quellennummern und Zuteilungen. Ein Beobachter hat keine Rolle und besetzt kein Haus. [Campaign authoring, local checks and setup](campaign-manifest.md)
 
-#### Optionen und Zulassung <a id="options-and-admission"></a>
+#### Optionen und Zulassung
 
 LAN sendet `ExtendedOptions { agreement, current_speed, game_speed, admissions, body }` unter dem vorhandenen Raumumfang, `SessionScope { epoch, revision }`. Der Gast überprüft den Build in `agreement`, bevor er den getaggten Text dekodiert. Der akzeptierte Körper ersetzt die älteren Optionen für diesen Bereich.
 
@@ -205,17 +202,17 @@ Der Kampagnenraum trägt `series`, `stage`, `manifest_sha256`, `map_sha256`, `ef
 
 Online benötigt ein Kampagnenraum eine Lobby, die `campaign_rooms` anbietet (HostOptions `campaign` in [the lobby protocol](lobby-protocol.md)). In der VERA-Lobby ist dies nicht der Fall, daher heißt es dort im Spiel, dass Online-Kampagnenräume nicht verfügbar sind. LAN bleibt für die gleichen installierten Serien und passenden Builds verfügbar.
 
-#### Zwischensequenzen und Bühnenwechsel <a id="cutscenes-and-stage-changes"></a>
+#### Zwischensequenzen und Bühnenwechsel
 
 Kampagnensteuerelemente teilen sich den vorhandenen globalen Kanal. Jeder Datensatz enthält einen Stufenversuch und entweder den LAN-Raumbereich oder die authentifizierte WOL-Match-Identität. Bühnen- und Erzählabbrüche werden vor dem Teardown direkt über diese Route gesendet. Diese endgültigen UDP-Benachrichtigungen sind nach bestem Wissen und Gewissen. Ein während des Ergebnisses eintretender Phasenabbruch bleibt für das Ergebnis erhalten. Die Erzählbereitschaft trägt auch die Grenzordinalzahl und den Simulationsstrich. Der Host gibt die Sperre frei, wenn die Wiedergabequellen die Bereitschaft für diese Grenze gemeldet haben. Die Simulation zeichnet die resultierenden Szenariodiensteingaben am selben Punkt zur Diagnosewiedergabe auf. Spielende Clients schließen den Hold aus der Verzögerungsberichterstattung aus. Bei einem geordneten WOL-Spiel, das eine gemeinsame Pause unterstützt, fordert der Host eine Staffelpause an und setzt die Uhr fort, nachdem alle spielenden Mitspieler die Freigabe bestätigt haben. Der Host lässt eine bestehende Spielerpause an Ort und Stelle. Das Relais stoppt die Versiegelung an der anerkannten Grenze und fährt von dort aus fort, ohne die angehaltene Wandzeit zu zählen. Ein Verbindungsbeobachter rekonstruiert die Szenariodienste lokal, ohne die Clips abzuspielen oder die Bereitschaft zu senden, und folgt der versiegelten Grenze des Relais. Frames, die bereits vor der Pause versiegelt wurden, bleiben für Zuschauer verfügbar. Wenn die Staffel nicht pausieren kann (z. B. in einem Verbundspiel oder während der Abklingzeit der Pause), kann die Grenze vorrücken, während die Spieler festgehalten werden.
 
 `MatchSession::NetworkPhase` ist für die Ergebnisabstimmung und die Phasenübergabe verantwortlich. **Retry** verwendet den Eintragsdatensatz der aktuellen Stufe wieder. Eine Route verwendet den am Ende der Ausgangsphase erfassten Übertrag. Der Moderator bereitet das nächste Rezept vor, nachdem alle spielenden Quellen für dieselbe Option gestimmt haben. Seine Vorbereitung umfasst den fertigen Status-Hash und den SHA-256 des nächsten Raumrezepts. Gäste überprüfen das Rezept und bestätigen es, bevor der Gastgeber „Begin“ sendet. Der Host holt die Begin-Belege ein, bevor er den alten Transport ausmustert. LAN behält den Socket, erhöht die Zulassungsrevision und setzt die zuverlässige Zustellung zurück. Während der Promotion kann ein exakt registrierter Endbeleg der alten Zulassung erneut bestätigt werden. Alte Gameplay- und Ladenachrichten bleiben außerhalb der Warteschlangen des Nachfolgers. Bei WOL hält der Host das alte Relay für die ausgehandelten Wiedergabesintervalle aktiv, damit er Wiedergabesversuche der letzten Begin-Empfangsbestätigungen bestätigen kann. Ein Gast, der „Begin“ zu spät erhält, hat immer noch Zeit, den Empfang zu senden und erneut zu versuchen. Der wiedereröffnete Raum veröffentlicht die gewählte Bühne und Übertragung. Es startet nur dann automatisch, wenn seine Spielerliste immer noch mit der gewählten Liste übereinstimmt. Ein LAN-Nachfolger nutzt die angeschlossenen Spielquellen und muss die Spielerlimits der Zielstufe einhalten. Eine Abreise während der Abstimmung oder eine abgelaufene Übergabe führt zum Abbruch. Der Weggang des Beobachters lässt das Quorum in Ruhe.
 
-#### Releases und Rollback <a id="releases-and-rollback"></a>
+#### Releases und Rollback
 
 Die bestehende Build-Vereinbarung lehnt gemischte Builds vor dem Start ab, auch wenn der neuere Build den Hauptteil der Kampagnenoptionen verwendet. Ein älteres Spiel verwendet den Lagerraumpfad. Durch das Zurücksetzen der Lobby wird die Erstellung von Online-Kampagnen entfernt, wenn der Ersatz die Werbung für `campaign_rooms` einstellt. Für eine freigegebene Lobby, die den Kampagnendatensatz beim Starten und Ansehen nicht beibehält, hosten Sie im LAN.
 
-## Natives Verhalten und absichtliche Grenzen <a id="native-behavior-and-deliberate-bounds"></a>
+## Natives Verhalten und absichtliche Grenzen
 
 Die folgenden nativen Planungs-/Zuverlässigkeitsdetails gelten für LAN und für die nativen zuverlässigen Nachrichten, die online über das Relay als DATEN gesendet werden. Der obige Relay-geordnete Befehlsstrom ist eine absichtliche Anpassung.
 
@@ -233,7 +230,7 @@ Die folgenden nativen Planungs-/Zuverlässigkeitsdetails gelten für LAN und fü
 - Setup Back behält den Transportverlauf während eines Lobbybesuchs bei. Bei einem erneuten Besuch nach dem Spiel werden Warteschlangen, Sequenzverlauf, Beobachtungen und Lobby-Timing zurückgesetzt, während die Port-Socket-Anbindungen erhalten bleiben. Ein zurückkehrender Gast wartet auf die Discovery-ID des zugelassenen Gastgebers. Spiele mit demselben Namen behalten ihre eigene Werbung.
 - Die Lobby listet höchstens 64 beworbene Spiele auf und speichert höchstens 256 Spielerbeobachtungen sowie höchstens 4 Spiele und 8 Beobachtungen von einer IPv4-Adresse. Während eine Liste (oder der Anteil einer Adresse) voll ist, wird ein neuer Absender ignoriert, bis ein aufgelisteter Absender den Versand einstellt und abläuft. Die aufgelisteten Zeilen werden ständig aktualisiert.
 
-## Reproduzierbare Validierungstools <a id="reproducible-validation-tools"></a>
+## Reproduzierbare Validierungstools
 
 Die `tools/storage_oracle/lan_*`-Kabelbäume führen Original-Anweisungsabschnitte für die Paket-, Prüfsummen-, Warteschlangen-, Zeit- und Nachrichtenkontrollen aus, die ihre Rust-Tests verbrauchen. Metadaten geben die Eingabegrenzen und Ersetzungen an. Diese kleinen Korpora gründen nur ihre abgedeckten Fälle.
 

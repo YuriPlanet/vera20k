@@ -4,12 +4,9 @@ title: "可选的Phobos定制矿石生成器"
 lang: zh-CN
 ---
 
-# 可选的Phobos定制矿石生成器 <a id="optional-phobos-custom-ore-spawners"></a>
-
-[English](../phobos-ore-spawners.md) · **简体中文** · [Deutsch](../de/phobos-ore-spawners.md)
+# 可选的Phobos定制矿石生成器
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 使用 `--features phobos` 进行构建，以读取 `TerrainTypes` 条目上的 Phobos `TerrainTypeExt` 的五个 `SpawnsTiberium.*` 键。默认构建保留库存生成器：源自身资源类型的一个密度为 3 的单元格位于八个邻居之一中。
 

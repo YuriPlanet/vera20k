@@ -4,12 +4,9 @@ title: "Smart-Befehl Strg+D"
 lang: de
 ---
 
-# Smart-Befehl Strg+D <a id="ctrld-smart-command"></a>
-
-[English](../smart-command.md) · [简体中文](../zh-CN/smart-command.md) · **Deutsch**
+# Smart-Befehl Strg+D
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Strg+D ist ein praktischer Einzelspieler-Hotkey, der zu einer von neun Aktionen aus der *gesamten* aktuellen Auswahl führt. Es handelt sich um eine Erstanbieterfunktion in jedem Build (kein `--features` erforderlich) und wird als `AutoLoad` in der Kategorie `vera20k` der Tastaturseite registriert, sodass es wie ein im Einzelhandel erhältlicher Hotkey zurückgesetzt oder gelöscht werden kann (`AutoLoad=0` hält es gelöscht). Strg+D wird als Neuladestandard installiert, wenn keiner der Namen über eine gespeicherte Bindung verfügt.
 
@@ -17,7 +14,7 @@ Der Schlüssel gibt immer nur gewöhnliche `Command`s aus – die gleichen, die 
 
 **Nur Einzelspieler.** In der Kampagne und im Gefecht (`session_mode().is_single_player()`) funktioniert der Schlüssel; Im LAN/WOL macht es nichts. Die Zielsuche und die „分散“-Zuweisung sind praktische Heuristiken, deren Ausgewogenheit für das Spielen im Netzwerk nicht berücksichtigt wurde.
 
-## Designhaltung und zukünftiger Spielraum / 设计立场与未来扩展 <a id="design-stance-and-future-scope-设计立场与未来扩展"></a>
+## Designhaltung und zukünftiger Spielraum / 设计立场与未来扩展
 
 Unsere Position zu dieser Taste ist bewusst und es lohnt sich, darauf hinzuweisen, da ein Ein-Tasten-Befehl „Tu das Offensichtliche“ andernfalls wie ein unfairer Vorteil aussehen kann:
 
@@ -31,7 +28,7 @@ Unsere Position zu dieser Taste ist bewusst und es lohnt sich, darauf hinzuweise
 - **多人游戏里它应当是可选开关,而不是悄悄生效的规则.** 我们有意留了这个扩展点:开启时,队友可以合作打 PVE (互相装车、进驻、喂反应炉、给磁暴线圈).充能）；关闭时,它就不出现在 PVP 里,避免批量微操作影响平衡.当前构建仅在单人模式启用；多人开关是未来一个明确的玩家/服务器选项——绝不会在玩家不知情的情况下默认开启.
 - **九种模式是起点,不是上限.** 因为每种模式都只是挑选普通 `Command`，同一套分发机制可以继续扩展以支持 Ares und Phobos投送、渗透行为）,而无需改动架构。新模式以 `role_of` / `plan_mode` 中独立且 互斥的 Role 加入即可。
 
-## Moduserkennung (gegenseitig ausschließend) <a id="mode-detection-mutually-exclusive"></a>
+## Moduserkennung (gegenseitig ausschließend)
 
 Der Modus wird aus den Gemeinsamkeiten aller ausgewählten Einheiten ausgewählt. Jede Einheit erhält eine Rolle aufgrund der spezifischsten Fähigkeit, und die Aktion wird nur ausgelöst, wenn *alle* Rollen übereinstimmen – eine gemischte Gruppe tut nichts (außer Transportbeladung). Der Befehl ist wichtig, da die Engine `infiltrate = infiltrate | c4 | engineer | agent` projiziert:
 
@@ -50,7 +47,7 @@ Der Modus wird aus den Gemeinsamkeiten aller ausgewählten Einheiten ausgewählt
 
 Einzelschützen sind sowohl `Occupier=yes` als auch einfache Infanterie. Wenn sich ein Bioreaktor mit einem **freien `Passengers=`-Slot** innerhalb seiner (engen) 4-Zellen-Reichweite befindet, werden die Modi 8/10 zu „Reaktor“ statt zu „Garnison“ aufgelöst – ein direkter Reaktor gewinnt über ein Garnisonsgebäude weiter draußen, sodass er nicht mehr übersprungen wird. Ein voller Reaktor ist überhaupt kein Ziel: Er schaltet weder den Modus um, noch empfängt er Befehle, sodass die Soldaten ihre Garnisonsordnung einhalten, anstatt endlos in der Warteschlange zu stehen, um einen vollen Laderaum zu versorgen. Der Befehle pro Reaktor sind auf die verbleibende freie Kapazität begrenzt.
 
-## Ziele und Reichweiten <a id="targets-and-ranges"></a>
+## Ziele und Reichweiten
 
 | Aktion | Ziele | Bereich (Zellen) | Notizen |
 |---|---|---|---|
@@ -63,11 +60,11 @@ Einzelschützen sind sowohl `Occupier=yes` als auch einfache Infanterie. Wenn si
 
 Bereiche sind in Kartenzellen angegeben (1 Zelle = 256 Leptonen). Ziele müssen innerhalb des Radius von mindestens einem ausgewählten Akteur liegen.
 
-## Rückmeldung <a id="feedback"></a>
+## Rückmeldung
 
 Strg+D postet eine einheitliche EVA-Zeile, die durch die Option „Detaillierter EVA-Text“ gesteuert wird: `VERA:EvaAutoLoaded = Quick actioned {count} units` (zh-CN: `快捷操作了 {count} 个单位`). Bei der Zählung handelt es sich um die Anzahl der tatsächlich geplanten Befehle, niemals um eine Schätzung.
 
-## Durchführung <a id="implementation"></a>
+## Durchführung
 
 - `src/app/input/smart_command.rs` – Moduserkennung, Zielaufzählung, gleichmäßig verteilte Zuweisung und Befehlsgenerierung.
 - `src/app/input/autoload.rs` – der von Modus 1 wiederverwendete Transport-Ladeplaner.

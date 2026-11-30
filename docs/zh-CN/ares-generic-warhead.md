@@ -4,12 +4,9 @@ title: "Ares通用弹头"
 lang: zh-CN
 ---
 
-# Ares通用弹头 <a id="ares-genericwarhead"></a>
-
-[English](../ares-generic-warhead.md) · **简体中文** · [Deutsch](../de/ares-generic-warhead.md)
+# Ares通用弹头
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 搭载 `ares.mix` 的游戏会在每个版本中读取并播放这些键 ([Ares](ares.md))；其他游戏保留原来的超级武器。
 
@@ -41,7 +38,7 @@ SuperWeapon=ExampleStrike
 
 该建筑物还必须是正常的、已注册的 BuildingType。如果其第一个插槽已提供另一种超级武器，请使用其`SuperWeapon2`插槽。为您的模组提供正常的艺术/客串资源。
 
-## 支持的行为 <a id="supported-behavior"></a>
+## 支持的行为
 
 - `SW.Warhead` 通过有序规则类型注册表进行解析。它可能是该弹头的唯一参考。后面的层保留省略的引用，可以使用 `none` 清除它。
 - `SW.Damage` 是有符号整数，默认为零。没有隐含的武器或默认弹头。缺失/无效的弹头在不消耗装药的情况下拒绝发射。
@@ -56,7 +53,7 @@ SuperWeapon=ExampleStrike
 
 共享解析器可识别已安装的 Ares 表的 21 种模式名称。这并不是说每个选择器都已实现：Stealth、Base、MultiMissile、EnemyBase 和 LightningRandom 仍然拒绝选择。二级防守首选单元作家也正在等待中。库存重定向的超级武器保留其现有调度，直到其 Ares 依赖项被移植。生产路径重点关注 PsychicDominator 选择，包括第一最大联系、指定/禁止和排队拒绝。
 
-## 港口来源 <a id="port-provenance"></a>
+## 港口来源
 
 最初的实现和报告的 ra2-mono 端口由 **baixiong443** 完成。贡献者将早期来源标识为 `src/Ra2.Logic/Domains/SupportSuperweapons/SuperweaponTargetPreflight.cs`，在 ra2-mono commit `299548d1` 处使用 SHA-256 `CEF5E67CE6EE0B8D09CEB193D474A5C23F36CDBA619249D791DD262C99ECF4D7`，并在 VERA 的 GPLv3 下贡献了此更改。该捐助者储存库在审查期间不可用；其内容、哈希值和历史记录尚未经过独立验证。下面的映射记录了贡献者的归属。审查使用了提交的 Rust、其生产消费者和可用的官方 Ares 来源。
 
@@ -79,7 +76,7 @@ SuperWeapon=ExampleStrike
 
 - 目标面罩接受类型和房屋均符合条件的任何居住者。这与Ares在混合居住单元中的单一 `Cell.GetContent()` 选择不同。进攻选择器使用VERA的稳定实体顺序；确切的Ares建造平局顺序和 RNG 平局等价性尚未得到证实。
 
-## 兼容边界 <a id="compatibility-boundary"></a>
+## 兼容边界
 
 这不是一般的 Ares 兼容性，并且不会加载 Ares DLL。只有 VERA 共享战斗管道已经代表的弹头行为可用。此功能未添加Ares弹头扩展，例如 EMP、附加效果、涟漪、铁幕效果和永久精神控制。自定义光标、额外的选择器策略和库存类型 Ares 重定向仍然是单独的工作。共享启动动画/声音使用演示文稿所有者而不是此有效负载。电荷消耗超级武器在这里仍然不受支持。
 

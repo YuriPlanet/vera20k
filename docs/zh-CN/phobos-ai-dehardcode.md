@@ -4,12 +4,9 @@ title: "可选的Phobos小规模冲突 AI 解硬编码"
 lang: zh-CN
 ---
 
-# 可选的Phobos小规模冲突 AI 解硬编码 <a id="optional-phobos-skirmish-ai-dehardcoding"></a>
-
-[English](../phobos-ai-dehardcode.md) · **简体中文** · [Deutsch](../de/phobos-ai-dehardcode.md)
+# 可选的Phobos小规模冲突 AI 解硬编码
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 这些键可调整小冲突计算机房的硬编码最后阶段行为及其在 MCV 部署后的重组。它们在每个构建中都起作用：规则、模式或地图中的任何一个都会在游戏中打开Phobos ([the Phobos switch](phobos.md#the-phobos-switch))，如果房子里没有Phobos，就会像原版一样出售、狩猎和重组。
 
@@ -27,7 +24,7 @@ GatherWhenMCVDeploy=true  ; boolean
 
 来源： `0x4FD8F7` 处的 `src/Ext/House/Hooks.cpp` 挂钩（`sell all and all in` 块）、`src/Ext/House/Body.h` 中的 `AIFireSaleDelayTimer` 以及 `0x739920` 处的 `src/Ext/Techno/Hooks.Misc.cpp` 挂钩（`UnitClass::TryToDeploy`，跳过 `0x50C920` 调用）。延迟计时器使用与 YRpp 的 `TimerStruct<FrameTimer>` 相同的当前帧锚点和 `start + delay` 到期时间；它的`-1` 起始哨兵是VERA 的`None`。
 
-## VERA20K 拥有它的地方 <a id="where-vera20k-owns-it"></a>
+## VERA20K 拥有它的地方
 
 - `rules/ruleset.rs` — 四个 `[General]` 读取及其配置哈希。
 - `rules/phobos_switch.rs` — Phobos 是否播放 (`RuleSet::phobos`)，下面的每个消费者都会首先检查。
@@ -35,6 +32,6 @@ GatherWhenMCVDeploy=true  ; boolean
 - `sim/house_state.rs` — 每个房屋的持续销售延迟计时器。
 - `sim/world/world_spawn.rs` — 跳过部署的地面部队重组呼叫。
 
-## 残差 <a id="residuals"></a>
+## 残差
 
 - Ares/Phobos 钥匙仅适用于无工厂区块；紧急四级出售和 `Manage_Build_Queue` 的狩猎仍然是无条件的，就像在Phobos上一样。

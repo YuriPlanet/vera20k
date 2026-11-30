@@ -4,12 +4,9 @@ title: "Optionale semantische Aliase für den Bewegungsapparat von Phobos"
 lang: de
 ---
 
-# Optionale semantische Aliase für den Bewegungsapparat von Phobos <a id="optional-phobos-semantic-locomotor-aliases"></a>
-
-[English](../phobos-locomotor-aliases.md) · [简体中文](../zh-CN/phobos-locomotor-aliases.md) · **Deutsch**
+# Optionale semantische Aliase für den Bewegungsapparat von Phobos
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Erstellen Sie mit `--features phobos`, damit `Locomotor=` eine Bewegungsklasse in Worten statt in einer geschweiften CLSID benennen kann.
 
@@ -35,7 +32,7 @@ Der Alias ​​ist ein Wert ohne führendes `{`, abgeglichen mit ASCII ohne Ber
 
 CLSIDs in geschweiften Klammern funktionieren weiterhin unverändert und ein Wert in geschweiften Klammern wird niemals als Alias ​​behandelt. DropPod hat keine VERA-Bewegungsart, daher werden sein Alias ​​und seine CLSID beide in nichts aufgelöst. `Chrono` ist kein Alias; Es behält den Teleport-Konstruktor-Seed.
 
-## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
+## Wo VERA20K es besitzt
 
 - `rules/locomotor_type.rs`: `kind_from_clsid` versucht zuerst die CLSID-Tabelle, dann `kind_from_alias` unter der Funktion `phobos`. TechnoType- und Warhead-Lesevorgänge teilen sich diesen Resolver, sodass beide Seiten die gleichen Schreibweisen akzeptieren.
 

@@ -4,12 +4,9 @@ title: "Fährenbestellung"
 lang: de
 ---
 
-# Fährenbestellung <a id="ferry-order"></a>
-
-[English](../ferry.md) · [简体中文](../zh-CN/ferry.md) · **Deutsch**
+# Fährenbestellung
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Eine VERA-Funktion; Das Originalspiel hat keine solche Befehl.
 
@@ -21,7 +18,7 @@ Während ein Fährtransportmittel ausgewählt ist, markieren dieselben blauen un
 
 Die Kreise liegen auf dem Boden: Auf ihnen stehende Gebäude, Einheiten und Bäume bedecken sie, so wie sie den Boden selbst bedecken.
 
-## Wegpunkte <a id="waypoints"></a>
+## Wegpunkte
 
 Halten Sie nach der Fähre-Taste die **Planungsmodus**-Taste (standardmäßig Z) gedrückt und klicken Sie mit der linken Maustaste, um einen Wegpunkt hinzuzufügen. bis zu 8. Lassen Sie es los und klicken Sie, um den Abwurfpunkt festzulegen. Der Transporter passiert die Wegpunkte der Reihe nach auf dem Hinweg und in umgekehrter Befehl auf dem Rückweg, sodass ein Umweg um einen Feind beide Richtungen abdeckt.
 
@@ -33,7 +30,7 @@ Die Fähre behält diese Wegpunkte selbst; Sie sind keine eigenen Knoten des Pla
 - **Mehrere Transporte.** Werden sie gemeinsam zu einem Wegpunkt geschickt, erhalten sie wie bei jeder Gruppenbewegung jeweils eine Zelle in deren Nähe. Jeder wird von seiner eigenen Zelle aus weitergeleitet.
 - **Blockiert.** Ein Transporter, der in der Nähe eines Wegpunkts (innerhalb von 8 Zellen) anhält, fährt zum nächsten Punkt weiter. Einer, der weiter entfernt anhält, wurde an einen anderen Ort geschickt, und seine Fähre endet. Ein Wegpunkt, zu dem ein Transport überhaupt nicht geschickt werden kann, wird weggelassen.
 
-## Die vier Beine <a id="the-four-legs"></a>
+## Die vier Beine
 
 - **Laden.** Der Transport wartet am Abholort. Jede Ihrer Infanterieeinheiten und Fahrzeuge, die innerhalb des Kreises (4 Zellen um die Stelle herum) zum Stehen kommen, wird angewiesen, einzusteigen, zuerst als Nächstes, solange noch Platz ist und der Transporter sie aufnehmen würde. Einheiten, die nur durchfahren, werden in Ruhe gelassen. Einheiten können auch wie gewohnt auf den Transporter geklickt werden.
 - **Verlassen.** Es geht, wenn es voll ist oder wenn es jemanden festhält und seit 75 Spielbildern (5 Sekunden bei 15 Bildern pro Sekunde) niemand an Bord gegangen ist. Ein leerer Transport wartet. Eine Einheit, die unterwegs ist, aber nicht an Bord kommt, hält den Transport für höchstens 300 Frames.
@@ -41,7 +38,7 @@ Die Fähre behält diese Wegpunkte selbst; Sie sind keine eigenen Knoten des Pla
 - **Entladen.** An der Stelle, an der es stoppt, wird es entladen, so wie es auch geschieht, wenn auf sich selbst geklickt wird. Ein Transporter auf dem Wasser fährt zunächst zum nächstgelegenen Land, wie es bei dieser Befehl immer der Fall ist. Wenn einige Passagiere keinen Ausweg finden, fährt es in eine andere freie Zelle, die Platz für sie bietet, und entlädt dort den Rest.
 - **Rückkehr.** Leer fährt es zurück zum Abholort und wird erneut geladen.
 
-## Was endet eine Fähre <a id="what-ends-a-ferry"></a>
+## Was endet eine Fähre
 
 - Beginne ein weiteres Spiel.
 - Die **Stop**-Taste bei ausgewähltem Transportmittel.
@@ -51,17 +48,17 @@ Die Fähre behält diese Wegpunkte selbst; Sie sind keine eigenen Knoten des Pla
 
 Ein Abwurfpunkt innerhalb von 7 Feldern vom Abholpunkt wird abgelehnt, da innerhalb des Kreises abgesetzte Einheiten erneut an Bord gehen würden.
 
-## Was es ist und was nicht <a id="what-it-is-and-is-not"></a>
+## Was es ist und was nicht
 
 - Jedes Fahrzeug oder Flugzeug eines Typs mit `Passengers=` kann befördern: die Amphibientransporter, Landtransporter wie der Flak Track und der Nighthawk.
 - Das Spiel sendet nur Befehle, die es bereits hat: Eintreten für die Entereinheiten, eine gewöhnliche Bewegung für jede Überfahrt und das eigene Entladen des Transportmittels. Über das Netzwerk geht nichts Neues, und die Spiele anderer Spieler erfordern keine Kenntnis davon.
 - Eine Route gehört zum eigenen Spiel des Spielers. Es wird nicht in einem gespeicherten Spiel gespeichert und von Computerspielern nicht verwendet.
 - Einheiten, die innerhalb des Kreises untätig stehen, werden ebenfalls aufgenommen. Einheiten, die zurückbleiben sollten, bleiben also außerhalb des Kreises.
 
-## Schlüssel <a id="keys"></a>
+## Schlüssel
 
 Der Schlüssel ist **Ferry** in der VERA-Kategorie der Tastaturoptionen und kann dort geändert oder entfernt werden. Durch Entfernen wird die Funktion deaktiviert. Die ursprüngliche Tastaturdatei lässt J ungenutzt.
 
-## Code <a id="code"></a>
+## Code
 
 `src/app/input/ferry.rs`.

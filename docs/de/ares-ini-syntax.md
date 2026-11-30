@@ -4,12 +4,9 @@ title: "Ares INI-Syntax"
 lang: de
 ---
 
-# Ares INI-Syntax <a id="ares-ini-syntax"></a>
-
-[English](../ares-ini-syntax.md) · [简体中文](../zh-CN/ares-ini-syntax.md) · **Deutsch**
+# Ares INI-Syntax
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Ein Ares-Start bindet den INI-Textleser von gamemd, `INIClass::LoadFromStraw` (`0x525A60`), ein, sodass jede geladene INI drei Erweiterungen erhält: `+=`-Schlüssel, `[Child]:[Base]`-Abschnitte und später wiederholte Schlüssel. In einem Spiel, das auf die Ares-Art gelesen wird ([Ares](ares.md)), da ein ausgewählter Mod, der `ares.mix` liefert, es schafft, fügt jeder Build sie dort hinzu, wo der Leser portiert ist: `IniFile::from_str` / `from_bytes` ([`ini_ares_syntax.rs`](../src/rules/ini_ares_syntax.rs)). Regeln, Grafik, KI, Modus, Karte, Sound, EVA, Thema, Benutzeroberfläche und Einstellungs-INIs werden alle darüber geladen. Andere Spiele behalten den nativen Leser.
 
@@ -22,7 +19,7 @@ Sight=9
 Sight=10         ; the later Sight wins
 ```
 
-## Verhalten <a id="behaviour"></a>
+## Verhalten
 
 `LoadFromStraw` hat zwei Arme, je nachdem, ob die INI bereits einen Abschnitt enthält. Ein neuer Ladevorgang erstellt jeden Abschnitt und verknüpft ihn, sobald er beendet ist. Beim Laden in eine INI mit Abschnitten (`0x525BFA`) wird jeder Eintrag mit `INIClass::PutString` (`0x528660`) geschrieben, was einen Schlüssel ersetzt und ihn zuletzt auflistet. `ReadCCFile` lädt jede Ares-`[#include]`- und Phobos-`$Include`-Datei auf diese Weise in die INI, die sie auflistet, sodass ein Spiel, das die Ares-Methode liest, enthaltene Dateien in die Stamm-INI (`IniFile::merge_load`) lädt, anstatt sie mit `IniFile::merge` zu komponieren. Das gilt auch für einen `phobos` Build, der `merge` für ein Spiel im Standardformat beibehält. Die `[#include]`-Einträge einer Datei werden mit denen des Stammverzeichnisses verknüpft, sodass der Include-Walk sie als Nächstes liest. Zu diesen Einträgen gehört eine nicht abgeschlossene letzte Zeile, die dieser Arm lädt.
 
@@ -32,7 +29,7 @@ Sight=10         ; the later Sight wins
 
 Die Analyse ist deterministisch. Karten- und INI-Digests, Multiplayer-Inhalts-Hashes und `GetCRC` alle Hashes der resultierenden Einträge. Ein gespeichertes Spiel speichert die verarbeiteten INIs und analysiert sie nicht erneut. Der `+`-Zähler wird nicht gespeichert: Es wird nichts in eine gespeicherte INI geladen.
 
-## Haken <a id="hooks"></a>
+## Haken
 
 | gamemd | Ares.dll | Name | VERA |
 |---|---|---|---|
@@ -46,7 +43,7 @@ Die Analyse ist deterministisch. Karten- und INI-Digests, Multiplayer-Inhalts-Ha
 
 `put_string` Ports `INIClass::PutString`. Suchvorgänge nach Namen folgen `INIClass::GetSection` (`0x526810`), einschließlich des zwischengespeicherten Paars, das antwortet, bevor der Index sortiert wird. Diese Suchvorgänge entscheiden, welcher gleichnamige Abschnitt bei einer späteren Basissuche gefunden wird.
 
-## Reste <a id="residuals"></a>
+## Reste
 
 - Die native `+`-Nummerierung wird in allen geladenen INI seit dem letzten Löschen des Szenarios fortgesetzt, da `Ares::Clear` (`10004D90`) sie zurücksetzt. Die Namen von VERA sind innerhalb jeder INI eindeutig, können sich jedoch in der Nummer unterscheiden. Ein Mod-Schlüssel mit dem wörtlichen Namen `var_<n>` und `GetCRC` im Vergleich zu einem nativen Peer kann den Unterschied erkennen. Auch zwei Ebenen können nativ einen Namen teilen, da jede Ebene ihre eigene INI ist.
 - Das zwischengespeicherte Abschnittspaar wird nur innerhalb eines Ladevorgangs verfolgt. Die Leser von VERA durchsuchen den sortierten Index, der sich nur unterscheidet, wenn ein Leser zuerst nach dem Nachnamen fragt, nach dem eine Ladung gesucht hat, und dieser Name besteht aus zwei Abschnitten.

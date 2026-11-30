@@ -4,12 +4,9 @@ title: "Ares-Kompatibilität"
 lang: de
 ---
 
-# Ares-Kompatibilität <a id="ares-compatibility"></a>
-
-[English](../ares.md) · [简体中文](../zh-CN/ares.md) · **Deutsch**
+# Ares-Kompatibilität
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 VERA20K bietet teilweise Rust-native Unterstützung für einige Ares-Erweiterungen. Die Ares-DLL wird nicht geladen. Das Laden der Daten eines Mods stellt nicht sicher, dass alle seine Ares-Funktionen unterstützt werden.
 
@@ -113,7 +110,7 @@ Unterstützte Erweiterungen:
 - [INI syntax](ares-ini-syntax.md): `+=` Schlüssel, `[Child]:[Base]` Abschnitte und später wiederkehrende Schlüssel in jedem INI-Ladevorgang, wobei die enthaltenen Dateien in die INI geladen werden, die sie auflistet.
 - [Extended authored House ally lists](../tools/input_oracle/ares_allies_reader.md).
 
-## VERA20K-Portierungsguthaben <a id="vera20k-porting-credits"></a>
+## VERA20K-Portierungsguthaben
 
 Bei den Rust-Ports handelt es sich um einzelne VERA20K-Beiträge; GitHub-Benutzernamen benennen die zusammengeführten Pull-Anfragen, die jede Kette trugen:
 
@@ -124,7 +121,7 @@ Bei den Rust-Ports handelt es sich um einzelne VERA20K-Beiträge; GitHub-Benutze
 - **EncoreAlpha** – der beibehaltene `EMPulseWarhead` Regelstatus.
 - **libi** – visuelle Darstellung von Waffenstrahlen, Bolzen und Wellen, Modifikatoren und Effekte für den Sprengkopfschaden (Vorhangdauer, permanente Kontrolle, Waffensperre, Ionenkanone), Gebäudeinfiltration und -sabotage, Tarnung, PoweredBy, Radarstörsender und Sensoranordnungen, die gängigen Superwaffenschlüssel mit Batterie, Schutz und SonarPulse, Veteranentum, Akademien, Bauzeit und Klonen, Ivan-Bomben und Entführer, die Gebäude- und Techno-Schlüssel und die Chronosphäre, Superwaffentypen Nuke, Dominator, Genetic Mutator, SpyPlane und Lightning Storm mit Building Chronoshift, Prisma-Weiterleitung, Trigger-Ereignissen und -Aktionen, Tiberium und Harvestern, der Schusslinie, EMPulse, Feuersturmwänden, Mauszeigern, den Misc/Bugfixes-Hooks, Animations- und Partikelerweiterungen, den restlichen Techno-, Building-, House- und Infantry-Hooks, den letzten ExtData-Tasten und den Kampf-, Building-, Tunnel-, DropPod-, Reverse Engineering, Transport, Raffinerielagerung, Secret Lab, Voraussetzungsliste und Sidebar-Ketten.
 
-## Originalprojekt und Autoren <a id="original-project-and-authors"></a>
+## Originalprojekt und Autoren
 
 VERA20K ist eine unabhängige Rust-Reimplementierung. Es lädt weder `Ares.dll` noch verteilt es Ares-Binärdateien weiter. Das unterstützte Verhalten folgt dem [Ares 3.0 documentation](https://ares-developers.github.io/Ares-docs/), der installierten DLL und dem Quellcode von Ares. Teile der Ares-Unterstützung von VERA20K wurden aus dieser Quelle übersetzt, einschließlich der aus der Ares 3.0-DLL wiederhergestellten Quelle, und der Copyright-Hinweis von Ares sowie [license](https://github.com/YuriPlanet/vera20k/blob/main/LICENSES/Ares.txt) bleiben erhalten.
 

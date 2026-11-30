@@ -4,12 +4,9 @@ title: "Geländeverformung"
 lang: de
 ---
 
-# Geländeverformung <a id="terrain-deformation"></a>
-
-[English](../terrain-deformation.md) · [简体中文](../zh-CN/terrain-deformation.md) · **Deutsch**
+# Geländeverformung
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Explosionen können den Boden beschädigen, wie bei Tiberian Sun. Es ist standardmäßig deaktiviert. Drücken Sie im Gefechtsbildschirm **Spieloptionen** und aktivieren Sie **Geländeverformung**; Jedes spätere Spiel spielt es, und eine Atombombe hinterlässt dann auch einen Krater. Ein LAN- oder Online-Raum spielt die Einstellungen seines Gastgebers ab, die der Gastgeber in den Spieloptionen des Raums ändern kann, und beim Speichern bleiben die Regeln erhalten, mit denen er gestartet wurde. Quick Match spielt das Originalspiel, ohne es.
 
@@ -35,7 +32,7 @@ DeformRadius=10  ; cells around the hit cell that sink, default 0
 
 Wenn die Option ausgeschaltet ist, wird keine zusätzliche zufällige Ziehung ausgegeben, es werden keine zusätzlichen Kacheln geladen, dem gespeicherten Spiel oder seinen Prüfungen wird nichts hinzugefügt und Zonen lesen Zellenebenen wie gamemd.
 
-## Wie eine Delle entsteht <a id="how-a-dent-forms"></a>
+## Wie eine Delle entsteht
 
 Mit den Standardtasten ist Tiberian Sun: Firestorm (Firestorm 2.0, `GAME.EXE`) eine Delle.
 

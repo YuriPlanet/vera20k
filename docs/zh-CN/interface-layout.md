@@ -4,18 +4,15 @@ title: "界面布局（`veraui.ini`）"
 lang: zh-CN
 ---
 
-# 界面布局（`veraui.ini`） <a id="interface-layout-c0"></a>
-
-[English](../interface-layout.md) · **简体中文** · [Deutsch](../de/interface-layout.md)
+# 界面布局（`veraui.ini`）
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 mod可以使用名为`veraui.ini`的文件来布局比赛屏幕：将侧边栏放在屏幕的任何边缘，将命令栏放在顶部或将其保留，移动侧边栏的部分，保留部分，更改其构建图片的列数和大小，放置消息，计时器，横幅和工具提示，并添加您自己的按钮和文本。如果没有该文件，游戏看起来与原版一模一样。
 
 玩家还可以 [drag the parts in the game](#a-players-own-layout) 并将其保留在任何 mod 布局之上。
 
-## 文件去向 <a id="where-the-file-goes"></a>
+## 文件去向
 
 将 `veraui.ini` 放入 [mod's folder](modding.md#the-mods-folder) 中，靠近其其他文件，或放在 mod 的 `expandmdNN.mix` 内。 [game folder](modding.md#the-game-folder) 中的`veraui.ini` 也可以工作，无论是否有任何模组； mod自己的文件获胜。更改后重新启动游戏。
 
@@ -31,7 +28,7 @@ mod可以使用名为`veraui.ini`的文件来布局比赛屏幕：将侧边栏�
 - 苏联人在屏幕底部设置了侧边栏，面板并排，布局上有两个按钮，比赛时钟和始终显示步兵的第二个构建图片网格。
 - Yuri 获得了更宽的侧边栏，其中包含三列构建图片，并且没有顶部按钮，这需要您自己的更宽的图片才能看起来完成。他的计时器位于战场的右上角，他的工具提示位于屏幕的一角。
 
-## 一个小例子 <a id="a-small-example"></a>
+## 一个小例子
 
 ```ini
 [Layouts]
@@ -46,7 +43,7 @@ X=33
 
 这会将盟军雷达向下移动 4 个像素，并将修复按钮移至苏联拥有的位置。其他一切都保持原样。
 
-## 更新旧的布局 <a id="updating-an-older-layout"></a>
+## 更新旧的布局
 
 游戏读取现有文件而不转换它们。如果您的 mod 或手工编辑的播放器文件使用旧键，请更新其现有布局名称下的部分。此处的示例使用`Mine`。
 
@@ -64,7 +61,7 @@ X=33
 
 旧的 **编辑布局** 命令保存的位置已经是部件名称下的 `X` 和 `Y`，例如 `[OwnGDI.Radar]`。当布局和零件保留其名称时，它们仍然适用。如果模组重命名，请更新播放器文件中的该部分或再次拖动该部分并保存。
 
-## 哪一边得到哪个布局 <a id="which-side-gets-which-layout"></a>
+## 哪一边得到哪个布局
 
 `[Layouts]` 每一侧都有一行：一侧的名称，然后是您为其布局指定的名称。
 
@@ -80,7 +77,7 @@ Default=Plain
 - 没有线路、没有`Default=`的一面保留原来的接口。
 - 多面可以使用一种布局。
 
-## 一个布局 <a id="a-layout"></a>
+## 一个布局
 
 布局是一棵零件树。每个部件都有一个以布局和部件命名的部分，它们之间有一个点：`[Mine.Radar]`。它的关键是零件的属性：
 
@@ -95,7 +92,7 @@ Default=Plain
 
 所有数字都是原始侧边栏的像素，其宽度为 168。游戏中的侧边栏大小选项使整个界面更大，包括您的布局。
 
-### 从另一个布局或部分开始 <a id="starting-from-another-layout-or-part"></a>
+### 从另一个布局或部分开始
 
 布局自己的部分 `[Mine]` 拥有一个键 `Base=`：它起始的布局。
 
@@ -121,7 +118,7 @@ Y=60
 
 一个部分也可以有`Base=`：布局的另一部分的名称。该部分未写入的每个键都来自该部分。原版的选项卡和按钮使用它，因此`Options`是`Diplomacy`，有自己的位置、图片和命令。
 
-### A方自己的照片 <a id="a-sides-own-pictures"></a>
+### A方自己的照片
 
 带有`@`的钥匙以及其名称后面的一方图片仅适用于该方：`Art@Yuri=radary.shp`是尤里的雷达框架。这三个是`Allied`、`Soviet` 和`Yuri`；没有`@` 的密钥适用于没有自己的线路的每一侧。
 
@@ -174,7 +171,7 @@ SideText@Soviet=255,96,64
 LabelColor=255,255,255
 ```
 
-### 按钮和金钱 <a id="buttons-and-the-money"></a>
+### 按钮和金钱
 
 原始按钮可以发出另一个命令：`Diplomacy`、`Options`、`Repair`、`Sell`、`ScrollDown` 或`ScrollUp` 上的`Command=` 可以采用[Commands](#commands) 的任何名称。单击后会发出该命令，而不是按钮本身的命令；它的图片以及它显示按下或保持原样的方式。
 
@@ -192,7 +189,7 @@ Command=StopObject
 
 两个钥匙都带有 `@` 和一侧，如图所示。游戏中没有的命令或值将保留原始内容。
 
-## 屏幕 <a id="the-screen"></a>
+## 屏幕
 
 屏幕分为三大部分：
 
@@ -231,7 +228,7 @@ Parts=Field,Side
 
 按钮消失了，但它们的热键仍然有效。 `Field` 和 `Side` 还不能被排除。
 
-### 顶部或底部的侧边栏 <a id="a-sidebar-on-the-top-or-the-bottom"></a>
+### 顶部或底部的侧边栏
 
 左侧或右侧的侧边栏与屏幕一样高，`Width` 宽。顶部或底部与屏幕一样宽，`Height` 高。
 
@@ -259,7 +256,7 @@ Y=0
 
 如果没有绘制任何部分，则侧边栏为黑色。你自己的更广泛的图片填充它。
 
-## 零件及其所在位置 <a id="the-parts-and-where-they-sit"></a>
+## 零件及其所在位置
 
 `X` 和 `Y` 表示零件左上角的位置，从其内部零件的左上角开始测量。当您移动某个零件时，其内部的零件也会随之移动。
 
@@ -318,7 +315,7 @@ X=0
 - 构建图片后面的行在 `side2.shp` 的高度处重复。如果您的图片高度不是 50，请给 `RowHeight` 相同的高度。
 - 图片永远不会被拉伸。更宽的侧边栏或更多的列需要在它们后面有更宽的图片。
 
-## 留下零件 <a id="leaving-parts-out"></a>
+## 留下零件
 
 `Parts=` 位于容纳其他部件的部件上，表示它拥有其中的哪一个。不在列表中的零件不会被绘制，也不需要单击，并且其内部的零件也会随之移动。原来的名单是：
 
@@ -401,7 +398,7 @@ Parts=Messages,Timers,Banner,Powers,Tooltip
 
 不在列表中的棋子不会被绘制。游戏仍然会播放声音，聊天键仍然有效。
 
-### 工具提示 <a id="tooltips"></a>
+### 工具提示
 
 `Tooltip` 是光标处的小文本框。它在战场的`Parts=`列表中，但还不能被排除在外。
 
@@ -464,7 +461,7 @@ Y=6
 - 不显示带有部分但不在 `Parts=` 列表中的零件。
 - 新零件需要有自己的名称：而不是 `Money`、`Radar` 或其他原始零件的名称。
 
-### 行和列 <a id="rows-and-columns"></a>
+### 行和列
 
 `Row` 或`Column` 保存按钮和文本并将它们一个接一个地放置，因此它们不需要自己的`X` 和`Y`：
 
@@ -511,7 +508,7 @@ Label=TXT_SCATTER
 
 通过一行，您可以构建自己的命令栏。 `Screen`上的`Parts=Field,Side`保留原件，并使用酒吧自己的图片：`button00.shp`到`button10.shp`是`Team01`，`Team02`，`Team03`，`TypeSelect`，`Deploy`，`AttackMove`，`Guard`， `Beacon`、`Stop`、`PlanningMode` 和`Cheer`。
 
-### 更多构建图片网格 <a id="more-grids-of-build-pictures"></a>
+### 更多构建图片网格
 
 `CameoGrid` 在侧边栏中显示一个选项卡的构建图片，位于侧边栏自己的网格旁边：
 
@@ -583,7 +580,7 @@ Y=1
 - 重置和保存将您一侧的布局从文件中删除：其部分和为其命名的 `[Layouts]` 行，因此使用相同布局的另一侧也会被重置。当没有留下任何内容时，文件将被删除。您还可以手动删除某个部分或整个文件。
 - 将侧边栏或命令栏放在另一个边缘上不是通过拖动来完成的：在文件中写入`Hold=`。
 
-## 还没有 <a id="not-yet"></a>
+## 还没有
 
 内置文件为每个原始部件写入这些密钥，但此版本尚无法更改它们。您可以省略它们或写出原始值。任何其他值都会被跳过，游戏会告诉您。
 
@@ -598,7 +595,7 @@ Y=1
 
 三个大部件保留了它们的边缘：它们没有`X`或`Y`。命令栏不能位于左侧或右侧，并且其按钮也无法在此处更改。布局可以添加[buttons, text, rows, columns and grids of build pictures](#adding-buttons-and-text)，但还不能添加其他类型的部分，并且既不是原始部分也不是其中之一的部分将被跳过。
 
-## 如果你犯了一个错误 <a id="if-you-make-a-mistake"></a>
+## 如果你犯了一个错误
 
 文件中的错误永远不会停止游戏。
 
@@ -617,7 +614,7 @@ Y=1
 
 大写在此文件中不计算在内：`rowheight=` 的工作方式与`RowHeight=` 类似。在游戏的其他 INI 文件中，它们确实很重要。
 
-## 与Phobos <a id="with-phobos"></a>
+## 与Phobos
 
 在带有[Phobos](phobos.md)的构建中，一方的[`Sidebar.GDIPositions=`](phobos-sidebar-gdi.md)仍然选择该方是从盟军号码还是苏联号码开始。然后布局的数字位于顶部。
 

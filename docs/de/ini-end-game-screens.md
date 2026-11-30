@@ -4,12 +4,9 @@ title: "Endspielbildschirme"
 lang: de
 ---
 
-# Endspielbildschirme <a id="end-game-screens"></a>
-
-[English](../ini-end-game-screens.md) · [简体中文](../zh-CN/ini-end-game-screens.md) · **Deutsch**
+# Endspielbildschirme
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 `[EndGameScreens]` lässt einen Regelsatz festlegen, wie ein Spiel aussieht, wenn es endet. Es gibt zwei Orte, an denen ein Match endet, und sie hatten früher ein gemeinsames Bild und ein gemeinsames Thema. Sie sind jetzt separate Hälften mit separaten Schlüsseln:
 
@@ -18,7 +15,7 @@ lang: de
 
 Dies ist eine Produkterweiterung: gamemd liest überhaupt kein `[EndGameScreens]`. Die einzigen nativen Pfade, die es speist, sind diejenigen, auf die es projiziert – der Banner-Slot oben und der eigene Hintergrund des Partiturdialogs (`0x0072D730`) und das Themenliteral (`0x0082FEBC` `SCORE`).
 
-## Registrierung <a id="registry"></a>
+## Registrierung
 
 ```ini
 [EndGameScreens]
@@ -28,7 +25,7 @@ Dies ist eine Produkterweiterung: gamemd liest überhaupt kein `[EndGameScreens]
 
 `N=Section` registriert `[Section]` als Eintrag. Der zutreffende Eintrag ist der erste in der Registrierungsreihenfolge, der das Land des **lokalen Spielers** nennt und etwas über das Ergebnis aussagt – schreiben Sie also zuerst enge Einträge und zuletzt einen Sammeleintrag. Ein Abschnitt ohne `Country=` deckt jedes Land ab; `*` oder `All` bedeutet dasselbe. Ländernamen sind die Schlüssel von `[Countries]`, Groß- und Kleinschreibung wird nicht beachtet.
 
-## Ein Eintrag <a id="one-entry"></a>
+## Ein Eintrag
 
 ```ini
 [AlliedEnd]
@@ -61,7 +58,7 @@ Jede Hälfte kann einzeln geschrieben werden. Wenn man nur die Hälfte der Parti
 
 **Musik ist ein Thema, kein Track.** Der Name muss in `[Themes]` (`theme.ini` für das Set von RA2, `thememd.ini` für Yuri's Revenge oder [declared theme catalog](ini-roots.md) des Mods deklariert werden, und `Sound=` dieses Eintrags benennt das Audio. Retails eigenes End-of-Match-Thema ist `SCORE`; Die In-Match-Playlist-Themen (`Power`, `InDeep`, `Motorized`, ... – die vollständige Liste finden Sie in `[Themes]`) funktionieren ebenfalls und sind das, was ein bestimmtes Urteilsthema normalerweise will.
 
-## Bilder <a id="pictures"></a>
+## Bilder
 
 | Halb | Steckplatz | Größe |
 |---|---|---|
@@ -76,7 +73,7 @@ python -m tools.end_game_cards --sources <ra3-art-dir> --out <game-dir>
 
 Banner werden ohne Ausschnitt im Format 354 x 512 ausgegeben (die RA3-Karten sind Banner, keine Punkteseiten – die frühere Verwechslung, die 2:1-Bildern einen 4:3-Slot gab); Partiturseiten werden aus den Hintergrundbildern ausgeschnitten, um den Dialog zu füllen.
 
-## Der Beat, in Ordnung <a id="the-beat-in-order"></a>
+## Der Beat, in Ordnung
 
 Mit `Custom End Game Movie` **on** und einem geschlagenen Computerkommandanten, der einen Verlustclip hat:
 
@@ -93,7 +90,7 @@ Wenn der Schalter **aus** ist, gibt es keinen Clip und keine Wartezeit: Die Kart
 
 Der Punktestand zählt nach dem Ergebnis nichts mehr: Kills, Verluste und die verstrichene Zeit hören auf dem Frame auf, in dem er veröffentlicht wird.
 
-## Schalter <a id="switches"></a>
+## Schalter
 
 Drei Umschalter in den Optionen, gespeichert als `[VERA]`-Tasten in `VERA.INI`, standardmäßig alle aktiviert:
 
@@ -105,7 +102,7 @@ Drei Umschalter in den Optionen, gespeichert als `[VERA]`-Tasten in `VERA.INI`, 
 
 Keiner von ihnen ändert die Simulation: Das Ergebnis wird im selben Frame veröffentlicht, egal was sie sagen.
 
-## Welche Modi bekommen was? <a id="which-modes-get-what"></a>
+## Welche Modi bekommen was?
 
 | | Urteilskarte | Partiturseitenkunst | Urteilsthema | Clip des verlorenen Kommandanten |
 |---|---|---|---|---|

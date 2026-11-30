@@ -4,12 +4,9 @@ title: "Optionale Phobos unbegrenzte Scharmützelfarben"
 lang: de
 ---
 
-# Optionale Phobos unbegrenzte Scharmützelfarben <a id="optional-phobos-unlimited-skirmish-colours"></a>
-
-[English](../phobos-skirmish-unlimited-colors.md) · [简体中文](../zh-CN/phobos-skirmish-unlimited-colors.md) · **Deutsch**
+# Optionale Phobos unbegrenzte Scharmützelfarben
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Erstellen Sie mit `--features phobos` und legen Sie `[General] SkirmishUnlimitedColors=yes` fest, damit ein Spawner jeden `[Colors]`-Eintrag als Spielerfarbe ansprechen kann. Das Feature ist Phobos `Phobos.INI.cpp`, Hook `InitRules_ThingsThatShouldntBeSerailized` bei `0x0052D21F` (6 Bytes), das den Schlüssel mit `CCINIClass::ReadBool` liest und dann `Game_GetLinkedColor` (`0x0069A310`) für den Rest des Prozesses patcht.
 
@@ -18,7 +15,7 @@ Erstellen Sie mit `--features phobos` und legen Sie `[General] SkirmishUnlimited
 SkirmishUnlimitedColors=false  ; source default false
 ```
 
-## Was der Haken ändert <a id="what-the-hook-changes"></a>
+## Was der Haken ändert
 
 gamemd wandelt eine Player-Farbpriorität in einen Laufzeit-Farbschemaindex bei `0x0069A310` um. Vanilla beantwortet die `SessionClass` Tabelle `[3, 11, 21, 29, 13, 25, 17, 15, 5]`, die die acht Multiplayer-Farben von YR plus die Standardfarben abdeckt. Die Schemaliste wird verdoppelt (zwei Schemata pro `[Colors]`-Eintrag), sodass der ungerade Index der Prioritätstabelle geteilt durch zwei den `[Colors]`-Eintrag erhält, den der Spieler erhält: Priorität 6 wählt Eintrag 8 aus.
 
@@ -34,7 +31,7 @@ Der Patch hat kein eigenes Return, daher wird die Ausführung im nativen Body be
 
 Jeder Verbraucher der Konvertierung folgt dem Modus, da der Haken global ist: der Start `HouseColorMap`, die Teilnehmerzeilen des Ladebildschirms und ihre Kartenmarkierungen, der Kartenübertragungstext, Farben der Auslösemeldung und Netzwerk-Chat-Zeilen. Eine YR-Lobby-Priorität, die kein `[Colors]`-Index ist, zeigt daher in diesem Modus eine andere Farbe, was die „unerwünschten Effekte“ darstellt, vor denen Phobos für den Aktien-Launcher warnt. Starten Sie das Spiel über einen Spawner-Client, der `[Colors]`-Indizes sendet; Aus diesem Grund akzeptiert der spawn.ini Leser eines `phobos` Builds das gesamte Farbbyte.
 
-## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
+## Wo VERA20K es besitzt
 
 - `rules/skirmish_colors.rs` — `SkirmishColorMode`, der gelesene Schlüssel und die Prioritätsumwandlung; Die Vanilla-Antwort bleibt in `rules/color_scheme.rs`.
 - `rules/ruleset.rs` – der unveränderliche Modus und sein Konfigurations-Hash; `RuleSet::skirmish_colors()` beantwortet diesen Modus in einem Build ohne diese Funktion nie, daher tragen Anrufer kein `cfg`.
@@ -43,7 +40,7 @@ Jeder Verbraucher der Konvertierung folgt dem Modus, da der Haken global ist: de
 - `app/loading/progress_row.rs` / `pump.rs` / `pump/render.rs` – die Ladereihen, ihre Markierungsatlasschlüssel und der Kartenübertragungstext.
 - `app/input/messages.rs` – Trigger- und Netzwerk-Chat-Farben.
 
-## Reste <a id="residuals"></a>
+## Reste
 
 - Die Scharmützel-Shell listet in diesem Modus die acht Dropdown-Farben von YR auf; Die Funktion ändert nur die Art und Weise, wie ein empfangener Index aufgelöst wird, wie Phobos dokumentiert. VERAs [extra lobby colours](skirmish-colors.md) werden bei eingeschaltetem Schlüssel nicht aufgelistet, da der Hook jedem Index seine eigene Bedeutung gibt.
 - Beim Speichern werden die Prioritäten des Spielers aufgezeichnet, nicht der Modus. Durch das Laden eines Speicherstands, der mit der Funktion unter der anderen Einstellung erstellt wurde, werden die Prioritäten neu aufgelöst, was dem gleichen Verhalten entspricht wie das Bearbeiten des Schlüssels zwischen Sitzungen.

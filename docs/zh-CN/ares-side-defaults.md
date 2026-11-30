@@ -4,12 +4,9 @@ title: "Ares第四面默认值"
 lang: zh-CN
 ---
 
-# Ares第四面默认值 <a id="ares-fourth-side-defaults"></a>
-
-[English](../ares-side-defaults.md) · **简体中文** · [Deutsch](../de/ares-side-defaults.md)
+# Ares第四面默认值
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 搭载 `ares.mix` 的游戏会在每个版本中读取这些键 ([Ares](ares.md))。其他游戏保留其三边行为。
 
@@ -42,7 +39,7 @@ lang: zh-CN
 
 每个乐谱名称都会自行替换，就像 `0x1002F270` 将每个 SideExt 字段复制到 gamemd 缓冲区上一样，因此 Ares 游戏永远不会选择 640 宽的 `*SM.SHP` 形状：`SideExt::initialize` 始终保留中等名称。 SideExt 读取器还保留 `HunterSeeker`，Hunter Seeker 启动时读取的内容是 ([ares-hunter-seeker.md](ares-hunter-seeker.md))。 `DialogBackground.*` 为 shell 对话框 chrome 提供信息：`0x622223` (body `0x1002FB50`) 处的钩子将侧面的图像和调色板替换为三个侧面选择的背景，同时两个加载的插槽均非空，并在 `0x62226A` 处恢复； `0x62225F` 处的无会话分支仍保留为 `PUDLGBGN.SHP`，因为挂钩不会对其进行修补。游戏加载编写器 `0x1002ECC0` 仅在设置其名称且加载文件时才填充每个槽，因此丢失或不可加载的文件会保留库存选择。 `GraphicalText.*`被胜利/失败横幅消耗：`Game_LoadUI_LoadSideData`（`0x1002F4A0`）通过`0x1002ECC0`处的写入器将本地侧的两个文件加载到覆盖槽中，并且绘制钩子`0x1002FAD0`（补丁站点`0x6D4E79`）通过`0x1002DF00` / `0x1002DF10`读取每个槽，这回落到InitGame的文字`GRFXTXT` 每个槽的表面。
 
-## 读者语义 <a id="reader-semantics"></a>
+## 读者语义
 
 `SideExt::constructor @ 0x1002D9F0` 将字段保留为零/`-1` 成员默认值。 `SideExt::initialize @ 0x1002E190` 在第一个到达的通道上应用上面的 ID 默认值。 `0x1002E450..0x1002EA4C` 处的读取器然后按本机顺序读取当前 INI：
 
@@ -50,7 +47,7 @@ lang: zh-CN
 
 当 ReadString 返回 0 时，每个读取器都会保留其当前字段，因此会保留缺失的或空的键，未知的类型或方案名称也会保留。只有 `none`/`<none>` (`0x10003950`) 存储 null：类型引用显式取消设置，索引（`ParaDrop.Aircraft`、`MessageTextColor`）变为 -1，0x20 固定字符串变为空。注册的类型名称设置该字段。向量遵循 `NullableVector` (`0x1002EB00`/`0x1002EB60`)：`<default>` 返回 getter 回退，任何其他非空值替换向量，跳过未知类型名称。 `ParaDrop.Types` 仅保留 InfantryType 和 UnitType 身份。固定字符串保留其前 31 个字节。 `MessageTextColor` 通过国家/地区颜色读取器使用的相同 kind-1 ColorScheme 查找 (`0x1001BB30`) 解析迄今为止保留的每个 `[Colors]` 条目。
 
-## 证据 <a id="evidence"></a>
+## 证据
 
 本机跨度从已安装的 Ares 3.0 DLL 读取（NPSE `Ares.dll`，与`tools/rules_oracle/ares_side_sidebar.py` 相同的版本）：
 
@@ -58,7 +55,7 @@ lang: zh-CN
 - 消费者：建筑人员数量`0x1004C6E0`，建筑人员`0x1004C650`，技术人员`0x1004C780`，伪装`0x52267D`/`0x6F422F`，基地防御选择`0x507BCA`/`0x507DBA`/`0x507FAA`，通过国家吸气剂的伞降飞机和冠层`0x1001BCB0`/`0x1001BBC0`，工具提示`0x72F440`，消息颜色`0x6DE0D3`，触发侧`0x1002F2D0`；
 - SideExt 状态保留在现有 `ProcessedType` 所有者 (`src/rules/native_processing.rs`) 上，一次投影到 `RuleSet` (`src/rules/ruleset.rs`) 中，并由上面的使用者共享。
 
-## 残差 <a id="residuals"></a>
+## 残差
 
 - 当构建分数模型时，小冲突主题名称会被解析一次，而本机会在每次 `0x5C9B75` 调用时重新读取一方的字段；本地播放器，其 `HouseClass+0x1F5` 在终端快照保持主题已启动后发生变化。
 - 每个游戏负载都会解析一次对话框对：外壳镀铬图集保留三个侧面插槽，并在负载解析不同的对时被丢弃，因此在比赛之间更改其 `DialogBackground.*` 的侧面会在下一次绘制时重建。插槽 0 (`PUDLGBGN`) 是工艺美术，从未重建。

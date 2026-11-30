@@ -4,12 +4,9 @@ title: "Optionale Ares-Gebäudetypen: Trümmer, Garnisonen und Ingenieure"
 lang: de
 ---
 
-# Optionale Ares-Gebäudetypen: Trümmer, Garnisonen und Ingenieure <a id="optional-ares-building-types-rubble-garrisons-and-engineers"></a>
-
-[English](../ares-building-types.md) · [简体中文](../zh-CN/ares-building-types.md) · **Deutsch**
+# Optionale Ares-Gebäudetypen: Trümmer, Garnisonen und Ingenieure
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Wenn ein Spiel Ares ([Ares](ares.md)) spielt, lässt jeder Build einen Gebäudetyp in Schutt und Asche verwandeln, wenn er stirbt, und wieder zurück, wenn ein Ingenieur ihn wieder aufbaut, Garnisonen für Stadtkämpfe stimmen und ändern, was ein Ingenieur mit einem feindlichen Gebäude macht. Andere Spiele behalten die ursprüngliche Zerstörung (`BuildingClass::DestructionEffects @ 0x004415F0`), den Garnisonszugang (`BuildingClass::CanBeOccupiedBy @ 0x00457CE0`) und die Pionierwaffen (`InfantryClass::What_Action_OnObject @ 0x0051E3B0`, `InfantryClass::PerCellProcess @ 0x00519630`).
 
@@ -43,7 +40,7 @@ EngineerDamage=0.25                     ; 0 (default) bars entry above the captu
 EngineerAlwaysCaptureTech=yes
 ```
 
-## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
+## Wo VERA20K es besitzt
 
 - `rules/ares_building_type.rs`: die BuildingTypeExt-Schlüssel, die pro Regeldurchgang in der DLL-Befehl gelesen werden (Ares `1000DD40`; die Find-only-Typ-, Anim- und InfantryType-Leser `1000CA20`, `1000C9C0`, `1000ED90` gehören zur Regelregistrierung), die Trümmerfundamentprüfung von `CompleteInitialization` (`1000D380`) und die RulesExt-Ingenieurschlüssel (`LoadAfterTypeData 1002A800`). `SubjectToTrenches=` wird mit dem Projektil (`rules/ares_bullet_type.rs`, BulletTypeExt `100193C0`) gelesen.
 - `sim/ares_rubble.rs`: `SwitchRubble` (`1000F2B0`), die Zerstörungshaken (`10017160` bei `0x441F12` vor SpawnSurvivors, `10017130` und `KickOutOfRubble 10012970` bei `0x441F2C` nach KillPassengers, beide von `combat::world_receiver`) und der Umbau des Ingenieurs (`100257A0`, Haken `0x519FAF`), was ihn unverbraucht aus dem neuen Gebäude wirft.
@@ -52,7 +49,7 @@ EngineerAlwaysCaptureTech=yes
 - `sim/world/object_entry.rs` und `object_turn.rs`: `IsPassable` in den Gebäudewaffen der Infanterie und der Einheit `Can_Enter_Cell` (`10014D70`, Haken `0x51C4C8`; `10015100`, Haken `0x73F7B0`) und die Streuung des untätigen Infanteristen aus einem Gebäude (`10014DB0`, Haken `0x51BD4C`).
 - `sim/combat/world_receiver.rs`: `DamageOccupants` (`10019AC0`) in den Ares-Effekten von `BulletClass_Detonate` (`100536E0`, Haken `0x46920B`), nur für Schnappschüsse, nach AttachEffect und vor der permanenten Gedankenkontrolle; ein Schuss, der durchgeht, wird kastriert.
 
-## Nicht abgedeckt <a id="not-covered"></a>
+## Nicht abgedeckt
 
 - Ein Trümmerpaar mit unterschiedlichen Fundamenten stoppt Ares mit einem fatalen Fehler; VERA protokolliert es und löscht den Link.
 - Der Nebelgebäude-Zellenarm von `EngineerRepairable` (`0x51FA82`) hat kein VERA-Gegenstück. Die Cursor „RepairTrench“ (`0x5E`) und „EngineerDamage“ (`0x57`) befinden sich in [ares-cursors.md](ares-cursors.md).
@@ -60,7 +57,7 @@ EngineerAlwaysCaptureTech=yes
 - `SolidHeight`, `SolidLevel`, `SubjectToBuildings` und `AlliedSolidTransparency` gehören zu den [line-of-fire chain](ares-line-of-fire.md).
 - Die Verkaufs-, Capture-, Degrade- und Power-Tasten: Teil 2 unten.
 
-## Teil 2: Verkaufs-, Rückgabe-, Eroberungs-, Macht- und KI-Schlüssel <a id="part-2-sale-return-capture-power-and-ai-keys"></a>
+## Teil 2: Verkaufs-, Rückgabe-, Eroberungs-, Macht- und KI-Schlüssel
 
 ```ini
 [GAPOWR]                                ; rulesmd.ini BuildingType
@@ -111,7 +108,7 @@ TogglePower=-1                          ; the IQ a computer needs to balance
 
 `SlamSound` ersetzt `BuildingSlam` für den platzierten Typ (`app/match_runtime/sound_dispatch.rs`, `10010290`, Haken `0x4FB2FD`). `UnitSell`, `SecretLab.GenerateOnCapture`, `ReverseEngineersVictims`, `ProduceCashDisplay` und `AIInnerBase` werden gelesen (`ResidualBuildingTypeRules` in `rules/ares_building_type.rs`), und die RulesExt `UnitsUnsellable` mit den anderen `[General]` Tasten (`AresGeneralRules`). `UnitSell`, `UnitsUnsellable`, `ReverseEngineersVictims` und `ProduceCashDisplay` werden verbraucht ([ares-reverse-engineering.md](ares-reverse-engineering.md)).
 
-### Wird in Teil 2 nicht behandelt <a id="not-covered-in-part-2"></a>
+### Wird in Teil 2 nicht behandelt
 
 - `SecretLab.GenerateOnCapture`: Teil der Überarbeitung des Ares Secret Lab (`SecretLab.PossibleBoons`, `UpdateSecretLab`), die VERA nicht portiert ([ares-reverse-engineering.md](ares-reverse-engineering.md)).
 - `MassSelectable` (`10013CF0`, Haken `0x459C03`): Der Standardbandauswahltest bleibt bestehen.

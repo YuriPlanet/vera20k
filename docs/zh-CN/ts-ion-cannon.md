@@ -4,12 +4,9 @@ title: "泰伯利亚太阳离子炮"
 lang: zh-CN
 ---
 
-# 泰伯利亚太阳离子炮 <a id="tiberian-sun-ion-cannon"></a>
-
-[English](../ts-ion-cannon.md) · **简体中文** · [Deutsch](../de/ts-ion-cannon.md)
+# 泰伯利亚太阳离子炮
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 泰伯利亚之日的 GDI 离子炮从轨道向一个细胞发射一束光束。尤里的复仇保留了爆炸，其“离子炮打击”触发动作仍在使用，但放弃了超级武器，因此gamemd将`Type=IonCannon`读取为未知名称。 VERA 将其添加回来，阅读方式与 Firestorm 2.0 的阅读方式相同。零售RULESMD.INI仍然保留泰伯利亚之日的`[IonCannonSpecial]`和`Type=IonCannon`，但没有将其列在`[SuperWeaponTypes]`下，并且没有零售地图这样做，因此股票游戏像以前一样玩。
 

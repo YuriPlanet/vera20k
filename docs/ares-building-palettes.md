@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Per-type SHP building palettes"
+lang: en
+---
+
 # Per-type SHP building palettes
 
 With the `ares` build feature, each reached TechnoType ART `Palette=` request

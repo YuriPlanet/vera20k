@@ -4,16 +4,13 @@ title: "Kratos-Kompatibilität"
 lang: de
 ---
 
-# Kratos-Kompatibilität <a id="kratos-compatibility"></a>
-
-[English](../kratos.md) · [简体中文](../zh-CN/kratos.md) · **Deutsch**
+# Kratos-Kompatibilität
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-
 VERA20K startet eine Rust-native Portierung von [Kratos PP](https://github.com/ChrisLv-CN/KratosPP), der C++-Erweiterung für Yuri's Revenge. Wie Ares ist es in jedem Build enthalten, auch im Release-Build, und die Standardeinstellung „Auto“ aktiviert es, wenn die Daten eines Spiels dies erfordern.
 
-## Der Kratos-Schalter <a id="the-kratos-switch"></a>
+## Der Kratos-Schalter
 
 Kratos spielt in einem Spiel, dessen Regeln, Grafik, Modus oder Karte einen Schlüssel enthalten, den nur ein Kratos-Leser liest (`src/rules/kratos_switch.rs`). Der liegend schießende Leser verwendet das endgültige Infanteriebild nach Regel-, Modus- und Kartenüberschreibungen. Sein ART liest Reisen mit den verarbeiteten Regeln; Die Antwort wird einmal entschieden, wenn die Regeln projiziert und mit ihnen gespeichert werden, sodass ein Speichern, ein Wiederholen und jeder Spieler in einem Online-Spiel sie erneut aus denselben Dateien erreichen kann. Das Protokoll benennt den entscheidenden Schlüssel, z.B. `Kratos plays in this game: [GI] PrimaryCrawlingFLH is a Kratos key`, damit ein Modder sehen kann, warum.
 
@@ -21,7 +18,7 @@ Ein Schlüssel, den ein Stock-, Ares- oder Phobos-Leser auch in diesem Abschnitt
 
 `RuleSet::kratos()` ist die Antwortsimulation und Präsentation, die man lesen kann. Ein Kratos-Schlüssel, den noch kein portiertes Stück liest, schaltet den Schalter nicht ein, sodass das Hinzufügen eines Schlüssels allein nie ein Spiel ändert.
 
-## Das Kratos-Setting <a id="the-kratos-setting"></a>
+## Das Kratos-Setting
 
 Kratos PP hat keinen Hauptschalter: Durch die Installation von `Kratos.dll` wird es abgespielt, einschließlich seiner Standardwerte. VERA hat keine DLL, daher enthält die Seite „Erweiterungen“ des Optionsbildschirms eine Starteinstellung, `[VERA] Kratos=Auto|On|Off` in VERA.INI:
 
@@ -31,7 +28,7 @@ Kratos PP hat keinen Hauptschalter: Durch die Installation von `Kratos.dll` wird
 
 Ein Mod kann auch `[Extensions] Kratos=yes` in seinem `mod.ini` deklarieren. Das führt dazu, dass dieser Start Kratos spielt, als ob die Erweiterung ausgeliefert worden wäre; Mit der Spielereinstellung „Aus“ lehnt VERA den Mod ab und sagt, wie man Kratos wieder einschaltet. Die Einstellung wird zu Beginn gelesen, wie die von Ares, und die Regeln, die ein Spiel lädt, enthalten sie, sodass ein Speichern, eine Wiedergabe und jeder Peer zur gleichen Antwort kommt.
 
-## Liegend-Schussversatz <a id="prone-firing-offset"></a>
+## Liegend-Schussversatz
 
 Kratos PP v0.2.4 ändert die Schnauze der Infanterie, deren endgültige Regeln `Fearless=no` verlassen. Verwenden Sie diese drei Tasten im ART-Bereich, der nach dem letzten `Image=` des Infanterietyps benannt ist. Jeder kann Auto aktivieren.
 
@@ -48,7 +45,7 @@ Für die Elite-Sekundärwaffe lautet v0.2.4 `EliteSecondaryFireFLH` für beide H
 
 VERA löst den Versatz für jeden Schützen bei der Berechnung seines Projektils, seiner Mündungsanimation und seines positionierten Meldetons auf. Infanterieeinheiten, die sich einen Typ teilen, können unabhängig voneinander stehen und kriechen. [Upstream stance and rank selection](https://github.com/ra2diy/KratosPP/blob/v0.2.4/src/Ext/TechnoType/CrawlingFLH.cpp#L17-L90)
 
-## Reines Luftabwehrprojektil <a id="anti-air-only-projectile"></a>
+## Reines Luftabwehrprojektil
 
 `AAOnly=yes` auf einem `[ProjectileType]` Abschnitt (das Geschoss) verweigert jeden Schuss auf ein Ziel, das sich nicht in der Luft befindet:
 
@@ -62,7 +59,7 @@ Kratos führt die Prüfung an seinem `TechnoClass_CanFire` Haken durch (`0x6FC33
 
 VERA liest den Schlüssel in `ProjectileType::aa_only` ein und antwortet ihm in `sim::combat::fire_error`, neben den Phobos- und Ares-Armen desselben Hakens. Es handelt sich um ein Flag für einen Typ, den das Original bereits hat, sodass es sich im Reader dieses Typs und nicht in einem eigenen Modul befindet.
 
-## Waffengeldtor <a id="weapon-money-gate"></a>
+## Waffengeldtor
 
 `NoMoneyNoTalk` auf einem `[WeaponType]` verhindert, dass der Schuss startet, bis das Schießhaus so viel Geld hat; ein negativer Wert lehnt ab, solange das Haus mehr als seine Größe enthält:
 
@@ -75,7 +72,7 @@ NoMoneyNoTalk=1000
 
 Kratos führt es in `TechnoStatus::CanFire_CheckWeapon` an seinem `TechnoClass::CanFire` Hook aus (`0x6FC339`, Ablehnung `0x6FCB7E` = ILLEGAL), und seine AE kann stattdessen den Wert liefern (`src/Ext/TechnoType/Status/CanFireCheck.cpp`). VERA liest die beiden Waffenschlüssel in `kratos_read` und beantwortet sie in `sim::combat::fire_error` neben den anderen Armen dieses Hakens. Der AttachEffect, der einen Wert liefert, wird nicht portiert: Es zählt nur der eigene Schlüssel der Waffe.
 
-## Originalprojekt und Autoren <a id="original-project-and-authors"></a>
+## Originalprojekt und Autoren
 
 VERA20K implementiert das Verhalten in Rust. `Kratos.dll` wird nicht geladen und Kratos-Binärdateien werden nicht neu verteilt; Jedes portierte Stück ist aus der daneben genannten Kratos-Quelle übersetzt.
 
@@ -89,7 +86,7 @@ Die hier portierten Funktionen stammen aus:
 - Reine Luftabwehrprojektile (`AAOnly`) – **双杀步枪 (ChrisLv_CN)**, `src/Ext/TechnoType/Status/CanFireCheck.cpp`.
 - Waffengeldtor (`NoMoneyNoTalk`) – **双杀步枪 (ChrisLv_CN)**, `src/Ext/TechnoType/Status/CanFireCheck.cpp`.
 
-## VERA20K-Portierungsguthaben <a id="vera20k-porting-credits"></a>
+## VERA20K-Portierungsguthaben
 
 Bei den Rust-Ports handelt es sich um einzelne VERA20K-Beiträge; GitHub-Benutzernamen benennen die zusammengeführten Pull-Anfragen, die jede Kette trugen:
 
@@ -97,11 +94,11 @@ Bei den Rust-Ports handelt es sich um einzelne VERA20K-Beiträge; GitHub-Benutze
 
 简体中文:[Kratos-Erweiterungsunterstützung](zh-CN/kratos.md) · [Erweiterungsunterstützung und ursprüngliche Autoren](zh-CN/credits.md).
 
-## Ein Stück hinzufügen <a id="adding-a-piece"></a>
+## Ein Stück hinzufügen
 
 Ein portiertes Stück liest seine Schlüssel in `kratos_read`, was diese Lesevorgänge als die eines Kratos-Lesers markiert; Der Switch zählt dann einen Schlüssel, den kein anderer Leser gefunden hat. Die Schlüssel, ihre Standardeinstellungen und ihre Klammern stammen von Kratos PP und von `gamemd.exe`, wo Kratos sie einhakt, nicht aus einer Liste; Die Adresse der nativen Site steht neben dem Rust. Ein Spiel ohne Schlüssel behält den nativen Pfad bei.
 
-### Ein Stück, ein Modul <a id="one-piece-one-module"></a>
+### Ein Stück, ein Modul
 
 Geben Sie die Tonarten, Vorgaben und Entscheidungen eines Stücks in `src/rules/<ext>_<feature>.rs` ein, mit Tests in `<ext>_<feature>_tests.rs`. Sein Leser folgt der entsprechenden Kratos `Read` Methode. Die Simulation verwendet die Entscheidung dort, wo sie diesen Wert benötigt.
 

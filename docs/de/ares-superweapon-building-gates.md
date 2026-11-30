@@ -4,12 +4,9 @@ title: "Optionale Ares-Superwaffen-Bautore"
 lang: de
 ---
 
-# Optionale Ares-Superwaffen-Bautore <a id="optional-ares-superweapon-building-gates"></a>
-
-[English](../ares-superweapon-building-gates.md) · [简体中文](../zh-CN/ares-superweapon-building-gates.md) · **Deutsch**
+# Optionale Ares-Superwaffen-Bautore
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Ein Spiel, das `ares.mix` ausliefert, liest und spielt diese Tasten in jedem Build ([Ares](ares.md)); Andere Spiele behalten die ursprünglichen Superwaffen.
 
@@ -28,7 +25,7 @@ SW.AuxBuildings=GAMERC
 
 Die normale Waffe benötigt entweder GASCEA oder GASCPF und ist nicht verfügbar, solange ihr Besitzer GAMERC hat. Die Alternative braucht GAMERC. Beide benötigen noch ein Gebäude, in dem sie ihr `SuperWeapon=` / `SuperWeapon2=` Stipendium bereitstellen können. Natives `AuxBuilding=` bleibt eine separate UND-Anforderung. Eine ausgelassene Erweiterungsliste behält ihren früheren Wert auf der Regelebene; `none` löscht es. Jede nicht leere erstellte Liste ersetzt die vorherige Liste und bindet nur BuildingTypes, die an diesem Lesepunkt registriert sind. Unbekannte Namen werden übersprungen und erstellen nie einen Typ. Eine spätere Typenregistrierung behebt nicht rückwirkend einen früheren Fehler.
 
-## Herkunft und Anpassung des Hafens <a id="port-provenance-and-adaptation"></a>
+## Herkunft und Anpassung des Hafens
 
 Von Mitwirkenden gemeldete Quelldateien (für eine unabhängige Überprüfung nicht verfügbar):
 
@@ -41,7 +38,7 @@ Der Mitwirkende beschreibt die C#-Quelle als Aufzählung fertiger/lebendiger Str
 
 Kompatibilitätsreferenz: [Ares availability documentation](https://ares-developers.github.io/Ares-docs/new/superweapons/availability.html) und die Hilfs-/negativen Prädikate in [`SWTypeExt::ExtData::IsAvailable`](https://github.com/Ares-Developers/Ares/blob/master/src/Ext/SWType/Body.cpp). Diese legen die Tag-Bedeutung fest. Der Zeigervektorleser von Ares verwendet `Find`, nicht `FindOrAllocate` (`Utilities/TemplateDef.h` und `Utilities/Parser.h` beim Ares-Commit `4f1d929920aca31924c6cd4d3dfa849daa65252a`). Es wird keine C++-Implementierung importiert.
 
-## Integration und Grenzen <a id="integration-and-boundaries"></a>
+## Integration und Grenzen
 
 Das Prädikat für gemeinsam genutzte Gebäude speist die vorhandenen Gewährungs-/Widerrufs-/Halteausweise und die Erkennungs-EVA-Berechtigung des Anbieters ein. Die Platzierung von Gebäuden, die Schwebe/Entfernung und der Eigentümerwechsel werden durch den bestehenden Dirty-Tail-Eigentümer des Hauses fortgesetzt. Die Erweiterung lehnt außerdem letzte Feuerbefehle vor gepaarter Super-Mutation, Ladungsverbrauch, Starteffekten oder Verteidigungsalarmen ab und lehnt die KI-Zielsuche vor jedem Zielsuch-RNG ab. Dieser Befehls-Preflight ist eine explizite ra2-mono-Sicherheitsanpassung, auch für durch Auslöser gewährte Instanzen; es handelt sich nicht um einen Anspruch auf ausführbare Ares-Parität für erzwungene/skriptgesteuerte Starts. Trigger-Zuschüsse behalten die bestehenden unverlierbaren/einmaligen Flags und den Lebenszyklus der Seitenleiste von VERA bei.
 

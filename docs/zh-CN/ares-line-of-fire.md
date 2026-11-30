@@ -4,12 +4,9 @@ title: "可选Ares火线、坚固建筑物和弹丸散射"
 lang: zh-CN
 ---
 
-# 可选Ares火线、坚固建筑物和弹丸散射 <a id="optional-ares-line-of-fire-solid-buildings-and-projectile-scatter"></a>
-
-[English](../ares-line-of-fire.md) · **简体中文** · [Deutsch](../de/ares-line-of-fire.md)
+# 可选Ares火线、坚固建筑物和弹丸散射
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 当游戏玩 Ares ([Ares](ares.md)) 时，每个构建都会用 Ares 的 `AresTrajectoryHelper` 替换整个火线行走 (`0x4CC100`、`0x4CC310`、`0x4CC360`)，并让射弹停在建筑物上。其他游戏保留原始行走及其几何尾巴（`combat::line_of_fire`）并忽略下面的每个键。
 
@@ -33,7 +30,7 @@ BallisticScatter.Max=1.5        ;   (Inaccurate=yes Arcing=yes)
 AlliedSolidTransparency=yes     ; buildings let their owner's allies through
 ```
 
-## VERA20K 拥有它的地方 <a id="where-vera20k-owns-it"></a>
+## VERA20K 拥有它的地方
 
 - `rules/ares_bullet_type.rs`：BulletTypeExt `SubjectToBuildings`、`SolidLevel`、`SubjectToTrenches`、`BallisticScatter.Min/.Max`（`100193C0`、构造函数`100192C0`），用弹丸读取。 `rules/ares_building_type.rs`：`SolidHeight`（艺术，然后是规则）和`SolidLevel` (`1000DD40`) 和RulesExt `AlliedSolidTransparency` (`1002AB60`)。
 - `sim/combat/line_of_fire.rs`，步行的一个所有者，拥有每个本地身体的Ares分支：`GetObstacle 1006E540`（在无符号级别上进行悬崖和墙壁测试，失踪的射击者不是墙壁盟友，建筑测试，没有几何尾巴），`FindFirstObstacle 1006E2B0`（相同的整数步进，在源之前查找目标单元）和`FindFirstImpenetrableObstacle 1006E1F0`（像以前一样的易碎墙；否则，单元建造的房子与射击者不结盟是当它的 `SolidLevel` 最多是射弹时被刺穿）。构建测试 (`CellClass::GetBuilding 0x47C520`) 跳过发射器及其目标、`AlliedSolidTransparency` 下的盟友和打开的门 (`0x4525F0`)，并将样本的 Z 与 `SolidHeight * 256` 上的 `MapClass::GetCellFloorHeight 0x578080` 进行比较。
@@ -47,7 +44,7 @@ AlliedSolidTransparency=yes     ; buildings let their owner's allies through
 
 `AnimLength`和Ares自己的旋转子弹面转换，`0x3FFF - ftol(angle * 65535/2pi)`，它可以在桶边缘拾取相邻的面（`projectile_shp_frame`，`1001A840`，钩`468000`）：`AnimLength`在每个面拥有那么多帧的情况下，每`AnimRate`帧步进； `AnimRate=0` 将在 DLL 中除以零，VERA 保留面的第一帧。
 
-## 未涵盖 <a id="not-covered"></a>
+## 未涵盖
 
 - 其他 BulletTypeExt 键：`Parachuted` (`46867F`) 和 `AttachedSystem` (`5F4FE7`)。两者都不是由零售规则规定的；零售版唯一的`Airburst=`射弹（`V3AirburstP`）不由任何武器发射。分割键和空爆尾部位于[ares-combat-sim-hooks.md](ares-combat-sim-hooks.md) 中，动画调色板 (`468379`) 位于[ares-anim-particles.md](ares-anim-particles.md) 中。
 - 原始共享探测器的预言向量（`shared_collision_vectors.json`，其中包括锚位悬崖）仅覆盖原始步行；Ares的身体受到他们自己的测试的覆盖。

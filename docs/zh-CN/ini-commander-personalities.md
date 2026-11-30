@@ -4,12 +4,9 @@ title: "冲突指挥官性格"
 lang: zh-CN
 ---
 
-# 冲突指挥官性格 <a id="skirmish-commander-personalities"></a>
-
-[English](../ini-commander-personalities.md) · **简体中文** · [Deutsch](../de/ini-commander-personalities.md)
+# 冲突指挥官性格
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 “个性”是两个事物的组合：小规模战斗人工智能自身触发绘制的倾斜，以及一组简短的反馈条目，这些条目通过雷达电影窗口播放，就像战役传输的方式一样。数据模型仿照《红警3》的`AIPersonalityDefinition`（RA3 MOD SDK中的`Schemas/xsd/SkirmishAI/AssetTypeAIPersonalityDefinition.xsd`）；这些片段是 RA3 的头像重新编码为 RA2 的 Bink 格式。
 
@@ -17,7 +14,7 @@ lang: zh-CN
 
 **分配是选择加入的。** 没有任何请求的房子保留`personality = None`，并且每个消费者都采用其本地分支：没有触发器被拒绝或重新加权，没有团队延迟被缩放，没有剪辑播放。零售数据——根本没有`[AIPersonalities]`——没有受到影响。
 
-## 登记处 <a id="registry"></a>
+## 登记处
 
 ```ini
 [AIPersonalities]
@@ -27,7 +24,7 @@ lang: zh-CN
 
 `N=Name` 命名 `[Name]` 部分，这些部分是个性。索引是保存文件存储的标识，因此追加是安全的，而重新排序则不然。没有部分的名称会发出警告并被跳过。
 
-## 一个人的性格 <a id="one-personality"></a>
+## 一个人的性格
 
 ```ini
 [Warren]
@@ -61,7 +58,7 @@ Entry1.Timeout=9999999
 
 超出范围的值会发出一次警告并回退到默认值，而不是默默地被限制。 `TeamDelayPercent` 永远不会产生低于一帧的延迟，因为零帧重新启动会让一个房子在每次通过时创建一个团队。
 
-### `TriggerWeight.<id>`需要真正的钥匙 <a id="c36-needs-the-real-key"></a>
+### `TriggerWeight.<id>`需要真正的钥匙
 
 `<id>` 是 `[AITriggerTypes]` 中的**节键**，行开头的十六进制标识 — `0CA2F7C0-G`，或者数据中没有后缀的裸十六进制字符串。它*不是*触发器的`Name=` (`Allied Anti-Nuke 1`)，也不是单位名称。
 
@@ -70,7 +67,7 @@ Entry1.Timeout=9999999
 - `5000`是选择器的“清除候选列表”哨兵。它标记优先级而不是大小，因此不应用百分比。
 - `0` 是软禁用：触发器保留在表中但永远不会获胜。使用 `TriggerDeny=` 将其彻底删除。
 
-### 反馈条目 <a id="feedback-entries"></a>
+### 反馈条目
 
 `Entry<N>.*` 是一个剪辑请求，按 `N` 分组并按升序读取。
 
@@ -83,7 +80,7 @@ Entry1.Timeout=9999999
 
 `EntryN.Text=` 尚未读取：剪辑的行来自电影字幕表（`subtitlemd.txt`、`BeginMovie <clip>` ... `EndMovie`），与战役传输完全相同。
 
-## 六个时刻 <a id="the-six-moments"></a>
+## 六个时刻
 
 |活动 |何时触发 |发言者 |
 |---|---|---|
@@ -98,7 +95,7 @@ Entry1.Timeout=9999999
 
 这种分裂是一个门，而不是一种偏好：无论数据如何，关系不匹配的时刻根本不会播放。 `EntryN.To=` 是其上的第二个每行过滤器，因此错误归档的条目只能花费一行。 **双方之间没有任何东西借用** — 没有 `StartGame` 关系线的对手会保持沉默，因为敌人用朋友的声音向你打招呼，或者恳求你帮忙，会被视为错误。
 
-## 开关 <a id="switches"></a>
+## 开关
 
 ```ini
 [CommanderFeedback]
@@ -121,7 +118,7 @@ Assign.Computer1=Warren
 
 对一所房子说“没有指挥官”的方法：`Assign.Computer2=none`（也`off`或`silent`），或保守的个性`Standard` - 没有剪辑，没有倾斜，零售的人工智能。 `Standard`从来不是通过抽签来发放的；它的存在就是为了被命名。
 
-## 正在验证 <a id="verifying"></a>
+## 正在验证
 
 启动，每个规则加载一行：
 
@@ -145,7 +142,7 @@ Commander feedback active: 6 personalities, 3 computer houses with a commander; 
 Commander feedback: AWAGR1.BIK for Computer1 (Warren, ally, StartGame)
 ```
 
-## 这不做什么 <a id="what-this-does-not-do"></a>
+## 这不做什么
 
 - 还没有选择器 UI。 `NormalizedSkirmishSlot::commander` 和 `PersonalityCatalog::candidates_for` 是接缝：第一个采用名称，第二个列出给定国家/地区可能提供的服务。
 - `Country=` 是对抽签可能提供的内容的过滤器，而不是对明确选择的限制：即使国家/地区未列出，也会分配地图、测试或未来选择器请求的名称，并带有警告。

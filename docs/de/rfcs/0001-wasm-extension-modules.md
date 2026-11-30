@@ -4,14 +4,9 @@ title: "RFC 0001: Wasm-Erweiterungsmodule"
 lang: de
 ---
 
-# RFC 0001: Wasm-Erweiterungsmodule <a id="rfc-0001-wasm-extension-modules"></a>
-
-[English](../../rfcs/0001-wasm-extension-modules.md) · [简体中文](../../rfcs/0001-wasm-extension-modules.zh-CN.md) · **Deutsch**
+# RFC 0001: Wasm-Erweiterungsmodule
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
-
-[简体中文](0001-wasm-extension-modules.zh-CN.md)
 
 | | |
 | --- | --- |
@@ -22,11 +17,11 @@ lang: de
 
 **Entwurfsstatus.** Engine-Code landet nach RFC-Akzeptanz. Experimente zur Beantwortung des [open questions](#open-questions) gehören außerhalb des Engine-Quellbaums.
 
-## Zusammenfassung <a id="summary"></a>
+## Zusammenfassung
 
 Mods und Karten können ein Simulationsmodul, `rules.wasm`, und ein UI-Modul, `ui.wasm`, liefern. Die Engine lädt kompilierte Module in eine Sandbox. Simulationsmodule verändern das Gameplay durch Eigenschaften, Variablen, Ereignisse und Aktionen. Clientmodule bauen Schnittstellen zu Knoten auf. Offizielle SDKs zielen auf TypeScript und Rust ab. Andere Sprachen können auf [module ABI](#5a-languages-and-sdks) abzielen. Das [API appendix](0001-wasm-extension-modules-api.md) gibt Funktionssignaturen, feste Layouts und numerische IDs an.
 
-## Ziele <a id="goals"></a>
+## Ziele
 
 1. Lassen Sie Modder das Gameplay und die Benutzeroberfläche ändern, ohne die Engine zu modifizieren.
 2. Alle Spieler führen dieselben Simulationsmodule mit identischen Ergebnissen auf jeder unterstützten Plattform, einschließlich Browsern, ohne Desyncs aus.
@@ -36,7 +31,7 @@ Mods und Karten können ein Simulationsmodul, `rules.wasm`, und ein UI-Modul, `u
 6. Module, die nur von wenigen Objekten oder Typen verwendet werden, dürfen Schlachten mit 20.000 Einheiten nicht verlangsamen.
 7. Ein Red Alert 2-Modder kann mit einer Vorlage beginnen und das Ergebnis innerhalb von Minuten im Spiel sehen.
 
-## Nicht-Ziele <a id="non-goals"></a>
+## Nicht-Ziele
 
 - Native Plugins (`.dll`, `.so`) oder alles, was außerhalb der Sandbox geladen wird.
 - Quellcode in der Engine. Die Engine analysiert, kompiliert oder interpretiert niemals eine Quellsprache und bettet auch nicht deren Laufzeit ein.
@@ -45,7 +40,7 @@ Mods und Karten können ein Simulationsmodul, `rules.wasm`, und ein UI-Modul, `u
 - Ersetzen des Lagerabzugssystems. Module erweitern es.
 - Bearbeiten des Kartengeländes. Module können keine Überlagerungen wie Wände und Brücken platzieren oder entfernen oder Kacheln wechseln. Lageraktionen, die Erz hinzufügen oder entfernen, bleiben verfügbar.
 
-## Bedingungen <a id="terms"></a>
+## Bedingungen
 
 | Begriff | Bedeutung |
 | --- | --- |
@@ -55,9 +50,9 @@ Mods und Karten können ein Simulationsmodul, `rules.wasm`, und ein UI-Modul, `u
 | Sicherer Punkt | Ein Punkt vor einer Berechnung, nach ihrem Abschluss oder nach einem Batch-Commit, an dem die unmittelbaren Aktionen eines Triggers ausgeführt werden können (Abschnitt 5). |
 | Rahmen / Renderrahmen | Die Spielzeit wird in Simulationslogikrahmen gemessen. Ein Renderframe ist ein lokaler Anzeigezyklus. Kartenentfernungen verwenden Leptonen, mit 256 Leptonen pro Zelle. |
 
-## Was ein Modder sieht <a id="what-a-modder-sees"></a>
+## Was ein Modder sieht
 
-### Dateien <a id="files"></a>
+### Dateien
 
 ```
 Mods/MyMod/
@@ -92,7 +87,7 @@ Repeat=Repeating         ; A TagRepeat value
 
 Jeder E1 führt seine eigene Instanz von `GIPanic` aus (Abschnitt 7). Nur ein E1 unter 30 % Gesundheit mit `Panicked` gleich 0 liefert einen Datensatz. Der Motor filtert Schäden an anderen E1 heraus. Die atomare `SetVar`-Aktion schreibt die Variable, wenn der Trigger ausgelöst wird, sodass jedes E1 nur einen Datensatz liefert. Abschnitt 6a definiert die Syntax. Deklarieren Sie Variablen ohne Modul in `[VeraVars]`. Zuordnen von Triggern, die in FinalAlert2-Aufrufmodulfunktionen durch Aktion 100036 bearbeitet wurden.
 
-### Modulcode <a id="module-code"></a>
+### Modulcode
 
 Nur das kompilierte Modul erreicht die Engine. Autoren behalten die Quelle und den Compiler in ihrer Toolchain. Beide offiziellen SDKs zeigen unten das gleiche Verhalten. Binden Sie den Typ entweder in INI oder Code. Registrieren Sie mit der oben genannten INI den benannten Rückruf und lassen Sie die Triggererstellung im Code weg.
 
@@ -156,7 +151,7 @@ fn check_waves() {
 
 Jedes SDK erstellt `rules.wasm` oder `ui.wasm` mit einem Befehl. Aus den Anhangstabellen werden Funktionen wie `Techno.setMission` und `Trigger.on` generiert. Jeder Wrapper führt nur die in [appendix section 3](0001-wasm-extension-modules-api.md#3-sdk-mappings) aufgeführten Host-Aufrufe durch, normalerweise genau einen (Abschnitt 5a). Paketnamen sind Platzhalter.
 
-### Beispiel: Starten Sie eine Atombombe, wenn die erste Einheit feuert <a id="example-launch-a-nuke-when-the-first-unit-fires"></a>
+### Beispiel: Starten Sie eine Atombombe, wenn die erste Einheit feuert
 
 Binden Sie einen `Fire`-Auslöser an die erste Einheit auf der Karte, indem Sie ihn seriell erstellen. Wenn es abgefeuert wird, wirft die Modulaktion eine Atombombe auf die Zielzelle.
 
@@ -185,9 +180,9 @@ onScenarioStart((): void => {
 - Die Objektbindung verschwindet mit dem Objekt, sodass der Auslöser nicht mehr feuert, wenn die Einheit stirbt. Der Trigger selbst bleibt in der Trigger-Laufzeit, bis er mit `Trigger.remove` (Abschnitt 7) entfernt wird.
 - INI kann kein einzelnes Objekt auswählen. `Vera.Tags` bindet Typen. Wählen Sie einzelne Objekte im Code aus.
 
-## Design <a id="design"></a>
+## Design
 
-### 1. Zwei Welten <a id="1-two-worlds"></a>
+### 1. Zwei Welten
 
 | | Simulation (`rules.wasm`) | Kunde (`ui.wasm`) |
 | --- | --- | --- |
@@ -203,7 +198,7 @@ Es gilt die bestehende Abhängigkeitsregel. `sim/` hängt niemals von `render/`,
 - Für die Simulation zum Client ist kein Netzwerkverkehr erforderlich. Der Client liest den sichtbaren Status und die Variablen, die seine Sichtbarkeit zulässt. Ein Simulationsmodul verwendet `send_notify`, um die Maschine eines Zielhauses zu benachrichtigen.
 - Der Client zur Simulation verwendet nur den Befehlsstream. Standard-Spielerbestellungen durchlaufen die übliche Eingabevalidierung. Nachrichten gelangen wie Spielerbefehle in den Befehlsstrom (Abschnitt 10). Wiedergabeen und Netzwerkspiele beachten beides.
 
-### 2. Modulquellen: Mods und Karten <a id="2-module-sources-mods-and-maps"></a>
+### 2. Modulquellen: Mods und Karten
 
 Mods und Karten verwenden dieselbe API und dieselben SDKs. Die Engine weist ihnen ihre Berechtigungen zu.
 
@@ -245,7 +240,7 @@ MapUI=overlay        ; overlay, full or no
 - **Aktionen, Eigenschaftsschreibvorgänge und Modifikatoren.** Alle durchlaufen in der Ausführungsreihenfolge denselben Besitzer. Modifikator-Ausschlussgruppen sind nach Quelle getrennt. Ein Kartenmodifikator kann einen Mod-Modifikator nicht ersetzen (Abschnitt 6c).
 - **Peer-Aufrufe (spätere Phase).** Eine zukünftige Nebenversion ermöglicht es einem Mod möglicherweise, von der Karte aufrufbare Funktionen verfügbar zu machen.
 
-### 3. Laden und Validieren <a id="3-loading-and-validation"></a>
+### 3. Laden und Validieren
 
 Beim Laden führt die Engine diese Schritte der Reihe nach aus.
 
@@ -292,7 +287,7 @@ Clients verwenden denselben betriebsbasierten Zähler, der auch im Hauptthread e
 - Eine von einem Trigger ausgeführte atomare Aktion verfügt über keinen Modulcode, um ihren Status zu empfangen. Melden Sie `Refused`, `Gone` oder `NotFound` im Spiel an, überspringen Sie die Aktion und tun Sie nichts anderes.
 - Deaktivieren Sie ein fehlerhaftes Modul für ungültige Argumente (einschließlich ungültiger Aktionsargumente oder Filterklauseln, die von `trigger_create`, Abschnitt 6b erkannt wurden), einen Schreibvorgang in `on_decide` (Abschnitt 6f), einen Trap oder eine Überschreitung des Operations- oder Aufruftiefenlimits.
 
-### 4. Determinismus <a id="4-determinism"></a>
+### 4. Determinismus
 
 Jede Maschine führt identische Modulbytes aus. Ergebnisse hängen daher nur davon ab, wie die Engine sie ausführt.
 
@@ -308,7 +303,7 @@ Jede Maschine führt identische Modulbytes aus. Ergebnisse hängen daher nur dav
 - Modulspeicher und seine Größe, veränderbare globale Werte, Modul-Zufallsströme, ob `on_scenario_start` ausgeführt wurde und ob das Modul deaktiviert ist, sind Simulationsstatus. Machen Sie einen Snapshot und hashen Sie sie (Abschnitt 15). Zufällige Streams, der deaktivierte Status und die gesamte Nutzlast der in der Warteschlange befindlichen Datensätze werden ebenfalls in die Multiplayer-Synchronisierungsprüfung einbezogen. Die Funktionstabelle und Segmente sind unveränderlich (Abschnitt 3), werden aus den Modulbytes neu erstellt und nicht gespeichert. Beim Laden Instanziieren und dann Speicher und Globals aus dem Snapshot überschreiben. Engine-eigene Variablen, Modifikatoren und Bindungen werden ebenfalls gespeichert und gehasht. Speichern Sie nur an einer Frame-Grenze, vor einem Modulaufruf oder einer Entscheidung in diesem Frame, wenn Instrumentierungszähler, Frame-Nutzung, Entscheidungs-Substreams und Kettenzähler ihre Anfangswerte behalten und nicht gespeichert werden müssen. Bei einer zukünftigen Speicherung in der Mitte des Frames müssen diese ebenfalls gespeichert und gehasht werden.
 - Rufen Sie niemals Simulationsmodule aus paralleler oder spekulativer Arbeit auf. Ordnen Sie gelieferte Datensätze objektübergreifend nach Erstellungsserie, unabhängig von der Befehl der Engine-Schleife. Geben Sie Entscheidungsanfragen nur dann aus, wenn die Engine Ergebnisse festschreibt, und zwar in deterministischer Engine-Befehl (Abschnitt 5).
 
-### 5. Ausführungsmodell <a id="5-execution-model"></a>
+### 5. Ausführungsmodell
 
 Simulationsmodule exportieren [lifecycle functions](0001-wasm-extension-modules-api.md#12-exports) nach Bedarf. Das SDK ruft Modulaktionen über den Dispatch-Schlüssel des Datensatzes auf. Regelmäßige Rückrufe werden in der Befehl der Registrierung ausgeführt, wenn `frame % N == 0`.
 
@@ -404,7 +399,7 @@ Dieselbe Quelle kann mit `tsc` typgeprüft und mit AssemblyScript kompiliert wer
 | Elixier | `wasmex` Hex-Paket |
 | Perl | `Wasm::Wasmtime` in the `Wasm` CPAN distribution |
 
-### 6. Fünf Konzepte <a id="6-five-concepts"></a>
+### 6. Fünf Konzepte
 
 | Konzept | Funktionen | Anhangtabelle |
 | --- | --- | --- |
@@ -425,7 +420,7 @@ Jede Aktion fordert einen bestehenden Besitzer auf, eine Spieloperation durchzuf
 
 **Positionen.** Aktionen akzeptieren Zielzellen, Spawnpunkte und Ziele. Objektpositionseigenschaften sind schreibgeschützt. Teleports, Bewegungsaktionen und Bewegungsmissionen ändern die Position. Stufe 4 in Abschnitt 9 ermöglicht die Festlegung einer Projektilposition, vorbehaltlich der Motorklemmen und normaler Kollisionsprüfungen.
 
-### 6a. Auslöser, Ereignisse, Filterklauseln und Aktionen <a id="6a-triggers-events-filter-clauses-and-actions"></a>
+### 6a. Auslöser, Ereignisse, Filterklauseln und Aktionen
 
 Ein Trigger hat mindestens ein Ereignis. Damit es ausgelöst wird, müssen alle Ereignisse eingehalten werden. Für jedes Ereignis können Filter vorhanden sein. Wiedergabesmodi folgen dem Originalspiel. Ein Trigger benötigt eine Aktion oder einen Entscheidungshandler. Ein Trigger mit nur einem Entscheidungshandler darf keine Aktionen haben und muss genau ein entscheidbares Ereignis haben (Abschnitt 6f).
 
@@ -480,7 +475,7 @@ Auslöser können jederzeit erstellt, entfernt, gebunden oder entbunden werden. 
 
 Stock-, Atom- und KI-Aktionen werden ausgeführt, wenn der Auslöser ausgelöst wird. Warteschlange für Modulaktionen zur Zustellung. Informationen zu Feldern, Bindungsbereich und Versionsstufen finden Sie unter [binding example](#binding-a-trigger-to-a-type) und [event tables](0001-wasm-extension-modules-api.md#4-event-kinds). Module speichern historische Werte in Variablen oder im Modulspeicher. INI liefert keine Rekorder, Operatoren oder Ausdrücke für historische Werte.
 
-### 6b. Aktionen <a id="6b-actions"></a>
+### 6b. Aktionen
 
 Das [action kind tables](0001-wasm-extension-modules-api.md#5-action-kinds) listet die Aktienaktionen 0..145 (plus 146..149 mit aktiviertem Ares), Atom-, KI- und Modulaktionen nach Nummer auf. Eine Art hat zwei Verwendungszwecke:
 
@@ -519,7 +514,7 @@ Validierung:
 - Ein Ziel, das erst bei der Ausführung als ungeeignet befunden wird (z. B. `Kill` auf einem `TagHolder`, das in eine Zelle aufgelöst wird), ist ein Datenfehler. Die Aktion gibt `Refused` zurück, protokolliert den Status und wird übersprungen. Das Modul bleibt aktiviert.
 - Atomare Aktionen werden sofort ausgeführt und können neue Ereignisse auslösen, wodurch Ketten mit demselben Frame möglich sind, vorbehaltlich der Beschränkungen in Abschnitt 5.
 
-### 6c. Objekte, Eigenschaften und Modifikatoren <a id="6c-objects-properties-and-modifiers"></a>
+### 6c. Objekte, Eigenschaften und Modifikatoren
 
 **Referenzen.** Jede Referenz ist ein `i64`: ein Objekt-Handle (Einheit, Gebäude, Projektil, Haus, Team, Auslöser, Tag, Modifikator, Superwaffe oder Client-Knoten), Typreferenz, Zellreferenz, Wegpunktreferenz oder globale Regelreferenz. Das SDK kodiert alle Werte unter 2^53. Null bedeutet „keine“ ([appendix conventions](0001-wasm-extension-modules-api.md#references)).
 
@@ -559,7 +554,7 @@ Validierung:
 
 Siehe [property tables](0001-wasm-extension-modules-api.md#7-properties) und [search scopes](0001-wasm-extension-modules-api.md#82-search-scopes-find). Client-Lesevorgänge machen nur das sichtbar, was die eigene Schnittstelle des lokalen Players anzeigen kann (Abschnitt 10).
 
-### 6d. KI <a id="6d-ai"></a>
+### 6d. KI
 
 Computerhäuser behalten ihre KI. Die bestehenden Konzepte umfassen KI:
 
@@ -572,7 +567,7 @@ In Version 1 kann `on_rules` das AI-Dokument nicht schreiben: `rules_set` auf di
 
 Alle KI-Operationen verwenden den vorhandenen KI-Besitzer. Ein Modul kann auch ein Computerhaus steuern, wie es ein Spieler mit `order` tun würde (Abschnitt 6g). Befehle gehen über den Befehlsinhaber und die native KI läuft neben ihnen weiter.
 
-### 6e. Variablen <a id="6e-variables"></a>
+### 6e. Variablen
 
 Variablen ersetzen frühere Markierungen durch bereichsbezogene `i64`-Ganzzahlen und explizite Sichtbarkeit.
 
@@ -586,7 +581,7 @@ Variablen ersetzen frühere Markierungen durch bereichsbezogene `i64`-Ganzzahlen
 
 **Kampagnen.** Jede Mission ist eine neue Ladung. Modulspeicher, Globale und Tabellen, Zufallsströme, deklarierte Variablen jedes Bereichs, Trigger, Modifikatoren und Datensätze in der Warteschlange beginnen in ihrem Anfangszustand. Nur der Kampagnenübertragungsdatensatz der Engine bleibt bestehen. Module verwenden es über die Variablen-IDs 100..149 (50 Globals von Alarmstufe Rot 2, 0 oder 1). Eine verfasste Serie muss `Globals=Yes` in `[CarryOver]` setzen. Übertragene Werte werden vor `on_scenario_start` zurückgeschrieben und `on_rules` sieht sie nicht. Bei einem Neustart oder erneuten Versuch wird der Datensatz vom Eintritt in die Mission verwendet. Beim Laden wird der gesamte Modulstatus aus dem Speicher wiederhergestellt.
 
-### 6f. Entscheidbare Ereignisse <a id="6f-decidable-events"></a>
+### 6f. Entscheidbare Ereignisse
 
 Entscheidbare Ereignisse ersetzen die früheren Überschreibungspunkte. Die Ereignistabelle identifiziert, welche Ereignisse entscheidbar sind, und definiert ihre Ergebnisslots. Für `TakeDamage` ist das Ergebnis der endgültige Schaden nach Festlegung von Panzerung und Immunität, für `TargetChanged` das ausgewählte Ziel, für `FatalDamage` der Todesmodus und für `Fire` ein Schussplan. Nur-Entscheidungs-Ereignisse wie `ProductionAllowed` und `CommandAllowed` haben kein geliefertes Formular.
 
@@ -620,7 +615,7 @@ Version 1 friert drei entscheidbare Ereignisse ein: `TakeDamage` (endgültiger S
 | Gespeichert bei Überladung oder einem Treffer vor der Pause | Das Fortfahren liefert den vollständigen Hash eines kontinuierlichen Laufs (Abschnitt 15.1) |
 | Kein Modul | Zustands-Hash ist in jedem Frame mit dem Bestand identisch |
 
-### 6g. Hausordnungen <a id="6g-house-orders"></a>
+### 6g. Hausordnungen
 
 `order(house, ptr, len)` lässt ein Simulationsmodul ein Computerhaus so steuern, wie ein Spieler sein eigenes Haus steuert. Es benötigt das `Order`-Layout und [command table](0001-wasm-extension-modules-api.md#83-enums), dass Client-Module an `client_send_order` (Abschnitt 10) übergeben werden und Einheitenbestellungen, Produktion, Gebäudeplatzierung, Sammelpunkte, Reparatur, Verkauf und Superwaffen abdecken.
 
@@ -638,7 +633,7 @@ Eine Aktion führt eine Operation direkt aus. Mit einem Befehl wird das Haus daz
 
 Das SDK erstellt Aufträge mit den Buildern, die `Client.order` verwendet ([appendix section 3](0001-wasm-extension-modules-api.md#3-sdk-mappings)).
 
-### 7. Laufzeit-Trigger und Tags <a id="7-runtime-triggers-and-tags"></a>
+### 7. Laufzeit-Trigger und Tags
 
 Module erstellen Trigger nach demselben Modell wie Karten:
 
@@ -668,7 +663,7 @@ Trigger.on(Event.TakeDamage).bind(Rules.technoType("E1")).enqueue(giPanic).done(
 - Durch das Entfernen eines Objekts werden seine Bindungen gelöscht. Der Auslöser bleibt erhalten und kann mit `trigger_remove` entfernt werden. `trigger_unbind` entfernt Bindungen vorzeitig. Beim Entfernen von Objekten, Tags und Triggern wird die vorhandene Trigger-Laufzeitbereinigung verwendet, um Links zu trennen.
 - Zahlen: Ereignis- und Aktionstabellen sind unabhängig und enthalten beide Bestands- und Ares-Zahlen (Ereignisse 0..88, Aktionen 0..149). Unter 100000 gibt es nur Bedeutungen, die Stock oder andere Erweiterungen bereits haben. Neue VERA-Typen werden in 100000..199999 zugewiesen, und eine zugewiesene Nummer ändert sich nie und wird nie wiederverwendet. In Version 1 akzeptieren Bestandskartenauslöser nur die Aktion 100036 (`Module`) aus diesem Bereich. Eine andere Aktion in diesem Bereich in `[Actions]` oder ein beliebiges Ereignis daraus in `[Events]` verweigert die Übereinstimmung und benennt den Auslöser, da Stock ein unbekanntes Ereignis als wahr behandelt. Karten mit Modulaktionen, die auf `VeraMinVersion` festgelegt sind.
 
-### 8. Regeln ändern <a id="8-changing-rules"></a>
+### 8. Regeln ändern
 
 | Wann | Was kann sich ändern | Mechanismus |
 | --- | --- | --- |
@@ -681,7 +676,7 @@ Trigger.on(Event.TakeDamage).bind(Rules.technoType("E1")).enqueue(giPanic).done(
 - Während eines Spiels können keine neuen Typen hinzugefügt werden.
 - Wenn Ares oder Phobos aktiviert ist, sehen Module ihre Regelschlüssel und können sie in `on_rules` ändern. Sie sind während eines Spiels ebenfalls schreibgeschützt.
 
-### 9. Beispiel: Flugbahnen von Projektilen <a id="9-example-projectile-trajectories"></a>
+### 9. Beispiel: Flugbahnen von Projektilen
 
 Alle vier Stufen laufen in `rules.wasm`, weil sie bestimmen, was getroffen wird. `ui.wasm` kann visuelle Effekte wie Spuren und Beleuchtung hinzufügen.
 
@@ -707,7 +702,7 @@ Alle vier Stufen laufen in `rules.wasm`, weil sie bestimmen, was getroffen wird.
 - Geplante Projektile lösen `ProjectileIncoming` und das `AttackedBy` des Ziels aus, wie es bei einheimischen Projektilen der Fall ist. Das übermittelte Ereignis `Fire` tritt immer noch auf, wenn `projectile` gleich 0 ist.
 - Entscheiden sowohl Mod als auch Map über die Aufnahme, erhält die Map den Plan des Mods und darf diesen behalten, bearbeiten oder ersetzen.
 
-### 10. Client-Module <a id="10-client-modules"></a>
+### 10. Client-Module
 
 Nach dem Erstellen des UI-Baums und dem Lesen des INI-Layouts ruft die Engine die Startfunktion des Clients auf. Jeder Render-Frame liefert Ereignisse, bevor die Render-Funktion aufgerufen wird. Siehe [client exports](0001-wasm-extension-modules-api.md#22-exports).
 
@@ -811,7 +806,7 @@ onMessage((sender: House, data: Uint8Array): void => {
 });
 ```
 
-### 11. Mehrspieler <a id="11-multiplayer"></a>
+### 11. Mehrspieler
 
 - Eingebettete Module bewegen sich mit der Karte. Mod-Module werden in die Prüfung vorhandener Mod-Dateien einbezogen.
 - Die Lobby vergleicht Modul-Hashes und erforderliche API-Versionen und liest jedes `[VeraWasm] Api=`, bevor Module geladen werden. Eine Karte oder Mod, die eine API benötigt, die im Spiel des Raums nicht verfügbar ist, kann nicht ausgewählt werden. Offline wird eine inkompatible Speicherung oder Wiedergabe abgelehnt. Jede Ablehnung identifiziert die erforderliche Version.
@@ -824,7 +819,7 @@ onMessage((sender: House, data: Uint8Array): void => {
 - Offline können ältere Vormodulversionen eine Modulzuordnung ohne ihre Module ausführen. Sie ignorieren `[VeraWasm*]` Abschnitte und Modul-Trigger-Aktionen bewirken nichts. Bereits veröffentlichte Builds können nicht geändert werden, es handelt sich also um eine dokumentierte Legacy-Einschränkung. Für nachfolgende Builds fügt die Veröffentlichung unmittelbar vor der Modulunterstützung einen Kartenschlüssel `[Basic] VeraMinVersion=` (Name vorläufig) hinzu, der Karten, die eine neuere Version erfordern, mit einer Namensmeldung ablehnt. Modulzuordnungen legen diesen Schlüssel fest.
 - Aktualisieren Sie [Networking](../Networking.md), um veröffentlichte Spiele, Räume mit gemischten Versionen und Rollbacks abzudecken.
 
-### 12. Versionen und ABI <a id="12-versions-and-abi"></a>
+### 12. Versionen und ABI
 
 - Eine WIT-Syntax-Schnittstellendefinition und maschinenlesbare Tabellen (Ereignisarten, Aktionsarten, Eigenschaften, Namensarten, Knotenarten und andere Aufzählungen) sind die einzige API-Quelle. Projektgeneratoren erstellen Rust- und TypeScript-SDK-Wrapper, Referenzdokumente und Kompatibilitätsprüfungen. Andere Bindungen verwenden dieselben Tabellen. WIT beschreibt die Schnittstelle. Module verwenden nicht das kanonische ABI des Komponentenmodells.
 - Die Binärschnittstelle ist ein Kernmodul-ABI: Kern-Wasm-Importe und -Exporte, `i64` Referenzen und Werte, `i32` IDs, Zeiger plus Länge für Zeichenfolgen, Bytes und Puffer sowie vom Host in Modulpuffer geschriebene Stapelergebnisse. Host-Importe geben höchstens einen Wert zurück: Ein Aufruf, der einen Wert liefert, gibt seinen Status zurück und der Host schreibt den Wert über Out-Zeiger in den Modulspeicher, da stabiles Rust und AssemblyScript keine Funktionen mit mehreren Werten importieren können. Module können intern weiterhin mehrere Rückgabewerte verwenden (Abschnitt 3). Anhangsignaturen geben Werte, Status und Paginierungspositionen an.
@@ -840,7 +835,7 @@ onMessage((sender: House, data: Uint8Array): void => {
 - `vera.actions`, `vera.notify`, `vera.vars` und `vera.delivery` (Liefergebietsangabe) verwenden beginnend mit einer Formatversion [fixed custom section layouts](0001-wasm-extension-modules-api.md#custom-sections). Namen sind UTF-8, beschränkt auf ASCII, wobei die Groß-/Kleinschreibung nur bei ASCII erfolgt.
 - Modulaktionen und Entscheidungshandler verwenden vom Modul ausgewählte 32-Bit-Dispatch-Schlüssel in Triggerdefinitionen. Ereignisdatensätze enthalten den Schlüssel und die vom SDK generierten `on_events`- und `on_decide`-Versanddaten darauf. Handler benötigen keine einzelnen Wasm-Exporte. `vera.actions` ordnet Namen Schlüsseln zu. Nur Handler, auf die über INI oder Maps verwiesen wird, benötigen Namen. Schlüssel sind lokal für das Modul. Ursprungsübergreifende Namen werden nur in INI aufgelöst (Abschnitt 2).
 
-### 13. Werkzeuge <a id="13-tooling"></a>
+### 13. Werkzeuge
 
 | Brauchen | Bereitstellung |
 | --- | --- |
@@ -855,7 +850,7 @@ onMessage((sender: House, data: Uint8Array): void => {
 | Karteneditor | FinalAlert2-Datendateieinträge für neue Ereignisse und Aktionen |
 | Testen | Führen Sie Modulzuordnungen kopflos aus und bestätigen Sie die Ergebnisse mit dem vorhandenen Headless-Szenario-Runner |
 
-### 14. Projektvertrag <a id="14-project-contract"></a>
+### 14. Projektvertrag
 
 - Unterstützung für Erweiterungsmodule ist in jedem Build enthalten. Es unterscheidet sich von den Browser-Build-Funktionen `wasm`, `wasm-net` und `wasm-threads`. Aktivieren Sie es zur Laufzeit, wenn ein Mod oder eine Map ein Modul bereitstellt oder einen beliebigen Erweiterungsschlüssel verwendet (`Vera.Tags`, Filter, atomare INI-Aktionen, `[VeraWasm]`). Schieben Sie das Gameplay niemals hinter ein Build-Feature. Durch das Aktivieren von Modulen wird der Modifikatorbesitzer aktiviert (Abschnitt 6c).
 - Wählen Sie die Wasm-Laufzeit pro Plattform, hinter Plattform-Build-Funktionen, wie im Projektvertrag zulässig. Desktop verwendet eine native Engine. Browser verwendet vorläufig einen eingebetteten Interpreter (offene Frage 1). Die Simulation greift über dieselbe Schnittstelle darauf zu, sodass `vera20k-core` und `sim/` für Browser erstellbar bleiben.
@@ -863,11 +858,11 @@ onMessage((sender: House, data: Uint8Array): void => {
 - Dokumentieren Sie die Funktion für Modder unter `docs/`. Update `docs/modding.md`, das Mods derzeit als Daten beschreibt und besagt, dass VERA20k ihre Programme nicht ausführt. Erklären Sie, dass Module in einer Sandbox ohne Datei- oder Netzwerkzugriff ausgeführt werden und Simulationsmodule auch keinen Taktzugriff haben. Das Mods-Menü und die Map-Liste müssen Mods und Maps identifizieren, die Module enthalten.
 - Melden Sie Modulfehler sowohl im Spiel als auch in Protokollen.
 
-### 15. Leistung <a id="15-performance"></a>
+### 15. Leistung
 
 Verwenden Sie 20.000 Einheiten und 30 Häuser als Leistungsbasislinie ([simulation thread budget](../sim-thread.md)). Hot Paths verwenden IDs oder Referenzen, die während der Initialisierung zwischengespeichert werden. Reservieren Sie Namen für die Initialisierung und seltene Regeländerungen. Batch-Lesevorgänge, Paginierung und Ereigniszustellung nutzen Modulpuffer. Suchen belegen keinen Speicher und sortieren Kostenskalen mit Ergebnissen. Schreiben Sie Projektildaten pro Frame direkt in Modulergebnisbereiche. Das SDK liest Ereignisse vor Ort, ohne Wrapper pro Objekt oder pro Ereignis zuzuweisen.
 
-#### 15.1 Umsetzungsvoraussetzungen <a id="151-implementation-requirements"></a>
+#### 15.1 Umsetzungsvoraussetzungen
 
 Überprüfen Sie jedes der folgenden Punkte als Akzeptanzkriterium für die Implementierung.
 
@@ -886,7 +881,7 @@ Verwenden Sie 20.000 Einheiten und 30 Häuser als Leistungsbasislinie ([simulati
 
 10. **Engine-Arbeit im Namen von Modulen ist begrenzt.** Umfragen prüfen, ob sie fällig sind, bevor Inhaber erfasst werden, und Inhaber von Typbindungen kommen nicht aus dem Scannen jedes Objekts in jedem Frame. Bei der Suche werden Haus-, Typ- und Flächenindizes verwendet. Das Hinzufügen und Entfernen von Warteschlangeneinträgen, Bindungen und Modifikatoren wächst nie quadratisch mit den Gesamtzahlen. Diese Arbeit wird entweder dem Modul in Rechnung gestellt oder hat eine Obergrenze pro Frame, unabhängig von der Objektanzahl, und die Kostenüberlagerung zeigt dies.
 
-#### 15.2 Harte Grenzen für Module <a id="152-hard-limits-on-modules"></a>
+#### 15.2 Harte Grenzen für Module
 
 Hierbei handelt es sich um vorgeschlagene Standardwerte mit Werten in Abschnitt 15.4, die pro API-Major (Abschnitt 12) festgelegt werden, sobald Messungen sie bestätigen (offene Frage 7).
 
@@ -897,11 +892,11 @@ Hierbei handelt es sich um vorgeschlagene Standardwerte mit Werten in Abschnitt 
 
 Vorausgesetzt, dass für jeden Host-Aufruf im Voraus Arbeit geleistet wird und die Engine-Arbeit in seinem Namen begrenzt ist (15.1 Punkt 10), fällt ein schlecht geschriebenes Modul ins Hintertreffen oder wird deaktiviert, wenn ein einzelner Aufruf sein Limit überschreitet oder sein Rückstand überläuft. Es kann das Spiel nicht anhalten oder desynchronisieren.
 
-#### 15.3 SDK-Standardwerte <a id="153-sdk-defaults"></a>
+#### 15.3 SDK-Standardwerte
 
 SDKs und Vorlagen ermöglichen eine Staffelung der regelmäßigen Arbeiten nach Objekt oder Haus. Verwenden Sie ein `get_many` für mehrere Objekte oder Eigenschaften. Verwenden Sie Filter für Bedingungen, die vor dem Einreihen in die Warteschlange überprüft werden können. Flächeneffekte nutzen langlebige Modifikatoren, die beim Eintritt hinzugefügt und beim Verlassen entfernt werden.
 
-#### 15.4 Vorschauwerte <a id="154-preview-values"></a>
+#### 15.4 Vorschauwerte
 
 Dabei handelt es sich um Vorschau-Standardwerte, nicht um eingefrorene Werte. Mit „Messen“ gekennzeichnete Werte frieren bei Version 1 erst nach den Messungen in den offenen Fragen 7 und 17 ein.
 
@@ -930,7 +925,7 @@ Dabei handelt es sich um Vorschau-Standardwerte, nicht um eingefrorene Werte. Mi
 | Ergebnisbereiche | `Fire` 768 Bytes, `Launch` 416 Bytes, `ProjectileFrame` 56 Bytes, andere 0 | Aus Anhang-Layouts |
 | Projektile | Obergrenzen für Geschwindigkeit und Verschiebung pro Frame | festlegen |
 
-## Verfahren <a id="process"></a>
+## Verfahren
 
 1. **Entwurf.** Dieses Dokument öffentlich diskutieren. Jede Revision erhöht die RFC-Version und aktualisiert das [revision history](#revision-history).
 2. **Offene Fragen lösen.** Beantworten Sie die folgenden Fragen mit Wegwerfexperimenten und integrieren Sie hier Schlussfolgerungen.
@@ -948,11 +943,11 @@ Geplanter Auftrag nach Annahme:
 | 3 | Eine echte Mission mit Modulen neu implementieren, mit externen Moddern testen und Version 1 einfrieren |
 | Später | Zusätzliche individuell entscheidbare Ereignisse, Modultrajektorien (`Launch`, `ProjectileFrame`), Peer-Aufrufe, Player-UI-Module |
 
-## Gestaltungsspielraum <a id="design-scope"></a>
+## Gestaltungsspielraum
 
 Verwenden Sie Wasm-Kernmodule und versionierte Funktionstabellen. Simulationsmodule können den vollständigen Zustand lesen. Kunden lesen entsprechend der lokalen Sichtbarkeit, und die kundenübergreifende Kommunikation erfolgt über die Simulation. Gewöhnliche Ereignisse werden gebündelt. Synchrone Entscheidungen können Modulspeicher schreiben und Entscheidungs-RNG-Unterströme verwenden. Behalten Sie datengesteuerte Trigger, Phobos-Trajektorien und AttachEffect bei.
 
-## Mögliche zukünftige Richtungen <a id="possible-future-directions"></a>
+## Mögliche zukünftige Richtungen
 
 Außerhalb von Version 1. Jedes Element erhält einen Folge-RFC oder eine neue Nebenversion.
 

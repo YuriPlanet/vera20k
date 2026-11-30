@@ -4,12 +4,9 @@ title: "Optionales Ausblenden der Phobos-Erz-Stage-Animation"
 lang: de
 ---
 
-# Optionales Ausblenden der Phobos-Erz-Stage-Animation <a id="optional-phobos-ore-stage-animation-hiding"></a>
-
-[English](../phobos-hide-if-no-ore-threshold.md) · [简体中文](../zh-CN/phobos-hide-if-no-ore-threshold.md) · **Deutsch**
+# Optionales Ausblenden der Phobos-Erz-Stage-Animation
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Erstellen Sie mit `--features phobos`, um Phobos `AnimTypeExt`s `HideIfNoOre.Threshold=` auf einem `Animations`-Eintrag zu lesen. Standard-Builds behalten den ursprünglichen Test bei: Die Animation wird ausgeblendet, wenn ihre Zelle überhaupt keinen Ressourcenwert enthält.
 

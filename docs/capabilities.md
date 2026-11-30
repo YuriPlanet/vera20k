@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Optional capabilities"
+lang: en
+---
+
 # Optional capabilities
 
 The engine ships optional feature flags that no default or release build

@@ -4,12 +4,9 @@ title: "Persönlichkeiten von Gefechtskommandanten"
 lang: de
 ---
 
-# Persönlichkeiten von Gefechtskommandanten <a id="skirmish-commander-personalities"></a>
-
-[English](../ini-commander-personalities.md) · [简体中文](../zh-CN/ini-commander-personalities.md) · **Deutsch**
+# Persönlichkeiten von Gefechtskommandanten
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Eine *Persönlichkeit* ist ein benanntes Bündel aus zwei Dingen: einer Neigung des Auslösers der Scharmützel-KI und einer Reihe kurzer Feedback-Einträge, die wie bei einer Kampagnenübertragung über das Radarfilmfenster abgespielt werden. Das Datenmodell ist dem `AIPersonalityDefinition` (`Schemas/xsd/SkirmishAI/AssetTypeAIPersonalityDefinition.xsd` im RA3 MOD SDK) von Red Alert 3 nachempfunden. Bei den Clips handelt es sich um die Talking Heads von RA3, die im Bink-Format von RA2 neu kodiert wurden.
 
@@ -17,7 +14,7 @@ Dies ist eine Produkterweiterung. gamemd hat weder Persönlichkeiten noch diese 
 
 **Zuweisung ist Opt-in.** Ein Haus, für das nichts angefordert wurde, behält `personality = None`, und jeder Verbraucher übernimmt seinen nativen Zweig: Kein Auslöser wird verweigert oder neu gewichtet, keine Teamverzögerung wird skaliert, kein Clip wird abgespielt. Einzelhandelsdaten – die überhaupt kein `[AIPersonalities]` haben – bleiben unberührt.
 
-## Registrierung <a id="registry"></a>
+## Registrierung
 
 ```ini
 [AIPersonalities]
@@ -27,7 +24,7 @@ Dies ist eine Produkterweiterung. gamemd hat weder Persönlichkeiten noch diese 
 
 `N=Name` benennt die `[Name]` Abschnitte, die Persönlichkeiten sind. Der Index ist die Identität, die eine Sicherungsdatei speichert, daher ist das Anhängen sicher, das Neuordnen jedoch nicht. Ein Name ohne Abschnitt gibt eine Warnung aus und wird übersprungen.
 
-## Eine Persönlichkeit <a id="one-personality"></a>
+## Eine Persönlichkeit
 
 ```ini
 [Warren]
@@ -61,7 +58,7 @@ Entry1.Timeout=9999999
 
 Werte außerhalb des Bereichs werden einmalig gewarnt und auf die Standardwerte zurückgesetzt, anstatt stillschweigend geklemmt zu werden. `TeamDelayPercent` erzeugt nie eine Verzögerung unter einem Frame, da ein Null-Frame-Neustart es einem Haus ermöglichen würde, bei jedem Pass ein Team zu bilden.
 
-### `TriggerWeight.<id>` benötigt den echten Schlüssel <a id="c36-needs-the-real-key"></a>
+### `TriggerWeight.<id>` benötigt den echten Schlüssel
 
 `<id>` ist der **Abschnittsschlüssel** in `[AITriggerTypes]`, die Hex-Identität am Anfang der Zeile – `0CA2F7C0-G` oder eine bloße Hex-Zeichenfolge in Daten ohne Suffix. Es ist *nicht* der `Name=` (`Allied Anti-Nuke 1`) des Auslösers und kein Einheitenname.
 
@@ -70,7 +67,7 @@ Werte außerhalb des Bereichs werden einmalig gewarnt und auf die Standardwerte 
 - `5000` ist der Wächter des Selektors zum Löschen der Kandidatenliste. Es markiert eher den Vorrang als die Größe, daher wird kein Prozentsatz darauf angewendet.
 - `0` ist eine Soft-Deaktivierung: Der Trigger bleibt in der Tabelle, gewinnt aber nie. Verwenden Sie `TriggerDeny=`, um es vollständig zu entfernen.
 
-### Feedback-Einträge <a id="feedback-entries"></a>
+### Feedback-Einträge
 
 `Entry<N>.*` ist eine Clip-Anfrage, gruppiert nach `N` und in aufsteigender Befehl gelesen.
 
@@ -83,7 +80,7 @@ Werte außerhalb des Bereichs werden einmalig gewarnt und auf die Standardwerte 
 
 `EntryN.Text=` ist noch nicht gelesen: Die Zeile des Clips stammt aus der Untertiteltabelle des Films (`subtitlemd.txt`, `BeginMovie <clip>` … `EndMovie`), genau wie bei einer Kampagnenübertragung.
 
-## Die sechs Momente <a id="the-six-moments"></a>
+## Die sechs Momente
 
 | Veranstaltung | Wird ausgelöst, wenn | Gesprochen von |
 |---|---|---|
@@ -98,7 +95,7 @@ Zwei der sechs stammen von einem Freund – die Eröffnungsbegrüßung und der H
 
 Diese Spaltung ist ein Tor, keine Präferenz: Ein Moment, dessen Relation nicht übereinstimmt, wird überhaupt nicht gespielt, egal, was die Daten sagen. `EntryN.To=` ist darüber hinaus ein zweiter Filter pro Zeile, sodass ein falsch abgelegter Eintrag immer nur eine Zeile kosten kann. **Nichts ist von den beiden Seiten übernommen** – ein Gegner ohne `StartGame`-Zeile für seine Beziehung bleibt stumm, weil ein Feind, der Sie mit der Stimme eines Freundes begrüßt oder Sie um Hilfe bittet, als Fehler interpretiert wird.
 
-## Schalter <a id="switches"></a>
+## Schalter
 
 ```ini
 [CommanderFeedback]
@@ -121,7 +118,7 @@ Der Player verfügt außerdem über das Feld „Commander-Clips“ auf der Seite
 
 Möglichkeiten, für ein Haus „kein Kommandant“ zu sagen: `Assign.Computer2=none` (auch `off` oder `silent`) oder die zurückhaltende Persönlichkeit `Standard` – keine Clips, keine Neigung, die KI des Einzelhandels. `Standard` wird nie per Losverfahren vergeben; es existiert, um benannt zu werden.
 
-## Verifizieren <a id="verifying"></a>
+## Verifizieren
 
 Start, eine Zeile pro Regelladevorgang:
 
@@ -145,7 +142,7 @@ Jeder abgespielte Clip protokolliert eine eigene Zeile:
 Commander feedback: AWAGR1.BIK for Computer1 (Warren, ally, StartGame)
 ```
 
-## Was das nicht bewirkt <a id="what-this-does-not-do"></a>
+## Was das nicht bewirkt
 
 - Noch keine Auswahl-Benutzeroberfläche. `NormalizedSkirmishSlot::commander` und `PersonalityCatalog::candidates_for` sind die Nähte: Das erste nimmt einen Namen an, das zweite listet auf, was ein bestimmtes Land anbieten kann.
 - `Country=` ist ein Filter für das, was eine Auslosung bieten kann, keine Einschränkung expliziter Auswahlmöglichkeiten: Ein von einer Karte, einem Test oder einem zukünftigen Selektor angeforderter Name wird mit einer Warnung zugewiesen, auch wenn das Land nicht aufgeführt ist.

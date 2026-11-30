@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Optional Ares EVA voices"
+lang: en
+---
+
 # Optional Ares EVA voices
 
 Build with `--features ares` to enable extra EVA voice tags. Omit that feature

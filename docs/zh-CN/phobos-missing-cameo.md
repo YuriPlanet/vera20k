@@ -4,12 +4,9 @@ title: "可选的Phobos缺少客串"
 lang: zh-CN
 ---
 
-# 可选的Phobos缺少客串 <a id="optional-phobos-missing-cameo"></a>
-
-[English](../phobos-missing-cameo.md) · **简体中文** · [Deutsch](../de/phobos-missing-cameo.md)
+# 可选的Phobos缺少客串
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 使用 `--features phobos` 进行构建，以替换侧边栏为缺少浮雕艺术的类型显示的占位符。
 
@@ -30,13 +27,13 @@ PCX臂拉过库存手柄，因此需要`XXICON.SHP`来加载；没有它，该�
 
 该密钥适用于 TechnoType 浮雕和 SuperWeaponType 图标； Phobos 挂钩 `ReadINI`/`Load` 对。具有自己的客串艺术的类型不受影响。
 
-## VERA20K 拥有它的地方 <a id="where-vera20k-owns-it"></a>
+## VERA20K 拥有它的地方
 
 - `rules/native_processing.rs`：每个规则传递在其类型主体之前读取`MissingCameo`，就像`RulesExt::ExtData::LoadBeforeTypeData` (`0x679A15`) 一样，通过32 字节`PhobosFixedString` 缓冲区。值为空的后面的传递会保留较早的传递，而场景重置会保留该值。
 - `rules/ruleset.rs`：`GeneralRules::missing_cameo`，从保留标量发布并默认为`DEFAULT_MISSING_CAMEO`。公开为`RuleSet::missing_cameo`。
 - `render/sidebar_cameo_atlas.rs`：`render_cameo`首先尝试声明的、图像派生的和遗留的SHP候选者，然后`render_missing_cameo`； `render_superweapon_cameo` 对没有 `SidebarImage=` 的图标执行相同的操作。 `render_missing_cameo`应用上面的两个手臂，`render_pcx_cameo`由Ares `CameoPCX`和这个密钥共享。
 
-## 残差 <a id="residuals"></a>
+## 残差
 
 - 没有该功能的构建会保留以前的行为：没有浮雕艺术的类型没有图集条目，并且单元格保持背景状态。库存 `XXICON.SHP` 后备本身并不是在 Phobos 构建之外建模的。
 - SHP 臂在类型的客串加载时运行，并且 gamemd 在以后的传递中保留该句柄 (`+0x6F0`)。因此，仅后面的层（模式 INI 或映射）设置的 `MissingCameo=` 可能会错过较早加载的浮雕类型。 VERA20K 绘制每种类型的最终值。

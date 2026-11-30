@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Superweapon techno gates"
+lang: en
+---
+
 # Superweapon techno gates
 
 Phobos adds three availability keys to every `[SuperWeaponTypes]` entry. They decide whether a house

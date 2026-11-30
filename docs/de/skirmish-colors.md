@@ -4,24 +4,21 @@ title: "Farben der Lobby-Spieler"
 lang: de
 ---
 
-# Farben der Lobby-Spieler <a id="lobby-player-colours"></a>
-
-[English](../skirmish-colors.md) · [简体中文](../zh-CN/skirmish-colors.md) · **Deutsch**
+# Farben der Lobby-Spieler
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Yuri's Revenge listet acht Spielerfarben auf. VERA20k bietet Platz für bis zu dreißig Spieler, der Scharmützel-Bildschirm, die LAN- und Online-Spielräume und die Liste „Meine Informationen“ enthalten also dreißig: zuerst dieselben acht, dann zweiundzwanzig weitere. Keiner ist schwarz, weiß oder grau.
 
 Dies ist eine VERA20k-Funktion. gamemd hat keine solche Liste, daher hat nur die von ihm erweiterte Konvertierung eine native Adresse (`Game_GetLinkedColor`, `0x0069A310`).
 
-## Was bleibt wie im Original <a id="what-stays-as-in-the-original"></a>
+## Was bleibt wie im Original
 
 - Die ersten acht Farben, ihre Befehl, ihre Farbfelder und ihre Nummern (0 bis 7).
 - Die Farbnummer eines Beobachters (8).
 - Eine zufällige Farbe. Während eine der acht Farben kostenlos ist, zieht Random genau wie gamemd aus den acht Farben, sodass ein Spiel mit acht oder weniger Spielern gleich aussieht, es sei denn, jemand wählt eine der neuen Farben von Hand aus. Bei mehr als acht Spielern nimmt Random dann die neuen Farben, die niemand besitzt, und verwendet eine Farbe nur dann wieder, wenn alle aufgelisteten Farben verwendet werden.
 
-## Die Liste <a id="the-list"></a>
+## Die Liste
 
 Die Farben nach der Acht sind eine Liste in der Regel-INI, in der Befehl, in der sie in der Lobby angezeigt werden:
 
@@ -45,7 +42,7 @@ MyTeal=123,255,145
 
 Fügen Sie den Abschnitt in `rulesmd.ini` eines Mods ein. In einem Netzwerkspiel benötigt jeder Spieler die gleiche Liste, und die Setup-Bildschirme eines Raums lesen sie aus den eigenen Regeln jedes Spielers.
 
-## VERA20ks eigene Farben <a id="vera20ks-own-colours"></a>
+## VERA20ks eigene Farben
 
 Dies sind die Standardlisten in der Befehl. Ihre Werte leben in [`src/rules/skirmish_colors.ini`](../src/rules/skirmish_colors.ini).
 
@@ -72,23 +69,23 @@ VeraTeal=120,255,200
 
 Ein aufgelisteter Name, den die Regeln `[Colors]` weglassen, wird nach den eigenen Einträgen der Regeln hinzugefügt, sodass die ursprünglichen Einträge ihren Platz behalten. Eine Karte kann diese Namen auch im `Color=` eines Hauses verwenden.
 
-## Wie eine Farbe nummeriert wird <a id="how-a-colour-is-numbered"></a>
+## Wie eine Farbe nummeriert wird
 
 Die Farbe eines Spielers ist eine Zahl in gespeicherten Einstellungen, Wiedergabeen und Netzwerkspielen: 0 bis 7 für die ursprünglichen acht, 8 für einen Beobachter und 9 bis 30 für die obige Liste in der Befehl. gamemd übergibt eine Zahl von 9 aufwärts als Farbschemaindex; VERA20k liest stattdessen 9 bis 30 als Liste und belässt jede höhere Zahl so, wie es gamemd angegeben hat.
 
-## Teamfarben <a id="team-colors"></a>
+## Teamfarben
 
 Die Teamfarben von Quick Team Setup geben jedem Team in Scharmützeln mit zwei oder mehr Teams und in einem LAN- oder Online-Spielraum mit eingestellten Teams seinen eigenen Bereich auf der Liste. Die Farben werden nach ihrem `[Colors]` Farbton sortiert und der Kreis wird in einen Bereich pro Team eingeteilt, jeweils die gleiche Anzahl an Farben, wobei das erste Team auf Rot zentriert ist, sodass zwei Teams warm gegen kühl spielen. Die Spieler jedes Teams erhalten Farben, die über das gesamte Spektrum verteilt sind. Während jedes Team in seinen Bereich der ursprünglichen acht passt, werden nur die acht verwendet. Jeder Spieler erhält immer noch eine andere Farbe, solange die Liste reicht, und jeder kann seine Farbe nachträglich ändern.
 
 Ein Spielraum schreibt den Namen jedes Teams in die Farbe seiner Spieler: die Farbfamilie, die die meisten von ihnen teilen, oder, wenn keines die Mehrheit hat (wie nach Teamfarben), die Mischung aller ihrer Farben. Ein Team ohne gewählte Farbe behält die reine Textfarbe.
 
-## Ältere Versionen und Online-Spiel <a id="older-versions-and-online-play"></a>
+## Ältere Versionen und Online-Spiel
 
 - Es wird nichts Neues gesendet: Ein Raum trägt bereits jede Farbe als Zahl von 0 bis 255 und der Lobby-Server gibt sie unverändert weiter.
 - Ein Spiel von vor dieser Liste kann nicht mit einem übereinstimmen, das es hat: LAN- und Online-Spiele verweigern bereits vor dem Start einen anderen Build.
 - Die Rückkehr zu einer älteren Version ist sicher. Ihre eigene Farbe wird als `[MultiPlayer] Color=` und `ColorEx=` gespeichert. Eine neue Farbe wird als `Color=0` mit ihrer Nummer in `ColorEx=` gespeichert, die in einem älteren Spiel als erste ausgewählte Farbe gelesen wird. Beim nächsten Speichern wird die neue Farbe vergessen. Die neuen Farben der Computerspieler kommen dort als Zufall zurück.
 
-## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
+## Wo VERA20K es besitzt
 
 - `rules/skirmish_colors.rs`: die Liste, die eingebauten Farben und die Konvertierung von einer Farbnummer in ihren `[Colors]` Eintrag (`SkirmishColorMode`).
 - `skirmish_launch.rs`: die zufällige Farbauslosung (`draw_collision_free_color`).
@@ -97,7 +94,7 @@ Ein Spielraum schreibt den Namen jedes Teams in die Farbe seiner Spieler: die Fa
 - `ui/team_tools.rs`: Bereiche der Teamfarben (`colors_by_team`), die von Gefechts- und Spielräumen verwendet werden.
 - `app/frontend/cncnet_spawn.rs`: die Farben, die ein `spawn.ini` benennen kann (`color`), und `app/spawn_probe.rs` die Liste, die `--probe` meldet (`color_names`).
 
-## Reste <a id="residuals"></a>
+## Reste
 
 - Die neuen Farben haben in der Statuszeile unter der Lobby keinen Namen; die acht Keep Gamemds (`STT:PlayerColor*`).
 - Quick Match spielt im Original Acht. Eine gespeicherte neue Farbe wird dort als „Zufällig“ angezeigt.

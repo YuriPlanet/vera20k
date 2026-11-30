@@ -1,11 +1,12 @@
 ---
 layout: default
 title: VERA20k Engine
+lang: en
 ---
 
 # VERA20k
 
-[Svenska](sv/) · [简体中文](zh-CN/) · [Deutsch](de/) · [العربية](ar/) · [Русский](ru/) · [ไทย](th/) · [Türkçe](tr/) · **English**
+**English** · [简体中文](zh-CN/) · [Deutsch](de/) · [العربية](ar/) · [Русский](ru/) · [Svenska](sv/) · [ไทย](th/) · [Türkçe](tr/)
 
 Red Alert 2: Yuri's Revenge — rebuilt from scratch in Rust.
 

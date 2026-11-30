@@ -4,12 +4,9 @@ title: "Optionale Enttarnung des Phobos-Sprengkopfes"
 lang: de
 ---
 
-# Optionale Enttarnung des Phobos-Sprengkopfes <a id="optional-phobos-warhead-decloaking"></a>
-
-[English](../phobos-decloak-damaged-targets.md) · [简体中文](../zh-CN/phobos-decloak-damaged-targets.md) · **Deutsch**
+# Optionale Enttarnung des Phobos-Sprengkopfes
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Bauen Sie mit `--features phobos`, um pro Sprengkopf zu wählen, ob ein getarntes Objekt, das beschädigt wird, sich zu enttarnen beginnt.
 
@@ -23,7 +20,7 @@ DecloakDamagedTargets=        ; boolean, defaults to [General]
 
 Der Sprengkopfschlüssel ist ein Phobos `Nullable<bool>`: `yes` und `no` überschreiben den globalen, während ein leerer, `none` oder ungültiger Wert ihn bei `[General]` belässt.
 
-## Native Websites <a id="native-sites"></a>
+## Native Websites
 
 - `TechnoClass::ReceiveDamage @ 0x00701900` ruft virtuelles `+0xFC` (`0x00703850`, `StartUncloaking(0)`) bei `0x0070281D` für jedes Ergebnis auf, das nicht NowDead ist. Phobos `TechnoClass_ReceiveDamage_Decloak` (`0x00702819`) ersetzt diesen Aufruf und fährt bei `0x00702823` fort: Nur ein Sprengkopf mit dem Wert „Ja“ enttarnt das Objekt, und ein Sprengkopf ohne Phobos-Erweiterung überspringt es.
 - Phobos `ShieldClass::ReceiveDamage` enttarnt den Besitzer des Schildes, wenn der Schild einen positiven Treffer erleidet, nachdem seine `ReceivedDamage` Klammern vorliegen und der Gefechtskopf dies zulässt, bevor der native Empfängerkörper läuft. Ein Treffer, den der Schild vollständig absorbiert, taucht immer noch beim Besitzer auf; Eine Heilung tut das nie.
@@ -31,7 +28,7 @@ Der Sprengkopfschlüssel ist ein Phobos `Nullable<bool>`: `yes` und `no` übersc
 
 Quelle: `src/Ext/Techno/Hooks.ReceiveDamage.cpp`, `src/New/Entity/ShieldClass.cpp`, `src/Ext/WarheadType/Body.cpp` und `src/Ext/Rules/Body.cpp`, von Starkku.
 
-## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
+## Wo VERA20K es besitzt
 
 - `rules/warhead_type.rs`: der Sprengkopf pro Sprengkopf `DecloakDamagedTargets`.
 - `rules/ruleset.rs`: `[General] DecloakDamagedTargets` und `RuleSet::decloak_damaged_targets_for`, die vom Sprengkopf auf das Globale zurückfallen.

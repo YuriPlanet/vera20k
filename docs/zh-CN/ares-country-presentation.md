@@ -4,16 +4,13 @@ title: "Ares国家介绍"
 lang: zh-CN
 ---
 
-# Ares国家介绍 <a id="ares-country-presentation"></a>
-
-[English](../ares-country-presentation.md) · **简体中文** · [Deutsch](../de/ares-country-presentation.md)
+# Ares国家介绍
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-
 当游戏以Ares方式（[Ares](ares.md)）读取时，每个构建都会使用这些，作为`ares.mix` 制作的选定模组。这涵盖了 shell、加载屏幕和嘲讽流使用的 Ares 3.0 国家/地区键。十个股票国家/地区 ID (`Americans` ... `YuriCountry`) 会在 `[Countries]` 中的任何位置保留其股票显示；任何其他 ID 均采用已安装 DLL 的未知国家/地区默认值。
 
-## 按键 <a id="keys"></a>
+## 按键
 
 |关键|效果|
 | --- | --- |
@@ -31,7 +28,7 @@ lang: zh-CN
 
 随机国家选择使用具有正权重的 `Multiplay=yes` 国家的 Ares 池。一个有界场景根据累积权重选择一个国家； AI行使用`AIRandomSelectionWeight`。正如 Ares 文档所述，隐藏行在权重保持为正值时仍然符合条件。
 
-## 消费者 <a id="consumers"></a>
+## 消费者
 
 - `RuleSet::country_flag`、`country_status_key`、`country_taunt_pattern`、`country_list_index`、`country_random_weight`、`country_ai_random_weight` 项目保留的 CountryExt 值。
 - `ui::skirmish_shell::country_choices` 排序/隐藏； `CountryMenuCatalog` 在每个可见国家旁边都有国旗和状态。
@@ -39,7 +36,7 @@ lang: zh-CN
 - `app::loading::pump::loading_row_insignia` 从其自己的 HouseType 索引解析每个加载进度行，`render::loading_screen_chrome` 将该名称解码到尝试的图集中。指数超过 9 的国家/地区的行现在会在股票链没有条目的地方绘制自己的标志；观察者行保留`obsi.pcx`。
 - `app::input::taunt`和`SfxPlayer::play_taunt`将嘲讽号码替换为国家模式；缺少的自定义模式仅针对索引 0..9 回退到库存字节映射。
 
-## 残差 <a id="residuals"></a>
+## 残差
 
 - **观察者艺术**（`File.ObserverFlag`、`File.ObserverBackground`、`File.ObserverFlagAltPalette`）被解析、默认和继承，但没有渲染器使用它。安装的DLL将`StripClass::Draw`内的两个绘图站点挂钩：`0x6AA0CA`（6字节）替代国家的观察者背景SHP，或将PCX位块传输到行原点大小为121x96的侧边栏中；当 `File.ObserverFlagAltPalette` 设置时，`0x6AA164`（6 字节）用调色板索引 9 替换观察者标志 SHP，否则为 0，或者在行原点 + (70, 70) 处位块传输 PCX 45x21。 VERA 的观察带绘制了每个国家的库存图片 (`render::sidebar_chrome` `ObserverArt`)；一个国家/地区自己的 SHP 或 PCX 及其调色板选择，需要在该地图集旁边加载每个国家/地区的图片。只有在 LAN 或有观察者的在线游戏中设置这些键的 Ares mod 才能看到差异。
 - PCX 丢失或无法解析的`File.Flag` 离开该行时在 VERA 中没有徽章。当加载失败时，Ares 会清除名称 (`0x1001C7CA..0x1001C7E5`)，因此 gamemd 会看到空表面并回答 `0x4E3567` `rani.pcx` 分支。只有 `none` 密钥到达此处的该分支。

@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Personal gameplay rules"
+lang: en
+---
+
 # Personal gameplay rules
 
 VERA creates `VERARULES.INI` beside `VERA.INI` on normal startup. It contains a few

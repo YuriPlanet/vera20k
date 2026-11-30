@@ -4,12 +4,9 @@ title: "可选的 Phobos 自定义聚集动画"
 lang: zh-CN
 ---
 
-# 可选的 Phobos 自定义聚集动画 <a id="optional-phobos-custom-gather-animations"></a>
-
-[English](../phobos-harvester-gather-animations.md) · **简体中文** · [Deutsch](../de/phobos-harvester-gather-animations.md)
+# 可选的 Phobos 自定义聚集动画
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 使用 `--features phobos` 进行构建，以读取 `VehicleTypes` 条目上的 Phobos `UnitTypeExt` 的三个 `OreGathering.*` 键。默认构建绘制文字`OREGATH.SHP`，每个面有 15 帧，与原始版本完全相同。
 

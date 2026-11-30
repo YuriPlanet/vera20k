@@ -4,16 +4,13 @@ title: "Ares Kampf- und Simulationshaken"
 lang: de
 ---
 
-# Ares Kampf- und Simulationshaken <a id="ares-combat-and-simulation-hooks"></a>
-
-[English](../ares-combat-sim-hooks.md) · [简体中文](../zh-CN/ares-combat-sim-hooks.md) · **Deutsch**
+# Ares Kampf- und Simulationshaken
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-
 Dies sind die Ares 3.0-Kampf-, Simulations- und INI-Hooks des Hook-Passes 2026-11-08, die keine frühere Kette zitiert hatte; Jeder Build benötigt sie, wenn das Spiel Ares spielt ([Ares](ares.md)). Jede Zeile gibt den Gamemd-Hook, die Ares.dll-Funktion und was VERA20K damit macht: portiert (der Rust nennt beide Adressen neben dem Code), äquivalent (die Engine verhält sich bereits wie der Hook), nicht anwendbar oder Rest (mit dem Grund, warum er übrig bleibt).
 
-## Portiert <a id="ported"></a>
+## Portiert
 
 | Haken | Ares.dll | Name | Wo |
 |---|---|---|---|
@@ -69,7 +66,7 @@ Dies sind die Ares 3.0-Kampf-, Simulations- und INI-Hooks des Hook-Passes 2026-1
 - Eine `HunterSeeker=` Fliege steigt beim Start bei `HunterSeeker.EmergeSpeed` und ansonsten bei `.AscentSpeed` und (wenn es sich nicht um ein Landungsschiff handelt) sinkt bei `.DescentSpeed`, jeweils begrenzt durch die verbleibende Distanz und fällt auf die Werte von `[General]` zurück. Es landet nie: Sein Lande-Callback erfasst ein Ziel, wenn es keins hat, und stoppt bei Erfolg die Landung, klettert zurück auf die Flugebene des Typs, hebt die Verbindung zum ersten Kontakt auf und greift an.
 - Ein Chrono-Warper unter dem Eisernen Vorhang zerquetscht sich nicht mehr an seiner Landezelle. Auf einem Wasserfeld schwimmt eine Einheit, die wegen Strommangels offline ist, nicht und eine `SpeedType=Hover` `JumpJet=` Einheit sinkt ohne den Eintrittstest (`0x718A66`).
 
-## Äquivalent <a id="equivalent"></a>
+## Äquivalent
 
 | Haken | Ares.dll | Name | Grund |
 |---|---|---|---|
@@ -83,7 +80,7 @@ Dies sind die Ares 3.0-Kampf-, Simulations- und INI-Hooks des Hook-Passes 2026-1
 | `0x643BB9` | `1002F890` | ProgressScreenClass_UpdateSingleProgressBar | the campaign meter row shows no colour scheme: DrawFill `0x643400` draws through the SPLDBR convert at `+0x74`, `+0x71` draws no outline in mode 0, and the label is empty (`app::loading::pump::render`) |
 | `0x55403D` | `1002F850` | LoadProgressMgr_Draw_SkipShadowOnNullString3 | the loading text draw adds its backing only behind laid-out glyphs, in every build (`app::loading::pump::render`); stock blends a box under an empty `GUI:LoadingEx` |
 
-## Nicht zutreffend <a id="not-applicable"></a>
+## Nicht zutreffend
 
 | Haken | Ares.dll | Name | Grund |
 |---|---|---|---|
@@ -94,7 +91,7 @@ Dies sind die Ares 3.0-Kampf-, Simulations- und INI-Hooks des Hook-Passes 2026-1
 | `0x474E8E` | `10067740` | INIClass_GetMovementZone | gleich |
 | `0x477007` | `10067760` | INIClass_GetSpeedType | gleich |
 
-## Rest <a id="residual"></a>
+## Rest
 
 | Haken | Ares.dll | Name | Grund |
 |---|---|---|---|
@@ -106,11 +103,10 @@ Hinweise zu den im Folgepass 2026-11-08 portierten Mechanismen:
 - Geländebrand: IsOnFire (`+0xCC`) auf `TerrainObjectState`, gespeichert und gehasht, wenn es eingestellt ist. Der Baum besitzt seine Feueranimationen (`AnimObject::owner_terrain`, die absolut gespeichert sind, da sich ein Baum nie bewegt); Der letzte Rückruf von SetOwnerObject ist Finish_Fire_Death, der Ablauf des Zeigers trennt sie und der tödliche Arm löscht ihre Schleifen (ClearLoopsForOwner `0x00422B80`). `Sparky=` (WarheadTypeClass+0x14A), `TreeFire=` und `TreeFlammability=` (Rules+0x588, Konstruktor 0.1) werden gelesen. Reste: Finish_Fire_Deaths Zerfall eines Null-Gesundheitsbaums ist unerreichbar (ein tödlicher Treffer zerstört den Baum im selben Aufruf); Die Ausbreitung erfolgt nach dem gesamten Bühnenschritt und nicht direkt nach der IsAnimated-Zeichnung, was sich nur bei einem animierten brennbaren Nicht-Spawner-Baum unterscheidet, der in diesem Frame seinen Mittelpunkt erreicht. Ein fehlender `TreeFire=`-Eintrag erstellt keine Animation, wenn native Indizes nicht aktiviert sind.
 - Bestandsbefund: Wenn ein Haus keine Art von Starteinheitenkandidaten hat, gibt Gamemds `GenerateStartingUnits` (`0x5D70F0`) false zurück und sein Aufrufer `Generate_Starting_Units` (`0x5D6D80`, der vt+0xCC-Aufruf nach `0x5D6F77`) kehrt sofort zurück, sodass spätere Häuser weder Einheiten noch Credits erhalten; VERA überspringt nur dieses Haus.
 
-## Tests <a id="tests"></a>
+## Tests
 
 `StartInMultiplayer.WithConst` hat `ares_start_with_const_places_a_construction_yard_for_the_base_unit` (`sim::scenario_bootstrap`); das Geländefeuer `ares_a_sparky_hit_sets_a_flammable_tree_alight_until_its_fire_anim_ends` und `ares_a_burning_tree_spreads_to_its_flammable_neighbours` (`sim::terrain_fire`); der HunterSeeker-Schritt `ares_hunter_seeker_detonates_and_descends_inside_its_proximities` (`sim::hunter_seeker`). `StartInMultiplayer.Types` hat `ares_start_in_multiplayer_types_replace_the_starting_candidates` und `ares_start_in_multiplayer_types_enter_the_unit_cost_average` (`sim::scenario_bootstrap`); die Dock-Reihe `ares_a_harrier_enters_its_listed_dock_and_keeps_select_elsewhere` (`sim::world::passenger_entry_tests`, Einzelhandel), die den Stock-Einzelhandelscheck ersetzt, bei dem ein Jet über dem Servicedepot mit NoEnter antwortet; der HunterSeeker-Flug `ares_hunter_seeker_climbs_and_descends_at_its_speeds` (`sim::movement::fly_height`) und `ares_hunter_seeker_skips_the_landing_callback` (`sim::world::fly_landing`).
 
 Die Laserwellen haben `ares_laser_wave_damages_its_cells_on_each_update_until_it_fades` (`sim::world::world_tests`, Einzelhandel) und `laser_wave_constructor_extends_its_beam_and_takes_its_type_size` (`sim::wave`).
 
 Der Ares Airburst hat `ares_airburst_sends_one_child_to_each_cell_within_the_spread` und `ares_splits_send_cluster_children_to_nearby_technos_or_random_cells` (`sim::combat::airburst`) und ersetzt damit die alte Prüfung, dass Ares kein Heck hat. Ares ersetzt zwei standardmäßige native Vergleiche: Das Band-11-Cell-Spread-Oracle und die Busy-Factory-Redirect-Zeilen laufen nur ohne Ares, und das Laser-Birth-Korpus überspringt seine Breiten- und Unterstützungsprüfungen unter Ares. Neben dem Ares-Verhalten gibt es eigene Tests (`ares_area_damage_walks_the_cell_spread_enumerator_ring_order`, `ares_busy_factory_exit_takes_another_type_that_can_build_the_product`, `ares_laser_thickness_sets_the_fire_at_and_spawn_laser_widths`).
-

@@ -4,16 +4,13 @@ title: "Ares 内置 AttachEffect"
 lang: zh-CN
 ---
 
-# Ares 内置 AttachEffect <a id="ares-builtin-attacheffect"></a>
-
-[English](../ares-attach-effect.md) · **简体中文** · [Deutsch](../de/ares-attach-effect.md)
+# Ares 内置 AttachEffect
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-
 当游戏玩Ares ([Ares](ares.md)) 时，每个构建都会运行普通的地面受害者和类型拥有的自身效果，具有有序的脚步速度、技术火力/装甲/ROF 和临时隐形能力。没有Ares的游戏就没有附件向量、更新、伤害预效或动画根。快照包含自动快照布局摘要中的新状态；旧的布局被拒绝。
 
-## 所有者和命令 <a id="owners-and-order"></a>
+## 所有者和命令
 
 保留的规则注册表拥有`AresWarheadRules`：EMP 和 AttachEffect 共享现有的 House 准入功能，而不是维护单独的副本。 WarheadExt 构造函数 `10051890` 提供默认值。读取器 `10058A50` 通过现有的 Ares 标量读取器和注册的 AnimType 查找按本机顺序读取 15 个 AttachEffect 键。丢失和无效的密钥保留实时值。 `AttachEffect.Damage`、`AttachEffect.DamageDelay` 和 `AttachEffect.Warhead`（`Misc/AttachEffect.cpp` 的残余损伤概念）在源代码中被注释掉，`10058A50` 中不存在；安装的 Ares 无法读取它们，因此随着时间的推移，附加效果不会造成任何伤害，并且 VERA 无法读取任何密钥。 `RuleSet` 项目配置；它的动画在模拟构建之前进入现有的资产闭合和物理框架绑定。
 
@@ -27,7 +24,7 @@ lang: zh-CN
 
 删除 `6F6AC9 -> 1004B140 -> 100588E0` 会破坏保留的动画并仅针对非空向量设置隐藏标志。默认效果保持暂停状态；那些带有 DiscardOnEntry 的被删除。技术析构函数 `6F4500 -> 10046FA0 -> 10042C30` 会销毁库存语音尾部之前的剩余动画。两者都重用现有的 Anim UnInit/expiry/sound/deferred-deletion 所有者。
 
-## 附着速度 <a id="attached-speed"></a>
+## 附着速度
 
 `GameEntity::recompute_ares_attached_stats`拥有原生`100460A0`的速度臂。它读取相同的有序实例向量。 `FootSpeedState` 将永久板条箱基线 (Ares TechnoExt+90) 与派生的 Foot+580 输出分开；只有它的方法才写那些私有字段。派生的缓存被保存并散列，并且规则绑定的快照恢复拒绝与其基线和保留效果不一致的缓存。自动布局摘要覆盖缓存。
 
@@ -41,7 +38,7 @@ lang: zh-CN
 
 在那些有界控件中，文本`0.2`存储`3FC9999999999999`；原始速度 10 变为 1，而不是 2。 prior1.2 crate 会降低速度2并在到期时恢复11。 Drive Process 和父 Bullet 是 Rust 生产集成检查，而不是本机移动距离黄金。父级 Airburst 爆炸先于其后来的子级风扇达到共享的预效果。未实现的Airburst风扇仍然是一个单独的射弹残留物；该链不制造它。
 
-## 附属火力 <a id="attached-firepower"></a>
+## 附属火力
 
 同一个 `100460A0` 所有者现在从永久 firepower-crate 基线 (Ext+80) 折叠 FirepowerMultiplier。每个有序条目都会在`10046180`处溢出binary64；这与 Foot 速度累加器保留的 x87 堆栈不同。 `CrateMultipliers` 私人拥有该基线和承诺的 Techno+160 输出。选择器和重复收件人检查读取基线，而现有的 FireAt 和 EstimateDamage 查询读取有效输出。 House 和 FIREPOWER 等级乘数仍保持其现有的下游顺序。没有第二个每次射击/目标扫描乘数或效果列表。
 
@@ -51,7 +48,7 @@ lang: zh-CN
 
 保存保留私有可选的派生火力值，并在恢复之前根据永久基线和规范有序条目对其进行验证。没有 Ares 的游戏会保留其哈希流；不同的有效值和基线值会添加仅限 Ares 的哈希记录。待删除参与者保留本机 DTOR 的不重新计算行为。
 
-## 证据和限制 <a id="evidence-and-limits"></a>
+## 证据和限制
 
 [Native controls](../tools/rules_oracle/ares_attach_effect.json) 和它们的 [reproducible harness](../tools/rules_oracle/ares_attach_effect.py) 执行六个历史记录：使用另一个源重复命中、外部动画指针到期、删除/unlimbo/析构函数、DiscardOnEntry、取消隐藏之前的新命中以及跨斗篷过渡的动画重置。最后两个作为一个增量批次执行，无需回放原始四个批次。 [metadata](../tools/rules_oracle/ares_attach_effect.meta.json) 固定Ares身份、执行入口点和明确的世界服务边界。动画内部 RNG、渲染、构造函数和 Detach 级联在此不是本机模拟的； Rust 集成分别锻炼了生产所有者。这些控制不支持整体模式或像素奇偶校验。
 
@@ -61,7 +58,7 @@ lang: zh-CN
 
 当前链允许禁用 TemporalHidesAnim 的效果。时间隐藏行为和空中半距离收集仍然是后期机制，而不是默默的纯视觉效果。他们的活跃调用者保持更广泛的兼容性目标开放。共享收集器保留其记录的分数距离舍入残差。除了实际的正持续时间访问之外，没有添加明确的 RNG 抽签或计时器；现有的 Anim 构造函数拥有自己的 RNG，同步 UnInit 拥有分离/到期工作。手动游戏接受仍有待确定。
 
-## 自身效果和临时隐形能力 <a id="self-effects-and-temporary-cloakability"></a>
+## 自身效果和临时隐形能力
 
 TechnoTypeExt的嵌入式描述符（构造函数`0x1003CA84`）使用相同的`ReadINI`阅读器（`0x10058A50`，调用者`0x1003E8D4`）作为弹头。保留的图层、默认值和注册的动画查找使用现有的规则所有者。 `Cloakable.Allowed` 默认为 true（`0x1003C9D7`，阅读`0x1003EBEF`）。
 
@@ -73,7 +70,7 @@ RecalculateStats (`0x100460A0`, cloak OR at `0x1004617D`) 将来自规范效应�
 
 这涵盖了非武装地面自我隐形路径。依赖于功率和仅部署的斗篷、自定义斗篷阶段/高度和声音覆盖、驱动程序丢失和 CloakSkipTimer 生成器、无源发电机高度准入以及构建斗篷 AI 仍然需要自己的链。使用这些机制的配置不会通过此更改建立为等效的。不增加新的RNG抽签；效果动画保留现有的构造函数并分离生命周期。
 
-## 附上重装时间 <a id="attached-reload-time"></a>
+## 附上重装时间
 
 同一附件所有者从共享描述符读取器（`0x10058AF4`，描述符+28）折叠`AttachEffect.ROFMultiplier`。安装的 Ares `TechnoExt::RecalculateStats` (`0x10046184..0x1004618B`) 从 1 开始，在每个有序因子后溢出 binary64，然后在 `0x10046130..0x10046134` 处提交 Ext+78。导出的值将被保存、散列并在恢复时根据规范条目进行检查。它使用现有的创建、到期和 DiscardOnEntry 重新计算边界，包括自身效果。
 

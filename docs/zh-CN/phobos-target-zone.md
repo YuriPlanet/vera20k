@@ -4,12 +4,9 @@ title: "可选的 Phobos 目标区域扫描"
 lang: zh-CN
 ---
 
-# 可选的 Phobos 目标区域扫描 <a id="optional-phobos-target-zone-scan"></a>
-
-[English](../phobos-target-zone.md) · **简体中文** · [Deutsch](../de/phobos-target-zone.md)
+# 可选的 Phobos 目标区域扫描
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 这个关键决定了寻找攻击目标的单位是否可以选择一个它无法到达的目标：穿过水面、爬上悬崖或在一个封闭的口袋里。它适用于每个版本：规则、模式或地图中的按键可在游戏中打开 Phobos ([the Phobos switch](phobos.md#the-phobos-switch))。
 
@@ -28,13 +25,13 @@ TargetZoneScanType=same  ; same, any or inrange
 
 来源：`TechnoTypeExt`读取密钥（`src/Ext/TechnoType/Body.cpp`），`TechnoExt::AllowedTargetByZone`（`src/Ext/Techno/Body.cpp`）从`src/Ext/Techno/Hooks.TargetEvaluation.cpp`中的钩子`TechnoClass_GreatestThreat_MapZoneSetContext`（0x6F9C67）和`TechnoClass_EvaluateObject_MapZone`（0x6F7E47）进行测试，替换了原来在0x6F7E47..0x6F7EA1处的测试`TechnoClass::Evaluate_Candidate`。
 
-## VERA20K 拥有它的地方 <a id="where-vera20k-owns-it"></a>
+## VERA20K 拥有它的地方
 
 - `rules/object_type.rs` — 每个类型的读取 (`TargetZoneScanType`)。
 - `rules/phobos_switch.rs` — Phobos是否播放 (`RuleSet::phobos`)。
 - `sim/combat/greatest_threat.rs` — 扫描每个对象时的区域测试 (`zone_admits`)。
 
-## 残差 <a id="residuals"></a>
+## 残差
 
 - Phobos 自己的攻击脚本操作进行了相同的测试，但未移植。
 - 对于`inrange`，没有武器的武器槽（没有武器的类型）会使单位跳过目标；Phobos会读取丢失的武器。

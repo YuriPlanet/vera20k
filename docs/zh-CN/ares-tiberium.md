@@ -4,12 +4,9 @@ title: "可选的Ares泰矿、矿石和收割机"
 lang: zh-CN
 ---
 
-# 可选的Ares泰矿、矿石和收割机 <a id="optional-ares-tiberium-ore-and-harvesters"></a>
-
-[English](../ares-tiberium.md) · **简体中文** · [Deutsch](../de/ares-tiberium.md)
+# 可选的Ares泰矿、矿石和收割机
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 当游戏玩Ares ([Ares](ares.md)) 时，每个构建都会让每个 `[Tiberiums]` 类型选择其伤害、治疗和连锁反应爆炸，使物体受到伤害、治愈、溢出并留下泰矿（并死成内脏），使 `ChainReaction=yes` 矿石爆炸，调整每种类型的收割机扫描，并让精炼厂将矿石存储在筒仓 (`Refinery.UseStorage`) 中。其他游戏保留库存矿物 Anim.Start (`0x00424CE0`)、Apply_area_damage Explodes tail (`0x0048A2D9`)、UnitClass::Death_Explosion (`0x00738680`)、Mission_Harvest 和奴隶矿工扫描。
 
@@ -57,7 +54,7 @@ TiberiumSpill=yes              ; its destruction spills the store too
 Message.SilosNeeded=MSG:Silos  ; read; its print is a client residual
 ```
 
-## VERA20K 拥有它的地方 <a id="where-vera20k-owns-it"></a>
+## VERA20K 拥有它的地方
 
 - `rules/ares_tiberium.rs`：TiberiumExt（`ExtMap.LoadFromINI @ 100508D0`，每个到达`TiberiumClass::ReadINI`出口，在处理类型的每次传递中保留），它的getter（`100507A0..100508B0`），RulesExt全局变量（`LoadBeforeTypeData @ 1002AB60`）和TechnoTypeExt键（`1003DFB0`）；弹头和动画只能查找读取。库存`Power=`、`[General]TiberiumHeal`、`TiberiumTransmogrify`（由`1002C990`清零）、`[CombatDamage]TiberiumExplosive`和TechnoType `TiberiumHeal=`在游戏中以Ares方式读取。 `RandomCrateMoney` 和`RepairStopOnInsufficientFunds` 与`rules/native_processing.rs` 中的其他RulesExt 控件一起使用。
 - `sim/anim_class.rs`：矿物Start的`Debris.Chance`抽签（`10050D50`，钩`424DD3`）及其`ExplosionDamage`/`ExplosionWarhead`（`10050DA0`，钩`424EC5`）。
@@ -71,7 +68,7 @@ Message.SilosNeeded=MSG:Silos  ; read; its print is a client residual
 
 - `sim/ares_tiberium_storage.rs`：炼油厂储存。 `AresTiberiumStorage`，保存在每个House的钱包（`sim/economy.rs`）中，拥有House商店（`+0x2FC`）和每个游戏内建筑物的商店（`+0x33C`）； Limbo 将建筑物的商店交还给`BuildingStorage`，其艺术（炼油厂层，`SiloDamage=` 框架）在众议院持有账本时读取账本。 `TechnoExt::DepositTiberium @ 10044230` 取代了炼油厂付款（`miner::pay_refinery_owner`：单位卸载，挂钩`73E4A2`，以及从机的`RefineTiberium @ 100461B0`，挂钩`522D75`）：净化器奖金，没有`Refinery.UseStorage`，通过Add_Credits 支付`ftol(amount * Value * IncomeMult)` 现金的原始金额，任何炼油厂**无分数**； `UseStorage` 精炼厂将原始金额交给 `GiveTiberium`，Ares 的 `10024290`（钩子 `4F9610`）使：得分 `ftol(amount * 5)`；一个战役或人类House将其地图上的`Storage=`建筑物按House+68顺序填充至可用容量（`+0x310`减去存储的总数；其余部分丢失），任何其他House都需要现金。一个开关就可以让商店活跃起来：游戏的金钱采用Ares形式（`RuleSet::ares_form`），存款、销售支出、合并、提款、溢出和下面的筒仓小马都要求它。每个版本还移植读取商店的库存武器，这在商店保持空的游戏中没有任何改变：Spend_Money 的流失（`0x004F97DD..0x004F9925`，每个 `ftol(Value * IncomeMult)` 的单个单位，多余的部分作为余额），Available_Money 的 `GetTotalAsInt(+0x2FC) * IncomeMult`（`0x004F6990`，`0x006C9600`），Added_To_Game 合并（`0x00502B83`）， Removed_From_Game 提款（`0x00502801..0x00502821`，由 Limbo 和 ChangeOwner 调用），以及通过 GiveTiberium 进行销售的商店付款（`0x0044A232..0x0044A285`、`production/production_sell.rs`）。 `[Basic] FillSilos=` (`Fill_In_Data 0x00684F02..0x00684F7C`, `sim/scenario_post_map.rs`) 通过 GiveTiberium 一次为每个 House 提供一个单位，而其起始资金（失去第一种类型的 `Value=` 一个单位的预算）超过该值，并且可用存储 (`0x004F69D0`) 保持正值：一场活动或人类 House 的筒仓已填满，任何其他 House 都将支付现金。每个 GiveTiberium 调用者都需要`Simulation::tiberium_gift`，它会选择Ares的尸体或库存尸体（FillSilos 每个 House 读取一次）。被摧毁的建筑物会失去其商店和房屋的每个插槽的`ceil`（`10023DA0`，钩子`441B30`，`combat/destruction_effects.rs`）；对于`TiberiumSpill`，每个单元都会绘制`RandomRanged(256, 768)`和一个方向绘制（`0x0049F420`，单元居中），并在那里生长一个槽位的泰矿。 `UpdateAllSilos @ 0x004F9970`仅标记`SiloDamage=`建筑物以进行重绘。筒仓老马（`10024AE0`、钩子`4F8C23`、`sim/house_eva.rs`）：当发言计时器到期时，在其存储总数的30内超过50个容量发言`EVA_SilosNeeded`并重新启动计时器。没有零售精炼厂设置`Refinery.UseStorage`，但是每个Ares建造的精炼厂存款现在都没有得分。
 
-## 钩子配置 <a id="hook-dispositions"></a>
+## 钩子配置
 
 | 钩 | Ares.dll | 名称 |处置 |
 |---|---|---|---|
@@ -86,7 +83,7 @@ Message.SilosNeeded=MSG:Silos  ; read; its print is a client residual
 | `44D755` | `10013FD0` | BuildingClass_GetPipFillLevel_Tiberium | BuildingClass_GetPipFillLevel_Tiberium剩余：存储点数（客户端） |
 | `709B4E` | `100148B0` | TechnoClass_DrawPipscale_SkipSkipTiberium | 剩余：存储点数（客户端） |
 
-## 未涵盖 <a id="not-covered"></a>
+## 未涵盖
 
 - 内脏合并（`UnitClass_UpdatePosition_Visceroid`，`1004C530`，在`UnitClass::PerCellProcess @ 0x00739EC0`中钩住`739F21`）：一个小内脏到达它正在前往的小内脏的单元格（其目的地），将其变成完全强度的`[General] LargeVisceroid`并UnInits本身。只有stock`UnitClass__UpdateVisceroid`（从`UnitClass::AI @ 0x007360C0`调用）给出了这样一个Destination的visceroid，而VERA没有它的端口，因此合并永远无法运行。零售业没有定义`SmallVisceroid=yes` 单位。
 - 存储点数（客户端）：`10013FD0`（钩子`44D755`）从`Storage=`上的商店填充建筑物的泰伯利亚矿点，或者从房屋的`GetStoragePercentage @ 0x004F6E70`填充没有存储的类型； `100148B0`（钩子`709B4E`）仅在带有`Storage=`的炼油厂或资源目的地上绘制泰伯利亚点刻度和`Refinery.UseStorage`（始终是其他建筑物）。 VERA 的点图（`app/presentation/ ui_overlays.rs`，库存`0x00709B61`）跳过构建泰矿点，并且底部填充读取货物包。仅对 UseStorage 可见。

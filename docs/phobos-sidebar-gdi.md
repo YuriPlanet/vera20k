@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Optional Phobos sidebar positions"
+lang: en
+---
+
 # Optional Phobos sidebar positions
 
 Build with `--features phobos` to choose the hardcoded sidebar coordinate

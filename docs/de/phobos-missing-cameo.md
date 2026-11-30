@@ -4,12 +4,9 @@ title: "Optionaler Phobos-Auftritt fehlt"
 lang: de
 ---
 
-# Optionaler Phobos-Auftritt fehlt <a id="optional-phobos-missing-cameo"></a>
-
-[English](../phobos-missing-cameo.md) · [简体中文](../zh-CN/phobos-missing-cameo.md) · **Deutsch**
+# Optionaler Phobos-Auftritt fehlt
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Erstellen Sie mit `--features phobos`, um den Platzhalter zu ersetzen, den die Seitenleiste für einen Typ anzeigt, dessen Cameo-Grafik fehlt.
 
@@ -30,13 +27,13 @@ Der PCX-Arm wird über den Schaftgriff gezogen, sodass zum Laden `XXICON.SHP` er
 
 Der Schlüssel gilt für TechnoType-Cameos und SuperWeaponType-Symbole; Phobos hakt beide `ReadINI`/`Load` Paare. Ein Typ, der über eine eigene Cameo-Grafik verfügt, ist nicht betroffen.
 
-## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
+## Wo VERA20K es besitzt
 
 - `rules/native_processing.rs`: Jeder Regeldurchgang liest `MissingCameo` vor seinen Typkörpern, wie es `RulesExt::ExtData::LoadBeforeTypeData` (`0x679A15`) über den 32-Byte-Puffer `PhobosFixedString` tut. Ein späterer Durchgang, dessen Wert leer ist, behält den früheren, und ein Szenario-Reset behält den Wert.
 - `rules/ruleset.rs`: `GeneralRules::missing_cameo`, veröffentlicht von diesem beibehaltenen Skalar und standardmäßig `DEFAULT_MISSING_CAMEO`. Offengelegt als `RuleSet::missing_cameo`.
 - `render/sidebar_cameo_atlas.rs`: `render_cameo` probiert zuerst die deklarierten, vom Bild abgeleiteten und älteren SHP-Kandidaten aus und erst dann `render_missing_cameo`; `render_superweapon_cameo` macht dasselbe für ein Symbol ohne `SidebarImage=`. `render_missing_cameo` wendet die beiden Arme oben an und `render_pcx_cameo` wird von Ares `CameoPCX` und diesem Schlüssel geteilt.
 
-## Reste <a id="residuals"></a>
+## Reste
 
 - Ein Build ohne diese Funktion behält das vorherige Verhalten bei: Ein Typ ohne Cameo-Grafik hat keinen Atlas-Eintrag und die Zelle bleibt im Hintergrund. Der standardmäßige `XXICON.SHP`-Fallback selbst wird nicht außerhalb des Phobos-Builds modelliert.
 - Der SHP-Arm läuft, wenn das Cameo eines Typs geladen wird, und gamemd behält dieses Handle (`+0x6F0`) bei späteren Durchgängen. Ein `MissingCameo=`, das nur eine spätere Ebene (die Modus-INI oder die Karte) setzt, kann daher Typen übersehen, deren Cameo früher geladen wurde. VERA20K zeichnet für jeden Typ den Endwert.

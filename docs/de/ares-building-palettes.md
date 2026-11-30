@@ -4,18 +4,15 @@ title: "SHP-Baupaletten pro Typ"
 lang: de
 ---
 
-# SHP-Baupaletten pro Typ <a id="per-type-shp-building-palettes"></a>
-
-[English](../ares-building-palettes.md) · [简体中文](../zh-CN/ares-building-palettes.md) · **Deutsch**
+# SHP-Baupaletten pro Typ
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 In einem Spiel, in dem [Ares](ares.md) (`RuleSet::ares`) spielt, lässt jeder Build jede erreichte TechnoType ART `Palette=`-Anfrage ihre eigene Palette für SHP-Körper und Gebäude-`Buildup=`-Rahmen laden. Ein Spiel ohne Ares behält die ursprüngliche Kompatibilitätsrichtlinie bei: Nur Typen, die die erste erfolgreich geladene benutzerdefinierte Gruppe anfordern, können diese Gruppe verwenden. Eine fehlgeschlagene Anfrage kann in keinem der Spiele eine gültige Anfrage überschatten oder deren Farben erben.
 
 Beim festen ART-Abschnitt handelt es sich um die beibehaltenen Regeln `Image=` des Typs, nicht um eine ART-Bildumleitung. Der native Reader behält die letzte nicht leere Anforderung über alle erreichten Regeldurchgänge hinweg bei, einschließlich einer Bildänderung, deren neue ART-Palette leer ist. Ein ausgelassener Regeltypabschnitt liest ihn nicht. `Palette=` ist ein Name ohne Erweiterung oder Theatersuffix; `Palette=custom` löst in einem gemäßigten Szenario `customtem.pal` auf. Der vorhandene native Namensleser mit Kapazität 32 und der PAL-Decoder werden wiederverwendet. Fehlende/ungültige Assets wählen den vorhandenen Fallback für die normale Palette aus. `TerrainPalette=yes` behält Vorrang für den Baukörper und MAKE.
 
-## Eigentum und Lebenszyklus <a id="ownership-and-lifecycle"></a>
+## Eigentum und Lebenszyklus
 
 Das ursprüngliche [reached binding mechanism](../tools/rules_oracle/techno_palette_binding.md) besitzt die Aufbewahrung: NativeRulesRegistryState projiziert die Bindung in den vorhandenen ObjectType. Sein `custom_palette_name()` ist die einzige Anforderungsquelle; Bei der ART-Installation und der Atlas-Aktualisierung wird das endgültige Image nicht erneut gelesen oder daraus abgeleitet. Das gemeinsam genutzte `RuleSet::load_extra_building_palette` löst einen angeforderten Namen auf oder wählt den ersten erfolgreich geladenen beibehaltenen Namen aus, wenn der Anrufer „Keine“ angibt. Sein optionales Argument „Angeforderter Name“ lässt unterschiedliche Gruppen nur zu, wenn Ares aktiviert ist. Es gibt eine Dateisuch-/Decoder-Implementierung für Kern und Client.
 
@@ -27,7 +24,7 @@ Der Palettenspeicher wächst über die frühere feste 256-Zeilen-Zuordnung hinau
 
 Das wgpu27-Ressourcenmodell bindet konkrete Texturansichten über ein [BindGroup](https://docs.rs/wgpu/27.0.1/wgpu/struct.BindGroup.html). Durch das Ersetzen der Zeilentextur werden daher residente Seitenbindungen neu erstellt. Durch das Beibehalten der Zeilennummern allein kann eine alte Bindung nicht auf den neuen Speicher umgeleitet werden. Die ausgewählte Höhe wird durch das tatsächliche Gerät [`max_texture_dimension_2d`](https://docs.rs/wgpu-types/27.0.1/wgpu_types/struct.Limits.html#structfield.max_texture_dimension_2d) begrenzt, nicht durch eine vermutete Adaptergrenze.
 
-## Einheimische Beweise und Grenzen <a id="native-evidence-and-boundaries"></a>
+## Einheimische Beweise und Grenzen
 
 Die ursprünglichen Befehlsidentitäten, aktiven Aufrufer und Reproduktionsbefehle werden im [binding reference](../tools/rules_oracle/techno_palette_binding.md) dokumentiert. TechnoType71582B..715852 liest ART Palette mit der Kapazität 0x20 und ruft 717820 auf. Nicht leere Namen der Gruppe von bind6263D0, einschließlich null für eine fehlgeschlagene Datei; Bei einem leeren Lesevorgang wird der Gruppenspeicher übersprungen. Palette Loader627590 erstellt kinospezifische Dateinamen. GetRemapColor705D70 liest die Gruppe des tatsächlichen Typs, während DrawSHP705EC7 TerrainPalette Vorrang einräumt.
 
@@ -35,7 +32,7 @@ Ares Hook715857 wird bei 715876 fortgesetzt und entfernt die ursprüngliche Besc
 
 Hierbei handelt es sich um Body/Caller- und Installed-Hook-Kontrollflussergebnisse. Es werden keine neuen nativen Arithmetikfunktionen, RNG-Zeichnungen, Timer-Schreibvorgänge oder Trennaufrufe eingeführt. Die PAL-Byte-Konvertierung bleibt beim vorhandenen getesteten Decoder bestehen. Der frühere ursprüngliche Cache-/Zähler-/Verlaufsrest für mehrere Namen bleibt erhalten: Diese Implementierung reproduziert nicht den Cache-Retirement717840, die Kardinalität historischer Namen oder das ursprüngliche Abbruchverhalten für mehrere erfolgreiche Gruppen in einem Spiel ohne Ares. Es wird auch nicht behauptet, dass zwei unterschiedliche historische Namen, die zu unterschiedlichen Zeiten an einen Typ gebunden sind, alle ursprünglich zwischengespeicherten Objekte behalten. Der ausgewählte Pfad ist der aktuell beibehaltene Body/MAKE und die vom Produzenten eingefrorenen DestroyAnim-Bindungen, einschließlich Leer-Lese-Aufbewahrung und Fallback bei fehlenden Dateien. Die native SAV-Interoperabilität bleibt außerhalb des Bereichs: Die vorhandene native benutzerdefinierte Gruppenlast kann Schema Null auswählen, während VERAs eigener Snapshot das ausgewählte Haus und die ausgewählte Gruppe beibehält.
 
-## Fokussierte Regressionen <a id="focused-regressions"></a>
+## Fokussierte Regressionen
 
 Ausführungsergebnisse sind gesondert zu melden; Im Folgenden handelt es sich um eine Regressionsabdeckung, nicht um eine Einzelhandels-/native Pixelparitätszertifizierung für die gesamte Szene.
 

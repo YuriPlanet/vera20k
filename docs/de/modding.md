@@ -4,16 +4,13 @@ title: "Modding VERA20k"
 lang: de
 ---
 
-# Modding VERA20k <a id="modding-vera20k"></a>
-
-[English](../modding.md) · [简体中文](../zh-CN/modding.md) · **Deutsch**
+# Modding VERA20k
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-
 VERA20k ist eine neue Spiel-Engine, die dieselben Dateien wie Red Alert 2: Yuri's Revenge liest. Es ist kein Patch für `gamemd.exe`. Mods stellen Datendateien bereit; VERA20k implementiert das Verhalten, das sie liest. Die Kompatibilität eines Mods hängt von den Schlüsseln, Assets und Erweiterungsfunktionen ab, die VERA20k unterstützt.
 
-## Wie es sich vom Original unterscheidet <a id="how-it-differs-from-the-original"></a>
+## Wie es sich vom Original unterscheidet
 
 | | Originalspiel | VERA20k |
 | --- | --- | --- |
@@ -27,7 +24,7 @@ VERA20k ist eine neue Spiel-Engine, die dieselben Dateien wie Red Alert 2: Yuri'
 
 Die Reichweite von Waffen und Wachen kann sich über die gesamte Karte erstrecken. VERA20k begrenzt die Anzahl der Objekte, die ein einzelner Regeleintrag gleichzeitig erstellen kann. `Cluster`, `ShrapnelCount` (in der Größe) und die Anzahl der Trümmer ist auf 256 und `SpawnsNumber` auf 128 begrenzt. Das Spiel begrenzt `CrateMinimum` und `CrateMaximum` auf 512 und `[AI] AIBaseSpacing` auf −16 bis 16 Zellen.
 
-## Was Sie können und was nicht <a id="what-you-can-and-cant-do"></a>
+## Was Sie können und was nicht
 
 **Du kannst:**
 
@@ -51,11 +48,11 @@ Die Reichweite von Waffen und Wachen kann sich über die gesamte Karte erstrecke
 - Fügen Sie neues Verhalten mit einem Skript oder Plugin hinzu. VERA20k hat keines von beidem, daher muss der Code geändert werden.
 - Spielen Sie ohne das Originalspiel.
 
-## Wohin die Dinge gehen <a id="where-things-go"></a>
+## Wohin die Dinge gehen
 
 VERA20k verwendet zwei Ordner: seinen eigenen Ordner und den Spieleordner. Ihre Mods werden im ersten Ordner abgelegt und der Spielordner wird nie geändert.
 
-### Der VERA20k-Ordner <a id="the-vera20k-folder"></a>
+### Der VERA20k-Ordner
 
 | System | Wo es ist |
 | --- | --- |
@@ -111,7 +108,7 @@ Es gelten weiterhin die eigenen Bedingungen eines Mods. Einige Autoren erlauben 
 | `mod.ini` | Bietet Anzeigeinformationen, Ressourcendateinamen und Erweiterungsanforderungen. Optional. |
 | `mod-files.txt` | Listet die Dateien des Mods auf, damit Spieler ihre Kopie überprüfen können. Das Spiel schreibt es für Sie: siehe [Check a mod's files](#check-a-mods-files). Optional. |
 
-#### Mods in Teilen verteilt <a id="mods-distributed-in-parts"></a>
+#### Mods in Teilen verteilt
 
 Legen Sie im Desktop-Spiel die Downloads für einen Mod in einem `Mods`-Ordnereintrag ab. Jeder Teil kann ein ZIP-Archiv oder ein Ordner sein, der die Dateien aus diesem Archiv enthält. Verwenden Sie beispielsweise bei Postleitzahlen `Mods/My Mod/01 Base.zip` und `Mods/My Mod/02 Patch.zip`. Falls bereits extrahiert, verwenden Sie `Mods/My Mod/01 Base/` und `Mods/My Mod/02 Patch/`.
 
@@ -214,13 +211,13 @@ Wenn Sie den Mod erstellt haben, klicken Sie in diesem Feld auf **Dateiliste ers
 
 Online-Spiele vertrauen niemals der Liste: Das Spiel vergleicht immer noch die Dateien selbst, wie [Playing with others](#playing-with-others) sagt.
 
-#### Wenn ein Mod nicht startet <a id="if-a-mod-doesnt-start"></a>
+#### Wenn ein Mod nicht startet
 
 - Wenn der Ordner nicht vorhanden ist oder die Mod eine neuere VERA20k benötigt, startet das Spiel ohne die Mod und sagt im Hauptmenü, warum. Um die Meldung zu stoppen, öffnen Sie Optionen, drücken Sie Mods, wählen Sie **Kein Mod** und drücken Sie **Diesen Mod verwenden**.
 - Wenn die Ladedeklarationen des Manifests ungültig sind, korrigieren Sie den benannten Eintrag und starten Sie neu. Wenn der Mod Ares erfordert, während die Einstellung auf „Aus“ steht, wählen Sie „Auto“ oder „Ein“ in den Spieloptionen, starten Sie neu und wählen Sie den Mod erneut aus. Durch die Ablehnung bleibt die gespeicherte Ares-Präferenz bestehen.
 - Wenn das Spiel mit einem Mod nicht gestartet werden kann, erfolgt der nächste Start ohne, sodass Sie immer wieder zum Menü zurückkehren. Starten Sie das Spiel noch einmal, um den Mod erneut auszuprobieren.
 
-### Der Spielordner <a id="the-game-folder"></a>
+### Der Spielordner
 
 Dies ist Ihr Ordner „Red Alert 2: Yuri's Revenge“, der die `.mix`-Dateien enthält. VERA20k liest es nur. Die Zeile `ra2_dir` in `config.toml` gibt an, wo es ist. Verwenden Sie dort Schrägstriche, auch unter Windows. Mit Backslashes kann das Spiel die Datei nicht lesen:
 
@@ -230,9 +227,9 @@ ra2_dir = "C:/Games/Red Alert 2"
 
 Sie müssen nichts in diesen Ordner einfügen. Eine Datei, die Sie dort ablegen, wie Sie es für das Originalspiel tun würden, wird mit jedem Mod und ohne einen verwendet.
 
-## Die Grundlagen <a id="the-basics"></a>
+## Die Grundlagen
 
-### Finden Sie heraus, was Sie ändern möchten <a id="find-what-to-change"></a>
+### Finden Sie heraus, was Sie ändern möchten
 
 Mods ändern die Einstellungen in den INI-Dateien des Spiels, also lesen Sie sie zunächst durch. Das meiste, was Sie brauchen, finden Sie in `rulesmd.ini` (Einheiten, Gebäude und Waffen) und `artmd.ini` (wie sie aussehen). [New Mod](#start-a-new-mod) kopiert diese und vier weitere für Sie in einen Mod-Ordner.
 
@@ -245,7 +242,7 @@ Kopieren Sie diejenigen, die Sie ändern möchten, in den Ordner Ihres Mods.
 
 [ModEnc](https://modenc.renegadeprojects.com/) erklärt, was die Tasten bewirken. Die Aktienauswahl lautet `rulesmd.ini` und `artmd.ini`; Andere Root-Namen benötigen eine Deklaration in `mod.ini`.
 
-### Ändern Sie eine Einheit <a id="change-a-unit"></a>
+### Ändern Sie eine Einheit
 
 Erstellen Sie einen Mod mit [New Mod](#start-a-new-mod), öffnen Sie dessen `rulesmd.ini` und suchen Sie den Abschnitt der Einheit, z. B. `[E1]` für den GI. Ändern Sie die gewünschten Schlüssel und lassen Sie den Rest unverändert. Dadurch wird der GI günstiger und robuster:
 
@@ -257,7 +254,7 @@ Strength=200
 
 Dann [pick the mod](#pick-a-mod). Wie im Originalspiel haben die eigenen Regeln einer Karte Vorrang vor denen des Mods.
 
-### Ersetzen Sie Kunst, Sounds, die KI oder die Hauptregeln <a id="replace-art-sounds-the-ai-or-the-main-rules"></a>
+### Ersetzen Sie Kunst, Sounds, die KI oder die Hauptregeln
 
 Legen Sie Ihre Version unter demselben Namen im Ordner Ihres Mods ab, z. B. `rulesmd.ini` oder `aimd.ini`. Um neue Einheiten, Gebäude oder Waffen hinzuzufügen, fügen Sie sie wie im Original zu `rulesmd.ini` und `artmd.ini` hinzu und legen Sie ihre Grafiken im selben Ordner ab. Ein Mod, der andere Root-Namen verwendet, deklariert diese in `[Files]`.
 
@@ -274,7 +271,7 @@ Dies funktioniert nur, solange der Ordner nichts anderes enthält, was das Spiel
 - Das Spiel liest die Dateien einmal, wenn es startet: Starten Sie es neu, nachdem Sie eine geändert haben. Jeder in einem Online-Match benötigt die gleichen Dateien, wie bei jedem Mod.
 - Wenn eine Datei nicht gelesen werden kann, benennt das Spiel sie, wenn ein Spiel beginnt. Repariere die Datei oder wähle einen anderen Mod.
 
-### Eine Karte hinzufügen <a id="add-a-map"></a>
+### Eine Karte hinzufügen
 
 Legen Sie Ihre `.yrm`-, `.map`- oder `.mpr`-Datei im Ordner `Maps` von VERA20k ab und starten Sie das Spiel neu, um sie in Skirmish zu finden. Skirmish findet auch lose Multiplayer-Dateien `.mpr` und `.yrm` direkt im Spielordner oder im Ordner des ausgewählten Mods. Legen Sie eine Karte, die einen bestimmten Mod benötigt, in den Ordner dieses Mods. Wie im Original kann eine Karte jede Regel für dieses Spiel ändern.
 
@@ -288,7 +285,7 @@ VERA20k unterstützt auch diese Karteneinstellungen:
 
 Wenn Sie einen Karteneditor oder ein Kartentool schreiben, enthält das [map format](map-format.md) die Details.
 
-### Wenn eine Änderung nicht funktioniert <a id="if-a-change-doesnt-work"></a>
+### Wenn eine Änderung nicht funktioniert
 
 - Starten Sie das Spiel neu und starten Sie ein neues Spiel. Ein geladener Speicher behält die Regeln bei, mit denen er gespeichert wurde.
 - Überprüfen Sie, ob das Spiel Ihren Mod verwendet. Das Hauptmenü zeigt seinen Namen und am Anfang von `logs/ra2.log` befindet sich eine Zeile, die mit `Mod in use:` beginnt.
@@ -302,7 +299,7 @@ Ein Match beginnt nur, wenn alle die gleiche VERA20k-Version und den gleichen Bu
 
 Quick Match bringt Sie mit jemandem zusammen, der die gleiche VERA20k-Version verwendet, sodass das Originalspiel ohne Geländeverformung, Superwaffenlimit oder Gebäudeproduktionswarteschlange gespielt wird. Wenn ein Mod verwendet wird, werden Sie aufgefordert, zuerst **Kein Mod** im Mods-Menü auszuwählen. Es benennt auch alle Dateien im Spielordner, die die ursprünglichen Regeln ändern, z. B. ein loses `rulesmd.ini` oder ein `expandmd99.mix`, ein alter Mod, der dort zurückgeblieben ist. Die dortigen Geländedateien spielen keine Rolle: Ihre Übereinstimmungen lesen das ursprüngliche Gelände.
 
-## Teilen Sie Ihren Mod <a id="sharing-your-mod"></a>
+## Teilen Sie Ihren Mod
 
 - Geben Sie den Leuten den Ordner Ihres Mods, der nur die Dateien enthält, die Sie erstellt oder geändert haben. Sie legen es in ihrem eigenen `Mods`-Ordner ab und wählen es im Mods-Menü aus.
 - Sagen Sie in `mod.ini`s `Terms=`, was andere mit Ihrer Arbeit machen dürfen. Das Mods-Menü zeigt es.
@@ -316,6 +313,6 @@ Quick Match bringt Sie mit jemandem zusammen, der die gleiche VERA20k-Version ve
 - [Interface layout](interface-layout.md): Gestalten Sie den Spielbildschirm mit `veraui.ini`.
 - [Ares](ares.md), [Phobos](phobos.md), [NPatch](npatch.md), [VeraX](verax.md) und [Kratos](kratos.md): Was jede Erweiterung abdeckt und wie man sie einschaltet oder VERA20k damit erstellt. Die offiziellen Downloads enthalten das gesamte Ares, das die Daten eines Spiels aktiviert, und keines der anderen. Kratos ist in den ersten Zügen: der Wechsel pro Spiel und der Liegendschuss-Offset.
 
-## Stimmt etwas nicht? <a id="something-wrong"></a>
+## Stimmt etwas nicht?
 
 Die Kampagnen sind noch nicht abgeschlossen, also testen Sie Ihren Mod im Scharmützel. Wenn ein Mod, der nur Datendateien verändert, hier anders aussieht oder abspielt als im Original, ist das ein Fehler. Sagen Sie es uns unter [Discord](https://discord.gg/kmjRUn5m5F) oder [open an issue](https://github.com/YuriPlanet/vera20k/issues).

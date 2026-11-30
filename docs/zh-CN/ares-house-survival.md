@@ -4,12 +4,9 @@ title: "可选的Ares之家生存"
 lang: zh-CN
 ---
 
-# 可选的Ares之家生存 <a id="optional-ares-house-survival"></a>
-
-[English](../ares-house-survival.md) · **简体中文** · [Deutsch](../de/ares-house-survival.md)
+# 可选的Ares之家生存
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 当游戏玩 Ares ([Ares](ares.md)) 时，每个版本都会运行此多人失败规则扩展。其他游戏保留零售三项`BaseUnit`总和及原厂正常游戏柜台测试。未加载 Ares DLL。
 

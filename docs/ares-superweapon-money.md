@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Superweapon Money.Amount"
+lang: en
+---
+
 # Superweapon Money.Amount
 
 Requires an explicit `--features ares` build. Default builds do not read or execute

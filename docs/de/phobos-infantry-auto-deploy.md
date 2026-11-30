@@ -4,12 +4,9 @@ title: "Optionales Phobos InfantryAutoDeploy"
 lang: de
 ---
 
-# Optionales Phobos InfantryAutoDeploy <a id="optional-phobos-infantryautodeploy"></a>
-
-[English](../phobos-infantry-auto-deploy.md) · [简体中文](../zh-CN/phobos-infantry-auto-deploy.md) · **Deutsch**
+# Optionales Phobos InfantryAutoDeploy
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Erstellen Sie mit `--features phobos`, um computergesteuerte GI-ähnliche Infanterie bei einem Angriff einzusetzen, wie sie es in Alarmstufe Rot 2 getan haben.
 
@@ -27,13 +24,13 @@ Dieser Arm hält die Tore des Eingeborenen unverändert: ein Computerhaus (`0x00
 
 Quelle: `src/Ext/Infantry/Hooks.cpp`, `src/Ext/InfantryType/Body.cpp` und `src/Ext/Rules/Body.cpp` (von TaranDahl).
 
-## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
+## Wo VERA20K es besitzt
 
 - `rules/ruleset.rs` — `[General] InfantryAutoDeploy` und `RuleSet::infantry_auto_deploy_for`.
 - `rules/object_type.rs` – der Schlüssel pro Typ, nur für `InfantryTypes` lesbar.
 - `sim/movement/foot_approach.rs` – `approach_target` gibt `approach_infantry_deploy_arm` ein, den einen Port von `0x00522378..0x005224C6`, den der Retail-Doing-Eintrag 27..30 ebenfalls verwendet, nach dem Fußkörper, wenn der Schlüssel als wahr aufgelöst wird.
 
-## Reste <a id="residuals"></a>
+## Reste
 
 - Die Bereitstellungsanforderung selbst gehört dem vorhandenen `Do_Action(27)`-Eigentümer. Der Arm entscheidet nur, wann er fragt.
 - Ein Test der Einzelhandelsregeln treibt den Einsatz eines stillen Computer-GI voran; Der bewegliche Arm (Stop, Pending Deploy, RandomRanged) folgt den genannten Anweisungen ohne Test.

@@ -4,18 +4,13 @@ title: "WASM-Online-Anpassung"
 lang: de
 ---
 
-# WASM-Online-Anpassung <a id="wasm-联机适配"></a>
-
-[English](../wasm-net.en.md) · [简体中文](../wasm-net.md) · **Deutsch**
+# WASM-Online-Anpassung
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-
-[简体中文](wasm-net.md) | [English](wasm-net.en.md)
-
 `wasm-net` Zugriff auf die vorhandene Online-Lobby und das UDP-Relay für die Browserversion hinzufügen. Standard-Builds, Desktop-Netzwerke und eigenständige Pakete, bei denen nur `wasm` aktiviert ist, verwenden weiterhin den ursprünglichen Pfad. Die Zugriffsmethode ist eine transparente Konvertierung zwischen WS und UDP: Der ursprüngliche Lobby- und Relay-Server, das Nachrichtenformat, das Ticket, die Hop-by-Hop-Authentifizierung, ACK, die zuverlässige Nachricht und das Befehlssequenzierungsprotokoll werden nicht geändert.
 
-## Bauen und Adressieren <a id="构建和地址"></a>
+## Bauen und Adressieren
 
 Verwenden Sie [WASM-Buildanforderungen](wasm.zh-CN.md#构建), um das Rust-Ziel und die wasm-bindgen-CLI entsprechend der Sperrdatei zu installieren, und führen Sie dann Folgendes aus:
 
@@ -39,7 +34,7 @@ Beide Modi werden an `target/wasm-dist/` ausgegeben, und `--profile release` kan
 
 Die standardmäßigen zwei WS-Adressen sind `wss://wss.vera20k.com/game/primary/<relay>` und `wss://wss.vera20k.com/game/alternate/<relay>`, wobei `<relay>` der IPv4:Port des Tickets ist. Lobby Fetch verwendet HTTPS `/v1/*` derselben Autorität (lokales `ws:` entspricht `http:`). Es gibt keine Laufzeitadresseneinstellungen, localStorage oder Seitendomänen-Fallbacks. Der Standarddomänenname ist lediglich eine Build-Konvention und bedeutet nicht, dass der Dienst bereitgestellt wurde. `WS_PROXY_URL` ändert nichts an dem von der Lobby ausgegebenen `RelayGrant.address`; Das Relais wird durch diese Adresse bestimmt.
 
-## LAN (`wasm-lan`) <a id="局域网c20"></a>
+## LAN (`wasm-lan`)
 
 `python3 tools/wasm/build.py --network --lan` Erstellt das Paket `wasm-lan` und verpackt zusätzlich [`lan_rtc.js`](../tools/wasm/lan_rtc.js). Diese Funktion basiert auf `wasm-net` und verwendet dasselbe `WS_PROXY_URL`; Wenn es nicht aktiviert ist, wird im LAN-Menü weiterhin „Nicht unterstützt“ angezeigt. Die Webversion des LAN ist nur zwischen Browsern verbunden und kommuniziert nicht mit dem Desktop (auch die Build-Identität ist unterschiedlich).
 
@@ -49,7 +44,7 @@ Der `/lan/signal` des Gateways koordiniert nur Handshakes: Gruppen nach öffentl
 
 Durch die Signaltrennung wird der verbundene DataChannel nicht geschlossen. Beim erneuten Verbinden wird die ursprüngliche virtuelle Adresse abgefragt; Ändert sich die virtuelle Adresse, wird sie als neue LAN-Identität betrachtet. Der Browser verwendet standardmäßig mDNS, um die LAN-IP auszublenden. Netzwerke, die AP-Isolierung ermöglichen oder Multicast blockieren, sind möglicherweise nicht direkt verbunden. In diesem Fall kann `VERA_LAN_STUN` auf dem Gateway konfiguriert werden. TURN wird nicht bereitgestellt, da TURN den Spielverkehr weiterleitet. Ein Browser, der IPv4 ausführt, und ein Browser, der IPv6 im selben Netzwerk ausführt, werden in verschiedene Gruppen unterteilt.
 
-## Zusammenstellungsisolation <a id="编译隔离"></a>
+## Zusammenstellungsisolation
 
 Das `wasm-net` der Wurzelkiste ermöglicht `wasm` und das `wasm-net` des Kerns; core fügt die optionale Abhängigkeit `wasm-bindgen` unter dem Browserziel hinzu. Der Browser-Netzwerkzweig des Produktionscodes prüft außerdem Folgendes:
 
@@ -66,7 +61,7 @@ Das `wasm-net` der Wurzelkiste ermöglicht `wasm` und das `wasm-net` des Kerns; 
 
 Der unabhängige manuelle WASM-Workflow umfasst eigenständige bzw. vernetzte Versionen; Der Desktop-Workflow fügt keine Gateway- oder Knotenabhängigkeiten hinzu. Das Gateway befindet sich unter [`tools/wasm/gateway`](../tools/wasm/gateway/README.zh-CN.md), wird unabhängig installiert und ausgeführt und ist nicht Teil des Rust-Arbeitsbereichs.
 
-## Übertragung und Service <a id="传输和服务"></a>
+## Übertragung und Service
 
 ```text
 现有在线大厅逻辑 → Fetch → 网关 /v1/* → 原 HTTPS 大厅
@@ -81,9 +76,9 @@ Jede WS-Verbindung belegt einen exklusiven verbundenen UDP-Socket. Der Quellport
 
 `/v1/*` Der Proxy behält die vorhandene Methode, den Pfad, die Autorisierung und die Anforderungsheader bei, die gesendet werden, wenn sich das Spiel anmeldet ((`Vera-Version`, `Vera-Build`, `Vera-Quick-Match`, `Vera-Host-Handover`, `Vera-Watch-AI`, `Vera-Language` und `Vera-Changes`; siehe [Lobby-Protokoll](lobby-protocol.md#sign-in-headers)), den Anforderungstext, den Statuscode und den Antworttext und analysiert oder schreibt das Spiel nicht neu JSON oder versuchen Sie es im Namen des Clients erneut. Ursprungsübergreifendes CORS wird vom Gateway verwaltet, und die ursprüngliche Lobby muss keine Optionen hinzufügen. Der HTTP-Teil des Gateways verarbeitet den Träger und die Antwort, die das Ticket und den Paketschlüssel enthält, der innerhalb der Vertrauensgrenze der Lobby-Anmeldeinformationen liegt; Die von ihm weitergeleiteten Spiel-Datagramme werden auf Hop-Basis authentifiziert, sind jedoch nicht verschlüsselt. Es erfordert keinen Relay-Signaturschlüssel, protokolliert keine Anmeldeinformationen und liest keine Einzelhandelsressourcen.
 
-## Kundengrenze <a id="客户端边界"></a>
+## Kundengrenze
 
-### Steckdosen und Wiederherstellung <a id="socket-和恢复"></a>
+### Steckdosen und Wiederherstellung
 
 [`web_socket.rs`](../src/net/web_socket.rs) ersetzt nur den privaten physischen Socket von `UdpIo` und behält die `LanUdpTransport`-Schnittstelle und die ursprüngliche Protokollwarteschlange bei. `bind` Erstellt nur ein logisches Handle und öffnet WS erst, wenn der ursprüngliche Besitzer die Relay-Gewährung akzeptiert; Das LAN-Menü kann übrigens keine Verbindung zum Remote-Agenten herstellen (`wasm-lan` stellt nur eine Verbindung zur Signalisierung her, siehe oben). Die Sende- und Empfangsendpunkte sind an diese Bewilligung gebunden und verwenden nicht das „letzte Sendeziel“, um auf die Quelle zu schließen.
 
@@ -93,7 +88,7 @@ Stellen Sie die Verbindung wieder her, wenn die physische Verbindung fehlschläg
 
 Die Spielschleife nimmt nur die empfangenen Datagramme zwischen Frames heraus, daher zeichnet `network.js` die Ankunftszeit jeder Nachricht auf und der Socket gibt sie als Empfangszeit an die Relay-Sitzung weiter (Adaptive-Transport-Spezifikation §6.5). Die Frame-Zeit geht nicht in die RTT, Paketverlustbestimmung und JITTERY ein. Wenn der Browser Worker zulässt, erstellt `network.js` inline einen dedizierten Worker, der den WebSocket hält und die Ankunftszeit jeder Nachricht in seinem eigenen Thread aufzeichnet, sodass lange Frames im Seitenthread den Zeitstempel nicht verzögern; Der Worker verschiebt nur Bytes und meldet den Senderückstand, und alle Obergrenzen, Wiederverbindungs- und Routingregeln sind weiterhin `network.js`. Wenn kein Worker vorhanden ist, wird der Socket im Seitenthread geöffnet. Das Protokoll selbst, seine Sendungen und Heartbeats laufen weiterhin im Seitenthread. Die Browser-Relay-Sitzung markiert diesen Hop auch als Streaming (`ClientSession::use_stream_transport`): Auf WebSocket wird die Upstream-Kopie des Paketverluststatus erst nach dem Originalpaket in die Warteschlange gestellt, sodass sie nicht mehr gesendet wird; Daten, die vom Gateway verworfen wurden oder im UDP-Segment verloren gingen, werden durch die erneute RTO-Übertragung wiederhergestellt. Die Downlink-Strategie des Relays bleibt unverändert.
 
-### Lobby-Aktuator <a id="大厅执行器"></a>
+### Lobby-Aktuator
 
 [`http.rs`](../src/app/shell_wol/live_service/http.rs)s `serial_driver!` behält eine Kopie des seriellen Kontrollflusses bei: native wird in die ursprüngliche Synchronisationsfunktion und das Blockieren von ureq erweitert, und der Browserzweig wird in asynchrone Funktionen erweitert; `platform_await!` bestimmt nur das Plattform-Warteformular. Es gibt keine Einführung von asynchronen Executoren auf dem Desktop, kein Kopieren eines anderen Satzes von Token, Cursorn, Active_Match, Batch-Deduplizierung, Wiederaufnahme oder Bereinigung von Zustandsmaschinen.
 
@@ -101,7 +96,7 @@ Browser-E/A erfolgt bei [`http/browser.rs`](../src/app/shell_wol/live_service/ht
 
 Laden Sie die Karte herunter und verwenden Sie das Verifizierungs- und Cache-Kontingent von `map::source` erneut. Nur der Browser-Netzwerkzweig verbindet Festplattenvorgänge mit dem vorhandenen Speicherdateisystem, schreibt nach vollständiger Überprüfung atomar und verwendet weiterhin `/saves` für die Persistenz. Die aktive Karte bleibt durch die gemeinsame Lease erhalten und kann erst entfernt werden, wenn der letzte Verbraucher freigegeben wird. Der Desktop verwendet weiterhin die ursprüngliche Dateisperre und den temporären Dateifreigabeprozess.
 
-### Beim Laden wird eine Ereignisschleife erzeugt <a id="加载期间让出事件循环"></a>
+### Beim Laden wird eine Ereignisschleife erzeugt
 
 Das Online-Laden ist bereits im Browser-Netzwerkzweig `FreshMapLoadJob` Fortsetzung verfügbar. `LoadingNetworkService::milestone` Nachdem Sie das Netzwerk einmal versorgt haben, verzögern Sie den ACK-Entleervorgang, bis die Pumpe anschließend geladen wird. Das gleiche `LanService` spart die Wartezeit und kopiert nicht die Transport- oder zuverlässige Warteschlange.
 
@@ -109,7 +104,7 @@ Beim Warten werden immer noch die ursprünglichen Grenzen „Warteschlange über
 
 Die entsprechenden Eigentümer sind [`lan_service/loading.rs`](../src/app/lan_service/loading.rs) und [`loading/pump.rs`](../src/app/loading/pump.rs). Was sich hier ändert, ist die Browserplanung. Die ursprüngliche Regellesung, die Initialisierungssequenz, die Simulationsmathematik und der RNG werden als Anpassungsziele nicht verändert.
 
-## Authentifizierung und Einschränkungen <a id="验证和限制"></a>
+## Authentifizierung und Einschränkungen
 
 Richtungskontrolleingang:
 

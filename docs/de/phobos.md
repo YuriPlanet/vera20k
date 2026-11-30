@@ -4,16 +4,13 @@ title: "Optionale Phobos-Kompatibilität"
 lang: de
 ---
 
-# Optionale Phobos-Kompatibilität <a id="optional-phobos-compatibility"></a>
-
-[English](../phobos.md) · [简体中文](../zh-CN/phobos.md) · **Deutsch**
+# Optionale Phobos-Kompatibilität
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-
 VERA20K kann teilweise Rust-native Unterstützung für einige Phobos-Erweiterungen einbauen. Es lädt nicht die Phobos-DLL und bietet keine allgemeine Mod-Unterstützung.
 
-## Der Phobos-Schalter <a id="the-phobos-switch"></a>
+## Der Phobos-Schalter
 
 Vier dieser Erweiterungen sind in jedem Build enthalten, auch im Release-Build, und spielen in einem Spiel, dessen Regeln, Modus oder Karte einen ihrer Schlüssel enthalten. Ein solcher Schlüssel schaltet Phobos für dieses Spiel ein, wie es das Laden von Phobos.dll tun würde, und das Protokoll des Spiels benennt es, z. B. `Phobos plays in this game: [GlobalControls] ForbidParallelAIQueues.Building is a Phobos key`. `AllowParallelAIQueues`, das auch Ares liest, schaltet keine der Erweiterungen ein. Einzelhandelsdaten enthalten keinen solchen Schlüssel, daher wird ein Einzelhandelsspiel wie das Original abgespielt. Ein Speichern, eine Wiedergabe und jeder Spieler in einem Online-Spiel erreicht die gleiche Antwort mit den gleichen Regeln, dem gleichen Modus und der gleichen Karte ([Networking](Networking.md)). Die vier sind:
 
@@ -74,7 +71,7 @@ Unterstützte Erweiterungen:
 - [Semantic locomotor aliases](phobos-locomotor-aliases.md) (`Locomotor=Drive` und Freunde neben den verklammerten CLSIDs)
 - [Airstrike target eligibility](phobos-airstrike-targets.md) (`AllowAirstrike` pro TechnoType, `AirstrikeTargets` pro Sprengkopf und Objektziele für Nicht-Gebäude)
 
-## Originalprojekt und Autoren <a id="original-project-and-authors"></a>
+## Originalprojekt und Autoren
 
 VERA20K implementiert das Verhalten in Rust. Es lädt weder `Phobos.dll` noch importiert es den Phobos C++-Quellcode und verteilt keine Phobos-Binärdateien weiter. Die auf diesen Seiten zitierten einheimischen Identitäten sind die auf jeder Seite genannten Phobos-Quellen.
 
@@ -122,7 +119,7 @@ Die hier portierten Funktionen stammen aus:
 - AttachEffect – **Starkku**, mit Zielfilterung **Flactine** und Attach-Event 606 **FS-21**.
 - Kritische Treffer – **Starkku** (Logik), **AutoGavy** (Kritischer Sprengkopf) und **Trsdy** (Schild `ImmuneToCrit`).
 
-## VERA20K-Portierungsguthaben <a id="vera20k-porting-credits"></a>
+## VERA20K-Portierungsguthaben
 
 Bei den Rust-Ports handelt es sich um einzelne VERA20K-Beiträge; GitHub-Benutzernamen benennen die zusammengeführten Pull-Anfragen, die jede Kette trugen:
 

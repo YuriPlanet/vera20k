@@ -4,16 +4,13 @@ title: "Ares-Seitenleiste, String-Tabelle und Schnittstellen-Hooks"
 lang: de
 ---
 
-# Ares-Seitenleiste, String-Tabelle und Schnittstellen-Hooks <a id="ares-sidebar-string-table-and-interface-hooks"></a>
-
-[English](../ares-sidebar-ui-hooks.md) · [简体中文](../zh-CN/ares-sidebar-ui-hooks.md) · **Deutsch**
+# Ares-Seitenleiste, String-Tabelle und Schnittstellen-Hooks
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-
 Diese 72 Ares 3.0-Hooks stammen von `Ext/Rules/Hooks.CameoList.cpp`, `Ext/Rules/Hooks.Selects.cpp`, `Misc/Gadgets.cpp`, `Misc/CSFLoader.cpp`, `Misc/Interface.cpp` und `Misc/Interface.PlayerColors.cpp`. Die meisten davon ändern das Verhalten der eigenen Seitenleiste, Gadgets und Win32-Dialoge von gamemd. VERA20K zeichnet seine eigene Seitenleiste und Shell, daher wird jeder Hook aufgelistet, was er für einen Spieler ändert und wo die Engine das macht. Jede mit „Portiert“ gekennzeichnete Zeile nimmt in jedem Build ihre Ares-Form an, wenn Ares im Spiel spielt (`RuleSet::ares`, [Ares](ares.md)); Andere Spiele behalten das Vanilla-Verhalten bei.
 
-## Portiert <a id="ported"></a>
+## Portiert
 
 - **Kein Cameo-Limit und Ares' eigene Cameo-Liste** (`SidebarClass_AddCameo_SkipSizeCheck` 0x6A63B7, `StripClass_AddCameo_ReplaceItAll` 0x6A8710, `SidebarClass_FlashCameo` 0x6AC6D9, `StripClass_RecheckCameos` 0x6AA600): Ein Ares-Spiel lehnt niemals einen Cameo aufgrund der Größe seines Streifens ab (`strip_rejects_entry`), scannt den gesamten Streifen, wenn ein Auslöser einen Cameo-Auftritt auslöst (`flash_scan_limit`), fügt mit `std::lower_bound` ein (eine Gleichheitstaste wird nach dem vorhandenen Cameo, `cameo_lower_bound`, eingegeben) und berechnet die obere Reihe neu, indem das alte obere Cameo anstelle der nativen `TopRow` Anpassung (`CameoStrips::retain`) erneut angezeigt wird. Alles in `src/ui/sidebar/cameo_order.rs`; Die Grenze für die gespeicherte Befehl liegt in `src/app/sidebar_projection.rs`.
 - **Umschalt-Klick stellt fünf in die Warteschlange** (`SelectClass_ProcessInput_ProduceUnsuspended` 0x6AB773): `produce_copies` in `src/app/input/sidebar_eva.rs`, verwendet von `sidebar_cameo_press` in `src/app/input/dispatch.rs`. Die Umschalt-Klick-Stapelwarteschlange auf der Seite „Optionen“ behält ihren eigenen Zähler bei, wenn sie aktiviert ist. ein gehaltener Build, ein fertiger Build und die Strukturstreifen behalten ihr einzelnes Ereignis.
@@ -22,12 +19,12 @@ Diese 72 Ares 3.0-Hooks stammen von `Ext/Rules/Hooks.CameoList.cpp`, `Ext/Rules/
 
 - **Scharmützel allein** (`Ares_AllowSinglePlay` 0x6AD0ED, Ares.dll 10003AD0): In einem Frontend spielt Ares mit, Start überspringt nach der Kapazitätsprüfung die Tore „mindestens zwei Spieler“ und „mehr als ein Team“, wie es `[VERA] SoloSkirmish=` tut (`start_skips_side_gates` in `src/ui/skirmish_shell/state/launch.rs`). Die Regeln des Frontends entscheiden, sodass eine Karte, deren eigene Schlüssel Ares einschalten, die Tore behält.
 
-## Reste <a id="residuals"></a>
+## Reste
 
 - **R1, Konfiguration des Ares-Kampagnenmenüs.** Auslöser: uimd.ini `[UISettings]` `CampaignList`, `CampaignListSize`, `ShowSummary`, `ShowDebugCampaigns`, `Campaign1` bis `Campaign4` mit `.Image`, `.Palette`, `.Subline`, `.Tooltip` und den Regelkampagnenschlüsseln `DebugOnly`, `HoverSound`, `Summary`. Effekt: Bis zu vier Embleme mit eigener Grafik, Beschriftungen und Kampagnen (die Ares-Standardeinstellungen sind „Alliiert“ und „Sowjetisch“, wie in der Engine, wobei die Trefferbereiche des Emblems vier Fünftel so breit sind) oder eine Liste aller Kampagnen mit einer Zusammenfassung, einem Hover-Sound und einer Play-Taste. Warum öffnen: Es benötigt einen uimd.ini `[UISettings]` Reader, eine Kampagnenerweiterung, einen Shell-Status für vier Embleme (`CampaignSide` hat zwei feste Varianten über sieben Dateien, einschließlich der Erfassungsdiagnose) und eine Listenseite; es existiert noch keines.
 - **R2, unbegrenzte Spielerfarben.** Auslöser: uimd.ini `[Colors]` `Count` über 8 (bis zu 16), `Slot%d.ColorScheme`, `.Tooltip`, `.DisplayColor` und die Tasten `Observer.*`. Wirkung: Die Lobby bietet `Count` Farben an, die nach dem Namen des Schemas ausgewählt werden, zufällige Farben werden aus `Count` gezogen, der Beobachter nimmt die Farbe `Count` und `SessionClass` ordnet einen Farbslot einem `[Colors]` Schema anhand des Namens zu. Warum öffnen: Es existiert kein uimd.ini-Leser und die eigene Liste der Engine weicht von der Nummerierung von Ares ab. VERAs Lobbys listen bis zu dreißig Farben aus den Regeln auf: `[SkirmishColors]` ([lobby player colours](skirmish-colors.md)): Die ersten acht behalten die Priorität 0..=7, der Beobachter behält 8, die anderen nehmen 9..=30 und eine zufällige Farbe bleibt in den ersten acht, während eine frei ist. Ares nummeriert seine Slots mit 0..`Count`-1, gibt dem Beobachter `Count` und zieht aus allen eine zufällige Farbe. Ohne uimd.ini `[Colors]` Abschnitt entsprechen die Standardeinstellungen von Ares den ersten acht Farben der Engine und jede Farbreihe darunter gilt für sie.
 
-## Dispositionen <a id="dispositions"></a>
+## Dispositionen
 
 | Haken | Ares.dll | Name | Quelle | Disposition | Grund oder Motorort |
 |---|---|---|---|---|---|

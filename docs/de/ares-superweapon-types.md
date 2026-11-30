@@ -4,12 +4,9 @@ title: "Optionale Ares-Handler für die Standardmodelle Chronosphere, Nuke, Domi
 lang: de
 ---
 
-# Optionale Ares-Handler für die Standardmodelle Chronosphere, Nuke, Dominator und Genetic Mutator <a id="optional-ares-handlers-for-the-stock-chronosphere-nuke-dominator-and-genetic-mutator"></a>
-
-[English](../ares-superweapon-types.md) · [简体中文](../zh-CN/ares-superweapon-types.md) · **Deutsch**
+# Optionale Ares-Handler für die Standardmodelle Chronosphere, Nuke, Dominator und Genetic Mutator
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Ein Spiel, das `ares.mix` ausliefert, liest und spielt diese Tasten in jedem Build ([Ares](ares.md)); Andere Spiele behalten die ursprünglichen Superwaffen.
 
@@ -48,41 +45,41 @@ Mutate.KillNatural=no
 
 Die Ports folgen den installierten Ares 3.0-Körpern, die neben den Rust (`Misc/SWTypes/`-Handlern und den `Ext/SWType`-Hooks aufgeführt sind); Es ist keine Ares-DLL geladen.
 
-## Die Weiterleitung <a id="the-redirect"></a>
+## Die Weiterleitung
 
 In einem Ares-Spiel werden die Standard-Handler `Type=` ChronoSphere, ChronoWarp, MultiMissile, PsychicDominator und GeneticConverter an ihre NewSWType-Handler übergeben, beim Versand wird [the common keys](ares-superweapon-common.md) eingeführt: Initialize jedes Handlers legt seine Standardwerte beim ersten Regeldurchgang mit dem Abschnitt fest, LoadFromINI liest seine Schlüssel, die benutzerdefinierte Aktion ersetzt `Action=`, `PreClick`/`PostClick` von den Flags des Handlers und `PreDependent` ist -1. Sein Activate ersetzt das serienmäßige Launch-Gehäuse; Eine verweigerte Aktivierung (der ChronoWarp ohne ChronoSphere-Quelle, der Nuke ohne Silo oder Nutzlast) schlägt in das Standardgehäuse durch. Der gemeinsame Launch zählt dann den Schuss, spielt den `EVA.Activated` des Typs ab, legt `Money.Amount` fest, erstellt `SW.Animation`, spielt `SW.Sound`, löst das Radarereignis aus und druckt jeweils `Message.Launch`, sofern die Flags ihn nicht überspringen, und merkt sich den letzten Super des Hauses (SWLastIndex), den ein PostClick-Super als Quelle verwendet.
 
 Der Eiserne Vorhang und der Force Shield behalten ihre Lagerbestände. Die Paradrops, Spy Plane, Lightning Storm und Psychic Reveal nutzen ihre Ares-Weiterleitungen.
 
-## Psychische Enthüllung <a id="psychic-reveal"></a>
+## Psychische Enthüllung
 
 Ein Ares `Type=PsychicReveal` verwendet `SW.Range` sowohl für seinen Zielcursor als auch für den Bereich, den er erkundet. Ein einzelner positiver Wert ergibt einen Kreis um das Ziel, und eine Breite und eine positive Höhe ergeben ein Rechteck. `SW.Range=-1` enthüllt die spielbare Karte direkt im Cameo-Auftritt. Ein fehlender Bereich oder `SW.Range=-1,-1` verwendet `[CombatDamage] PsychicRevealRadius`, begrenzt auf 10.
 
-## Chronosphäre <a id="chronosphere"></a>
+## Chronosphäre
 
 Die ChronoSphere speichert die Zelle und führt eine Schleife mit `SW.Animation` (sonst `ChronoPlacement=`) `SW.AnimationHeight` (Standard 5) durch, die dem Team des Eigentümers angezeigt wird. Der Klick des Spielers wählt `SW.PostDependent` aus, wenn er einen ChronoWarp benennt, andernfalls den ersten ChronoWarp. Seine Flaggen überspringen die allgemeine Animation, EVA, Geld, Radarereignis, Nachricht und Aufräumen.
 
 Der ChronoWarp geht vom letzten Super des Hauses aus, das eine ChronoSphere sein muss, mit den Schlüsseln dieses Typs: den Radarereignissen `Chronosphere.BlastSrc`/`.BlastDest` (sonst `ChronoBlast=`/`ChronoBlastDest=`) und jedem Techno auf seinem `SW.Range` (Standard 3x3), der von `SW.AffectsHouse`/`SW.AffectsTarget` (Standardinfanterie und -einheiten) zugelassen wird, und `Chronoshift.Allow`. Immobilisierte, fliegende und verzerrende Technos, `Warpable=no` solche ohne `Chronosphere.AffectsUnwarpable`, mit Vorhängen versehene ohne `.AffectsIronCurtain` und Einheiten in einer Landkriegsfabrik. `Organic=` diejenigen sterben unter `.KillOrganic` (Teleporter nur mit `.KillTeleporters`); `.KillCargo` tötet die Passagiere der anderen. Das Ziel eines Fußes sind seine eigenen Koordinaten, die um den Zellversatz des Ziels verschoben werden. Die Spur seiner Lokomotive wird auf ihre eigenen Koordinaten gezwungen, wodurch das Ziel eines Antriebs am Quellblock verbleibt, sobald der Warp endet, sodass die Einheit zurückfährt (siehe Teil 2).
 
-## Nuklear <a id="nuke"></a>
+## Nuklear
 
 Eine geladene Atombombe feuert vom ersten angetriebenen `NukeSilo=`-Startplatz des Besitzers innerhalb von `SW.RangeMinimum`/`.RangeMaximum` ab (es sei denn, es handelt sich um einen einmaligen Zuschuss oder `Nuke.SiloLaunch=no`): Die Rakete des Silos zeigt `Nuke.PsiWarning` (keine: keine Warnung) und `Nuke.TakeOff` (sonst `NukeTakeOff=`). Andernfalls fällt `Nuke.Payload` sofort über die Zelle. Alliierte Kunden sehen das Radarereignis; `SW.ActivationSound` (sonst `DigSound=`) wird abgespielt. Die fallende Atombombe nutzt die Nutzlast des Typs mit `SW.Damage` und `SW.Warhead`, wenn sie eingestellt ist.
 
 Der Aufprall jedes Geschosses folgt den `NukeFlash.Duration` und `PreImpactAnim` seines Sprengkopfes (der `NUKE` Sprengkopf ist standardmäßig auf 30 und NUKEBALL eingestellt); Die Atombombe einer Superwaffe steigt ebenfalls zu Boden, löst ihr Radarereignis aus und blinkt standardmäßig 30 Frames lang, es sei denn `Light.Enabled=no`. `PreImpactAnim.Moves` behält die wartende Kugel bei.
 
-## Psychischer Dominator <a id="psychic-dominator"></a>
+## Psychischer Dominator
 
 Ein aufgeladener Dominator startet seine Zustandsmaschine nach `SW.Deferment` Frames: `Dominator.FirstAnim` (sonst `DominatorFirstAnim=`) `Dominator.FirstAnimHeight` (750) über der Zelle, `SW.ActivationSound`, `Message.Activate`; bei `Dominator.FireAtPercentage` seiner Frames der Strike: `Dominator.Ripple`'s Bildschirmwelligkeit, `Dominator.SecondAnim`, GetDamage/GetWarhead (`SW.Damage`/`SW.Warhead`, sonst `DominatorDamage=`/`DominatorWarhead=`) und, mit `Dominator.Capture`, jeder Techno auf `SW.Range` (standardmäßig der `DominatorCaptureRange=` Spread), den der SW Filter und `.CaptureMindControlled`, `.CapturePermaMindControlled`, `.CaptureImmuneToPsionics` zugeben, schließt sich dem Schützen an, dauerhaft mit `.PermanentCapture`, beringt von `.ControlAnim`. Ein zweiter Start während der Ausführung druckt `Message.Abort` (`Msg:DominatorActive`). Sein `Light.*` färbt das Szenario während der Ausführung: `Light.Enabled=no` behält das normale Licht bei, `Light.Ambient` und `Light.Red`/`.Green`/ `.Blue` ersetzen die Werte des Dominator-Lichts. Ein Nuke-Blitz nimmt das `Light.*` seines Typs beim Start auf die gleiche Weise an.
 
-## Genetischer Mutator <a id="genetic-mutator"></a>
+## Genetischer Mutator
 
 Mit `Mutate.Explosion` (sonst `MutateExplosion=`) ein Flächentreffer von `SW.Damage` (10000); Andernfalls erhält jeder Infanterist auf `SW.Range` (Standard 3x3) seine Stärke: `C4Warhead=` für `Natural=` diejenigen mit `Mutate.KillNatural`, der Sprengkopf für die anderen, wobei `Cyborg=`/`NotHuman=` diejenigen unter `Mutate.IgnoreCyborg`/`.IgnoreNotHuman` verschont bleiben. Der gemeinsame Launch erstellt `SW.Animation` (sonst `IonBlast=`) und spielt `SW.Sound` (sonst `GeneticMutatorActivateSound=`).
 
-## Nicht im Lieferumfang enthalten <a id="not-included"></a>
+## Nicht im Lieferumfang enthalten
 
 Die späteren Neuzündungen des Nuklearblitzes (CurrentNukeType) werden nicht angewendet. Die anderen Aktienumleitungen, `NoCursor`/`Cursor` und die Ares-Triggerereignisse bleiben außerhalb dieses Ports; Teil 2 unten listet auf, was es hinzufügt und was noch ausbleibt.
 
-## Teil 2: Chronoshift bauen, Platz schaffen, Spionageflugzeug <a id="part-2-building-chronoshift-make-room-spy-plane"></a>
+## Teil 2: Chronoshift bauen, Platz schaffen, Spionageflugzeug
 
 ```ini
 [General]
@@ -115,13 +112,13 @@ SpyPlane.Mission=SpyplaneApproach
 
 **Einheitenlieferung.** Ein `Deliver.BaseNormal=no`-Gebäude reserviert keinen Grundplatz für die Planung des Computers, und durch die Platzierung wird die Grundfläche auch nicht erweitert.
 
-### Immer noch nicht enthalten <a id="still-not-included"></a>
+### Immer noch nicht enthalten
 
 - EMPulse und `Type=DropPod` (Teil 4 fügt EMPulse und die DropPod-Reader hinzu).
 - Während einer Gebäude-Chronoverschiebung bleibt das Licht an, ein Tarngenerator tarnt weiter und `AboutToChronoshift` hat keinen Leser (Ares' eigenes CanWarpTarget ist nicht portiert).
 - Ein unbekannter `SpyPlane.Type` sendet nichts (nativ wird außerhalb des Bereichs gelesen), und eine Zielzelle außerhalb der Karte wird nicht durch die gemeinsam genutzte Dummy-Zelle ersetzt.
 
-## Teil 3: Gewitter <a id="part-3-lightning-storm"></a>
+## Teil 3: Gewitter
 
 ```ini
 [LightningStormSpecial]
@@ -153,12 +150,12 @@ Während dieser Sturm aktuell ist, folgen Start, Process, CreateCloudBolt und Gr
 
 In einem Ares-Spiel trifft jeder Sturm, auch ein Auslöser, ab der Hälfte seiner Frames und in Listenreihenfolge auf eine Wolke; Der Sturm eines Auslösers hält ansonsten die Aktienregeln ein. Ein Nuklearangriff mit einer Dauer unter -1 endet nie.
 
-### Nach Teil 3 immer noch nicht enthalten <a id="still-not-included-after-part-3"></a>
+### Nach Teil 3 immer noch nicht enthalten
 
 - Der Licht- und Tarngenerator des Gebäudes Chronoshift, `AboutToChronoshift` und Ares' CanWarpTarget (siehe Liste von Teil 2); EMPulse und DropPod sind Teil 4.
 - Eine Palette, die erstellt wird, während ein Sturm, ein Nuklearblitz oder ein Dominator aktiv ist, verwendet die Standardfarben, nicht die `Light.*` des Typs (Hook `0x555E50`).
 
-## Teil 4: EMPulse und die DropPod-Reader <a id="part-4-empulse-and-the-droppod-readers"></a>
+## Teil 4: EMPulse und die DropPod-Reader
 
 ```ini
 [SuperWeaponTypes]
@@ -186,7 +183,7 @@ Primary=EMPulseShell
 
 **Type=DropPod** hat hier seine Leser; Teil 5 fügt seinen Start hinzu. `DropPod.Minimum`, `.Maximum`, `.Veterancy` (2.0) und `.Types` werden pro Durchgang gelesen, ebenso `[General] DropPodTrailer=`, `DropPodTypes=`, `DropPodMinimum=` und `DropPodMaximum=`. Jeder Typverweis ist ein Find; ein unbekannter Name wird übersprungen. Der Handler stellt seine EVA-Leinen und den DropPod-KI-Modus ein.
 
-### Nach Teil 4 immer noch nicht enthalten <a id="still-not-included-after-part-4"></a>
+### Nach Teil 4 immer noch nicht enthalten
 
 - Einführung von `Type=DropPod`: siehe Teil 5.
 - Eine EMP-Kanone, deren Waffe 0 `IsLaser=` ist, zielt mit ihrem Lauf auf den Laserarm von vt+0x2C8 (`0x0043E968`); VERA nutzt den EMP-Arm. Wenn kein Lichtbogen die Zelle erreicht, nimmt der Vorratszylinder ein nicht initialisiertes Wort an; VERAs Lauf gilt als gezielt.
@@ -196,7 +193,7 @@ Primary=EMPulseShell
 - Eine TargetSelf-Detonation, die während des Spaziergangs eines der Gebäude des Hauses entfernt, überspringt das nächste Gebäude in Native (der Vektor verschiebt sich); VERA lässt es nicht aus.
 - Die Palette `Light.*` (Hook `0x555E50`) wird immer noch nicht angewendet (siehe Teil 3).
 
-## Teil 5: Der DropPod-Start <a id="part-5-the-droppod-launch"></a>
+## Teil 5: Der DropPod-Start
 
 ```ini
 [General]
@@ -232,10 +229,9 @@ Ein Computerhaus feuert es über den DropPod-Modus der Ares-KI ab (PickTarget `1
 | `0x4B5F9E` | `1005C890` | DropPodLocomotionClass_ILocomotion_Process_Report | Portiert: kein Meldeton für eine Waffe ohne `Report=`; Das Hauptfeld bleibt bestehen. |
 | `0x4B619F` | `1005C870` | DropPodLocomotionClass_ILocomotion_MoveTo_AtmosphereEntry | Portiert: keine AtmosphereEntry-Animation, wenn nicht aktiviert. |
 
-### Nach Teil 5 immer noch nicht enthalten <a id="still-not-included-after-part-5"></a>
+### Nach Teil 5 immer noch nicht enthalten
 
 - Eine negative DropPod-Zählung durchläuft nativ etwa 2^32 Versuche; VERA macht keine.
 - SetDestination von CreateWithDroppod führt nur den Foot-Tail (NavCom und Move_To des Pods) aus, nicht den Prolog des Klassensetzers; a `Teleporter=` Der Stellarm der Einheit wird nicht belegt. Sein See(0, 0) wiederholt die Enthüllung des Unlimbo.
 - Während die Kapsel fliegt, erreichen Is_Moving, die Ebene und die Move_To einer Mission den eigenen Bewegungsapparat des Foot, der von Natur aus in der Schwebe bleibt und ungefragt bleibt; Ein Wachmann, der ein Ziel in der Luft findet, kann ein Drive-Ziel zurücklassen.
 - Eine Landung nach dem Ende von `DropPod=` (kein Element 0 oder kein Element 1 für einen Eintrag auf der anderen Seite) wird nativ als außerhalb der Grenzen angezeigt; VERA zeigt keine Hülse.
-

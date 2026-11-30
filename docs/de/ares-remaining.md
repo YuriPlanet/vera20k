@@ -4,27 +4,24 @@ title: "Ares 3.0: verbleibende Arbeit"
 lang: de
 ---
 
-# Ares 3.0: verbleibende Arbeit <a id="ares-30-remaining-work"></a>
-
-[English](../ares-remaining.md) · [简体中文](../zh-CN/ares-remaining.md) · **Deutsch**
+# Ares 3.0: verbleibende Arbeit
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-
 Diese Seite listet auf, was der Ares 3.0-Portierung noch fehlt, und für jede Lücke die GameMD-Logik, von der sie abhängt. Die unterstützten Ketten sind in [ares.md](ares.md) aufgeführt; Die Adressen, Dispositionen und kleineren Residuen jeder Kette befinden sich in ihrem eigenen `docs/ares-*.md`, und die absichtlich übersprungenen Hooks befinden sich in [ares-skipped-hooks.md](ares-skipped-hooks.md).
 
-## Wo es steht <a id="where-it-stands"></a>
+## Wo es steht
 
 - Alles ist in jedem Build enthalten und wird gespielt, wenn das Spiel Ares ([ares.md](ares.md)) spielt; Andere Spiele behalten ihr Verhalten. Die einzige bewusste Änderung für jedes Spiel: Gebäude und Flugzeuge werden nicht länger von `Cloakable=` getarnt (native Vanilla tat dies nie; siehe [ares-bugfixes.md](ares-bugfixes.md)).
 - INI-Schlüssel: Die wiederhergestellte Ares-Quelle liest 684 verschiedene Schlüssel. Die Engine liest jeden Gameplay-Schlüssel unter ihnen. Die noch ungelesenen Schlüssel sind UI- und Frontend-Schlüssel (uimd.ini `[UISettings]`, Kampagne `HoverSound`, die Filmliste, `DebugKeysEnabled`, `DirectX.Force`) und die Präsentationsschlüssel `DamageSmokeParticleSystems` / `DamageSparksParticleSystems`. Ares 3.0 selbst lädt niemals `[RadiationTypes]` oder `AttachEffect.Damage`/`.DamageDelay` (kein Reader in der DLL; siehe [ares-radiation.md](ares-radiation.md) und [ares-attach-effect.md](ares-attach-effect.md)). `ares-src/report/ini_coverage.tsv` ist nicht erschöpfend; Verwenden Sie den Schlüsselscan unter Extras.
 - Hooks: Ares 3.0 installiert 1448 (`report/hooks.tsv` listet auch 234 0.A-Hooks auf, die 3.0 entfernt hat). Die Motorquelle zitiert 1060; Die Kettendokumente geben 384 weitere Dispositionen an (an anderer Stelle portiert, gleichwertig, nicht anwendbar, übersprungen oder Rest); 4 sind unberührt, am Ende aufgeführt. Eine Restdisposition ist immer noch eine Lücke: Alle Reste in den Kettendokumenten sind auf dieser Seite gesammelt, die Gameplay-Dokumente unter [Smaller gameplay residuals](#smaller-gameplay-residuals).
 - Tests beim Commit, der diese Seite hinzufügt, als Ares noch eine Build-Funktion war (RA2_DIR auf eine Einzelhandelsinstallation eingestellt): Abgesehen von einer später behobenen Fixture-Erwartung (dem WithConst-Test) waren die Fehler nur umgebungsbedingt: Die lokale Einzelhandelsinstallation ist traditionelles Chinesisch, daher werden `rules::campaign_loading::tests::campaign_mission_names_use_physical_mission_and_csf_inputs` und sechs Client-CSF-Tests (selection_navigation x4, `messages::trigger_message_csf_labels_match_original_lookup_through_retail_archive_reader`, `tooltips::retail_ifv_tip_names_its_turret_or_passenger`) mit englischem Text verglichen. Sie versagen auf der Hauptseite auf die gleiche Weise.
 
-## Lagerlücke im Vorbeigehen gefunden <a id="stock-gap-found-in-passing"></a>
+## Lagerlücke im Vorbeigehen gefunden
 
 Ohne Ares-Abhängigkeit: Generate_Starting_Units (0x5D6D80) stoppt für jedes spätere Haus, wenn ein Haus keine Kandidaten für die Starteinheit hat; VERA überspringt nur dieses Haus.
 
-## Ares-Mechanismen teilweise portiert <a id="ares-mechanisms-ported-in-part"></a>
+## Ares-Mechanismen teilweise portiert
 
 | Mechanismus | Was fehlt | Wo |
 |---|---|---|
@@ -61,7 +58,7 @@ Die anderen Gameplay-Reste der Kette dokumentieren. Sie benötigen einen Mod-Key
 
 Äquivalenznotizen, die keinen Port benötigen, bleiben in ihren Kettendokumenten: INI `+` Nummerierung und Abschnitts-Caching ([ares-ini-syntax.md](ares-ini-syntax.md)), der städtische Empfänger und die Hauptzüge der Zufallskarte ([ares-rmg.md](ares-rmg.md)), die Länderauswahl und -flaggen ([ares-country-presentation.md](ares-country-presentation.md)) und das Nebenthema und Dialog-Caching ([ares-side-defaults.md](ares-side-defaults.md)).
 
-## WaterImage-indexierte Waffen <a id="waterimage-indexed-guns"></a>
+## WaterImage-indexierte Waffen
 
 `WaterImage=` wird portiert: der Read (`715320`, Body `10041DC0`) in `rules::native_processing::pass_techno`, der VXL-Draw (`73B4A0`, Body `100481E0`) in `app::presentation::instances::units` und der SHP-Draw (`73C5FC`, `73C655`, `73C69D`, `73C702`) in `app::presentation::instances::shp`.
 
@@ -69,7 +66,7 @@ Offen: ein Paar, dessen zwei Typen sich in TurretCount oder IsGattling untersche
 
 [Ares WaterImage specification](https://ares-developers.github.io/Ares-docs/restored/amphibiousimagechanges.html)
 
-## Präsentation und Benutzeroberfläche nicht portiert <a id="presentation-and-ui-not-ported"></a>
+## Präsentation und Benutzeroberfläche nicht portiert
 
 - Für die Einheitengrafik sind weiterhin die oben genannten gemischten Schusswaffen-Ziehungen erforderlich. Der Turm einer `Turret=yes` NoSpawnAlt-Einheit über ihrem WO-Körper (`0x73B6E3`) ist ein Rest in [ares-techno-hooks.md](ares-techno-hooks.md).
 - Technos: die Schadensfunken- und Rauchpartikelsystemlisten (`DamageSparksParticleSystems`, `DamageSmokeParticleSystems`; `0x6FAD49`, `0x702894`). Siehe [ares-techno-hooks.md](ares-techno-hooks.md).
@@ -81,7 +78,7 @@ Offen: ein Paar, dessen zwei Typen sich in TurretCount oder IsGattling untersche
 - Die Front-End-Hooks gehören zu den unberührten unten: die Skirmish-MultiEngineer-Option und die uimd.ini-Einstellungen. Die DLL-Installation (Prüfsummen, Speicherstrom, Kopierschutz, Protokoll, Swizzling, Start und Befehlszeile) befindet sich in [ares-skipped-hooks.md](ares-skipped-hooks.md).
 - Overlay-Radarfarben (OverlayTypeClass_GetRadarColor, `1006ACC0`, Hook `0x5FED00`): Ares gibt das `RadarColor`-Feld des OverlayType zurück, in dem VERA die SHP-Frame-Header-Farbe für die Kartenvorschau liest. Der Rest von `Misc/RMG.cpp` befindet sich in [ares-rmg.md](ares-rmg.md).
 
-## So geht es weiter <a id="how-to-continue"></a>
+## So geht es weiter
 
 Beweise, in dieser Befehl der Autorität: `ares-src/decompiled/functions/<addr>.c` (Ghidra C der echten 3.0-DLL), `ares-src/reference/gamemd_hooks/<addr>.c` (die Gamemd-Funktion um jeden Haken, markierte Hakenlinie), die mit Anmerkungen versehene Gamemd-Ghidra-Datenbank und `ares-src/src` (wiederhergestellte Quelle, zur Orientierung; wo sie und die DLL nicht übereinstimmen, gewinnt die DLL). Diese befinden sich nicht im Repository.
 
@@ -92,7 +89,7 @@ Für jeden Artikel:
 - Ein bis drei gezielte Tests pro Mechanismus. Ein Standard-Oracle-Test, bei dem ein installierter Ares-Hook seine Erwartungen in einem Spiel ohne Ares ändert, behält seine Erwartungen bei, und ein Ares-Fall erhält die Ares-Erwartungen unter Berufung auf den Hook.
 - Verschieben Sie die Zeile des Elements von dieser Seite in sein Kettendokument und fügen Sie die Kette zu [ares.md](ares.md) hinzu.
 
-## Werkzeuge <a id="tools"></a>
+## Werkzeuge
 
 Ares INI-Schlüssel, die die Engine nicht zitiert (neben `ares-src/` und `vera20k/` ausführen):
 
@@ -133,7 +130,7 @@ gamemd-Decompiler: ein kopfloses Ghidra-Projekt über der kommentierten Datenban
 
 Einzelhandels-INIs für Einzelhandelstests: Führen Sie `extract-ini` des Repos in `ini/` aus und legen Sie `RA2_DIR` fest.
 
-## Unberührte Haken <a id="untouched-hooks"></a>
+## Unberührte Haken
 
 Diese 4 Ares 3.0-Hooks werden weder in der Engine noch in einem anderen Chain-Dokument zitiert (das Hook-Skript oben überspringt diese Seite).
 

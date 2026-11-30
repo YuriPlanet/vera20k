@@ -4,12 +4,9 @@ title: "Ares GenericWarhead"
 lang: de
 ---
 
-# Ares GenericWarhead <a id="ares-genericwarhead"></a>
-
-[English](../ares-generic-warhead.md) · [简体中文](../zh-CN/ares-generic-warhead.md) · **Deutsch**
+# Ares GenericWarhead
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Ein Spiel, das `ares.mix` ausliefert, liest und spielt diese Tasten in jedem Build ([Ares](ares.md)); Andere Spiele behalten die ursprünglichen Superwaffen.
 
@@ -41,7 +38,7 @@ SuperWeapon=ExampleStrike
 
 Das Gebäude muss außerdem ein normaler, registrierter BuildingType sein. Verwenden Sie seinen `SuperWeapon2`-Steckplatz, wenn der erste Steckplatz bereits eine andere Superwaffe bereitstellt. Stellen Sie die normalen Kunst-/Cameo-Assets für Ihren Mod bereit.
 
-## Unterstütztes Verhalten <a id="supported-behavior"></a>
+## Unterstütztes Verhalten
 
 - `SW.Warhead` wird über die geordnete Regeltyp-Registrierung aufgelöst. Es kann der einzige Hinweis auf diesen Sprengkopf sein. Spätere Ebenen behalten eine ausgelassene Referenz und können diese mit `none` löschen.
 - `SW.Damage` ist eine vorzeichenbehaftete Ganzzahl, deren Standardwert Null ist. Es gibt keine implizite Waffe oder einen standardmäßigen Sprengkopf. Ein fehlender/null Sprengkopf verweigert den Start, ohne dass die Ladung verbraucht wird.
@@ -56,7 +53,7 @@ Das Gebäude muss außerdem ein normaler, registrierter BuildingType sein. Verwe
 
 Der gemeinsame Parser erkennt die 21 Modusnamen der installierten Ares-Tabelle. Dies bedeutet nicht, dass jeder Selektor implementiert ist: Stealth, Base, MultiMissile, EnemyBase und LightningRandom lehnen die Auswahl weiterhin ab. Der Secondary Defensive Preferred Cell Writer steht ebenfalls noch aus. Auf Lager umgeleitete Superwaffen behalten ihren bestehenden Einsatz, bis ihre Ares-Abhängigkeiten portiert werden. Der Produktionspfad konzentrierte sich auf die Berichterstattung über die PsychicDominator-Auswahl, einschließlich First-Maximum-Gleichständen, Bezeichnung/Hemmung und einer Ablehnung in der Warteschlange.
 
-## Herkunft des Hafens <a id="port-provenance"></a>
+## Herkunft des Hafens
 
 Die ursprüngliche Implementierung und der gemeldete ra2-mono-Port stammen von **baixiong443**. Der Mitwirkende identifiziert die frühere Quelle als `src/Ra2.Logic/Domains/SupportSuperweapons/SuperweaponTargetPreflight.cs`, mit SHA-256 `CEF5E67CE6EE0B8D09CEB193D474A5C23F36CDBA619249D791DD262C99ECF4D7` beim ra2-mono-Commit `299548d1` und trägt diese Änderung unter VERAs GPLv3 bei. Dieses Spender-Repository war während der Überprüfung nicht verfügbar. Der Inhalt, der Hash und der Verlauf wurden nicht unabhängig überprüft. Die Zuordnung unten zeichnet die Namensnennung des Mitwirkenden auf. Für die Überprüfung wurden der eingereichte Rust, seine Produktionskonsumenten und die verfügbaren offiziellen Ares-Quellen verwendet.
 
@@ -79,7 +76,7 @@ Beabsichtigte Grenzen/Anpassungen:
 
 - Zielmasken akzeptieren jeden Bewohner, dessen Typ und Haus dafür geeignet sind. Dies unterscheidet sich von der singulären `Cell.GetContent()`-Auswahl von Ares in Zellen mit gemischten Bewohnern. Der Offensive-Selektor verwendet die Stable-Entity-Befehl von VERA; Die genaue Gleichstandsreihenfolge der Ares-Gebäude und die RNG-Auslosungsäquivalenz wurden nicht nachgewiesen.
 
-## Kompatibilitätsgrenze <a id="compatibility-boundary"></a>
+## Kompatibilitätsgrenze
 
 Dies ist keine allgemeine Ares-Kompatibilität und lädt keine Ares-DLL. Es ist nur das Gefechtskopfverhalten verfügbar, das bereits durch die gemeinsame Kampfpipeline von VERA repräsentiert wird. Ares-Sprengkopferweiterungen wie EMP, angehängte Effekte, Wellen, Eiserner-Vorhang-Effekte und permanente Gedankenkontrolle werden durch diese Funktion nicht hinzugefügt. Benutzerdefinierte Cursor, zusätzliche Auswahlstrategien und Ares-Umleitungen vom Aktientyp bleiben separate Arbeiten. Gemeinsame Startanimationen/Sounds verwenden den Präsentationseigentümer und nicht diese Nutzlast. Charge-Drain-Superwaffen werden hier weiterhin nicht unterstützt.
 

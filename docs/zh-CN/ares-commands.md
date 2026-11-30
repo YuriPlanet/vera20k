@@ -4,16 +4,13 @@ title: "Ares键盘命令"
 lang: zh-CN
 ---
 
-# Ares键盘命令 <a id="ares-keyboard-commands"></a>
-
-[English](../ares-commands.md) · **简体中文** · [Deutsch](../de/ares-commands.md)
+# Ares键盘命令
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-
 Ares 3.0 在 gamemd 分配 UnitTab 的位置注册其键盘命令（CommandClassCallback_Register、hook `0x533058`、Ares.dll `10002A80`、`Ares.Commands.cpp`），按以下顺序：AIControl（仅适用于 `-AI-CONTROL`）、MapSnapshot、DumpTypes、DumpMemory、DumpAIBasePlan、FPSCounter 和 TogglePower。 VERA 将它们注册在其命令列表 (`app::input::hotkeys::catalog`) 中的同一位置，并在 Ares 演奏时在键盘页面上列出它们。它们的名称、类别和描述来自 CSF（`TXT_TOGGLE_POWER`、`TXT_INTERFACE`、`TXT_TOGGLE_POWER_DESC`、...）。没有一个有默认密钥。
 
-## FPSCounter 和发行说明 <a id="fpscounter-and-the-release-note"></a>
+## FPSCounter 和发行说明
 
 FPSCounter 命令（`src/Commands/FPSCounter.h`、Ares.dll `100022F0`；文本`TXT_FPS_COUNTER`、`TXT_DEVELOPMENT`、`TXT_FPS_COUNTER_DESC`）显示或隐藏帧计数器。它开始隐藏并从一场比赛到下一场比赛保持不变。
 
@@ -24,7 +21,7 @@ TacticalClass_Draw_TheDarkSideOfTheMoon (Ares.dll `1006BE80`, hook `0x006D4B25`,
 
 每条线都位于战场左边缘的一个大小相同的黑匣子上。从未设置过 Ares 3.0 可以首先打印的稳定性警告（`Ares::GetStabilityWarning`、`10003650`，不返回任何内容）。
 
-## 切换电源 <a id="togglepower"></a>
+## 切换电源
 
 ```ini
 [General]
@@ -39,7 +36,7 @@ TogglePowerAllowed=yes   ; rulesmd.ini: lets the command arm power mode
 
 新场景从电源模式关闭开始，就像修复和销售 (Display Init_Clear `0x004A88C0`) 一样。在电源模式下进行的保存会在模式关闭时加载 (`sim::snapshot::saved_local_view`)。
 
-## 不适用 <a id="not-applicable"></a>
+## 不适用
 
 - AIControl 将玩家的房屋交给计算机。 Ares 仅在使用 `-AI-CONTROL` 启动时才注册它，开关 VERA 的启动器没有 ([ares-skipped-hooks.md](ares-skipped-hooks.md)) 的对应项。
 - DumpTypes 和 DumpAIBasePlan 将类型列表和计算机玩家的基本计划写入 Ares 的调试日志； DumpMemory 写入 Windows 小型转储。 VERA 既没有日志也没有转储。

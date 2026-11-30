@@ -4,12 +4,9 @@ title: "Optionale Lieferung von Ares-Einheiten"
 lang: de
 ---
 
-# Optionale Lieferung von Ares-Einheiten <a id="optional-ares-unitdelivery"></a>
-
-[English](../ares-unit-delivery.md) · [简体中文](../zh-CN/ares-unit-delivery.md) · **Deutsch**
+# Optionale Lieferung von Ares-Einheiten
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Ein Spiel, dessen Regeln auf die Ares-Art gelesen wurden (es wird mit `ares.mix` ausgeliefert), liest und spielt diese Tasten in jedem Build (`RuleSet::ares_form`, [Ares](ares.md)); Andere Spiele behalten die ursprünglichen Superwaffen.
 
@@ -32,13 +29,13 @@ Deliver.BaseNormal=yes
 
 Registrieren Sie Nutzlasten in den normalen Listen „InfantryTypes“, „VehicleTypes“, „AircraftTypes“ oder „BuildingTypes“. Ein Anbietergebäude oder ein normaler Auslöserzuschuss muss die beibehaltene Superwaffeninstanz versorgen. Diese Verlängerung gewährt sich nicht von selbst.
 
-## Herkunft <a id="provenance"></a>
+## Herkunft
 
 Ursprüngliche Implementierung von **baixiong443**, der die Lieferwarteschlange, den Platzierungsselektor und die Szenarien seiner früheren ra2-mono-Arbeit zuschreibt und diese Änderung unter VERAs GPLv3 beisteuert. Das Spender-Repository war während der Überprüfung nicht verfügbar. Seine Quelle und Geschichte wurden nicht unabhängig überprüft.
 
 Die Implementierung nutzt die vorhandenen Status- und Lebenszyklusbesitzer von VERA. [Ares UnitDelivery documentation](https://ares-developers.github.io/Ares-docs/new/superweapons/types/unitdelivery.html) und [Ares activation source](https://github.com/Ares-Developers/Ares/blob/4f1d929920aca31924c6cd4d3dfa849daa65252a/src/Misc/SWTypes/UnitDelivery.cpp) stellen Kompatibilitätsreferenzen bereit. Es wird keine Ares-DLL oder C#-Simulation geladen.
 
-## Unterstütztes Verhalten <a id="supported-behavior"></a>
+## Unterstütztes Verhalten
 
 - `Deliver.Types` behält Duplikate bei und löst vorhandene, kategoriespezifische Typen beim geordneten Lesen der Regeln auf. Ausgelassene oder leere Lesevorgänge behalten die vorherigen Werte bei; `none` löscht die Liste. Unbekannte oder mehrdeutige Namen werden übersprungen.
 - `SW.Deferment` ist die gemeinsame Superwaffe, die alle Ares-Typen gemeinsam lesen (Ares' Integer-Parser, also ist `$30` 30). Text, der nicht analysiert werden kann, hinterlässt den Wert, den eine frühere Ebene gelesen hat. Nicht gesetzte und negative Werte warten 20 Frames (`SW_UnitDelivery::Activate`, `10075920`); Zero liefert sofort. Ausstehende Anfragen frieren die Nutzlast, den aufgelösten Besitzer, das Ziel, die Einstellungen und die Frist ein. Sie verwenden den Frame-Takt der Wrapping-Simulation und führen in der globalen Superwaffeneffektphase das Neueste zuerst aus.
@@ -49,7 +46,7 @@ Die Implementierung nutzt die vorhandenen Status- und Lebenszyklusbesitzer von V
 - `Deliver.BaseNormal=no` ist ein Instanzflag, das von der allgemeinen Build-Area-Abfrage gelesen wird, einschließlich Ally-Build-Off. Es überlebt das Erfassen und Speichern/Laden und ändert den gemeinsam genutzten BuildingType nicht.
 - `SW.ActivationSound` wird anhand des festen SOUNDMD-Katalogs aufgelöst. Unbekannte Namen behalten einen zuvor gültigen Hinweis; ein explizites `none` löscht es. Der Positionshinweis wird einmal vor der Nutzlastplatzierung ausgegeben, wenn die Anforderung fällig wird. Das normale Startereignis findet bei der Annahme statt, sodass die Ladungs- und Auswahlbereinigung nicht warten muss.
 
-## Persistenz- und Kompatibilitätsgrenzen <a id="persistence-and-compatibility-limits"></a>
+## Persistenz- und Kompatibilitätsgrenzen
 
 Die private ausstehende Warteschlange und das Flag pro Gebäude werden gespeichert und gehasht. Leere Warteschlangen/Standardflags fügen keine Bestands-Hash-Eingabe hinzu. Aufgelöste Erweiterungseinstellungen werden in den Regel-Hash eingetragen. Die geänderten Positionsregeln, Simulations- und Entitätsdatensätze ändern die Speicherlayout-ID, sodass ältere Speicherungen abgelehnt werden.
 

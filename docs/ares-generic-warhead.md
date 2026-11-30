@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Ares GenericWarhead"
+lang: en
+---
+
 # Ares GenericWarhead
 
 Requires an explicit `--features ares` build. Default builds do not read or execute

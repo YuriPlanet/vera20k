@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Optional Phobos custom radiation types"
+lang: en
+---
+
 # Optional Phobos custom radiation types
 
 Build with `--features phobos` to register `[RadiationTypes]`, bind object

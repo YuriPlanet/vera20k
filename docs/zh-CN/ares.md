@@ -4,12 +4,9 @@ title: "Ares兼容性"
 lang: zh-CN
 ---
 
-# Ares兼容性 <a id="ares-compatibility"></a>
-
-[English](../ares.md) · **简体中文** · [Deutsch](../de/ares.md)
+# Ares兼容性
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 VERA20K 对某些 Ares 扩展提供部分 Rust 原生支持。它不加载 Ares DLL。加载 mod 的数据并不支持其所有 Ares 功能。
 
@@ -113,7 +110,7 @@ Ares 与 `phobos` 和 `npatch` 构建功能相结合，每个实现的功能在�
 - [INI syntax](ares-ini-syntax.md)：`+=` 键、`[Child]:[Base]` 部分以及后来在每个 INI 加载中赢得的重复键，并将包含的文件加载到列出它们的 INI 中。
 - [Extended authored House ally lists](../tools/input_oracle/ares_allies_reader.md)。
 
-## VERA20K 移植积分 <a id="vera20k-porting-credits"></a>
+## VERA20K 移植积分
 
 Rust 移植是个人 VERA20K 的贡献； GitHub 用户名命名承载每个链的合并拉取请求：
 
@@ -124,7 +121,7 @@ Rust 移植是个人 VERA20K 的贡献； GitHub 用户名命名承载每个链�
 - **EncoreAlpha** — 保留的 `EMPulseWarhead` 规则状态。
 - **libi** - 武器光束、螺栓和波视觉效果、弹头伤害修改器和效果（窗帘持续时间、永久控制、武器锁定、离子炮）、建筑物渗透和破坏、斗篷、PoweredBy、雷达干扰器和传感器阵列、带有电池、保护和声纳脉冲的常见超级武器键、老练、学院、构建时间和克隆、伊万炸弹和绑架者、建筑和技术类型键，以及超时空传送仪、核武器、统治者、遗传变异者、间谍飞机和闪电风暴超级武器类型，具有建筑时移、棱镜转发、触发事件和动作、泰矿和收割机、火线、EMPulse、火风暴墙、鼠标光标、Misc/Bugfixes钩子、动画和粒子扩展、剩余的Techno、建筑、房屋和步兵钩子、最后的ExtData键以及战斗、建筑、隧道、DropPod、逆向工程、运输、炼油厂储存、秘密实验室、先决条件列表和侧栏链。
 
-## 原始项目和作者 <a id="original-project-and-authors"></a>
+## 原始项目和作者
 
 VERA20K 是一个独立的 Rust 重新实现。它不会加载 `Ares.dll` 或重新分发 Ares 二进制文件。支持的行为遵循 [Ares 3.0 documentation](https://ares-developers.github.io/Ares-docs/)、已安装的 DLL 和 Ares 的源代码。 VERA20K 的 Ares 支持的部分内容是从该源翻译的，包括从 Ares 3.0 DLL 恢复的源，并保留 Ares 的版权声明和[license](https://github.com/YuriPlanet/vera20k/blob/main/LICENSES/Ares.txt)。
 

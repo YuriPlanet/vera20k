@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Optional Ares compatibility"
+lang: en
+---
+
 # Optional Ares compatibility
 
 VERA20K can build in partial, Rust-native support for some Ares extensions. It does not load the

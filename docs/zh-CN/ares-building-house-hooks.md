@@ -4,12 +4,9 @@ title: "可选的Ares建筑、房屋、步兵和 SWType 挂钩"
 lang: zh-CN
 ---
 
-# 可选的Ares建筑、房屋、步兵和 SWType 挂钩 <a id="optional-ares-building-house-infantry-and-swtype-hooks"></a>
-
-[English](../ares-building-house-hooks.md) · **简体中文** · [Deutsch](../de/ares-building-house-hooks.md)
+# 可选的Ares建筑、房屋、步兵和 SWType 挂钩
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 当游戏玩 Ares 时，每个构建都会采用这些钩子 ([Ares](ares.md))；其他游戏保留下面指定的每个库存路径。本页涵盖`Ext/Building/Hooks.cpp`、`Hooks.Foundation.cpp`、`Ext/House/*.cpp`、`Ext/HouseType/Hooks.cpp`、`Ext/Infantry/*.cpp` 和`Ext/SWType/Hooks.cpp` 的钩子。最后的表格给出了每个人的性格；挂钩其他页面已经将显示描述为“较早移植”。
 
@@ -25,7 +22,7 @@ AllowBypassBuildLimit=no,no,yes  ; also lets a hard AI team ignore BuildLimit
 AllowParallelAIQueues=no         ; a computer house builds in one factory per category at a time
 ```
 
-## AI基地计划、团队和制作 <a id="ai-base-plans-teams-and-production"></a>
+## AI基地计划、团队和制作
 
 基本计划复制整个优先级列表（0x505B58、0x505C34），并且在计划防御时，在任何绘制之前用防御节点填充少于四个的列表（10023B30、0x505CF1）。除非设置了难度`AllowBypassBuildLimit`，否则特遣队条目仅在其类型`BuildLimit`为整个条目留出空间时才允许进入工厂；否则它将采用招募路径（100240D0，0x50965E）。单位、步兵和飞机选择者根据`FillEarliestTeamProbability`绘制`RandomRanged(0, 99)`，而不是库存`RandomRanged(0, 0x7FFFFFFE)`阈值，收割机分支比较签名的TechLevels（HouseExt::GetTypeToProduce 100216A0，钩子0x4FEA60、0x4FEEE0、0x4FF210）。对`MultiplayPassive`房子的愤怒在战役之外被忽略（10023FB0，0x504796）。施工场的队列更新也会刷新防御带（10025100，0x509140）。
 
@@ -33,34 +30,34 @@ AllowParallelAIQueues=no         ; a computer house builds in one factory per ca
 
 使用`AllowParallelAIQueues=no`，计算机室一次开始在每个类别（建筑物、步兵、车辆、船舶、飞机）的一座工厂建筑中进行生产：第一个尝试的人会占用该房屋的插槽，即使太穷而无法启动，而其他任何人都会等待（10024E00，0x4502F4）。当一个单位、步兵或飞机退出时（0x444119、0x444131、0x443CCA）、当工厂放弃其产品（0x4CA07A）或当建筑物被拆除（Ares'`AnnounceInvalidPointer`、0x7258D0）时，该插槽会释放。放置的结构保留了建筑物槽位：建筑物出口的钩子（0x44531F）永远不会到达，因为出口在开始时将房屋的建筑物选择设置为-1（0x444F3F），然后在钩子（0x44531B）之前进行比较失败。该键默认为 yes，这将保持库存并行生产。这是Phobos禁止阅读的同一个门（[phobos-parallel-ai-queues.md](phobos-parallel-ai-queues.md)），因此两人从不在一场游戏中行动并共享房子的插槽（`sim::ai_base_building`）。
 
-## 建筑物 <a id="buildings"></a>
+## 建筑物
 
 不带 `Harvester=` 的 FreeUnit 在 Area_Guard (10014390, 0x446E9F) 上启动。军械库的受训人员占领了医院的出口哨所（10014100，0x444D26），Mission_Unload 上的医院或军械库将其第一位乘客踢出（100145B0，0x44D8A1）。 EMP 发电厂不提供电力（10014440、0x44E855）。 GoOnline 和 GoOffline 会记住切换，临时版本会恢复该切换，而不是打开构建（0x452287、0x452393、0x452210）。未经工程设计的 `NeedsEngineer=` 建筑因其动画而被视为已供电（0x4467D6、0x451A54、0x454BF7）。 `MassSelectable` 决定频段选择（10013CF0，0x459C03）。 `Deliver.BaseNormal=no` 交付不提供自己的基础邻接，但仍为 BuildOffAlly 提供服务（10014890，0x4A8FF5）。
 
-## 步兵 <a id="infantry"></a>
+## 步兵
 
 InfDeath 表的动画（InfantryExplode、FlamingInfantry、the electrocution anim、InfantryHeadPop、InfantryNuked、InfantryBrute）采用 SetMakeInfOwner，无需调用程序； InfantryVirus 和 InfantryMutate 将其与杀手的房子一起带走，`invoker` 病毒动画失去了其重新映射（10025D20、10025F50、10025EB0）。 paradrop 和 NotHuman 病毒动画以相同的方式拥有并在其类型没有 `SpawnsParticle` (10025EF0) 时保留。 TAction PlayAnimAt 在触发器的房子（10025C20，0x6E232E）拥有一个 `MakeInfantry=` 动画。持有 C4 能力的等级会像 `C4=` 类型（0x51A4D2、0x51C325）一样植物并进入目标建筑物的单元格。惊慌失措的步兵不会在海滩或水上俯卧（100256F0，0x5201CC）。
 
-## 超级武器 <a id="superweapons"></a>
+## 超级武器
 
 Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告计算机房（10034C70，0x4FAF2A）。 AI 的攻击性 SW 目标扫描会跳过隐形物体，而不会绘制它们（10034C50，0x50CFAA）。
 
-## 已经同等 <a id="already-equivalent"></a>
+## 已经同等
 
 定制基础已经使用他们的整个单元列表、精确的覆盖单元重复数据删除、他们自己的宽度和雷达形状以及无限制的放置预览；国家/地区菜单没有 0..9 上限，随机选择使用Ares权重；处理缺失的造船厂或基地单位； FindBuildable 是现有的候选测试；第二个超级武器动画通道和析构函数的超级更新匹配；战役游戏选项保持超级武器开启。代码引用了每个钩子。
 
-## 残差 <a id="residuals"></a>
+## 残差
 
 - 存储点（0x44D755、0x709B4E；ares-tiberium.md）。存储本身移植到`sim::ares_tiberium_storage`。
 - Doggie（0x51F628、0x518CB3、0x51ABD7、0x5200C1）、`DeathAnims=` 所有者（0x51849A）、Mission_Guard 的 SW 门（0x449716）和 ICBM 箱的 Ares Nuke 类型（0x6CEEB0）：在零售数据上处于休眠状态。
 - 演示和输入：`Message.SilosNeeded` (0x4F8C23)、Money SW 工具提示 (0x6A932B)、观察条 (0x6AA0CA、0x6AA164)、两栖水声 (0x51D799) 和Phobos外子弹动画的 MakeInfantryOwner (0x469C4E)。
 - 驻守（0x51DF38、0x51DFFD、0x518434）。
 
-## 挂钩桌 <a id="hook-table"></a>
+## 挂钩桌
 
 移植：在此链中移植。等效：VERA 已经这样做了；代码引用了钩子。不适用：不存在 VERA 对应项。 3.0 DLL 删除的挂钩未列出。
 
-### 构建/Hooks.cpp <a id="buildinghookscpp"></a>
+### 构建/Hooks.cpp
 
 | 钩 | 名称 | Ares.dll |处置 |
 |---|---|---|---|
@@ -102,7 +99,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告计�
 | `7376D9` | UnitClass_ReceivedRadioCommand_DockUnload_Facing | `10014970` | 较早移植 |
 | `73DF66` | UnitClass_Mi_Unload_DockUnload_Facing | `10014910` | 较早移植 |
 
-### 建筑/Hooks.Foundation.cpp <a id="buildinghooksfoundationcpp"></a>
+### 建筑/Hooks.Foundation.cpp
 
 | 钩 | 名称 | Ares.dll |处置 |
 |---|---|---|---|
@@ -119,7 +116,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告计�
 | `6D50FB` | sub_6D5030_CustomFoundation | `100155C0` | 较早移植 |
 | `6D5573` | sub_6D5030_CustomFoundation | `100155C0` | 较早移植 |
 
-### 房屋/Hooks.BasePlan.cpp <a id="househooksbaseplancpp"></a>
+### 房屋/Hooks.BasePlan.cpp
 
 | 钩 | 名称 | Ares.dll |处置 |
 |---|---|---|---|
@@ -136,7 +133,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告计�
 | `5D705E` | MPGameMode_SpawnBaseUnit_BaseUnit | `10023C80` | 等效：没有基本单元跳过构建 (`scenario_bootstrap`) |
 | `688B37` | MPGameModeClass_CreateStartingUnits_B | `10023BF0` | 不适用：Generate_Random_Units 仅在没有游戏模式对象的情况下运行 (0x686937)； VERA通过模式开始小规模战斗房屋 |
 
-### House/Hooks.cpp <a id="househookscpp"></a>
+### House/Hooks.cpp
 
 | 钩 | 名称 | Ares.dll |处置 |
 |---|---|---|---|
@@ -165,7 +162,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告计�
 | `522D75` | InfantryClass_Slave_UnloadAt_Storage | `10024B60` | ported: `sim::ares_tiberium_storage` (ares-tiberium.md) |
 | `73E4A2` | UnitClass_Mi_Unload_Storage | `10024BC0` | ported: `sim::ares_tiberium_storage` (ares-tiberium.md) |
 
-### 房屋/挂钩.100.cpp <a id="househooks100cpp"></a>
+### 房屋/挂钩.100.cpp
 
 | 钩 | 名称 | Ares.dll |处置 |
 |---|---|---|---|
@@ -173,7 +170,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告计�
 | `4FEEE0` | HouseClass_AI_InfantryProduction | `100233B0` | ported: GetTypeToProduce draw (`ai_unit_choice::pick`) |
 | `4FF210` | HouseClass_AI_AircraftProduction | `10023350` | 移植：GetTypeToProduce 绘制 |
 
-### House/Hooks.Queue.cpp <a id="househooksqueuecpp"></a>
+### House/Hooks.Queue.cpp
 
 | 钩 | 名称 | Ares.dll |处置 |
 |---|---|---|---|
@@ -190,7 +187,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告计�
 | `6A9822` | StripClass_Draw_Power | `100251D0` | ported: a finished building shows Ready only while `FindFactory(1, 1)` finds a powered factory (`SidebarProjectionState::factory_statuses`) |
 | `6AB312` | SidebarClass_ProcessCameoClick_Power | `10025170` | ported: the cameo click asks `HouseExt::FindFactory(owner, type, 0, 1, 0, 1)` and ends silently with only unpowered factories (`dispatch::ready_cameo_factory`, `production::ares_object_factory`) |
 
-### House/Hooks.Academy.cpp <a id="househooksacademycpp"></a>
+### House/Hooks.Academy.cpp
 
 | 钩 | 名称 | Ares.dll |处置 |
 |---|---|---|---|
@@ -204,14 +201,14 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告计�
 | `735678` | UnitClass_Init_Academy | `100237C0` | 较早移植 |
 | `74689B` | UnitClass_Init_Academy | `100237C0` | 较早移植 |
 
-### House/Hooks.Firewall.cpp <a id="househooksfirewallcpp"></a>
+### House/Hooks.Firewall.cpp
 
 | 钩 | 名称 | Ares.dll |处置 |
 |---|---|---|---|
 | `6FF008` | TechnoClass_Fire_FSW | `10024C00` | 较早移植（火风暴链） |
 | `6FF860` | TechnoClass_Fire_FSW | `10024C00` | 较早移植（火风暴链） |
 
-### 房屋/身体.cpp <a id="housebodycpp"></a>
+### 房屋/身体.cpp
 
 | 钩 | 名称 | Ares.dll |处置 |
 |---|---|---|---|
@@ -223,7 +220,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告计�
 | `504080` | HouseClass_SaveLoad_Prefix | `10023230` | 不适用：ExtMap 流前缀 |
 | `5046DE` | HouseClass_Save_Suffix | `10023270` | 不适用：ExtMap保存后缀 |
 
-### HouseType/Hooks.cpp <a id="housetypehookscpp"></a>
+### HouseType/Hooks.cpp
 
 | 钩 | 名称 | Ares.dll |处置 |
 |---|---|---|---|
@@ -249,7 +246,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告计�
 | `72B690` | LoadScreenPal_Load | `1001E0E0` | 较早移植 |
 | `752B70` | 玩嘲讽 | `1001E130` | 先前移植（File.Taunt） |
 
-### 步兵/Hooks.MakeInf.cpp <a id="infantryhooksmakeinfcpp"></a>
+### 步兵/Hooks.MakeInf.cpp
 
 | 钩 | 名称 | Ares.dll |处置 |
 |---|---|---|---|
@@ -268,7 +265,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告计�
 | `518B93` | InfantryClass_ReceiveDamage_Anims | `10025D20` | 移植：步兵野蛮所有者 |
 | `6E232E` | ActionClass_PlayAnimAt | `10025C20` | 移植：TAction PlayAnimAt MakeInfantry 所有者 (`trigger_play_anim_at_waypoint`) |
 
-### 步兵/Hooks.cpp <a id="infantryhookscpp"></a>
+### 步兵/Hooks.cpp
 
 | 钩 | 名称 | Ares.dll |处置 |
 |---|---|---|---|
@@ -286,7 +283,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告计�
 | `51EB48` | InfantryClass_GetActionOnObject_IvanGrinder | `100254B0` | ported: a Crazy Ivan over an allied Grinder answers Grind (mission Eaten) unless the force-fire key is down (`context_order::ares_ivan_grinds`) |
 | `5201CC` | InfantryClass_UpdatePanic_ProneWater | `100256F0` | 移植：在海滩/水上不会出现恐慌 (`infantry_fear_turn`) |
 
-### 步兵/Hooks.Doggie.cpp <a id="infantryhooksdoggiecpp"></a>
+### 步兵/Hooks.Doggie.cpp
 
 | 钩 | 名称 | Ares.dll |处置 |
 |---|---|---|---|
@@ -295,7 +292,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告计�
 | `51F628` | InfantryClass_Guard_Doggie | `10025960` | 残留：小狗坐在泰矿上（休眠：无零售`Doggie=yes`） |
 | `5200C1` | InfantryClass_UpdatePanic_Doggie | `10025B50` | 残留物：小狗对泰矿的恐慌（休眠） |
 
-### 步兵/Hooks.Saboteur.cpp <a id="infantryhookssaboteurcpp"></a>
+### 步兵/Hooks.Saboteur.cpp
 
 | 钩 | 名称 | Ares.dll |处置 |
 |---|---|---|---|
@@ -304,7 +301,7 @@ Fire_SW（ClickFire 拒绝）后仍处于充电状态的 Super 没有警告计�
 | `51EE6B` | InfantryClass_GetActionOnObject_Saboteur | `10025FC0` | 较早移植 |
 | `7004AD` | TechnoClass_GetActionOnObject_Saboteur | `100261F0` | 较早移植 |
 
-### SWType/Hooks.cpp <a id="swtypehookscpp"></a>
+### SWType/Hooks.cpp
 
 | 钩 | 名称 | Ares.dll |处置 |
 |---|---|---|---|

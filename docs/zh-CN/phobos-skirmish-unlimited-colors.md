@@ -4,12 +4,9 @@ title: "可选Phobos无限冲突颜色"
 lang: zh-CN
 ---
 
-# 可选Phobos无限冲突颜色 <a id="optional-phobos-unlimited-skirmish-colours"></a>
-
-[English](../phobos-skirmish-unlimited-colors.md) · **简体中文** · [Deutsch](../de/phobos-skirmish-unlimited-colors.md)
+# 可选Phobos无限冲突颜色
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 使用`--features phobos`构建并设置`[General] SkirmishUnlimitedColors=yes`，让生成器将任何`[Colors]`条目作为玩家颜色。该功能是 Phobos `Phobos.INI.cpp`，在 `0x0052D21F`（6 个字节）处挂钩 `InitRules_ThingsThatShouldntBeSerailized`，它使用 `CCINIClass::ReadBool` 读取密钥，然后为剩下的过程修补 `Game_GetLinkedColor` (`0x0069A310`)。
 
@@ -18,7 +15,7 @@ lang: zh-CN
 SkirmishUnlimitedColors=false  ; source default false
 ```
 
-## 钩子改变了什么 <a id="what-the-hook-changes"></a>
+## 钩子改变了什么
 
 gamemd 将玩家颜色优先级转换为 `0x0069A310` 处的运行时颜色方案索引。 Vanilla 回答了 `SessionClass` 表 `[3, 11, 21, 29, 13, 25, 17, 15, 5]`，其中涵盖了 YR 的八种多人游戏颜色以及默认颜色。方案列表加倍（每个`[Colors]`条目有两个方案），因此优先级表的奇数索引除以二就是玩家获得的`[Colors]`条目：优先级6选择条目8。
 
@@ -34,7 +31,7 @@ inc eax
 
 转换的每个使用者都遵循该模式，因为挂钩是全局的：启动`HouseColorMap`、加载屏幕的参与者行及其地图标记、地图传输文本、触发消息颜色和网络聊天行。因此，不是 `[Colors]` 索引的 YR 大厅优先级在此模式下显示不同的颜色，这是 Phobos 警告股票启动器的“不良影响”。通过发送`[Colors]`索引的spawner客户端启动游戏；因此，`phobos` 版本的 spawn.ini 读取器接受整个颜色字节。
 
-## VERA20K 拥有它的地方 <a id="where-vera20k-owns-it"></a>
+## VERA20K 拥有它的地方
 
 - `rules/skirmish_colors.rs` — `SkirmishColorMode`，按键读取及优先级转换；最普通的答案是`rules/color_scheme.rs`。
 - `rules/ruleset.rs` — 不可变模式及其配置哈希； `RuleSet::skirmish_colors()` 在没有该功能的构建中永远不会应答此模式，因此调用者不会携带`cfg`。
@@ -43,7 +40,7 @@ inc eax
 - `app/loading/progress_row.rs` / `pump.rs` / `pump/render.rs` — 加载行、其标记图集键和地图传输文本。
 - `app/input/messages.rs` — 触发器和网络聊天颜色。
 
-## 残差 <a id="residuals"></a>
+## 残差
 
 - 小冲突外壳在此模式下列出了 YR 的八种下拉颜色；该功能仅更改接收到的索引的解析方式，如 Phobos 文档。 VERA 的 [extra lobby colours](skirmish-colors.md) 不会在键打开的情况下列出，因为钩子为每个索引赋予了自己的含义。
 - 保存记录玩家优先级，而不是模式。加载在其他设置下使用该功能进行的保存会重新解析优先级，这与在会话之间编辑密钥的行为相同。

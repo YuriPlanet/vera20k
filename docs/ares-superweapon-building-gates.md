@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Optional Ares superweapon building gates"
+lang: en
+---
+
 # Optional Ares superweapon building gates
 
 Requires an explicit `--features ares` build. Default builds do not read or execute

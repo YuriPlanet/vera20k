@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Optional Phobos building production queue"
+lang: en
+---
+
 # Optional Phobos building production queue
 
 Build with `--features phobos` and set `[General] BuildingProductionQueue=yes`

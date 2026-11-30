@@ -4,12 +4,9 @@ title: "Ares-Strahlungsarten"
 lang: de
 ---
 
-# Ares-Strahlungsarten <a id="ares-radiation-types"></a>
-
-[English](../ares-radiation.md) · [简体中文](../zh-CN/ares-radiation.md) · **Deutsch**
+# Ares-Strahlungsarten
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Installed Ares 3.0 verfügt über keinen Live-Strahlungsmechanismus. Die wiederhergestellte Quelle enthält immer noch `Enum/RadTypes.cpp` (eine `[RadiationTypes]`-Aufzählung mit `Warhead`, `Color`, `DurationMultiple`, `ApplicationDelay`, `LevelMax`, `LevelDelay`, `LightDelay`, `LevelFactor`, `LightFactor` und `TintFactor`) und einen Waffenzeiger `Rad_Type`, aber die 3.0-DLL liest nie eines davon:
 

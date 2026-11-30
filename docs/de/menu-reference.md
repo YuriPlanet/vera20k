@@ -4,9 +4,7 @@ title: "Menüreferenz"
 lang: de
 ---
 
-# Menüreferenz <a id="menu-reference"></a>
-
-[English](../menu-reference.md) · [简体中文](../zh-CN/menu-reference.md) · **Deutsch**
+# Menüreferenz
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
@@ -18,7 +16,7 @@ Jede Seite und jedes Menü, die ein Spieler während oder außerhalb eines Spiel
 - 【】 gibt an, wo ein Wert gespeichert wird. Ein `[Section] Key` ohne Dateinamen befindet sich in VERA.INI.
 - „Nur dieser Lauf“ bedeutet, dass der Wert im Speicher verbleibt und beim Neustart des Spiels zurückgesetzt wird.
 
-## 1. Außerhalb eines Spiels <a id="1-outside-a-match"></a>
+## 1. Außerhalb eines Spiels
 
 ```
 Launch
@@ -111,7 +109,7 @@ Launch
         Options, Exit Game (quits at once, no confirmation), Cancel, Full Screen, Performance Stats, Language, Set Window Size (desktop only)
 ```
 
-### Optionsfenster (gemeinsam mit dem Hauptmenü und dem Spiel) <a id="options-window-shared-by-the-main-menu-and-the-match"></a>
+### Optionsfenster (gemeinsam mit dem Hauptmenü und dem Spiel)
 
 | Seite | Einstellungen【Speicher】 |
 |---|---|
@@ -126,7 +124,7 @@ Die hohe Bildwiederholfrequenz im Kampf ist standardmäßig deaktiviert. Schalte
 
 Unter Windows wählt die Grafik-API-Liste der Anzeigeseite oder `GraphicsAPI=` unter `[VERA]` in `VERA.INI` den Renderer für den nächsten Start aus: `opengl` startet im OpenGL-Kompatibilitätsmodus und `vulkan` oder `dx12` fragt nur nach dieser API. Wenn die von Ihnen genannte API nicht gestartet werden kann, sagt das Spiel dies in einem Feld und startet in einem anderen, wobei ein Feld übersprungen wird, das bei einem früheren Start fehlgeschlagen ist. Die Standardeinstellung `auto` lässt das Spiel wählen. Wenn ein Vulkan- oder DirectX 12-Start hängt oder das Grafikgerät verliert, versucht der nächste automatische Start die andere API und zeichnet den Fehler in `GraphicsLostAtStart.txt` neben `VERA.INI` auf. Wenn keine API eine Hardware-GPU findet, versucht das Spiel OpenGL. Die Umgebungsvariable `WGPU_BACKEND` hat Vorrang. In der Sprachliste oben steht `[VERA] Language=`, die Sie auch manuell bearbeiten können.
 
-## 2. In einem Spiel <a id="2-in-a-match"></a>
+## 2. In einem Spiel
 
 ```
 In a match
@@ -161,7 +159,7 @@ In a match
     └─ Campaign defeat: replay? (Yes / No)
 ```
 
-## 3. Legacy-Seiten, die Spieler nicht erreichen können <a id="3-legacy-pages-players-cannot-reach"></a>
+## 3. Legacy-Seiten, die Spieler nicht erreichen können
 
 Diese Einzelhandelsseiten werden nur im Diagnoseerfassungsmodus (`native_shell_ui`) geöffnet und werden daher in den obigen Listen nicht aufgeführt:
 
@@ -170,7 +168,7 @@ Diese Einzelhandelsseiten werden nur im Diagnoseerfassungsmodus (`native_shell_u
 - Die Einzelhandels-LAN- und Online-Raumseiten
 - Die 8 Kontrollkästchen für WOL-Optionen im Einzelhandel außer „Musik abspielen“.
 
-## 4. Bekannte Probleme <a id="4-known-issues"></a>
+## 4. Bekannte Probleme
 
 Entfernen Sie hier ein Element, sobald es repariert ist.
 

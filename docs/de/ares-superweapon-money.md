@@ -4,12 +4,9 @@ title: "Superwaffengeld.Betrag"
 lang: de
 ---
 
-# Superwaffengeld.Betrag <a id="superweapon-moneyamount"></a>
-
-[English](../ares-superweapon-money.md) · [简体中文](../zh-CN/ares-superweapon-money.md) · **Deutsch**
+# Superwaffengeld.Betrag
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Ein Spiel, das `ares.mix` ausliefert, liest und spielt diese Tasten in jedem Build ([Ares](ares.md)); Andere Spiele behalten die ursprünglichen Superwaffen.
 
@@ -28,7 +25,7 @@ Money.Amount=-500
 
 Ein bestehender Anbieter oder Auslöserzuschuss versorgt weiterhin die House/Super-Instanz. Durch die Registrierung eines Abschnitts allein wird dieser nicht gewährt.
 
-## Ursprung und unterstütztes Verhalten <a id="origin-and-supported-behavior"></a>
+## Ursprung und unterstütztes Verhalten
 
 Originalbeitrag von **baixiong443**, eingereicht unter VERAs GPLv3. Der Mitwirkende identifiziert frühere Codes von ra2-mono `TryDeductSuperweaponCost`, Command Preflight, Loader und Test als Quelle. Dieses Spender-Repository/diese Revision war für einen unabhängigen Vergleich nicht verfügbar, daher bleiben diese Herkunfts- und Verhaltensansprüche unbestätigt. Dies ist kein importierter Ares C++-Code.
 
@@ -44,7 +41,7 @@ Das unabhängig überprüfte [Ares cost contract](https://ares-developers.github
 
 Die Quell-Reader behalten ausgelassene/leere/nicht analysierbare Layer-Werte und explizite Nullüberschreibungen bei. Die Ganzzahlsyntax von Ares wird über den gemeinsamen INI-Werteigentümer gelesen. Ein fehlerhafter Eingabeüberlauf und die ausführbare arithmetische Äquivalenz von Ares werden nicht beansprucht.
 
-## Verhalten und Zustand des Kunden <a id="client-behavior-and-state"></a>
+## Verhalten und Zustand des Kunden
 
 `SuperWeaponView.can_afford` leitet sich vom gleichen Wallet-Prädikat ab, unabhängig von nativer Bereitschaft, Leistung und Ladung. Bezahlte Cameo-Verfügbarkeit wird zwischen den Neuaufbauten der Mitgliedschaft aktualisiert, ohne dass eine Befugnis gewährt, widerrufen oder neu bestellt werden muss. Lokale Eingaben prüfen die Erschwinglichkeit erneut, bevor das Ziel ausgewählt oder direkt gestartet wird. Die Stornierung per Rechtsklick bleibt weiterhin verfügbar. `Action=None` behält die gewöhnliche Ereigniskonvention ohne Ziel (0, 0) bei.
 
@@ -52,7 +49,7 @@ Bezahlte Tooltips verwenden den lokalisierten Geldformatierer von VERA mit einer
 
 Die vorhandene Wallet, die Super-Flags und die verarbeitete Regelquelle besitzen ihre eigene Persistenz. Zweistufige Super-Instanzen behalten außerdem eine Auswahlsequenz und ein optionales Einmalticket bei; Es wird kein Saldo dupliziert. Snapshot-Schema 451 lehnt ältere Positionsdatensätze ab, anstatt fehlende Felder zu erraten. Aufgelöste Geldeinstellungen ungleich Null nehmen am Konfigurations-Hashing teil; Der Standardwert Null fügt keine neue Hash-Eingabe hinzu. Die Quell-INI-Identität wird weiterhin normal gehasht. Präsentationsverweigerungsereignisse sind vorübergehend und liegen außerhalb des Speicher-/Hash-Status.
 
-## Zweistufige Befugnisse und andere Grenzen <a id="two-stage-powers-and-other-limits"></a>
+## Zweistufige Befugnisse und andere Grenzen
 
 Geldtragende zweistufige Konfigurationen erfordern eine `PreClick=yes` Quelle und ein `PostClick=yes` Ziel mit einem gültigen `PreDependent`. Dadurch bleibt die vorhandene native Zuordnung erhalten: Der Typ-/Art-Index von `PreDependent` wählt einen Eintrag in `[SuperWeaponTypes]` aus. Wenn mehrere Ziele übereinstimmen, wählt die Registrierungsreihenfolge das erste übereinstimmende Paar mit Geld für eine der Definitionen aus. Fehlgebildete Halbpaare und Charge-Drain-Konfigurationen werden weiterhin abgelehnt; Durch das Löschen der Phasenflags einer Chronosphäre/Warps wird dessen Geldeinstellung ungleich Null nicht in eine unterstützte Einzelphase umgewandelt. Sowohl Quell- als auch Zielklicks müssen sich auf der Karte befinden.
 

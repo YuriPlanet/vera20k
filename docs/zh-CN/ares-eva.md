@@ -4,12 +4,9 @@ title: "可选Ares EVA 语音"
 lang: zh-CN
 ---
 
-# 可选Ares EVA 语音 <a id="optional-ares-eva-voices"></a>
-
-[English](../ares-eva.md) · **简体中文** · [Deutsch](../de/ares-eva.md)
+# 可选Ares EVA 语音
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 搭载 `ares.mix` 的游戏会在每个版本中读取额外的 EVA 语音标签 ([Ares](ares.md))。其他游戏保留了原来的三个语音栏和原来的侧绑定行为。
 

@@ -4,12 +4,9 @@ title: "可选的Phobos矿石阶段动画隐藏"
 lang: zh-CN
 ---
 
-# 可选的Phobos矿石阶段动画隐藏 <a id="optional-phobos-ore-stage-animation-hiding"></a>
-
-[English](../phobos-hide-if-no-ore-threshold.md) · **简体中文** · [Deutsch](../de/phobos-hide-if-no-ore-threshold.md)
+# 可选的Phobos矿石阶段动画隐藏
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 使用 `--features phobos` 进行构建，以读取 `Animations` 条目上的 Phobos `AnimTypeExt` 的 `HideIfNoOre.Threshold=`。默认构建保留原始测试：只要其单元格根本没有资源值，动画就会隐藏。
 

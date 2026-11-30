@@ -4,16 +4,13 @@ title: "安卓构建"
 lang: zh-CN
 ---
 
-# 安卓构建 <a id="android-build"></a>
-
-[English](../android.md) · **简体中文** · [Deutsch](../de/android.md)
+# 安卓构建
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-
 **状态：初始 Android 支持。** 贡献者报告了一个调试 APK，该 APK 播放介绍电影、到达主菜单，并在 Android 16 arm64 平板电脑（OnePlus Pad 2 Pro）上导入零售安装。审核修复尚未在 Android 硬件上构建或测试；下面的早期结果并没有验证它们。底部的未解决项目仍然将其与版本分开。
 
-## 布局 <a id="layout"></a>
+## 布局
 
 Android 特定的所有内容都位于 `android/` 中：它既是 `vera20k-android` Cargo 包，又是 Gradle 项目根目录。
 
@@ -28,7 +25,7 @@ Android 特定的所有内容都位于 `android/` 中：它既是 `vera20k-andro
 
 库名称必须保持同步：板条箱是`vera20k-android`，因此工件是`libvera20k_android.so`，清单的`android.app.lib_name` 是`vera20k_android`。
 
-## 建筑 <a id="building"></a>
+## 建筑
 
 先决条件：`platforms;android-36`、`build-tools;36.1.0`、`ndk;28.2.13676358`、`cargo-ndk`、`JAVA_HOME` 和`PATH` 同意的 JDK 17+。 Gradle 包装器已提交，因此不需要单独的 Gradle 安装 - 第一次 `gradlew` 运行会下载它所固定的发行版。
 
@@ -62,7 +59,7 @@ android\gradlew.bat -p android :app:assembleDebug
 
 `x86_64`仅适用于模拟器；安装`x86_64-linux-android` 和`rustup` 并在需要时添加`-t x86_64`。删除它以进行发布。在 macOS/Linux 上，使用 `mkdir -p android/.android`、正斜杠路径、`CARGO_PROFILE_SHIPPING_STRIP` 和 `./android/gradlew -p android :app:assembleDebug` 的 shell 环境分配。
 
-## 启动器图标 <a id="launcher-icon"></a>
+## 启动器图标
 
 桌面在运行时选择其窗口图标 (`src/app/window_icon.rs`)：当勾选选项页面的 VERA 图标框时，零售红星会从播放器的 `GAME.EXE` 或 VERA 的艺术作品中读出。启动器图标必须是编译到包中的资源，因此 Android 会同时携带这两种资源：
 
@@ -85,7 +82,7 @@ python android/tools/make_launcher_icons.py
 
 两种预期行为。首先，更改框**关闭游戏**：禁用启动任务的别名会删除该任务，并且一个进程无法服务第二个进程（winit 为每个进程构建一个事件循环），因此活动会故意结束，而不是留下一个无头进程。从新图标重新打开游戏。自动重新启动它被尝试并放弃：它需要一个后台活动启动，一旦进程不再位于前面，Android就会拒绝启动。其次，当启动器下次重新加载其列表时，主屏幕会选择新图标，并且在切换之前固定的快捷方式会保留旧组件的图标（启动器拥有固定的快捷方式，而不是应用程序）。应用程序切换器的条目会根据任务描述立即更新。
 
-## Android 上的局域网游戏 <a id="lan-play-on-android"></a>
+## Android 上的局域网游戏
 
 设备之间的 LAN 播放需要满足以下所有条件，缺少一个看起来就像发现错误：
 
@@ -102,7 +99,7 @@ LAN 大厅在打开时将应用程序绑定到 Wi-Fi（`ConnectivityManager.bind
 
 客人还需要在自己的地图库中保存主人的地图。
 
-## 深思熟虑的选择 <a id="deliberate-choices"></a>
+## 深思熟虑的选择
 
 - **`NativeActivity`，不是`GameActivity`。** 最小的 M0。它没有 IME，因此文本输入（玩家姓名、聊天、密码）无法使用，直到 P6 选择：将 winit 切换到 `android-game-activity`，或覆盖 Java `EditText` 并添加 JNI。
 - **仅限 Vulkan。** 清单需要 `android.hardware.vulkan.level 0`；无法安装仅限 GLES 的设备。是否将现有的 `webgl` 回退移植到运行时功能检查是 P4 的决定。
@@ -112,7 +109,7 @@ LAN 大厅在打开时将应用程序绑定到 Wi-Fi（`ConnectivityManager.bind
 
 使用`./android/gradlew -p android :app:testDebugUnitTest`（Windows 上为`android\\gradlew.bat -p android :app:testDebugUnitTest`）运行导入回归测试。
 
-## 什么还开放 <a id="what-is-still-open"></a>
+## 什么还开放
 
 1. **发布验证。** 该配方使用 `--profile shipping` 并删除符号，但贡献者早期的设备结果来自调试 APK。重建当前代码，检查 ELF/APK 对齐和签名，并在将其视为发布之前重复设备测试。
 2. **实时导入进度。** 该对话框显示副本的步骤及其所在的文件夹，并且副本在接触任何内容之前会拒绝没有 `ra2md.mix`/`ra2.mix` 的文件夹，但字节计数器是有线且未执行的：副本每 16 MB 报告一次，并且仅当在两个报告之间绘制帧时，卡才会渲染 `Copying: N MB`，快速本地副本可以完全跳过。
@@ -120,7 +117,7 @@ LAN 大厅在打开时将应用程序绑定到 Wi-Fi（`ConnectivityManager.bind
 4. **没有设备上错误表面。** `system_dialog` 没有 Android 分支，因此这里的致命启动错误仅在 `files/logs/ra2.log` 中可见。通过 JNI 的 `Toast`/`AlertDialog` 仍然打开。
 5. **一个进程，一个游戏。** 从菜单中退出会故意结束该进程：winit 无法构建第二个事件循环，因此缓存的进程只会为启动器的下一次点击提供服务，除了启动之外什么也没有。未来的多活动设计必须围绕该约束重新设计条目。
 
-## 审核修复之前贡献者报告的结果 <a id="contributor-reported-results-before-review-fixes"></a>
+## 审核修复之前贡献者报告的结果
 
 这些是原始贡献者的结果，作为历史背景保留。它们尚未针对当前代码独立复制。
 
@@ -135,12 +132,12 @@ LAN 大厅在打开时将应用程序绑定到 Wi-Fi（`ConnectivityManager.bind
 - 使用`--profile fast`（或`shipping`）为您在设备上运行的任何内容构建本机端：`dev` 配置文件足够慢，以至于介绍电影会导致主线程饥饿，并且 Android 会因 ANR 而终止应用程序。
 - 使用的工具链：cmdline-tools 23.0、platforms/android-36、build-tools 36.1.0、NDK 28.2.13676358、AGP 8.11.1、Gradle 8.13、JDK 19。
 
-## Windows 本地构建陷阱 <a id="windows-local-build-gotchas"></a>
+## Windows 本地构建陷阱
 
 - 从开发人员 PowerShell 运行 Cargo。如果没有 `INCLUDE`/`LIB`，`ring` 的 C 版本会因 `D8050: cannot execute 'c1.dll'` 而死亡。
 - 将 `TMP`/`TEMP` 指向结帐内的目录。否则，Android Clang 驱动程序会在 `ring` 并行构建其程序集时失败 `unable to make temporary file: Permission denied`。
 - 当 `%USERPROFILE%\.gradle` 不可写时，在结帐内指向 `GRADLE_USER_HOME`：否则 Gradle 将失败并显示 `Could not initialize native services … Failed to load native library 'native-platform.dll'`。
 
-## 待办事项 <a id="todo"></a>
+## 待办事项
 
 保存/映射文件导入/导出、触摸 UI、音频焦点、LAN 锁、CI。

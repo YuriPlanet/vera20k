@@ -4,12 +4,9 @@ title: "Produktionswarteschlange aufbauen"
 lang: de
 ---
 
-# Produktionswarteschlange aufbauen <a id="building-production-queue"></a>
-
-[English](../phobos-building-queue.md) · [简体中文](../zh-CN/phobos-building-queue.md) · **Deutsch**
+# Produktionswarteschlange aufbauen
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Jeder Build liest den Regelschlüssel von Phobos; ein Mod, ein Modus oder eine Karte kann es festlegen. Der Standardwert ist `no`.
 
@@ -24,7 +21,7 @@ Wenn der Schalter eingeschaltet ist, wird eine BuildingType-Cameo-Presse hinter 
 
 Quelle: `HouseClass_BeginProduction` Busy-Ablehnung wird bei `0x4FA520` übersprungen, `FactoryClass_QueueProduction`s Abbruch des zurückgehaltenen Produkts wird bei `0x4C9C7B` übersprungen und `SelectClass::Action`s Busy-Strukturprüfung wird bei `0x6AB689` (`src/Ext/Building/Hooks.cpp`) übersprungen.
 
-## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
+## Wo VERA20K es besitzt
 
 - `rules/ruleset.rs` – der gelesene `[General]` und sein Konfigurations-Hash.
 - `rules/personal_rules.rs` – das im Szenario-Stammverzeichnis enthaltene Optionsfeld.
@@ -36,7 +33,7 @@ Quelle: `HouseClass_BeginProduction` Busy-Ablehnung wird bei `0x4FA520` überspr
 - `app/presentation/sidebar_build.rs` – öffnet das Abzeichen für die Anzahl der Warteschlangen für Gebäude/Verteidigung unter der `phobos`-Funktion oder dem Regelschalter.
 - `sim/production/factory.rs` — `cancel_one` folgt dem `HouseClass_AbandonProduction_RewriteForBuilding @ 0x004FAAD8` von Phobos, der den `BuildCat == DontCare`-Test von Vanilla ersetzt, sodass ein Strukturabbruch Kopien in der Warteschlange vor dem zurückgehaltenen Produkt entfernt. Das Umschreiben ist in Phobos bedingungslos und der Regelschalter aktiviert es auch in einem Standard-Build: `cancel_one` folgt entweder der `phobos`-Funktion oder `[General] BuildingProductionQueue=`. Dadurch wird bei gedrückter Umschalttaste + Rechtsklick auf ABANDON_ALL jede in der Warteschlange befindliche Kopie des angeklickten Typs geleert (wobei auch `Shift-Click Batch Queue` aktiviert ist), anstatt nur das gehaltene Gebäude aufzugeben.
 
-## Reste <a id="residuals"></a>
+## Reste
 
 - Der Basisplaner des Computers fordert immer noch ein Gebäude nach dem anderen an; Der Schalter fügt keine neue KI-Planung oder Warteschlangentiefe hinzu.
 - In der Warteschlange befindliche Gebäudekameen verwenden die vorhandene generische Warteschlangenanzahl. Die Fabriksuche des Abzeichens löst die Fabrik einer Struktur nur unter Phobos' `StripClass_DrawStrip_FindFactoryDehardCode @ 0x006A9C54` auf, was bedingungslos ist, also öffnet `shows_queue_badge` die Gebäude-/Verteidigungskategorien unter der Funktion `phobos` oder immer dann, wenn der Regelschalter aktiviert ist.
@@ -44,7 +41,7 @@ Quelle: `HouseClass_BeginProduction` Busy-Ablehnung wird bei `0x4FA520` überspr
 - Die Strukturaufhebungsreihenfolge ergibt sich aus der statischen Dekodierung von `0x004FAAC4..0x004FAB2F`. `factory::tests` führt jetzt die Struktur ABANDON_ALL Drain-then-Abandon-Sequenz (`cancel_all_structures_drain_the_queue_then_the_held_product` und `building_queue_option_drains_copies_in_a_default_build`) aus, sodass sie nicht mehr nur durch Anweisungen unterstützt wird.
 - Umschalt-Klick-Batching für Gebäude ist VERAs Komfort und kein natives Verhalten. es wird weiterhin durch `[VERA] ShiftQueue=` und `[General] MaximumQueuedObjects=` geregelt.
 
-## Design-Haltung / 设计立场 <a id="design-stance-设计立场"></a>
+## Design-Haltung / 设计立场
 
 Die Gebäudeproduktionswarteschlange stammt aus Phobos, aber VERA20K erhebt sie zu einer First-Party-Player-Option, die in **jedem** Build verfügbar ist – kein Feature-Flag und keine Abhängigkeit von einem Phobos-Regelsatz. Es verändert die Art und Weise, wie die Produktion abläuft, sodass die Simulation als eine Regel des Szenarios erreicht wird, das jeder Peer, jedes Speichern und jede Wiedergabe liest, und nicht als die Präferenz eines Kunden. Es verbessert das Spielerlebnis erheblich. Ein Netzwerkraum spielt die Wahl seines Gastgebers aus, ebenso wie die Geländeverformung des Gastgebers. Dies folgt dem Präzedenzfall der Shift-Click-Batch-Warteschlange von VERA, die von Ares übernommen und ebenfalls zu einem normalen, immer verfügbaren Komfort entwickelt wurde.
 

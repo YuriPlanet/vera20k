@@ -4,12 +4,9 @@ title: "冲突作弊码"
 lang: zh-CN
 ---
 
-# 冲突作弊码 <a id="skirmish-cheat-codes"></a>
-
-[English](../skirmish-cheats.md) · **简体中文** · [Deutsch](../de/skirmish-cheats.md)
+# 冲突作弊码
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 在离线小冲突中，按 **Enter** 或 **Backspace** 打开聊天。输入消息并按 **Enter** 将其显示在您的比赛中。当您键入时，长消息一次会显示一大块。 **Esc** 取消仍在行上的文本。即使关闭作弊功能，本地聊天也能正常工作。
 

@@ -4,9 +4,7 @@ title: "VERA20k Verhalten und Regel-Engine-Design"
 lang: de
 ---
 
-# VERA20k Verhalten und Regel-Engine-Design <a id="vera20k-behavior-and-rule-engine-design"></a>
-
-[English](../behavior-rule-engine-roadmap.md) · [简体中文](../zh-CN/behavior-rule-engine-roadmap.md) · **Deutsch**
+# VERA20k Verhalten und Regel-Engine-Design
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
@@ -16,15 +14,15 @@ Im aktuellen `main` befindet sich der zugehörige Code an zwei Stellen: Phobos `
 
 ---
 
-## 1. Umfang und Modulaufbau <a id="1-scope-and-module-layout"></a>
+## 1. Umfang und Modulaufbau
 
-### 1.1 Beziehung zu Stock Play, Phobos und Map Triggers <a id="11-relationship-to-stock-play-phobos-and-map-triggers"></a>
+### 1.1 Beziehung zu Stock Play, Phobos und Map Triggers
 
 1. **In jeden Build kompiliert, durch Daten aktiviert** Der gesamte Engine-Code befindet sich im Standard-Build (einschließlich Release und Wasm) ohne `cfg(feature = "...")` Gating. Während des Ladens von Regeln und Karten zeichnet `RuleSet::vera_behaviors()` auf, ob ein `[VeraBehaviors]`-, `[VeraRules]`- oder `Vera.*=`-Schlüssel vorhanden war (nach [phobos_switch.rs](../src/rules/phobos_switch.rs) und [ares_switch.rs](../src/rules/ares_switch.rs)) und berücksichtigt außerdem Regelpakete, die über `MatchSpec` / `RulePolicy` ([Mode Rework Plan](zh-CN/mode-core-plan.md)) aktiviert wurden. Die drei Standardvoreinstellungen (`stock_campaign`, `stock_multiplayer`, `stock_cooperative`) und Einzelhandelskarten ohne diese Tasten lassen den Schalter ausgeschaltet, Simulationsschleifen überspringen die Engine vollständig, der Speicheraufwand ist Null und `state_hash()` ändert sich nicht.
 2. **Eine Laufzeit für Einheitenverhalten und Phobos `[AttachEffectTypes]`** Ein Regelgrenzen-Compiler `rules::phobos_ae_compiler` übersetzt Phobos `[AttachEffectTypes]`, Einheit `AttachEffect.*` und Waffen-Gating-Schlüssel in die gleichen internen Definitionen. Sobald vorhandene Phobos AE-Tests mit den alten Ergebnissen auf der neuen Engine übereinstimmen, werden die doppelte Laufzeit der `6,087`-Zeile in [sim/attach_effect.rs](../src/sim/attach_effect.rs) und das AE-`#[cfg(feature = "phobos")]`-Gate entfernt, sodass ein Eigentümer im Repo verbleibt.
 3. **Bestandskartenauslöser beibehalten, drei Berührungspunkte überbrücken** [trigger_runtime.rs](../src/sim/trigger_runtime.rs) reproduziert viele Macken der `gamemd.exe` (`strtok` Tokenisierung, zerstörte Objekte werden nicht dekrementiert `Tag.refs`, gemeinsame `TEvent+54` Weiterleitung, vorangestellte Ereignislisten). Es bleibt für die Kompatibilität von Einzelhandelskampagnen und Scharmützeln bestehen und teilt nur drei enge Berührungspunkte mit der neuen Engine: gemeinsame Emissionspunkte für Simulationsereignisse, gemeinsame globale/lokale Szenariovariablen und Aktionsaufrufe in den beiden Systemen.
 
-### 1.2 Platzierung der Kistenebene <a id="12-crate-layer-placement"></a>
+### 1.2 Platzierung der Kistenebene
 
 Die Modulplatzierung folgt [architecture_guards.rs](../src/architecture_guards.rs) (`rules/` darf nicht von `sim/` oder `map/` abhängen; `map/` darf nicht von `sim/`, `render/` oder `app/` abhängen; `sim/` darf nicht von `render/`, `ui/`, `audio/` oder `net/` abhängen):
 
@@ -71,9 +69,9 @@ flowchart LR
 
 ---
 
-## 2. Kerndesign <a id="2-core-design"></a>
+## 2. Kerndesign
 
-### 2.1 Fünf Hostbereiche (`HostScope`) <a id="21-five-host-scopes-c104"></a>
+### 2.1 Fünf Hostbereiche (`HostScope`)
 
 Regeln und Verhaltensweisen können über `HostScope` an jeden von fünf Hosttypen angehängt werden:
 
@@ -86,7 +84,7 @@ Regeln und Verhaltensweisen können über `HostScope` an jeden von fünf Hosttyp
   * `EachRepeat`: Wird jedes Mal unabhängig ausgelöst, wenn ein Mitglied auslöst.
 * **`Actor(EntityId)`**: Verhalten einer einzelnen Einheit, eines Gebäudes oder einer Projektilhalteeinheit, lokale Zähler und Rekorder.
 
-### 2.2 Aufteilungsregeln (`RuleDef`) und Sustained State (`BehaviorDef`) <a id="22-splitting-rules-c115-and-sustained-state-c116"></a>
+### 2.2 Aufteilungsregeln (`RuleDef`) und Sustained State (`BehaviorDef`)
 
 Triggerlogik und zeitgesteuerte Statuscontainer sind separate Objekte und keine kombinierte Struktur:
 
@@ -109,7 +107,7 @@ Triggerlogik und zeitgesteuerte Statuscontainer sind separate Objekte und keine 
 
 Ein `BehaviorDef` kann über ein `child_rules` verfügen, das mit dem Verhalten aktiviert wird, pausiert, wenn es offline geht (z. B. wenn `Powered=yes` die Stromversorgung verliert), und bereinigt, wenn es abläuft. Regeln auf Kartenebene hängen direkt an `World`, `House`, `Spatial` oder `Group` an, ohne versteckte Dummy-Einheiten zu erzeugen.
 
-### 2.3 `EventContext` und Triggerkatalog <a id="23-c171-and-trigger-catalog"></a>
+### 2.3 `EventContext` und Triggerkatalog
 
 Jeder Trigger übergibt eine unveränderliche Wertestruktur `EventContext`:
 
@@ -128,7 +126,7 @@ EventContext
 
 Für plattformübergreifenden Determinismus und Null-Heap-Zuweisungen in Hot-Loops verwenden Simulationsmengen **`SimFixed` (`I16F16`, [fixed_math.rs](../src/util/fixed_math.rs)) oder Ganzzahlen**, nullfähige Ganzzahlen verwenden `Option<u16>` / `Option<i32>`, Ziele, die möglicherweise keine Einheiten sind, verwenden `TargetRef::Entity | Cell | Coord` und Zeichenfolgenbezeichner werden als `InternedId` ([intern.rs](../src/sim/intern.rs)) interniert.
 
-#### A. Schauspieler und allgemeine Auslöser (39 Einträge) <a id="a-actor-and-general-triggers-39-entries"></a>
+#### A. Schauspieler und allgemeine Auslöser (39 Einträge)
 
 Um zu vermeiden, dass in jedem Frame 20.000 Entitäten gescannt werden, abonnieren zustandsbasierte Bedingungen Mutationen beim besitzenden Setter, anstatt jeden Tick abzufragen:
 
@@ -174,7 +172,7 @@ Um zu vermeiden, dass in jedem Frame 20.000 Entitäten gescannt werden, abonnier
 | `OnButtonClick` | `Actor` / `House` | `button_id: ButtonDefId`, `target: Option<TargetRef>`, `sender_house: HouseId` | Lockstep-Befehl | Sendet einen von `ControlAuthority` geprüften Netzwerkbefehl und führt ihn für alle Peers im gleichen Simulationsrahmen aus |
 | `RecorderCondition` | Irgendein | `var_key: VarKey`, numerisch oder `TypeId`/`TypeList` prüfen | Drücken Sie auf variable Spülung | Entspricht internierten `TypeId`- oder `Mark`-Sets und nicht Teilstring-Scans |
 
-#### B. Nicht-Schauspieler-Veranstaltungen (4 Bereiche) <a id="b-non-actor-host-events-4-domains"></a>
+#### B. Nicht-Schauspieler-Veranstaltungen (4 Bereiche)
 
 | Host-Bereich | Veranstaltungen | Nutzlast und Trigger-Site |
 |---|---|---|
@@ -183,9 +181,9 @@ Um zu vermeiden, dass in jedem Frame 20.000 Entitäten gescannt werden, abonnier
 | `World` | `OnMatchStart`, `OnScenarioTime`, `OnGlobalTimerExpired`, `OnVarChanged`, `OnAmbientLight`, `OnCratePicked`, `OnTypeCountChanged` | Wird beim Start des Szenarios abgefeuert, verstrichene Sekunden, globaler Timer Null, Variablenaktualisierungen, Beleuchtungsschwellenwerte, Kistenabholungen und Überschreitungen der Live-Einheitstyp-Zählung |
 | `Group` | `OnGroupAny`, `OnGroupAll`, `OnGroupMemberChanged` | Wird ausgelöst, wenn eine Gruppe `AnyOnce` / `AllOnce` auflöst oder wenn Mitglieder beitreten/verlassen |
 
-### 2.4 Effekte und anhaltende Zustände <a id="24-effects-and-sustained-states"></a>
+### 2.4 Effekte und anhaltende Zustände
 
-#### A. Sofortige Effekte (24 Einheiteneffekte + Szenariosteuerung) <a id="a-instant-effects-24-unit-effects-scenario-control"></a>
+#### A. Sofortige Effekte (24 Einheiteneffekte + Szenariosteuerung)
 
 | Gruppe | Effektnamen | Verhalten und Einschränkungen |
 |---|---|---|
@@ -199,7 +197,7 @@ Um zu vermeiden, dass in jedem Frame 20.000 Entitäten gescannt werden, abonnier
 | Audio | `PlayAudio` | zu ändern |
 | Szenario & Brücke | `EnableRule`, `DisableRule`, `ForceRule`, `AttachToGroup`, `DetachFromGroup`, `DestroyGroup`, `SetVar`, `ControlTimer`, `SetDiplomacy`, `SpawnTeam`, `EndMatch`, `BridgeLegacyTrigger` | Steuert benannte Regeln und Gruppen, Variablen, Szenario-Timer, Hausallianzen, Team-Spawns, Spielergebnisse und Aufrufe in den Bestand [trigger_runtime.rs](../src/sim/trigger_runtime.rs) |
 
-#### B. Unterstützte Staaten (21 Staaten + `Mark`) <a id="b-sustained-states-21-states-c475"></a>
+#### B. Unterstützte Staaten (21 Staaten + `Mark`)
 
 | Kategorie | Anhaltender Zustand | Umsetzung und Konfliktbearbeitung |
 |---|---|---|
@@ -211,15 +209,15 @@ Um zu vermeiden, dass in jedem Frame 20.000 Entitäten gescannt werden, abonnier
 | Präsentation und Benutzeroberfläche | `Paintball`, `AttachAnimation`, `Info`, `ShowCSF`, `ShowButton` | Nur als leichte Griffe in `LiveBehavior` gespeichert; Jeder Frame gibt schreibgeschützte `PresentationEffect` Elemente aus: `Paintball` steuert die Tönung der Einheit, `AttachAnimation` verfolgt Folgeanimationen, `Info` und `ShowCSF` füttern schwebende Anzeigen oder [added_parts.rs](../src/ui/added_parts.rs) UI-Widgets und `ShowButton` macht anklickbare Aktionsschaltflächen verfügbar. |
 | Schlagworte | `Mark` | Behält referenzgezählte `InternedId`-Tags auf dem Host für `ConditionDef` und Sprengkopfentfernungsfilter bei. |
 
-### 2.5 Variablen, Rekorder (`Recorder`) und Operatoren (`Operator`) <a id="25-variables-recorders-c532-and-operators-c533"></a>
+### 2.5 Variablen, Rekorder (`Recorder`) und Operatoren (`Operator`)
 
 * **Variablenspeicher mit fünf Bereichen (`VarScope`)**: adressiert durch `Campaign` (Indizes `0..50` Alias-Aktienszenario-Globals), `Match` (Indizes `0..100` Alias-Aktien-Locals), `House`, `Group` oder `Actor`. Werte (`VarValue`) sind streng typisiert: `Fixed(SimFixed)`, `Int(i64)`, `Bool(bool)`, `Entity(Option<EntityId>)`, `TypeId(InternedId)`, `TypeList(SmallVec<[InternedId; 8]>)` oder `EntityList(SmallVec<[EntityId; 8]>)`, mit festen Größenobergrenzen (z. B. `32` Elemente) und ohne Heap-zugewiesene beliebige Zeichenfolgen.
 * **Bei Bedarf `Recorder`**: Inaktive Einheiten weisen keine Verlaufspuffer zu. Nur wenn eine Entität ein `Recorder` trägt oder historische `OnTakeDamage` Gesamtwerte abonniert, weist `RecorderStore` ein `EntityRecorderSlot` zu. Schadenskarten pro Quelle verwenden begrenztes `BTreeMap<EntityId, SimFixed>` (begrenzt auf `64` Quellen mit deterministischer Räumung). `FlushMode` unterstützt `OnExpire` (liest den Standardwert, bis er geleert wird), `Periodic(frames)` und `Immediate` und überträgt Aktualisierungen beim Schreiben an `RecorderCondition`-Abonnenten.
 * **Typisierte `Operator`-Pipeline**: Das Ändern von INI-Textzeilen zur Laufzeit ist bei Multiplayer-Clients langsam und brüchig. Stattdessen binden sich Operatoren beim Laden an eine stark typisierte Enumeration **`ParamSlot`** (z. B. `EffectParam::CreateUnitTypes`, `EffectParam::ModifyHealthAmount`, `EffectParam::LaunchWeaponRange`, `BehaviorParam::Duration`) mit zwei Richtungen: **`Inbound`** (ändert Effekte, die kurz vor der Landung auf dem Host stehen) und **`Outbound`** (ändert vom Host ausgegebene Effekte). Aktive Operatoren sortieren deterministisch nach `(priority, attach_seq)` und falten `Override | Add | Sub | Mul | ClampMin | ClampMax | AppendList`.
 
-### 2.6 Einschränkungen (`ConditionDef`) und Speicherbudget <a id="26-constraints-c573-and-memory-budget"></a>
+### 2.6 Einschränkungen (`ConditionDef`) und Speicherbudget
 
-#### A. Integrierte Einschränkungen (`ConditionDef`) <a id="a-built-in-constraints-c574"></a>
+#### A. Integrierte Einschränkungen (`ConditionDef`)
 
 Die Bedingungen werden zum Zeitpunkt des Ladens in einen flachen booleschen Kurzschluss-Bytecode kompiliert, der anhand von Entitätsfeldern und `ComputedStatBlock` ausgewertet wird:
 
@@ -245,7 +243,7 @@ Die Bedingungen werden zum Zeitpunkt des Ladens in einen flachen booleschen Kurz
 20. Verhaltensquelle entspricht Anforderung (`Self`, `Invoker`, `OwnerHouse`, `SameSource`)
 21. Zusätzliche Prüfungen: unter dem Eisernen Vorhang / Force Shield, im Limbo / Aufbau, `VarStore` Prädikat
 
-#### B. Speicherbudget bei 20.000 Einheiten <a id="b-memory-budget-at-20000-units"></a>
+#### B. Speicherbudget bei 20.000 Einheiten
 
 | Szenario | Speicherstrategie | Spitzenspeicher |
 |---|---|---|
@@ -255,9 +253,9 @@ Die Bedingungen werden zum Zeitpunkt des Ladens in einen flachen booleschen Kurz
 
 ---
 
-## 3. Frame-Ausführung, Multiplayer-Synchronisierung und Snapshots <a id="3-frame-execution-multiplayer-sync-and-snapshots"></a>
+## 3. Frame-Ausführung, Multiplayer-Synchronisierung und Snapshots
 
-### 3.1 Platzierung in `master_frame.rs` <a id="31-placement-in-c608"></a>
+### 3.1 Platzierung in `master_frame.rs`
 
 Der Motor wird in einer festen Befehl an [master_frame.rs](../src/sim/world/master_frame.rs) angeschlossen, ohne die relative Befehl des Lagerbestands `LOGIC_STEPS` zu ändern:
 
@@ -273,7 +271,7 @@ flowchart TD
     S0 --> S1 --> S2 --> S3 --> S4 --> S5
 ```
 
-### 3.2 Befehl bei Kampfschadenereignissen <a id="32-combat-damage-event-order"></a>
+### 3.2 Befehl bei Kampfschadenereignissen
 
 1. Waffenfeuer strahlt `OnFire` / `OnSpawnFire` aus; Ziel empfängt `OnAttackedBy`; Zielprojektile emittieren beim Spawnen `OnProjectileComing`.
 2. Die Auswirkungsauflösung gibt den Angreifer `OnHitTarget` aus und bewertet dann die Operatoren `Outbound` und `Inbound` auf Schaden und damit verbundene Verhaltensüberschreibungen.
@@ -282,7 +280,7 @@ flowchart TD
 5. Wenn HP auf Null fällt, senden Sie `OnFatalDamage`; Wenn `PreventDeath` vorhanden ist, klemmen Sie HP auf mindestens `1`.
 6. Wenn es schwerwiegend ist, geben Sie `OnKilled` und `OnBehaviorExpire(HostDeath)` aus, verarbeiten Sie `Inheritable` Übertragungen und überlassen Sie die Bereinigung dem End-of-Tick-Drain `PendingDelete`.
 
-### 3.3 `OnSelect` und `OnButtonClick` im Mehrspielermodus <a id="33-c631-and-c632-in-multiplayer"></a>
+### 3.3 `OnSelect` und `OnButtonClick` im Mehrspielermodus
 
 * **`OnSelect` bleibt ausschließlich lokal**: Die Einheitenauswahl gehört zum lokalen Client-Ansichtsstatus von `LocalViewIdentity`, bleibt von `fold_identity()` und `state_hash()` ausgeschlossen und wird niemals über das Netzwerk gesendet. An `OnSelect` gebundene Regeln werden beim Laden überprüft, um nur `PresentationEffect`-Einträge zuzulassen (Texthinweise, lokale Sounds, UI-Hervorhebungen); Beim Binden eines simulationsmutierenden `SimEffect` schlägt die Validierung sofort fehl.
 * **`OnButtonClick` durchläuft Lockstep-Befehle**:
@@ -291,7 +289,7 @@ flowchart TD
   3. Bei der Zielsimulation entschlüsselt jeder Client den Datensatz, leitet ihn über `ControlAuthority` ([world_commands.rs](../src/sim/world/world_commands.rs) weiter, wobei auch `NoCommand` berücksichtigt wird), wobei jede Schaltfläche im umfassenden `CommandCapability`-Match explizit `UnitsOnly` (taktische Fähigkeiten der Einheit) oder `FullControl` (Haus-/Wirtschaftsfähigkeiten) zugeordnet wird, anstatt in `_ => false` zu fallen, validiert Credits/Abklingzeiten/Bedingungen und sendet `OnButtonClick` deterministisch.
   4. Der neue Opcode und das Feature-Flag werden in `MultiplayerAgreement` und [Networking.md](Networking.md) registriert, sodass ältere Clients eine eindeutige lokalisierte Ablehnungsmeldung erhalten, anstatt stillschweigend zu desynchronisieren.
 
-### 3.4 Rekursionsgrenzen und Snapshot-Layout <a id="34-recursion-limits-and-snapshot-layout"></a>
+### 3.4 Rekursionsgrenzen und Snapshot-Layout
 
 * **Rekursion und Instanzbegrenzungen**: Nach `MAX_TRIGGER_SPRING_DEPTH` in [trigger_runtime.rs](../src/sim/trigger_runtime.rs) verhindern vier feste Grenzen Endlosschleifen und außer Kontrolle geratenen Speicher: `MAX_DISPATCH_DEPTH = 16`, `MAX_EFFECTS_PER_DISPATCH = 1024`, `MAX_BEHAVIORS_PER_ENTITY = 64` und ein Wiedereintrittsflag pro Regel `dispatch_guard`. Das Erreichen einer Obergrenze stoppt die weitere Expansion am exakt gleichen deterministischen Punkt auf allen Clients und protokolliert eine Warnung.
 * **Positionsbinäre Snapshots**: folgt `save_codec` und `traced_snapshot_layout()` in [snapshot.rs](../src/sim/snapshot.rs):
@@ -300,9 +298,9 @@ flowchart TD
 
 ---
 
-## 4. INI-Konfigurationssyntax und Beispiele <a id="4-ini-configuration-syntax-and-examples"></a>
+## 4. INI-Konfigurationssyntax und Beispiele
 
-### 4.1 Abschnitte und Anhangsschlüssel <a id="41-sections-and-attachment-keys"></a>
+### 4.1 Abschnitte und Anhangsschlüssel
 
 Das Laden der Konfiguration bewahrt den Bestand an `RULESMD.INI` → `LANGRULE.INI` → Modus-INI → Karten-INI-Layering und `[Child]:[Base]`-Vererbung und fügt sieben offene Katalogabschnitte hinzu, die über [ini_value.rs](../src/rules/ini_value.rs) geparst werden (fehlende Schlüssel verwenden Konstruktorstandards; außerhalb des Bereichs liegende oder fehlerhafte Werte klemmen oder protokollieren eine Diagnose und überspringen sicher ohne `unwrap`):
 
@@ -311,9 +309,9 @@ Das Laden der Konfiguration bewahrt den Bestand an `RULESMD.INI` → `LANGRULE.I
 
 Alle Regeln oder Kartenebenen, die diese Abschnitte oder Schlüssel enthalten, schalten `RuleSet::vera_behaviors()` automatisch ein.
 
-### 4.2 Vier Beispiele <a id="42-four-examples"></a>
+### 4.2 Vier Beispiele
 
-#### Beispiel 1: Trefferziele aufzeichnen und passende Einheiten bei Ablauf erzeugen <a id="example-1-record-hit-targets-and-spawn-matching-units-on-expiry"></a>
+#### Beispiel 1: Trefferziele aufzeichnen und passende Einheiten bei Ablauf erzeugen
 
 ```ini
 [VeraRecorders]
@@ -372,7 +370,7 @@ CreateUnit.InheritMarks=yes
 Target=Host
 ```
 
-#### Beispiel 2: Erlittenen Schaden aufzeichnen und „Gesamt + 114“ in einem Bereich anzeigen <a id="example-2-record-damage-taken-and-reflect-total-114-in-an-area"></a>
+#### Beispiel 2: Erlittenen Schaden aufzeichnen und „Gesamt + 114“ in einem Bereich anzeigen
 
 ```ini
 [VeraRecorders]
@@ -440,7 +438,7 @@ ModifyHealth.Amount=0              ; Base 0 damage; inbound operator adds MyTake
 Warhead=SSAOT
 ```
 
-#### Beispiel 3: Zerstöre zwei Brücken UND betrete eine Zone, um einen Stock-Trigger abzufeuern <a id="example-3-destroy-two-bridges-and-enter-a-zone-to-fire-a-stock-trigger"></a>
+#### Beispiel 3: Zerstöre zwei Brücken UND betrete eine Zone, um einen Stock-Trigger abzufeuern
 
 ```ini
 [VeraGroups]
@@ -472,7 +470,7 @@ LegacyAction=ForceTrigger
 TriggerId=01000012
 ```
 
-#### Beispiel 4: Schaltfläche „Aktive Fähigkeit der Einheit“. <a id="example-4-unit-active-ability-button"></a>
+#### Beispiel 4: Schaltfläche „Aktive Fähigkeit der Einheit“.
 
 ```ini
 [VeraButtons]
@@ -514,9 +512,9 @@ Paintball.Intensity=0.4
 
 ---
 
-## 5. Phobos, Stock Trigger und Mode-Systemintegration <a id="5-phobos-stock-trigger-and-mode-system-integration"></a>
+## 5. Phobos, Stock Trigger und Mode-Systemintegration
 
-### 5.1 Phobos `[AttachEffectTypes]` in die Unified Runtime kompilieren <a id="51-compiling-phobos-c700-into-the-unified-runtime"></a>
+### 5.1 Phobos `[AttachEffectTypes]` in die Unified Runtime kompilieren
 
 `rules::phobos_ae_compiler` senkt [attach_effect.rs](../src/rules/attach_effect.rs)-Definitionen zur Ladezeit in die Motor-IR ab:
 
@@ -535,13 +533,13 @@ Paintball.Intensity=0.4
 
 `LaserTrail.Type` bleibt wie in [phobos-attach-effect.md](phobos-attach-effect.md) dokumentiert schreibgeschützt, bis ein Trail-Eigentümer vorhanden ist. Sobald alle bestehenden Phobos AE-Tests mit identischen Ergebnissen auf dem neuen Backend bestanden haben, entfernt ein einzelner PR die alte `sim/attach_effect.rs`-Laufzeitumgebung und hebt das `#[cfg(feature = "phobos")]`-Gate aus AE auf.
 
-### 5.2 Drei Brückenpunkte mit Bestand `TriggerRuntime` <a id="52-three-bridge-points-with-stock-c793"></a>
+### 5.2 Drei Brückenpunkte mit Bestand `TriggerRuntime`
 
 1. **Gemeinsame Emission von Simulationsereignissen**: Schadens-, Tötungs-, Zelleneintritts-, Produktions-, Gefangennahme- und Superwaffen-Hooks werden einmal in ihrem eigenen Modul emittiert; Welche Engine auch immer aktiviert ist, abonniert sie.
 2. **Gemeinsam genutzte Szenariovariablen**: `VarScope::Campaign(0..50)` und `VarScope::Match(0..100)` werden direkt auf `globals_set` und `locals_set` in [trigger_runtime.rs](../src/sim/trigger_runtime.rs) abgebildet, sodass neue Regeln die Überwachung von Bestandskennzeichenänderungen über `OnVarChanged` ermöglichen.
 3. **Gegenübereinstimmungen**: `BridgeLegacyTrigger` kann einen Aktienauslöser aktivieren, deaktivieren oder erzwingen, und erweiterte Skriptaktionen können neue Verhaltensweisen oder Effekte auf Entitäten, Häuser oder Regionen anwenden.
 
-### 5.3 Integration mit dem Mode Rework <a id="53-integration-with-the-mode-rework"></a>
+### 5.3 Integration mit dem Mode Rework
 
 Zusammen mit [Mode Rework Plan](zh-CN/mode-core-plan.md) wird diese Engine an drei Punkten in den Moduskern eingebunden:
 
@@ -551,7 +549,7 @@ Zusammen mit [Mode Rework Plan](zh-CN/mode-core-plan.md) wird diese Engine an dr
 
 ---
 
-## 6. Phasenweiser Implementierungsplan (Phase 0 – Phase 6, B01–B20) <a id="6-phased-implementation-plan-phase-0-phase-6-b01b20"></a>
+## 6. Phasenweiser Implementierungsplan (Phase 0 – Phase 6, B01–B20)
 
 ```mermaid
 flowchart LR
@@ -576,7 +574,7 @@ flowchart LR
 | **Phase 5** | Phobos AE-Compiler & doppelte Laufzeit löschen | `B16–B18` | `Phase 4` | 1–2 | `rules::phobos_ae_compiler` passing all Phobos AE tests, removing `sim/attach_effect.rs` and AE feature gates |
 | **Phase 6** | Stock-Trigger-Brücke, Modus-Anschluss und 20k-Verifizierung | `B19–B20` | `Phase 5` | 1 | Dreipunkt-`TriggerRuntime`-Brücke, `MatchSpec`/`RulePolicy`/`ScenarioDirector`-Integration, 20k x 30 `--release` Benchmark, Wasm- und Einzelhandelsprüfungen |
 
-### Stufenaufschlüsselung <a id="step-breakdown"></a>
+### Stufenaufschlüsselung
 
 | Schritt | Arbeit | Besitzer-/Zieldateien | Voraussetzung | Außerhalb des Geltungsbereichs | Fertig, wenn |
 |---|---|---|---|---|---|
@@ -603,9 +601,9 @@ flowchart LR
 
 ---
 
-## 7. Leistungsziele, Grundregeln und Arbeitsablauf <a id="7-performance-targets-core-rules-and-workflow"></a>
+## 7. Leistungsziele, Grundregeln und Arbeitsablauf
 
-### 7.1 `--release` Benchmark-Ziele (20.000 Einheiten, 30 Häuser) <a id="71-c1060-benchmark-targets-20000-units-30-houses"></a>
+### 7.1 `--release` Benchmark-Ziele (20.000 Einheiten, 30 Häuser)
 
 Gemessen über [sim-bench.rs](../src/bin/sim-bench.rs) mit festen Samen:
 
@@ -618,7 +616,7 @@ Gemessen über [sim-bench.rs](../src/bin/sim-bench.rs) mit festen Samen:
 | Residenter Speicher | 2.000 aktive Einheiten (3 Stapel) / alle 20.000 Einheiten (4 Stapel + 2.000 Rekorder) | **`< 4 MiB`** / **`< 24 MiB`** |
 | Zyklischer Regelgraph | Selbstauslösender Zyklus mit 100 Knoten | Deterministische Abschaltung bei Tiefen-/Aktionsobergrenze, Null-Stack-Überlauf |
 
-### 7.2 Kerneinschränkungen <a id="72-core-constraints"></a>
+### 7.2 Kerneinschränkungen
 
 1. Versenden Sie alles in Standard-Builds, die zur Laufzeit durch `RuleSet::vera_behaviors()` geschützt sind, niemals durch `cfg(feature = "...")`.
 2. Verwenden Sie innerhalb der Simulation nur `SimFixed` und `InternedId`; Fehlerhafte INI-Werte sicher klemmen/protokollieren statt `unwrap`/`expect`.
@@ -628,7 +626,7 @@ Gemessen über [sim-bench.rs](../src/bin/sim-bench.rs) mit festen Samen:
 6. `OnSelect` auf lokale Darstellung beschränken; Route `OnButtonClick` über `VERA_BEHAVIOR_BUTTON_OPCODE`, `ControlAuthority` und [Networking.md](Networking.md).
 7. Sorgen Sie dafür, dass Linux-, macOS-, Windows- und [wasm.yml](../.github/workflows/wasm.yml)-Builds durchgehend umweltfreundlich sind.
 
-### 7.3 Entwicklungsworkflow <a id="73-development-workflow"></a>
+### 7.3 Entwicklungsworkflow
 
 1. Verzweigen Sie kleine Abschnitte aus dem abgerufenen `origin/main` und folgen Sie dabei [AGENTS.md](../AGENTS.md): Schreiben Sie 1–3 fehlgeschlagene Regressionstests, bevor Sie jeden Abschnitt implementieren.
 2. Führen Sie Cargo nur über `python -m tools.cargo_run -- <args>` aus und registrieren Sie neue Testmodule mit `python -m tools.group_tests tag` in [Cargo.toml](../src/Cargo.toml).

@@ -4,12 +4,9 @@ title: "Sprungjets landen neben einer besetzten Zelle"
 lang: de
 ---
 
-# Sprungjets landen neben einer besetzten Zelle <a id="jumpjets-land-beside-a-taken-cell"></a>
-
-[English](../jumpjet-land-nearby.md) · [简体中文](../zh-CN/jumpjet-land-nearby.md) · **Deutsch**
+# Sprungjets landen neben einer besetzten Zelle
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Eine VERA-Option, standardmäßig deaktiviert. Wenn es ausgeschaltet ist, landen Jumpjet-Einheiten wie der Nighthawk wie im Originalspiel.
 
@@ -20,11 +17,11 @@ LandNearby=3   ; cells to search, default 0 (off), at most 8
 
 Das `rulesmd.ini` eines Mods oder eine Karte kann es festlegen. In einem Online-Spiel benötigt jeder Spieler die gleichen Regeln, die der Regelkompatibilitätscheck vergleicht.
 
-## Was das Original macht <a id="what-the-original-does"></a>
+## Was das Original macht
 
 Eine auf einen Platz bestellte Gruppe erhält bei der Befehl jeweils ein Feld. Ein Jumpjet landet dann auf seiner Zelle, und wenn bei seiner Ankunft etwas dort steht, wird die Landung verweigert und er stoppt und schwebt über der Zelle (`JumpjetLocomotionClass::State4_Descend`, `0x0054C550`). Es wird nicht nach einer anderen Zelle gesucht. Einheiten, die von den ersten Transportern oder anderen eingezogenen Einheiten abgesetzt wurden, lassen die späteren in der Luft.
 
-## Was sich durch die Option ändert <a id="what-the-option-changes"></a>
+## Was sich durch die Option ändert
 
 Ein Sprungjet, dessen Landezelle eingenommen wird, wählt einen anderen aus: unter den Zellen innerhalb von `LandNearby=` Zellen des genommenen, die Zelle, die ihm am nächsten liegt, damit er direkt eintreten kann, die weder Wasser noch Strand ist, die kein anderes Flugobjekt hält und auf die kein anderer in der Luft befindlicher Sprungjet zusteuert. Gleich nahe gelegene Zellen werden zuerst von der unteren Reihe und dann von der unteren Spalte eingenommen; Es wird keine zufällige Ziehung ausgegeben. Wenn keine solche Zelle in Reichweite ist, schwebt sie wie im Original.
 

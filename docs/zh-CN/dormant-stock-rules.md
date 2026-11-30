@@ -4,16 +4,13 @@ title: "库存规则零售业被淘汰"
 lang: zh-CN
 ---
 
-# 库存规则零售业被淘汰 <a id="stock-rules-retail-leaves-off"></a>
-
-[English](../dormant-stock-rules.md) · **简体中文** · [Deutsch](../de/dormant-stock-rules.md)
+# 库存规则零售业被淘汰
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-
 gamemd 读取一些零售 INI 永远不会打开的规则键。设置它们的 mod 或地图在每个版本中也会在 VERA 中获得 gamemd 的行为。挂钩相同代码的扩展部分与其扩展的链文档一起列出。
 
-## 突击者 <a id="assaulters"></a>
+## 突击者
 
 ```ini
 [SomeInfantry]
@@ -29,7 +26,7 @@ Assaulter=yes   ; default no; retail sets it on no infantry (Boris, Tanya, the S
 
 代码：`sim::passenger::can_dock_occupier_garrison`、`add_garrison_occupant` 和`passenger::garrison_eject::kill_building_occupants`。对于Ares，`Assaulter.Level` 限制了攻击者可以占领的建筑物，并且杀死他（[ares-transports.md](ares-transports.md)，[ares-bugfixes.md](ares-bugfixes.md)）。
 
-## 单击即可引爆炸弹 <a id="detonating-a-bomb-on-a-click"></a>
+## 单击即可引爆炸弹
 
 ```ini
 [CombatDamage]
@@ -43,7 +40,7 @@ CanDetonateDeathBomb=no  ; default no; retail no
 
 未代表：一架携带炸弹的飞机或建筑物，以及一个治疗者单位，该治疗者单位首先回答“选择”而不是自身。代码：`sim::bomb`（`bomb_detonate_action`、`execute_detonate_event`）、`app::input::context_order::self_detonates`。
 
-## 内脏类 <a id="visceroids"></a>
+## 内脏类
 
 ```ini
 [General]

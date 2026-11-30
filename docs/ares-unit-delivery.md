@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Optional Ares UnitDelivery"
+lang: en
+---
+
 # Optional Ares UnitDelivery
 
 Requires an explicit `--features ares` build. Default builds do not read or execute

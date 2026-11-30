@@ -6,7 +6,7 @@ lang: sv
 
 # VERA20k
 
-**Svenska** · [简体中文](../zh-CN/) · [Deutsch](../de/) · [العربية](../ar/) · [Русский](../ru/) · [ไทย](../th/) · [Türkçe](../tr/) · [English](../)
+[English](../) · [简体中文](../zh-CN/) · [Deutsch](../de/) · [العربية](../ar/) · [Русский](../ru/) · **Svenska** · [ไทย](../th/) · [Türkçe](../tr/)
 
 Red Alert 2: Yuri's Revenge — omskrivet från grunden i Rust.
 

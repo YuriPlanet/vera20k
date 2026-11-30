@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Optional Ares custom armor for ordinary weapons"
+lang: en
+---
+
 # Optional Ares custom armor for ordinary weapons
 
 Build with `--features ares` to register `[ArmorTypes]`, bind object `Armor`

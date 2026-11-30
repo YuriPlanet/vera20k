@@ -4,12 +4,9 @@ title: "可选的Ares弹头、技术和人工智能残留"
 lang: zh-CN
 ---
 
-# 可选的Ares弹头、技术和人工智能残留 <a id="optional-ares-warhead-techno-and-ai-residuals"></a>
-
-[English](../ares-warhead-residuals.md) · **简体中文** · [Deutsch](../de/ares-warhead-residuals.md)
+# 可选的Ares弹头、技术和人工智能残留
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 当游戏玩 Ares ([Ares](ares.md)) 时，每个构建都会运行这些；其他游戏保持其行为。这些是第一阶段切换在链之间留下的小机制。
 
@@ -25,7 +22,7 @@ EVA.Lost=none              ; a Foot loss stays silent (default EVA_UnitLost)
 DontScore=yes              ; ... as does any DontScore/Insignificant type
 ```
 
-## VERA20K 拥有它的地方 <a id="where-vera20k-owns-it"></a>
+## VERA20K 拥有它的地方
 
 - `sim/game_entity/emp.rs`：`ares_cell_spread_items`，getCellSpreadItems (`10076660`) 和 includeInAir 的一个端口，其中 applyIronCurtain (`10052890`)、applyAttachedEffect (`10052700`) 和 CreateEMPulse (`10062240`) 都经过：单元格列表，然后是 Location 在 `CellSpread * 256` 内且 GetHeight 大于 0 的每个 FootClass 对象；最终的 GetCoords 测试将空中飞机的距离减半。
 - `sim/powered_by.rs`：EnableEMPEffect2（`10062980`）从其团队（`leave_team`，`0x006EA870`）中抽出一只脚，在Deactivate后重新选择选定的受害者，并运行updateSpawnManager（`10063070`）和从属管理器的SuspendWork； DisableEMPEffect2 (`10062650`) 运行 updateSpawnManager 和 ResumeWork。 updateSpawnManager 键位于 EMP 计数器 (Techno+0x504) 上，因此 PoweredBy 停用会单独恢复而不是暂停生成计时器，如Ares (Ares) 中那样。 TechnoExt::Destroy (`10044300`) 是`ares_techno_destroy`。
@@ -35,7 +32,7 @@ DontScore=yes              ; ... as does any DontScore/Insignificant type
 - `sim/ares_make_stuff_up.rs`：CanMakeStuffUp。 ValidateThings（`100677B0`，钩子`0x687C16`）在秘密实验室通过后从`finalize_scenario_post_map`运行，在每种模式下：它的25到28个规则抽奖加上日志的“Gremlins”洗牌的十个抽奖，按照DLL的顺序，保存为`AresMadeUpRules`（与模拟一起保存在其状态散列中）。 LogicClass_Update_1000（`100680F0`，钩`0x55AFB3`）主导主框架的逻辑：每第90帧，每个站立的InfantryClass行绘制`RandomRanged(0, 99)`（低于8个Panic `0x00521C10`，低于12个UnPanic `0x00521C40`），并且一个在415个轻子之上的伞降掉落其座舱盖并像炸弹一样落下跌倒率 0。
 - `sim/game_entity/emp.rs`：EMP 传送 (`10062320`) 现在可以带走 Fly 和 Jumpjet 受害者和产卵者； enableEMPEffect (`10062B40`) 使用发射器运行 ​​updateSpawnManager，因此火箭杀伤是实时的 ([ares-emp.md](ares-emp.md))。
 
-## 挂钩 <a id="hooks"></a>
+## 挂钩
 
 | 钩 | Ares.dll | 名称 |处置 |
 |---|---|---|---|
@@ -53,7 +50,7 @@ DontScore=yes              ; ... as does any DontScore/Insignificant type
 | `55AFB3` | `100680F0` | LogicClass_Update_1000 | 逻辑类移植 |
 | `6FFEC0` | `10056D30` | TechnoClass_GetActionOnObject_IvanBombsA | ported: `Simulation::bomb_detonate_action`, asked ahead of the berserk and warp exits ([ares-ivan-bomb-abductor.md](ares-ivan-bomb-abductor.md)) |
 
-## 残差 <a id="residuals"></a>
+## 残差
 
 - `CanMakeStuffUp` 的规则读者：`AresMadeUpRules` 回答 DLL 写入的每个值（VeteranRatio、BuildSpeed、BuildupTime、RefundPercent、GrowthRate、Stray、FlightLevel、两个坠落率、三个机组人员、HoverHeight、WindDirection、MaximumQueuedObjects、MaxWaypointPathLength、CruiseHeight、四种颜色、PoseDir、DeployDir、Gravity、IvanTimedDelay、 PlayerAutoCrush、PlayerReturnFire、PlayerScatter），但是大约 110 个 Rust 阅读网站，其中许多是没有模拟的免费功能，仍然阅读编写的规则。触发器：`CanMakeStuffUp=yes`，由非零售 INI 设置。效果：所制定的价值观仍然有效；抽签、顺序和步兵传球均与 DLL 匹配。
 - EMP：LaserFencePost 的栅栏重新计算 ([ares-emp.md](ares-emp.md))；包括每一个脚步移动器、隧道和着陆飞机的飞行旋转，并且覆盖每一个易受 EMP 影响的建筑物。

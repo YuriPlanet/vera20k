@@ -4,12 +4,9 @@ title: "可选的 Phobos 每类别 AI 克隆限制"
 lang: zh-CN
 ---
 
-# 可选的 Phobos 每类别 AI 克隆限制 <a id="optional-phobos-per-category-ai-clone-limits"></a>
-
-[English](../phobos-parallel-ai-queues.md) · **简体中文** · [Deutsch](../de/phobos-parallel-ai-queues.md)
+# 可选的 Phobos 每类别 AI 克隆限制
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 除了您排除的类别或技术类型之外，这些键可以让小冲突计算机室并行克隆生产。它们在每个构建中都有效：规则、模式或地图中的 `ForbidParallelAIQueues` 键可在游戏中打开 Phobos ([the Phobos switch](phobos.md#the-phobos-switch))，如果没有 Phobos，则所有这些都不会运行。 `AllowParallelAIQueues`，Ares也读，但不会打开它。
 
@@ -30,7 +27,7 @@ ForbidParallelAIQueues=false       ; boolean
 
 源：`RulesExt` 读入 `src/Ext/Rules/Body.cpp`，TechnoType 读入 `src/Ext/TechnoType/Body.cpp`、`src/Ext/Building/Hooks.Production.cpp` (0x4401BB、0x4502F4、0x4CA07A、0x444119、0x444131、0x443CCA、0x44531F) 和 `HouseExt::OnDetach` `src/Ext/House/Body.cpp`，`AnnounceInvalidPointer` 钩子（0x7258D0，`src/Phobos.Ext.cpp`）到达已移除的建筑物。
 
-## VERA20K 拥有它的地方 <a id="where-vera20k-owns-it"></a>
+## VERA20K 拥有它的地方
 
 - `rules/phobos_parallel_ai_queues.rs` — `[GlobalControls]` 读取和类别查询。
 - `rules/phobos_switch.rs` — Phobos是否演奏 (`RuleSet::phobos`)，`RuleSet::parallel_ai_queues_act` 会为下面的每个钩子添加到Ares的大门。
@@ -42,7 +39,7 @@ ForbidParallelAIQueues=false       ; boolean
 - `sim/production/factory_lifecycle.rs` — 放弃版本。
 - `sim/world/lifecycle/pointer_expiry.rs` — 指针到期广播中的删除释放。
 
-## 残差 <a id="residuals"></a>
+## 残差
 
 - 类型检查读取本机`Producing*TypeIndex` 选择字段。没有 NPSE 的构建会保留陆地和海军工厂的原版共享单位选择，因此海军生产商的产品检查使用该共享槽。
 - 飞机自由坞主工厂重新分配挂钩 (0x4401BB) 处于休眠状态，因为 VERA 在完整坞站上没有 AI 主工厂开关。

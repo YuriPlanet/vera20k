@@ -4,12 +4,9 @@ title: "Optionale benutzerdefinierte Phobos-Strahlungsarten"
 lang: de
 ---
 
-# Optionale benutzerdefinierte Phobos-Strahlungsarten <a id="optional-phobos-custom-radiation-types"></a>
-
-[English](../phobos-custom-radiation.md) · [简体中文](../zh-CN/phobos-custom-radiation.md) · **Deutsch**
+# Optionale benutzerdefinierte Phobos-Strahlungsarten
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Erstellen Sie mit `--features phobos`, um `[RadiationTypes]` zu registrieren, binden Sie Objektwaffen mit `RadType=` und lesen Sie die Strahlungsschlüssel pro Typ. Standard-Builds behalten die ursprüngliche einzelne globale `[Radiation]`-Konfiguration bei.
 

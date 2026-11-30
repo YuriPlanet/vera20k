@@ -4,12 +4,9 @@ title: "可选的 Phobos InfantryAutoDeploy"
 lang: zh-CN
 ---
 
-# 可选的 Phobos InfantryAutoDeploy <a id="optional-phobos-infantryautodeploy"></a>
-
-[English](../phobos-infantry-auto-deploy.md) · **简体中文** · [Deutsch](../de/phobos-infantry-auto-deploy.md)
+# 可选的 Phobos InfantryAutoDeploy
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 使用 `--features phobos` 进行构建，让计算机控制的类似 GI 的步兵在交战时部署，就像他们在《红色警戒 2》中所做的那样。
 
@@ -27,13 +24,13 @@ InfantryAutoDeploy=       ; boolean, defaults to [General]
 
 资料来源：`src/Ext/Infantry/Hooks.cpp`、`src/Ext/InfantryType/Body.cpp` 和 `src/Ext/Rules/Body.cpp`（作者：TaranDahl）。
 
-## VERA20K 拥有它的地方 <a id="where-vera20k-owns-it"></a>
+## VERA20K 拥有它的地方
 
 - `rules/ruleset.rs` — `[General] InfantryAutoDeploy` 和 `RuleSet::infantry_auto_deploy_for`。
 - `rules/object_type.rs` — 每个类型的密钥，仅针对 `InfantryTypes` 读取。
 - `sim/movement/foot_approach.rs` — `approach_target` 进入 `approach_infantry_deploy_arm`，零售 Doing 27..30 条目也使用 `0x00522378..0x005224C6` 的一个端口，当键解析为 true 时，在 Foot 体之后。
 
-## 残差 <a id="residuals"></a>
+## 残差
 
 - 部署请求本身属于现有的`Do_Action(27)`所有者；手臂只决定何时询问。
 - 零售规则测试推动静态计算机 GI 的部署；移动臂（停止、待部署、随机范围）遵循引用的指令，无需测试。

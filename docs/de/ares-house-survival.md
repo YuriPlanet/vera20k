@@ -4,12 +4,9 @@ title: "Optionales Überleben im Ares-Haus"
 lang: de
 ---
 
-# Optionales Überleben im Ares-Haus <a id="optional-ares-house-survival"></a>
-
-[English](../ares-house-survival.md) · [简体中文](../zh-CN/ares-house-survival.md) · **Deutsch**
+# Optionales Überleben im Ares-Haus
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Wenn in einem Spiel Ares ([Ares](ares.md)) gespielt wird, führt jeder Build diese Multiplayer-Defeat-Rule-Erweiterung aus. Andere Spiele behalten die im Einzelhandel erhältliche `BaseUnit`-Summe mit drei Einträgen und den ursprünglichen normalen Spielzählertest bei. Es ist keine Ares-DLL geladen.
 

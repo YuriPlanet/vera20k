@@ -4,12 +4,9 @@ title: "Optionaler Phobos-Sprengkopf-Selbstschaden"
 lang: de
 ---
 
-# Optionaler Phobos-Sprengkopf-Selbstschaden <a id="optional-phobos-warhead-self-damage"></a>
-
-[English](../phobos-allow-damage-on-self.md) · [简体中文](../zh-CN/phobos-allow-damage-on-self.md) · **Deutsch**
+# Optionaler Phobos-Sprengkopf-Selbstschaden
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Bauen Sie mit `--features phobos`, damit ein Sprengkopf das Objekt, das ihn abgefeuert hat, beschädigen kann, auch wenn der Typ dieses Objekts `DamageSelf=no` behält.
 
@@ -23,7 +20,7 @@ AllowDamageOnSelf=            ; boolean, defaults to [General]
 
 Der Sprengkopfschlüssel ist ein Phobos `Nullable<bool>`: `yes` und `no` überschreiben den globalen, während ein leerer, `none` oder ungültiger Wert ihn bei `[General]` belässt.
 
-## Native Websites <a id="native-sites"></a>
+## Native Websites
 
 - `MapClass::DamageArea @ 0x00489280` lässt den Schützen aus seiner Boden- und Brückendeckliste aus, es sei denn, der Typ des Schützen hat `DamageSelf=yes` oder der Gefechtskopf ist `[CombatDamage] CrushWarhead=` (`0x004896DD..0x004896FC`). Phobos `Explosion_Damage_DamageSelf` (`0x004896EC`) überspringt diesen Test zu `0x00489702`, wenn der Sprengkopf Selbstschaden zulässt.
 - `BuildingClass::ReceiveDamage` gibt Null für den eigenen Schuss eines Gebäudes bei `0x00442262` zurück. Phobos `BuildingClass_ReceiveDamage_DamageSelf` (`0x0044224F`) überspringt diese Rückkehr zu `0x00442268` für einen zulässigen Sprengkopf.
@@ -31,7 +28,7 @@ Der Sprengkopfschlüssel ist ein Phobos `Nullable<bool>`: `yes` und `no` übersc
 
 Quelle: `src/Ext/WarheadType/Hooks.cpp`, `src/Ext/WarheadType/Body.cpp`, `src/Ext/Rules/Body.cpp` (der Schalter, von Starkku) und `src/Misc/Hooks.BugFixes.cpp` (der Luft-Fix, von NetsuNegi).
 
-## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
+## Wo VERA20K es besitzt
 
 - `rules/warhead_type.rs`: der Sprengkopf pro Sprengkopf `AllowDamageOnSelf`.
 - `rules/ruleset.rs`: `[General] AllowDamageOnSelf` und `RuleSet::allow_damage_on_self_for`, die vom Sprengkopf auf das Globale zurückfallen. Ein Nicht-Phobos-Build antwortet mit Nein.

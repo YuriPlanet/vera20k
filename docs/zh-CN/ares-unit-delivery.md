@@ -4,12 +4,9 @@ title: "可选的Ares单位交付"
 lang: zh-CN
 ---
 
-# 可选的Ares单位交付 <a id="optional-ares-unitdelivery"></a>
-
-[English](../ares-unit-delivery.md) · **简体中文** · [Deutsch](../de/ares-unit-delivery.md)
+# 可选的Ares单位交付
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 规则以Ares方式读取的游戏（它附带`ares.mix`）在每个版本中读取并播放这些键（`RuleSet::ares_form`，[Ares](ares.md)）；其他游戏保留原来的超级武器。
 
@@ -32,13 +29,13 @@ Deliver.BaseNormal=yes
 
 在正常的 InfantryTypes、VehicleTypes、AircraftTypes 或 BuildingTypes 列表中注册有效负载。提供者建筑或正常触发补助金必须提供保留的超级武器实例。此扩展不会自行授予。
 
-## 出处 <a id="provenance"></a>
+## 出处
 
 最初由 **baixiong443** 实现，他将交付队列、放置选择器和场景归因于他们早期的 ra2-mono 工作，并在 VERA 的 GPLv3 下贡献了此更改。审查期间捐赠者存储库不可用；它的来源和历史尚未得到独立证实。
 
 该实现使用 VERA 的现有状态和生命周期所有者。 [Ares UnitDelivery documentation](https://ares-developers.github.io/Ares-docs/new/superweapons/types/unitdelivery.html) 和[Ares activation source](https://github.com/Ares-Developers/Ares/blob/4f1d929920aca31924c6cd4d3dfa849daa65252a/src/Misc/SWTypes/UnitDelivery.cpp) 提供兼容性参考。未加载 Ares DLL 或 C# 模拟。
 
-## 支持的行为 <a id="supported-behavior"></a>
+## 支持的行为
 
 - `Deliver.Types` 在读取的有序规则中保留重复项并解析现有的、类别不同的​​类型。省略或空的读取保留先前的值； `none` 清除列表。未知或不明确的名称将被跳过。
 - `SW.Deferment`是读取每个Ares类型共享的通用超级武器（Ares的整数解析器，所以`$30`是30）。它无法解析的文本会留下较早层读取的值。未设置和负值等待 20 帧（`SW_UnitDelivery::Activate`、`10075920`）；零立即交付。待处理的请求会冻结有效负载、已解析的所有者、目标、设置和截止日期。他们使用包装模拟帧时钟并在全局超级武器效果阶段运行最新的优先。
@@ -49,7 +46,7 @@ Deliver.BaseNormal=yes
 - `Deliver.BaseNormal=no` 是由公共构建区域查询读取的实例标志，包括盟友构建。它在捕获和保存/加载后仍然存在，并且不会更改共享的 BuildingType。
 - `SW.ActivationSound` 根据固定的 SOUNDMD 目录进行解析。未知的名字保留了先前的有效提示；显式的 `none` 会清除它。当请求到期时，在有效负载放置之前发出一次位置提示。正常的启动事件发生在接受时，因此充电和选择清理不会等待。
 
-## 持久性和兼容性限制 <a id="persistence-and-compatibility-limits"></a>
+## 持久性和兼容性限制
 
 保存并散列专用待处理队列和每个建筑物的标志。空队列/默认标志不添加库存哈希输入。解析的扩展设置输入规则哈希。更改的位置规则、模拟和实体记录会更改保存布局 ID，因此旧的保存将被拒绝。
 

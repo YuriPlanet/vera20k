@@ -4,12 +4,9 @@ title: "可选的Ares风暴墙"
 lang: zh-CN
 ---
 
-# 可选的Ares风暴墙 <a id="optional-ares-firestorm-walls"></a>
-
-[English](../ares-firestorm.md) · **简体中文** · [Deutsch](../de/ares-firestorm.md)
+# 可选的Ares风暴墙
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 Ares 3.0 恢复了泰伯利亚之阳的风暴墙作为超级武器（`Type=Firestorm`、SW_Firewall），在排水时为房屋的 `Firestorm.Wall=` 建筑部分提供动力。搭载 `ares.mix` 的游戏会在每个版本中读取以下按键 ([Ares](ares.md))；其他游戏保留库存`FirestormWall=` 路径。
 
@@ -40,7 +37,7 @@ FirestormWarhead=               ; unset: C4Warhead=
 DamageToFirestormDamageCoefficient=0.0 ; drain frames lost per point of damage
 ```
 
-## 它的作用 <a id="what-it-does"></a>
+## 它的作用
 
 房屋的火焰风暴在其超级火焰风暴耗尽时启动，或者在触发操作 92（激活火焰风暴）之后直到操作 93、排水结束、其丢失或保持、第二次点击或低电量（每当房屋电量不足时，房屋更新就会将其丢弃）。每次更改都会更新众议院的每个部分：
 
@@ -52,14 +49,14 @@ DamageToFirestormDamageCoefficient=0.0 ; drain frames lost per point of damage
 - 每个更改以 `Update_Pathfinding_1`（RebuildZoneConnectivity `0x0056C510`，来自保留类）和 `Update_Pathfinding_2` (`0x00586990`) 结束于各个部分的单元格，其 Recalc 到达 RecalcZoneType 的建筑臂：火风暴爆发的房屋的一部分使其单元格无法通过（`0x00483D9E`、Ares `10014B70`、钩 `0x483D94`），因此区域层次结构不再通过供电墙连接；放下它可以使单元恢复其地形类别。恢复后的游戏在导航重建之前再次为供电部分的单元提供了类。
 - 放置一个区域（由玩家或计算机）可以填补与同一房屋或联盟区域之间的空白，在每个直线方向上最多`GuardRange`单元格，并建立新的区域；放置光标标记了人类房屋的一部分的这些单元格。
 
-## VERA20K 拥有它的地方 <a id="where-vera20k-owns-it"></a>
+## VERA20K 拥有它的地方
 
 - `rules/ares_firestorm.rs`：RulesExt`+0xF0..+0x108`（`1002AAF0`，`1002A800`）； `rules/ares_building_type.rs`：`Firestorm.Wall` (`+0x5D`) 和 `IsTrench` (`+0x84`)； `rules/object_type.rs` 和`rules/ares_bullet_type.rs`：股票`IgnoresFirestorm=` (`0x005F92D0`)； `rules/superweapon_type.rs`：和SW_Firewall::LoadFromINI (`10071620`)一样。
 - `sim/ares_firestorm.rs`：发生火灾的房屋（HouseClass+0x1FA，保存并散列）和每个部分的框架（Building+0x61C，保存并散列）； SetFirestormState `10022590`、UpdateFirewall `10013280`、UpdateFirewallLinks `10013630`、IsActiveFirestormWall `10012770`、ImmolateVictim、FindFirstFirestorm（`10014DF0`、钩子`0x5880A0`）、buildLines `100113D0`、放置阴影（钩子下的`0x006D59D0`） `0x6D5455`/`0x6D5A5C`) 和 SetFirestormState 对各部分单元格的区域批处理。
 - `sim/superweapon/firewall.rs`：通过`superweapon/fire.rs` 和`superweapon/mod.rs` 中的电荷消耗所有者激活`100715C0`，停用`100715F0`。
 - 挂钩站点：构建 Update `0x440378` (`techno_ai.rs`)、Put `0x440D01` 和 Remove `0x445DF4` (`lifecycle.rs`)、ReceiveDamage `0x4423E7` (`combat/world_receiver.rs`)、CanSell `0x449518` (`production_sell.rs`)、GetCurrentFrame `0x43EFB3` (`building_art.rs`)、脚部更新`0x4DA53E` 和 InfantryAI `0x51BD4C` (`object_turn.rs`)、Can_Enter_Cell `0x51C4C8` 和 `0x73F7B0` (`object_entry.rs`)、Fire `0x6FF008`/`0x6FF860` 和 `0x4688BD` (`combat/projectile_delivery.rs`) 的 Inviso 手臂，子弹更新 `0x467B94` (`projectile.rs`, `world/projectile_collision.rs`)、Place_Production `0x4FB257` 和 ExitObject `0x445355` (`production_placement.rs`、`ai_base_building.rs`)、低功耗挂钩 `0x4F8C97` (`house_eva.rs`，它还测试每个 `BuildConst=` 条目)、触发操作 92/93 (`trigger_runtime_ares.rs`) 和客户端运行状况栏 `0x6F64CB` （`app/presentation/ui_overlays.rs`）。
 
-## 不包括在内 <a id="not-included"></a>
+## 不包括在内
 
 - RecalcZoneType 的构建臂仅在 SetFirestormState 的批处理中运行（`map::resolved_terrain::recalc_zone_type_with_buildings`，来自`Simulation::ares_firestorm_update_pathfinding`）。 VERA 的其他 Recalc 编写器（单元格上的覆盖更改、触发操作 40 的游戏场大小调整）单独获取地形输入，并且在风暴上升时放置或删除的部分将保持其单元格的类，直到下一次切换，其中原生的放置 Recalc 立即应用手臂。效果：区域通过该部分连接，直到下一个切换；无论哪种方式，路径网格都会阻止它。频率：在火灾期间建造一个区域。
 - 沟渠线（`IsTrench`，`IsLinkable` 的另一半）通过相同的线路建筑和放置阴影连接起来，并且沟渠穿越使居住者在相邻沟渠之间移动（[ares-building-hooks.md](ares-building-hooks.md)）。

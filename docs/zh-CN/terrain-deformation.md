@@ -4,12 +4,9 @@ title: "地形变形"
 lang: zh-CN
 ---
 
-# 地形变形 <a id="terrain-deformation"></a>
-
-[English](../terrain-deformation.md) · **简体中文** · [Deutsch](../de/terrain-deformation.md)
+# 地形变形
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 爆炸可以使地面凹陷，就像《泰伯利亚之日》中那样。默认情况下它是关闭的。在小冲突屏幕上，按**游戏选项**并勾选**地形变形**；后来的每场游戏都会玩它，然后核武器也会留下一个弹坑。 LAN 或在线房间播放其主机的设置，主机可以在房间的游戏选项中更改该设置，并且保存会保留其开始时的规则。快速匹配可以玩原始游戏，无需它。
 
@@ -35,7 +32,7 @@ DeformRadius=10  ; cells around the hit cell that sink, default 0
 
 关闭后，不会花费额外的随机抽取，不会加载额外的图块，不会向保存的游戏或其检查中添加任何内容，并且区域会像 gamemd 一样读取单元格级别。
 
-## 凹痕是如何形成的 <a id="how-a-dent-forms"></a>
+## 凹痕是如何形成的
 
 使用默认键时，凹痕是《泰伯利亚之日：火风暴》（Firestorm 2.0，`GAME.EXE`）的。
 

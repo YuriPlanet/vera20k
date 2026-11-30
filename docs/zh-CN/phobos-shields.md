@@ -4,12 +4,9 @@ title: "可选的 Phobos 护罩"
 lang: zh-CN
 ---
 
-# 可选的 Phobos 护罩 <a id="optional-phobos-shields"></a>
-
-[English](../phobos-shields.md) · **简体中文** · [Deutsch](../de/phobos-shields.md)
+# 可选的 Phobos 护罩
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
-
 
 使用`--features phobos`构建以注册`[ShieldTypes]`，将技术与`ShieldType=`绑定，并读取弹头侧`Shield.*`覆盖。默认版本没有屏蔽状态，并且保持 gamemd 的接收器不变。
 
@@ -74,7 +71,7 @@ Shield.ReceivedDamage.MaxMultiplier=1.0 ; floating point value
 
 仅当绑定条目解析并且`Strength`大于零时，技术才会创建护盾；点从`min(InitialStrength, Strength)` 开始。
 
-## 损害 <a id="damage"></a>
+## 损害
 
 Phobos安装的钩子`0x701900+0x6`运行在`TechnoClass::ReceiveDamage`的入口处，并在gamemd的装甲分割（`src/Ext/Techno/Hooks.ReceiveDamage.cpp`）之前运行。 VERA 的阶段位于同一位置：`sim::shield::pre_receive_damage` 在 `combat::damage::receive_damage` 之前运行，并用其幸存的损坏代替接收器输入。
 
@@ -87,7 +84,7 @@ Phobos安装的钩子`0x701900+0x6`运行在`TechnoClass::ReceiveDamage`的入�
 - 负面数据包可以治愈护盾，并在满点时停止，而不会影响生命值。
 - 真正的伤害会通过`Respawn.RestartInCombat*`和`SelfHealing.RestartInCombat*`重新启动恢复计时器，无论护盾是否吸收了它。
 
-## 屏蔽条 <a id="shield-bar"></a>
+## 屏蔽条
 
 `ShieldClass::DrawShieldBar_Building`/`DrawShieldBar_Other` 安装在 `TechnoClass::DrawHealthBar`（`0x6F65D1` 建筑物、`0x6F683C` 移动设备）并在库存健康填充之前运行。 VERA 的 `ui_overlays` 发出相同的命令：
 
@@ -98,13 +95,13 @@ Phobos安装的钩子`0x701900+0x6`运行在`TechnoClass::ReceiveDamage`的入�
 
 自定义 `Pips.Background` 名称和每种类型的背景都会被解析，但绘制仍然使用库存 PIPBRD 条带；自定义背景加载保持打开状态。
 
-## 恢复 <a id="recovery"></a>
+## 恢复
 
 `TechnoExt::OnEarlyUpdate -> ShieldClass::AI` 从`TechnoClass_AI @ 0x6F9E50+0x5` 运行。 VERA 的`sim::shield::tick` 在`sim::world::techno_ai` 类别的时间序言之后运行在同一边界。 Temporal-beam通过`ShieldClass::AI_Temporal`语义访问暂停恢复；正常恢复仅在对象可以恢复其 Techno AI 后运行。
 
 对于破损的护盾，重生计时器会倒计时并恢复 `Respawn`（-1..=1 时 `Strength` 的百分比，否则为字面量）；对于损坏的防护罩，自我修复计时器与 `SelfHealing` 执行相同的操作。速率为 `* 900` 帧。 `Powered` 防护罩在建筑物断电时离线。离线或临时光束会暂停活动恢复计时器，从停止的地方恢复。当物体被固定时，超时空传送仪扭曲会抑制恢复，但它的倒计时会持续到扭曲恢复人工智能为止。
 
-## VERA20K 拥有它的地方 <a id="where-vera20k-owns-it"></a>
+## VERA20K 拥有它的地方
 
 - `rules/phobos_shields.rs` — `[ShieldTypes]` 目录、全局变量和弹头覆盖读取。
 - `rules/native_processing.rs` — 有序的每次读取，与其他扩展目录一起保留。
@@ -117,7 +114,7 @@ Phobos安装的钩子`0x701900+0x6`运行在`TechnoClass::ReceiveDamage`的入�
 
 屏蔽状态被保存，在`phobos-shield-v1`下进行散列，并且保存记录构建能力。没有绑定条目的目录会使对象无屏蔽。
 
-## 残差 <a id="residuals"></a>
+## 残差
 
 该链拥有伤害、恢复、中断/重生状态、护盾栏和护盾色调。以下 Phobos 屏蔽行为尚未实现并保持开放状态：
 

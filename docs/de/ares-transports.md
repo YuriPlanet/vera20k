@@ -4,12 +4,9 @@ title: "Optionale Ares-Transporte, Nutzlasten und Umbauten"
 lang: de
 ---
 
-# Optionale Ares-Transporte, Nutzlasten und Umbauten <a id="optional-ares-transports-payloads-and-conversions"></a>
-
-[English](../ares-transports.md) · [简体中文](../zh-CN/ares-transports.md) · **Deutsch**
+# Optionale Ares-Transporte, Nutzlasten und Umbauten
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Jeder Build führt diese Erweiterungen aus, wenn das Spiel Ares ([Ares](ares.md)) spielt; Bei anderen Spielen ist das nicht der Fall.
 
@@ -24,7 +21,7 @@ IsSimpleDeployer=yes
 Convert.Deploy=DEPLOYED
 ```
 
-## Portiert <a id="ported"></a>
+## Portiert
 
 - `InitialPayload.Types` (TechnoTypeExt +0x104, ValueableVector<TechnoTypeClass*> 1000EDD0, nur suchen) und `InitialPayload.Nums` (+0x110, ValueableVector<int> 1000ED00), gelesen nach `Operator` (`rules/ares_techno_type.rs`). Ein Objekt erstellt seine Nutzlast einmal, `TechnoExt::ExtData::CreateInitialPayload` 10043C10 (`sim/ares_transports.rs`):
   - FootClass::Unlimbo schafft es für eine Einheit oder ein Flugzeug (FootClass_Put_InitialPayload 100491B0, Hook 0x4D718C, `world/lifecycle.rs`), BuildingClass::Place hinter der freien Einheit für ein Gebäude (BuildingClass_Place_InitialPayload 10048EB0, Hook 0x446EE2, `building_art.rs`).
@@ -39,7 +36,7 @@ Convert.Deploy=DEPLOYED
 
 Tests: `sim::ares_transports::tests` (Transport- und Garnisonsnutzlast, Eroberung und Verkauf von Waffenkammern), `sim::unit_simple_deploy::tests::ares_simple_deployer_converts_to_its_convert_deploy_type`, `sim::aircraft::carryall::tests::ares_carryall_keys_gate_the_tote`, `sim::radio::receive::tests::ares_aircraft_transport_refuses_a_disallowed_passenger` und der Lesertest in `rules::ares_techno_type`.
 
-## Haken und Schlüssel übrig <a id="hooks-and-keys-left"></a>
+## Haken und Schlüssel übrig
 
 | Haken | Ares.dll | Name | Disposition |
 |---|---|---|---|

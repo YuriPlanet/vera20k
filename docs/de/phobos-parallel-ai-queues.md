@@ -4,12 +4,9 @@ title: "Optionale Phobos-KI-Klongrenzwerte pro Kategorie"
 lang: de
 ---
 
-# Optionale Phobos-KI-Klongrenzwerte pro Kategorie <a id="optional-phobos-per-category-ai-clone-limits"></a>
-
-[English](../phobos-parallel-ai-queues.md) · [简体中文](../zh-CN/phobos-parallel-ai-queues.md) · **Deutsch**
+# Optionale Phobos-KI-Klongrenzwerte pro Kategorie
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Mit diesen Schlüsseln kann ein Rechnerhaus parallel geklont werden, mit Ausnahme der Kategorien oder TechnoTypes, die Sie ausschließen. Sie funktionieren in jedem Build: Eine `ForbidParallelAIQueues`-Taste in den Regeln, im Modus oder auf der Karte schaltet Phobos für das Spiel ein ([the Phobos switch](phobos.md#the-phobos-switch)), und ohne Phobos läuft nichts davon. `AllowParallelAIQueues`, das auch Ares liest, schaltet es nicht ein.
 
@@ -30,7 +27,7 @@ Die Tags gelten, es sei denn, `AllowParallelAIQueues=no`: Phobos setzt das Gate 
 
 Quelle: `RulesExt` liest `src/Ext/Rules/Body.cpp` ein, der TechnoType liest `src/Ext/TechnoType/Body.cpp`, `src/Ext/Building/Hooks.Production.cpp` (0x4401BB, 0x4502F4, 0x4CA07A, 0x444119, 0x444131, 0x443CCA, 0x44531F) und `HouseExt::OnDetach` ein `src/Ext/House/Body.cpp`, den der `AnnounceInvalidPointer` Hook (0x7258D0, `src/Phobos.Ext.cpp`) für ein entferntes Gebäude erreicht.
 
-## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
+## Wo VERA20K es besitzt
 
 - `rules/phobos_parallel_ai_queues.rs` – der `[GlobalControls]` liest und die Kategorieabfrage.
 - `rules/phobos_switch.rs` – ob Phobos (`RuleSet::phobos`) spielt, was `RuleSet::parallel_ai_queues_act` für jeden Hook unten zu Ares' Gate hinzufügt.
@@ -42,7 +39,7 @@ Quelle: `RulesExt` liest `src/Ext/Rules/Body.cpp` ein, der TechnoType liest `src
 - `sim/production/factory_lifecycle.rs` – die Abbruchfreigabe.
 - `sim/world/lifecycle/pointer_expiry.rs` – die Entfernungsfreigabe in der Pointer-Expiry-Broadcast.
 
-## Reste <a id="residuals"></a>
+## Reste
 
 - Die Typprüfung liest die nativen `Producing*TypeIndex` Auswahlfelder. Builds ohne NPSE behalten die übliche gemeinsame Einheitenauswahl für Land- und Marinefabriken bei, sodass die Produktüberprüfung eines Marineherstellers diesen gemeinsamen Slot verwendet.
 - Der Hook für die Neuzuweisung der primären Fabrik beim Freidocken des Flugzeugs (0x4401BB) ist inaktiv, da VERA bei vollständigen Docks keinen AI-Schalter für die primäre Fabrik hat.

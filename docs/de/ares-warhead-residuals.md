@@ -4,12 +4,9 @@ title: "Optionaler Ares-Sprengkopf, Techno- und KI-Reste"
 lang: de
 ---
 
-# Optionaler Ares-Sprengkopf, Techno- und KI-Reste <a id="optional-ares-warhead-techno-and-ai-residuals"></a>
-
-[English](../ares-warhead-residuals.md) · [简体中文](../zh-CN/ares-warhead-residuals.md) · **Deutsch**
+# Optionaler Ares-Sprengkopf, Techno- und KI-Reste
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Jeder Build führt diese aus, wenn das Spiel Ares spielt ([Ares](ares.md)); Andere Spiele behalten ihr Verhalten. Dies sind die kleinen Mechanismen, die die Phase-1-Übergabe zwischen den Ketten hinterlassen hat.
 
@@ -25,7 +22,7 @@ EVA.Lost=none              ; a Foot loss stays silent (default EVA_UnitLost)
 DontScore=yes              ; ... as does any DontScore/Insignificant type
 ```
 
-## Wo VERA20K es besitzt <a id="where-vera20k-owns-it"></a>
+## Wo VERA20K es besitzt
 
 - `sim/game_entity/emp.rs`: `ares_cell_spread_items`, der eine Port von getCellSpreadItems (`10076660`) mit includeInAir, die applyIronCurtain (`10052890`), applyAttachedEffect (`10052700`) und CreateEMPulse (`10062240`) alle übergeben: die Zellenlisten, dann jedes FootClass-Objekt, dessen Standort innerhalb von `CellSpread * 256` liegt und dessen GetHeight über 0 liegt; Der abschließende GetCoords-Test halbiert die Distanz eines Flugzeugs in der Luft.
 - `sim/powered_by.rs`: EnableEMPEffect2 (`10062980`) nimmt einen Fuß aus seinem Team (`leave_team`, `0x006EA870`), wählt ein ausgewähltes Opfer nach Deaktivieren erneut aus und führt updateSpawnManager (`10063070`) und SuspendWork des Slave-Managers aus; DisableEMPEffect2 (`10062650`) führt updateSpawnManager und ResumeWork aus. updateSpawnManager-Tasten auf dem EMP-Zähler (Techno+0x504), sodass eine PoweredBy-Deaktivierung allein die Spawn-Timer fortsetzt und nicht pausiert, wie in Ares. TechnoExt::Destroy (`10044300`) ist `ares_techno_destroy`.
@@ -35,7 +32,7 @@ DontScore=yes              ; ... as does any DontScore/Insignificant type
 - `sim/ares_make_stuff_up.rs`: CanMakeStuffUp. ValidateThings (`100677B0`, Hook `0x687C16`) läuft von `finalize_scenario_post_map` nach dem Secret Lab-Durchlauf in jedem Modus: seine 25 bis 28 Regelzüge plus die zehn Züge des „Gremlins“-Shuffle des Protokolls, in der DLL-Befehl, gespeichert als `AresMadeUpRules` (gespeichert mit der Simulation und in ihrem Status-Hash). LogicClass_Update_1000 (`100680F0`, Haken `0x55AFB3`) leitet die Logik des Master-Frames: Jeder 90. Frame zeichnet jede stehende InfantryClass-Reihe `RandomRanged(0, 99)` (unter 8 Panic `0x00521C10`, unter 12 UnPanic `0x00521C40`), und ein Fallschirmspringer über 415 Leptonen lässt seinen Baldachin fallen und fällt als Bombe mit FallRate 0.
 - `sim/game_entity/emp.rs`: Die EMP-Lieferung (`10062320`) nimmt jetzt Fly- und Jumpjet-Opfer und Spawner auf; enableEMPEffect (`10062B40`) führt updateSpawnManager mit dem Abfeuergerät aus, sodass der Raketenkill live ist ([ares-emp.md](ares-emp.md)).
 
-## Haken <a id="hooks"></a>
+## Haken
 
 | Haken | Ares.dll | Name | Disposition |
 |---|---|---|---|
@@ -53,7 +50,7 @@ DontScore=yes              ; ... as does any DontScore/Insignificant type
 | `55AFB3` | `100680F0` | LogicClass_Update_1000 | portiert |
 | `6FFEC0` | `10056D30` | TechnoClass_GetActionOnObject_IvanBombsA | ported: `Simulation::bomb_detonate_action`, asked ahead of the berserk and warp exits ([ares-ivan-bomb-abductor.md](ares-ivan-bomb-abductor.md)) |
 
-## Reste <a id="residuals"></a>
+## Reste
 
 - Regelleser von `CanMakeStuffUp`: `AresMadeUpRules` beantwortet jeden Wert, den die DLL geschrieben hat (VeteranRatio, BuildSpeed, BuildupTime, RefundPercent, GrowthRate, Stray, FlightLevel, beide Fallraten, die drei Besatzungen, HoverHeight, WindDirection, MaximumQueuedObjects, MaxWaypointPathLength, CruiseHeight, vier Farben, PoseDir, DeployDir, Gravity, IvanTimedDelay, PlayerAutoCrush, PlayerReturnFire, PlayerScatter), aber die ~110 Rust-Leseseiten, viele in kostenlosen Funktionen ohne die Simulation, lesen immer noch die verfassten Regeln. Auslöser: `CanMakeStuffUp=yes`, gesetzt durch keine Einzelhandels-INI. Wirkung: Die erstellten Werte bleiben in Kraft; Die Auslosungen, ihre Befehl und der Infanteriepass stimmen mit der DLL überein.
 - EMP: Zaunneuberechnung eines LaserFencePost ([ares-emp.md](ares-emp.md)); Alle Foot Mover, Tunnel und ein gelandeter Flugzeug-Fly-Spin sind inbegriffen, und jedes EMP-anfällige Gebäude ist abgedeckt.

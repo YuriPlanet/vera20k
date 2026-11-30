@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Optional Phobos compatibility"
+lang: en
+---
+
 # Optional Phobos compatibility
 
 VERA20K can build in partial, Rust-native support for some Phobos extensions. It does not load the

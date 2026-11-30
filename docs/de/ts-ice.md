@@ -4,18 +4,15 @@ title: "Tiberianisches Sonneneis"
 lang: de
 ---
 
-# Tiberianisches Sonneneis <a id="tiberian-sun-ice"></a>
-
-[English](../ts-ice.md) · [简体中文](../zh-CN/ts-ice.md) · **Deutsch**
+# Tiberianisches Sonneneis
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
 
 Auf den Schneekarten von Firestorm war Eis zu sehen, das nachgibt. Eine schwere Einheit, die auf Eis fährt, lässt es mit einem Geräusch knacken; Ein schwereres Fahrzeug oder eine Einheit auf dem Eis, die bereits Risse aufweist, zerbricht und sinkt, ebenso wie jedes andere dort stehende Fahrzeug. Ein Riss gefriert nach einer Weile und offenes Wasser, auf der Karte als Eis markiert, wächst nach. Yuri's Revenge liest immer noch die Regelschlüssel, hat aber keinen Eiscode. Wählen Sie **Ice Lake** in Skirmish, um das zerbrechliche Eis auszuprobieren. Die beiden Basen stehen sich über eine eingefrorene Abkürzung gegenüber. Grizzlies knacken frisches Eis, Nashörner und Apokalypse-Panzer brechen durch und an beiden Ufern gibt es eine trockene Route um den See.
 
 **Arctic Circle 16 – Ice Passages** ist auch in Skirmish verfügbar. Seine 30 Startpositionen und Straßenbrücken stammen vom *Polarkreis 16*, hochgeladen von LingGuGu in die VERA-Kartenbibliothek. Die Eisvariante fügt jeder der drei zentralen Edelsteininseln eine Nord- und eine Südpassage sowie Kreuzungen an der Nordwest- und Südostflanke hinzu. Beide Karten funktionieren offline mit den Original-YR-Spieldaten. Das Windows-Installationsprogramm fügt das [Arctic map](../maps/Arctic_Circle_16_Ice_Passages.map) in `VERA20k/Maps` ein. Unter macOS und Linux kopiert das Spiel es beim ersten Start aus der App in den Ordner `Maps` des Profils. Sie können die Datei bearbeiten oder entfernen. Wählen Sie die Karte in Skirmish aus, um mit den Eisübergängen zu spielen. Die Karte aktiviert sie automatisch.
 
-## Benutze das gebündelte Eis in einer Karte <a id="use-the-bundled-ice-in-a-map"></a>
+## Benutze das gebündelte Eis in einer Karte
 
 Beginnen Sie mit einer Yuri's Revenge-Schneekarte. Legen Sie diese Schlüssel in der Karte selbst fest:
 
@@ -42,7 +39,7 @@ Diese Kartenoption lädt das Standard-Schneegelände von Yuri's Revenge sowie da
 
 Malen Sie beispielsweise die Fliese 4096 über einen See mit einer Breite von mindestens zwei Feldern und lassen Sie eine trockene Route für schwere Fahrzeuge frei. Wählen Sie im World-Altering Editor **Bearbeiten → Eiswachstum umschalten** und bürsten Sie die Zellen, die möglicherweise wieder einfrieren. Verwenden Sie **Clear IceGrowth** auf Dauerwasser. Das letzte Byte jedes `IsoMapPack5`-Zellendatensatzes enthält dieses Flag (1 oder 0). Ein neu erstellter Crack verfügt außerdem über einen eigenen Verfestigungstimer. Die Regeln der Karte können `IceGrowthRate=`, `IceSolidifyFrameTime=` und `Weight=` jedes Fahrzeugs festlegen. Retail YR legt beide Gewichtsschwellen auf 50,0 fest. Ice Lake setzt die Schwellenwerte auf 2 und 4 und gibt `MTNK`, `HTNK` und `APOC` die Gewichtungen 2, 4 und 5. [Ice Lake map](../src/map/bundled/vera-ice-lake.map)
 
-### Malen Sie die Kacheln in einem Editor <a id="paint-the-tiles-in-an-editor"></a>
+### Malen Sie die Kacheln in einem Editor
 
 Das Installationsprogramm liefert `vera_ice.mix` und `vera_ice_tiles.ini` zusammen. Öffnen Sie unter Windows den Ordner `Terrain` neben `vera20k.exe`. Starten Sie unter macOS und Linux das Spiel einmal und öffnen Sie dann `Terrain` neben `VERA.INI` in Ihrem VERA20k-Einstellungsordner. Die Standardeinstellungen sind `~/Library/Application Support/VERA20k/Terrain` unter macOS und `~/.local/share/VERA20k/Terrain` unter Linux. VERA verwaltet diese Freigabedateien. Nehmen Sie alle Änderungen in Ihrem eigenen Editor oder Mod-Ordner vor.
 
@@ -55,7 +52,7 @@ Im World-Altering Editor mit einem Yuri's Revenge-Profil:
 
 Der Editor nummeriert Kacheln nach ihrer Befehl im Theater und unterstützt benannte MIX-Archive in seiner Dateimanagerkonfiguration. [World-Altering Editor terrain loader](https://github.com/CnCNet/WorldAlteringEditor/blob/83596ba0b1bdbb5ab6ac229b781c330aac0e4333/src/TSMapEditor/Rendering/TheaterGraphics.cs#L290-L363) · [Editor file configuration](https://github.com/CnCNet/WorldAlteringEditor/blob/83596ba0b1bdbb5ab6ac229b781c330aac0e4333/src/TSMapEditor/Config/Default/FileManagerConfig.ini)
 
-## Benutze das Eistheater eines Mods <a id="use-a-mods-ice-theater"></a>
+## Benutze das Eistheater eines Mods
 
 Ein Mod kann seine eigenen Schnee-Eis-Grafiken bereitstellen. Die Theater-INI gibt den drei Eis-Sets jeweils 64 Plättchen und dem Eisufer-Set mindestens ein Plättchen. Retail `SNOWMD.INI` benennt alle vier Sets mit null Kacheln. Auf Aktienkarten gibt es daher keinen Eis-Timer oder zusätzliche Zufallsziehungen, und die Speicherungen enthalten leere Eisfelder.
 
