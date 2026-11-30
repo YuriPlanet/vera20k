@@ -1312,9 +1312,10 @@ fn sequenced_pause_stops_at_one_boundary_and_recovers_a_lost_resume() {
     );
 }
 
-/// A room whose players are on several relays answers a pause probe without
-/// this game's own source (relay `control_pause`): it never pauses, so the
-/// game stops asking. One still waiting for another player keeps asking.
+/// A room whose players are on several relays answers a pause or speed probe
+/// without this game's own source (relay `control_pause`, `control_speed`):
+/// it never pauses or changes speed, so the game stops asking. One still
+/// waiting for another player keeps asking.
 #[test]
 fn a_relay_room_that_cannot_pause_is_not_asked_again() {
     use vera20k_relay_protocol::OrderEvent;
@@ -1329,34 +1330,45 @@ fn a_relay_room_that_cannot_pause_is_not_asked_again() {
     }
     assert!(live.transport.relay_ready());
     let session = live.sequenced.as_mut().unwrap();
-    let mut service = |now: u32, event: Option<OrderEvent>| {
-        if let Some(event) = event {
+    let mut service = |now: u32, events: Vec<OrderEvent>| {
+        for event in events {
             live.transport.push_ordering_received_for_test(event);
         }
         session.service(&mut live.transport, now);
         relay.received().len()
     };
     let started = OrderEvent::Status(sequenced::fixtures::started_status());
-    let pause_status = |supported_sources| OrderEvent::PauseStatus {
-        supported_sources,
-        active_sources: 3,
-        request_id: 0,
-        epoch: 0,
-        paused: false,
-        frame: 0,
+    let statuses = |supported_sources| {
+        vec![
+            OrderEvent::PauseStatus {
+                supported_sources,
+                active_sources: 3,
+                request_id: 0,
+                epoch: 0,
+                paused: false,
+                frame: 0,
+            },
+            OrderEvent::SpeedStatus {
+                supported_sources,
+                active_sources: 3,
+                request_id: 0,
+                refused: None,
+            },
+        ]
     };
-    assert_eq!(service(0, None), 1, "its Ready");
-    assert_eq!(service(1, Some(started)), 1, "the first probe");
+    assert_eq!(service(0, Vec::new()), 1, "its Ready");
+    assert_eq!(service(1, vec![started]), 2, "the first probes");
     assert_eq!(
-        service(501, Some(pause_status(0b01))),
-        1,
+        service(501, statuses(0b01)),
+        2,
         "the other player has not yet"
     );
-    assert_eq!(service(1_001, Some(pause_status(0))), 0);
+    assert_eq!(service(1_001, statuses(0)), 0);
     for now in (1_501..=6_001).step_by(500) {
-        assert_eq!(service(now, None), 0, "at {now} ms");
+        assert_eq!(service(now, Vec::new()), 0, "at {now} ms");
     }
     assert!(!session.pause_status().available);
+    assert!(!session.speed_status().available);
 }
 
 /// A game that replaces a player's process asks the relay for its pause

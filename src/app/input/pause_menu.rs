@@ -188,7 +188,11 @@ pub(crate) fn current_layout(
         Some(_) => layout.show_options_column(),
     }
     // FF's group heads the Game Options page and has no place on the others.
+    // VERA: under the relay's clock Game Controls' Game Speed sets the
+    // match's speed, and the relay never reads LatencyFudge, so the group
+    // has no place at all.
     match category {
+        _ if relay_match_speed(match_state) => layout.internet = None,
         Some(Category::Gameplay) => layout.raise_internet_group(),
         Some(_) => layout.internet = None,
         None => {}
@@ -220,6 +224,7 @@ pub(crate) fn options_page_layout(
             menu.page_column(),
             page.dialog.category(),
             current_template(&match_state.match_presentation) == PauseMenuTemplate::Internet,
+            menu.internet.is_some(),
             page.game_speed_shown,
             menu.button(PauseMenuButton::Keyboard).is_none(),
             (renderer.gpu.config.width, renderer.gpu.config.height),
@@ -607,7 +612,7 @@ pub(crate) fn on_open(
     let (context, game_speed_shown) = (options.speed_context, !options.game_speed_hidden);
     let speed_position = u8::try_from(options.game_speed_position()).unwrap_or(0);
     let label = |key: &str, fallback: &str| process_assets.csf_label(key, fallback);
-    let speed_names = (0..=crate::ui::shell::game_speed::MAX_POSITION)
+    let speed_names = (0..=options.game_speed_fastest as i32)
         .map(|position| label(context.label_key(context.stored_speed(position)), ""))
         .collect();
     let speed_caption = label("GUI:GameSpeed", "Game Speed");
@@ -697,10 +702,22 @@ fn close_page(
     match_state.match_presentation.options_page_category = Some(page.dialog.category());
     // A moved Game Speed is BBB's accepted speed (4E1DE0): the profile and
     // the match take it, and the commit below writes the profile once.
-    let speed = page.moved_speed_position().filter(|_| apply_speed);
-    if let Some(position) = speed {
+    // VERA: under the relay's clock it is the match's speed, which the relay
+    // sets for every player; the profile keeps the player's own.
+    let context = match_state.match_presentation.in_game_options.speed_context;
+    let speed = page
+        .moved_speed_position()
+        .filter(|_| apply_speed)
+        .map(|position| context.stored_speed(i32::from(position)));
+    let speed = match speed {
+        Some(stored) if relay_match_speed(match_state) => {
+            request_relay_speed(match_state, stored);
+            None
+        }
+        speed => speed,
+    };
+    if let Some(stored) = speed {
         let options = &mut match_state.match_presentation.in_game_options;
-        let stored = options.speed_context.stored_speed(i32::from(position));
         options.game_speed = u32::try_from(stored).unwrap_or(0);
         persistence.options_profile.game_speed = stored;
         crate::app::persistence::options::apply_in_game_speed(match_state);
@@ -717,6 +734,32 @@ fn close_page(
             page.dialog,
             page.opened,
         );
+    }
+}
+
+/// VERA: the match runs on the relay's clock, where a player's Game Speed
+/// is the match's (relay README "Speed").
+fn relay_match_speed(match_state: &MatchState) -> bool {
+    match_state
+        .live_network
+        .as_ref()
+        .is_some_and(|live| live.match_speed().is_some())
+}
+
+/// VERA: asks the relay to run the match at Game Speed `stored`. BBB's apply
+/// queues the GAMESPEED event for every change in a network game, with no
+/// limiter (`0x004E1DE0`); the relay orders it instead (relay README
+/// "Speed"), and its Speed entry opens a frame with that event. The relay
+/// refuses a change within its cooldown or while paused, and the player
+/// hears why (`network_match::post_speed_changes`).
+fn request_relay_speed(match_state: &mut MatchState, stored: i32) {
+    let frames_per_second = crate::net::lockstep::frame_rate_for_game_speed(stored);
+    let requested = match_state
+        .live_network
+        .as_mut()
+        .is_some_and(|live| live.request_match_speed(frames_per_second));
+    if !requested {
+        log::info!("The relay takes no speed change to {frames_per_second} frames a second now");
     }
 }
 
@@ -1056,10 +1099,11 @@ pub(crate) struct InternetResume {
 /// only while its limiter has expired, then restarts that limiter for 900
 /// buckets; a refused change only logs. Speed is read after latency.
 ///
-/// VERA deviation: a relay-paced match emits neither event. The relay keeps
-/// the lobby's frame rate and never reads LatencyFudge, so a speed event
-/// would only rescale SpeedNormalize's animation delays against an unchanged
-/// pace. The sliders still move and reopen at the live values.
+/// VERA deviation: a relay-paced match emits neither event, and its menu has
+/// no FF group (`current_layout`). The relay never reads LatencyFudge, and
+/// only the relay changes the match's speed: there Game Controls' Game Speed
+/// asks it (`request_relay_speed`), and its Speed entry becomes the GAMESPEED
+/// event.
 pub(crate) fn internet_resume(
     controls: &InternetPauseControls,
     latency_fudge: i32,
@@ -1223,6 +1267,7 @@ mod tests {
             (800, 600),
             &column,
             Category::Display,
+            false,
             false,
             true,
             false,

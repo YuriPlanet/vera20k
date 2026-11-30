@@ -145,6 +145,13 @@ fn speed_frame_budget(game_speed: i32) -> (i32, i32) {
     }
 }
 
+/// The frames a second `game_speed`'s PreCalcFrameRate row runs at
+/// ([`speed_frame_budget`]): what a VERA relay match runs at when a player
+/// sets that Game Speed (relay README "Speed").
+pub fn frame_rate_for_game_speed(game_speed: i32) -> u16 {
+    speed_frame_budget(game_speed).1 as u16
+}
+
 /// The launch speed whose PreCalcFrameRate row is `frames_per_second`: the
 /// inverse of [`speed_frame_budget`] over selectable speeds. The VERA
 /// lobby signs this rate into relay ordering certificates

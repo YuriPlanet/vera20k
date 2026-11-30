@@ -1810,8 +1810,8 @@ impl OptionsDialogState {
 
     /// Make this the in-game menu's dialog: give its Game Speed slider its
     /// caption, the name of each position's speed and where it stands, and
-    /// the Sound button its caption. A position past the slider's end shows
-    /// as its first.
+    /// the Sound button its caption. The slider runs over the positions
+    /// named; a position past its end shows as its first.
     pub(crate) fn set_in_game_controls(
         &mut self,
         speed_caption: String,
@@ -1822,9 +1822,23 @@ impl OptionsDialogState {
         let speed = LauncherTrackbarId::GameSpeed;
         self.game_speed_caption = speed_caption;
         self.game_speed_names = speed_names;
-        self.values[speed] = admitted_initial_position(speed_position.into(), speed.maximum());
+        self.values[speed] =
+            admitted_initial_position(speed_position.into(), self.trackbar_maximum(speed));
         self.in_game_sound_label = sound_label;
         self.in_match = true;
+    }
+
+    /// The slider's last position. VERA: the in-game Game Speed slider ends
+    /// at its last named speed, which under the relay's clock is the lobby's
+    /// (`app::input::in_game_options`).
+    fn trackbar_maximum(&self, id: LauncherTrackbarId) -> u8 {
+        match id {
+            LauncherTrackbarId::GameSpeed if !self.game_speed_names.is_empty() => {
+                u8::try_from(self.game_speed_names.len() - 1)
+                    .map_or(id.maximum(), |last| last.min(id.maximum()))
+            }
+            _ => id.maximum(),
+        }
     }
 
     pub(crate) fn trackbar_position(&self, id: LauncherTrackbarId) -> u8 {
@@ -1838,7 +1852,7 @@ impl OptionsDialogState {
     /// captions and queues preview/cue work only after the integer position
     /// actually changes; the accepted projection remains owned by `0x0055FAA0`.
     fn set_trackbar_position(&mut self, id: LauncherTrackbarId, position: u8) {
-        if position > id.maximum()
+        if position > self.trackbar_maximum(id)
             || !self.trackbar_enabled(id)
             || self.trackbar_position(id) == position
         {
@@ -2235,6 +2249,20 @@ mod tests {
         }
         assert_eq!(state.values, before);
         assert!(state.drain_output().events.is_empty());
+    }
+
+    /// VERA: the in-game Game Speed slider ends at its last named speed,
+    /// which under the relay's clock is the lobby's (relay README "Speed").
+    #[test]
+    fn the_in_game_speed_slider_ends_at_its_last_named_speed() {
+        let mut dialog = state(true);
+        let names = (0..=5).map(|position| position.to_string()).collect();
+        dialog.set_in_game_controls(String::new(), names, 4, String::new());
+        let speed = LauncherTrackbarId::GameSpeed;
+        dialog.set_trackbar_position(speed, 6);
+        assert_eq!(dialog.trackbar_position(speed), 4, "past the lobby's");
+        dialog.set_trackbar_position(speed, 5);
+        assert_eq!(dialog.trackbar_position(speed), 5);
     }
 
     /// The in-game menu greys what a match keeps as it began, and a press

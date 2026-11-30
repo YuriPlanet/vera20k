@@ -510,6 +510,32 @@ Opening Options alone remains local. After a resume nobody can pause again for
 Shared paused time is excluded from the score-screen duration.
 A direct LAN match and a match spread over several relays cannot pause.
 
+In a match played through one relay, any player still in it can set the match's
+game speed for everyone from the Esc menu: the Game Speed slider on Game
+Controls, the page the menu opens on, runs from Slowest up to the speed the
+lobby set. In gamemd the same slider sends the GAMESPEED event for every change
+in a network game, with no limit (`0x004E1DE0`; `EventClass::Execute` type 13,
+`0x004C794B`). Closing the menu with the slider moved sends the relay a Speed
+request (relay README "Speed"); the relay appends a speed marker after its last
+committed frame and seals at that speed from there. Every game, and every
+watcher, opens the next frame with that player's GAMESPEED event, so each world
+stores the new speed, which SpeedNormalize reads for animation and action
+delays, at the same frame, and a replay does the same. Every other player then
+reads gamemd's own line, "Player <name> has changed the game speed setting.", in
+that player's colour; the player who moved it reads none, as in gamemd. The relay
+refuses a change sooner than 10 seconds after that player's last, or while the
+match is paused, and their game says why in a line. The slowdown below still
+works under it: it slows the match below the speed set and raises it back to
+that speed, never faster. The slider shows only once the relay says every
+player's game takes speed changes, and stays hidden in a match spread over
+several relays, which never changes speed; a direct LAN match keeps native
+GAMESPEED, whose line now names a sender too. These matches have no
+Connection and Speed pair on the Game Options page (FF's): the relay reads
+neither. All players and watchers run one build ([build check](#build-check)),
+so only the relay's version can differ: a relay without Speed answers nothing,
+and the slider stays hidden in matches it runs; rolling the relay back does the
+same for the matches it starts.
+
 Pushed clients use a local adaptive playout schedule based on socket receipt
 timestamps. It starts with no added buffer and can reserve at most 20 ms or one
 frame, whichever is smaller, to absorb jitter. An early receipt moves the
@@ -533,8 +559,8 @@ than the relay sealed). A hidden window, a paused or rejoining match and a world
 that ran no frames never count as behind. The relay then seals at the fastest
 Game Speed rate at most nine tenths of what that player ran, so it also drains
 the frames waiting on it: at least one row slower but never more than two rows
-below the match's own speed (60 frames a second goes no lower than 30), with at
-least five seconds between changes. A client also reports its 90th-percentile tick
+below the game speed players set, the match's own until one does (60 frames a
+second goes no lower than 30), with at least five seconds between changes. A client also reports its 90th-percentile tick
 cost: a player whose ticks would hold the rate only draws slowly and slows nobody,
 unless it stays behind for two seconds running fewer frames than the relay seals,
 when what it ran decides. Nor does the match speed up past nine tenths of what such a
@@ -542,8 +568,8 @@ player ran while behind, for five minutes, unless its ticks got a tenth quicker 
 After 30 seconds with nobody behind or
 catching up, not counting paused time, it tries one row faster; a slowdown
 within 30 seconds of that doubles the wait, up to five minutes. Every client
-shows "<player> is slowing the game down." and, once the match is back at its
-own speed, "Game speed is back to normal." A rate change is a marker in the
+shows "<player> is slowing the game down." and, once the match is back at the
+speed players set, "Game speed is back to normal." A rate change is a marker in the
 stream, so only playout pacing changes: the simulation, its saves and replays
 keep the match's own frame rate, and a replay plays at that speed. A match
 spread over several relays slows the same way; its first relay decides for all.
@@ -565,7 +591,8 @@ checksums the games already send: the newest frame when a checksum arrives,
 less the checksum's frame, less the least such gap while the player kept up.
 Every five seconds the clock moves towards that aim, and only when it is a
 twentieth or more away: down by at most half, up all the way and at most a
-quarter; never below 10 frames a second or above the match's own speed. Messages,
+quarter; never below 10 frames a second or above the game speed players set.
+Messages,
 replays and saves are as above. These rules live in the relay alone: games of
 any version play under a relay with either set, and rolling the relay back
 brings back the earlier rules for matches it starts.

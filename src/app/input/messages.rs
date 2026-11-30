@@ -381,6 +381,10 @@ pub(crate) enum HudMessage {
     /// MPlayer_Defeated's line for a non-observer House (`0x004FC271`,
     /// `0x004FC34F`).
     PlayerDefeated(crate::sim::intern::InternedId),
+    /// GAMESPEED's `TXT_PLAYER_CHANGED_SPEED` for a House other than
+    /// PlayerPtr: its UI name in its scheme `+0x16054`, style 4046,
+    /// MessageDelay buckets (`0x004C79A1..0x004C79EF`).
+    PlayerChangedSpeed(crate::sim::intern::InternedId),
     /// MakeAlly's `TXT_HAS_ALLIED` or MakeEnemy's `TXT_AT_WAR` (owner,
     /// other) in the owner's HouseType colour (`0x004F9D4E..0x004F9DFC`,
     /// `0x004FA0E4..0x004FA175`).
@@ -420,6 +424,7 @@ impl HudMessage {
             Self::LowPower => "TXT_LOW_POWER", // original House4F8D4A
             Self::SuperWeapon(key) | Self::BeaconHelp(key) => key,
             Self::PlayerDefeated(_) => "TXT_PLAYER_DEFEATED",
+            Self::PlayerChangedSpeed(_) => "TXT_PLAYER_CHANGED_SPEED",
             Self::Alliance { formed: true, .. } => "TXT_HAS_ALLIED",
             Self::Alliance { formed: false, .. } => "TXT_AT_WAR",
             Self::EvaObjectLine { .. } | Self::EvaTextLine { .. } => return None,
@@ -430,7 +435,10 @@ impl HudMessage {
         match self {
             // House4F8D20..31 uses the same MessageDelay*900/ftol as
             // TAction11; these are 16 ms clock buckets, never speed normalized.
-            Self::LowPower | Self::PlayerDefeated(_) | Self::Alliance { .. } => {
+            Self::LowPower
+            | Self::PlayerDefeated(_)
+            | Self::PlayerChangedSpeed(_)
+            | Self::Alliance { .. } => {
                 message_delay_timeout_ms(rules.general.message_delay_minutes)
             }
             Self::SuperWeapon(_) => Some(SUPER_WEAPON_MESSAGE_TIMEOUT_MS),
@@ -748,7 +756,7 @@ pub(crate) fn post_hud_message(
     let Some(key) = message.csf_key() else {
         return;
     };
-    if let HudMessage::PlayerDefeated(house) = message {
+    if let HudMessage::PlayerDefeated(house) | HudMessage::PlayerChangedSpeed(house) = message {
         post_house_line(
             platform,
             renderer,
