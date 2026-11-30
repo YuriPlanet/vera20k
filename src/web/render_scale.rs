@@ -74,29 +74,29 @@ impl RenderScale {
         }
     }
 
-    /// Render pixels per device pixel; a ratio the page cannot have keeps
-    /// the device's pixels.
-    fn per_device_pixel(self, device_pixel_ratio: f64) -> f64 {
+    /// Render pixels per window pixel for a window `window_width` pixels wide
+    /// whose canvas the page lays out `css_width` CSS pixels wide. winit's
+    /// window pixels are the device's on most pages but the page's own where a
+    /// browser reports no device-pixel size, so the ratio comes from the
+    /// canvas's layout, never from `devicePixelRatio`. A size the page cannot
+    /// have keeps the window's pixels.
+    pub(crate) fn per_window_pixel(self, window_width: u32, css_width: f64) -> f64 {
         match self {
             Self::Device => 1.0,
-            Self::PictureArt if device_pixel_ratio.is_finite() && device_pixel_ratio > 0.0 => {
-                PICTURE_ART_PIXELS_PER_CSS_PIXEL / device_pixel_ratio
+            Self::PictureArt if window_width > 0 && css_width.is_finite() && css_width > 0.0 => {
+                PICTURE_ART_PIXELS_PER_CSS_PIXEL * css_width / f64::from(window_width)
             }
             Self::PictureArt => 1.0,
         }
     }
 
-    /// The render size of a window `size` device pixels large. A zero side
-    /// stays zero: it is how a hidden canvas reports itself.
-    pub(crate) fn render_size(
-        self,
-        size: PhysicalSize<u32>,
-        device_pixel_ratio: f64,
-    ) -> PhysicalSize<u32> {
+    /// The render size of a window `size` pixels large at `ratio` render
+    /// pixels per window pixel. A zero side stays zero: it is how a hidden
+    /// canvas reports itself.
+    pub(crate) fn render_size(self, size: PhysicalSize<u32>, ratio: f64) -> PhysicalSize<u32> {
         if self == Self::Device {
             return size;
         }
-        let ratio = self.per_device_pixel(device_pixel_ratio);
         let side = |pixels: u32| {
             if pixels == 0 {
                 0
@@ -107,38 +107,49 @@ impl RenderScale {
         PhysicalSize::new(side(size.width), side(size.height))
     }
 
-    fn render_position(
-        self,
-        position: PhysicalPosition<f64>,
-        device_pixel_ratio: f64,
-    ) -> PhysicalPosition<f64> {
-        let ratio = self.per_device_pixel(device_pixel_ratio);
-        PhysicalPosition::new(position.x * ratio, position.y * ratio)
+    /// Render pixels per pointer pixel. winit reports a pointer at its CSS
+    /// position times the window's scale factor, whatever pixels it measures
+    /// the window's size in, so a pointer scales by that factor alone.
+    pub(crate) fn per_pointer_pixel(self, window_scale_factor: f64) -> f64 {
+        match self {
+            Self::Device => 1.0,
+            Self::PictureArt if window_scale_factor.is_finite() && window_scale_factor > 0.0 => {
+                PICTURE_ART_PIXELS_PER_CSS_PIXEL / window_scale_factor
+            }
+            Self::PictureArt => 1.0,
+        }
     }
 
-    /// `event` with its window size and pointer positions in render pixels.
-    /// Scroll deltas keep the device's pixels, so a wheel scrolls as before.
+    /// `event` with its window size and pointer positions in render pixels:
+    /// a resize by the canvas's `css_width` CSS pixels, a pointer by the
+    /// window's scale factor. Scroll deltas keep the window's pixels, so a
+    /// wheel scrolls as before.
     pub(crate) fn to_render_pixels(
         self,
         event: WindowEvent,
-        device_pixel_ratio: f64,
+        css_width: f64,
+        window_scale_factor: f64,
     ) -> WindowEvent {
         if self == Self::Device {
             return event;
         }
+        let ratio = self.per_pointer_pixel(window_scale_factor);
+        let position = |position: PhysicalPosition<f64>| {
+            PhysicalPosition::new(position.x * ratio, position.y * ratio)
+        };
         match event {
-            WindowEvent::Resized(size) => {
-                WindowEvent::Resized(self.render_size(size, device_pixel_ratio))
-            }
+            WindowEvent::Resized(size) => WindowEvent::Resized(
+                self.render_size(size, self.per_window_pixel(size.width, css_width)),
+            ),
             WindowEvent::CursorMoved {
                 device_id,
-                position,
+                position: at,
             } => WindowEvent::CursorMoved {
                 device_id,
-                position: self.render_position(position, device_pixel_ratio),
+                position: position(at),
             },
             WindowEvent::Touch(mut touch) => {
-                touch.location = self.render_position(touch.location, device_pixel_ratio);
+                touch.location = position(touch.location);
                 WindowEvent::Touch(touch)
             }
             other => other,
@@ -154,25 +165,41 @@ pub(crate) fn surface_bytes(width: u32, height: u32) -> u64 {
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod browser {
     use super::RenderScale;
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     use winit::dpi::PhysicalSize;
     use winit::event::WindowEvent;
+    use winit::platform::web::WindowExtWebSys;
     use winit::window::Window;
 
     thread_local! {
         static CHOSEN: Cell<RenderScale> = const { Cell::new(RenderScale::Device) };
+        static CHANGED: Cell<bool> = const { Cell::new(false) };
+        /// The window's scale factor, as the last fit read it.
+        static SCALE_FACTOR: Cell<f64> = const { Cell::new(1.0) };
+        static CANVAS: RefCell<Option<web_sys::HtmlCanvasElement>> = const { RefCell::new(None) };
     }
 
-    fn device_pixel_ratio() -> f64 {
-        web_sys::window().map_or(1.0, |window| window.device_pixel_ratio())
+    /// The canvas's laid-out width in CSS pixels; zero before the window
+    /// handed its canvas over.
+    fn css_width() -> f64 {
+        CANVAS.with(|canvas| {
+            canvas
+                .borrow()
+                .as_ref()
+                .map_or(0.0, |canvas| canvas.get_bounding_client_rect().width())
+        })
     }
 
     /// Settle the scale from the art this start loaded. Until then, and with
-    /// retail art, the game renders at the device's scale.
+    /// retail art, the game renders at the device's scale. A new scale waits
+    /// for the next frame to fit the surface (`take_changed`): events already
+    /// arrive in its pixels, so the surface must follow before it draws again.
     pub(crate) fn choose(declares_any_picture: bool) {
         let scale = RenderScale::for_art(declares_any_picture);
-        CHOSEN.with(|chosen| chosen.set(scale));
-        let ratio = device_pixel_ratio();
+        if CHOSEN.with(|chosen| chosen.replace(scale)) != scale {
+            CHANGED.with(|changed| changed.set(true));
+        }
+        let ratio = web_sys::window().map_or(1.0, |window| window.device_pixel_ratio());
         log::info!(
             "Browser render scale: {} render pixels per CSS pixel at device pixel ratio {ratio} ({})",
             scale.pixels_per_css_pixel(ratio),
@@ -180,11 +207,23 @@ mod browser {
         );
     }
 
+    /// Whether the scale changed since the last call: the frame then fits the
+    /// surface to the window's new render size.
+    pub(crate) fn take_changed() -> bool {
+        CHANGED.with(|changed| changed.replace(false))
+    }
+
     /// The window's size in render pixels.
     pub(crate) fn window_render_size(window: &Window) -> PhysicalSize<u32> {
-        CHOSEN
-            .with(Cell::get)
-            .render_size(window.inner_size(), window.scale_factor())
+        CANVAS.with(|canvas| {
+            if canvas.borrow().is_none() {
+                *canvas.borrow_mut() = window.canvas();
+            }
+        });
+        let size = window.inner_size();
+        SCALE_FACTOR.with(|factor| factor.set(window.scale_factor()));
+        let scale = CHOSEN.with(Cell::get);
+        scale.render_size(size, scale.per_window_pixel(size.width, css_width()))
     }
 
     /// Render pixels per CSS pixel: the scale factor the engine reads where it
@@ -197,9 +236,14 @@ mod browser {
 
     /// A window event in render pixels.
     pub(crate) fn event(event: WindowEvent) -> WindowEvent {
-        CHOSEN
-            .with(Cell::get)
-            .to_render_pixels(event, device_pixel_ratio())
+        if let WindowEvent::ScaleFactorChanged { scale_factor, .. } = event {
+            SCALE_FACTOR.with(|factor| factor.set(scale_factor));
+        }
+        CHOSEN.with(Cell::get).to_render_pixels(
+            event,
+            css_width(),
+            SCALE_FACTOR.with(Cell::get),
+        )
     }
 
     /// Log the surface's size and what its surface-size targets take.
@@ -214,7 +258,9 @@ mod browser {
 }
 
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-pub(crate) use browser::{choose, event, log_surface, scale_factor, window_render_size};
+pub(crate) use browser::{
+    choose, event, log_surface, scale_factor, take_changed, window_render_size,
+};
 
 #[cfg(all(test, tests_root))]
 mod tests {
@@ -224,8 +270,9 @@ mod tests {
     fn retail_art_keeps_the_device_pixels() {
         let scale = RenderScale::for_art(false);
         assert_eq!(scale, RenderScale::Device);
+        let ratio = scale.per_window_pixel(1206, 402.0);
         assert_eq!(
-            scale.render_size(PhysicalSize::new(1206, 2142), 3.0),
+            scale.render_size(PhysicalSize::new(1206, 2142), ratio),
             PhysicalSize::new(1206, 2142)
         );
         assert_eq!(scale.pixels_per_css_pixel(3.0), 3.0);
@@ -234,13 +281,26 @@ mod tests {
     #[test]
     fn picture_art_renders_one_pixel_per_css_pixel() {
         let scale = RenderScale::for_art(true);
+        // A window in device pixels: three a CSS pixel.
+        let ratio = scale.per_window_pixel(1206, 402.0);
         assert_eq!(
-            scale.render_size(PhysicalSize::new(1206, 2142), 3.0),
+            scale.render_size(PhysicalSize::new(1206, 2142), ratio),
             PhysicalSize::new(402, 714)
         );
-        assert_eq!(scale.render_size(PhysicalSize::new(0, 2142), 3.0).width, 0);
+        assert_eq!(scale.render_size(PhysicalSize::new(0, 2142), ratio).width, 0);
         assert_eq!(scale.pixels_per_css_pixel(3.0), 1.0);
         assert_eq!(surface_bytes(1206, 2142) / surface_bytes(402, 714), 9);
+    }
+
+    #[test]
+    fn a_window_already_in_css_pixels_keeps_its_size() {
+        let scale = RenderScale::for_art(true);
+        let ratio = scale.per_window_pixel(1280, 1280.0);
+        assert_eq!(
+            scale.render_size(PhysicalSize::new(1280, 720), ratio),
+            PhysicalSize::new(1280, 720)
+        );
+        assert_eq!(scale.per_window_pixel(1280, 0.0), 1.0);
     }
 
     #[test]
@@ -253,12 +313,38 @@ mod tests {
             id: 1,
         };
         let WindowEvent::Touch(touch) =
-            RenderScale::PictureArt.to_render_pixels(WindowEvent::Touch(touch), 3.0)
+            RenderScale::PictureArt.to_render_pixels(WindowEvent::Touch(touch), 402.0, 3.0)
         else {
             panic!("a touch stays a touch");
         };
         assert!((touch.location.x - 1205.0 / 3.0).abs() < 1e-9);
         assert!((touch.location.y - 100.0).abs() < 1e-9);
         assert!(touch.location.x < 402.0);
+        let WindowEvent::Resized(size) = RenderScale::PictureArt
+            .to_render_pixels(WindowEvent::Resized(PhysicalSize::new(2142, 1206)), 714.0, 3.0)
+        else {
+            panic!("a resize stays a resize");
+        };
+        assert_eq!(size, PhysicalSize::new(714, 402));
+    }
+
+    #[test]
+    fn a_pointer_scales_by_the_window_scale_factor_alone() {
+        // A window measured in device pixels while the page reports a scale
+        // of 1: the pointer arrives in CSS pixels and stays there.
+        let scale = RenderScale::PictureArt;
+        assert_eq!(scale.per_window_pixel(2560, 1280.0), 0.5);
+        assert_eq!(scale.per_pointer_pixel(1.0), 1.0);
+        let WindowEvent::CursorMoved { position, .. } = scale.to_render_pixels(
+            WindowEvent::CursorMoved {
+                device_id: winit::event::DeviceId::dummy(),
+                position: PhysicalPosition::new(1100.0, 650.0),
+            },
+            1280.0,
+            1.0,
+        ) else {
+            panic!("a move stays a move");
+        };
+        assert_eq!((position.x, position.y), (1100.0, 650.0));
     }
 }
