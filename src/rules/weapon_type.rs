@@ -147,7 +147,7 @@ pub struct WeaponType {
     pub open_topped_anim: Option<String>,
     /// Particle system spawned when this weapon fires.
     pub attached_particle_system: Option<String>,
-    /// Comma-separated list of impact animations, indexed by damage magnitude.
+    /// Ordered `Anim=` muzzle animations, indexed by the firer's facing.
     pub anim: Vec<String>,
 
     // ── Color fields (3 bytes each, "R,G,B" format) ──────────────────

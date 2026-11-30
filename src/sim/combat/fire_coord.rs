@@ -1022,9 +1022,13 @@ fn barrel_voxel_coordinate(
 
 /// The muzzle animation type a shot constructs.
 ///
-/// gamemd-derived, `TechnoClass::Fire_At` `0x006FF2D1..0x006FF349`: a weapon
-/// with exactly eight `Anim=` entries picks one by the fire facing,
-/// `(dir8(facing) + 1) & 7`; any other non-empty list picks its first entry.
+/// Ares 3.0p1 `TechnoClass_Fire_Facings` (`0x006FF2D1` -> `10048940` ->
+/// `0x006FF31B`): eight or more `Anim=` entries pick a bucket corresponding
+/// to the greatest power of two at most the list length. A shorter list
+/// supplies its first entry. Eight entries match the stock rotated octants.
+/// The input is the firer's `vt+0x308` facing, including aircraft's
+/// SecondaryFacing (`+0x3A0`, `0x0041A570`).
+///
 /// When the firer's occupied virtual (`+0x400`, for a building `0x00458DD0`,
 /// [`super::combat_weapon::is_occupied`]) answers true the pick is replaced by
 /// the weapon's `OccupantAnim=` (`+0x110`), null included. That is the
@@ -1034,43 +1038,21 @@ fn barrel_voxel_coordinate(
 /// When nothing is picked and the firer rides an open-topped transport
 /// (`+0x82`), the weapon's `OpenToppedAnim=` (`+0x118`) plays instead
 /// (`0x006FF32F..0x006FF347`); stock gives it to PsychicJab and Virusgun.
-///
-/// Under Ares, 3.0 `TechnoClass_Fire_Facings` (hook `0x006FF2D1`, Ares.dll
-/// `0x10047CF0`, resuming at `0x006FF31B`) replaces the facing pick: a list of
-/// eight or more anims picks entry [`ares_facing_bucket`] of the fire facing
-/// (nothing when that is past the end, which only a list of 65,536 can
-/// reach); a shorter non-empty list picks its first entry. The occupant and open-topped steps still follow.
-///
-/// [`ares_facing_bucket`]: crate::util::direction_tables::ares_facing_bucket
-///
-/// RESIDUAL: the facing pick takes its facing from vt+0x308
-/// (`0x006FF2E5`), which for an aircraft is its SecondaryFacing (`+0x3A0`,
-/// `0x0041A570`); `aim_facing16` carries an aircraft's body facing. No retail
-/// aircraft weapon has `Anim=`.
 pub(crate) fn muzzle_anim_name(
     weapon: &crate::rules::weapon_type::WeaponType,
     aim_facing16: u16,
     occupied_fire: bool,
     in_open_transport: bool,
-    ares: bool,
 ) -> Option<&str> {
-    use crate::util::direction_tables::{ares_facing_bucket, muzzle_anim_index_8way};
     let picked = if occupied_fire {
         weapon.occupant_anim.as_deref()
     } else {
-        let count = weapon.anim.len();
-        let index = if ares {
-            usize::try_from(ares_facing_bucket(
-                u32::try_from(count).unwrap_or(u32::MAX),
-                aim_facing16,
-            ))
-            .unwrap_or(usize::MAX)
-        } else if count == 8 {
-            usize::from(muzzle_anim_index_8way(aim_facing16))
-        } else {
-            0
-        };
-        weapon.anim.get(index).map(String::as_str)
+        let count = u32::try_from(weapon.anim.len()).unwrap_or(u32::MAX);
+        let bucket = crate::util::direction_tables::ares_facing_bucket(count, aim_facing16);
+        usize::try_from(bucket)
+            .ok()
+            .and_then(|index| weapon.anim.get(index))
+            .map(String::as_str)
     };
     picked.or_else(|| {
         in_open_transport
@@ -1626,73 +1608,91 @@ mod tests {
         // `(dir8 + 1) & 7`: facing north picks entry 1, and the last octant
         // wraps to entry 0.
         assert_eq!(
-            muzzle_anim_name(eight, 0x0000, false, false, false),
+            muzzle_anim_name(eight, 0x0000, false, false),
             Some("F1")
         );
         assert_eq!(
-            muzzle_anim_name(eight, 0x4000, false, false, false),
+            muzzle_anim_name(eight, 0x4000, false, false),
             Some("F3")
         );
         assert_eq!(
-            muzzle_anim_name(eight, 0xE000, false, false, false),
+            muzzle_anim_name(eight, 0xE000, false, false),
             Some("F0")
         );
         // An occupied building's shot takes `OccupantAnim=` instead.
         assert_eq!(
-            muzzle_anim_name(eight, 0x4000, true, false, false),
+            muzzle_anim_name(eight, 0x4000, true, false),
             Some("UCFLASH")
         );
-        // Any other list length: the first entry, whatever the facing.
+        // A list shorter than eight: the first entry, whatever the facing.
         let one = rules.weapon("ONE").unwrap();
         assert_eq!(
-            muzzle_anim_name(one, 0x4000, false, false, false),
+            muzzle_anim_name(one, 0x4000, false, false),
             Some("GUNFIRE")
         );
         // `OccupantAnim=` replaces the pick even when it is absent.
-        assert_eq!(muzzle_anim_name(one, 0x4000, true, false, false), None);
+        assert_eq!(muzzle_anim_name(one, 0x4000, true, false), None);
         assert_eq!(
-            muzzle_anim_name(rules.weapon("BARE").unwrap(), 0, false, false, false),
+            muzzle_anim_name(rules.weapon("BARE").unwrap(), 0, false, false),
             None
         );
         // From an open-topped transport, `OpenToppedAnim=` fills only an
         // empty pick.
         let jab = rules.weapon("JAB").unwrap();
         assert_eq!(
-            muzzle_anim_name(jab, 0, false, true, false),
+            muzzle_anim_name(jab, 0, false, true),
             Some("GUNFIRE")
         );
-        assert_eq!(muzzle_anim_name(jab, 0, false, false, false), None);
+        assert_eq!(muzzle_anim_name(jab, 0, false, false), None);
         assert_eq!(
-            muzzle_anim_name(eight, 0x4000, false, true, false),
+            muzzle_anim_name(eight, 0x4000, false, true),
             Some("F3")
         );
         assert_eq!(
-            muzzle_anim_name(rules.weapon("BARE").unwrap(), 0, false, true, false),
+            muzzle_anim_name(rules.weapon("BARE").unwrap(), 0, false, true),
             None
         );
     }
 
     #[test]
-    fn ares_picks_a_muzzle_anim_from_any_list_of_eight_or_more() {
+    fn ares_picks_the_lower_power_of_two_for_an_uneven_muzzle_list() {
         let mut weapon = rules().weapon("M60").unwrap().clone();
-        weapon.anim = (0..16).map(|i| format!("A{i}")).collect();
-        // `TechnoClass_Fire_Facings` (Ares.dll `0x10047CF0`): sixteen anims
-        // take the sixteen-way bucket of `facing + 0x2000`; stock takes the
-        // first entry.
-        fn pick(
-            weapon: &crate::rules::weapon_type::WeaponType,
-            facing: u16,
-            ares: bool,
-        ) -> Option<&str> {
-            muzzle_anim_name(weapon, facing, false, false, ares)
+        weapon.anim = (0..9).map(|i| format!("A{i}")).collect();
+        assert_eq!(muzzle_anim_name(&weapon, 0x4000, false, false), Some("A3"));
+    }
+
+    #[test]
+    fn aircraft_extended_muzzle_list_uses_its_secondary_facing_with_ares_off() {
+        use std::fmt::Write as _;
+
+        let _stock = crate::rules::ares_switch::read_ares_way(false);
+        let names: Vec<_> = (0..32).map(|i| format!("Directional{i:02}")).collect();
+        let mut ini = String::from(
+            "[AircraftTypes]\n0=PLANE\n[PLANE]\nStrength=100\nPrimary=W16\nSecondary=W32\n[Animations]\n",
+        );
+        for (i, name) in names.iter().enumerate() {
+            writeln!(ini, "{i}={name}").unwrap();
         }
-        assert_eq!(pick(&weapon, 0x0000, true), Some("A2"));
-        assert_eq!(pick(&weapon, 0xF000, true), Some("A1"));
-        assert_eq!(pick(&weapon, 0x0000, false), Some("A0"));
-        // Nine anims bucket eight ways.
-        weapon.anim.truncate(9);
-        assert_eq!(pick(&weapon, 0x4000, true), Some("A3"));
-        assert_eq!(pick(&weapon, 0x4000, false), Some("A0"));
+        writeln!(ini, "[W16]\nAnim={},Undefined", names[..16].join(",")).unwrap();
+        writeln!(ini, "[W32]\nAnim={}", names.join(",")).unwrap();
+        let rules = RuleSet::from_ini(&IniFile::from_str(&ini)).unwrap();
+        assert!(!rules.ares());
+
+        let mut plane = source(EntityCategory::Aircraft);
+        plane.barrel_facing = Some(crate::sim::movement::FacingClass::new(0x4000, 0));
+        let object = rules.object("PLANE").unwrap();
+        let world = Simulation::new();
+        for (slot, weapon_name, expected_length, expected_frame) in
+            [(0, "W16", 16, 6), (1, "W32", 32, 12)]
+        {
+            let weapon = rules.weapon(weapon_name).unwrap();
+            let fire = fire_coordinate(&world, &rules, &plane, object, slot, 0, Flh::default());
+            assert_eq!(weapon.anim.len(), expected_length);
+            assert_eq!(
+                muzzle_anim_name(weapon, fire.aim_facing16, false, false),
+                Some(names[expected_frame].as_str())
+            );
+        }
     }
 
     #[test]

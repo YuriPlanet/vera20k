@@ -145,9 +145,14 @@ impl RulesPassProcessor {
                 state.damage = raw.read_int("Damage", state.damage);
                 state.speed = raw.read_speed("Speed", state.speed);
                 state.range_leptons = raw.read_range("Range", state.range_leptons);
-                // Ares 3.0 WeaponTypeClass_LoadFromINI_ListLength (1005C0F0,
-                // hook 0x772462): ParseList, shared 0x800 buffer, Find-only.
-                let anims = if ares_way {
+                // Ares 3.0p1 WeaponTypeClass_LoadFromINI_ListLength
+                // (0x772462 -> 1005CD80 -> 1005BE50 -> 0x77255F):
+                // the 0x800-byte Find-only list. An authored directional
+                // list beyond eight entries uses this reader in either mode.
+                // The ordinary stock reader still constructs missing types.
+                let anims = if ares_way
+                    || raw.read_list("Anim", 0x800).is_some_and(|anims| anims.len() > 8)
+                {
                     self.resolve_existing_list_from(&raw, "Anim", RulesTypeFamily::Animation, 0x800)
                 } else {
                     self.resolve_list_from(&raw, "Anim", RulesTypeFamily::Animation, 0x80)
