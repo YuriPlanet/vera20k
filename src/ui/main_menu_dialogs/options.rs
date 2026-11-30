@@ -224,8 +224,12 @@ pub(crate) const HAS_AUDIO_OUTPUT: bool = !cfg!(all(
     target_os = "unknown"
 ));
 
+/// How often an open Options page reads the playback devices again.
+const AUDIO_OUTPUTS_REFRESH_MS: u64 = 1_000;
+
 /// One playback device the Output Device list offers, as the audio layer
-/// listed it when the page opened (`audio::output_health::list_outputs`).
+/// last listed it (`audio::output_health::list_outputs`): when the page
+/// opened, then once a second while it is open.
 /// VERA's own data: gamemd opens one DirectSound device and offers no choice.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AudioOutputChoice {
@@ -1570,6 +1574,8 @@ pub(crate) struct OptionsDialogState {
     audio_outputs: Vec<AudioOutputChoice>,
     audio_output_default: Option<AudioOutputChoice>,
     audio_output: String,
+    /// When the app reads the devices again ([`Self::audio_outputs_due`]).
+    audio_outputs_next_ms: u64,
     /// The size this launch opened the window at, which the Esc menu's Set
     /// Window Size button names.
     launch_window_size: (u32, u32),
@@ -1647,6 +1653,7 @@ impl OptionsDialogState {
             audio_outputs: Vec::new(),
             audio_output_default: None,
             audio_output: String::new(),
+            audio_outputs_next_ms: 0,
             launch_window_size: (0, 0),
             game_speed_caption: String::new(),
             game_speed_names: Vec::new(),
@@ -1683,6 +1690,17 @@ impl OptionsDialogState {
         self.audio_outputs = outputs;
         self.audio_output_default = default;
         self.audio_output = saved;
+    }
+
+    /// Whether the app should read the playback devices again, once a second
+    /// while the page is open, so a default changed in the system's sound
+    /// settings, or a device plugged in or out, shows without reopening it.
+    pub(crate) fn audio_outputs_due(&mut self, now_ms: u64) -> bool {
+        if now_ms < self.audio_outputs_next_ms {
+            return false;
+        }
+        self.audio_outputs_next_ms = now_ms.saturating_add(AUDIO_OUTPUTS_REFRESH_MS);
+        true
     }
 
     /// The Output Device list's rows, top to bottom: the system default

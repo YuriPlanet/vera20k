@@ -1163,6 +1163,13 @@ impl App {
             .renderer
             .gpu
             .set_color_vision_matrix(state.persistence.color_vision_matrix());
+        // An open Options page follows the system's playback devices.
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        crate::app::shell_main_menu::follow_audio_outputs(
+            &mut state.frontend,
+            &mut state.match_state.match_presentation,
+            crate::app::match_runtime::frame_pacer::wall_clock_ms(),
+        );
         // The glyph atlas empties or grows only between frames, while no
         // instance built from it is waiting to draw.
         state
