@@ -33,6 +33,7 @@ use crate::sim::movement::mech::mech_crush_ahead;
 use crate::sim::movement::path_batch::batched_code2_urgency;
 use crate::sim::movement::track_fresh::find_blocking_object;
 use crate::sim::movement::track_fresh::track_stop_band;
+use crate::sim::movement::walk_head::walk_find_sub_cell_dest;
 use crate::sim::movement::walk_path::walk_stop_moving;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::FrameEffects;
@@ -196,7 +197,21 @@ impl Simulation {
             .overlay_id
                 == Some(0);
         if code == 0 || crushes_wall {
-            let selected = self.walk_find_sub_cell_dest(id, Some(candidate), rules, registry)?;
+            let selected = walk_find_sub_cell_dest(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &mut self.substrate,
+                &self.interner,
+                &mut self.scenario_rng,
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                id,
+                Some(candidate),
+                rules,
+                registry,
+            )?;
             self.apply_locomotor_follow_ups(rules, frame_effects);
             if selected && mech {
                 mech_crush_ahead(

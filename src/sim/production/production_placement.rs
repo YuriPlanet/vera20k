@@ -21,6 +21,7 @@ use super::production_types::*;
 use super::wall_placement;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::ares_firestorm::ares_firestorm_placement_shadow;
+use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::building_upgrades::can_install_building_upgrade;
 use crate::sim::cell_rect::PlayfieldBounds;
 #[cfg(feature = "debug-tools")]
@@ -36,10 +37,12 @@ use crate::sim::production::ProductionState;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::building_upgrade_host_at;
 use crate::sim::world::cell_objects;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::gated::DebugTools;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::owner_is_human;
 use crate::sim::world::terrain_cell_level;
 
@@ -615,11 +618,41 @@ pub(crate) fn place_production_with_overlays<'k>(
         .reason
         .is_some()
         {
-            failed_building_unlimbo(sim, rules, owner_id, yard);
+            failed_building_unlimbo(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.house_alliances,
+                &mut sim.lifecycle_outputs,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.ares_tunnels,
+                sim.session.binary_frame(),
+                rules,
+                owner_id,
+                yard,
+            );
             return Err(CommandRefusal::CannotPlace);
         }
         let Some(registry) = overlay_registry else {
-            failed_building_unlimbo(sim, rules, owner_id, yard);
+            failed_building_unlimbo(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.house_alliances,
+                &mut sim.lifecycle_outputs,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.ares_tunnels,
+                sim.session.binary_frame(),
+                rules,
+                owner_id,
+                yard,
+            );
             return Err(CommandRefusal::CannotPlace);
         };
         //4FB1F7..4FB22E forms centered XY and literal Z0 for +D8. The
@@ -640,7 +673,22 @@ pub(crate) fn place_production_with_overlays<'k>(
             )
             .is_none()
         {
-            failed_building_unlimbo(sim, rules, owner_id, yard);
+            failed_building_unlimbo(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.house_alliances,
+                &mut sim.lifecycle_outputs,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.ares_tunnels,
+                sim.session.binary_frame(),
+                rules,
+                owner_id,
+                yard,
+            );
             return Err(CommandRefusal::CannotPlace);
         }
         wall_placement::autofill_walls(sim, rules, registry, obj, (rx, ry), owner_id, effects);
@@ -690,7 +738,22 @@ pub(crate) fn place_production_with_overlays<'k>(
         .reason
         .is_some()
         {
-            failed_building_unlimbo(sim, rules, owner_id, yard);
+            failed_building_unlimbo(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.house_alliances,
+                &mut sim.lifecycle_outputs,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.ares_tunnels,
+                sim.session.binary_frame(),
+                rules,
+                owner_id,
+                yard,
+            );
             return Err(CommandRefusal::CannotPlace);
         }
         let Some(new_sid) = sim.reveal_constructed_object_at_height(
@@ -705,7 +768,22 @@ pub(crate) fn place_production_with_overlays<'k>(
         ) else {
             // The failed placement reaches the same4FB4A6 FirstContact teardown;
             // its retained limbo object remains in the house factory for retry.
-            failed_building_unlimbo(sim, rules, owner_id, yard);
+            failed_building_unlimbo(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.house_alliances,
+                &mut sim.lifecycle_outputs,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.ares_tunnels,
+                sim.session.binary_frame(),
+                rules,
+                owner_id,
+                yard,
+            );
             return Err(CommandRefusal::CannotPlace);
         };
         // Log screen position for debugging placement alignment.
@@ -808,21 +886,34 @@ pub(crate) fn place_production_with_overlays<'k>(
 /// factory/product/builder guards never enter it. The local-client half of
 /// retry and EVA is consumed by existing app output owners.
 /// Source: tools/sidebar_oracle/cameo_order.md, ready-building histories.
-fn failed_building_unlimbo(sim: &mut Simulation, rules: &RuleSet, owner: InternedId, yard: u64) {
-    sim.sound_events
-        .emit(crate::sim::world::SimSoundEvent::CannotDeployHere { owner });
-    sim.lifecycle_outputs
-        .emit(crate::sim::world::LifecycleOutput::BuildingPlacementRetry { owner });
+fn failed_building_unlimbo(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    lifecycle_outputs: &mut FrameChannel<crate::sim::world::lifecycle::LifecycleOutput>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    ares_tunnels: &AresTunnels,
+    binary_frame: u32,
+    rules: &RuleSet,
+    owner: InternedId,
+    yard: u64,
+) {
+    sounds.emit(crate::sim::world::SimSoundEvent::CannotDeployHere { owner });
+    lifecycle_outputs.emit(crate::sim::world::LifecycleOutput::BuildingPlacementRetry { owner });
     crate::sim::radio::transmit_object_message_to_contact(
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.house_alliances,
-        &sim.houses,
-        &sim.ares_tunnels,
-        &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
-        sim.session.binary_frame(),
-        &mut sim.lifecycle_test_events,
+        &mut *substrate,
+        interner,
+        alliances,
+        houses,
+        ares_tunnels,
+        terrain_objects,
+        terrain,
+        binary_frame,
+        &mut *lifecycle_test_events,
         yard,
         crate::sim::radio::RadioMessage::Break,
         rules,

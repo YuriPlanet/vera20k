@@ -10,7 +10,7 @@
 //! (`0x005B1894`) and Walk (`0x0075C56C`). The sites the world still reaches
 //! pick it up at once (`Simulation::pickup_crate_at`); Force_Track, the
 //! finalize tail, Walk and Mech leave it for the world
-//! (`Simulation::leave_crate_pickup`, sim-scale deviation).
+//! (`crate::sim::movement::track_host::leave_crate_pickup`, sim-scale deviation).
 //!
 //! Body, in native order:
 //! 1. `0x00481A12..0x00481A39`: null actor, `Cell+0x44 == -1`, or an
@@ -393,7 +393,7 @@ fn mcv_preempt(
 /// Whether `cell` holds a crate for `CellClass::PickupCrate @ 0x00481A00`
 /// to act on: an overlay whose OverlayType has `Crate=` (step 1,
 /// `0x00481A12..0x00481A39`). A head commit leaves its pickup for the world
-/// only then ([`Simulation::leave_crate_pickup`]); [`pickup_crate`] asks
+/// only then ([`crate::sim::movement::track_host::leave_crate_pickup`]); [`pickup_crate`] asks
 /// again.
 pub(crate) fn crate_pickup_due(
     playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,

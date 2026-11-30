@@ -3,96 +3,111 @@
 
 use super::ground_pose;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::DriveCoord;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
+use crate::sim::movement::track_host::leave_crate_pickup;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::cell_overlay;
 use crate::sim::world::{FrameAdvanceError, FrameEffects, Simulation};
 use crate::util::fixed_math::SIM_ONE;
 
-impl Simulation {
-    /// Mech 0x005B17B0 (fresh step and arrival).
-    /// It unmarks the old head, asks the crate at the requested coordinate,
-    /// then marks the admitted head or the unit's own location.
-    pub(crate) fn mech_set_head(
-        &mut self,
-        id: u64,
-        requested: Option<DriveCoord>,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-    ) -> Result<bool, String> {
-        let actor = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("retired Mech head owner")?;
-        let mut coord = requested.filter(|c| *c != super::foot_coordinate::NULL_COORD);
-        if let Some(c) = coord.as_mut() {
-            let terrain = self
-                .resolved_terrain
-                .as_ref()
-                .ok_or("Mech head requires map cells")?;
-            let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-            let ground = ground_pose::ground_surface_z_at(
-                [c.x, c.y],
-                false,
-                Some(terrain),
-                self.path_grid.as_deref(),
-            )
-            .unwrap_or(0);
-            let cell = cells.lookup_world(c.x, c.y);
-            let height = ground_pose::position_world_coord(&actor.position).z;
-            c.z = if cells.flags(cell) & 0x100 != 0
-                && height
-                    > ground.wrapping_add(3 * crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS)
-            {
-                ground.wrapping_add(crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS)
-            } else {
-                ground
-            };
-        }
-        if let Some(old) = actor.locomotor.as_ref().and_then(|l| l.step_head()) {
-            Self::object_raw_receiver_at(
-                &mut self.substrate,
-                &self.path_grid,
-                &self.resolved_terrain,
-                id,
-                old,
-                false,
-                rules.ares_form(),
-            );
-        }
-        let cell =
-            super::foot_path::coord_cell(coord.unwrap_or(super::foot_coordinate::NULL_COORD));
-        // 0x005B1894: the crate question, left for the world (sim-scale
-        // deviation: native's false answer dropped the head).
-        self.leave_crate_pickup(id, cell, registry);
-        let Some(actor) = self.substrate.entities.get_mut(id) else {
-            return Ok(false);
+/// Mech 0x005B17B0 (fresh step and arrival).
+/// It unmarks the old head, asks the crate at the requested coordinate,
+/// then marks the admitted head or the unit's own location.
+pub(crate) fn mech_set_head(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    id: u64,
+    requested: Option<DriveCoord>,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) -> Result<bool, String> {
+    let actor = substrate
+        .entities
+        .get(id)
+        .ok_or("retired Mech head owner")?;
+    let mut coord = requested.filter(|c| *c != super::foot_coordinate::NULL_COORD);
+    if let Some(c) = coord.as_mut() {
+        let terrain = resolved_terrain
+            .as_ref()
+            .ok_or("Mech head requires map cells")?;
+        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+        let ground = ground_pose::ground_surface_z_at(
+            [c.x, c.y],
+            false,
+            Some(terrain),
+            path_grid_slot.as_deref(),
+        )
+        .unwrap_or(0);
+        let cell = cells.lookup_world(c.x, c.y);
+        let height = ground_pose::position_world_coord(&actor.position).z;
+        c.z = if cells.flags(cell) & 0x100 != 0
+            && height > ground.wrapping_add(3 * crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS)
+        {
+            ground.wrapping_add(crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS)
+        } else {
+            ground
         };
-        let head = coord.filter(|_| !actor.lifecycle.in_limbo());
-        if let Some(loco) = actor.locomotor.as_mut() {
-            loco.set_step_head(head);
-        }
-        if actor.lifecycle.in_limbo() && !actor.lifecycle.object_alive() {
-            return Ok(false);
-        }
-        let mark = head.unwrap_or_else(|| ground_pose::position_world_coord(&actor.position));
-        Self::object_raw_receiver_at(
-            &mut self.substrate,
-            &self.path_grid,
-            &self.resolved_terrain,
+    }
+    if let Some(old) = actor.locomotor.as_ref().and_then(|l| l.step_head()) {
+        Simulation::object_raw_receiver_at(
+            &mut *substrate,
+            path_grid_slot,
+            resolved_terrain,
             id,
-            mark,
-            true,
+            old,
+            false,
             rules.ares_form(),
         );
-        Ok(head.is_some())
     }
+    let cell = super::foot_path::coord_cell(coord.unwrap_or(super::foot_coordinate::NULL_COORD));
+    // 0x005B1894: the crate question, left for the world (sim-scale
+    // deviation: native's false answer dropped the head).
+    leave_crate_pickup(
+        playfield_bounds,
+        playfield_size_height,
+        &mut substrate.locomotor_follow_ups,
+        resolved_terrain.as_ref(),
+        shared_cell_dummy,
+        overlays,
+        id,
+        cell,
+        registry,
+    );
+    let Some(actor) = substrate.entities.get_mut(id) else {
+        return Ok(false);
+    };
+    let head = coord.filter(|_| !actor.lifecycle.in_limbo());
+    if let Some(loco) = actor.locomotor.as_mut() {
+        loco.set_step_head(head);
+    }
+    if actor.lifecycle.in_limbo() && !actor.lifecycle.object_alive() {
+        return Ok(false);
+    }
+    let mark = head.unwrap_or_else(|| ground_pose::position_world_coord(&actor.position));
+    Simulation::object_raw_receiver_at(
+        &mut *substrate,
+        path_grid_slot,
+        resolved_terrain,
+        id,
+        mark,
+        true,
+        rules.ares_form(),
+    );
+    Ok(head.is_some())
 }
 
 /// 0x005B0FBF..0x005B108A (fresh head), 0x005B1396..0x005B1472
@@ -267,8 +282,20 @@ mod tests {
             .unwrap();
         let mut effects = FrameEffects::default();
         let initial = DriveCoord::cell(16, 15, 0);
-        sim.mech_set_head(id, Some(initial), &rules, Some(&registry))
-            .unwrap();
+        mech_set_head(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            id,
+            Some(initial),
+            &rules,
+            Some(&registry),
+        )
+        .unwrap();
         let mut forced = DriveCoord::cell(17, 15, 570);
         forced.x += 37;
         sim.foot_force_immediate_destination(
@@ -306,7 +333,14 @@ mod tests {
             true,
             &mut effects
         ));
-        sim.mech_set_head(
+        mech_set_head(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
             id,
             Some(DriveCoord::cell(16, 15, 0)),
             &rules,

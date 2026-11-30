@@ -852,7 +852,24 @@ pub fn sell_stage_zero(
         .and_then(|building| building.bunker.occupant())
         .is_some()
     {
-        crate::sim::docking::bunker_link::release_sell_destroy(sim, id, rules);
+        crate::sim::docking::bunker_link::release_sell_destroy(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &sim.houses,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            &sim.ares_tunnels,
+            sim.session.binary_frame(),
+            id,
+            rules,
+        );
         sim.apply_locomotor_follow_ups(rules, frame_effects);
     }
     if let Some((owner, upgrade_type, type_id)) =

@@ -61,6 +61,7 @@ use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::ExpiryListeners;
 use crate::sim::world::FrameChannel;
+#[cfg(all(test, tests_sim_world_c_o))]
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;

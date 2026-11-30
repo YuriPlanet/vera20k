@@ -136,6 +136,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::mission::authority::mission_queue_exact;
+use crate::sim::movement::force_track;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::ore_growth::OreGrowthConfig;
@@ -766,7 +767,20 @@ fn mission_factory_unload(
                     .and_then(|unit| unit.locomotor.as_ref())
                     .is_some_and(|loco| loco.active_kind() == LocomotorKind::Drive);
                 if drive {
-                    sim.force_track(product, 0x42, track, rules, ctx.overlay_registry);
+                    force_track(
+                        sim.playfield_bounds(),
+                        sim.playfield_size_height(),
+                        &mut sim.substrate,
+                        &sim.path_grid,
+                        &sim.resolved_terrain,
+                        &sim.shared_cell_dummy,
+                        sim.overlay_grid.as_ref(),
+                        product,
+                        0x42,
+                        track,
+                        rules,
+                        ctx.overlay_registry,
+                    );
                     sim.apply_locomotor_follow_ups(rules, &mut ctx.effects);
                 } else {
                     //44DF1C: any other locomotor takes the Cell beyond the bay.

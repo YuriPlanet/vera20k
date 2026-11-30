@@ -137,6 +137,7 @@ use crate::sim::combat::{RAD_NO_ATTACKER, TargetKind};
 use crate::sim::components::DriveCoord;
 use crate::sim::ext_modules::held::destroy_held_anim;
 use crate::sim::ext_modules::held::spawn_attached_anim;
+use crate::sim::ext_modules::modifiers::refresh_rates_after_removal;
 use crate::sim::ext_modules::motion::module_set_facing;
 use crate::sim::ext_modules::motion::start_module_push;
 use crate::sim::ext_modules::write_module_var;
@@ -962,7 +963,15 @@ impl Run<'_, '_, '_, '_> {
             self.params.arg2,
             stat,
         );
-        sim.refresh_rates_after_removal(self.ctx.rules, &removed);
+        refresh_rates_after_removal(
+            &sim.substrate.entities,
+            &sim.interner,
+            &mut sim.production,
+            &mut sim.houses,
+            &sim.power_states,
+            self.ctx.rules,
+            &removed,
+        );
         sim.raise_modifiers_expired(self.ctx.rules, self.ctx.frame_effects, &removed);
         Ok(0)
     }

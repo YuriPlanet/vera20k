@@ -1080,9 +1080,10 @@ impl Simulation {
     /// or Slave Miner leaving it scatters here, and so does a computer
     /// product whose post is the zero Cell. A post or a rally sets a NavCom,
     /// and an order given during the exit is listed
-    /// ([`Self::unit_factory_exit_arm`]); either skips this call. A human
-    /// product without a rally has already scattered (NULL, 1, 0), so this
-    /// call, with no-kidding set, only retries when that one set no NavCom.
+    /// ([`crate::sim::movement::track_path::unit_factory_exit_arm`]); either
+    /// skips this call. A human product without a rally has already scattered
+    /// (NULL, 1, 0), so this call, with no-kidding set, only retries when that
+    /// one set no NavCom.
     fn unit_per_cell_building_scatter(
         &mut self,
         id: u64,

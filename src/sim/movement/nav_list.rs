@@ -5,7 +5,7 @@
 //!
 //! - Producers: ExitObject's Infantry post (`0x00444DAC`,
 //!   `production_queue::infantry_exit_tail`) and the Unit setter's
-//!   WeaponsFactory arm (`0x00742E28`, `Simulation::unit_factory_exit_arm`):
+//!   WeaponsFactory arm (`0x00742E28`, `crate::sim::movement::track_path::unit_factory_exit_arm`):
 //!   an order to a vehicle still leaving its war factory.
 //! - Consumers: Handle_Navigation_List from Infantry (`0x0051CC21`) and Unit
 //!   (`0x00738A2F`) Enter_Idle_Mode, Mission_Area_Guard's head for a

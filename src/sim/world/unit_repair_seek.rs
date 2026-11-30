@@ -22,7 +22,9 @@ use crate::sim::components::NavTargetRef;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::ground_pose::object_location;
-use crate::sim::radio::{RadioMessage, RadioPayload, RadioResponse, transmit};
+#[cfg(all(test, tests_sim_world_t_z))]
+use crate::sim::radio::transmit;
+use crate::sim::radio::{RadioMessage, RadioPayload, RadioResponse};
 use crate::util::native_x87::{X87Chop53, distance_3d_leptons, sqrt_approx_f32};
 
 use super::{FrameEffects, Simulation};

@@ -15,6 +15,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::vision::FogState;
 use crate::sim::world::Simulation;
 use crate::sim::world::building_operational_state;
 use crate::sim::world::entity_object_type;
@@ -107,7 +108,7 @@ impl Simulation {
     /// FootClass::RemoveSensorsAt @ 0x004DE940 reads the live type and
     /// owner. NullCell resolves current GetCoords; gamemd's PerCell supplies
     /// +55C, VERA's the cell where it recorded the circle
-    /// ([`Self::unit_sensor_deposit_cell`]). No deposit-presence check here
+    /// ([`unit_sensor_deposit_cell`]). No deposit-presence check here
     /// may suppress the native counter operation.
     fn remove_unit_sensors_at(
         &mut self,
@@ -546,21 +547,21 @@ impl Simulation {
             self.ares_sensor_array_deactivate(stable_id, rules, registry);
         }
     }
+}
 
-    /// Where `id`'s sensor circle sits: the cell its last add recorded, or in
-    /// a save written before that record, the last Unlimbo/PerCell cell
-    /// (+55C), where gamemd's own adds leave it.
-    fn unit_sensor_deposit_cell(&self, id: u64) -> Option<(i16, i16)> {
-        match self.fog.unit_sensor_center(id) {
-            Some((x, y)) => Some((x as i16, y as i16)),
-            None => self
-                .substrate
-                .entities
-                .get(id)
-                .map(|entity| entity.navigation.neighbor_state().cell()),
-        }
+/// Where `id`'s sensor circle sits: the cell its last add recorded, or in
+/// a save written before that record, the last Unlimbo/PerCell cell
+/// (+55C), where gamemd's own adds leave it.
+fn unit_sensor_deposit_cell(entities: &EntityStore, fog: &FogState, id: u64) -> Option<(i16, i16)> {
+    match fog.unit_sensor_center(id) {
+        Some((x, y)) => Some((x as i16, y as i16)),
+        None => entities
+            .get(id)
+            .map(|entity| entity.navigation.neighbor_state().cell()),
     }
+}
 
+impl Simulation {
     /// `JumpjetLocomotionClass` runs PerCell(2) only at touchdown
     /// (`tools/spatial_oracle/jumpjet_states.md`), so in gamemd a flying
     /// Jumpjet's `SensorsSight=` circle stays where it last unlimboed or
@@ -589,7 +590,8 @@ impl Simulation {
         else {
             return;
         };
-        let Some(old) = self.unit_sensor_deposit_cell(stable_id) else {
+        let Some(old) = unit_sensor_deposit_cell(&self.substrate.entities, &self.fog, stable_id)
+        else {
             return;
         };
         if old == (current.0 as i16, current.1 as i16) {
@@ -621,7 +623,8 @@ impl Simulation {
         else {
             return;
         };
-        let Some(old) = self.unit_sensor_deposit_cell(stable_id) else {
+        let Some(old) = unit_sensor_deposit_cell(&self.substrate.entities, &self.fog, stable_id)
+        else {
             return;
         };
         if old == current {

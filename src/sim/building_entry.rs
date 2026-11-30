@@ -87,7 +87,9 @@ use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::ground_pose::object_get_coords;
-use crate::sim::radio::{RadioMessage, RadioPayload, RadioResponse, transmit};
+#[cfg(all(test, tests_sim_a_b))]
+use crate::sim::radio::transmit;
+use crate::sim::radio::{RadioMessage, RadioPayload, RadioResponse};
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::house_absorbers;

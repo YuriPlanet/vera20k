@@ -25,6 +25,7 @@ use crate::sim::components::{DriveCoord, FootPathQueue, NavTargetRef};
 use crate::sim::mission::MissionId;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::movement::current_speed_for_test;
+use crate::sim::movement::force_track;
 use crate::sim::movement::path_batch::batch_path_searches;
 use crate::sim::movement::path_batch::finish_batched_path_searches;
 use crate::sim::movement::{FindPathResult, FootPathOutcome};
@@ -398,7 +399,14 @@ fn post_warp_rows_refuse_the_own_cell_search() {
             .path_runtime_mut()
             .set_blocked_timer_for_test(crate::sim::timer::CdTimer::started(40, 6));
         let own = crate::sim::movement::ground_pose::position_world_coord(&e.position);
-        assert!(sim.force_track(
+        assert!(force_track(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
             id,
             -1,
             own,
@@ -918,7 +926,14 @@ fn forced_track_end_requests_its_own_cell_in_the_same_process() {
         y: 11 * 256,
         z: 0,
     };
-    assert!(sim.force_track(
+    assert!(force_track(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        sim.overlay_grid.as_ref(),
         id,
         0x47,
         head,

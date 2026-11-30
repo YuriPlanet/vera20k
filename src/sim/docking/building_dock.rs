@@ -77,6 +77,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::building_art::set_building_anim_slot;
 use crate::sim::building_upgrades::BuildingUpgradeArtNames;
@@ -1105,23 +1106,35 @@ fn depot_rally_cell(
 /// BREAK the unit↔depot link over the bus (both slots cleared). No-op when the
 /// unit holds no contact with the depot. This is the refusal BREAK of
 /// `FootClass::TryEnterTransport` (`0x0070D7E0`, `0x0070D85E..0x0070D889`).
-fn break_depot_contact(sim: &mut Simulation, unit_id: u64, depot_id: u64, rules: &RuleSet) {
-    let linked = sim
-        .substrate
+fn break_depot_contact(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    ares_tunnels: &AresTunnels,
+    binary_frame: u32,
+    unit_id: u64,
+    depot_id: u64,
+    rules: &RuleSet,
+) {
+    let linked = substrate
         .entities
         .get(unit_id)
         .is_some_and(|unit| unit.seldom.radio_contacts.contains(depot_id));
     if linked {
         let _ = crate::sim::radio::transmit_object_message(
-            &mut sim.substrate,
-            &sim.interner,
-            &sim.house_alliances,
-            &sim.houses,
-            &sim.ares_tunnels,
-            &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
-            sim.session.binary_frame(),
-            &mut sim.lifecycle_test_events,
+            &mut *substrate,
+            interner,
+            alliances,
+            houses,
+            ares_tunnels,
+            terrain_objects,
+            terrain,
+            binary_frame,
+            &mut *lifecycle_test_events,
             unit_id,
             depot_id,
             RadioMessage::Break,
@@ -1295,7 +1308,20 @@ pub(crate) fn try_pending_entry(
         if let Some(unit) = sim.substrate.entities.get_mut(id) {
             unit.pending_entry.clear();
         }
-        break_depot_contact(sim, id, depot, rules);
+        break_depot_contact(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.ares_tunnels,
+            sim.session.binary_frame(),
+            id,
+            depot,
+            rules,
+        );
     }
 }
 

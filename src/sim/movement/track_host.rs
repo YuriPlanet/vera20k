@@ -12,8 +12,10 @@ use super::locomotor::MovementLayer;
 use super::track_process::{TrackFamily, TrackInvocation, TrackPayment, TrackProcess};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::{DriveCoord, TrackProgress};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
@@ -26,11 +28,13 @@ use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
 use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::locomotor_owner::try_end_piggyback;
 use crate::sim::movement::tube_movement::track_tube_head;
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::LocomotorFollowUps;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::cell_objects;
 use crate::sim::world::cell_overlay;
@@ -130,123 +134,139 @@ impl Simulation {
             None => true,
         }
     }
+}
 
-    /// [`Self::pickup_crate_at`] for a head commit the world no longer
-    /// reaches: a cell holding a crate ([`crate::sim::crates::crate_pickup_due`])
-    /// leaves the pickup for the world
-    /// ([`LocomotorFollowUp::PickupCrate`](crate::sim::world::LocomotorFollowUp::PickupCrate),
-    /// sim-scale deviation), and the host goes on as on a true answer.
-    pub(crate) fn leave_crate_pickup(
-        &mut self,
-        id: u64,
-        cell: (i16, i16),
-        registry: Option<&OverlayTypeRegistry>,
+/// [`Self::pickup_crate_at`] for a head commit the world no longer
+/// reaches: a cell holding a crate ([`crate::sim::crates::crate_pickup_due`])
+/// leaves the pickup for the world
+/// ([`LocomotorFollowUp::PickupCrate`](crate::sim::world::LocomotorFollowUp::PickupCrate),
+/// sim-scale deviation), and the host goes on as on a true answer.
+pub(crate) fn leave_crate_pickup(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    locomotor_follow_ups: &mut LocomotorFollowUps,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    id: u64,
+    cell: (i16, i16),
+    registry: Option<&OverlayTypeRegistry>,
+) {
+    let Some(registry) = registry else {
+        return;
+    };
+    if crate::sim::crates::crate_pickup_due(
+        playfield_bounds,
+        playfield_size_height,
+        terrain,
+        shared_cell_dummy,
+        overlays,
+        registry,
+        cell,
     ) {
-        let Some(registry) = registry else {
-            return;
-        };
-        if crate::sim::crates::crate_pickup_due(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.resolved_terrain.as_ref(),
-            &self.shared_cell_dummy,
-            self.overlay_grid.as_ref(),
-            registry,
-            cell,
-        ) {
-            self.substrate
-                .locomotor_follow_ups
-                .push(crate::sim::world::LocomotorFollowUp::PickupCrate { id, cell });
-        }
+        locomotor_follow_ups.push(crate::sim::world::LocomotorFollowUp::PickupCrate { id, cell });
     }
+}
 
-    /// The active locomotor's Force_Track, on the ILoco interface (+4
-    /// receiver): Drive `0x004B0C40` and its twin Ship `0x006A0310`, whose
-    /// bodies differ only in their null coordinate and their occupation
-    /// callee (`0x004B0AD0`, `0x006A01A0`). Every other class has the base's
-    /// empty body (`0x0055AC10`). Selector/cursor publication precedes the
-    /// null-coordinate return. Head, destination, residual and owner speed
-    /// have independent lifetimes.
-    pub(crate) fn force_track(
-        &mut self,
-        id: u64,
-        selector: i32,
-        supplied: DriveCoord,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-    ) -> bool {
-        use crate::rules::locomotor_type::LocomotorKind;
-        let ares = rules.ares_form();
-        let Some(entity) = self.substrate.entities.get_mut(id) else {
-            return false;
-        };
-        let Some(family) = entity
-            .locomotor
-            .as_ref()
-            .and_then(|loco| match loco.active_kind() {
-                LocomotorKind::Drive => Some(TrackFamily::Drive),
-                LocomotorKind::Ship => Some(TrackFamily::Ship),
-                _ => None,
-            })
-        else {
-            return false;
-        };
-        let loco = entity.locomotor.as_mut().unwrap();
-        loco.ensure_installed_track_state();
-        let mut progress = loco.track_progress(family).unwrap();
-        progress.select_forced(selector);
-        loco.store_track_progress(family, progress);
-        if supplied == (DriveCoord { x: 0, y: 0, z: 0 }) {
-            return false;
-        }
-        loco.store_track_head(family, Some(supplied));
-        loco.store_track_valid(family, true);
-        //4B0D14/4B0D1B (Ship 6A03E4/6A03EB): address the supplied cell, then
-        // the crate pickup, left for the world (sim-scale deviation: native's
-        // false answer at 4B0D22 dropped the head like a limbo owner's).
-        self.leave_crate_pickup(id, super::foot_path::coord_cell(supplied), registry);
-        let survives = self
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|entity| !entity.lifecycle.in_limbo());
-        if !survives {
-            if let Some(entity) = self.substrate.entities.get_mut(id)
-                && entity.lifecycle.object_alive()
-                && let Some(loco) = entity.locomotor.as_mut()
-            {
-                loco.store_track_head(family, None);
-                loco.store_track_valid(family, false);
-            }
-            return false;
-        }
-        Self::track_apply_occupation_at(
-            &mut self.substrate,
-            &self.path_grid,
-            &self.resolved_terrain,
-            id,
-            family,
-            supplied,
-            true,
-            ares,
-        );
-        let Some(loco) = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .and_then(|entity| entity.locomotor.as_mut())
-            .filter(|loco| loco.has_track_state(family))
-        else {
-            return false;
-        };
-        loco.store_track_destination(family, Some(supplied));
-        loco.store_track_target_fraction_native(
-            family,
-            crate::util::native_x87::NativeF64Bits::ONE,
-        );
-        true
+/// The active locomotor's Force_Track, on the ILoco interface (+4
+/// receiver): Drive `0x004B0C40` and its twin Ship `0x006A0310`, whose
+/// bodies differ only in their null coordinate and their occupation
+/// callee (`0x004B0AD0`, `0x006A01A0`). Every other class has the base's
+/// empty body (`0x0055AC10`). Selector/cursor publication precedes the
+/// null-coordinate return. Head, destination, residual and owner speed
+/// have independent lifetimes.
+pub(crate) fn force_track(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    id: u64,
+    selector: i32,
+    supplied: DriveCoord,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) -> bool {
+    use crate::rules::locomotor_type::LocomotorKind;
+    let ares = rules.ares_form();
+    let Some(entity) = substrate.entities.get_mut(id) else {
+        return false;
+    };
+    let Some(family) = entity
+        .locomotor
+        .as_ref()
+        .and_then(|loco| match loco.active_kind() {
+            LocomotorKind::Drive => Some(TrackFamily::Drive),
+            LocomotorKind::Ship => Some(TrackFamily::Ship),
+            _ => None,
+        })
+    else {
+        return false;
+    };
+    let loco = entity.locomotor.as_mut().unwrap();
+    loco.ensure_installed_track_state();
+    let mut progress = loco.track_progress(family).unwrap();
+    progress.select_forced(selector);
+    loco.store_track_progress(family, progress);
+    if supplied == (DriveCoord { x: 0, y: 0, z: 0 }) {
+        return false;
     }
+    loco.store_track_head(family, Some(supplied));
+    loco.store_track_valid(family, true);
+    //4B0D14/4B0D1B (Ship 6A03E4/6A03EB): address the supplied cell, then
+    // the crate pickup, left for the world (sim-scale deviation: native's
+    // false answer at 4B0D22 dropped the head like a limbo owner's).
+    leave_crate_pickup(
+        playfield_bounds,
+        playfield_size_height,
+        &mut substrate.locomotor_follow_ups,
+        resolved_terrain.as_ref(),
+        shared_cell_dummy,
+        overlays,
+        id,
+        super::foot_path::coord_cell(supplied),
+        registry,
+    );
+    let survives = substrate
+        .entities
+        .get(id)
+        .is_some_and(|entity| !entity.lifecycle.in_limbo());
+    if !survives {
+        if let Some(entity) = substrate.entities.get_mut(id)
+            && entity.lifecycle.object_alive()
+            && let Some(loco) = entity.locomotor.as_mut()
+        {
+            loco.store_track_head(family, None);
+            loco.store_track_valid(family, false);
+        }
+        return false;
+    }
+    Simulation::track_apply_occupation_at(
+        &mut *substrate,
+        path_grid_slot,
+        resolved_terrain,
+        id,
+        family,
+        supplied,
+        true,
+        ares,
+    );
+    let Some(loco) = substrate
+        .entities
+        .get_mut(id)
+        .and_then(|entity| entity.locomotor.as_mut())
+        .filter(|loco| loco.has_track_state(family))
+    else {
+        return false;
+    };
+    loco.store_track_destination(family, Some(supplied));
+    loco.store_track_target_fraction_native(family, crate::util::native_x87::NativeF64Bits::ONE);
+    true
+}
 
+impl Simulation {
     pub(crate) fn run_track_process(
         &mut self,
         invocation: TrackInvocation,

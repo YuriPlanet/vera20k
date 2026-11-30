@@ -188,6 +188,7 @@ pub(crate) use infantry_scatter::set_infantry_null_destination;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use movement_tick::tick_movement_with_grids;
 pub(crate) use track_fresh::find_blocking_object;
+pub(crate) use track_host::force_track;
 pub(crate) use track_path::unit_setter_receiver;
 pub(crate) use tunnel_process::tunnel_cell_allows_burrowing;
 pub(crate) use tunnel_process::tunnel_move_to;

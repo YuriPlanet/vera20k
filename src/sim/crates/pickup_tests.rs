@@ -15,6 +15,7 @@ use crate::sim::combat::inviso_scatter::{RandomDirectionSnap, random_direction_c
 use crate::sim::crates::CrateSlot;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
+use crate::sim::movement::force_track;
 use crate::sim::native_identity::native_identity_cursor;
 use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::overlay_grid::OverlayGrid;
@@ -1379,7 +1380,14 @@ fn force_track_onto_a_unit_crate_keeps_the_head() {
     let (mut sim, rules, registry, owner, actor) = arena();
     place_registered_crate(&mut sim, &registry, (21, 22), POWERUP_UNIT as u8);
 
-    assert!(sim.force_track(
+    assert!(force_track(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        sim.overlay_grid.as_ref(),
         actor,
         -1,
         DriveCoord::cell(21, 22, 0),

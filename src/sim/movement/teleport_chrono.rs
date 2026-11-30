@@ -89,6 +89,7 @@ use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::teleport_movement::teleport_warp_out;
 use crate::sim::movement::teleport_movement::{ChronoWarp, WarpSound};
+use crate::sim::movement::track_host::force_track;
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
@@ -190,7 +191,20 @@ impl Simulation {
         }
         if category == EntityCategory::Unit {
             self.locomotor_mark_all_occupation_bits(id, false, rules.ares_form());
-            self.force_track(id, -1, coord, rules, registry);
+            force_track(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &mut self.substrate,
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                id,
+                -1,
+                coord,
+                rules,
+                registry,
+            );
             self.apply_locomotor_follow_ups(rules, effects);
             Self::object_raw_receiver_at(
                 &mut self.substrate,

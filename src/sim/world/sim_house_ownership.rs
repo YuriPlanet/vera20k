@@ -1708,7 +1708,7 @@ impl Simulation {
     ///   not a WeaponsFactory building ([`Simulation::queue_navigation_list`]).
     ///   Its callers are ExitObject's Infantry post (`0x00444DAC`) and the
     ///   Unit setter's WeaponsFactory arm (`0x00742E28`,
-    ///   `Simulation::unit_factory_exit_arm`).
+    ///   `crate::sim::movement::track_path::unit_factory_exit_arm`).
     /// - `FootClass::Check_Destination_Is_UnitRepair_Dock @ 0x004DBA15` →
     ///   `+0x484(0, !depot-contact)` when NavCom == 0 && TarCom == 0
     ///   (virtual slot; miner reachability unestablished; VERA's

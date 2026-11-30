@@ -221,7 +221,7 @@ pub(crate) enum LocomotorFollowUp {
     PendingDeploy { id: u64 },
     /// `CellClass::PickupCrate` (`0x00481A00`) for Foot `id` at `cell`, which
     /// held a crate when a head commit took its step there
-    /// ([`Simulation::leave_crate_pickup`]): Drive and Ship's Force_Track
+    /// ([`crate::sim::movement::track_host::leave_crate_pickup`]): Drive and Ship's Force_Track
     /// (`0x004B0D1B`, `0x006A03EB`), Drive's finalize tail (`0x004B46E6`, Ship
     /// `0x006A3D15`), Walk's FindSubCellDest (`0x0075C56C`) and Mech's head
     /// (`0x005B1894`). The pickup reads the cell and the owner again.

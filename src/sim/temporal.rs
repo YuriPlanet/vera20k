@@ -1025,7 +1025,24 @@ impl Simulation {
             );
             // 0x0071A9EE..0x0071AA15: a Tank Bunker releases its occupant
             // (`0x004593A0`) after the synchronous Cargo destructors.
-            crate::sim::docking::bunker_link::release_sell_destroy(self, target, rules);
+            crate::sim::docking::bunker_link::release_sell_destroy(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &mut self.substrate,
+                &self.interner,
+                &self.terrain_objects,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &self.houses,
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                &self.ares_tunnels,
+                self.session.binary_frame(),
+                target,
+                rules,
+            );
             self.apply_locomotor_follow_ups(rules, effects);
         }
         // 0x0071AA90: the erased object's own bunker link (`+0x2E4`) names a

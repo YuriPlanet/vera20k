@@ -69,6 +69,7 @@ use crate::sim::lifecycle_request::{LifecycleRequest, UninitReason};
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::movement::force_track;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::locomotor_owner::end_admitted_piggyback;
 use crate::sim::movement::navcom::locomotor_stop_moving;
@@ -518,7 +519,20 @@ impl Simulation {
             return;
         }
         self.locomotor_mark_all_occupation_bits(target, false, rules.ares_form());
-        let _ = self.force_track(target, -1, DriveCoord { x: 0, y: 0, z: 0 }, rules, registry);
+        let _ = force_track(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate,
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            target,
+            -1,
+            DriveCoord { x: 0, y: 0, z: 0 },
+            rules,
+            registry,
+        );
         self.apply_locomotor_follow_ups(rules, effects);
         if let Some(entity) = self.substrate.entities.get(target) {
             let coords = crate::sim::movement::ground_pose::object_get_coords(

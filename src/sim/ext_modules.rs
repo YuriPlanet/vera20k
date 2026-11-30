@@ -128,6 +128,8 @@ use crate::sim::world::{FrameEffects, Simulation};
 mod triggers;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::held::maintain_ext_module_anims;
+use crate::sim::ext_modules::modifiers::refresh_module_house_rates;
+use crate::sim::ext_modules::modifiers::refresh_rates_after_removal;
 use crate::sim::houses::Houses;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::trigger_runtime::TriggerRuntime;
@@ -1443,9 +1445,25 @@ impl SimHost for Host<'_, '_> {
             return Ok((0, Status::Refused));
         };
         if let Some(house) = house {
-            sim.refresh_module_house_rates(self.rules, house);
+            refresh_module_house_rates(
+                &sim.substrate.entities,
+                &sim.interner,
+                &mut sim.production,
+                &mut sim.houses,
+                &sim.power_states,
+                self.rules,
+                house,
+            );
         }
-        sim.refresh_rates_after_removal(self.rules, &replaced);
+        refresh_rates_after_removal(
+            &sim.substrate.entities,
+            &sim.interner,
+            &mut sim.production,
+            &mut sim.houses,
+            &sim.power_states,
+            self.rules,
+            &replaced,
+        );
         sim.raise_modifiers_expired(self.rules, self.frame_effects, &replaced);
         sim.raise_modifier_started(self.rules, self.frame_effects, handle, before);
         Ok((handle as i64, Status::Ok))
@@ -1466,7 +1484,15 @@ impl SimHost for Host<'_, '_> {
             return Ok(Status::Gone);
         };
         let removed = [(handle, removed)];
-        sim.refresh_rates_after_removal(self.rules, &removed);
+        refresh_rates_after_removal(
+            &sim.substrate.entities,
+            &sim.interner,
+            &mut sim.production,
+            &mut sim.houses,
+            &sim.power_states,
+            self.rules,
+            &removed,
+        );
         sim.raise_modifiers_expired(self.rules, self.frame_effects, &removed);
         Ok(Status::Ok)
     }
@@ -2728,7 +2754,15 @@ impl Simulation {
                 &mut self.houses,
                 frame,
             );
-            self.refresh_rates_after_removal(rules, &expired);
+            refresh_rates_after_removal(
+                &self.substrate.entities,
+                &self.interner,
+                &mut self.production,
+                &mut self.houses,
+                &self.power_states,
+                rules,
+                &expired,
+            );
             self.raise_modifiers_expired(rules, frame_effects, &expired);
         }
         // The `ProductionAllowed` step: once per frame, before any module
@@ -2889,7 +2923,15 @@ impl Simulation {
         // builds take their new rate once, however many writes there were.
         if std::mem::take(&mut self.ext_modules.live_rates_pending) {
             for index in 0..self.houses.order().len() {
-                self.refresh_module_house_rates(rules, index);
+                refresh_module_house_rates(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &mut self.production,
+                    &mut self.houses,
+                    &self.power_states,
+                    rules,
+                    index,
+                );
             }
         }
         // This frame's share of every module's memory digests, a stopped

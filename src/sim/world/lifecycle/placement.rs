@@ -19,16 +19,22 @@ use super::{
     RevealPosition, UninitContext, base_reservation_perimeter_rect, building_base_reservation_rect,
     building_base_reservation_repair_rect, packed_reservation_coord,
 };
+use crate::sim::anim_class::AnimStore;
 use crate::sim::bridge_state::BridgeRuntimeState;
 use crate::sim::building_art::reposition_building_anim_slots;
+use crate::sim::building_upgrades::BuildingUpgradeArtNames;
 use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::foot_mark::foot_mark_remove;
+use crate::sim::occupancy::HiddenOccupationGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::world::StructureNavigationCells;
 use crate::sim::world::gated::LifecycleTestEvents;
 #[cfg(any(test, feature = "test-support"))]
@@ -159,6 +165,38 @@ impl Simulation {
         self.finish_building_put(stable_id, put, context)
     }
 
+    /// [`finish_building_put`] with the world's owners: the tail both puts
+    /// share.
+    fn finish_building_put(
+        &mut self,
+        stable_id: u64,
+        put: BuildingPut,
+        context: UninitContext<'_>,
+    ) -> bool {
+        finish_building_put(
+            self.playfield_bounds(),
+            &mut self.substrate.raw_cell_occupation,
+            &mut self.substrate.hidden_occupation,
+            &mut self.substrate.entities,
+            &mut self.substrate.anims,
+            &self.interner,
+            &self.building_upgrade_art_names,
+            &self.session,
+            &mut self.lifecycle_test_events,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &mut self.structure_navigation_cells,
+            self.resolved_terrain.as_ref(),
+            self.bridge_state.as_ref(),
+            self.overlay_grid.as_ref(),
+            &mut self.smudge_grid,
+            &mut self.dirty_cells,
+            stable_id,
+            put,
+            context,
+        )
+    }
+
     /// [`Self::mark_entity_put`] after a height write: SetHeight's Mark(PUT)
     /// (`0x005F6009`) and a fall's (`0x005F3F58`). A Structure's CellPUT
     /// discovery is left for the world
@@ -207,139 +245,149 @@ impl Simulation {
         }
         self.finish_building_put(stable_id, put, context)
     }
+}
 
-    /// The building transaction's rest after its cells link
-    /// ([`begin_building_put`]): the hidden and raw occupation, the cell
-    /// publication, the retained animations and the smudge clear.
-    fn finish_building_put(
-        &mut self,
-        stable_id: u64,
-        put: BuildingPut,
-        context: UninitContext<'_>,
-    ) -> bool {
-        let BuildingPut {
-            cells,
-            layer,
-            foundation,
-            hidden_profile,
-            current_cell,
-            width,
-            height,
-            ..
-        } = put;
-        if let Some(layer) = layer {
-            #[cfg(any(test, feature = "test-support"))]
-            trace_lifecycle_for_test(
-                &mut self.lifecycle_test_events,
-                LifecycleTestEvent::RawOccupationListLinked,
-            );
-            if layer == crate::sim::movement::locomotor::MovementLayer::Ground
-                && hidden_profile.is_some_and(|profile| {
-                    self.substrate.hidden_occupation.enter_building(
-                        current_cell,
-                        &foundation,
-                        profile,
-                        Some((self.session.map_width(), self.session.map_height())),
-                        context.rules.ares_form(),
-                    )
-                })
-            {
-                // A sleeping object reads its cell's hidden state only in a
-                // turn (`world::idle_sleep`).
-                self.substrate.entities.wake_all();
-                #[cfg(any(test, feature = "test-support"))]
-                trace_lifecycle_for_test(
-                    &mut self.lifecycle_test_events,
-                    LifecycleTestEvent::HiddenOccupationEntered,
-                );
-            }
-            for &(rx, ry) in &cells {
-                self.substrate
-                    .raw_cell_occupation
-                    .mark_ground(rx, ry, BUILDING_OCCUPATION_BIT);
-            }
-            #[cfg(any(test, feature = "test-support"))]
-            if !cells.is_empty() {
-                trace_lifecycle_for_test(
-                    &mut self.lifecycle_test_events,
-                    LifecycleTestEvent::RawOccupationMarked,
-                );
-            }
-        }
+/// The building transaction's rest after its cells link
+/// ([`begin_building_put`]): the hidden and raw occupation, the cell
+/// publication, the retained animations and the smudge clear.
+fn finish_building_put(
+    playfield_bounds: Option<PlayfieldBounds>,
+    raw_occupation: &mut RawCellOccupationGrid,
+    hidden_occupation: &mut HiddenOccupationGrid,
+    entities: &mut EntityStore,
+    anims: &mut AnimStore,
+    interner: &StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    session: &ScenarioSession,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &mut StructureNavigationCells,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    bridge_state: Option<&BridgeRuntimeState>,
+    overlays: Option<&OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    stable_id: u64,
+    put: BuildingPut,
+    context: UninitContext<'_>,
+) -> bool {
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _ = lifecycle_test_events;
+    let BuildingPut {
+        cells,
+        layer,
+        foundation,
+        hidden_profile,
+        current_cell,
+        width,
+        height,
+        ..
+    } = put;
+    if let Some(layer) = layer {
         #[cfg(any(test, feature = "test-support"))]
         trace_lifecycle_for_test(
-            &mut self.lifecycle_test_events,
-            LifecycleTestEvent::CellMarked,
+            &mut *lifecycle_test_events,
+            LifecycleTestEvent::RawOccupationListLinked,
         );
-        // Building Mark43F180 -> PlaceDown5683C0 publishes AddContent and
-        // Cell Recalc47D2B0 before returning. Keep the derived path view at
-        // that boundary too; the marked structures remain its authority.
-        publish_recalculated_cells(
-            self.playfield_bounds(),
-            &self.substrate.entities,
-            &self.interner,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &mut self.structure_navigation_cells,
-            self.resolved_terrain.as_ref(),
-            self.bridge_state.as_ref(),
-            self.overlay_grid.as_ref(),
-            context.rules(),
-            &cells,
-        );
-        // BuildingMark43F738 moves its retained animations after PlaceDown
-        // publishes the cells, before43F79B begins the smudge-clear scan.
-        reposition_building_anim_slots(
-            &self.substrate.entities,
-            &mut self.substrate.anims,
-            &self.interner,
-            &self.building_upgrade_art_names,
-            &self.session,
-            self.resolved_terrain.as_ref(),
-            stable_id,
-            context.rules(),
-        );
-        if let (Some(grid), Some(terrain)) =
-            (self.smudge_grid.as_mut(), self.resolved_terrain.as_ref())
+        if layer == crate::sim::movement::locomotor::MovementLayer::Ground
+            && hidden_profile.is_some_and(|profile| {
+                hidden_occupation.enter_building(
+                    current_cell,
+                    &foundation,
+                    profile,
+                    Some((session.map_width(), session.map_height())),
+                    context.rules.ares_form(),
+                )
+            })
         {
-            // BuildingMark43F79B..43F91E follows PlaceDown, visits the full
-            // rectangle (including refinery holes), and clears by current
-            // SmudgeData/Width rather than a placement-time origin cache.
-            'sources: for dy in 0..height {
-                for dx in 0..width {
-                    let source = (
-                        (current_cell.0 as i16).wrapping_add(dx as i16),
-                        (current_cell.1 as i16).wrapping_add(dy as i16),
-                    );
-                    let cleared = grid.clear_footprint_identity_at(
-                        source,
-                        &context.rules().smudge_types,
-                        terrain,
-                        |identity, at, _| {
-                            // Cell4852D0 invalidates every target, including
-                            // already-empty overlaps, without a radar write.
-                            if matches!(
-                                identity,
-                                crate::map::cell_index::NativeCellIdentity::Real(_)
-                            ) {
-                                self.dirty_cells.mark_tactical((at.0 as u16, at.1 as u16));
-                            }
-                        },
-                    );
-                    if cleared.is_none() {
-                        // Native faults here on an invalid type/zero divisor.
-                        // Keep committed placement and earlier clear writes.
-                        log::debug!("BuildingMark stopped an invalid smudge clear");
-                        break 'sources;
-                    }
+            // A sleeping object reads its cell's hidden state only in a
+            // turn (`world::idle_sleep`).
+            entities.wake_all();
+            #[cfg(any(test, feature = "test-support"))]
+            trace_lifecycle_for_test(
+                &mut *lifecycle_test_events,
+                LifecycleTestEvent::HiddenOccupationEntered,
+            );
+        }
+        for &(rx, ry) in &cells {
+            raw_occupation.mark_ground(rx, ry, BUILDING_OCCUPATION_BIT);
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        if !cells.is_empty() {
+            trace_lifecycle_for_test(
+                &mut *lifecycle_test_events,
+                LifecycleTestEvent::RawOccupationMarked,
+            );
+        }
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    trace_lifecycle_for_test(&mut *lifecycle_test_events, LifecycleTestEvent::CellMarked);
+    // Building Mark43F180 -> PlaceDown5683C0 publishes AddContent and
+    // Cell Recalc47D2B0 before returning. Keep the derived path view at
+    // that boundary too; the marked structures remain its authority.
+    publish_recalculated_cells(
+        playfield_bounds,
+        &*entities,
+        interner,
+        &mut *zone_grid_slot,
+        &mut *path_grid_slot,
+        &mut *structure_navigation_cells,
+        resolved_terrain,
+        bridge_state,
+        overlays,
+        context.rules(),
+        &cells,
+    );
+    // BuildingMark43F738 moves its retained animations after PlaceDown
+    // publishes the cells, before43F79B begins the smudge-clear scan.
+    reposition_building_anim_slots(
+        &*entities,
+        &mut *anims,
+        interner,
+        building_upgrade_art_names,
+        session,
+        resolved_terrain,
+        stable_id,
+        context.rules(),
+    );
+    if let (Some(grid), Some(terrain)) = (smudge_grid_slot.as_mut(), resolved_terrain) {
+        // BuildingMark43F79B..43F91E follows PlaceDown, visits the full
+        // rectangle (including refinery holes), and clears by current
+        // SmudgeData/Width rather than a placement-time origin cache.
+        'sources: for dy in 0..height {
+            for dx in 0..width {
+                let source = (
+                    (current_cell.0 as i16).wrapping_add(dx as i16),
+                    (current_cell.1 as i16).wrapping_add(dy as i16),
+                );
+                let cleared = grid.clear_footprint_identity_at(
+                    source,
+                    &context.rules().smudge_types,
+                    terrain,
+                    |identity, at, _| {
+                        // Cell4852D0 invalidates every target, including
+                        // already-empty overlaps, without a radar write.
+                        if matches!(
+                            identity,
+                            crate::map::cell_index::NativeCellIdentity::Real(_)
+                        ) {
+                            dirty_cells.mark_tactical((at.0 as u16, at.1 as u16));
+                        }
+                    },
+                );
+                if cleared.is_none() {
+                    // Native faults here on an invalid type/zero divisor.
+                    // Keep committed placement and earlier clear writes.
+                    log::debug!("BuildingMark stopped an invalid smudge clear");
+                    break 'sources;
                 }
             }
         }
-        self.substrate
-            .entities
-            .get(stable_id)
-            .is_some_and(|entity| entity.lifecycle.cell_marked)
     }
+    entities
+        .get(stable_id)
+        .is_some_and(|entity| entity.lifecycle.cell_marked)
 }
 
 /// A Structure's Mark(PUT) as its cells are about to link

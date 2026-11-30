@@ -3,7 +3,13 @@
 //! reconstructs the history from the path or a changed terrain layer.
 use super::ground_pose;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::deploy::infantry_pending_deploy_stop_callback;
+use crate::sim::movement::mech::mech_set_head;
+use crate::sim::movement::track_host::leave_crate_pickup;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::path_grid_snapshot;
 #[cfg(any(test, feature = "test-support"))]
@@ -167,68 +173,97 @@ pub(crate) fn release_walk_occupation_before_foot_limbo(
     );
 }
 
-impl crate::sim::world::Simulation {
-    /// Walk FindSubCellDest (`0x0075C240`), the one port for its three
-    /// callers: ProcessMovement's fresh head (`0x0075BC1A`) and arrival
-    /// (`0x0075BE18`, a null request) and Force_Immediate_Destination
-    /// (`0x0075AE5D`). [`select_step_head_at`], then the crate question on a
-    /// stored head (`0x0075C565..0x0075C5A6`), left for the world
-    /// ([`Self::leave_crate_pickup`]); then the Mark tail ([`commit_walk_head`]).
-    pub(crate) fn walk_find_sub_cell_dest(
-        &mut self,
-        id: u64,
-        request: Option<DriveCoord>,
-        rules: &crate::rules::ruleset::RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    ) -> Result<bool, String> {
-        if self
-            .substrate
-            .entities
-            .get(id)
-            .and_then(|a| a.locomotor.as_ref())
-            .is_some_and(|l| l.active_kind() == crate::rules::locomotor_type::LocomotorKind::Mech)
-        {
-            return self.mech_set_head(id, request, rules, registry);
-        }
-        let grid = path_grid_snapshot(&self.path_grid);
-        let selection = select_step_head_at(
-            &mut self.substrate.entities,
+/// Walk FindSubCellDest (`0x0075C240`), the one port for its three
+/// callers: ProcessMovement's fresh head (`0x0075BC1A`) and arrival
+/// (`0x0075BE18`, a null request) and Force_Immediate_Destination
+/// (`0x0075AE5D`). [`select_step_head_at`], then the crate question on a
+/// stored head (`0x0075C565..0x0075C5A6`), left for the world
+/// ([`crate::sim::movement::track_host::leave_crate_pickup`]); then the Mark
+/// tail ([`commit_walk_head`]).
+pub(crate) fn walk_find_sub_cell_dest(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &crate::sim::intern::StringInterner,
+    rng: &mut crate::sim::rng::SimRng,
+    path_grid_slot: &Option<std::sync::Arc<crate::sim::pathfinding::PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    id: u64,
+    request: Option<DriveCoord>,
+    rules: &crate::rules::ruleset::RuleSet,
+    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+) -> Result<bool, String> {
+    if substrate
+        .entities
+        .get(id)
+        .and_then(|a| a.locomotor.as_ref())
+        .is_some_and(|l| l.active_kind() == crate::rules::locomotor_type::LocomotorKind::Mech)
+    {
+        return mech_set_head(
+            playfield_bounds,
+            playfield_size_height,
+            substrate,
+            path_grid_slot,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlays,
             id,
-            &self.substrate.occupancy,
-            &mut self.substrate.raw_cell_occupation,
-            self.resolved_terrain.as_ref(),
-            grid.as_deref(),
-            rules,
-            &self.interner,
-            &mut self.scenario_rng,
             request,
+            rules,
+            registry,
         );
-        if let StepHead::Done(answer) = selection {
-            return Ok(answer);
-        }
-        let head = self
-            .substrate
-            .entities
-            .get(id)
-            .and_then(|actor| actor.locomotor.as_ref())
-            .and_then(|loco| loco.step_head())
-            .ok_or("Walk head vanished before its crate question")?;
-        // 0x0075C565..0x0075C5A6: the crate question, left for the world
-        // (sim-scale deviation: native's false answer outside limbo reset the
-        // head, and a dead owner then answered 0 without the Mark tail).
-        self.leave_crate_pickup(id, super::foot_path::coord_cell(head), registry);
-        Ok(commit_walk_head(
-            &self.substrate.entities,
-            id,
-            &mut self.substrate.raw_cell_occupation,
-            self.resolved_terrain.as_ref(),
-            grid.as_deref(),
-        ))
     }
+    let grid = path_grid_snapshot(path_grid_slot);
+    let selection = select_step_head_at(
+        &mut substrate.entities,
+        id,
+        &substrate.occupancy,
+        &mut substrate.raw_cell_occupation,
+        resolved_terrain.as_ref(),
+        grid.as_deref(),
+        rules,
+        interner,
+        &mut *rng,
+        request,
+    );
+    if let StepHead::Done(answer) = selection {
+        return Ok(answer);
+    }
+    let head = substrate
+        .entities
+        .get(id)
+        .and_then(|actor| actor.locomotor.as_ref())
+        .and_then(|loco| loco.step_head())
+        .ok_or("Walk head vanished before its crate question")?;
+    // 0x0075C565..0x0075C5A6: the crate question, left for the world
+    // (sim-scale deviation: native's false answer outside limbo reset the
+    // head, and a dead owner then answered 0 without the Mark tail).
+    leave_crate_pickup(
+        playfield_bounds,
+        playfield_size_height,
+        &mut substrate.locomotor_follow_ups,
+        resolved_terrain.as_ref(),
+        shared_cell_dummy,
+        overlays,
+        id,
+        super::foot_path::coord_cell(head),
+        registry,
+    );
+    Ok(commit_walk_head(
+        &substrate.entities,
+        id,
+        &mut substrate.raw_cell_occupation,
+        resolved_terrain.as_ref(),
+        grid.as_deref(),
+    ))
+}
 
+impl crate::sim::world::Simulation {
     /// The Foot's Locomotor (`+0x674`) Force_Immediate_Destination
     /// (ILocomotion +0x78). Walk's (`0x0075AE30`) reads its IsMoving byte
-    /// (+0x30), runs [`Self::walk_find_sub_cell_dest`] on `coord` (`None` is
+    /// (+0x30), runs [`walk_find_sub_cell_dest`] on `coord` (`None` is
     /// the null coordinate) and then, with both its head and its destination
     /// null, clears IsMoving and calls the owner's +0x54C when the byte had
     /// been set (`0x0075AE5B..0x0075AE9A`). Mech (0x005B01A0) stores all three supplied
@@ -263,7 +298,21 @@ impl crate::sim::world::Simulation {
         else {
             return Ok(());
         };
-        self.walk_find_sub_cell_dest(id, coord, rules, registry)?;
+        walk_find_sub_cell_dest(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate,
+            &self.interner,
+            &mut self.scenario_rng,
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            id,
+            coord,
+            rules,
+            registry,
+        )?;
         self.apply_locomotor_follow_ups(rules, frame_effects);
         let Some(loco) = self
             .substrate
@@ -1168,7 +1217,7 @@ pub(super) fn commit_walk_head(
 
 /// [`select_step_head_at`] then [`commit_walk_head`] with no crate on the
 /// head: the test adapters' complete chooser. Production asks the crate
-/// question between the two ([`Simulation::walk_find_sub_cell_dest`]).
+/// question between the two ([`walk_find_sub_cell_dest`]).
 #[cfg(any(test, feature = "test-support"))]
 pub(super) fn prepare_step_head_at(
     entities: &mut crate::sim::entity_store::EntityStore,

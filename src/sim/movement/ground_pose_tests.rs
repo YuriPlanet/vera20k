@@ -968,7 +968,14 @@ fn forced_track_terminal_samples_full_head_xy_before_relink() {
     let entity = mover(&mut sim, LocomotorKind::Drive);
     insert(&mut sim, entity);
     *sim.resolved_terrain = Some(terrain.clone());
-    assert!(sim.force_track(
+    assert!(force_track(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        sim.overlay_grid.as_ref(),
         1,
         0x47,
         DriveCoord {
