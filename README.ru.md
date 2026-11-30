@@ -30,6 +30,8 @@ VERA20K делают игроки для игроков, и последнее �
 
 Что-то не получается? Загляни на [страницу помощи](https://vera20k.org/ru/help).
 
+Играешь на Nintendo Switch? Попробуй неофициальный [homebrew-порт](https://gitee.com/chumenzuoguai/vera20k-switch/releases) от chumenzuoguai. · [Демонстрация игры на Switch на Bilibili](https://www.bilibili.com/video/BV1NA1RzfEdJ/)
+
 ## Цели проекта
 
 1. Сохранить игровой процесс, графику и атмосферу оригинальной Red Alert 2: Yuri's Revenge.

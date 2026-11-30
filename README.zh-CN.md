@@ -19,9 +19,11 @@ VERA20K 由玩家打造、为玩家而做，项目的方向由玩家说了算。
 
 <img src="docs/images/vera20k-screenshots.png" alt="VERA20K 遭遇战设置界面和游戏画面" width="100%">
 
-## Nintendo Switch 版
+## Nintendo Switch 移植版
 
-从 [Gitee Release](https://gitee.com/chumenzuoguai/vera20k-switch/releases) 获取 Switch 程序。[Switch 使用说明](platform/switch/README.md)包含 SD 卡目录、两种安装方式的升级流程、HOME 版本刷新和真机频率截图。
+这个非官方自制软件移植版可从 [Gitee 发布页](https://gitee.com/chumenzuoguai/vera20k-switch/releases)下载。[Switch 玩家指南](platform/switch/README.md)说明安装、SD 卡目录、升级和 HOME 菜单版本。
+
+[Switch 实机演示（B 站）](https://www.bilibili.com/video/BV1NA1RzfEdJ/)
 
 ## 下载与游玩
 

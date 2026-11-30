@@ -15,18 +15,18 @@
 
 # VERA20K
 
-## Nintendo Switch 版
+## Nintendo Switch port
 
-从 [Gitee Release](https://gitee.com/chumenzuoguai/vera20k-switch/releases) 获取独立 NSP 或 `vera20k-client.nro`。NRO 放到 `SD:/switch/vera20k/vera20k-client.nro`。自备游戏资源放到 `SD:/game/`。
+This unofficial homebrew port is available from [Gitee Releases](https://gitee.com/chumenzuoguai/vera20k-switch/releases). The [Switch player guide](platform/switch/README.en.md) covers installation, the SD card layout, updates, and the HOME menu version.
 
-[点击链接加入群聊【VERA20K-switch】](https://qm.qq.com/q/o0czdiF3TG)（群号 **1132025619**）
+[Switch gameplay demonstration on Bilibili](https://www.bilibili.com/video/BV1NA1RzfEdJ/)
 
-[安装与升级](platform/switch/README.md#下载与安装) · [HOME 仍显示旧版本](platform/switch/README.md#升级与-home-版本) · [真机频率截图](platform/switch/README.md#性能与频率)
+[Installation](platform/switch/README.en.md#download-and-install) · [HOME menu version](platform/switch/README.en.md#update-and-check-the-home-menu-version) · [Clock speed screenshot](platform/switch/README.en.md#performance-and-clock-speeds)
 
-![Switch 实机上的对局开始画面](docs/images/switch/base-start.jpg)
-![Switch 实机上的基地建设画面](docs/images/switch/base-buildings.jpg)
+[Join the VERA20K-switch QQ group](https://qm.qq.com/q/o0czdiF3TG) (group **1132025619**, Chinese language).
 
-Switch 版仍在测试，部分建筑可能显示不全。
+![Match opening on Nintendo Switch](docs/images/switch/base-start.jpg)
+![Base construction on Nintendo Switch](docs/images/switch/base-buildings.jpg)
 
 VERA20K is a new engine for Red Alert 2: Yuri's Revenge. It plays like the original, with the same
 units, maps and look, and runs on Windows, macOS and Linux. It supports battles with up to
