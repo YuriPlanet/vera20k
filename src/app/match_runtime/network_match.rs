@@ -359,7 +359,10 @@ pub(crate) fn drain_departures(
 
 /// The relay's rate changes in frames dispatched so far, one line each.
 /// The relay slows a match whose player's PC cannot keep up; native lockstep
-/// slows to its slowest player without a line.
+/// slows to its slowest player without a line. A speed another player set
+/// has gamemd's GAMESPEED line (`EventClass::Execute` type 13,
+/// `0x004C794B`): TXT_PLAYER_CHANGED_SPEED with the sender House's name, in
+/// its player colour.
 pub(crate) fn post_speed_changes(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -387,6 +390,45 @@ pub(crate) fn post_speed_changes(
                 }
             }
             MatchSpeedChange::Normal => crate::i18n::tr("VERA:GameSpeedNormal"),
+            MatchSpeedChange::ChangedBy(house) => {
+                let Some((owner, player)) = relay_house(match_state, house) else {
+                    continue;
+                };
+                let (key, color) = (
+                    "TXT_PLAYER_CHANGED_SPEED",
+                    crate::app::input::messages::HouseLineColor::Player,
+                );
+                match player {
+                    Some(player) => crate::app::input::messages::post_player_house_line(
+                        platform,
+                        renderer,
+                        diag,
+                        frontend,
+                        match_state,
+                        process_assets,
+                        sfx_player,
+                        persistence,
+                        key,
+                        owner,
+                        &player,
+                        color,
+                    ),
+                    None => crate::app::input::messages::post_house_line(
+                        platform,
+                        renderer,
+                        diag,
+                        frontend,
+                        match_state,
+                        process_assets,
+                        sfx_player,
+                        persistence,
+                        key,
+                        owner,
+                        color,
+                    ),
+                }
+                continue;
+            }
         };
         crate::app::input::messages::post_relay_notice(
             platform,
@@ -517,6 +559,23 @@ pub(crate) fn recovery_notice(
         NetworkRecoveryStatus::CatchingUp { .. } if live.restoring_match() => "VERA:Rejoining",
         NetworkRecoveryStatus::CatchingUp { .. } => "VERA:CatchingUp",
     })
+}
+
+/// The House a relay record names by `house`, and under shared control the
+/// player who sent it, as [`destroy_connection`] names them.
+fn relay_house(
+    match_state: &crate::app::match_runtime::state::MatchState,
+    house: i8,
+) -> Option<(InternedId, Option<String>)> {
+    let sim = &match_state.sim_runtime.runtime()?.simulation;
+    let source = house_source(&match_state.session, sim, i32::from(house))?;
+    let owner = sim
+        .interner()
+        .get(&match_state.session.network_source_owner(source)?)?;
+    Some((
+        owner,
+        shared_house_player_name(&match_state.session, source),
+    ))
 }
 
 /// The name of the player whose House is `house`, when it has one.

@@ -375,6 +375,21 @@ impl ClientSession {
         self.control_ordering_pause(request_id, expected_epoch, paused, out)
     }
 
+    /// VERA: SPEED (request 9) at `now_ms`. Request zero, rate 0, advertises
+    /// speed support and asks for current status. Positive IDs are monotonic
+    /// per source for this match, including across hop renewal; a retry
+    /// keeps the exact ID and rate (README "Speed").
+    pub fn control_ordering_speed_at(
+        &mut self,
+        request_id: u64,
+        frames_per_second: u16,
+        now_ms: u64,
+        out: &mut Vec<u8>,
+    ) -> Result<(), RelayError> {
+        self.clock_ms = now_ms;
+        self.control_ordering_speed(request_id, frames_per_second, out)
+    }
+
     /// The terminal LEAVE (request 3) at `now_ms`. A
     /// retry returns the first call's cached bytes with its hop sequence, so
     /// only the first call is a new send. No UPLINK follows a Leave
@@ -985,9 +1000,14 @@ impl ClientSession {
                     link.stream_paused = *paused;
                     link.jitter.restart();
                 }
-                OrderEvent::Entry(crate::OrderEntry::Rate {
-                    frames_per_second, ..
-                }) => link.jitter_rate = *frames_per_second,
+                OrderEvent::Entry(
+                    crate::OrderEntry::Rate {
+                        frames_per_second, ..
+                    }
+                    | crate::OrderEntry::Speed {
+                        frames_per_second, ..
+                    },
+                ) => link.jitter_rate = *frames_per_second,
                 _ => {}
             }
         }

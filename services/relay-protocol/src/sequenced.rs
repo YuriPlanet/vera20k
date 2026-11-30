@@ -58,10 +58,17 @@ pub(super) const ROOM_LIFETIME_MS: u64 =
 // After a resume nobody may pause for this long, so no player can hold a
 // match paused by pausing again after every resume.
 const PAUSE_COOLDOWN_MS: u64 = 30_000;
+// VERA: a player's game speed changes are at least this far apart (README
+// "Speed"). The game's own limit is gamemd's: after a speed event, none for
+// 900 buckets of 16 ms (FF's Resume, `0x004F1534..0x004F16BB`), about 14.4
+// seconds; this shorter one only stops a game that ignores it, without
+// refusing one whose two requests arrive closer than they were sent.
+const SPEED_COOLDOWN_MS: u64 = 10_000;
 const ENTRY_OVERHEAD: usize = 128;
 const READY_REQUEST: u8 = 0;
 const PULL_REQUEST: u8 = 2;
 const PAUSE_REQUEST: u8 = 5;
+const SPEED_REQUEST: u8 = 9;
 /// Every this many frames each client reports its post-Logic checksum; the
 /// relay takes no other frame's.
 pub const CHECKSUM_INTERVAL: u32 = 15;
@@ -74,10 +81,16 @@ const RATE_EVENT: u8 = 10;
 const RATE_ENTRY_BYTES: usize = 16;
 const DESYNC_EVENT: u8 = 11;
 const DESYNC_ENTRY_BYTES: usize = 27;
+pub(super) const SPEED_EVENT: u8 = 13;
+const SPEED_ENTRY_BYTES: usize = 16;
+// Not a history entry, so outside PACK's four kind bits.
+const SPEED_STATUS_EVENT: u8 = 16;
 /// Every canonical record's head: kind u8, sequence u64, frame u32.
 pub(super) const CANONICAL_HEAD: usize = 13;
 // A RATE record after its head: frames per second u16 and the slow source u8.
 pub(super) const RATE_TAIL: usize = RATE_ENTRY_BYTES - CANONICAL_HEAD;
+// A SPEED record after its head: frames per second u16 and the player u8.
+pub(super) const SPEED_TAIL: usize = SPEED_ENTRY_BYTES - CANONICAL_HEAD;
 // A DESYNC record after its head: sample frame u32, outlier source u8 and
 // checksum u32, other source u8 and checksum u32.
 pub(super) const DESYNC_TAIL: usize = DESYNC_ENTRY_BYTES - CANONICAL_HEAD;
@@ -552,6 +565,16 @@ pub enum OrderEntry {
         frames_per_second: u16,
         source: Option<u8>,
     },
+    /// VERA: a barrier after `frame`: player `source` set the match's game
+    /// speed. Later frames are sealed `frames_per_second` apart, one of
+    /// [`FRAME_RATES`] no faster than the certificate's, and pacing raises
+    /// the clock no faster than it (README "Speed").
+    Speed {
+        sequence: u64,
+        frame: u32,
+        frames_per_second: u16,
+        source: u8,
+    },
     /// A barrier after `frame`: players' checksums of `sample_frame`
     /// differed. `outlier` reported a value the majority did not (of two,
     /// the later reporter); `other` is a source it differed from.
@@ -576,6 +599,13 @@ pub enum OrderEvent {
         epoch: u64,
         paused: bool,
         frame: u32,
+    },
+    /// VERA: the reply to a speed request (README "Speed"). The canonical
+    /// Speed entry owns the change.
+    SpeedStatus {
+        supported_sources: u32,
+        active_sources: u32,
+        request_id: u64,
     },
     Ready {
         ready_mask: u32,
@@ -826,6 +856,26 @@ impl ClientSession {
         self.encode(CONTROL, &payload, out)
     }
 
+    /// VERA: request zero advertises speed support and asks for status, with
+    /// rate 0. Positive IDs are monotonic per source for this match,
+    /// including across hop renewal, and ask for `frames_per_second`; a
+    /// retry keeps the exact ID and rate (README "Speed").
+    pub(super) fn control_ordering_speed(
+        &mut self,
+        request_id: u64,
+        frames_per_second: u16,
+        out: &mut Vec<u8>,
+    ) -> Result<(), RelayError> {
+        if !self.ready || self.ordering.is_none() {
+            return Err(RelayError::Unregistered);
+        }
+        // `[9][request_id varint][frames_per_second u16]`.
+        let mut payload = vec![SPEED_REQUEST];
+        varint::write(request_id, &mut payload);
+        payload.extend_from_slice(&frames_per_second.to_le_bytes());
+        self.encode(CONTROL, &payload, out)
+    }
+
     pub(super) fn leave_ordering(&mut self, out: &mut Vec<u8>) -> Result<(), RelayError> {
         let Some(ordering) = self.ordering.as_ref() else {
             return Err(RelayError::Unregistered);
@@ -893,6 +943,16 @@ impl ClientSession {
                         epoch,
                         paused: paused != 0,
                         frame,
+                    })
+                };
+                return Ok(read(&mut reader).unwrap_or(OrderEvent::Unrecognized));
+            }
+            SPEED_STATUS_EVENT => {
+                let read = |reader: &mut Reader| -> Result<OrderEvent, RelayError> {
+                    Ok(OrderEvent::SpeedStatus {
+                        supported_sources: reader.u32()?,
+                        active_sources: reader.u32()?,
+                        request_id: reader.varint()?,
                     })
                 };
                 return Ok(read(&mut reader).unwrap_or(OrderEvent::Unrecognized));
@@ -988,6 +1048,18 @@ impl ClientSession {
                     frame: read_u32(payload, 9)?,
                     frames_per_second: u16::from_le_bytes([payload[13], payload[14]]),
                     source: (payload[15] != u8::MAX).then_some(payload[15]),
+                })
+            }
+            // The session checks the rate against its certificate.
+            (SPEED_EVENT, SPEED_ENTRY_BYTES)
+                if FRAME_RATES.contains(&u16::from_le_bytes([payload[13], payload[14]]))
+                    && payload[15] < MAX_PEERS =>
+            {
+                OrderEvent::Entry(OrderEntry::Speed {
+                    sequence: read_u64(payload, 1)?,
+                    frame: read_u32(payload, 9)?,
+                    frames_per_second: u16::from_le_bytes([payload[13], payload[14]]),
+                    source: payload[15],
                 })
             }
             (DESYNC_EVENT, DESYNC_ENTRY_BYTES)
@@ -1172,6 +1244,12 @@ struct PauseRequest {
     paused: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SpeedRequest {
+    id: u64,
+    frames_per_second: u16,
+}
+
 /// A player's latest pace report, with the frames it ran in its last second.
 #[derive(Clone, Copy)]
 struct PaceReport {
@@ -1199,12 +1277,13 @@ struct PaceReport {
 impl PaceReport {
     /// Record measured capacity only after a continuous shortfall at the
     /// current clock rate. A missing or expired sample breaks the run.
+    /// `ceiling` is the fastest the clock runs (`Pace::ceiling`).
     fn new(
         previous: Option<Self>,
         sample: crate::link::PaceSegment,
         at_ms: u64,
         rate: u16,
-        tick_hz: u16,
+        ceiling: u16,
     ) -> Self {
         let tick_micros = (sample.tick_micros != 0).then_some(sample.tick_micros);
         let running_behind = sample.pace == OrderPace::Behind
@@ -1238,7 +1317,7 @@ impl PaceReport {
         if report.measured_rate(rate).is_some() {
             report.capacity = Some((sample.frames_per_second, at_ms, sample.tick_micros));
         }
-        report.hold(previous, at_ms, tick_hz);
+        report.hold(previous, at_ms, ceiling);
         report
     }
 
@@ -1310,7 +1389,7 @@ impl PaceReport {
     /// point too. A new low point after a raise failed it and doubles the
     /// next wait, up to `RAISE_AFTER_MAX_MS`; one after a raise that held
     /// `RAISE_HELD_MS` starts the wait over.
-    fn hold(&mut self, previous: Option<Self>, at_ms: u64, tick_hz: u16) {
+    fn hold(&mut self, previous: Option<Self>, at_ms: u64, ceiling: u16) {
         let evidence = self.evidence();
         let fresh = previous.filter(|p| at_ms.saturating_sub(p.at_ms) <= PACE_REPORT_MS);
         let starts_lagging = self.lagging() && fresh.is_none_or(|p| !p.lagging());
@@ -1322,10 +1401,10 @@ impl PaceReport {
         let new_low = starts_lagging
             || u64::from(evidence) * 100
                 < u64::from(running) * u64::from(100 - CONTINUOUS_RAISE_MIN_PERCENT);
-        // Only a low point under the match's own rate held the clock back,
+        // Only a low point under the fastest the clock runs held it back,
         // so only after one is there a raise to judge.
         if new_low {
-            if low < u32::from(tick_hz)
+            if low < u32::from(ceiling)
                 && let Some(held) = at_ms.saturating_sub(then).checked_sub(self.raise_after_ms)
             {
                 self.raise_after_ms = if held >= RAISE_HELD_MS {
@@ -1384,6 +1463,11 @@ struct Source {
     pending: usize,
     pause_supported: bool,
     pause_request: Option<PauseRequest>,
+    // VERA: it reads Speed entries, and the time its last speed change was
+    // appended (`SPEED_COOLDOWN_MS`).
+    speed_supported: bool,
+    speed_request: Option<SpeedRequest>,
+    speed_changed_at: Option<u64>,
     // Also its capability: a source that reported reads rate markers.
     pace: Option<PaceReport>,
     // Coordinator only: last pace packet sequence and reported age at the follower.
@@ -1452,6 +1536,9 @@ impl Source {
 /// continuous pacing, and tries to speed up again.
 struct Pace {
     rate: u16,
+    // VERA: the fastest the clock runs, the game speed a player last set
+    // (README "Speed"); the certificate's rate until one does.
+    ceiling: u16,
     // The last rate change's frame and due time, in milliseconds from the
     // match start. A pause or a follower's clock correction moves both together.
     anchor: Option<(u32, u64)>,
@@ -1459,10 +1546,11 @@ struct Pace {
     raise_wait: u64,
     // When a player last reported being behind or catching up.
     lagging_at: u64,
-    // Slowdowns and raises the server has not yet counted for its journal
-    // report.
+    // Slowdowns, raises and players' speed changes the server has not yet
+    // counted for its journal report.
     slowdowns: u32,
     raises: u32,
+    speed_changes: u32,
     // Federated: the coordinator's rate changes for frames after these,
     // `(frame, rate, source)`, in order, each until its due time passes. A
     // healed link can deliver several at once.
@@ -1497,6 +1585,7 @@ impl Pace {
     fn count_changes(&mut self, counts: &mut crate::OrderingCounts) {
         counts.slowdowns += u64::from(std::mem::take(&mut self.slowdowns));
         counts.raises += u64::from(std::mem::take(&mut self.raises));
+        counts.speed_changes += u64::from(std::mem::take(&mut self.speed_changes));
     }
 }
 
@@ -1608,12 +1697,14 @@ impl OrderingRoom {
             pause_epoch: 0,
             pace: Pace {
                 rate: certificate.tick_hz,
+                ceiling: certificate.tick_hz,
                 anchor: None,
                 raised_at: None,
                 raise_wait: PACE_RAISE_MS,
                 lagging_at: 0,
                 slowdowns: 0,
                 raises: 0,
+                speed_changes: 0,
                 scheduled: VecDeque::new(),
             },
             head: 0,
@@ -1814,7 +1905,7 @@ impl OrderingRoom {
                 report,
                 now_ms,
                 self.pace.rate,
-                self.certificate.tick_hz,
+                self.pace.ceiling,
             ));
         }
     }
@@ -1896,11 +1987,12 @@ impl OrderingRoom {
     /// slowed it (255 for a raise) of the change due now, if any. A player
     /// behind slows the clock to the fastest paced rate it holds
     /// (`PaceReport::holdable_rate`), at least one row slower, at most two
-    /// below the certificate's. Once nobody has been behind or catching up
-    /// for the raise wait, and every tick-cost reporter holds the next
-    /// faster row, the clock tries that row.
+    /// below the game speed players set (the certificate's until one does).
+    /// Once nobody has been behind or catching up for the raise wait, and
+    /// every tick-cost reporter holds the next faster row, the clock tries
+    /// that row.
     fn row_change(&mut self, now_ms: u64, start_ms: u64) -> Option<(u16, u8)> {
-        let rates = paced_rates(self.certificate.tick_hz);
+        let rates = paced_rates(self.pace.ceiling);
         let step = rates
             .iter()
             .position(|&rate| rate == self.pace.rate)
@@ -1947,16 +2039,14 @@ impl OrderingRoom {
     /// least of these a step at a time (`CONTINUOUS_STEP_MS`), and only when
     /// it is `CONTINUOUS_CHANGE_MIN_PERCENT` away: down at most
     /// `CONTINUOUS_STEP_DOWN_PERCENT`, up all the way and at most
-    /// `CONTINUOUS_STEP_PERCENT`, between `CONTINUOUS_FLOOR` and the
-    /// certificate's rate. A player whose backlog stands is measured again
-    /// while it lags and pulls the target under what it runs, so no margin
-    /// leaves anyone behind for good; one that keeps up is raised a step at a
-    /// time, each after it held the last.
+    /// `CONTINUOUS_STEP_PERCENT`, between `CONTINUOUS_FLOOR` and the game
+    /// speed players set (the certificate's rate until one does). A player
+    /// whose backlog stands is measured again while it lags and pulls the
+    /// target under what it runs, so no margin leaves anyone behind for good;
+    /// one that keeps up is raised a step at a time, each after it held the
+    /// last.
     fn continuous_change(&mut self, now_ms: u64, start_ms: u64) -> Option<(u16, u8)> {
-        let (ceiling, rate) = (
-            u32::from(self.certificate.tick_hz),
-            u32::from(self.pace.rate),
-        );
+        let (ceiling, rate) = (u32::from(self.pace.ceiling), u32::from(self.pace.rate));
         let floor = u32::from(CONTINUOUS_FLOOR).min(ceiling);
         let turn = turn_frames(self.pace.rate);
         let mut lagging = false;
@@ -2176,6 +2266,119 @@ impl OrderingRoom {
             return Ok(error(OrderError::StorageUnavailable, self.next_seq));
         }
         Ok(self.pause_status(source))
+    }
+
+    /// VERA: the sources whose games read Speed entries. A federated room
+    /// never changes speed, as it never pauses.
+    fn supported_speed_sources(&self) -> u32 {
+        if self.federated() {
+            return 0;
+        }
+        self.sources
+            .iter()
+            .enumerate()
+            .filter(|(_, source)| source.speed_supported)
+            .fold(0, |mask, (index, _)| mask | (1 << index))
+    }
+
+    /// `[16][supported u32][active u32][request_id varint]` (README "Speed").
+    fn speed_status(&self, source: u8) -> Vec<Vec<u8>> {
+        let mut payload = vec![SPEED_STATUS_EVENT];
+        payload.extend_from_slice(&self.supported_speed_sources().to_le_bytes());
+        payload.extend_from_slice(&self.active.to_le_bytes());
+        varint::write(
+            self.sources[usize::from(source)]
+                .speed_request
+                .map_or(0, |request| request.id),
+            &mut payload,
+        );
+        vec![payload]
+    }
+
+    /// VERA: a player sets the match's game speed, as gamemd's GAMESPEED
+    /// event does for every player (`EventClass::Execute` type 13,
+    /// `0x004C794B`), here on the relay's clock (README "Speed"). A Speed
+    /// entry after the head's frame end names the player; from then on the
+    /// clock seals at that rate, and pacing slows it as before but raises it
+    /// no faster. It needs every active source's support, a started match
+    /// that is not paused, one of [`FRAME_RATES`] no faster than the
+    /// certificate's other than the current one, and the asker's last change
+    /// `SPEED_COOLDOWN_MS` ago. A refused request returns the unchanged status.
+    fn control_speed(
+        &mut self,
+        ticket: Ticket,
+        payload: &[u8],
+        now_ms: u64,
+    ) -> Result<Vec<Vec<u8>>, RelayError> {
+        // `[9][request_id varint][frames_per_second u16]`, rate 0 with ID 0.
+        let mut reader = Reader(&payload[1..]);
+        let (id, frames_per_second) = (reader.varint()?, reader.u16()?);
+        if !reader.is_empty() || (id == 0) != (frames_per_second == 0) {
+            return Err(RelayError::Malformed);
+        }
+        self.authenticate_reader(ticket)?;
+        if self.storage_failed {
+            return Ok(error(OrderError::StorageUnavailable, self.next_seq));
+        }
+        let source = ticket.source;
+        if self.active & (1 << source) == 0 {
+            return Ok(error(OrderError::Inactive, 0));
+        }
+        let state = &mut self.sources[usize::from(source)];
+        if id == 0 {
+            state.speed_supported = true;
+            return Ok(self.speed_status(source));
+        }
+        let request = SpeedRequest {
+            id,
+            frames_per_second,
+        };
+        if let Some(previous) = state.speed_request {
+            if request.id == previous.id && request != previous {
+                return Ok(error(OrderError::ModifiedRetry, previous.id));
+            }
+            if request.id <= previous.id {
+                return Ok(self.speed_status(source));
+            }
+        }
+        state.speed_request = Some(request);
+        let cooling = state
+            .speed_changed_at
+            .is_some_and(|at| now_ms.saturating_sub(at) < SPEED_COOLDOWN_MS);
+        let final_frame = (MAX_MATCH_SECONDS * u64::from(self.certificate.tick_hz)) as u32;
+        let Some(start) = self.starts_at.filter(|&start| start <= now_ms) else {
+            return Ok(self.speed_status(source));
+        };
+        if cooling
+            || self.supported_speed_sources() & self.active != self.active
+            || self.paused_at.is_some()
+            || self.head >= final_frame
+            || !FRAME_RATES.contains(&frames_per_second)
+            || frames_per_second > self.certificate.tick_hz
+            || frames_per_second == self.pace.ceiling
+        {
+            return Ok(self.speed_status(source));
+        }
+        if let Some(journal) = self.journal.as_mut()
+            && !journal.reserve_entries(&[SPEED_ENTRY_BYTES])
+        {
+            return Ok(error(OrderError::Backpressure, request.id));
+        }
+        let mut tail = frames_per_second.to_le_bytes().to_vec();
+        tail.push(source);
+        let record = Self::encoded_entry(self.next_seq, self.head, SPEED_EVENT, &tail);
+        if !self.append_records(self.head, vec![record]) {
+            return Ok(error(OrderError::StorageUnavailable, self.next_seq));
+        }
+        // Later frames are due at the new rate from now, as after a rate
+        // change, and pacing waits a step before it changes the rate again.
+        let pace = &mut self.pace;
+        pace.ceiling = frames_per_second;
+        pace.rate = frames_per_second;
+        pace.anchor = Some((self.head, now_ms.saturating_sub(start)));
+        pace.speed_changes += 1;
+        self.sources[usize::from(source)].speed_changed_at = Some(now_ms);
+        Ok(self.speed_status(source))
     }
 
     fn depart(&mut self, source: u8, now_ms: u64) {
@@ -3215,8 +3418,22 @@ impl RelayServer {
         if payload.first() == Some(&crate::link::UPLINK_REQUEST) {
             return self.ordering_uplink(message, now, now_ms);
         }
-        if payload.first() == Some(&PAUSE_REQUEST) {
-            if !self.reserve_ordering(2 * (PAUSE_ENTRY_BYTES + ENTRY_OVERHEAD)) {
+        // Pause and speed requests: what each may append, and its control.
+        type Control =
+            fn(&mut OrderingRoom, Ticket, &[u8], u64) -> Result<Vec<Vec<u8>>, RelayError>;
+        let control: Option<(usize, Control)> = match payload.first() {
+            Some(&PAUSE_REQUEST) => Some((
+                2 * (PAUSE_ENTRY_BYTES + ENTRY_OVERHEAD),
+                OrderingRoom::control_pause,
+            )),
+            Some(&SPEED_REQUEST) => Some((
+                SPEED_ENTRY_BYTES + ENTRY_OVERHEAD,
+                OrderingRoom::control_speed,
+            )),
+            _ => None,
+        };
+        if let Some((appended, control)) = control {
+            if !self.reserve_ordering(appended) {
                 return self.ordering_reply(
                     message.ticket,
                     error(OrderError::Backpressure, 0),
@@ -3230,7 +3447,7 @@ impl RelayServer {
                 .get_mut(&message.ticket.room)
                 .ok_or(RelayError::Unregistered)?;
             let replies = match room.ordering.as_mut() {
-                Some(ordering) => ordering.control_pause(message.ticket, payload, now_ms)?,
+                Some(ordering) => control(ordering, message.ticket, payload, now_ms)?,
                 None => error(OrderError::NotConfigured, 0),
             };
             return self.ordering_reply(

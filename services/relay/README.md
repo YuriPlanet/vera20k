@@ -150,8 +150,8 @@ the first frame of the next turn. A turn's frames reach the players together
 when its last frame is due, so clients play them a turn's span behind receipt,
 evenly, and count a backlog only beyond a whole turn.
 
-Clients send everything but Ready (request 0), Pull (2), Leave (3) and Pause
-(5) in one control request, UPLINK (8), scheduled by the client session
+Clients send everything but Ready (request 0), Pull (2), Leave (3), Pause (5)
+and Speed (9) in one control request, UPLINK (8), scheduled by the client session
 (`adaptive-transport/spec.md` holds the fields and scheduling rules,
 `bandwidth-compaction/spec.md` §7 this encoding):
 
@@ -164,9 +164,10 @@ Clients send everything but Ready (request 0), Pull (2), Leave (3) and Pause
 A varint is unsigned LEB128 in its shortest form, at most 10 bytes, within the
 field's former width (frames u32, milliseconds u16); anything else is
 malformed. Pull is `[2][next varint]`, Pause `[5][request id varint][expected
-epoch varint][paused]`, Error `[6][code][expected varint]` and PauseStatus
-`[8][supported u32][active u32][request id varint][epoch varint][paused][frame
-u32]`.
+epoch varint][paused]`, Speed `[9][request id varint][rate u16]`, Error
+`[6][code][expected varint]`, PauseStatus `[8][supported u32][active u32][request
+id varint][epoch varint][paused][frame u32]` and SpeedStatus `[16][supported
+u32][active u32][request id varint]`.
 
 Flags: bit0 PUSH subscribes or renews push, bit1 PACE, bit2 PROBE asks for a
 Status, bit3 RESTORING keeps the subscription without new records; `link` is
@@ -215,8 +216,8 @@ then per entry a tag byte (kind in bits 0..3; bits 4..5 the frame: same as the
 previous, the next, or a varint delta of at least 2 after the tag; bit 6 a
 BATCH's ID one more than the pack's previous BATCH of its source) and the
 entry's fields: BATCH `[source][batch id varint unless bit 6][len varint][batch]`,
-DEPARTURE `[source][lost 0 or 1]`, PAUSE `[epoch varint][paused][source]`, RATE
-and DESYNC their canonical bytes after the frame. The relay writes the one
+DEPARTURE `[source][lost 0 or 1]`, PAUSE `[epoch varint][paused][source]`, RATE,
+DESYNC and SPEED their canonical bytes after the frame. The relay writes the one
 shortest encoding and the client refuses any other. Each pack decodes alone:
 the client rebuilds each canonical entry, byte for byte, with sequence base plus
 its index and reads it as if it had come alone. Status, Ack, Error and the other
@@ -259,6 +260,28 @@ the unchanged status. Lost markers replay through Pull. Ticket loss does not
 resume a game;
 the last explicit Leave appends a resume marker so the departure tail can finish.
 
+Speed (VERA): any player still in a match sets its game speed for everyone, as
+gamemd's GAMESPEED event does (`EventClass::Execute` type 13, `0x004C794B`).
+Ordering request 9 with request ID 0 and rate 0 advertises support and asks for
+status; a positive ID carries the rate wanted. Every request is answered with
+SpeedStatus, whose request ID is the last the relay holds for the asker: a
+rejoined game numbers its own past it. Each source advertises once its match
+has started. A request takes effect only once every active source has, in a
+started match that is not paused and short of its final frame, for a Game Speed
+rate (90, 60, 45, 30, 20, 15, 12 or 10) no faster than the certificate's and
+other than the speed set, at least 10 seconds after the asker's last change;
+anything else returns the unchanged status, and the game's own limit is gamemd's
+one change per 14 seconds. As for pause, the relay counts the asker before it
+answers, so a status whose supported mask leaves it out means the room never
+changes speed (a federated room), and the game stops asking. An accepted
+request appends `[13][seq][frame][rate LE u16][source]` after the current
+head's frame end. Later frames are due at that rate from then, and pacing
+(below) waits a step before it changes the rate again; it slows the clock under
+the speed set as before, and raises it back to that speed, never faster. The
+journal line counts the changes as `speed_changes`. A relay without request 9
+counts it as malformed and answers nothing, and a game that never asks never
+advertises, so neither side meets a speed marker it cannot read.
+
 Pace: clients report about once a second in the next UPLINK's pace segment,
 once, with no reply: pace 0 keeping up, 1 behind, 2 catching up, the frames run
 in the last second and their recent 90th-percentile simulation tick cost in µs,
@@ -267,7 +290,8 @@ reporter holds the fastest rate its tick cost fits into four fifths of a second
 (legacy reports: nine tenths of what it ran). A fresh behind report (at most 3
 seconds old) from a player who cannot hold the current rate slows the clock to
 the fastest Game Speed rate that player holds, at least one row slower and at
-most two rows below the certificate's rate. When fresh behind reports span two
+most two rows below the game speed players set (Speed, above; the certificate's
+rate until one does). When fresh behind reports span two
 seconds of running fewer frames than the clock, the relay also limits the rate
 to nine tenths of the measured frames per second. This measured capacity can
 hold back a raise for five minutes, unless the player's ticks become at least
@@ -282,8 +306,8 @@ report, and while every tick-cost reporter holds the next faster rate, the clock
 tries one row faster; a slowdown within 30 seconds of a raise doubles that wait,
 up to 5 minutes. Pauses displace these times like the start. Status keeps the
 certificate's rate. A `VO2C` with flags bit 2 (continuous pacing) instead lets
-the clock seal at any whole rate from the certificate's down to 10, a step at
-most every 5 seconds. A reporter's estimate is what its tick cost holds and,
+the clock seal at any whole rate from the game speed players set down to 10, a
+step at most every 5 seconds. A reporter's estimate is what its tick cost holds and,
 while frames wait on it, 90% of what it ran; the relay holds the estimate's low
 point and, once the reporter has kept up for a raise wait (30 seconds, doubled
 by each raise it could not hold up to 2 minutes, reset by a raise that held a
@@ -295,7 +319,7 @@ checksum's frame, less the least such gap while the reporter kept up. A step
 comes only when the aim is 5% or more away: down at most 50%, up all the way,
 at most 25%.
 Its rate markers carry any rate from 10 to 90; each game checks the rate
-against its certificate. In a federated room the coordinator decides from every
+against its certificate and the speed set. In a federated room the coordinator decides from every
 relay's reports (see below). The relay's
 per-minute journal line counts the slowdowns as `slowdowns`, the raises as
 `raises`, and the reports of a player catching up or behind, about a second of

@@ -856,6 +856,8 @@ pub struct OrderingCounts {
     pub slowdowns: u64,
     /// Times the clock tried a faster rate again.
     pub raises: u64,
+    /// VERA: times a player set a match's game speed (README "Speed").
+    pub speed_changes: u64,
     /// Pace reports from a player catching up or behind. Each player reports
     /// once a second, so this is about the seconds players spent catching up.
     pub catching_up_s: u64,

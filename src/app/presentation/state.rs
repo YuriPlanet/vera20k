@@ -361,7 +361,9 @@ pub(crate) struct MatchPresentationState {
     /// values, the speed context and whether the Game Speed row shows.
     /// `game_speed` mirrors the world's speed, which BBB's init reads again
     /// (`app::input::in_game_options`); a moved Game Speed on the menu's Game
-    /// Controls page queues an authoritative transition on close.
+    /// Controls page queues an authoritative transition on close. VERA: under
+    /// the relay's clock it is the speed players set there, and a moved one
+    /// asks the relay (relay README "Speed").
     pub(crate) in_game_options: crate::ui::shell::in_game_options_state::InGameOptionsState,
 }
 

@@ -494,14 +494,16 @@ impl LauncherOptionsLayout {
     /// is whether Game Controls shows its Game Speed row, which gamemd's
     /// `0xBBB` init decides, and `keyboard` whether it holds the Keyboard
     /// button, for a sidebar with no row for one. `window` is the
-    /// one the match shares, which the zoom list depends on. `internet` leaves
-    /// room for FF's own group above the Game Options rows, and leaves out
-    /// Commander Clips, which only a skirmish plays.
+    /// one the match shares, which the zoom list depends on. `internet` (FF)
+    /// leaves out Commander Clips, which only a skirmish plays, and
+    /// `ff_group` leaves room for FF's own group above the Game Options rows,
+    /// which a relay match's menu has none of.
     pub(crate) fn in_game(
         (width, height): (i32, i32),
         column: &[RectPx],
         category: Category,
         internet: bool,
+        ff_group: bool,
         game_speed: bool,
         keyboard: bool,
         window: (u32, u32),
@@ -521,7 +523,7 @@ impl LauncherOptionsLayout {
             controls.extend(ids.map(Control::Button).zip(rows.iter().copied()));
             controls.push((Control::Button(LauncherButton::InGameBack), back));
         }
-        let first_row = if internet && category == Category::Gameplay {
+        let first_row = if ff_group && category == Category::Gameplay {
             IN_GAME_FIRST_ROW_UNDER_FF_GROUP
         } else {
             IN_GAME_FIRST_ROW
@@ -1141,7 +1143,10 @@ impl OptionsDialogState {
                     let base = id.value_base();
                     let position = base + i32::from(self.trackbar_position(id));
                     node.with(Prop::Min, Value::Int(base))
-                        .with(Prop::Max, Value::Int(base + i32::from(id.maximum())))
+                        .with(
+                            Prop::Max,
+                            Value::Int(base + i32::from(self.trackbar_maximum(id))),
+                        )
                         .with(Prop::Step, Value::Int(1))
                         .with(Prop::Pos, Value::Int(position))
                         .with(
@@ -1384,7 +1389,11 @@ impl OptionsDialogState {
     ) -> i32 {
         let range = vera20k_gui::shell::trackbar::TrackbarRange {
             reserve: id.plaque_reserve(),
-            ..vera20k_gui::shell::trackbar::TrackbarRange::new(0, i32::from(id.maximum()), 1)
+            ..vera20k_gui::shell::trackbar::TrackbarRange::new(
+                0,
+                i32::from(self.trackbar_maximum(id)),
+                1,
+            )
         };
         range.thumb_left_in(i32::from(self.trackbar_position(id)), window, scale)
     }
@@ -1910,6 +1919,7 @@ mod tests {
             in_game_menu(size, category, internet).page_column(),
             category,
             internet,
+            internet,
             true,
             true,
             (1920, 1080),
@@ -2079,6 +2089,7 @@ mod tests {
             (800, 600),
             in_game_menu((800, 600), Category::GameControls, false).page_column(),
             Category::GameControls,
+            false,
             false,
             false,
             false,
