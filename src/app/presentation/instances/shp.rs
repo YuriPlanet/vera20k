@@ -813,6 +813,9 @@ pub(crate) fn shp_visitor<'a>(
                     house_color: hc,
                 });
             }
+            // And the finished building's own art, which draws the frame
+            // the build-up ends: kept on its pages, or read, before then.
+            atlas.warm_type(type_str);
         }
         // Mission Unload's war-factory art ([`factory_unload_art`]).
         let unload_art = (entity.category() == EntityCategory::Structure
