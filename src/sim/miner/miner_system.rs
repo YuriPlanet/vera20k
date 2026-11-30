@@ -175,7 +175,7 @@ pub(super) fn build_miner_snapshot(entities: &EntityStore, id: u64) -> Option<Mi
     if !entity.is_harvester() {
         return None;
     }
-    let miner = entity.miner.as_ref()?;
+    let miner = entity.miner()?;
     let cursor = MinerState::from_cursor(entity.mission.handler_state());
     debug_assert!(
         cursor.is_some(),
@@ -205,9 +205,9 @@ pub(super) fn commit_miner_snapshot(substrate: &mut ObjectSubstrate, snap: Miner
         return;
     };
     // The record's own box takes the working copy back; no allocation.
-    match entity.miner.as_deref_mut() {
+    match entity.miner_mut() {
         Some(miner) => *miner = snap.miner,
-        None => entity.miner = Some(Box::new(snap.miner)),
+        None => entity.install_miner(Box::new(snap.miner)),
     }
     entity.mission.set_handler_state(snap.state.cursor());
 }
@@ -233,9 +233,9 @@ pub(crate) fn unit_ai_clear_harvesting(substrate: &mut ObjectSubstrate, id: u64)
                 !entity.death.is_dying()
                     && entity.category() == EntityCategory::Unit
                     && !native_mission_is_harvest(entity)
-                    && entity.miner.as_ref().is_some_and(|miner| miner.harvesting)
+                    && entity.miner().is_some_and(|miner| miner.harvesting)
             })
-            .and_then(|entity| entity.miner.as_mut())
+            .and_then(|entity| entity.miner_mut())
     {
         miner.harvesting = false;
     }
@@ -728,9 +728,9 @@ pub(crate) fn harvest_ore_tick_for_test(
     );
     if let Some(entity) = substrate.entities.get_mut(id) {
         // The record's own box takes the working copy back; no allocation.
-        match entity.miner.as_deref_mut() {
+        match entity.miner_mut() {
             Some(miner) => *miner = snap.miner,
-            None => entity.miner = Some(Box::new(snap.miner)),
+            None => entity.install_miner(Box::new(snap.miner)),
         }
     }
     result.expect("valid Tiberium image in harvest fixture")

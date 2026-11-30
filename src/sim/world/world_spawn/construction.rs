@@ -409,7 +409,7 @@ impl Simulation {
         if let Some(kind) = miner_kind_for_object(obj) {
             let mcfg = MinerConfig::default();
             let storage = obj.storage.max(0) as u16;
-            ge.miner = Some(Box::new(Miner::new(kind, &mcfg, storage)));
+            ge.install_miner(Box::new(Miner::new(kind, &mcfg, storage)));
         }
         // Cargo+114 is independent of Building occupants+684 (Ctor43B8DC).
         if obj.passengers > 0 {

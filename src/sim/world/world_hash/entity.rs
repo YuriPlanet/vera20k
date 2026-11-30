@@ -860,7 +860,7 @@ pub(super) fn hash_entity_owed(
         0u8.hash(hasher);
     }
 
-    if let Some(ref miner) = entity.miner {
+    if let Some(miner) = entity.miner() {
         1u8.hash(hasher);
         // The FSM cursor retired from this block at the substate-
         // authority flip: it is MissionCom.handler_state, folded by

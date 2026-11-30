@@ -387,7 +387,7 @@ pub struct GameEntity {
     pub animation: Option<Animation>,
     /// The harvester's hold, unload and harvest latches, a [`Miner`] that
     /// `sim::miner` owns; construction installs it for a harvester type.
-    pub miner: Option<Box<Miner>>,
+    miner: Option<Box<Miner>>,
     /// `SlaveManagerClass` of an `Enslaves=` master (`TechnoClass+0x2D8`).
     #[serde(default)]
     slave_manager: Option<Box<crate::sim::slave_manager::SlaveManager>>,
@@ -2260,6 +2260,13 @@ impl GameEntity {
         self.spawn_manager.as_deref_mut()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn spawn_manager_mut_for_test(
+        &mut self,
+    ) -> Option<&mut crate::sim::spawn_manager::SpawnManagerState> {
+        self.spawn_manager_mut()
+    }
+
     pub(crate) fn install_spawn_manager(
         &mut self,
         manager: Box<crate::sim::spawn_manager::SpawnManagerState>,
@@ -2280,6 +2287,45 @@ impl GameEntity {
     pub(crate) fn clear_spawn_manager(&mut self) {
         let _ = self.note_names();
         self.spawn_manager = None;
+    }
+
+    /// The harvester state owned by this entity, if any.
+    pub fn miner(&self) -> Option<&Miner> {
+        self.miner.as_deref()
+    }
+
+    pub(crate) fn miner_mut(&mut self) -> Option<&mut Miner> {
+        let _ = self.note_names();
+        self.miner.as_deref_mut()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn miner_mut_for_test(&mut self) -> Option<&mut Miner> {
+        self.miner_mut()
+    }
+
+    pub(crate) fn install_miner(&mut self, miner: Box<Miner>) {
+        let _ = self.note_names();
+        self.miner = Some(miner);
+    }
+
+    pub(crate) fn change_miner_type_binding(
+        &mut self,
+        object: &crate::rules::object_type::ObjectType,
+    ) {
+        let _ = self.note_names();
+        Miner::change_type_binding(&mut self.miner, object);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_miner_for_test(&mut self, miner: Box<Miner>) {
+        self.install_miner(miner);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn clear_miner(&mut self) {
+        let _ = self.note_names();
+        self.miner = None;
     }
 
     /// A VXL/HVA model (true) or an SHP sprite.

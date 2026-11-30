@@ -1365,7 +1365,7 @@ impl SpriteAtlas {
         &self,
         mut objects: impl Iterator<Item = &'a crate::sim::game_entity::GameEntity>,
     ) -> bool {
-        self.harvest_overlay_loaded || !objects.any(|entity| entity.miner.is_some())
+        self.harvest_overlay_loaded || !objects.any(|entity| entity.miner().is_some())
     }
 
     /// Admit one logical key only after its physical rectangle was uploaded.

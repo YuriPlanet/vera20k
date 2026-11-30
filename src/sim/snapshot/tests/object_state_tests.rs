@@ -513,7 +513,7 @@ fn native_tiberium_cargo_identity_roundtrips_and_changes_miner_and_slave_hashes(
         } else {
             let mut miner = Miner::new(MinerKind::War, &MinerConfig::default(), 40);
             miner.set_cargo_for_test(cargo);
-            entity.miner = Some(Box::new(miner));
+            entity.install_miner(Box::new(miner));
         }
         sim.substrate.entities.insert(entity);
         // Native loading resets Scenario RNG to Seed(0). Keep that
@@ -527,7 +527,7 @@ fn native_tiberium_cargo_identity_roundtrips_and_changes_miner_and_slave_hashes(
         let mut cargo = if slave {
             entity.seldom.slave.cargo().to_vec()
         } else {
-            entity.miner.as_ref().unwrap().cargo().to_vec()
+            entity.miner().unwrap().cargo().to_vec()
         };
         assert_eq!(cargo[0].tiberium_type, TiberiumTypeId(2));
         // Same presentation/value/amount; only the native slot differs.
@@ -535,7 +535,7 @@ fn native_tiberium_cargo_identity_roundtrips_and_changes_miner_and_slave_hashes(
         if slave {
             *entity.seldom.slave = crate::sim::slave_manager::SlaveLink::for_test(None, cargo);
         } else {
-            entity.miner.as_mut().unwrap().set_cargo_for_test(cargo);
+            entity.miner_mut().unwrap().set_cargo_for_test(cargo);
         }
         assert_ne!(restored.state_hash(), hash, "slave={slave}");
     }

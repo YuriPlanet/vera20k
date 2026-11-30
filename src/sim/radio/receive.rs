@@ -1930,10 +1930,7 @@ fn unit_prepare_to_dock(
 /// current), queues Harvest and commences it when ready.
 fn unit_run_away(sim: &mut Simulation, unit: u64, rules: &RuleSet, effects: &mut FrameEffects<'_>) {
     let latched_harvester = sim.substrate.entities.get(unit).is_some_and(|entity| {
-        entity
-            .miner
-            .as_ref()
-            .is_some_and(|miner| miner.unload_active())
+        entity.miner().is_some_and(|miner| miner.unload_active())
             && sim
                 .object_type(entity.type_ref(), rules)
                 .is_some_and(|object| object.harvester || object.weeder)

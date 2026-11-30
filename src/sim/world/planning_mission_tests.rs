@@ -748,10 +748,7 @@ fn retail_planned_depot_and_refinery_orders_reach_their_dock_owners() {
                 .is_some_and(|entity| entity.seldom.radio_contacts.slot(0) == Some(target));
             let completed = sim.entities().get(actor).is_some_and(|entity| {
                 if refinery {
-                    entity
-                        .miner
-                        .as_ref()
-                        .is_some_and(|miner| miner.cargo().is_empty())
+                    entity.miner().is_some_and(|miner| miner.cargo().is_empty())
                 } else {
                     entity.health.is_full(rules.object(kind).unwrap().strength)
                 }
@@ -763,7 +760,7 @@ fn retail_planned_depot_and_refinery_orders_reach_their_dock_owners() {
         assert!(docked, "planned Enter must reach dock, refinery={refinery}");
         let actor = sim.entities().get(actor).unwrap();
         if refinery {
-            assert!(actor.miner.as_ref().unwrap().cargo().is_empty());
+            assert!(actor.miner().unwrap().cargo().is_empty());
         } else {
             assert!(actor.health.is_full(rules.object(kind).unwrap().strength));
         }
@@ -935,8 +932,7 @@ fn retail_planned_and_ordinary_harvest_extracts_ore_after_walking() {
                     .entities()
                     .get(actor)
                     .unwrap()
-                    .miner
-                    .as_ref()
+                    .miner()
                     .unwrap()
                     .cargo()
                     .is_empty()
@@ -951,7 +947,7 @@ fn retail_planned_and_ordinary_harvest_extracts_ore_after_walking() {
             );
             let harvests = dock_owner == Some("Americans") || rules.ares();
             assert_eq!(
-                !actor.miner.as_ref().unwrap().cargo().is_empty(),
+                !actor.miner().unwrap().cargo().is_empty(),
                 harvests,
                 "planning={planning}, dock_owner={dock_owner:?}, mission={:?}",
                 actor.mission

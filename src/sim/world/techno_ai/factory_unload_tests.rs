@@ -1202,7 +1202,7 @@ fn original_harvester_and_weeder_primary_controls_use_shared_mission_authority()
                 .entities
                 .get(fixture.product)
                 .unwrap()
-                .miner,
+                .miner(),
         )
         .unwrap();
         fixture
@@ -1225,7 +1225,7 @@ fn original_harvester_and_weeder_primary_controls_use_shared_mission_authority()
                     .entities
                     .get(fixture.product)
                     .unwrap()
-                    .miner
+                    .miner()
             )
             .unwrap(),
             miner,

@@ -776,7 +776,7 @@ impl ObjectRecord {
             // the frame reaches the screen. Only a Structure holds art.
             building_art: entity.building_art.clone(),
             animation: entity.animation,
-            miner: entity.miner.as_deref().map(|miner| Miner {
+            miner: entity.miner().map(|miner| Miner {
                 harvesting_at_rest: miner.harvesting()
                     && !crate::sim::movement::motion_query::is_moving_now(
                         entity,

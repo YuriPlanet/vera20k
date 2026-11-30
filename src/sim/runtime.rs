@@ -1189,7 +1189,7 @@ where
         let miner_count: usize = sim
             .entities()
             .values()
-            .filter(|e| e.miner.is_some())
+            .filter(|e| e.miner().is_some())
             .count();
         log::info!("Miner components attached: {}", miner_count);
     }

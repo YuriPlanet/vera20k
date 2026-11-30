@@ -100,8 +100,7 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
         .entities
         .get_mut(members[0])
         .unwrap()
-        .miner
-        .as_mut()
+        .miner_mut()
         .unwrap()
         .set_cargo_for_test(cargo.clone());
     update_ares_attach_effects(
@@ -172,7 +171,7 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
     );
     assert_eq!(actor.body_facing.rot_per_frame(), 8 << 8);
     assert!(!actor.is_harvester());
-    let storage = actor.miner.as_ref().unwrap();
+    let storage = actor.miner().unwrap();
     assert_eq!(storage.capacity_bales(), 2);
     assert_eq!(
         storage.cargo(),
@@ -440,8 +439,7 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
             .entities()
             .get(members[0])
             .unwrap()
-            .miner
-            .as_ref()
+            .miner()
             .unwrap()
             .cargo(),
         cargo.as_slice()

@@ -872,7 +872,7 @@ fn teleport_warp_matches_the_original_process() {
 /// Full cargo for the return states; state 0 starts empty, as the fixture.
 fn fill(s: &mut Scene, status: u64) {
     let entity = s.sim.substrate.entities.get_mut(s.miner).unwrap();
-    let miner = entity.miner.as_mut().unwrap();
+    let miner = entity.miner_mut().unwrap();
     if status != 0 {
         miner.set_cargo_for_test(vec![
             CargoBale {

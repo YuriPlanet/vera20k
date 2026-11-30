@@ -205,10 +205,7 @@ pub(crate) fn mission_unload(
         return 5;
     }
     // C 0x0073DFBD: the first pass arms the stage and the latch.
-    let unloading = entity
-        .miner
-        .as_ref()
-        .is_some_and(|miner| miner.unload_active);
+    let unloading = entity.miner().is_some_and(|miner| miner.unload_active);
     if !unloading {
         if let Some(entity) = sim.substrate.entities.get_mut(id) {
             entity.restart_native_stage(0, now as i32, 1);
@@ -337,7 +334,7 @@ fn unload_dumping(sim: &mut Simulation, rules: &RuleSet, id: u64) -> i32 {
             .substrate
             .entities
             .get_mut(id)
-            .and_then(|entity| entity.miner.as_mut())
+            .and_then(|entity| entity.miner_mut())
             .and_then(|miner| drain_first_slot(&mut miner.cargo));
         if let Some((slot, bales)) = drained {
             pay_refinery_owner(
@@ -589,10 +586,7 @@ pub(crate) fn per_cell_release_dock_contact(
             && entity.mission.effective() != unload
             && entity.mission.current() != enter
             && entity.mission.queued() != enter
-            && !entity
-                .miner
-                .as_ref()
-                .is_some_and(|miner| miner.unload_active);
+            && !entity.miner().is_some_and(|miner| miner.unload_active);
         let dock = armed
             && entity
                 .seldom
@@ -652,7 +646,7 @@ fn set_unload_latch(
     let Some(entity) = substrate.entities.get_mut(id) else {
         return;
     };
-    if let Some(miner) = entity.miner.as_mut() {
+    if let Some(miner) = entity.miner_mut() {
         miner.unload_active = true;
     }
     entity.seldom.display_type_override.image = image;
@@ -665,7 +659,7 @@ pub(crate) fn clear_unload_latch(substrate: &mut ObjectSubstrate, id: u64) -> bo
     let Some(entity) = substrate.entities.get_mut(id) else {
         return false;
     };
-    let Some(miner) = entity.miner.as_mut() else {
+    let Some(miner) = entity.miner_mut() else {
         return false;
     };
     let was_set = miner.unload_active;

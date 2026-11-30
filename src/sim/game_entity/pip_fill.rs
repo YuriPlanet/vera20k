@@ -33,8 +33,7 @@ impl GameEntity {
     /// Storage per Techno, which both the Harvest missions fill (Unit and
     /// Infantry `Mission_Harvest`) and the pips read.
     pub fn storage_bales(&self) -> &[crate::sim::miner::CargoBale] {
-        self.miner
-            .as_ref()
+        self.miner()
             .map_or_else(|| self.seldom.slave.cargo(), |miner| miner.cargo())
     }
 
@@ -42,7 +41,7 @@ impl GameEntity {
     /// [`Self::storage_bales`] reads. The Full reinforcement fill
     /// (CreateMembers `0x0065DE7B`) is its whole-hold caller.
     pub(crate) fn add_storage_bales(&mut self, bale: crate::sim::miner::CargoBale, amount: u16) {
-        match self.miner.as_mut() {
+        match self.miner_mut() {
             Some(miner) => miner.add_bales(bale, amount),
             None => self.seldom.slave.add_bales(bale, amount),
         }

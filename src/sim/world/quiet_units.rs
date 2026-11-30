@@ -178,7 +178,7 @@ pub(crate) fn rests(
         && entity.pending_entry().is_none()
         && entity.parasite.eater().is_none()
         // UnitClass::AI's harvesting clear.
-        && entity.miner.as_ref().is_none_or(|miner| !miner.harvesting())
+        && entity.miner().is_none_or(|miner| !miner.harvesting())
         // The fire visit's Facing slot has nothing to do.
         && super::unit_post::facing_rests(entity, object.turret_rot, frame)
 }

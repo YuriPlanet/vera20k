@@ -80,10 +80,7 @@ impl Simulation {
         }
         // 4B05B4..4B05CA: a Unit's +6D1 unload-active latch.
         if entity.category() == EntityCategory::Unit
-            && entity
-                .miner
-                .as_ref()
-                .is_some_and(|miner| miner.unload_active())
+            && entity.miner().is_some_and(|miner| miner.unload_active())
         {
             return Ok(false);
         }

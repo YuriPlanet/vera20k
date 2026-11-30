@@ -2994,7 +2994,7 @@ fn harvester_guard_override_requeues_harvest(
     let Some(entity) = entities.get(id) else {
         return false;
     };
-    let Some(miner) = entity.miner.as_ref() else {
+    let Some(miner) = entity.miner() else {
         return false;
     };
     let Some(unit_type) = interner.object_type(entity.type_ref(), rules) else {
