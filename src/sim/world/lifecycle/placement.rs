@@ -202,7 +202,10 @@ impl Simulation {
     /// discovery is left for the world
     /// ([`super::leave_player_discovery`], sim-scale deviation): no
     /// production caller lifts or drops a building, and a building already
-    /// on the map is known to the player its cells showed it to.
+    /// on the map is known to the player its cells showed it to. A body of
+    /// its own rather than a mode of [`Self::mark_entity_put`]: a mode would
+    /// put [`Self::discover_by_player`], which reaches the re-entrant core,
+    /// back in reach of every height write.
     pub(crate) fn mark_entity_put_leaving_discovery(
         &mut self,
         stable_id: u64,

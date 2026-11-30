@@ -419,8 +419,9 @@ pub(crate) fn crate_pickup_due(
 
 /// `CellClass::PickupCrate @ 0x00481A00` for `actor_id` committing to
 /// `cell`. Returns native AL: false only when the sprung trigger killed the
-/// actor or the Unit arm placed its vehicle (`0x00482449`); the movement
-/// hosts then drop the head they were installing.
+/// actor or the Unit arm placed its vehicle (`0x00482449`); the hosts that
+/// pick up at once then drop the head they were installing, while a head
+/// commit that left the pickup for the world keeps its head.
 pub(crate) fn pickup_crate(
     sim: &mut Simulation,
     rules: &RuleSet,

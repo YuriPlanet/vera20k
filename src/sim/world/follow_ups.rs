@@ -228,9 +228,11 @@ pub(crate) enum LocomotorFollowUp {
     /// Sim-scale deviation: gamemd picks the crate up inside the commit and a
     /// false answer drops the head; here the head stays. So a Unit crate's
     /// vehicle lands beside the cell its picker already holds instead of on
-    /// it, and a crate Tag that kills the picker does so after its step; the
-    /// crate's effects land when the host's world caller returns, in the
-    /// same frame.
+    /// it (`0x0048231E`), or, boxed in with no free cell nearby, the crate
+    /// pays money instead (`0x00482454`); a crate Tag that kills the picker
+    /// does so after its step; a bunker's sell release picks up after it
+    /// clears both links and breaks the contact. The crate's effects land
+    /// when the host's world caller returns, in the same frame.
     PickupCrate { id: u64, cell: (i16, i16) },
 }
 

@@ -26,10 +26,13 @@
 //!   refuses. Frequency: Ares EMP; a death counter only on a modded
 //!   `Crashable=` `DeathFrames=` Unit, whose Health of 0 stops the missions
 //!   that would move it. Risk: modded EMP.
-//! - Crates (`CellClass::PickupCrate 0x481A00` at `0x4B405D` and
-//!   `0x4B46E6`) run through [`Simulation::pickup_crate_at`]; a host called
-//!   without the OverlayType table answers as a cell without a crate (the
-//!   native early exit `0x481A39`). Production always binds it.
+//! - Crates (`CellClass::PickupCrate 0x481A00`): the call at `0x4B405D` runs
+//!   through [`Simulation::pickup_crate_at`]; the finalize tail's
+//!   (`0x4B46E6`) is left for the world
+//!   ([`crate::sim::movement::track_host::leave_crate_pickup`], sim-scale
+//!   deviation). Without the OverlayType table either answers as a cell
+//!   without a crate (the native early exit `0x481A39`). Production always
+//!   binds it.
 //! - Terrain blockers retain the actual Object target through the shared
 //!   code-4/5 Override arm (4B3B8D..4B3BE9). The ordinary route must first
 //!   admit that cell; a blocked zone can reject a destination before this arm.

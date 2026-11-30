@@ -967,7 +967,7 @@ impl Run<'_, '_, '_, '_> {
             &sim.substrate.entities,
             &sim.interner,
             &mut sim.production,
-            &mut sim.houses,
+            &sim.houses,
             &sim.power_states,
             self.ctx.rules,
             &removed,

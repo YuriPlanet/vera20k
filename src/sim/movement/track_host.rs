@@ -116,9 +116,10 @@ impl Simulation {
     /// `cell`, as the movement hosts the world reaches call it; its AL.
     /// Without the OverlayType table the cell answers as one without a
     /// crate, native's `0x00481A39` return: a Rust availability gate with no
-    /// native counterpart. The frame's movement hosts bind both, and the
-    /// `Force_Track` callers outside them (the parasite's grapple, the
-    /// bunker's release) take the table the frame's effects carry.
+    /// native counterpart. The frame's movement hosts bind both; the pickups
+    /// a head commit leaves for the world
+    /// ([`crate::sim::world::LocomotorFollowUp::PickupCrate`]) take the
+    /// rules' table when the world applies them.
     pub(crate) fn pickup_crate_at(
         &mut self,
         id: u64,

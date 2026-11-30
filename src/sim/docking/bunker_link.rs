@@ -604,9 +604,11 @@ fn is_release_unit(entities: &EntityStore, unit_id: u64) -> bool {
         .is_some_and(|unit| unit.category() == EntityCategory::Unit)
 }
 
-/// The forced head commits to the bunker's exit cell through the crate pickup
-/// (`Force_Track` 0x4B0D1B, [`Simulation::pickup_crate_at`]) with the frame's
-/// OverlayType table.
+/// The forced head commits to the bunker's exit cell; `Force_Track`'s crate
+/// pickup (0x4B0D1B) is left for the world with the rules' OverlayType table
+/// ([`crate::sim::movement::track_host::leave_crate_pickup`]). Sim-scale
+/// deviation: gamemd picks up inside `Force_Track`, before the sell release
+/// clears both links and breaks the contact; here the pickup follows them.
 fn power_and_force_release(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
