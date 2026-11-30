@@ -256,7 +256,7 @@ impl MenuPageLayout {
     /// Whether this is a wide page, whose panel stands away from the
     /// centred shell.
     pub fn is_wide(&self) -> bool {
-        self.scale != self.scale.centred()
+        self.scale.is_anchored_right()
     }
 
     /// How far a wide page moves its content left, in whole authored

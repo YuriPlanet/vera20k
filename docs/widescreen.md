@@ -65,6 +65,9 @@ These use only their own picture, or keep their original art:
 The campaign scores and loading screens draw their art, map and text on top of
 the picture, so keep the original art at full height in its middle.
 
+A match reads its menus' picture as it starts. If you tick **Widescreen Menus**
+during a match, the picture shows from the next one.
+
 RA2 mode has its own names where its art differs. Campaign uses
 `MenuBackground-Campaign_ra2.png`. The Soviet score looks for
 `MenuBackground-ScoreSoviet_ra2.png` first, then `MenuBackground-ScoreSoviet.png`.

@@ -407,19 +407,12 @@ impl CampaignLayout {
 
     /// VERA: the wide page's one ground behind the slider and its labels.
     pub fn difficulty_ground(&self, menu: &CampaignMenu) -> RectPx {
-        let (mut ground, labels) = match menu.list().map(|list| self.list(list)) {
+        let (slider, labels) = match menu.list().map(|list| self.list(list)) {
             Some(list) => (list.slider, [list.difficulty_label, list.difficulty_value]),
             None => (self.slider, [self.difficulty_label, self.difficulty_value]),
         };
-        for part in labels {
-            let right = (ground.x + ground.w).max(part.x + part.w);
-            let bottom = (ground.y + ground.h).max(part.y + part.h);
-            let (x, y) = (ground.x.min(part.x), ground.y.min(part.y));
-            ground = RectPx::new(x, y, right - x, bottom - y);
-        }
         let pad = (8.0 * self.scale.factor()).round() as i32;
-        let RectPx { x, y, w, h } = ground;
-        RectPx::new(x - pad, y - pad, w + 2 * pad, h + 2 * pad)
+        labels.into_iter().fold(slider, RectPx::union).outset(pad)
     }
 
     /// The window of the emblem in `slot`; `None` where `menu` shows none

@@ -221,6 +221,27 @@ impl SkirmishShellLayout {
         self.warning_monitor.is_some()
     }
 
+    /// VERA: the player rows, their numbers and headings, the player's name
+    /// and the opponents' scrollbar moved `dx` 800x600 pixels across, as both
+    /// wide pages move them.
+    fn shift_player_rows(&mut self, dx: i32) {
+        let rows = &mut self.rows;
+        (rows.ai_type_combos.iter_mut())
+            .chain(&mut rows.side_combos)
+            .chain(&mut rows.start_combos)
+            .chain(&mut rows.team_combos)
+            .chain(&mut self.color_combos)
+            .chain(&mut self.flags)
+            .chain(&mut self.row_numbers)
+            .chain([&mut self.player_name, &mut self.opponent_scrollbar])
+            .for_each(|rect| *rect = rect.translate(dx, 0));
+        for id in (HEADINGS..HEADINGS + 5).chain([0x6A0]) {
+            if let Some(rect) = self.statics.get(id) {
+                self.statics.insert(id, rect.translate(dx, 0));
+            }
+        }
+    }
+
     /// A wide page has the switch between the two, a tile under Setups.
     fn with_layout_switch(mut self) -> Self {
         self.wide = true;
@@ -453,7 +474,7 @@ impl ChooseMapModalLayout {
 
     /// Whether this is VERA's wide page ([`compute_wide_choose_map_layout`]).
     pub fn is_wide(&self) -> bool {
-        self.scale != self.scale.centred()
+        self.scale.is_anchored_right()
     }
 
     /// The width the chooser's background assets are selected by: they exist at
@@ -503,7 +524,7 @@ impl RandomMapSetupLayout {
 
     /// Whether this is VERA's wide page ([`compute_wide_random_map_setup_layout`]).
     pub fn is_wide(&self) -> bool {
-        self.scale != self.scale.centred()
+        self.scale.is_anchored_right()
     }
 
     /// VERA: the one ground behind the wide page's options and what stands
@@ -516,15 +537,9 @@ impl RandomMapSetupLayout {
             .chain(faces)
             .chain(self.advanced_label_rects)
             .chain(self.advanced_control_rects)
-            .chain(Self::UNDER_OPTIONS.map(|id| self.rect(id)))
-            .chain([scrollbar]);
-        let (mut x0, mut y0, mut x1, mut y1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
-        for part in parts {
-            (x0, y0) = (x0.min(part.x), y0.min(part.y));
-            (x1, y1) = (x1.max(part.x + part.w), y1.max(part.y + part.h));
-        }
+            .chain(Self::UNDER_OPTIONS.map(|id| self.rect(id)));
         let pad = (8.0 * self.scale.factor()).round() as i32;
-        RectPx::new(x0 - pad, y0 - pad, x1 - x0 + 2 * pad, y1 - y0 + 2 * pad)
+        parts.fold(scrollbar, RectPx::union).outset(pad)
     }
 
     /// Control `id`'s rect ([`Self::rects`]).
@@ -683,16 +698,7 @@ pub fn compute_wide_layout(screen_w: u32, screen_h: u32) -> Option<SkirmishShell
     let WideFrame { scale, spare, left } = wide_frame(screen_w, screen_h)?;
     let mut page = compute_layout(SHELL_BASE_W as u32, SHELL_BASE_H as u32);
 
-    let dx = left + WIDE_NAME_X - page.player_name.x;
-    let shift = |rect: &mut RectPx| *rect = rect.translate(dx, 0);
-    page.rows.ai_type_combos.iter_mut().for_each(shift);
-    page.rows.side_combos.iter_mut().for_each(shift);
-    page.rows.start_combos.iter_mut().for_each(shift);
-    page.rows.team_combos.iter_mut().for_each(shift);
-    page.color_combos.iter_mut().for_each(shift);
-    page.flags.iter_mut().for_each(shift);
-    shift(&mut page.player_name);
-    shift(&mut page.opponent_scrollbar);
+    page.shift_player_rows(left + WIDE_NAME_X - page.player_name.x);
     for number in &mut page.row_numbers {
         (number.x, number.w) = (left, WIDE_NUMBER_W);
     }
@@ -702,9 +708,6 @@ pub fn compute_wide_layout(screen_w: u32, screen_h: u32) -> Option<SkirmishShell
             page.statics.insert(id, to(rect));
         }
     };
-    for id in (HEADINGS..HEADINGS + 5).chain([0x6A0]) {
-        place(id, &|rect| rect.translate(dx, 0));
-    }
     let options = left + WIDE_OPTIONS_X;
     let first_row = page.rows.side_combos[0].y;
     for (row, id) in (0..).zip([0x54E, 0x693, 0x696, 0x69A, 0x69D]) {
@@ -752,17 +755,8 @@ pub fn compute_wide_panel_map_layout(
     let mut page = compute_layout_for_rows(base_w, base_h, player_rows);
 
     let dx = -(spare / 2);
-    let shift = |rect: &mut RectPx| *rect = rect.translate(dx, 0);
-    page.rows.ai_type_combos.iter_mut().for_each(shift);
-    page.rows.side_combos.iter_mut().for_each(shift);
-    page.rows.start_combos.iter_mut().for_each(shift);
-    page.rows.team_combos.iter_mut().for_each(shift);
-    page.color_combos.iter_mut().for_each(shift);
-    page.flags.iter_mut().for_each(shift);
-    page.row_numbers.iter_mut().for_each(shift);
-    shift(&mut page.player_name);
-    shift(&mut page.opponent_scrollbar);
-    for id in OPTIONS.into_iter().chain(HEADINGS..HEADINGS + 5).chain([0x6A0]) {
+    page.shift_player_rows(dx);
+    for id in OPTIONS {
         if let Some(rect) = page.statics.get(id) {
             page.statics.insert(id, rect.translate(dx, 0));
         }
@@ -1191,7 +1185,7 @@ impl SavedSeedLayout {
     /// Whether this is one of VERA's wide pages ([`compute_wide_saved_seed_layout`],
     /// [`compute_wide_setups_layout`]).
     pub fn is_wide(&self) -> bool {
-        self.scale != self.scale.centred()
+        self.scale.is_anchored_right()
     }
 }
 

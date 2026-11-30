@@ -368,10 +368,12 @@ impl App {
         options_profile: &RetailOptionsProfile,
     ) -> bool {
         let yr_original_style = options_profile.plays_yr_original_style();
+        // VERA: the wide pages' art comes and goes with `[VERA] WideMainMenu=`.
+        let wide = options_profile.wide_main_menu;
         if frontend
             .skirmish_shell_chrome
             .as_ref()
-            .is_some_and(|atlas| atlas.yr_original_style == yr_original_style)
+            .is_some_and(|atlas| atlas.yr_original_style == yr_original_style && atlas.wide == wide)
         {
             return true;
         }
@@ -398,7 +400,10 @@ impl App {
             Vec::new()
         };
         let dialog_background = frontend.shell_dialog_background.clone();
-        let config = crate::util::config::GameConfig::load().ok();
+        // The player's pictures sit beside VERA.INI.
+        let config = wide
+            .then(|| crate::util::config::GameConfig::load().ok())
+            .flatten();
         let started = crate::util::time::Instant::now();
         frontend.skirmish_shell_chrome =
             crate::render::skirmish_shell_chrome::build_skirmish_shell_chrome_atlas(
@@ -410,6 +415,7 @@ impl App {
                 dialog_background
                     .as_ref()
                     .map(|(image, palette)| (image.as_str(), palette.as_str())),
+                wide,
                 config.as_ref().map(|config| config.paths.settings_dir()),
             );
         let ready = frontend.skirmish_shell_chrome.is_some();

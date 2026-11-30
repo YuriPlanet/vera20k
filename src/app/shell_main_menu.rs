@@ -220,6 +220,14 @@ fn game_installation_label(game_files: Option<&std::path::Path>) -> String {
     )
 }
 
+/// VERA: whether the campaign and Cooperative scores show their wide pages in
+/// this window, as their layouts decide (`CampaignScorePage::layout`,
+/// `input::coop_score::layout`).
+fn campaign_score_wide(renderer: &RendererState, frontend: &FrontendState) -> bool {
+    let (w, h) = shell_layout::shell_screen_size(&renderer.gpu);
+    frontend.wide_menus && crate::ui::shell::menu_page::wide_scale(w as i32, h as i32).is_some()
+}
+
 /// What an input handler or poll asks its entry point to run, at the point it
 /// returned ([`App::apply_step`]).
 #[must_use = "a step runs only when App::apply_step applies it"]
@@ -379,6 +387,7 @@ impl App {
                 model.side,
                 shell_layout::art_key_screen_width(&renderer.gpu),
                 art,
+                frontend.wide_menus,
             )
         });
         frontend.campaign_score_page = None;
@@ -442,9 +451,7 @@ impl App {
         process_assets: &ProcessAssets,
         side: i32,
     ) {
-        let (w, h) = shell_layout::shell_screen_size(&renderer.gpu);
-        let wide = frontend.wide_menus
-            && crate::ui::shell::menu_page::wide_scale(w as i32, h as i32).is_some();
+        let wide = campaign_score_wide(renderer, frontend);
         frontend.campaign_score_art = process_assets.manager().and_then(|assets| {
             crate::render::main_menu_shell_chrome::build_campaign_score_art(
                 &renderer.gpu,
@@ -456,6 +463,24 @@ impl App {
                 wide,
             )
         });
+    }
+
+    /// VERA: the open campaign or Cooperative score's art again once the
+    /// window changes between its 4:3 and wide pages, whose SCRT and SCRA
+    /// differ (`build_campaign_score_art`'s `wide`).
+    pub(super) fn sync_campaign_score_art(
+        renderer: &RendererState,
+        frontend: &mut FrontendState,
+        process_assets: &ProcessAssets,
+    ) {
+        let wide = campaign_score_wide(renderer, frontend);
+        let stale = frontend
+            .campaign_score_art
+            .as_ref()
+            .filter(|art| art.wide != wide);
+        if let Some(side) = stale.map(|art| art.side) {
+            Self::prepare_campaign_score_art(renderer, frontend, process_assets, side);
+        }
     }
 
     /// Cooperative `+0xA4`'s campaign end (`0x00471420`): the side's score
@@ -636,6 +661,8 @@ impl App {
         state.match_state.scenario_elapsed_clock.reset();
         state.match_state.input.zoom_level = 1.0;
         state.match_state.input.zoom_target = 1.0;
+        // VERA: the match's menus' picture (`prepare_in_game_pictures`).
+        state.frontend.in_game_pictures = Default::default();
     }
 
     /// The main menu's chrome atlas: built at startup, dropped when a match

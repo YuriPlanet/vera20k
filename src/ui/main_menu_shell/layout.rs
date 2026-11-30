@@ -239,15 +239,11 @@ pub fn compute_layout(screen_w: u32, screen_h: u32) -> MainMenuShellLayout {
 /// the panel, so a box centred over it needs no placing of its own. None in a
 /// window no wider than 4:3.
 pub fn compute_wide_layout(screen_w: u32, screen_h: u32) -> Option<MainMenuShellLayout> {
-    let centred = crate::ui::shell::geom::shell_scale(screen_w as i32, screen_h as i32);
-    let docked = centred.anchored_right();
+    let docked = crate::ui::shell::menu_page::wide_scale(screen_w as i32, screen_h as i32)?;
     let spare = docked.dialog_rect().x;
-    if spare <= 0 {
-        return None;
-    }
     let base = compute_layout(SHELL_BASE_W as u32, SHELL_BASE_H as u32);
     let mut layout = base.scaled_rects(docked);
-    layout.movie = centred.scale_rect(base.movie);
+    layout.movie = docked.centred().scale_rect(base.movie);
     layout.tooltip_line.x -= spare;
     layout.lower_strip.x = 0;
     layout.lower_strip.w = layout.right_panel.top.x;

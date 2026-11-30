@@ -134,6 +134,8 @@ impl App {
                     })
                 })
             });
+        // Freed by Back and the mission's start, so it never outlives a
+        // change of `[VERA] WideMainMenu=`.
         frontend.campaign_art = crate::render::main_menu_shell_chrome::build_campaign_shell_art(
             &renderer.gpu,
             &renderer.batch_renderer,
@@ -141,6 +143,7 @@ impl App {
             small,
             (base.w as u32, base.h as u32),
             ares,
+            frontend.wide_menus,
         );
         let ready = frontend.campaign_art.is_some();
         if !ready {

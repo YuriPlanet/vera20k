@@ -139,12 +139,8 @@ impl RectTable {
     /// none without any.
     pub fn wide_ground(&self, scale: geom::ShellScale) -> Option<RectPx> {
         let pad = (8.0 * scale.factor()).round() as i32;
-        let rects = || self.0.iter().map(|(_, rect)| rect);
-        let x = rects().map(|rect| rect.x).min()? - pad;
-        let y = rects().map(|rect| rect.y).min()? - pad;
-        let right = rects().map(|rect| rect.x + rect.w).max()? + pad;
-        let bottom = rects().map(|rect| rect.y + rect.h).max()? + pad;
-        Some(RectPx::new(x, y, right - x, bottom - y))
+        let ground = RectPx::around(self.0.iter().map(|&(_, rect)| rect))?;
+        Some(ground.outset(pad))
     }
 }
 

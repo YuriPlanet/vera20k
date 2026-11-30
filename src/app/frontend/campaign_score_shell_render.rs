@@ -248,7 +248,7 @@ pub(crate) fn render_campaign_score_page(
     });
     let pictured = matches!(picture, Some(Some(_)));
     frame.wide = picture.map(|picture| {
-        let blurred = || art.map(|art| &art.wide_background);
+        let blurred = || art.and_then(|art| art.wide_background.as_ref());
         picture.unwrap_or_else(|| main_menu::wide_blurred_draws(&layout.page, blurred()))
     });
     if let Some(art) = art {

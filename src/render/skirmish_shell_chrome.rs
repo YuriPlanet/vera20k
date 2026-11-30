@@ -185,6 +185,9 @@ pub struct SkirmishShellChromeAtlas {
     /// Style identity for rebuilding this derived atlas when the Options
     /// preview changes the selected source family.
     pub yr_original_style: bool,
+    /// VERA: whether it holds the wide pages' art above, which it builds only
+    /// while `[VERA] WideMainMenu=` is on; identity like the style.
+    pub(crate) wide: bool,
     /// The setup-family background pair, slot 0 at exactly 640 wide and slot 1
     /// otherwise: shared by offline Skirmish `0x102` and the LAN/WOL pages
     /// `0xBB/0xBC/0xBD/0xC2/0xC9`. YR style selects the Cooperative setup art
@@ -479,6 +482,7 @@ pub fn build_skirmish_shell_chrome_atlas(
     yr_original_style: bool,
     extra_flags: &[String],
     dialog_background: Option<(&str, &str)>,
+    wide: bool,
     settings_dir: Option<&std::path::Path>,
 ) -> Option<SkirmishShellChromeAtlas> {
     let shell = load_palette(assets, "SHELL.PAL")?;
@@ -730,15 +734,12 @@ pub fn build_skirmish_shell_chrome_atlas(
         Need::Optional,
     );
 
+    // VERA: the wide pages' blurred backgrounds and the player's pictures,
+    // only while `[VERA] WideMainMenu=` is on (`wide`); the shell builds the
+    // atlas again when it changes (`App::ensure_skirmish_shell_chrome`).
     let blurred = |label: &str| {
         let piece = art.pieces.iter().find(|piece| piece.label == label)?;
-        let size = (piece.width, piece.height);
-        Some(crate::render::movie_backdrop::MovieBackdrop::still(
-            gpu,
-            batch,
-            &piece.rgba,
-            size,
-        ))
+        wide.then(|| crate::render::movie_backdrop::MovieBackdrop::still(gpu, batch, piece))
     };
     // The picture the 4:3 page shows, in the same order of preference.
     let shell_background = "mnscrnl.shp:shell#0";
@@ -754,7 +755,8 @@ pub fn build_skirmish_shell_chrome_atlas(
     let wide_choose_map_background = blurred("mnscrnlcustomizebattle.shp#0");
     let wide_shell_background = blurred(shell_background);
     let wide_pictures = crate::render::movie_backdrop::PlayerPictures::new(
-        crate::render::movie_backdrop::picture_folder(settings_dir),
+        wide.then(|| crate::render::movie_backdrop::picture_folder(settings_dir))
+            .flatten(),
     );
     let (texture, labels) = art.pack(gpu, batch, "Skirmish shell chrome")?;
     let get = |label: &str| labels.get(label);
@@ -768,6 +770,7 @@ pub fn build_skirmish_shell_chrome_atlas(
         wide_choose_map_background,
         wide_shell_background,
         yr_original_style,
+        wide,
         setup_backgrounds: setup_background_pair(yr_original_style, first, get),
         client_skirmish_background: get("client-skirmish-background"),
         launcher_warning_frames: labels.run("sdwrnanm.shp"),
