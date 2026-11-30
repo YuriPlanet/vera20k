@@ -358,6 +358,13 @@ impl Simulation {
                     house.pending_outcome(self.session.binary_frame() as i32, outcome_policy)
                 })
             };
+            // What the Houses' anims left for the world lands before an outcome
+            // wait can stop the rung, so a save made during the wait holds none
+            // ([`crate::sim::anim_class::AnimFollowUp`]). Every peer applies it
+            // here, whether or not its own player waits.
+            if self.substrate.anims.has_follow_ups() {
+                self.apply_anim_follow_ups(rules, frame_effects);
+            }
             if let Some(kind) = kind {
                 // HouseClass::Update4F860F/4F8736 pumps all preceding Vox
                 // before publishing the request and visiting later Houses.
@@ -482,6 +489,11 @@ impl Simulation {
                 owner,
                 UninitContext::new(rules).with_effects(frame_effects),
             );
+            // What this House's anims left for the world lands before the next
+            // House runs.
+            if self.substrate.anims.has_follow_ups() {
+                self.apply_anim_follow_ups(rules, frame_effects);
+            }
             index += 1;
         }
         Ok(generated)

@@ -125,12 +125,11 @@ pub(crate) fn place_smudge_request(
     overlay_grid: &mut Option<OverlayGrid>,
     smudge_grid_slot: &mut Option<SmudgeGrid>,
     dirty_cells: &mut DirtyCells,
-    u32: u32,
+    binary_frame: u32,
     rules: &RuleSet,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     request: crate::sim::combat::SmudgeSpawnRequest,
 ) -> Option<u64> {
-    let binary_frame = u32;
     let spread_enabled = ore_growth_config.spreads();
     let priority = object_placement_scope_active(object_placement_scope_depth);
     let mut construction = crate::sim::smudge_grid::SmudgeConstruction::new(

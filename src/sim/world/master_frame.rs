@@ -290,6 +290,13 @@ impl Simulation {
                 "pending frame must be resumed before another Logic visit".to_owned(),
             ));
         }
+        // Nothing an anim left for the world waits between frames: the frame's
+        // producers applied theirs, and none runs in the pending-delete drain
+        // or outside a frame ([`crate::sim::anim_class::AnimFollowUp`]).
+        debug_assert!(
+            !self.substrate.anims.has_follow_ups(),
+            "an anim follow-up was left between frames"
+        );
         // The disabled path reads no clock and does not construct a ledger.
         let mut frame_clock = self
             .frame_profiling
@@ -828,11 +835,6 @@ impl Simulation {
             Ok(generated) => generated,
             Err(cursor) => return Ok(FrameTailResult::OutcomeWait(cursor)),
         };
-        // What the Houses' anims left for the world lands before the frame's
-        // sync checksum ([`crate::sim::anim_class::AnimFollowUp`]).
-        if self.substrate.anims.has_follow_ups() {
-            self.apply_anim_follow_ups(rules, effects);
-        }
         issue_generated_frame_commands(
             &self.substrate.entities,
             &self.session,
