@@ -1,5 +1,7 @@
 //! The mission list supplied by an installed client, on the campaign dialog.
-use super::{CAMPAIGN_DIALOG, CAMPAIGN_PAGE, DIFFICULTY_MAX, DIFFICULTY_SLIDER};
+use super::{
+    CAMPAIGN_DIALOG, CAMPAIGN_LIST, CAMPAIGN_PAGE, DIFFICULTY_MAX, DIFFICULTY_SLIDER, LOAD_BUTTON,
+};
 use crate::assets::client_install::ClientCampaign;
 use crate::ui::movies_credits_shell::{family_list_selected, find_family_list};
 use crate::ui::shell::controller::DialogController;
@@ -9,8 +11,8 @@ use crate::ui::shell::page;
 use vera20k_gui::shell::list::list_box_rect;
 use vera20k_gui::{Key, NodeKind, NodeSpec, Prop, Value};
 
-pub(crate) const START: u16 = 0x40E;
-pub(crate) const LIST: u16 = 0x455;
+pub(crate) const START: u16 = LOAD_BUTTON;
+pub(crate) const LIST: u16 = CAMPAIGN_LIST;
 pub(crate) const GROUP: u16 = 0x40C;
 pub(crate) const DIFFICULTY_LABEL: u16 = 0x670;
 

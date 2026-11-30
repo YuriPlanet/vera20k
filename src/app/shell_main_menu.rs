@@ -1340,7 +1340,10 @@ impl App {
         down: Option<bool>,
     ) -> Option<u16> {
         let layout = page.layout(gpu);
-        let enabled = page.enabled(&frontend.single_player_shell_state);
+        let enabled = page.enabled(
+            &frontend.single_player_shell_state,
+            frontend.campaign.as_ref(),
+        );
         // `0x94` routes its pointer itself (`shell_campaign`), with its menu.
         let stock = crate::ui::campaign_shell::CampaignMenu::Stock;
         Self::screen_page_pointer(
@@ -2283,7 +2286,7 @@ impl App {
             Action::NewCampaign => Self::open_campaign_page(
                 &mut state.frontend,
                 &state.persistence.options_profile,
-                &state.process_assets,
+                &mut state.process_assets,
             ),
         }
     }

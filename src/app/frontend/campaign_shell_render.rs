@@ -1,10 +1,12 @@
 //! Render glue for the campaign selection dialog `0x94`
 //! (`ui::campaign_shell`): the dialog paint (background art and right panel),
-//! the faction emblems, their captions, the difficulty slider and its labels,
-//! the heading, monitor, status line and Back.
+//! the faction emblems and their captions or Ares's campaign list with its
+//! heading and summary, the difficulty slider and its labels, the heading,
+//! monitor, status line and the right panel's buttons.
 
 use anyhow::Result;
 
+use crate::app::frontend::main_menu_shell_render::push_list_backing;
 use crate::app::frontend::menu_page_render::{
     FamilyFrame, FamilyPage, encode_family_page, family_art_ready, page_panel_state,
 };
@@ -23,8 +25,10 @@ use crate::render::shell_paint::{
     PARENT_BACKGROUND_DEPTH, PaintLabel, SHELL_TEXT_RGB_ENABLED, STATIC_IMAGE_DEPTH,
     push_entry_crop_scaled, push_entry_scaled,
 };
-use crate::ui::campaign_shell::CampaignShellState;
-use crate::ui::campaign_shell::{CAMPAIGN_PAGE, CampaignLayout, DIFFICULTY_MAX, EMBLEMS};
+use crate::ui::campaign_shell::{
+    CAMPAIGN_LIST, CAMPAIGN_PAGE, CampaignLayout, CampaignMenu, CampaignShellState, DIFFICULTY_MAX,
+    EMBLEMS,
+};
 use crate::ui::shell::geom::ShellAlign;
 use crate::ui::shell::geom::{RectPx, ShellScale, centred_in_window};
 use vera20k_gui::shell::trackbar::TrackbarRange;
@@ -55,21 +59,20 @@ fn push_emblem(
     }
 }
 
-/// The difficulty trackbar (`0x0061D950` paint): the area it saved under
-/// itself, one unit darker, over (w+1)x(h+1); the TRAKGRIP thumb; then the
-/// two bevel boxes (`0x0061E204`, `0x0061E269`) over both.
+/// The difficulty trackbar in its `window` (`0x0061D950` paint): the area it
+/// saved under itself, one unit darker, over (w+1)x(h+1); the TRAKGRIP
+/// thumb; then the two bevel boxes (`0x0061E204`, `0x0061E269`) over both.
 fn push_slider(
     out: &mut Vec<SpriteInstance>,
     art: &CampaignShellArt,
-    layout: &CampaignLayout,
+    (window, scale): (RectPx, ShellScale),
     background_origin: (i32, i32),
     position: i32,
 ) {
-    let scale = layout.scale;
     // The native metrics below (the one-pixel saved area, the 22-pixel thumb and
     // the frame's two-pixel border) are authored numbers: the window maps back
     // first and the art is stretched, so paint and press track the same rail.
-    let slider = scale.base_rect(layout.slider);
+    let slider = scale.base_rect(window);
     if let Some(dark) = art.background_dark {
         push_entry_crop_scaled(
             out,
@@ -98,12 +101,14 @@ fn push_slider(
     }
 }
 
-/// The dialog's own paint and the children it shows.
+/// The dialog's own paint and the children it shows: on Ares's list, the
+/// list's backing in its `window`, with its scrollbar's when it shows one.
 fn campaign_sprites(
     campaign: &Option<CampaignShellState>,
     art: &CampaignShellArt,
     layout: &CampaignLayout,
     children: bool,
+    list_box: Option<(RectPx, Option<RectPx>)>,
 ) -> Vec<SpriteInstance> {
     let mut out = Vec::new();
     let scale = layout.scale;
@@ -131,10 +136,15 @@ fn campaign_sprites(
     push_slider(
         &mut out,
         art,
-        layout,
+        (layout.slider_rect(campaign.menu()), scale),
         background_origin,
         campaign.difficulty(),
     );
+    if let Some((window, bar)) = list_box {
+        let backgrounds = (art.background, art.background_dark);
+        let screen = (layout.page.screen.w, layout.page.screen.h);
+        push_list_backing(&mut out, backgrounds, screen, scale, window, bar);
+    }
     for (slot, frames) in art.emblems.iter().enumerate() {
         let Some(window) = layout.emblem_rect(campaign.menu(), slot) else {
             continue;
@@ -164,10 +174,36 @@ fn campaign_labels<'a>(
         rgb: SHELL_TEXT_RGB_ENABLED,
         path_a_reveal: None,
     };
+    let menu = campaign.menu();
+    if let Some(list) = menu.list() {
+        // updateMenu: the Allied caption heads the list, the Soviet caption,
+        // left-aligned and wrapped, holds the summary that hook 0x52EC18
+        // sets: none (a null text clears the static, 0x00611BC1) until a
+        // campaign with a `Summary` is selected.
+        let list = layout.list(list);
+        let summary = (campaign.listed())
+            .and_then(|index| process_assets.campaigns()?.get(index))
+            .map(crate::rules::campaigns::CampaignDefinition::summary)
+            .filter(|summary| !summary.is_empty())
+            .zip(list.summary)
+            .map(|(key, rect)| label(key, rect, ShellAlign::NONE));
+        let caption = label("GUI:SelectCampaign", list.caption, ShellAlign::H_CENTER);
+        let difficulty = [
+            label("GUI:Difficulty", list.difficulty_label, ShellAlign::NONE),
+            label(
+                campaign.difficulty_label_key(),
+                list.difficulty_value,
+                ShellAlign::H_RIGHT,
+            ),
+        ];
+        return std::iter::once(caption)
+            .chain(difficulty)
+            .chain(summary)
+            .collect();
+    }
     // game.exe RT_DIALOG 0x94 (0x00BBE210) has no emblem caption statics.
     // gamemd.exe has 0x7A7 and 0x7A8 for the Allied and Soviet captions; Ares
     // adds 0x7A9 and 0x7AA and shows each slot's beside its emblem.
-    let menu = campaign.menu();
     let captions = (0..EMBLEMS.len()).filter(|_| !ra2_mode).filter_map(|slot| {
         let caption = menu.campaign(slot)?.caption;
         Some(label(
@@ -240,14 +276,27 @@ pub(crate) fn render_campaign_page(
         .as_ref()
         .expect("ensured before render");
     let title = CAMPAIGN_PAGE.title_key;
-    let mut frame = FamilyFrame::new("Campaign Shell", &layout.page, panel, title).on(
+    let stock = CampaignMenu::Stock;
+    let menu = (frontend.campaign.as_ref()).map_or(&stock, CampaignShellState::menu);
+    let mut frame = FamilyFrame::new("Campaign Shell", layout.page(menu), panel, title).on(
         &frontend.shell_controller,
         page.dialog(),
         &tree,
     );
+    // Ares's list and its node, which the teardown slide leaves blank.
+    let list = menu.list().filter(|_| children).and_then(|list| {
+        let (gui, root) = frame.buttons?;
+        Some((list, gui, root, gui.find_id(root, CAMPAIGN_LIST.into())?))
+    });
+    let list_box = list.map(|(list, gui, _, node)| {
+        let bar = gui
+            .list_geometry(node)
+            .and_then(|geometry| geometry.scrollbar);
+        (layout.list(list).list, bar)
+    });
     frame.under.push(TexturedDraw {
         texture: &art.texture,
-        instances: campaign_sprites(&frontend.campaign, art, &layout, children),
+        instances: campaign_sprites(&frontend.campaign, art, &layout, children, list_box),
     });
     frame.labels = campaign_labels(
         &frontend.campaign,
@@ -256,6 +305,46 @@ pub(crate) fn render_campaign_page(
         children,
         crate::util::ra2_launch::enabled(),
     );
+    if let Some((list, gui, root, node)) = list
+        && let (Some(geometry), Some(view)) = (gui.list_geometry(node), gui.list_view(node))
+    {
+        use crate::app::frontend::skirmish_shell_render::gui_paint::{
+            GuiStyle, paint_gui_ids_into,
+        };
+        // Hook 0x52F00B's rows: each campaign's `Description`; only the
+        // rows the list shows are named.
+        let campaigns = process_assets.campaigns();
+        let shown = view.top..view.top.saturating_add(geometry.visible_rows);
+        let rows_of = |id| {
+            (id == i32::from(CAMPAIGN_LIST)).then(|| {
+                let rows = list.campaigns().iter().take(shown.end).enumerate();
+                rows.map(|(row, &index)| {
+                    let description = (campaigns.and_then(|campaigns| campaigns.get(index)))
+                        .filter(|_| shown.contains(&row))
+                        .map(|campaign| campaign.description(|key| process_assets.csf_text(key)));
+                    (description.unwrap_or_default(), u32::MAX)
+                })
+                .collect()
+            })
+        };
+        let style = GuiStyle {
+            rows_of: Some(&rows_of),
+            ..Default::default()
+        };
+        paint_gui_ids_into(
+            &mut frame.over,
+            &platform.ime,
+            &renderer.bit_font,
+            frontend,
+            match_state,
+            process_assets,
+            gui,
+            root,
+            [CAMPAIGN_LIST],
+            layout.scale,
+            style,
+        );
+    }
     encode_family_page(
         platform,
         renderer,

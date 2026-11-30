@@ -18,8 +18,10 @@
 //! uimd.ini's `[UISettings]` campaign buttons ([`CampaignMenu::ares`]): up
 //! to four, numbered by Ares's slots (`Interface::getSlotIndex`), each with
 //! its own campaign, art, caption, status help and hover sound, placed by
-//! `Interface::updateMenu` ([`CampaignLayout::emblem_rect`]).
+//! `Interface::updateMenu` ([`CampaignLayout::emblem_rect`]). With
+//! `CampaignList=yes` Ares lists the campaigns instead ([`ares_list`]).
 
+pub mod ares_list;
 pub(crate) mod catalog;
 
 use crate::util::time::{Duration, Instant};
@@ -27,9 +29,10 @@ use crate::util::time::{Duration, Instant};
 use crate::rules::ares_ui_settings::{CampaignButton, CampaignButtons};
 use crate::rules::campaigns::CampaignRegistry;
 use crate::ui::shell::descriptor::DialogResourceId;
-use crate::ui::shell::geom::{RectPx, ShellScale, center_offset};
+use crate::ui::shell::geom::{RectPx, ScaledRects, ShellScale, center_offset};
 use crate::ui::shell::layout_data;
 use crate::ui::shell::menu_page::{self, MenuPageButtonSpec, MenuPageLayout, MenuPageSpec};
+use ares_list::{AresCampaignList, ListLayout};
 use vera20k_gui::{NodeKind, NodeSpec, Prop, Value};
 
 pub const CAMPAIGN_DIALOG: DialogResourceId = DialogResourceId(0x0094);
@@ -56,6 +59,11 @@ pub fn emblem_slot(id: u16) -> Option<usize> {
 /// Difficulty trackbar `msctls_trackbar32`.
 pub const DIFFICULTY_SLIDER: u16 = 0x050F;
 pub const BACK_BUTTON: u16 = 0x0686;
+/// Load `0x40E` and the campaign list `0x455`, which gamemd's emblem menu
+/// hides (`0x0052F05C`): Ares's list shows them, and a client's mission
+/// catalog takes their ids.
+pub const LOAD_BUTTON: u16 = 0x040E;
+pub const CAMPAIGN_LIST: u16 = 0x0455;
 
 /// Slider positions `0..=2` (`TBM_SETRANGE 0x20000`, `0x0052F105`).
 pub const DIFFICULTY_MAX: i32 = 2;
@@ -68,7 +76,7 @@ pub const EMBLEM_FRAME_INTERVAL: Duration = Duration::from_millis(100);
 
 /// RT_DIALOG `0x94` right panel: only Back. Load `0x40E` and the campaign list
 /// `0x455` stay hidden while `[0x00A8F7AD]` is clear (`0x0052F05C`), which
-/// nothing in retail sets.
+/// nothing in retail sets; Ares's list shows them ([`ares_list::PAGE`]).
 pub const CAMPAIGN_PAGE: MenuPageSpec = MenuPageSpec {
     dialog: CAMPAIGN_DIALOG,
     title_key: "GUI:CampaignMenu",
@@ -81,8 +89,17 @@ pub const CAMPAIGN_PAGE: MenuPageSpec = MenuPageSpec {
 /// its status help. An emblem takes a press like a button: the proc
 /// captures it (`0x0052EEFA`) and a release on it selects its campaign
 /// (`0x0052F26B`). The slider is a shell trackbar without the value plaque:
-/// the value static `0x670` names the position instead.
+/// the value static `0x670` names the position instead. Ares's list shows
+/// Load, the list and the slider instead of the emblems.
 pub fn nodes(menu: &CampaignMenu) -> NodeSpec {
+    let slider = NodeSpec::new(NodeKind::Trackbar)
+        .id(DIFFICULTY_SLIDER.into())
+        .tooltip("STT:CampaignSliderDifficulty")
+        .with(Prop::Max, Value::Int(DIFFICULTY_MAX))
+        .with(Prop::ShowValue, Value::Bool(false));
+    if let Some(list) = menu.list() {
+        return ares_list::PAGE.nodes().child(list.node()).child(slider);
+    }
     // Every emblem static is built; `CampaignLayout::control_rect` gives a
     // window only to the slots `menu` shows. An Ares emblem with an empty
     // tooltip has no status help (0x6041ED falls through to 0x604120's
@@ -98,11 +115,6 @@ pub fn nodes(menu: &CampaignMenu) -> NodeSpec {
             None => node,
         }
     });
-    let slider = NodeSpec::new(NodeKind::Trackbar)
-        .id(DIFFICULTY_SLIDER.into())
-        .tooltip("STT:CampaignSliderDifficulty")
-        .with(Prop::Max, Value::Int(DIFFICULTY_MAX))
-        .with(Prop::ShowValue, Value::Bool(false));
     CAMPAIGN_PAGE.nodes().children(emblems).child(slider)
 }
 
@@ -206,7 +218,7 @@ pub struct EmblemCampaign<'a> {
     pub tooltip: &'a str,
 }
 
-/// What `0x94`'s emblem slots offer.
+/// What `0x94` offers: its emblem slots' campaigns, or Ares's list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CampaignMenu {
     /// gamemd's emblems: Allied and Soviet, and original RA2's Boot Camp
@@ -218,6 +230,8 @@ pub enum CampaignMenu {
         buttons: CampaignButtons,
         slots: [Option<usize>; 4],
     },
+    /// Ares's campaign list (`CampaignList=yes`), with no emblem.
+    AresList(AresCampaignList),
 }
 
 impl CampaignMenu {
@@ -238,10 +252,18 @@ impl CampaignMenu {
         Self::Ares { buttons, slots }
     }
 
-    /// The Ares button slot `slot` shows; `None` on the stock menu.
+    /// Ares's campaign list, when the menu is one.
+    pub fn list(&self) -> Option<&AresCampaignList> {
+        match self {
+            Self::AresList(list) => Some(list),
+            Self::Stock | Self::Ares { .. } => None,
+        }
+    }
+
+    /// The Ares button slot `slot` shows; `None` on the other menus.
     pub fn ares_button(&self, slot: usize) -> Option<&CampaignButton> {
         match self {
-            Self::Stock => None,
+            Self::Stock | Self::AresList(_) => None,
             Self::Ares { buttons, slots } => buttons.button((*slots.get(slot)?)?),
         }
     }
@@ -261,6 +283,7 @@ impl CampaignMenu {
                 caption: button.subline(),
                 tooltip: button.tooltip(),
             }),
+            Self::AresList(_) => None,
         }
     }
 
@@ -281,6 +304,7 @@ impl CampaignMenu {
                 let index = campaigns.find_index(self.campaign(slot)?.battle)?;
                 Some(campaigns.get(index)?.hover_sound()).filter(|sound| !sound.is_empty())
             }
+            Self::AresList(_) => None,
         }
     }
 }
@@ -342,6 +366,8 @@ fn ares_places(allied: RectPx, soviet_top: i32) -> ([RectPx; 6], [RectPx; 6]) {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CampaignLayout {
     pub page: MenuPageLayout,
+    /// The right panel with Ares's list's Load ([`ares_list::PAGE`]).
+    pub list_page: MenuPageLayout,
     pub allied: RectPx,
     pub soviet: RectPx,
     /// Boot Camp emblem. Only meaningful under `-ra2`; in YR it is a copy of
@@ -387,6 +413,7 @@ impl CampaignLayout {
             CampaignMenu::Ares { slots, .. } => {
                 ares_place(slots, slot).map(|place| self.ares_emblems[place])
             }
+            CampaignMenu::AresList(_) => None,
         }
     }
 
@@ -397,11 +424,39 @@ impl CampaignLayout {
             CampaignMenu::Ares { slots, .. } => {
                 ares_place(slots, slot).map(|place| self.ares_captions[place])
             }
+            CampaignMenu::AresList(_) => None,
+        }
+    }
+
+    /// The right panel `menu` shows: with Load on Ares's list.
+    pub fn page(&self, menu: &CampaignMenu) -> &MenuPageLayout {
+        match menu.list() {
+            Some(_) => &self.list_page,
+            None => &self.page,
+        }
+    }
+
+    /// Ares's list page on this layout's mapping.
+    pub fn list(&self, list: &AresCampaignList) -> ListLayout {
+        ListLayout::new(list).scaled_rects(self.scale)
+    }
+
+    /// The difficulty slider's window.
+    pub fn slider_rect(&self, menu: &CampaignMenu) -> RectPx {
+        match menu.list() {
+            Some(list) => self.list(list).slider,
+            None => self.slider,
         }
     }
 
     /// The window of node `id` (see [`nodes`]).
     pub fn control_rect(&self, menu: &CampaignMenu, id: u16) -> Option<RectPx> {
+        if let Some(list) = menu.list() {
+            let list = self.list(list);
+            return list
+                .control_rect(id)
+                .or_else(|| self.list_page.button_rect(id));
+        }
         match emblem_slot(id) {
             Some(slot) => self.emblem_rect(menu, slot),
             None if id == DIFFICULTY_SLIDER => Some(self.slider),
@@ -424,7 +479,12 @@ const OVERRIDE_MIN_WIDTH: u32 = 800;
 ///   0x670 difficulty value (309,476,141,20).
 /// Captions are not separate overridden statics in RA2; the proc draws them
 /// directly under each emblem, so they sit at the emblem's lower edge.
-fn compute_ra2_layout(page: MenuPageLayout, screen_w: u32, screen_h: u32) -> CampaignLayout {
+fn compute_ra2_layout(
+    page: MenuPageLayout,
+    list_page: MenuPageLayout,
+    screen_w: u32,
+    screen_h: u32,
+) -> CampaignLayout {
     let dx = if screen_w < OVERRIDE_MIN_WIDTH {
         0
     } else {
@@ -440,6 +500,7 @@ fn compute_ra2_layout(page: MenuPageLayout, screen_w: u32, screen_h: u32) -> Cam
     let (ares_emblems, ares_captions) = ares_places(allied, soviet.y);
     CampaignLayout {
         page,
+        list_page,
         allied,
         bootcamp: at(82, 187, 468, 108),
         soviet,
@@ -457,11 +518,12 @@ fn compute_ra2_layout(page: MenuPageLayout, screen_w: u32, screen_h: u32) -> Cam
 
 pub fn compute_layout(screen_w: u32, screen_h: u32) -> CampaignLayout {
     let page = menu_page::compute_layout(&CAMPAIGN_PAGE, screen_w, screen_h);
+    let list_page = menu_page::compute_layout(&ares_list::PAGE, screen_w, screen_h);
     // Original RA2 installs its own control override rects for dialog 0x94;
     // the YR layout_data table does not describe them. Use the native RA2
     // geometry when launched with -ra2.
     if crate::util::ra2_launch::enabled() {
-        return compute_ra2_layout(page, screen_w, screen_h);
+        return compute_ra2_layout(page, list_page, screen_w, screen_h);
     }
     // : 0x00608564..0x006086CF.
     let section = if screen_w < OVERRIDE_MIN_WIDTH {
@@ -480,6 +542,7 @@ pub fn compute_layout(screen_w: u32, screen_h: u32) -> CampaignLayout {
     let (ares_emblems, ares_captions) = ares_places(allied, soviet.y);
     CampaignLayout {
         page,
+        list_page,
         allied,
         soviet,
         // YR has no Boot Camp; keep a valid copy so unconditional readers stay
@@ -499,8 +562,8 @@ pub fn compute_layout(screen_w: u32, screen_h: u32) -> CampaignLayout {
 
 vera20k_gui::scaled_rects!(CampaignLayout {
     [scale]
-    page, allied, soviet, bootcamp, allied_caption, soviet_caption, bootcamp_caption,
-    slider, difficulty_label, difficulty_value, ares_emblems, ares_captions
+    page, list_page, allied, soviet, bootcamp, allied_caption, soviet_caption,
+    bootcamp_caption, slider, difficulty_label, difficulty_value, ares_emblems, ares_captions
 });
 
 /// One emblem static's kind-4 animation (`+0x98` frame, `+0xA8` running).
@@ -565,7 +628,8 @@ impl EmblemAnimation {
 /// (`[0x00A8F7A8]`), the pending hover voice (`[0x00825C20]` with its due
 /// time `[0x00A8F7A0]`), the emblem animations and the slider position its
 /// `WM_HSCROLL` names. Emblems are named by slot ([`EMBLEMS`]). The press
-/// capture (`[0x00A8F7B0]`) and the slider's hold are the gui nodes'.
+/// capture (`[0x00A8F7B0]`), the slider's hold and the list's selection are
+/// the gui nodes'.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CampaignShellState {
     menu: CampaignMenu,
@@ -574,6 +638,9 @@ pub struct CampaignShellState {
     emblems: [EmblemAnimation; 4],
     /// Slider position `0..=DIFFICULTY_MAX`.
     difficulty: i32,
+    /// The registry index of the campaign Ares's list last selected
+    /// (`CampaignExt::lastSelectedCampaign`, which `updateMenu` clears).
+    listed: Option<usize>,
 }
 
 impl CampaignShellState {
@@ -588,12 +655,38 @@ impl CampaignShellState {
             pending_voice: None,
             emblems: [EmblemAnimation::default(); 4],
             difficulty: options_difficulty.clamp(0, DIFFICULTY_MAX),
+            listed: None,
         }
     }
 
     /// What the emblems offer.
     pub fn menu(&self) -> &CampaignMenu {
         &self.menu
+    }
+
+    /// Ares's list selected row `row` (`LBN_SELCHANGE`, hook 0x52EC18): a
+    /// campaign other than the last selected becomes it, and its summary
+    /// shows. Returns that campaign, whose `HoverSound` plays.
+    pub fn list_selected(&mut self, row: usize) -> Option<usize> {
+        let campaign = self.menu.list()?.campaign(row)?;
+        if self.listed == Some(campaign) {
+            return None;
+        }
+        self.listed = Some(campaign);
+        Some(campaign)
+    }
+
+    /// The campaign Ares's list last selected, whose summary shows.
+    pub fn listed(&self) -> Option<usize> {
+        self.listed
+    }
+
+    /// The control the dialog runtime-disables: Ares's Load until the list
+    /// has a selection (hooks 0x52F00B and 0x52EC18).
+    pub fn enabled(&self) -> Option<(u16, bool)> {
+        self.menu
+            .list()
+            .map(|_| (LOAD_BUTTON, self.listed.is_some()))
     }
 
     /// Slider position `0..=DIFFICULTY_MAX` (`TBM_GETPOS`).
@@ -727,6 +820,7 @@ impl CampaignShellState {
 #[cfg(all(test, tests_ui))]
 mod tests {
     use super::*;
+    use crate::rules::ares_ui_settings::CampaignMenuSettings;
 
     fn t0() -> Instant {
         Instant::now()
@@ -972,8 +1066,8 @@ mod tests {
     #[test]
     fn ares_three_campaigns_stand_one_above_two() {
         let uimd = b"[UISettings]\nCampaign3=YURI1\nCampaign3.Image=FSYLG.SHP\n";
-        let buttons = CampaignButtons::from_uimd_bytes(Some(uimd), |_| true);
-        let menu = CampaignMenu::ares(buttons);
+        let settings = CampaignMenuSettings::from_uimd_bytes(Some(uimd), |_| true);
+        let menu = CampaignMenu::ares(settings.buttons);
         let battles: Vec<_> = (0..4)
             .map(|slot| menu.campaign(slot).map(|campaign| campaign.battle))
             .collect();
@@ -997,5 +1091,39 @@ mod tests {
         );
         assert_eq!(layout.control_rect(&menu, SOVIET_EMBLEM), None);
         assert_eq!(layout.control_rect(&menu, FOURTH_EMBLEM), place(328, 364));
+    }
+
+    #[test]
+    fn ares_lists_the_visible_campaigns_and_enables_play_on_a_new_selection() {
+        use crate::rules::ini_parser::IniFile;
+        let mut campaigns = CampaignRegistry::default();
+        let battles = "[Battles]\n1=ALL1\n2=SOV1\n3=TEST1\n4=YURI1\n\
+                       [ALL1]\nCD=1\n[SOV1]\nCD=1\n[TEST1]\nDebugOnly=yes\n[YURI1]\nCD=1\n";
+        let movies = crate::rules::movies::MovieRegistry::default();
+        campaigns.apply_ini(&IniFile::from_str(battles), &movies);
+        let uimd = b"[UISettings]\nCampaignList=yes\nCampaignListSize=2\n";
+        let settings = CampaignMenuSettings::from_uimd_bytes(Some(uimd), |_| true).list;
+        let list = AresCampaignList::new(settings, Some(&campaigns));
+        assert_eq!(list.campaigns(), [0, 1, 3], "TEST1 is DebugOnly");
+        let menu = CampaignMenu::AresList(list);
+
+        // updateMenu at 800x600: three rows (the least) that hold every
+        // campaign, so the list gives the scrollbar 2 pixels.
+        let layout = compute_layout(800, 600);
+        let list = layout.list(menu.list().unwrap());
+        assert_eq!(list.list, RectPx::new(126, 70, 377, 59));
+        assert_eq!(list.slider, RectPx::new(180, 158, 272, 22));
+        assert_eq!(list.difficulty_value, RectPx::new(316, 184, 136, 20));
+        assert_eq!(list.summary, Some(RectPx::new(126, 223, 379, 120)));
+        assert_eq!(layout.control_rect(&menu, ALLIED_EMBLEM), None);
+        assert!(layout.control_rect(&menu, LOAD_BUTTON).is_some());
+
+        let mut state = CampaignShellState::open(1, menu);
+        assert_eq!(state.enabled(), Some((LOAD_BUTTON, false)));
+        assert_eq!(state.list_selected(2), Some(3), "YURI1's sound plays");
+        assert_eq!(state.enabled(), Some((LOAD_BUTTON, true)));
+        assert_eq!(state.list_selected(2), None, "the same campaign is quiet");
+        assert_eq!(state.list_selected(0), Some(0));
+        assert_eq!(state.listed(), Some(0));
     }
 }
