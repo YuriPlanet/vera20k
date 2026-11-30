@@ -33,6 +33,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::ExtModules;
 use crate::sim::ext_modules::ext_module_forbids;
 use crate::sim::ext_modules::module_refuses_production;
+use crate::sim::ext_modules::{ext_module_ignores_prerequisites, module_grants_production};
 use crate::sim::house_state::HouseState;
 use crate::sim::house_tracking::HouseTracking;
 use crate::sim::houses::Houses;
@@ -154,7 +155,14 @@ pub(crate) fn can_build(
     {
         return CanBuild::No;
     }
-    if skip_tech {
+    // VERA extension, RFC 0001 0.3.0: a module's `IgnorePrerequisites` on
+    // this house, or a `ProductionAllowed` answer of 2 for this type, skips
+    // the technology, country and prerequisite gates below as the trainer's
+    // Tech All does, after the bans and refusals above, keeping the limits.
+    if skip_tech
+        || ext_module_ignores_prerequisites(houses, ext_modules, owner)
+        || module_grants_production(houses, triggers, rules, owner, obj)
+    {
         return build_limit(
             entities,
             interner,
@@ -288,6 +296,13 @@ pub(crate) fn buildable_by_player(
     ) == CanBuild::No
     {
         return false;
+    }
+    // RFC 0001 0.3.0: past CanBuild, a module's `IgnorePrerequisites` or
+    // `ProductionAllowed` grant also lifts the player's prerequisites.
+    if ext_module_ignores_prerequisites(houses, ext_modules, owner)
+        || module_grants_production(houses, triggers, rules, owner, obj)
+    {
+        return true;
     }
     let Some(house) = houses.get(&owner) else {
         return false;

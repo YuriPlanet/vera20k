@@ -46,7 +46,11 @@ fn build_time_overrides_replace_cost_and_speed_and_exempt_walls() {
     let rules = rules();
     for (name, base, full) in [("FASTWALL", 900, 900), ("WALL", 900, 450)] {
         let object = rules.object(name).unwrap();
-        assert_eq!(type_build_time(object, &rules), base, "{name}");
+        assert_eq!(
+            type_build_time(object, &rules, &Default::default()),
+            base,
+            "{name}"
+        );
         let inputs = inputs(&rules, object, 100, 0);
         assert_eq!(
             ares_time_to_build(&inputs, object.ares_production()),

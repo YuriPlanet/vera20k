@@ -151,6 +151,7 @@ impl Simulation {
         // no module code runs.
         restore_ext_modules(
             &mut self.substrate.entities,
+            &mut self.houses,
             &mut self.trigger_runtime,
             &mut self.ext_modules,
         )

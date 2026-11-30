@@ -92,6 +92,9 @@ pub(crate) enum LocalEffect {
     Flash { object: u64, frames: i32 },
     /// `ShowMessage`: CSF entry name or text, and its colour.
     Message { text: String, rgb: Option<[f32; 3]> },
+    /// `BeginPlacement`: arm the native placement of the structure tab's
+    /// ready building, as the tab's hotkey does.
+    BeginPlacement { tab: crate::ui::sidebar::SidebarTab },
 }
 
 /// What the app applies after a module call.
@@ -107,6 +110,11 @@ pub(crate) struct LocalEffects {
 pub(crate) struct LocalInputs {
     /// The cell at the camera's centre.
     pub camera_cell: Option<(u16, u16)>,
+    /// The TechnoType ID of the building whose native placement is armed.
+    pub placement: Option<u32>,
+    /// How many placements a click handed to the simulation, and the last
+    /// one's TechnoType ID (`MatchInputState::building_placement_submits`).
+    pub placement_submits: (u32, Option<u32>),
 }
 
 /// One registered hotkey (`RegisterHotkey`).
@@ -143,6 +151,16 @@ pub(crate) struct LocalState {
     /// A replay plays: its command stream is the recording's, so orders and
     /// messages are `Refused` ([`Self::set_playback`]).
     playback: bool,
+    /// The orders the module being called may still send as the player's
+    /// own input (RFC 0001 0.3.0): one per Click, MapClick or Hotkey in the
+    /// event batch it is handling ([`Self::begin_input`]), 0 otherwise.
+    input_orders: u32,
+    /// The armed placement and the submit count last observed
+    /// ([`Self::observe_placement`]).
+    placement: Option<u32>,
+    /// `None` before the first observation: the input owner's count runs
+    /// across matches.
+    placement_submits: Option<u32>,
 }
 
 impl LocalState {
@@ -156,6 +174,9 @@ impl LocalState {
             house_orders: VecDeque::new(),
             messages: [MessageWindow::default(), MessageWindow::default()],
             playback: false,
+            input_orders: 0,
+            placement: None,
+            placement_submits: None,
         }
     }
 
@@ -280,6 +301,18 @@ impl LocalState {
                 let key = std::str::from_utf8(extra)
                     .map_err(|_| Invalid("RegisterHotkey: the key is not UTF-8".into()))?;
                 self.register_hotkey(source, text, key)?
+            }
+            client_action::BEGIN_PLACEMENT => {
+                if self.playback || view.viewer.spectator {
+                    return Ok(Status::Refused);
+                }
+                match ready_building_tab(view, params.id) {
+                    Ok(tab) => {
+                        effects.effects.push(LocalEffect::BeginPlacement { tab });
+                        Status::Ok
+                    }
+                    Err(status) => status,
+                }
             }
             _ => return Err(Invalid(format!("no client action {kind}"))),
         })
@@ -419,6 +452,31 @@ impl LocalState {
 
     /// The local selection this render frame; a change of its members (not
     /// of their order) raises `SelectionChanged` for both modules.
+    /// `PlacementEnded` (appendix 4.6) for both modules: `value` 1 for a
+    /// placement a click handed to the simulation since the last
+    /// observation (counted where it is submitted, so frames the modules
+    /// missed lose none), 0 for an armed placement that went without one.
+    /// A retry arms it again and ends it again.
+    pub(crate) fn observe_placement(&mut self, armed: Option<u32>, submits: (u32, Option<u32>)) {
+        let (count, submitted) = submits;
+        let ended = |id: u32, value: i32| ClientEvent {
+            id: id as i32,
+            value,
+            ..simple_event(client_event::PLACEMENT_ENDED)
+        };
+        if self.placement_submits.is_some_and(|seen| seen != count) {
+            if let Some(id) = submitted.or(self.placement) {
+                self.push_both(ended(id, 1));
+            }
+        } else if let Some(id) = self.placement
+            && armed != Some(id)
+        {
+            self.push_both(ended(id, 0));
+        }
+        self.placement = armed;
+        self.placement_submits = Some(count);
+    }
+
     pub(crate) fn observe_selection(&mut self, selected: &[u64]) {
         let mut sorted = selected.to_vec();
         sorted.sort_unstable();
@@ -440,10 +498,41 @@ impl LocalState {
         }
     }
 
-    /// `client_send_order` (RFC 10, 6i): `Refused` for spectators, unless
-    /// `AutomationAllowed`, and over the limits; otherwise checked like
-    /// `order` ([`check_client_order`]: the command table, only this
-    /// player's units) and queued as the player commands it becomes.
+    /// Lets the module of `source` about to handle `events` send one order
+    /// per player input among them as the player's own (RFC 0001 0.3.0):
+    /// `clicks`, the clicks the tree says were that module's own
+    /// ([`super::tree::UiTree::module_input`]), and one per distinct key
+    /// among its `Hotkey` events, so hotkey names sharing a key give one.
+    /// What a click on a module's button orders is the player's input, as
+    /// a click on the native sidebar is.
+    pub(crate) fn begin_input(&mut self, source: Source, events: &[ClientEvent], clicks: usize) {
+        let hotkeys = &self.hotkeys[source as usize];
+        let mut keys: Vec<u16> = events
+            .iter()
+            .filter(|event| event.kind == client_event::HOTKEY)
+            .filter_map(|event| {
+                let hotkey = hotkeys.get(usize::try_from(event.id).ok()?)?;
+                hotkey.key
+            })
+            .collect();
+        keys.sort_unstable();
+        keys.dedup();
+        self.input_orders = u32::try_from(clicks + keys.len()).unwrap_or(u32::MAX);
+    }
+
+    /// Ends [`Self::begin_input`]: the rest of the frame's orders are
+    /// automation again.
+    pub(crate) fn end_input(&mut self) {
+        self.input_orders = 0;
+    }
+
+    /// `client_send_order` (RFC 10, 6i): `Refused` for spectators; while the
+    /// module handles input events ([`Self::begin_input`]) one order per
+    /// such event goes as the player's input, outside the automation
+    /// limits; otherwise only when `AutomationAllowed` and within the
+    /// limits. Either way checked like `order` ([`check_client_order`]: the
+    /// command table, only this player's units) and queued as the player
+    /// commands it becomes.
     pub(crate) fn send_order(
         &mut self,
         effects: &mut LocalEffects,
@@ -451,7 +540,11 @@ impl LocalState {
         automation_allowed: bool,
         order: &Order,
     ) -> Result<Status, Invalid> {
-        if self.playback || view.viewer.spectator || view.viewer.house == 0 || !automation_allowed {
+        if self.playback || view.viewer.spectator || view.viewer.house == 0 {
+            return Ok(Status::Refused);
+        }
+        let input = self.input_orders > 0;
+        if !input && !automation_allowed {
             return Ok(Status::Refused);
         }
         let sim = &view.runtime.simulation;
@@ -468,13 +561,17 @@ impl LocalState {
             Err(status) => return Ok(status),
         };
         let now = sim.session().binary_frame();
-        if !self.order_allowed(now, checked.house_wide(), checked.units()) {
+        if !input && !self.order_allowed(now, checked.house_wide(), checked.units()) {
             return Ok(Status::Refused);
         }
         let Some(commands) = checked.commands(sim, rules) else {
             return Ok(Status::NotFound);
         };
-        self.record_order(now, checked.house_wide(), checked.units());
+        if input {
+            self.input_orders -= 1;
+        } else {
+            self.record_order(now, checked.house_wide(), checked.units());
+        }
         effects.commands.extend(commands);
         Ok(Status::Ok)
     }
@@ -615,6 +712,43 @@ fn message_rgb(value: i64) -> Result<Option<[f32; 3]>, Invalid> {
 }
 
 /// An event with no reference, ID or data.
+/// The structure tab whose ready building `BeginPlacement` arms: the own
+/// house's factory of building TechnoType `id`'s kind holds it complete.
+/// `Refused` without such a ready building, `NotFound` for a type that is
+/// not a building.
+fn ready_building_tab(
+    view: &ClientView<'_>,
+    id: i32,
+) -> Result<crate::ui::sidebar::SidebarTab, Status> {
+    use crate::rules::object_type::ObjectCategory;
+    use crate::sim::production::ProductionCategory;
+    use crate::ui::sidebar::SidebarTab;
+    let sim = &view.runtime.simulation;
+    let rules = &view.runtime.resources.rules;
+    let object = usize::try_from(id)
+        .ok()
+        .and_then(|id| rules.all_objects().nth(id))
+        .filter(|object| object.category == ObjectCategory::Building)
+        .ok_or(Status::NotFound)?;
+    let owner = usize::try_from(view.viewer.house & ((1 << 47) - 1))
+        .ok()
+        .and_then(|index| sim.houses().order().get(index).copied())
+        .ok_or(Status::Refused)?;
+    let category = crate::sim::production::category_for_object(object);
+    let tab = match category {
+        ProductionCategory::Building => SidebarTab::Building,
+        ProductionCategory::Defense => SidebarTab::Defense,
+        _ => return Err(Status::NotFound),
+    };
+    let ready = sim
+        .production()
+        .factories()
+        .view(owner, category)
+        .and_then(|factory| factory.complete_object())
+        .is_some_and(|held| sim.interner().get(&object.id) == Some(held.type_id));
+    if ready { Ok(tab) } else { Err(Status::Refused) }
+}
+
 fn simple_event(kind: i32) -> ClientEvent {
     ClientEvent {
         kind,
@@ -861,6 +995,19 @@ pub(crate) fn apply(effects: LocalEffects, state: &mut AppState) {
             LocalEffect::Message { text, rgb } => {
                 crate::app::input::messages::post_module_message(state, &text, rgb);
             }
+            LocalEffect::BeginPlacement { tab } => {
+                crate::app::input::dispatch::place_ready_building_for_tab(
+                    &state.platform,
+                    &state.renderer,
+                    &state.diag,
+                    &state.frontend,
+                    &mut state.match_state,
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                    &state.persistence,
+                    tab,
+                );
+            }
         }
     }
     if effects.commands.is_empty() {
@@ -1043,6 +1190,58 @@ mod tests {
         );
     }
 
+    /// An armed placement that goes raises one `PlacementEnded` for its
+    /// type, 1 when handed to the simulation, 0 when cancelled.
+    #[test]
+    fn a_placement_that_ends_raises_placement_ended() {
+        let mut local = LocalState::new();
+        local.observe_placement(Some(40), (0, None));
+        local.observe_placement(Some(40), (0, None));
+        local.observe_placement(None, (1, Some(40)));
+        local.observe_placement(Some(41), (1, Some(40)));
+        local.observe_placement(None, (1, Some(40)));
+        // Armed, placed and armed again between two observations.
+        local.observe_placement(Some(42), (1, Some(40)));
+        local.observe_placement(Some(42), (2, Some(42)));
+        let mut events = Vec::new();
+        local.take_events(Source::Mod, &mut events);
+        let ended: Vec<_> = events.iter().map(|e| (e.kind, e.id, e.value)).collect();
+        let kind = client_event::PLACEMENT_ENDED;
+        assert_eq!(ended, [(kind, 40, 1), (kind, 41, 0), (kind, 42, 1)]);
+    }
+
+    /// A batch lets one order per own click (counted by the tree) and per
+    /// distinct hotkey key go as input; the grant ends with the batch.
+    #[test]
+    fn input_events_grant_one_order_each() {
+        let mut local = LocalState::new();
+        // Two hotkey names on one key give one order.
+        assert_eq!(
+            local.register_hotkey(Source::Mod, "a", "Ctrl+Alt+K"),
+            Ok(Status::Ok)
+        );
+        assert_eq!(
+            local.register_hotkey(Source::Mod, "b", "Ctrl+Alt+K"),
+            Ok(Status::Ok)
+        );
+        let hotkey = |id| ClientEvent {
+            id,
+            ..simple_event(client_event::HOTKEY)
+        };
+        local.begin_input(
+            Source::Mod,
+            &[
+                hotkey(0),
+                hotkey(1),
+                simple_event(client_event::SELECTION_CHANGED),
+            ],
+            2,
+        );
+        assert_eq!(local.input_orders, 3);
+        local.end_input();
+        assert_eq!(local.input_orders, 0);
+    }
+
     #[test]
     fn events_wait_past_the_frame_cap_and_the_backlog_is_bounded() {
         let mut local = LocalState::new();
@@ -1174,6 +1373,8 @@ mod tests {
         let prop = |name| vera20k_wasm_ext::property_id(name).unwrap();
         let inputs = LocalInputs {
             camera_cell: Some((12, 34)),
+            placement: None,
+            placement_submits: (0, None),
         };
         assert_eq!(
             local.global_get(&inputs, player(9), camera, prop("Cell")),

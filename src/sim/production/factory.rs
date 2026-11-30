@@ -552,18 +552,41 @@ pub fn ares_type_build_time(cost: i32, build_speed: NativeF64Bits) -> i32 {
 
 /// TechnoType vt+0x88 for `obj`: [`type_base_build_time`], or when Ares plays
 /// [`ares_type_build_time`] over its `BuildTime.Cost`/`BuildTime.Speed`.
-pub fn type_build_time(obj: &ObjectType, rules: &RuleSet) -> i32 {
+/// `live` holds the `BuildSpeed=` in force (`live_rules`).
+pub fn type_build_time(
+    obj: &ObjectType,
+    rules: &RuleSet,
+    live: &crate::sim::production::LiveProductionRules,
+) -> i32 {
+    let build_speed = live.build_speed(rules);
     if rules.ares_form() {
         let ext = obj.ares_production();
         ares_type_build_time(
             ext.build_time_cost().unwrap_or(obj.cost),
-            ext.build_time_speed()
-                .unwrap_or(rules.production.build_speed),
+            ext.build_time_speed().unwrap_or(build_speed),
         )
     } else {
-        type_base_build_time(obj.cost, rules.production.build_speed)
+        type_base_build_time(obj.cost, build_speed)
     }
 }
+
+/// A factory category's bit in a Wasm module's factory-kind mask, the
+/// `Factory.<Kind>` order of [`vera20k_wasm_ext::FACTORY_KINDS`] (Building,
+/// Defense, Infantry, Vehicle, Naval, Aircraft).
+pub(crate) const fn factory_kind_bit(category: ProductionCategory) -> u8 {
+    1 << match category {
+        ProductionCategory::Building => 0,
+        ProductionCategory::Defense => 1,
+        ProductionCategory::Infantry => 2,
+        ProductionCategory::Vehicle => 3,
+        ProductionCategory::Ship => 4,
+        ProductionCategory::Aircraft => 5,
+    }
+}
+
+/// Every factory kind: [`FactoryEdit::complete_now`] for all of a house's
+/// builds.
+pub(crate) const ALL_FACTORY_KINDS: u8 = 0b11_1111;
 
 /// Resume4C9EEF and GetRate4C9FC0 share the signed total/54 clamp.
 fn build_step_rate(time_to_build: i32) -> u16 {
@@ -724,15 +747,28 @@ pub(super) fn object_time_to_build(
     interner: &StringInterner,
     houses: &crate::sim::houses::Houses,
     power_states: &PowerStates,
+    live: &crate::sim::production::LiveProductionRules,
     rules: &RuleSet,
     owner: InternedId,
     obj: &ObjectType,
 ) -> i32 {
-    let inputs = time_to_build_inputs(interner, houses, power_states, rules, owner, obj);
-    if rules.ares_form() {
+    let inputs = time_to_build_inputs(interner, houses, power_states, live, rules, owner, obj);
+    let time = if rules.ares_form() {
         ares_time_to_build(&inputs, obj.ares_production())
     } else {
         time_to_build(&inputs)
+    };
+    // VERA extension, RFC 0001 0.3.0: the owner's Wasm module
+    // `BuildTimeMultiplier` (Q16.16) scales the finished time, truncated
+    // (the 54-step rate clamp still makes one frame per step the fastest);
+    // without a modifier the native time is kept bit for bit.
+    let factor = houses
+        .get(&owner)
+        .map_or(1 << 16, |house| house.module_build_time_factor());
+    if factor == 1 << 16 {
+        time
+    } else {
+        (i64::from(time) * factor >> 16).clamp(0, i64::from(i32::MAX)) as i32
     }
 }
 
@@ -740,11 +776,13 @@ pub(super) fn object_time_to_build(
 /// and type fields, the owner's country multiplier (`0x0050C0A0`), power
 /// (House `+0x53A4`/`+0x53A8`) and factory count (`GetFactoryCount @
 /// 0x00500910`, called at `0x006F48CF` with the object's class and, for a
-/// unit, its type's `Naval=`).
+/// unit, its type's `Naval=`). `BuildSpeed=` and `BuildTimeMultiplier=`
+/// are the values in force (`live_rules`).
 pub(super) fn time_to_build_inputs(
     interner: &StringInterner,
     houses: &crate::sim::houses::Houses,
     power_states: &PowerStates,
+    live: &crate::sim::production::LiveProductionRules,
     rules: &RuleSet,
     owner: InternedId,
     obj: &ObjectType,
@@ -761,9 +799,9 @@ pub(super) fn time_to_build_inputs(
         .map_or(0, |house| house.tracking().factory_count(slot));
     TimeToBuildInputs {
         cost: obj.cost,
-        build_speed: rules.production.build_speed,
+        build_speed: live.build_speed(rules),
         country_multiplier,
-        build_time_multiplier: obj.build_time_multiplier,
+        build_time_multiplier: live.build_time_multiplier(obj),
         power_output,
         power_drain,
         low_power_penalty: rules.production.low_power_penalty_modifier,
@@ -785,6 +823,7 @@ pub(super) fn held_time_to_build(
     interner: &StringInterner,
     houses: &crate::sim::houses::Houses,
     power_states: &PowerStates,
+    live: &crate::sim::production::LiveProductionRules,
     rules: &RuleSet,
     held: &PendingObject,
 ) -> i32 {
@@ -796,6 +835,7 @@ pub(super) fn held_time_to_build(
                     interner,
                     houses,
                     power_states,
+                    live,
                     rules,
                     entity.owner(),
                     object,
@@ -914,6 +954,7 @@ impl<'a> FactoryView<'a> {
                 &sim.interner,
                 &sim.houses,
                 &sim.power_states,
+                sim.production.live_rules(),
                 rules,
                 held,
             )
@@ -1750,21 +1791,31 @@ impl FactoryEdit<'_> {
         }
     }
 
-    /// Optional developer fast-forward through the existing payment/completion
-    /// owner. Held/paused factories stay held; delivery still runs normally.
-    #[cfg(feature = "debug-tools")]
-    pub(super) fn debug_complete(
+    /// Instant production, VERA-only (the developer trainer's Instant Build
+    /// and a Wasm module's `InstantProduction`, RFC 0001 appendix 7.5): the
+    /// owner's running builds of the factory kinds in `kinds` (bits in
+    /// [`vera20k_wasm_ext::FACTORY_KINDS`] order, [`factory_kind_bit`])
+    /// finish this frame, every remaining step paid through the existing
+    /// payment/completion owner (`advance_one_step`). Held/paused factories
+    /// stay held, a short wallet puts the build on hold as a step would, and
+    /// delivery still runs normally.
+    pub(super) fn complete_now(
         &mut self,
         houses: &mut crate::sim::houses::Houses,
         frame: u32,
         owner: InternedId,
+        kinds: u8,
     ) {
         let registry = &mut *self.registry;
         for (_, holder) in &registry.construction_order {
             let Some(factory) = registry.factories.get_mut(holder) else {
                 continue;
             };
-            if factory.owner != owner || factory.object.is_none() || factory.suspended {
+            if factory.owner != owner
+                || factory.object.is_none()
+                || factory.suspended
+                || kinds & factory_kind_bit(factory.category) == 0
+            {
                 continue;
             }
             let Some(house) = houses.get_mut(&owner) else {
@@ -2306,6 +2357,7 @@ mod tests {
                 &sim.interner,
                 &sim.houses,
                 &sim.power_states,
+                sim.production.live_rules(),
                 &rules,
                 owner,
                 rules.object("PENDING").unwrap(),
@@ -3416,9 +3468,8 @@ mod tests {
             "land Unit independently binds HouseClass Primary_ForVehicles"
         );
     }
-    #[cfg(feature = "debug-tools")]
     #[test]
-    fn debug_completion_preserves_payment_and_explicit_hold() {
+    fn complete_now_preserves_payment_and_explicit_hold() {
         let owner = InternedId::from_index(1);
         let mut reg = reg_with(owner, ProductionCategory::Infantry, armed_factory(540));
         let mut houses = crate::sim::houses::Houses::default();
@@ -3429,7 +3480,8 @@ mod tests {
             .get_mut(&FactoryHolder::House(owner, ProductionCategory::Infantry))
             .unwrap()
             .suspended = false;
-        reg.edit().debug_complete(&mut houses, 10, owner);
+        reg.edit()
+            .complete_now(&mut houses, 10, owner, ALL_FACTORY_KINDS);
         assert_eq!(
             reg.view(owner, ProductionCategory::Infantry)
                 .unwrap()
@@ -3447,12 +3499,139 @@ mod tests {
         let mut held = armed_factory(540);
         held.suspended = true;
         let mut reg = reg_with(owner, ProductionCategory::Infantry, held);
-        reg.edit().debug_complete(&mut houses, 10, owner);
+        reg.edit()
+            .complete_now(&mut houses, 10, owner, ALL_FACTORY_KINDS);
         assert_eq!(
             reg.view(owner, ProductionCategory::Infantry)
                 .unwrap()
                 .progress,
             0
         );
+    }
+
+    /// Instant production (the trainer's Instant Build, a module's
+    /// `InstantProduction`) finishes the running build of a kind in its
+    /// mask, paying every step, and leaves the other kinds alone.
+    #[test]
+    fn complete_now_finishes_only_the_kinds_in_its_mask() {
+        let owner = InternedId::from_index(1);
+        let infantry = ProductionCategory::Infantry;
+        let mut reg = reg_with(owner, infantry, armed_factory(540));
+        let mut houses = [crate::sim::house_state::HouseState::new(
+            owner, 0, None, true, 1000, 10,
+        )]
+        .into_iter()
+        .collect::<crate::sim::houses::Houses>();
+        let holder = FactoryHolder::House(owner, infantry);
+        reg.edit().complete_now(
+            &mut houses,
+            7,
+            owner,
+            factory_kind_bit(ProductionCategory::Vehicle),
+        );
+        assert_eq!(reg.factories[&holder].progress, 0);
+        reg.edit()
+            .complete_now(&mut houses, 7, owner, factory_kind_bit(infantry));
+        assert_eq!(reg.factories[&holder].progress, PRODUCTION_STEPS);
+        assert_eq!(reg.factories[&holder].balance, 0);
+        assert_eq!(houses[&owner].economy().credits(), 1000 - 540);
+    }
+
+    /// A house's module `BuildTimeMultiplier` scales the finished
+    /// Time_To_Build, truncating; without one the native time stands.
+    #[test]
+    fn a_module_build_time_factor_scales_the_finished_time() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::sim::house_state::HouseState;
+        use crate::sim::world::Simulation;
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nBuildSpeed=.7\n[Countries]\n0=Americans\n\
+             [Americans]\nSide=GDI\n[VehicleTypes]\n0=PENDING\n\
+             [PENDING]\nCost=1000\nStrength=100\n",
+        ))
+        .unwrap();
+        let mut sim = Simulation::with_seed(31);
+        let owner = sim.interner.intern("Americans");
+        sim.houses
+            .register(HouseState::new(owner, 0, Some(owner), true, 5000, 10));
+        let object = rules.object("PENDING").unwrap();
+        let time = |sim: &Simulation| {
+            object_time_to_build(
+                &sim.interner,
+                &sim.houses,
+                &sim.power_states,
+                sim.production.live_rules(),
+                &rules,
+                owner,
+                object,
+            )
+        };
+        let native = time(&sim);
+        assert!(native > 0);
+        sim.houses
+            .get_mut(&owner)
+            .unwrap()
+            .set_module_build_time(Some(0x4CCD));
+        assert_eq!(time(&sim), (i64::from(native) * 0x4CCD >> 16) as i32);
+        sim.houses
+            .get_mut(&owner)
+            .unwrap()
+            .set_module_build_time(None);
+        assert_eq!(time(&sim), native);
+    }
+
+    /// A live `BuildSpeed=` and `BuildTimeMultiplier=` reach the
+    /// Time_To_Build inputs, read by the native readers; writing the reader
+    /// value back leaves no live value.
+    #[test]
+    fn live_rules_feed_the_time_to_build_inputs() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::sim::house_state::HouseState;
+        use crate::sim::production::{LiveProductionRules, LiveWrite};
+        use crate::sim::world::Simulation;
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nBuildSpeed=.7\n[Countries]\n0=Americans\n\
+             [Americans]\nSide=GDI\n[VehicleTypes]\n0=PENDING\n\
+             [PENDING]\nCost=1000\nStrength=100\n",
+        ))
+        .unwrap();
+        let mut sim = Simulation::with_seed(31);
+        let owner = sim.interner.intern("Americans");
+        sim.houses
+            .register(HouseState::new(owner, 0, Some(owner), true, 5000, 10));
+        let object = rules.object("PENDING").unwrap();
+        let mut live = LiveProductionRules::default();
+        assert_eq!(
+            live.write(&rules, "general", "buildspeed", "0.1"),
+            LiveWrite::Written
+        );
+        assert_eq!(
+            live.write(&rules, "pending", "BuildTimeMultiplier", "0.5"),
+            LiveWrite::Written
+        );
+        assert_eq!(
+            live.write(&rules, "General", "Cost", "1"),
+            LiveWrite::NotAllowed
+        );
+        assert_eq!(
+            live.write(&rules, "NOSUCH", "BuildTimeMultiplier", "1"),
+            LiveWrite::NoSuchType
+        );
+        let inputs = time_to_build_inputs(
+            &sim.interner,
+            &sim.houses,
+            &sim.power_states,
+            &live,
+            &rules,
+            owner,
+            object,
+        );
+        // The rules load's own reader, whose ReadDouble rounds as gamemd's.
+        let read = RuleSet::from_ini(&IniFile::from_str("[General]\nBuildSpeed=0.1\n")).unwrap();
+        assert_eq!(inputs.build_speed, read.production.build_speed);
+        assert_eq!(inputs.build_time_multiplier.bits(), 0.5f32.to_bits());
+        live.write(&rules, "General", "BuildSpeed", ".7");
+        live.write(&rules, "PENDING", "BuildTimeMultiplier", "1");
+        assert!(live.is_empty());
     }
 }

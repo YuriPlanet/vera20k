@@ -824,6 +824,7 @@ impl Simulation {
                     &mut self.production,
                     &self.session,
                     &self.debug_tools,
+                    &self.ext_modules,
                     &mut self.houses,
                 );
                 #[cfg(any(test, feature = "test-support"))]

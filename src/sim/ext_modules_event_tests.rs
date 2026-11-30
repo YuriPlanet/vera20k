@@ -411,7 +411,12 @@ fn modifier_count_poll_reads_only_its_origin_and_counts_zero_additions() {
         };
         sim.ext_modules
             .modifiers
-            .insert(&mut sim.substrate.entities, handle, modifier)
+            .insert(
+                &mut sim.substrate.entities,
+                &mut sim.houses,
+                handle,
+                modifier,
+            )
             .unwrap();
         handle
     };
@@ -434,7 +439,7 @@ fn modifier_count_poll_reads_only_its_origin_and_counts_zero_additions() {
     let sim = &mut scene.runtime.simulation;
     sim.ext_modules
         .modifiers
-        .remove(&mut sim.substrate.entities, handle)
+        .remove(&mut sim.substrate.entities, &mut sim.houses, handle)
         .unwrap();
     ticks(&mut scene, 2);
     assert_eq!(received(&scene), 2, "removal returns the count to zero");
