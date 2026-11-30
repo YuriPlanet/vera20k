@@ -309,6 +309,7 @@ impl RulesPassProcessor {
                     retained.read_fake_of(|key| self.resolve_existing_techno_type_from(raw, key));
                     if family == RulesTypeFamily::Building {
                         retained.read_building_storage(raw);
+                        retained.read_enemy_ui_name(raw);
                     }
                     if family == RulesTypeFamily::Aircraft {
                         retained.read_crash_spin(raw);

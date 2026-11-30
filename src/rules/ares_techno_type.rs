@@ -1176,12 +1176,7 @@ impl AresTechnoTypeRules {
         self.read_manual_passenger_controls(section);
         self.read_no_self_guard_area(section);
         // Nullable<CSFText> 1003F6B0: a nonempty value sets the label.
-        self.presentation.enemy_ui_name = section.read_string_with(
-            "EnemyUIName",
-            2048,
-            self.presentation.enemy_ui_name.take(),
-            |_, label| Some(crate::rules::ini_value::truncate_native_bytes(label, 31).to_owned()),
-        );
+        self.read_enemy_ui_name(section);
         // After the Bounty.*, Promote.* and FactoryPlant keys: the tunnel
         // anims (DigInSound/DigOutSound bind with the other sounds).
         for (slot, key) in ["DigIn", "DigOut"].into_iter().enumerate() {
@@ -1293,6 +1288,15 @@ impl AresTechnoTypeRules {
     }
 
     /// P1 TechnoTypeExt 0x1003FC8E..0x1003FC9F retains the +0x4C8 byte.
+    pub(crate) fn read_enemy_ui_name(&mut self, section: &IniSection) {
+        self.presentation.enemy_ui_name = section.read_string_with(
+            "EnemyUIName",
+            2048,
+            self.presentation.enemy_ui_name.take(),
+            |_, label| Some(crate::rules::ini_value::truncate_native_bytes(label, 31).to_owned()),
+        );
+    }
+
     pub(crate) fn read_no_self_guard_area(&mut self, section: &IniSection) {
         self.residual.no_self_guard_area =
             section.read_ares_bool("NoSelfGuardArea", self.residual.no_self_guard_area);

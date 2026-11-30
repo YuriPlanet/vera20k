@@ -318,7 +318,7 @@
 <section class="category-card kind-difference" id="ares-index-difference" aria-labelledby="category-difference">
 <div class="category-card-heading">
 <h3 id="category-difference"><a href="#ares-differences">一、行为有差异</a></h3>
-<span class="category-count">11 项 · 11 项已核</span>
+<span class="category-count">10 项 · 10 项已核</span>
 </div>
 <p>功能可用，且在结果、默认值、限制或操作路径上与 Ares 有可说明的区别。</p>
 <details class="category-directory"><summary>浏览行为有差异条目</summary>
@@ -330,7 +330,6 @@
 <li><a class="entry-link kind-difference" href="#ares-entry-difference-095"><code>[Weapon]</code>：伊文炸弹图像选帧</a></li>
 <li><a class="entry-link kind-difference" href="#ares-entry-difference-099"><code>[Weapon]</code>：出售时炸弹摧毁目标</a></li>
 <li><a class="entry-link kind-difference" href="#ares-entry-difference-110"><code>[BuildingType]</code>：废墟占地不同</a></li>
-<li><a class="entry-link kind-difference" href="#ares-entry-difference-162"><code>[BuildingType]</code>：观察者看到的建筑名称</a></li>
 <li><a class="entry-link kind-difference" href="#ares-entry-difference-169">遭遇战：单人开局</a></li>
 <li><a class="entry-link kind-difference" href="#ares-entry-difference-177"><code>[Projectile]</code> 与 <code>artmd.ini [Animation]</code>：<code>IsVeins</code> 图像的自定义色盘</a></li>
 <li><a class="entry-link kind-difference" href="#ares-entry-difference-150"><code>[VehicleType]</code>：IFV 的维修语音</a></li>
@@ -340,7 +339,7 @@
 <section class="category-card kind-supported" id="ares-index-already-supported" aria-labelledby="category-already-supported">
 <div class="category-card-heading">
 <h3 id="category-already-supported"><a href="#ares-already-supported">二、已支持或等效</a></h3>
-<span class="category-count">493 项 · 493 项已核</span>
+<span class="category-count">494 项 · 494 项已核</span>
 </div>
 <p>条目所述的游戏效果已可获得，也包括由 VERA 原生功能提供的等效效果。</p>
 <details class="category-directory"><summary>浏览已支持或等效条目</summary>
@@ -838,6 +837,7 @@
 <li><a class="entry-link kind-supported" href="#ares-entry-difference-094"><code>[Weapon]</code>：波的颜色和强度均为零</a></li>
 <li><a class="entry-link kind-supported" href="#ares-entry-partially-supported-036"><code>[Weapon]</code>：轨道炮零环境伤害</a></li>
 <li><a class="entry-link kind-supported" href="#ares-entry-difference-145"><code>[AircraftType]</code>：吊运载具无法放下</a></li>
+<li><a class="entry-link kind-supported" href="#ares-entry-difference-162"><code>[BuildingType]</code>：观察者看到的建筑名称</a></li>
 </ul>
 </details>
 </section>
@@ -1400,7 +1400,7 @@
 <summary>假存在</summary>
 <ul>
 <li><code>[BuildingType]►</code><a class="entry-link kind-supported" href="#ares-entry-already-supported-070"><code>Fake</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[BuildingType]：假建筑标记）</li>
-<li><code>[BuildingType]►</code><a class="entry-link kind-difference" href="#ares-entry-difference-162"><code>EnemyUIName</code></a>（<span class="status-label kind-difference">行为有差异</span>：[BuildingType]：观察者看到的建筑名称）</li>
+<li><code>[BuildingType]►</code><a class="entry-link kind-supported" href="#ares-entry-difference-162"><code>EnemyUIName</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[BuildingType]：观察者看到的建筑名称）</li>
 <li><code>[BuildingType]►</code><a class="entry-link kind-supported" href="#ares-entry-already-supported-068"><code>EnemyUIName</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[BuildingType]：玩家看到的建筑名称）</li>
 <li><code>[TechnoType]►</code><a class="entry-link kind-supported" href="#ares-entry-not-supported-014"><code>FakeOf</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[TechnoType]：伪装类型的价格）</li>
 </ul>
@@ -4040,14 +4040,6 @@
 <p>见<a href="https://ares-developers.github.io/Ares-docs/new/buildings/urbancombattrenches.html#advanced-rubble">官方废墟说明</a>
 及<a href="../../src/rules/ares_building_type.rs">废墟设置检查</a>。</p>
 </details>
-<p><a href="#ares-index-difference">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
-<p><a id="ares-entry-difference-162"></a></p>
-<h3 id="buildingtype-18" class="entry-heading kind-difference"><span class="status-label kind-difference">行为有差异</span> <code>[BuildingType]</code>：观察者看到的建筑名称</h3>
-<p><strong><code>[BuildingType]►EnemyUIName=</code></strong>（CSF 字符串标签）</p>
-<p class="dll-evidence" data-dll-kind="verified"><strong>Ares 3.0p1 DLL 指令</strong> DLL 建筑名称钩子 <code>0x459ED0</code> 在判断盟友或间谍揭示前，先让观战所属方返回建筑的 <code>UIName</code>。VERA 的全图中继观战仍依据最后跟随的所属方判定名称。对照<a href="../../src/app/input/tooltips.rs">建筑名称选择</a>。</p>
-<p><strong>VERA现状：</strong> 观察者切换到全图视角后，建筑名称仍按最后跟随的玩家判断。该玩家不是建筑的盟友且没有查看生产信息的权限时，观察者会看到 <code>EnemyUIName</code>。</p>
-<p>见<a href="https://ares-developers.github.io/Ares-docs/new/enemyuiname.html">官方建筑名称说明</a>
-及<a href="../../src/app/input/tooltips.rs">建筑名称选择</a>。</p>
 <p><a href="#ares-index-difference">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
 <p><a id="ares-entry-difference-169"></a></p>
 <h3 id="section-16" class="entry-heading kind-difference"><span class="status-label kind-difference">行为有差异</span> 遭遇战：单人开局</h3>
@@ -16669,6 +16661,14 @@ VERA 直接使用指定色盘的颜色，
 <p><strong><code>[AircraftType]►Carryall=yes</code></strong></p>
 <p class="dll-evidence" data-dll-kind="verified"><strong>Ares 3.0p1 DLL 指令</strong> Ares DLL 在放下失败的 <code>0x416C4D</code> 钩子调用 <code>0x10049510</code>，先对货物、再对运输机分别以各自当前生命值施加忽略防御的 C4 伤害。对照<a href="../../src/sim/aircraft/carryall.rs">吊运放下失败</a>。</p>
 <p><strong>VERA现状</strong> 陆地拒绝卸货时，货物先离开货舱并独立接收按当前生命值计算的强制 C4 伤害，随后运输机按它当时的生命值接收第二次伤害。缺少有效 C4 弹头的自定义规则仍可另选卸货点。</p>
+<p><a href="#ares-index-already-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
+<p><a id="ares-entry-difference-162"></a></p>
+<h3 id="buildingtype-18" class="entry-heading kind-supported"><span class="status-label kind-supported">已支持或等效</span> <code>[BuildingType]</code>：观察者看到的建筑名称</h3>
+<p><strong><code>[BuildingType]►EnemyUIName=</code></strong>（CSF 字符串标签）</p>
+<p class="dll-evidence" data-dll-kind="verified"><strong>Ares 3.0p1 DLL 指令</strong> DLL 建筑名称钩子 <code>0x459ED0</code> 在判断盟友或间谍揭示前，先让观战所属方返回建筑的 <code>UIName</code>。VERA 的全图中继观战仍依据最后跟随的所属方判定名称。对照<a href="../../src/app/input/tooltips.rs">建筑名称选择</a>。</p>
+<p><strong>VERA现状</strong> 普通玩家可按关系看到配置的 <code>EnemyUIName</code>。观战所属方与中继观战的全图视角都显示真实建筑名。切回跟随玩家视角时恢复该玩家的名称权限。</p>
+<p>见<a href="https://ares-developers.github.io/Ares-docs/new/enemyuiname.html">官方建筑名称说明</a>
+及<a href="../../src/app/input/tooltips.rs">建筑名称选择</a>。</p>
 <p><a href="#ares-index-already-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
 <p><a id="ares-partially-supported"></a></p>
 <h2 id="section-78" class="section-heading kind-partial">三、部分实现</h2>
