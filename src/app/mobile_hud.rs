@@ -861,11 +861,6 @@ fn snapshot(state: &mut AppState) -> Value {
         "v": crate::web::mobile_hud::PROTOCOL,
         "inGame": true,
         "menu": presentation.in_game_menu.is_open(),
-        "theme": match crate::app::presentation::sidebar_render::current_sidebar_theme(frontend, match_state) {
-            crate::ui::sidebar::SidebarTheme::Allied => "allied",
-            crate::ui::sidebar::SidebarTheme::Soviet => "soviet",
-            crate::ui::sidebar::SidebarTheme::Yuri => "yuri",
-        },
         "aim": aim,
         "orderLock": lock,
         "attackMove": input.queued_order_mode == crate::app::types::OrderMode::AttackMove,

@@ -402,8 +402,7 @@ in place of the sidebar and the command bar. The engine offers four calls:
   picture as `[x, y, w, h]` fractions of the canvas). Each `selection` entry
   also has `hp` (its average health, 0 to 1), `building` and `deploy`.
   `menu` is true while the in-game menu is open: the overlay steps aside, and
-  touches play as plain taps on it. `theme` is the local side's sidebar look
-  (`allied`, `soviet` or `yuri`).
+  touches play as plain taps on it.
 - `touch_hud_picture(id)`: a cameo for a production card or a superweapon
   (`items[].id`, `supers[].section`), as `{width, height, data}` with RGBA
   bytes; `null` while the engine draws it (ask again on a later frame),
