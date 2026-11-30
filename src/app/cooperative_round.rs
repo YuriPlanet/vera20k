@@ -875,7 +875,7 @@ fn append_line(
     text: String,
     color: u32,
 ) {
-    let layout = crate::app::input::coop_score::layout(&renderer.gpu);
+    let layout = crate::app::input::coop_score::layout(&renderer.gpu, frontend.wide_menus);
     let rect = layout
         .control_rect(crate::ui::coop_score_shell::CHAT_LOG)
         .expect("BC6 lays out its chat list");

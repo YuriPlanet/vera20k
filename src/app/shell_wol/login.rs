@@ -32,7 +32,12 @@ pub(crate) fn login_layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolLogin
     let policy = wol
         .and_then(WolVisit::login)
         .map_or(LoginPolicy::Legacy, |login| login.policy);
-    shell_layout::on(gpu, |w, h, scale| WolLoginLayout::new(w, h, scale, policy))
+    shell_layout::on_wide(
+        gpu,
+        super::wide_pages(wol),
+        |w, h, scale| WolLoginLayout::new(w, h, scale, policy),
+        WolLoginLayout::widened,
+    )
 }
 
 /// The open popup's rects on the login page's shell mapping.
@@ -41,11 +46,11 @@ pub(crate) fn account_form_layout(
     gpu: &GpuContext,
 ) -> Option<WolAccountFormLayout> {
     let form = wol?.login()?.account.as_ref()?;
-    let scale = login_layout(wol, gpu).page.scale;
+    let layout = login_layout(wol, gpu);
     Some(crate::ui::shell::modal::wol_account_form_layout_on(
-        POPUP_AREA,
+        layout.popup_area(),
         form.fields.len(),
-        scale,
+        layout.page.scale,
     ))
 }
 

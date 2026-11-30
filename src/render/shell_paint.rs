@@ -34,6 +34,8 @@ use vera20k_gui::shell::list::{
 /// Parent background sits behind the movie in the Z stack. Greater depth =
 /// farther back, so this must exceed `MOVIE_DEPTH`. 0xE2-only (the main-menu
 /// MNSCRN parent bg); kept here so the whole compose order lives in one place.
+/// VERA's widescreen main menu's blurred picture, behind the background.
+pub(crate) const WIDE_BACKDROP_DEPTH: f32 = 0.00099;
 pub const PARENT_BACKGROUND_DEPTH: f32 = 0.00098;
 pub const MOVIE_DEPTH: f32 = 0.00095;
 pub const CHROME_DEPTH: f32 = 0.00085;
@@ -110,6 +112,38 @@ pub fn quad(
         alpha,
         ..Default::default()
     }
+}
+
+/// How dark [`wide_list_shade`] makes the picture behind a list's rows.
+const WIDE_LIST_SHADE: f32 = 0.5;
+
+/// VERA: the darker ground of a list box `window` over a wide page's picture,
+/// inside its frame ring, from the atlas's white `pixel`.
+pub(crate) fn wide_list_shade(
+    pixel: ChromeAtlasEntry,
+    window: RectPx,
+    depth: f32,
+) -> SpriteInstance {
+    let inside = RectPx::new(window.x + 1, window.y + 1, window.w - 1, window.h - 1);
+    wide_shade(pixel, inside, WIDE_LIST_SHADE, depth)
+}
+
+/// VERA: black over `rect` of a wide page's picture at `alpha`, from the
+/// atlas's white `pixel`.
+pub(crate) fn wide_shade(
+    pixel: ChromeAtlasEntry,
+    rect: RectPx,
+    alpha: f32,
+    depth: f32,
+) -> SpriteInstance {
+    quad(
+        [rect.x as f32, rect.y as f32],
+        [rect.w as f32, rect.h as f32],
+        (pixel.uv_origin, pixel.uv_size),
+        [0.0; 3],
+        alpha,
+        depth,
+    )
 }
 
 /// One chrome atlas entry stretched to `size`, top-left at `(x, y)`.
@@ -518,6 +552,37 @@ pub fn paint_chrome(
             push_entry(&mut out, entry, strip, CHROME_DEPTH);
         }
     }
+    out
+}
+
+/// The authored width of each end of the lower strip's frame, which
+/// [`paint_wide_lower_strip`] never stretches.
+const LOWER_STRIP_END_W: f32 = 16.0;
+
+/// A VERA wide page's lower strip: LWSCRNL's (`entry`) two ends at the page's
+/// scale and its middle stretched between them.
+pub(crate) fn paint_wide_lower_strip(
+    entry: Option<ChromeAtlasEntry>,
+    strip: RectPx,
+    scale: ShellScale,
+    depth: f32,
+) -> Vec<SpriteInstance> {
+    let mut out = Vec::new();
+    let Some(entry) = entry else {
+        return out;
+    };
+    let end = (LOWER_STRIP_END_W * scale.factor()).round() as i32;
+    let end_u = LOWER_STRIP_END_W / entry.pixel_size[0].max(1.0);
+    let mut push = |x: i32, w: i32, from: f32, part: f32| {
+        let mut slice = entry;
+        slice.uv_origin[0] += entry.uv_size[0] * from;
+        slice.uv_size[0] *= part;
+        let rect = RectPx::new(strip.x + x, strip.y, w, strip.h);
+        push_entry(&mut out, slice, rect, depth);
+    };
+    push(0, end, 0.0, end_u);
+    push(end, strip.w - 2 * end, end_u, 1.0 - 2.0 * end_u);
+    push(strip.w - end, end, 1.0 - end_u, end_u);
     out
 }
 

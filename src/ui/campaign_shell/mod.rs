@@ -405,6 +405,23 @@ impl CampaignLayout {
         }
     }
 
+    /// VERA: the wide page's one ground behind the slider and its labels.
+    pub fn difficulty_ground(&self, menu: &CampaignMenu) -> RectPx {
+        let (mut ground, labels) = match menu.list().map(|list| self.list(list)) {
+            Some(list) => (list.slider, [list.difficulty_label, list.difficulty_value]),
+            None => (self.slider, [self.difficulty_label, self.difficulty_value]),
+        };
+        for part in labels {
+            let right = (ground.x + ground.w).max(part.x + part.w);
+            let bottom = (ground.y + ground.h).max(part.y + part.h);
+            let (x, y) = (ground.x.min(part.x), ground.y.min(part.y));
+            ground = RectPx::new(x, y, right - x, bottom - y);
+        }
+        let pad = (8.0 * self.scale.factor()).round() as i32;
+        let RectPx { x, y, w, h } = ground;
+        RectPx::new(x - pad, y - pad, w + 2 * pad, h + 2 * pad)
+    }
+
     /// The window of the emblem in `slot`; `None` where `menu` shows none
     /// there (Boot Camp under YR, which offers only Allied and Soviet).
     pub fn emblem_rect(&self, menu: &CampaignMenu, slot: usize) -> Option<RectPx> {
@@ -438,7 +455,11 @@ impl CampaignLayout {
 
     /// Ares's list page on this layout's mapping.
     pub fn list(&self, list: &AresCampaignList) -> ListLayout {
-        ListLayout::new(list).scaled_rects(self.scale)
+        let mut layout = ListLayout::new(list);
+        if self.page.is_wide() {
+            layout.move_left(self.page.wide_shift());
+        }
+        layout.scaled_rects(self.scale)
     }
 
     /// The difficulty slider's window.
@@ -558,6 +579,32 @@ pub fn compute_layout(screen_w: u32, screen_h: u32) -> CampaignLayout {
         ares_captions,
         scale: crate::ui::shell::geom::RETAIL_SCALE,
     }
+}
+
+/// VERA's wide page (`[VERA] WideMainMenu=`): the panel as
+/// [`menu_page::compute_wide_layout`] docks it, the rest moved to the middle
+/// of the space left of it. None in a window no wider than 4:3.
+pub fn compute_wide_layout(screen_w: u32, screen_h: u32) -> Option<CampaignLayout> {
+    let page = menu_page::compute_wide_layout(&CAMPAIGN_PAGE, screen_w, screen_h)?;
+    let list_page = menu_page::compute_wide_layout(&ares_list::PAGE, screen_w, screen_h)?;
+    let authored = compute_layout(800, 600);
+    let placed = |rect| page.wide_content(rect);
+    Some(CampaignLayout {
+        allied: placed(authored.allied),
+        soviet: placed(authored.soviet),
+        bootcamp: placed(authored.bootcamp),
+        allied_caption: placed(authored.allied_caption),
+        soviet_caption: placed(authored.soviet_caption),
+        bootcamp_caption: placed(authored.bootcamp_caption),
+        slider: placed(authored.slider),
+        difficulty_label: placed(authored.difficulty_label),
+        difficulty_value: placed(authored.difficulty_value),
+        ares_emblems: authored.ares_emblems.map(placed),
+        ares_captions: authored.ares_captions.map(placed),
+        scale: page.scale,
+        page,
+        list_page,
+    })
 }
 
 vera20k_gui::scaled_rects!(CampaignLayout {
@@ -1125,5 +1172,98 @@ mod tests {
         assert_eq!(state.list_selected(2), None, "the same campaign is quiet");
         assert_eq!(state.list_selected(0), Some(0));
         assert_eq!(state.listed(), Some(0));
+    }
+
+    /// The wide page docks the panel and keeps the rest, at its size, in the
+    /// middle of the space beside it, with a ground clear of the emblems.
+    #[test]
+    fn the_wide_page_centres_its_emblems_beside_the_docked_panel() {
+        use crate::rules::ini_parser::IniFile;
+        let stock = CampaignMenu::Stock;
+        let uimd = b"[UISettings]\nCampaign3=YURI1\nCampaign3.Image=FSYLG.SHP\n";
+        let settings = CampaignMenuSettings::from_uimd_bytes(Some(uimd), |_| true);
+        let ares = CampaignMenu::ares(settings.buttons);
+        let mut campaigns = CampaignRegistry::default();
+        let battles = "[Battles]\n1=ALL1\n[ALL1]\nCD=1\n";
+        let movies = crate::rules::movies::MovieRegistry::default();
+        campaigns.apply_ini(&IniFile::from_str(battles), &movies);
+        let uimd = b"[UISettings]\nCampaignList=yes\n";
+        let settings = CampaignMenuSettings::from_uimd_bytes(Some(uimd), |_| true).list;
+        let listed = CampaignMenu::AresList(AresCampaignList::new(settings, Some(&campaigns)));
+        let apart = |a: RectPx, b: RectPx| a.y + a.h <= b.y || b.y + b.h <= a.y;
+        for (w, h) in [(1280, 720), (1366, 768), (1920, 1080), (1920, 1200)]
+            .into_iter()
+            .chain([(2560, 1440), (3440, 1440), (3840, 2160)])
+        {
+            let wide = compute_wide_layout(w, h).unwrap();
+            let page = crate::ui::shell::geom::fit_window(w, h, compute_layout);
+            assert!(wide.page.is_wide(), "{w}x{h}");
+            assert!(!page.page.is_wide(), "{w}x{h}");
+            assert_eq!(wide.scale, wide.page.scale, "{w}x{h}");
+            let panel_x = wide.page.right_panel.top.x;
+            let step = wide.scale.factor().ceil() as i32 + 1;
+            for (placed, centred) in [
+                (wide.allied, page.allied),
+                (wide.soviet, page.soviet),
+                (wide.allied_caption, page.allied_caption),
+                (wide.soviet_caption, page.soviet_caption),
+                (wide.slider, page.slider),
+                (wide.difficulty_label, page.difficulty_label),
+                (wide.difficulty_value, page.difficulty_value),
+            ] {
+                assert!((placed.x - centred.x).abs() <= step, "{w}x{h}");
+                assert!((placed.w - centred.w).abs() <= 1, "{w}x{h}");
+                assert_eq!((placed.y, placed.h), (centred.y, centred.h), "{w}x{h}");
+                assert!(placed.x + placed.w < panel_x, "{w}x{h}");
+            }
+            // The slider's art is made for its authored size.
+            let slider = wide.scale.base_rect(wide.slider);
+            let authored = compute_layout(800, 600).slider;
+            assert_eq!((slider.w, slider.h), (authored.w, authored.h), "{w}x{h}");
+
+            let ground = wide.difficulty_ground(&stock);
+            for part in [wide.slider, wide.difficulty_label, wide.difficulty_value] {
+                assert!(ground.contains(part.x, part.y), "{w}x{h}");
+                assert!(ground.contains(part.x + part.w - 1, part.y + part.h - 1));
+            }
+            for part in [wide.allied, wide.allied_caption, wide.soviet] {
+                assert!(apart(ground, part), "{w}x{h}");
+            }
+            // Pressing reads the rects the page paints.
+            assert_eq!(wide.control_rect(&stock, ALLIED_EMBLEM), Some(wide.allied));
+            assert_eq!(wide.control_rect(&stock, DIFFICULTY_SLIDER), Some(wide.slider));
+            assert_eq!(
+                wide.control_rect(&stock, BACK_BUTTON),
+                wide.page.button_rect(BACK_BUTTON)
+            );
+
+            // Ares's buttons and its list move the same way, and the list's
+            // Load stays with the panel.
+            let beside = |placed: RectPx, centred: RectPx| {
+                assert!((placed.x - centred.x).abs() <= step, "{w}x{h}");
+                assert_eq!((placed.y, placed.h), (centred.y, centred.h), "{w}x{h}");
+                assert!(placed.x >= 0 && placed.x + placed.w <= panel_x, "{w}x{h}");
+            };
+            for slot in (0..4).filter(|&slot| ares.campaign(slot).is_some()) {
+                let emblem = |layout: &CampaignLayout| layout.emblem_rect(&ares, slot);
+                beside(emblem(&wide).unwrap(), emblem(&page).unwrap());
+            }
+            for id in [CAMPAIGN_LIST, DIFFICULTY_SLIDER] {
+                let control = |layout: &CampaignLayout| layout.control_rect(&listed, id);
+                beside(control(&wide).unwrap(), control(&page).unwrap());
+            }
+            let (list, centred) = (listed.list().unwrap(), listed.list().unwrap());
+            let (list, centred) = (wide.list(list), page.list(centred));
+            beside(list.summary.unwrap(), centred.summary.unwrap());
+            let ground = wide.difficulty_ground(&listed);
+            assert!(ground.contains(list.slider.x, list.slider.y), "{w}x{h}");
+            assert!(apart(ground, list.list), "{w}x{h}");
+            assert!(wide.page(&listed).is_wide(), "{w}x{h}");
+            let load = wide.control_rect(&listed, LOAD_BUTTON).unwrap();
+            assert!(load.x >= panel_x, "{w}x{h}");
+        }
+        for (w, h) in [(640, 480), (800, 600), (1024, 768), (1280, 1024)] {
+            assert!(compute_wide_layout(w, h).is_none(), "{w}x{h}");
+        }
     }
 }

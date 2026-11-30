@@ -418,6 +418,7 @@ pub(crate) fn skirmish_labels(
             ),
             ("VERA:ChooseMap", ""),
             ("VERA:Setups", ""),
+            ("VERA:SwitchLayout", ""),
             ("GUI:Back", "Back"),
         ]
         .map(|(key, fallback)| process_assets.csf_label(key, fallback)),

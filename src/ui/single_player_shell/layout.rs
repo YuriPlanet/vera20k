@@ -62,6 +62,45 @@ mod tests {
         assert_eq!(layout.status_help, RectPx::new(10, 578, 456, 21));
     }
 
+    /// Going between the main menu, this page and Skirmish moves neither the
+    /// panel nor the movie: the wide pages agree with each other.
+    #[test]
+    fn the_wide_page_stands_where_the_wide_main_menu_does() {
+        for (w, h) in [(1280, 720), (1366, 768), (1920, 1080), (1920, 1200)]
+            .into_iter()
+            .chain([(2560, 1440), (3440, 1440), (3840, 2160)])
+        {
+            let wide = menu_page::compute_wide_layout(&SINGLE_PLAYER_PAGE, w, h).unwrap();
+            let menu = crate::ui::main_menu_shell::compute_wide_layout(w, h).unwrap();
+            let menu = menu.page();
+            assert!(wide.is_wide() && menu.is_wide(), "{w}x{h}");
+            assert_eq!(wide.scale, menu.scale, "{w}x{h}");
+            assert_eq!(wide.right_panel, menu.right_panel, "{w}x{h}");
+            assert_eq!(wide.movie, menu.movie, "{w}x{h}");
+            assert_eq!(wide.title, menu.title, "{w}x{h}");
+            assert_eq!(wide.warning_monitor, menu.warning_monitor, "{w}x{h}");
+            assert_eq!(wide.lower_strip, menu.lower_strip, "{w}x{h}");
+            assert_eq!(wide.status_help, menu.status_help, "{w}x{h}");
+            // Each button keeps its row and moves to the window's edge.
+            let page = menu_page::compute_responsive_layout(&SINGLE_PLAYER_PAGE, w, h);
+            assert!(!page.is_wide());
+            assert_eq!(wide.buttons.len(), page.buttons.len());
+            for (button, centred) in wide.buttons.iter().zip(&page.buttons) {
+                assert_eq!(button.id, centred.id, "{w}x{h}");
+                assert_eq!(button.rect.x + button.rect.w, w as i32, "{w}x{h}");
+                assert_eq!(button.rect.y, centred.rect.y, "{w}x{h}");
+            }
+            if let Some(skirmish) = crate::ui::skirmish_shell::compute_wide_layout(w, h) {
+                assert_eq!(wide.right_panel, skirmish.right_panel, "{w}x{h}");
+                assert_eq!(Some(wide.warning_monitor), skirmish.warning_monitor);
+            }
+        }
+        for (w, h) in [(640, 480), (800, 600), (1024, 768), (1280, 1024)] {
+            let wide = menu_page::compute_wide_layout(&SINGLE_PLAYER_PAGE, w, h);
+            assert!(wide.is_none(), "{w}x{h}");
+        }
+    }
+
     #[test]
     fn small_screen_keeps_native_button_and_status_extents() {
         let layout = compute_layout(640, 480);

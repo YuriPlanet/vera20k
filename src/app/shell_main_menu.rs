@@ -442,6 +442,9 @@ impl App {
         process_assets: &ProcessAssets,
         side: i32,
     ) {
+        let (w, h) = shell_layout::shell_screen_size(&renderer.gpu);
+        let wide = frontend.wide_menus
+            && crate::ui::shell::menu_page::wide_scale(w as i32, h as i32).is_some();
         frontend.campaign_score_art = process_assets.manager().and_then(|assets| {
             crate::render::main_menu_shell_chrome::build_campaign_score_art(
                 &renderer.gpu,
@@ -450,6 +453,7 @@ impl App {
                 side,
                 shell_layout::art_key_screen_width(&renderer.gpu),
                 process_assets.side_score_art(side),
+                wide,
             )
         });
     }
@@ -491,7 +495,7 @@ impl App {
     /// `0x108` down with its slide; the match then ends and the shell resumes.
     pub(super) fn handle_score_shell_mouse(state: &mut AppState, down: Option<bool>) {
         use crate::ui::score_shell::{self as score, NEXT_PAGE, PREVIOUS_PAGE};
-        let layout = shell_layout::score_layout(&state.renderer.gpu);
+        let layout = shell_layout::score_layout(&state.renderer.gpu, state.frontend.wide_menus);
         let paged = state
             .frontend
             .score_page
@@ -533,11 +537,12 @@ impl App {
         use crate::ui::campaign_score_shell::{CampaignScoreDialog, CampaignScoreLayout};
         let (width, height) = shell_layout::shell_screen_size(&state.renderer.gpu);
         let fills_window = shell_layout::fills_window(&state.renderer.gpu);
+        let wide = state.frontend.wide_menus;
         let page = state.frontend.campaign_score_page.as_ref();
         let dialog: CampaignScoreDialog = page.map_or_else(Default::default, |page| page.dialog);
         let layout = page.map_or_else(
             || CampaignScoreLayout::compute(Default::default(), width, height, 0),
-            |page| page.layout(width, height, fills_window),
+            |page| page.layout(width, height, fills_window, wide),
         );
         (state.frontend.shell_controller).ensure_active(dialog.id());
         let rect_of = |id| layout.control_rect(id);
@@ -1324,9 +1329,10 @@ impl App {
         process_assets: &ProcessAssets,
         sfx_player: &mut Option<SfxPlayer>,
         page: FamilyPage,
+        wide_main_menu: bool,
         down: Option<bool>,
     ) -> Option<u16> {
-        let layout = page.layout(gpu);
+        let layout = page.layout(gpu, wide_main_menu);
         let enabled = page.enabled(
             &frontend.single_player_shell_state,
             frontend.campaign.as_ref(),
@@ -1528,6 +1534,7 @@ impl App {
             &state.process_assets,
             &mut state.audio.sfx_player,
             page,
+            state.persistence.options_profile.wide_main_menu,
             down,
         ) else {
             return;

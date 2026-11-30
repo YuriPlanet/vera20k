@@ -86,6 +86,10 @@ pub(super) enum MoviesTarget {
     },
     /// Exit Game through the production teardown slide, then state 6.
     ExitConfirm,
+    /// Main Menu -> Options -> Keyboard, then its category `list` open.
+    Keyboard0xA3 {
+        list: bool,
+    },
     /// Main Menu -> Options -> Mods: VERA's page settled, then `press`.
     Mods {
         press: ModsPress,
@@ -122,6 +126,8 @@ pub(super) enum MoviesTarget {
     LoadSavedGame0xB7 {
         entry_tick: Option<u32>,
         check_sidebar: bool,
+        /// Put a two-button question over the page; it answers nothing.
+        browser_box: bool,
     },
     /// Main Menu -> Options: dialog `0xD5` settled, or held at `entry_tick`
     /// of its entry slide.
@@ -221,10 +227,11 @@ enum Phase {
     MainMenu,
     Page,
     List,
-    /// Options is opening on the way to the Mods page: its Mods button is
+    /// Options is opening on the way to the Mods or Keyboard page, whose button is
     /// pressed once it has settled.
     ModsOptions,
     Mods,
+    Keyboard,
     Credits,
     Movie,
     Exit,
@@ -360,7 +367,10 @@ impl MoviesCapture {
     /// The Mods page's row and button for `press`, through the ordinary
     /// pointer handlers. Check Files then waits for its reading thread.
     fn press_mod_row_and(state: &mut AppState, press: ModsPress) -> Result<()> {
-        let layout = crate::app::frontend::shell_layout::mods_layout(&state.renderer.gpu);
+        let layout = crate::app::frontend::shell_layout::mods_layout(
+            &state.renderer.gpu,
+            state.frontend.wide_menus,
+        );
         let mods = &state.frontend.mods;
         let page = mods.page.as_ref().context("the Mods page has no list")?;
         let (geometry, view) = crate::app::frontend::movies_credits_render::family_list_view(
@@ -454,11 +464,13 @@ impl MoviesCapture {
             .checked_sub(list.top)
             .filter(|row| *row < geometry.visible_rows)
             .context("mission is outside the scrolled list")?;
-        let start =
-            crate::app::frontend::shell_layout::campaign_catalog_layout(&state.renderer.gpu)
-                .page
-                .button_rect(catalog::START)
-                .context("campaign Start missing")?;
+        let start = crate::app::frontend::shell_layout::campaign_catalog_layout(
+            &state.renderer.gpu,
+            state.frontend.wide_menus,
+        )
+        .page
+        .button_rect(catalog::START)
+        .context("campaign Start missing")?;
         for rect in [geometry.row(visible), start] {
             state.match_state.input.cursor_x = (rect.x + rect.w / 2) as f32;
             state.match_state.input.cursor_y = (rect.y + rect.h / 2) as f32;
@@ -814,7 +826,10 @@ impl MoviesCapture {
                         self.phase = Phase::NetworkLeaving;
                         return Ok(());
                     }
-                    if matches!(self.target, MoviesTarget::Mods { .. }) {
+                    if matches!(
+                        self.target,
+                        MoviesTarget::Mods { .. } | MoviesTarget::Keyboard0xA3 { .. }
+                    ) {
                         self.route
                             .push(json!({"dialog": 0xe2, "frame": frame, "action": "Options"}));
                         App::handle_main_menu_shell_action(
@@ -923,6 +938,7 @@ impl MoviesCapture {
                         }
                         MoviesTarget::ExitConfirm
                         | MoviesTarget::Mods { .. }
+                        | MoviesTarget::Keyboard0xA3 { .. }
                         | MoviesTarget::SlideOut { .. }
                         | MoviesTarget::Campaign0x94 { .. }
                         | MoviesTarget::CampaignStart { .. }
@@ -1020,6 +1036,7 @@ impl MoviesCapture {
                 let MoviesTarget::LoadSavedGame0xB7 {
                     entry_tick,
                     check_sidebar,
+                    browser_box,
                 } = self.target
                 else {
                     bail!("load phase without a load target");
@@ -1074,6 +1091,17 @@ impl MoviesCapture {
                         &state.renderer.gpu,
                         &mut state.match_state.input,
                     );
+                    if browser_box
+                        && let Some(browser) = state.frontend.load_saved_game.as_mut()
+                    {
+                        use crate::ui::skirmish_shell as skirmish;
+                        browser.show_prompt(skirmish::SavedSeedPrompt {
+                            purpose: skirmish::SavedSeedPromptPurpose::Error,
+                            body: "This box loads nothing.".into(),
+                            affirmative: "Yes".into(),
+                            negative: Some("No".into()),
+                        });
+                    }
                     App::handle_load_saved_game_mouse_move(state);
                     self.route.push(
                         json!({"dialog": 0xb7, "frame": frame, "action": "pointer at neutral"}),
@@ -1209,9 +1237,9 @@ impl MoviesCapture {
                         self.phase = Phase::CampaignStarting;
                         return Ok(());
                     }
-                    let layout = crate::ui::campaign_shell::compute_layout(
-                        state.renderer.gpu.config.width,
-                        state.renderer.gpu.config.height,
+                    let layout = crate::app::frontend::shell_layout::campaign_layout(
+                        &state.renderer.gpu,
+                        state.frontend.wide_menus,
                     );
                     if let MoviesTarget::CampaignStart { side, .. } = self.target {
                         let rect = layout.emblem(side);
@@ -1295,6 +1323,18 @@ impl MoviesCapture {
                         ..
                     } = self.target
                     {
+                        // The press on the 800x600 slider, on this window's.
+                        let point = {
+                            let at = crate::ui::campaign_shell::compute_layout(800, 600).slider;
+                            let (slider, grow) = (layout.slider, layout.scale.factor());
+                            let on = |from: i32, at: i32, to: i32| {
+                                to + ((from - at) as f32 * grow).round() as i32
+                            };
+                            (
+                                on(point.0, at.x, slider.x),
+                                on(point.1, at.y, slider.y),
+                            )
+                        };
                         state.match_state.input.cursor_x = point.0 as f32;
                         state.match_state.input.cursor_y = point.1 as f32;
                         if let Some(over) = hold_over {
@@ -1408,9 +1448,23 @@ impl MoviesCapture {
                         &state.persistence.options_profile,
                         showing,
                     );
+                    let keyboard = matches!(self.target, MoviesTarget::Keyboard0xA3 { .. });
+                    let (result, action, next) = if keyboard {
+                        (
+                            LauncherParentResult::Keyboard,
+                            "Keyboard through ordinary pointer handler",
+                            Phase::Keyboard,
+                        )
+                    } else {
+                        (
+                            LauncherParentResult::Mods,
+                            "Mods through ordinary pointer handler",
+                            Phase::Mods,
+                        )
+                    };
                     let rect = layout
-                        .button_rect(LauncherButton::Exit(LauncherParentResult::Mods))
-                        .context("D5 Mods button")?;
+                        .button_rect(LauncherButton::Exit(result))
+                        .context("D5 page button")?;
                     state.match_state.input.cursor_x = (rect.x + rect.w / 2) as f32;
                     state.match_state.input.cursor_y = (rect.y + rect.h / 2) as f32;
                     App::handle_launcher_options_mouse(state, None);
@@ -1418,11 +1472,45 @@ impl MoviesCapture {
                     App::handle_launcher_options_mouse(state, Some(false));
                     ensure!(
                         state.frontend.shell_exit.is_some(),
-                        "Mods did not start the 0xD5 teardown slide"
+                        "the page's button did not start the 0xD5 teardown slide"
                     );
                     self.route.push(json!({"dialog": 0xd5, "frame": frame,
-                        "action": "Mods through ordinary pointer handler"}));
-                    self.phase = Phase::Mods;
+                        "action": action}));
+                    self.phase = next;
+                }
+            }
+            (Phase::Keyboard, _) => {
+                use crate::ui::shell::keyboard::KeyboardControl;
+                if state.frontend.keyboard_dialog.is_some()
+                    && Self::slide_settled(&state.frontend, ShellSlideKind::Keyboard)
+                {
+                    if self.target == (MoviesTarget::Keyboard0xA3 { list: true }) {
+                        let rect = crate::app::input::keyboard::layout(
+                            &state.platform,
+                            &state.renderer,
+                            &state.frontend,
+                            &state.match_state,
+                            &state.persistence,
+                        )
+                        .and_then(|layout| layout.rect(KeyboardControl::Category.id()))
+                        .context("A3 category")?;
+                        state.match_state.input.cursor_x = (rect.x + rect.w / 2) as f32;
+                        state.match_state.input.cursor_y = (rect.y + rect.h / 2) as f32;
+                        let left = winit::event::MouseButton::Left;
+                        crate::app::input::keyboard::mouse(state, left, true);
+                        crate::app::input::keyboard::mouse(state, left, false);
+                        ensure!(
+                            (state.frontend.keyboard_dialog.as_ref())
+                                .is_some_and(|dialog| dialog.category_open()),
+                            "the category list did not open"
+                        );
+                    }
+                    Self::restore_neutral_pointer(
+                        &state.renderer.gpu,
+                        &mut state.match_state.input,
+                    );
+                    crate::app::input::keyboard::cursor_moved(state);
+                    self.phase = Phase::Settling(SETTLE_FRAMES);
                 }
             }
             (Phase::Mods, PresentedShell::Mods) => {
@@ -1461,30 +1549,49 @@ impl MoviesCapture {
                             &state.match_state,
                             &state.process_assets,
                             &mut state.audio.sfx_player,
+                            state.persistence.options_profile.wide_main_menu,
                             down,
                         );
                         if let Some(step) = step {
                             App::apply_step(state, step);
                         }
                     };
+                    // The points are the 800x600 list's; a larger window's
+                    // list grows them with it.
+                    let list = crate::app::frontend::shell_layout::movie_list_layout(
+                        &state.renderer.gpu,
+                        state.persistence.options_profile.wide_main_menu,
+                    )
+                    .list;
+                    let base =
+                        crate::ui::movies_credits_shell::compute_movie_list_layout(800, 600).list;
+                    let on_list = |(x, y): (f32, f32)| {
+                        let grow = list.w as f32 / base.w as f32;
+                        (
+                            list.x as f32 + (x - base.x as f32) * grow,
+                            list.y as f32 + (y - base.y as f32) * grow,
+                        )
+                    };
                     if let MoviesTarget::FullList { down_presses } = self.target {
-                        state.match_state.input.cursor_x = LIST_DOWN_ARROW_POINT.0;
-                        state.match_state.input.cursor_y = LIST_DOWN_ARROW_POINT.1;
+                        let point = on_list(LIST_DOWN_ARROW_POINT);
+                        state.match_state.input.cursor_x = point.0;
+                        state.match_state.input.cursor_y = point.1;
                         for _ in 0..down_presses {
                             list_mouse(state, Some(true));
                             list_mouse(state, Some(false));
                         }
                         self.route.push(json!({"dialog": 0x129, "frame": frame,
                             "action": "press down arrow", "count": down_presses,
-                            "point": [LIST_DOWN_ARROW_POINT.0, LIST_DOWN_ARROW_POINT.1]}));
+                            "point": [point.0, point.1]}));
                     }
                     if self.target == MoviesTarget::List0x129Selected {
-                        state.match_state.input.cursor_x = LIST_ROW0_POINT.0;
-                        state.match_state.input.cursor_y = LIST_ROW0_POINT.1;
+                        let point = on_list(LIST_ROW0_POINT);
+                        state.match_state.input.cursor_x = point.0;
+                        state.match_state.input.cursor_y = point.1;
                         list_mouse(state, Some(true));
                         list_mouse(state, Some(false));
                         self.route.push(json!({"dialog": 0x129, "frame": frame,
-                            "action": "press row", "point": [LIST_ROW0_POINT.0, LIST_ROW0_POINT.1]}));
+                            "action": "press row", "point": [point.0, point.1]}));
                     }
                     // The native helper recenters the pointer after each click;
                     // hover over the list writes its status help.
@@ -1986,6 +2093,7 @@ impl MoviesCapture {
             | MoviesTarget::Mods {
                 press: ModsPress::Nothing,
             }
+            | MoviesTarget::Keyboard0xA3 { .. }
             | MoviesTarget::List0x129
             | MoviesTarget::List0x129Selected
             | MoviesTarget::FullList { .. }
@@ -2042,6 +2150,8 @@ impl MoviesCapture {
         }
         let expected = match self.target {
             MoviesTarget::Page0x101 => frontend.shell_route == ShellRoute::MoviesAndCredits,
+            MoviesTarget::Keyboard0xA3 { list } => (frontend.keyboard_dialog.as_ref())
+                .is_some_and(|dialog| dialog.category_open() == list),
             MoviesTarget::Mods { press } => {
                 frontend.shell_route == ShellRoute::Mods
                     && frontend.mods.page.is_some()

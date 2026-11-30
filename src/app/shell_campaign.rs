@@ -118,7 +118,7 @@ impl App {
         // always authors `0x94` at 800x600, so it takes the large set and the
         // trackbar frame of that control size.
         let small = shell_layout::art_key_screen_width(&renderer.gpu) == 640;
-        let layout = shell_layout::campaign_layout(&renderer.gpu);
+        let layout = shell_layout::campaign_layout(&renderer.gpu, frontend.wide_menus);
         let menu = frontend.campaign.as_ref().map(CampaignShellState::menu);
         let slider = menu.map_or(layout.slider, |menu| layout.slider_rect(menu));
         let base = layout.scale.base_rect(slider);
@@ -162,12 +162,13 @@ impl App {
         down: Option<bool>,
     ) -> Vec<PageEvent> {
         let difficulty = frontend.campaign.as_ref().map(|c| c.difficulty());
+        let wide = frontend.wide_menus;
         let controller = &mut frontend.shell_controller;
         if let Some(rows) = process_assets.client_campaigns() {
-            let layout = shell_layout::campaign_catalog_layout(gpu);
+            let layout = shell_layout::campaign_catalog_layout(gpu, wide);
             catalog::sync(controller, &layout, rows, difficulty.unwrap_or(1));
         } else {
-            let layout = shell_layout::campaign_layout(gpu);
+            let layout = shell_layout::campaign_layout(gpu, wide);
             controller.ensure_active(CAMPAIGN_DIALOG);
             controller.set_scale(layout.scale);
             let stock = CampaignMenu::Stock;
@@ -388,7 +389,10 @@ impl App {
         let controller = &mut state.frontend.shell_controller;
         catalog::sync(
             controller,
-            &shell_layout::campaign_catalog_layout(&state.renderer.gpu),
+            &shell_layout::campaign_catalog_layout(
+                &state.renderer.gpu,
+                state.frontend.wide_menus,
+            ),
             rows,
             campaign.difficulty(),
         );

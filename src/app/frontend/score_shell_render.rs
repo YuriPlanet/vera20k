@@ -17,7 +17,7 @@
 use anyhow::Result;
 use vera20k_gui::Prop;
 
-use crate::app::frontend::main_menu_shell_render::shell_reveal_path_a;
+use crate::app::frontend::main_menu_shell_render::{self as main_menu, shell_reveal_path_a};
 use crate::app::frontend::menu_page_render::{
     FamilyFrame, encode_family_page, family_art_ready, page_panel_state, page_tree,
 };
@@ -31,9 +31,10 @@ use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
 use crate::render::hud_paint::{HudPaint, Material};
+use crate::render::movie_backdrop::WidePage;
 use crate::render::shell_paint::{
-    PARENT_BACKGROUND_DEPTH, SHELL_TEXT_RGB_ENABLED, push_entry_crop, push_entry_native,
-    push_entry_scaled, push_entry_window_crop,
+    PARENT_BACKGROUND_DEPTH, SHELL_TEXT_RGB_ENABLED, push_entry, push_entry_crop,
+    push_entry_native, push_entry_scaled, push_entry_window_crop,
 };
 use crate::render::shell_text_reveal::PathAReveal;
 use crate::ui::score_shell::ScorePage;
@@ -41,7 +42,7 @@ use crate::ui::score_shell::{
     BAND_IDS, CONTINUE_BUTTON, HEADING, NEXT_PAGE, PREVIOUS_PAGE, SCORE_PAGE, ScoreStatics,
     sync_static_texts,
 };
-use crate::ui::shell::geom::dialog_origin;
+use crate::ui::shell::geom::{RectPx, dialog_origin};
 use crate::ui::shell::{menu_page, paging};
 use crate::util::time::Instant;
 
@@ -94,7 +95,8 @@ pub(crate) fn render_score_page(
     {
         return Ok(false);
     }
-    let layout = crate::app::frontend::shell_layout::score_layout(&renderer.gpu);
+    let layout =
+        crate::app::frontend::shell_layout::score_layout(&renderer.gpu, frontend.wide_menus);
     let (screen, scale, dialog) = (layout.page.screen, layout.page.scale, SCORE_PAGE.dialog);
     let paged = frontend
         .score_page
@@ -208,11 +210,38 @@ pub(crate) fn render_score_page(
         );
     }
 
+    // VERA's wide page has the player's picture for the side, or else the
+    // side's art in the middle and that blurred beside it. A country card
+    // keeps the page to itself.
+    let card = page.model.background.is_some();
+    let picture = if layout.page.is_wide() && !card {
+        let pages = WidePage::score(page.model.side, crate::util::ra2_launch::enabled());
+        main_menu::wide_score_draws(renderer, frontend, &layout.page, pages)
+    } else {
+        None
+    };
+    let shaded = layout.shaded_rect(rows).filter(|_| !leaving);
+    let ground = (picture.as_ref().and(shaded))
+        .and_then(|rect| main_menu::wide_score_ground(frontend, rect, SHADE_DEPTH));
+    let pictured = picture.is_some();
+    let wide = layout.page.is_wide().then(|| {
+        let blurred = || main_menu::wide_blurred_draws(&layout.page, art.wide_background.as_ref());
+        picture.unwrap_or_else(blurred)
+    });
+
     // Paint mode 1 (`0x00621E90`): the right panel, then the dialog's own
     // background at the dialog origin.
     let origin = dialog_origin(screen.w, screen.h);
     let mut art_sprites = Vec::new();
-    if let Some(background) = art.background {
+    if let Some(background) = art.background.filter(|_| wide.is_some() && !pictured) {
+        let [w, h] = background.pixel_size.map(|size| size as i32);
+        let place = layout.page.wide_content(RectPx::new(0, 0, w, h));
+        push_entry(&mut art_sprites, background, place, PARENT_BACKGROUND_DEPTH);
+        if let (Some(entry), Some(rect)) = (art.background_shaded, shaded) {
+            push_entry_window_crop(&mut art_sprites, entry, place, rect, SHADE_DEPTH);
+        }
+    }
+    if let Some(background) = art.background.filter(|_| wide.is_none()) {
         if scale.is_unscaled() {
             push_entry_native(
                 &mut art_sprites,
@@ -232,8 +261,8 @@ pub(crate) fn render_score_page(
             );
         }
     }
-    if !leaving {
-        match (art.background_shaded, layout.shaded_rect(rows)) {
+    if wide.is_none() {
+        match (art.background_shaded, shaded) {
             (Some(shaded), Some(rect)) if scale.is_unscaled() => {
                 push_entry_crop(&mut art_sprites, shaded, origin, rect, SHADE_DEPTH)
             }
@@ -263,7 +292,9 @@ pub(crate) fn render_score_page(
     );
     frame.ids = vec![CONTINUE_BUTTON, PREVIOUS_PAGE, NEXT_PAGE];
     frame.over = paint;
-    if page.model.background.is_some() {
+    frame.wide = wide;
+    frame.over_panel_art.extend(ground);
+    if card {
         frame.under.push(art_draw);
     } else {
         frame.over_panel_art.push(art_draw);
