@@ -20,7 +20,6 @@ use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::render::gpu::GpuContext;
 use crate::util::config::GameConfig;
-use winit::window::Window;
 
 /// Create's slide has run: `UI__BeginDialog(0xC2)` over a hidden `0x113`.
 pub(crate) fn commit_create(state: &mut AppState, observe: bool) {
@@ -317,7 +316,7 @@ pub(super) fn leave_then_create(
 /// runner takes its stop path back to `0x116`.
 pub(super) fn create_ended(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     renderer: &RendererState,

@@ -22,7 +22,6 @@ use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::descriptor::DialogResourceId;
 use crate::ui::shell::geom::{RectPx, ShellScale};
 use crate::ui::shell::page::{self, PageEvent};
-use winit::window::Window;
 
 /// A WOL page's art loader: its background shape and palette (loaded only at
 /// 800 wide, [`shell_layout::art_key_screen_width`]) and its PCX images.
@@ -213,7 +212,7 @@ pub(super) enum Pointer {
 /// (a list row's GenericClick is the page's to play) and the rest returns.
 pub(super) fn pointer(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     sfx_player: &mut Option<SfxPlayer>,
@@ -235,7 +234,7 @@ pub(super) fn pointer(
 /// test writes its status help only on a move (a hover message, `0x4B2`).
 pub(super) fn pointer_quiet(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     sfx_player: &mut Option<SfxPlayer>,
@@ -259,7 +258,7 @@ pub(super) fn pointer_quiet(
 /// deadline.
 pub(super) fn poll(
     controller: &mut DialogController,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     open: bool,
 ) -> Option<crate::util::time::Instant> {
     if !open {

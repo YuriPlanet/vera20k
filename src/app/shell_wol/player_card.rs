@@ -29,7 +29,6 @@ use crate::ui::wol_lobby::{
 use crate::ui::wol_login::WolAccountGlobals;
 use crate::ui::wol_persona::{LOCALE_COUNT, locale_rows};
 use crate::util::config::GameConfig;
-use winit::window::Window;
 
 /// What the card shows, for the painter.
 pub(crate) struct PlayerCardView {
@@ -63,7 +62,7 @@ fn card_ui_mut(wol: Option<&mut WolVisit>) -> Option<&mut WolLobbyState> {
     Some(ui)
 }
 
-fn close(frontend: &mut FrontendState, window: &Window) {
+fn close(frontend: &mut FrontendState, window: &crate::app::state::PlatformWindow) {
     if let Some(lobby) = frontend.wol.as_mut().and_then(|visit| visit.lobby_mut()) {
         lobby.ui.close_card();
     }
@@ -275,7 +274,11 @@ pub(super) fn country_picked(
 
 /// A press on a modern player row opened `name`'s card. The lobby asks for
 /// a locale it has not heard; gamemd's locale queue `0xB765F8` is not ported.
-pub(super) fn opened(mut wol: Option<&mut WolVisit>, window: &Window, name: &str) {
+pub(super) fn opened(
+    mut wol: Option<&mut WolVisit>,
+    window: &crate::app::state::PlatformWindow,
+    name: &str,
+) {
     let unheard = wol
         .as_deref()
         .is_some_and(|visit| visit.api && !visit.locales.contains_key(&name.to_ascii_lowercase()));
@@ -292,7 +295,7 @@ pub(super) fn opened(mut wol: Option<&mut WolVisit>, window: &Window, name: &str
 
 /// A press outside the box closes the card (the card's widgets report it;
 /// the open country list takes every press first, ComboDropWin's capture).
-pub(super) fn dismissed(frontend: &mut FrontendState, window: &Window) {
+pub(super) fn dismissed(frontend: &mut FrontendState, window: &crate::app::state::PlatformWindow) {
     close(frontend, window);
 }
 

@@ -429,7 +429,6 @@ use crate::app::shell_network_setup::agreement::{
 use crate::audio::sfx::SfxPlayer;
 use crate::render::gpu::GpuContext;
 use crate::util::config::GameConfig;
-use winit::window::Window;
 
 /// VERA: Quick Match pairs players who agreed on nothing, so it plays the
 /// original game. A mod fails the pre-match check. Rules, Art, AI or mode
@@ -1875,7 +1874,7 @@ pub(crate) fn expire_stage(wol: Option<&mut WolVisit>) {
 
 pub(super) fn cursor_moved(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
@@ -1900,7 +1899,7 @@ pub(super) fn cursor_moved(
 #[must_use]
 pub(super) fn mouse(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
     process_assets: &ProcessAssets,

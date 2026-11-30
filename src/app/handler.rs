@@ -21,7 +21,7 @@ use super::renderer_state::RendererState;
 use super::{
     ActiveEventLoop, App, AppState, ApplicationHandler, ControlFlow, GameScreen, GpuContext,
     Instant, KeyCode, KeyEventExtModifierSupplement, MouseButton, MouseScrollDelta, PhysicalKey,
-    PhysicalSize, PlatformState, SfxPlayer, Window, WindowEvent, WindowId,
+    PhysicalSize, PlatformState, SfxPlayer, WindowEvent, WindowId,
 };
 use crate::ui::pause_menu::InGameMenuState;
 use winit::event::{ElementState, KeyEvent};
@@ -1361,7 +1361,7 @@ impl App {
 
     /// The timers of the page the shell route shows; the next wake.
     fn poll_route_page(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
@@ -1604,15 +1604,23 @@ fn pan_touch_camera(input: &mut MatchInputState, dx: f32, dy: f32) {
 /// Android: turns the activity's queued pointing-device events into window events.
 #[cfg(target_os = "android")]
 fn pump_android_pointer(app: &mut App, event_loop: &ActiveEventLoop) {
-    let window_id = app.state.as_ref().map(|state| state.platform.window.id())
-        .or_else(|| app.pending_initialization.as_ref().map(|job| job.window_id()));
+    let window_id = app
+        .state
+        .as_ref()
+        .map(|state| state.platform.window.id())
+        .or_else(|| {
+            app.pending_initialization
+                .as_ref()
+                .map(|job| job.window_id())
+        });
     let Some(window_id) = window_id else { return };
     let mut translated = Vec::new();
     for event in crate::app::input::android_mouse::take() {
         let in_game = app.state.as_ref().is_some_and(|state| {
             state.frontend.screen == GameScreen::InGame && !state.match_state.paused()
         });
-        app.android_pointer.translate(event, in_game, &mut translated);
+        app.android_pointer
+            .translate(event, in_game, &mut translated);
         for event in translated.drain(..) {
             app.window_event(event_loop, window_id, event);
         }
@@ -1812,7 +1820,8 @@ impl ApplicationHandler for App {
 
         #[cfg(target_os = "android")]
         if let WindowEvent::PanGesture { delta, .. } = &event {
-            if !shell_capture_active && !hidden_run_active
+            if !shell_capture_active
+                && !hidden_run_active
                 && let Some(state) = self.state.as_mut()
                 && state.frontend.screen == GameScreen::InGame
                 && !state.match_state.paused()
@@ -2086,8 +2095,11 @@ impl ApplicationHandler for App {
                     button,
                     ..
                 } => {
-                    if !crate::app::ui_modules::pointer_button(state, *button, button_state.is_pressed())
-                        && watching
+                    if !crate::app::ui_modules::pointer_button(
+                        state,
+                        *button,
+                        button_state.is_pressed(),
+                    ) && watching
                     {
                         crate::app::match_runtime::watching::mouse(
                             &state.platform,
