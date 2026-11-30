@@ -386,6 +386,18 @@ impl LaunchCountry {
     pub const fn raw_index(self) -> u16 {
         self.0.0
     }
+    /// Draw a playable stock country in the active edition.
+    pub fn draw_stock(rng: &mut SimRng) -> Self {
+        // RA2 rules.ini ends its playable list at Russians. Index 9 is
+        // passive GDI there, and playable YuriCountry in YR rulesmd.ini.
+        let last = if crate::util::ra2_launch::enabled() {
+            Self::Russia
+        } else {
+            Self::Yuri
+        };
+        Self::from_country_index(rng.next_range_u32_inclusive(0, u32::from(last.raw_index())))
+    }
+
     pub fn from_country_index(index: u32) -> Self {
         Self(crate::rules::ruleset::CountryIdx(
             u16::try_from(index).expect("Country index exceeds canonical registry identity space"),
@@ -1538,9 +1550,9 @@ impl SkirmishLaunchSession {
     /// Resolve every slot left on "random country"/"random color" using the
     /// verified ordinary selected-mode Scenario-RNG order:
     /// **all humans first, then all AI slots**, and **within each slot country
-    /// before color**. Each random country is one inclusive `(0, 9)` draw; each
-    /// random color is one inclusive `(0, 7)` draw repeated until it does not
-    /// collide with an already-assigned color (every retry is one more draw).
+    /// before color**. A stock country draw uses the active edition's playable
+    /// range. Each random color is one inclusive `(0, 7)` draw repeated until
+    /// it does not collide with an already-assigned color.
     /// Slots that already hold a concrete value are left untouched and consume
     /// no draw, so the stream only advances for the slots that requested random.
     /// This form lists YR's eight colours only.
@@ -1549,9 +1561,7 @@ impl SkirmishLaunchSession {
     /// never the freshly seeded gameplay cursor.
     #[cfg(any(test, feature = "test-support"))]
     pub fn resolve_shell_random_assignments(&self, rng: &mut SimRng) -> Self {
-        self.resolve_shell_random_assignments_with(rng, |_, rng| {
-            LaunchCountry::from_country_index(rng.next_range_u32_inclusive(0, 9))
-        })
+        self.resolve_shell_random_assignments_with(rng, |_, rng| LaunchCountry::draw_stock(rng))
     }
 
     /// Resolve shell assignments while delegating country selection to the
@@ -2111,6 +2121,26 @@ mod tests {
         player.set_observer(true);
         player.set_observer(false);
         assert_eq!(player.role.native_value(), 0);
+    }
+
+    #[test]
+    fn stock_random_ai_draws_only_from_the_active_edition() {
+        let mut session = random_test_session();
+        session.humans[0].slot.country_random = false;
+        session.opponents.truncate(1);
+        let resolve_country = |ra2| {
+            crate::util::ra2_launch::set_override(ra2);
+            let resolved = session.resolve_shell_random_assignments(&mut SimRng::new(5));
+            crate::util::ra2_launch::clear_override();
+            assert_eq!(resolved.opponents.len(), 1);
+            assert!(!resolved.opponents[0].country_random);
+            resolved.opponents[0].country
+        };
+
+        // Seed 5 draws stock country index 9 in YR. Original RA2 rejects
+        // that index and takes the next eligible draw from the same stream.
+        assert_eq!(resolve_country(true), LaunchCountry::Libya);
+        assert_eq!(resolve_country(false), LaunchCountry::Yuri);
     }
 
     #[test]
