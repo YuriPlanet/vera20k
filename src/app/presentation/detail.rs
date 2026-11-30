@@ -132,6 +132,15 @@ impl DetailState {
         }
     }
 
+    /// Ares 3.0p1 RulesExt::DetailsCurrentlyEnabled (1002B1C0): when
+    /// published visits meet the current speed's target, keep details and
+    /// leave the stock hysteresis untouched. Without a live game speed,
+    /// the original threshold is the only input.
+    pub(crate) fn visual_effects_admitted(&mut self, game_speed: Option<i32>) -> bool {
+        game_speed.is_some_and(|speed| self.frame_rate >= 60 / speed.clamp(1, 6) as u32)
+            || self.frame_rate >= self.minimum_frame_rate()
+    }
+
     /// GameGetMinFrameRate55AF60: each consumer query can update ABCD50.
     /// Signed INI values retain their bits; comparisons and addition here are
     /// unsigned. In particular, overflowing min+buffer is not a stable query

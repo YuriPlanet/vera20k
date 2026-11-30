@@ -599,10 +599,15 @@ pub(crate) fn render_game(
     let persistent_light_start = combat_lights.len();
     {
         let presentation = &state.match_state.match_presentation;
+        let game_speed = state
+            .match_state
+            .sim_runtime
+            .presentation()
+            .map(|runtime| runtime.view().session().game_options().game_speed);
         combat_lights.extend(
             presentation
                 .combat_lights
-                .draw_records(&mut presentation.detail.borrow_mut()),
+                .draw_records(&mut presentation.detail.borrow_mut(), game_speed),
         );
     }
     let persistent_lights = persistent_light_start..combat_lights.len();
@@ -845,8 +850,10 @@ pub(crate) fn render_game(
         viewport,
         |color| {
             if matches!(color, crate::render::laser::LaserDrawColor::House(_)) {
-                let mut detail = presentation.detail.borrow_mut();
-                detail.frame_rate() >= detail.minimum_frame_rate()
+                // Ares 3.0p1 550BCA -> 1005EEA0 only changes the
+                // house-color path, before the native DetailLevel check.
+                let game_speed = sim.map(|sim| sim.session().game_options().game_speed);
+                presentation.detail.borrow_mut().visual_effects_admitted(game_speed)
                     && presentation.in_game_options.detail_level != 0
             } else {
                 // General550611 reads only Options.DetailLevel; its

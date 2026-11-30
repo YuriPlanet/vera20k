@@ -820,14 +820,14 @@ fn build_pixel_fx_sparkle_instances(state: &AppState, sw: f32, sh: f32) -> Vec<S
     // `[Options] DetailLevel` field (`OptionsClass + 0x18`). The in-game state
     // is the live projection of that retained profile value, so config.toml is
     // not a second interactive authority for the same retail option.
-    // `DrawPixelFXSparkles @ 0x006D7840` first asks `Game__GetMinFrameRate
-    // @ 0x0055AF60` (`0x006D7847`, the latch Anim and LaserDraw share) and
-    // draws nothing while the published rate is below it (`0x006D784C`).
-    let frame_rate_holds = {
-        let mut detail = state.match_state.match_presentation.detail.borrow_mut();
-        let minimum = detail.minimum_frame_rate();
-        minimum <= detail.frame_rate()
-    };
+    // Ares 3.0p1 6D7847 -> 1005EFA0 uses the same speed-adjusted
+    // visual admission gate as Anim Draw and house-color LaserDraw.
+    let frame_rate_holds = state
+        .match_state
+        .match_presentation
+        .detail
+        .borrow_mut()
+        .visual_effects_admitted(Some(sim.session().game_options().game_speed));
     let enable_extra_animations = frame_rate_holds
         && pixel_fx_enabled_for_detail_level(
             state

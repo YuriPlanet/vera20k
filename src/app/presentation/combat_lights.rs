@@ -39,8 +39,13 @@ pub(crate) struct CombatLight {
 impl CombatLight {
     /// Spotlight5FF850's shared admission and stage selection. Both temporary
     /// System62E280 lights and the later5FFFA0 vector call this owner.
-    pub(crate) fn draw_record(self, detail: &mut DetailState) -> Option<CombatLightDrawRecord> {
-        if self.flags & 0xE == 0 && detail.frame_rate() < detail.minimum_frame_rate() {
+    /// Ares 3.0p1 5FF86E -> 1005EF80 uses the speed-adjusted FPS gate.
+    pub(crate) fn draw_record(
+        self,
+        detail: &mut DetailState,
+        game_speed: Option<i32>,
+    ) -> Option<CombatLightDrawRecord> {
+        if self.flags & 0xE == 0 && !detail.visual_effects_admitted(game_speed) {
             return None;
         }
         Some(CombatLightDrawRecord {
@@ -58,6 +63,7 @@ pub(crate) fn particle_system_light(
     system: &crate::sim::particles::ParticleSystem,
     kind: &crate::rules::particle_system_type::ParticleSystemType,
     detail: &mut DetailState,
+    game_speed: Option<i32>,
     ares: bool,
 ) -> Option<CombatLightDrawRecord> {
     let count =
@@ -85,7 +91,7 @@ pub(crate) fn particle_system_light(
         base_size,
         flags: 0,
     }
-    .draw_record(detail)
+    .draw_record(detail, game_speed)
 }
 
 fn system_light_base_size(
@@ -168,11 +174,15 @@ impl CombatLightRuntime {
     /// shared mutative FPS threshold for every light without flags bits1..3,
     /// before projection. Options Detail gates Spark creation, not this draw.
     /// Original executable controls: electric_bolt.py `light_admission`.
-    pub(crate) fn draw_records(&self, detail: &mut DetailState) -> Vec<CombatLightDrawRecord> {
+    pub(crate) fn draw_records(
+        &self,
+        detail: &mut DetailState,
+        game_speed: Option<i32>,
+    ) -> Vec<CombatLightDrawRecord> {
         self.entries
             .iter()
             .rev()
-            .filter_map(|entry| entry.draw_record(detail))
+            .filter_map(|entry| entry.draw_record(detail, game_speed))
             .collect()
     }
 }
@@ -186,6 +196,7 @@ pub(crate) fn materialize_combat_lights(
     interner: &StringInterner,
     detail_level: u32,
     detail: &mut DetailState,
+    game_speed: Option<i32>,
 ) -> Vec<CombatLight> {
     impacts
         .into_iter()
@@ -206,14 +217,11 @@ pub(crate) fn materialize_combat_lights(
                 flags,
                 ..
             } => {
-                // Flash48A620..48A65A queries mutable55AF60 before Bright,
-                // including calls that produce no light. Force bypasses only
-                // Bright; creation's low-nibble bypass differs from Draw's E.
-                // Native controls: trigger_map_lighting flash_controls.
-                let fps_admitted = detail_level != 0 && {
-                    let minimum = detail.minimum_frame_rate();
-                    detail.frame_rate() >= minimum
-                };
+                // 48A634 -> 1005EE80 (Ares 3.0p1) asks the speed-adjusted
+                // FPS gate before Bright, including calls with no light.
+                // Force bypasses only Bright; the low-nibble exception of
+                // creation differs from Draw's E.
+                let fps_admitted = detail_level != 0 && detail.visual_effects_admitted(game_speed);
                 if !fps_admitted && flags & 0xF == 0 {
                     return None;
                 }
@@ -307,7 +315,7 @@ mod tests {
                 base_size: size,
                 flags: 0,
             }
-            .draw_record(&mut detail);
+            .draw_record(&mut detail, None);
             if let Some(performance_passed) = light["performance_passed"].as_bool() {
                 assert_eq!(
                     actual.is_some(),
@@ -439,7 +447,7 @@ mod tests {
             }));
             for (visit, expected) in case["visits"].as_array().unwrap().iter().enumerate() {
                 let actual: Vec<_> = runtime
-                    .draw_records(&mut detail)
+                    .draw_records(&mut detail, None)
                     .iter()
                     .map(|entry| ([entry.coord.x, entry.coord.y, entry.coord.z], entry.flags))
                     .collect();
@@ -498,6 +506,7 @@ mod tests {
                 &interner,
                 detail,
                 &mut detail_with_frame_rate(60),
+                None,
             );
             let expected = &case["first_logic_visit"]["state"]["lights"];
             assert_eq!(
@@ -511,11 +520,32 @@ mod tests {
             // Later drawing has no Options Detail input: changing it cannot
             // remove an already-created native light or replace the FPS gate.
             assert_eq!(
-                runtime.draw_records(&mut detail_with_frame_rate(60)).len(),
+                runtime.draw_records(&mut detail_with_frame_rate(60), None).len(),
                 expected.as_array().unwrap().len()
             );
         }
         assert!(details.contains(&0) && details.contains(&1) && details.contains(&2));
+    }
+
+    #[test]
+    fn slow_speed_spotlight_keeps_detail_without_touching_the_hysteresis() {
+        let mut detail = detail_with_frame_rate(10);
+        let light = CombatLight {
+            coord: ProjectileCoord::new(0, 0, 0),
+            stage: 0,
+            base_size: 32,
+            flags: 0,
+        };
+        assert!(light.draw_record(&mut detail, Some(6)).is_some());
+        assert_eq!(
+            serde_json::to_value(detail.observation()).unwrap()["reduced"],
+            false
+        );
+        assert!(light.draw_record(&mut detail, Some(5)).is_none());
+        assert_eq!(
+            serde_json::to_value(detail.observation()).unwrap()["reduced"],
+            true
+        );
     }
 
     #[test]
@@ -542,7 +572,7 @@ mod tests {
                 if visit != 0 {
                     runtime.commit_frame([]);
                 }
-                let draw = runtime.draw_records(&mut detail);
+                let draw = runtime.draw_records(&mut detail, None);
                 assert_eq!(
                     runtime.entries[0].stage,
                     row["stage"].as_u64().unwrap() as u8
@@ -638,6 +668,7 @@ mod tests {
                     sim.interner(),
                     2,
                     &mut detail_with_frame_rate(60),
+                    None,
                 )
                 .len(),
                 row["light_constructor_calls"].as_u64().unwrap() as usize
@@ -672,6 +703,7 @@ mod tests {
                 sim.interner(),
                 input["detail"].as_u64().unwrap() as u32,
                 &mut detail,
+                None,
             );
             assert_eq!(
                 serde_json::json!(
@@ -712,6 +744,7 @@ mod tests {
                 sim.interner(),
                 input["detail"].as_u64().unwrap() as u32,
                 &mut detail,
+                None,
             )
             .is_empty()
         );

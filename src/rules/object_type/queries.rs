@@ -974,6 +974,20 @@ impl ObjectType {
         self.power_plant_damage_factor
     }
 
+    /// Ares 3.0p1 ObjectClass_DrawRadialIndicator (41BE80 -> 1004A6D0)
+    /// takes the explicit radius, then a gap generator's retained radius,
+    /// then the current weapon's positive range shifted down to cells.
+    pub fn mobile_radial_indicator_range(&self, weapon_range: impl FnOnce() -> Option<i32>) -> i32 {
+        let presentation = self.techno_combat.presentation();
+        if let Some(radius) = presentation.radial_indicator_radius() {
+            radius
+        } else if self.gap_generator {
+            presentation.radial_gap_radius()
+        } else {
+            weapon_range().map_or(0, |range| range.max(0) >> 8)
+        }
+    }
+
     /// Building GetSensorRange4566B0. The caller supplies retained+268 and
     /// GetCurrentWeapon70E1A0's resolved range; Option already represents the
     /// null WeaponStruct/WeaponType test70E240. No General.GapRadius fallback.
@@ -984,9 +998,10 @@ impl ObjectType {
         weapon_range: Option<i32>,
         ares: bool,
     ) -> i32 {
-        // Ares BuildingClass_GetRangeOfRadial_Radius (10048E60, hook
-        // 0x4566B0) answers a set RadialIndicatorRadius at the entry.
-        if ares && let Some(radius) = self.techno_combat.presentation().radial_indicator_radius() {
+        // Ares 3.0p1 BuildingClass_GetRangeOfRadial_Radius (10049AB0,
+        // hook 0x4566B0)
+        // answers a set RadialIndicatorRadius at the entry.
+        if let Some(radius) = self.techno_combat.presentation().radial_indicator_radius() {
             return radius;
         }
         if self.psychic_detection_radius > 0 {

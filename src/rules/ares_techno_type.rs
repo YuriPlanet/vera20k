@@ -247,6 +247,10 @@ pub(crate) struct PresentationTypeRules {
     /// The CSF label (at most 31 bytes, `detail::read<CSFText>` 10076510).
     enemy_ui_name: Option<String>,
     radial_indicator_radius: Option<i32>,
+    /// TechnoTypeExt +0x650. This is the full-width radius; the original
+    /// TechnoType +0xCD2 retains only a low byte in stock-form simulation.
+    #[serde(default)]
+    radial_gap_radius: i32,
 }
 
 impl PresentationTypeRules {
@@ -274,11 +278,13 @@ impl PresentationTypeRules {
         self.enemy_ui_name.as_deref()
     }
 
-    /// `RadialIndicatorRadius`: a building's radial indicator range in cells
-    /// in place of GetSensorRange's own answer (BuildingClass_GetRangeOf
-    /// Radial_Radius, Ares.dll 10048E60, hook 0x4566B0).
+    /// `RadialIndicatorRadius`: the indicator's explicit cell radius.
     pub(crate) fn radial_indicator_radius(&self) -> Option<i32> {
         self.radial_indicator_radius
+    }
+
+    pub(crate) fn radial_gap_radius(&self) -> i32 {
+        self.radial_gap_radius
     }
 }
 
@@ -1194,10 +1200,18 @@ impl AresTechnoTypeRules {
         self.residual.unsellable =
             section.read_ares_nullable_bool("Unsellable", self.residual.unsellable);
         // Last, after Unsellable and KeepAlive.
+        self.read_radial_indicator(section);
+    }
+
+    /// Ares 3.0p1 100400F2..10040119: nullable radius at +0x648,
+    /// followed by the full-width gap radius at +0x650 (default zero).
+    pub(crate) fn read_radial_indicator(&mut self, section: &IniSection) {
         self.presentation.radial_indicator_radius = section.read_ares_nullable_int(
             "RadialIndicatorRadius",
             self.presentation.radial_indicator_radius,
         );
+        self.presentation.radial_gap_radius =
+            section.read_ares_int("GapRadiusInCells", self.presentation.radial_gap_radius);
     }
 
     /// The type's sounds in TechnoTypeExt (NullableIdx<VocClass> 1000E9D0

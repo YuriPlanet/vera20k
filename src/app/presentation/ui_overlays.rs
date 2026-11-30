@@ -58,6 +58,8 @@ struct StructureHud {
 
 #[derive(Clone, Debug, Default)]
 struct HudMore {
+    /// The selected mobile's potential radial radius, zero when unavailable.
+    mobile_radial_range: i32,
     /// [`scale_pip_rows`]: its pip-scale rows before the draw's admission.
     scale_pips: Vec<ScalePipDraw>,
     /// `MindControlLink::controller`.
@@ -81,7 +83,8 @@ struct HudMore {
 
 impl HudMore {
     fn is_empty(&self) -> bool {
-        self.scale_pips.is_empty()
+        self.mobile_radial_range == 0
+            && self.scale_pips.is_empty()
             && self.controller.is_none()
             && self.capture_links.is_empty()
             && self.bomb.is_none()
@@ -167,6 +170,30 @@ impl HudFacts {
             }
         });
         let more = HudMore {
+            // Ares 3.0p1 1004A6F4..1004A708 checks the type flag and the
+            // live deactivated byte before any range is read for a mobile.
+            mobile_radial_range: sim.entity_object_type(entity, rules)
+                .filter(|object| {
+                    matches!(
+                        entity.category(),
+                        EntityCategory::Infantry | EntityCategory::Unit | EntityCategory::Aircraft
+                    ) && object.has_radial_indicator()
+                        && !entity.deactivated.is_offline()
+                })
+                .map_or(0, |object| {
+                    object
+                        .mobile_radial_indicator_range(|| {
+                            crate::sim::combat::combat_weapon::current_weapon(
+                                entity,
+                                object,
+                                sim.entities(),
+                                rules,
+                                sim.interner(),
+                            )
+                            .map(|weapon| weapon.range_leptons)
+                        })
+                        .max(0)
+                }),
             // Owned rows, as the frame outlives this tick; an object with no
             // pip rows gets an empty list, which allocates nothing.
             scale_pips: scale_pip_rows(sim, entity, rules),
@@ -260,6 +287,10 @@ impl HudFacts {
     /// A Structure's radial-ring range; 0 for other objects.
     pub(crate) fn sensor_range(&self) -> i32 {
         self.structure.map_or(0, |structure| structure.sensor_range)
+    }
+
+    pub(crate) fn mobile_radial_range(&self) -> i32 {
+        self.more().map_or(0, |more| more.mobile_radial_range)
     }
 
     /// A Structure's stamped foundation in leptons; zero for other objects.

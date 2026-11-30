@@ -287,6 +287,7 @@ impl RulesPassProcessor {
                         self.resolve_existing_techno_type_from(raw, key)
                     });
                     retained.read_hunter_seeker_overrides(raw);
+                    retained.read_radial_indicator(raw);
                     retained.read_weapon_ammo(raw);
                     retained.read_fake_of(|key| self.resolve_existing_techno_type_from(raw, key));
                     if family == RulesTypeFamily::Building {
