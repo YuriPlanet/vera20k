@@ -44,19 +44,19 @@ fn with_activity<R>(f: impl FnOnce(&mut jni::JNIEnv, &JObject) -> R) -> Option<R
         .ok()
 }
 
-/// Start the `:mappic` helper activity with `request`'s path.
-fn mappic_start(request: &str) -> bool {
+/// Start the `:mappic` helper service (`VeraActivity.startMapPicture`), which
+/// draws the request the menus wrote (`app::map_picture::HELPER_REQUEST`).
+fn mappic_start() -> bool {
     with_activity(|env, activity| {
-        let Ok(text) = env.new_string(request) else {
-            return false;
-        };
-        env.call_method(
-            activity,
-            "startMapPicture",
-            "(Ljava/lang/String;)V",
-            &[(&text).into()],
-        )
-        .is_ok()
+        let started = env
+            .call_method(activity, "startMapPicture", "()V", &[])
+            .is_ok();
+        if !started {
+            // Android refuses a service start from a backgrounded app with an
+            // exception; the event loop's thread must not keep it pending.
+            let _ = env.exception_clear();
+        }
+        started
     })
     .unwrap_or(false)
 }
@@ -665,7 +665,9 @@ fn android_main(app: AndroidApp) {
     });
     // Android cannot re-execute the game for a hidden map-picture run, so the
     // menus ask the activity to start the `:mappic` helper process instead.
-    vera20k::util::mappic::install(vera20k::util::mappic::Hooks { start: mappic_start });
+    vera20k::util::mappic::install(vera20k::util::mappic::Hooks {
+        start: mappic_start,
+    });
     // The launcher icon is a compiled resource, so the VERA Icon box's choice
     // reaches the two activity aliases only through PackageManager.
     vera20k::util::app_icon::install(apply_app_icon);

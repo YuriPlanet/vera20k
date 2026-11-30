@@ -43,7 +43,7 @@
 
         <!-- GameActivity calls android_main in libvera20k_android.so through
              `initializeNativeCode`: VeraActivity's companion loads that library
-             before onCreate (android/src/lib.rs). configChanges lists
+             before onCreate (android/lib_main/src/lib.rs). configChanges lists
              everything winit handles, so a rotation or split-screen resize
              reaches Rust as a resize instead of destroying the activity. -->
         <activity

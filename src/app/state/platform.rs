@@ -189,41 +189,6 @@ impl PlatformState {
         }
     }
 
-    /// A hidden run's platform state: no window, no player, this frame size.
-    ///
-    /// Everything that would talk to a window is a no-op through
-    /// [`PlatformWindow::Headless`]; the run only reads and renders.
-    pub(crate) fn new_headless(window_size: PhysicalSize<u32>) -> Self {
-        Self {
-            window: PlatformWindow::headless(window_size),
-            cursor_confined: false,
-            pointer_held: false,
-            pointer_in_client: false,
-            os_cursor_visible: None,
-            hardware_cursor: Default::default(),
-            live_modifiers: winit::keyboard::ModifiersState::empty(),
-            held_modifier_keys: Default::default(),
-            ime: Default::default(),
-            touch_send: false,
-            window_active: false,
-            pause_on_focus_loss: false,
-            window_hidden: true,
-            attention_requested: false,
-            frame_pacer: LocalFramePacer::new(),
-            redraw_gate: crate::app::match_runtime::redraw_gate::RedrawGate::from_environment(),
-            window_events_held: false,
-            game_config: None,
-            capture_client_size: Some(window_size),
-            capture_presentation: CapturePresentation::default(),
-            recenter_windowed: false,
-            launch_window_size: ScreenSize {
-                width: window_size.width,
-                height: window_size.height,
-            },
-            launch_window_owed: false,
-        }
-    }
-
     pub(crate) fn movie_activity(
         &self,
         session: Option<crate::app::match_runtime::session::SessionMode>,

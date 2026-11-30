@@ -10,8 +10,9 @@ use std::sync::OnceLock;
 
 /// What the Android crate provides.
 pub struct Hooks {
-    /// Start the helper with the request file at `path`; false when it cannot.
-    pub start: fn(&str) -> bool,
+    /// Start the helper, which reads the request the menus wrote
+    /// (`app::map_picture::HELPER_REQUEST`); false when it cannot.
+    pub start: fn() -> bool,
 }
 
 static HOOKS: OnceLock<Hooks> = OnceLock::new();
@@ -22,8 +23,8 @@ pub fn install(hooks: Hooks) {
     let _ = HOOKS.set(hooks);
 }
 
-/// Start the helper with `path`'s request: false without a hook (every
-/// platform but Android) or when the activity could not start it.
-pub fn start(path: &str) -> bool {
-    HOOKS.get().is_some_and(|hooks| (hooks.start)(path))
+/// Start the helper: false without a hook (every platform but Android) or
+/// when the activity could not start it.
+pub fn start() -> bool {
+    HOOKS.get().is_some_and(|hooks| (hooks.start)())
 }

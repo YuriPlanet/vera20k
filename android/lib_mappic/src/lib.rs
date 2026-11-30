@@ -18,10 +18,6 @@ use jni::JNIEnv;
 use jni::objects::JObject;
 use jni::sys::{JNI_FALSE, JNI_TRUE, jboolean};
 
-/// Where the menus leave the request, relative to the app's folder, which
-/// [`adopt_files_dir`] makes the working directory.
-const REQUEST: &str = "tmp/mappic-request";
-
 unsafe extern "C" {
     fn __real_pthread_create(
         thread: *mut *mut std::ffi::c_void,
@@ -59,12 +55,10 @@ pub unsafe extern "C" fn __wrap_pthread_create(
         attr_ptr = attr_copy.as_ptr() as *const std::ffi::c_void;
         let mut caller_stack: *mut std::ffi::c_void = std::ptr::null_mut();
         let mut caller_len: usize = 0;
-        let caller_owns = libc::pthread_attr_getstack(
-            attr_copy.as_ptr(),
-            &mut caller_stack,
-            &mut caller_len,
-        ) == 0
-            && !caller_stack.is_null();
+        let caller_owns =
+            libc::pthread_attr_getstack(attr_copy.as_ptr(), &mut caller_stack, &mut caller_len)
+                == 0
+                && !caller_stack.is_null();
         let mut size: usize = 0;
         let read = libc::pthread_attr_getstacksize(attr_copy.as_ptr(), &mut size) == 0;
         let requested = if read { size } else { 0 };
@@ -91,11 +85,19 @@ pub extern "system" fn Java_org_vera20k_MapPictureService_nativeRun(
 ) -> jboolean {
     // The service owns no AndroidApp; hand the context to `ndk_context` so the
     // engine's JNI helpers see the same process state an activity gives them.
-    if let Ok(vm) = env.get_java_vm() {
+    // They run on other threads, which a local reference does not reach.
+    if let (Ok(vm), Ok(context)) = (env.get_java_vm(), env.new_global_ref(&service)) {
+        let context_object = context.as_obj().as_raw();
+        // Never deleted: `ndk_context` keeps it for the rest of the process.
+        std::mem::forget(context);
+        // SAFETY: `vm` is this process's JavaVM and `context_object` a global
+        // reference that stays valid for the rest of the process. The service
+        // ends its process after this call, so no second call initializes
+        // `ndk_context` again.
         unsafe {
             ndk_context::initialize_android_context(
-                vm.get_java_vm_pointer() as *mut std::ffi::c_void,
-                service.as_raw() as *mut std::ffi::c_void,
+                vm.get_java_vm_pointer().cast(),
+                context_object.cast(),
             );
         }
     }
@@ -119,34 +121,22 @@ pub extern "system" fn Java_org_vera20k_MapPictureService_nativeRun(
             vera20k::util::logging::install_panic_hook(None, None);
         }
     }
-    let request = match vera20k::app::map_picture::MapPictureRequest::read_request_file(Path::new(
-        REQUEST,
-    )) {
-        Ok(request) => request,
-        Err(error) => {
-            log::error!("The map-picture helper has no request: {error:#}");
-            log::logger().flush();
-            return JNI_FALSE;
-        }
-    };
-    log::info!("The map-picture helper draws {}", request.map());
     // The engine's map load needs an 8 MiB stack; the platform's JNI thread is
     // smaller, so the run gets a thread of its own and this call waits for it.
     let outcome = std::thread::Builder::new()
         .name("mappic-run".to_owned())
         .stack_size(8 * 1024 * 1024)
-        .spawn(move || {
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                vera20k::app::run_map_picture_headless(request)
-            }))
-            .unwrap_or_else(|payload| {
-                let message = payload
-                    .downcast_ref::<&str>()
-                    .map(|text| (*text).to_owned())
-                    .or_else(|| payload.downcast_ref::<String>().cloned())
-                    .unwrap_or_else(|| "unknown panic".to_owned());
-                Err(anyhow::anyhow!("the map-picture run panicked: {message}"))
-            })
+        .spawn(|| {
+            std::panic::catch_unwind(vera20k::app::run_map_picture_helper).unwrap_or_else(
+                |payload| {
+                    let message = payload
+                        .downcast_ref::<&str>()
+                        .map(|text| (*text).to_owned())
+                        .or_else(|| payload.downcast_ref::<String>().cloned())
+                        .unwrap_or_else(|| "unknown panic".to_owned());
+                    Err(anyhow::anyhow!("the map-picture run panicked: {message}"))
+                },
+            )
         })
         .map_err(|error| anyhow::anyhow!("spawn the map-picture run: {error}"))
         .and_then(|worker| {

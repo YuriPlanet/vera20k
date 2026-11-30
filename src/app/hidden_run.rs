@@ -222,12 +222,6 @@ impl HiddenRun {
         if size == PhysicalSize::new(width, height) {
             return true;
         }
-        // A picture takes whatever frame the platform gives it: Android's
-        // surface is the activity's screen, not the requested 2048x2048.
-        if let Self::Picture(session) = self {
-            session.set_frame((size.width, size.height));
-            return true;
-        }
         let kind = match self {
             Self::Capture(_) => "tactical-capture",
             Self::Picture(_) => "map-picture",

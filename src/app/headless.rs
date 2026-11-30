@@ -5,20 +5,87 @@
 //! renderer by hand: one [`App`] with a headless platform, its offscreen GPU
 //! context, and the picture session's own wake deadlines.
 
-use anyhow::{Result, bail};
+use std::ffi::OsString;
+use std::path::Path;
 
+use anyhow::{Result, bail};
+use winit::event_loop::ActiveEventLoop;
+
+use crate::app::App;
 use crate::app::frame::FramePass;
 use crate::app::initialize::{InitializationStep, WindowHost};
-use crate::app::map_picture::MapPictureRequest;
-use crate::app::{App, HeadlessRun};
+use crate::app::map_picture::{self, MapPictureRequest};
+use crate::app::mods::ModSwitch;
+
+/// What a frame render may ask of the run driving it. The game runs on winit's
+/// event loop; a hidden run in an Android service has none, and its frames are
+/// pumped by hand.
+pub(crate) trait RunHost {
+    fn exit(&self);
+    /// The winit event loop, where this host has one.
+    fn event_loop(&self) -> Option<&ActiveEventLoop>;
+}
+
+impl RunHost for ActiveEventLoop {
+    fn exit(&self) {
+        ActiveEventLoop::exit(self);
+    }
+
+    fn event_loop(&self) -> Option<&ActiveEventLoop> {
+        Some(self)
+    }
+}
+
+/// A hidden run's host: no event loop, and an exit the pump observes itself.
+struct HeadlessRun;
+
+impl RunHost for HeadlessRun {
+    fn exit(&self) {}
+
+    fn event_loop(&self) -> Option<&ActiveEventLoop> {
+        None
+    }
+}
+
+/// Android: the `:mappic` helper's run (`android/lib_mappic`): draw the
+/// picture the menus asked for (`map_picture::start_helper`), in their mod
+/// and edition, as a desktop run started with the same arguments would.
+///
+/// The service has no activity, so winit has no window to build: this runs the
+/// same renderer into an offscreen frame and writes the same PNG.
+#[cfg_attr(
+    not(target_os = "android"),
+    expect(
+        dead_code,
+        reason = "only the Android map-picture helper runs without a window"
+    )
+)]
+pub fn run_map_picture_helper() -> Result<()> {
+    map_picture::hold_helper_lock();
+    map_picture::watch_lifetime();
+    let args = map_picture::read_request_file(Path::new(map_picture::HELPER_REQUEST))?;
+    // What the desktop's `main` and `entry::run` do with a run's arguments:
+    // the edition before any configuration loads, then the mod.
+    let refs: Vec<_> = args.iter().map(OsString::as_os_str).collect();
+    crate::util::ra2_launch::configure(&refs);
+    let (mod_switch, args) = crate::app::mods::take_switch(args)?;
+    let mut request = map_picture::parse_args(args)?;
+    let mod_switch = request.take_mod_switch(mod_switch)?;
+    log::info!("The map-picture helper draws {}", request.map());
+    App::run_map_picture_headless(request, mod_switch)
+}
 
 impl App {
     /// Render one picture with no window, no audio and no player.
     ///
     /// Returns the run's outcome: `Ok` after the PNG is written, the session's
     /// error otherwise.
-    pub(crate) fn run_map_picture_headless(request: MapPictureRequest) -> Result<()> {
+    fn run_map_picture_headless(
+        request: MapPictureRequest,
+        mod_switch: Option<ModSwitch>,
+    ) -> Result<()> {
         let mut app = App::new_map_picture(request);
+        app.set_mod_switch(mod_switch);
         let size = app
             .hidden_run
             .as_ref()
@@ -32,7 +99,7 @@ impl App {
             false,
             None,
             false,
-            None,
+            app.mod_switch.as_ref(),
             None,
         )?;
         match step.finish_synchronously()? {
@@ -53,7 +120,7 @@ impl App {
 
     /// Draw frames until the hidden run finishes, sleeping to its next wake.
     fn pump_hidden_picture(&mut self) -> Result<()> {
-        let run = HeadlessRun::new();
+        let run = HeadlessRun;
         loop {
             let failed = {
                 let Some(state) = self.state.as_mut() else {

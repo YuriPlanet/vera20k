@@ -359,21 +359,13 @@ impl GpuContext {
             adapter_info.device_type,
             adapter.limits().max_texture_dimension_2d,
         );
-        let (device, queue): (wgpu::Device, wgpu::Queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor {
-                label: Some("RA2 Offscreen Device"),
-                required_features: wgpu::Features::empty(),
-                required_limits: wgpu::Limits {
-                    max_texture_dimension_2d: texture_dim,
-                    ..wgpu::Limits::default()
-                },
-                ..Default::default()
-            })
-            .await
-            .context("Failed to create wgpu device")?;
+        // OpenGL gets the WebGL2 fallback's device, as a windowed start does.
+        let gl_fallback = adapter_info.backend == wgpu::Backend::Gl;
+        let (device, queue) = request_device(&adapter, texture_dim, gl_fallback).await?;
         watch_device_loss(&device);
+        // RGBA renders on every backend; the readback hands it over as BGRA
+        // (`PendingTextureReadback`).
         let format = wgpu::TextureFormat::Rgba8UnormSrgb;
-        watch_device_loss(&device);
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::COPY_SRC

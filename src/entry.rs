@@ -160,18 +160,6 @@ pub fn run_with_loop(
     run_with(launch_mode, app_bundle, event_loop, None)
 }
 
-/// Android: run one hidden map-picture request (the `:mappic` helper process).
-///
-/// The helper cannot pass command-line arguments, so the menus write the
-/// request to a file the helper reads and hand it to this entry instead of the
-/// desktop binary's `--map-picture` switch.
-pub fn run_map_picture(
-    request: crate::app::map_picture::MapPictureRequest,
-    event_loop: EventLoop<()>,
-) -> Result<i32> {
-    run_with_loop(AppLaunchMode::MapPicture(request), false, event_loop)
-}
-
 /// [`run_with_loop`] for a launcher that hands over an entry, such as an
 /// Android shortcut's `mod:<folder>` (`app::mods::launch_entry_switch`).
 pub fn run_with_loop_and_entry(
@@ -260,13 +248,7 @@ fn run_with(
         // A hidden map-picture run is desktop automation the menus start; it
         // watches its parent's lifetime and never reaches Android.
         AppLaunchMode::MapPicture(mut request) => {
-            if let Some(prepared) = request.prepared_mod.take() {
-                use crate::app::mods::ModSwitch;
-                let Some(ModSwitch::Use(folder)) = mod_switch.take() else {
-                    anyhow::bail!("--prepared-mod needs a selected mod");
-                };
-                mod_switch = Some(ModSwitch::Picture { folder, prepared });
-            }
+            mod_switch = request.take_mod_switch(mod_switch.take())?;
             crate::app::map_picture::watch_lifetime();
             crate::app::App::new_map_picture(request)
         }

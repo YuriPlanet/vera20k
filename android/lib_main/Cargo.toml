@@ -20,16 +20,15 @@ crate-type = ["cdylib"]
 # does (`--no-default-features`). A second capability would be added the same
 # way.
 [features]
-default = ["dev-overlays", "ui-modules", "ui-fonts", "wasm-engine"]
+default = ["dev-overlays"]
 dev-overlays = ["vera20k/dev-overlays"]
-# The mod's and map's client modules; the map-picture helper leaves it off.
-ui-modules = ["vera20k/ui-modules"]
-ui-fonts = ["vera20k/ui-fonts"]
-wasm-engine = ["vera20k/wasm-engine"]
 
 [target.'cfg(target_os = "android")'.dependencies]
-# The client, for entry::run_with_loop and the App it drives.
-vera20k = { path = "../..", default-features = false }
+# The client, for entry::run_with_loop and the App it drives, with the Wasm
+# engine and the fallback fonts the map-picture helper leaves out. They are
+# named here rather than in `default`, so a shipped `--no-default-features`
+# build keeps them.
+vera20k = { path = "../..", default-features = false, features = ["wasm-engine", "ui-fonts"] }
 # The JNI-facing activity type winit takes from the loader.
 android-activity = { version = "=0.6.0", default-features = false, features = ["game-activity"] }
 # Same version and default-feature set as the client's dependency; the Android

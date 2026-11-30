@@ -73,22 +73,20 @@ wasm-lan = ["wasm-net", "vera20k-core/wasm-lan"]
 wasm-threads = ["wasm", "vera20k-core/wasm-threads", "dep:wasm-bindgen-rayon", "dep:rayon"]
 # Development builds carry the Ctrl+Shift dev chord. The release workflow builds
 # with `--no-default-features`, so shipped binaries do not.
-default = ["dev-overlays", "ui-modules", "ui-fonts", "wasm-engine"]
+default = ["dev-overlays"]
 # Optional Phobos extensions; neither default nor shipping builds enable this.
 # Ares and NPatch need no feature: they switch on from a game's data in every
 # build.
 phobos = ["vera20k-core/phobos"]
 # VERA20K's own first-party extension capability; VeraX-gated chains read it.
 verax = ["vera20k-core/verax"]
-# The mod's and map's client modules (RFC 0001). On by default; the Android
-# map-picture helper turns it off so its binary does not link the WebAssembly
-# engine (`wasm-ext`).
-ui-modules = ["dep:vera20k-wasm-ext"]
-# The Wasm engine for the client modules; the map-picture helper leaves it off.
-wasm-engine = ["vera20k-core/wasm-engine"]
-# The Noto/Unifont fallback fonts (27 MB of embedded data) for UI text a retail
-# font lacks. On by default; the map-picture helper draws no text and turns it
-# off.
+# Android only (docs/android.md#hd-map-previews). Every other build has both
+# whatever its features; on Android the app library turns them on and the
+# map-picture helper, which runs no module and draws no text, leaves them off.
+# Neither enters the network build (`network_build::add_features`).
+# The Wasm engine the mod's and map's modules run on (Wasmtime).
+wasm-engine = ["vera20k-wasm-ext/engine"]
+# The Noto/Unifont fallback fonts (27 MB embedded) for text a retail font lacks.
 ui-fonts = []
 # The Ctrl+Shift dev chord: renderer-native diagnostic overlays (grid, heightmap,
 # pathgrid, foot path, fog), the debug pause and quicksave/quickload. Captures
@@ -126,10 +124,11 @@ tests-ui = []
 
 [dependencies]
 # The GPU-free engine. Its dev features follow this package's.
-vera20k-core = { path = "src", default-features = false }
+vera20k-core = { path = "src" }
 vera20k-gui = { path = "gui" }
-# Wasm module load checks for `asset wasm-*` (RFC 0001).
-vera20k-wasm-ext = { path = "wasm-ext", optional = true }
+# Wasm module load checks for `asset wasm-*` (RFC 0001). The engine comes from
+# the core's dependency, or on Android from `wasm-engine`.
+vera20k-wasm-ext = { path = "wasm-ext", default-features = false }
 
 # Background HTTPS lobby I/O; verified TLS is independent of simulation.
 base64 = "0.22"

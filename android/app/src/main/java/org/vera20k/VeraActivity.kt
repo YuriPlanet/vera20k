@@ -67,6 +67,18 @@ class VeraActivity : GameActivity() {
     fun displayInsetTop(): Int = displayInsetTop
 
     /**
+     * Starts the map-picture helper, [MapPictureService] in the `:mappic`
+     * process, which draws the request the menus wrote. Called from Rust
+     * through `util::mappic`'s hook. Android cannot re-execute the game binary
+     * for a hidden map-picture run, so the helper loads a library of its own.
+     * A service, not an activity: an activity would pause this one, and the
+     * game would freeze for the picture's few seconds.
+     */
+    fun startMapPicture() {
+        startService(Intent(this, MapPictureService::class.java))
+    }
+
+    /**
      * Mark the focused edit as a password box (or not), so the keyboard's
      * dictionary and suggestions never learn it. Called from Rust through
      * [org.vera20k]'s `ime_secret` hook as the login page's focus moves.
@@ -76,20 +88,6 @@ class VeraActivity : GameActivity() {
      * password field would keep the previous field's mode and the other way
      * round.
      */
-    /**
-     * Starts the map-picture helper (`MapPictureActivity`, in the `:mappic`
-     * process) with the request file the menus wrote. Android cannot re-execute
-     * the game binary for a hidden map-picture run, so the helper loads a
-     * library built without the app's shell and draws the picture there.
-     */
-    fun startMapPicture(request: String) {
-        // A service, not an activity: an activity would pause this one and the
-        // game would freeze for the picture's few seconds.
-        val intent = Intent(this, MapPictureService::class.java)
-            .putExtra(EXTRA_MAPPIC_REQUEST, request)
-        startService(intent)
-    }
-
     fun setImeKind(secret: Boolean) {
         val inputType = if (secret) {
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -186,9 +184,6 @@ class VeraActivity : GameActivity() {
 
         /** The intent extra a pinned shortcut carries (`docs/android.md`). */
         const val EXTRA_ENTRY = "org.vera20k.ENTRY"
-
-        /** The request file a `:mappic` helper start carries. */
-        const val EXTRA_MAPPIC_REQUEST = "org.vera20k.MAPPIC_REQUEST"
 
         /** The folders under `tmp/` that hold what Add Mod's pickers copied in. */
         const val PICKED_PREFIX = "mod-import-"
@@ -837,13 +832,13 @@ class VeraActivity : GameActivity() {
         }
     }
 
-    /** Implemented in `android/src/lib.rs`; the import flow's entry. */
+    /** Implemented in `android/lib_main/src/lib.rs`; the import flow's entry. */
     private external fun nativeOnFolderPicked(treeUri: String)
 
-    /** Implemented in `android/src/lib.rs`; reports the copy's outcome. */
+    /** Implemented in `android/lib_main/src/lib.rs`; reports the copy's outcome. */
     private external fun nativeImportFinished(result: String)
 
-    /** Implemented in `android/src/lib.rs`; bytes copied so far. */
+    /** Implemented in `android/lib_main/src/lib.rs`; bytes copied so far. */
     private external fun nativeImportProgress(copiedBytes: Long)
 
     /** Uses the engine's config editor, retaining the player's other settings. */

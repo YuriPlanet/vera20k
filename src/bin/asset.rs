@@ -36,7 +36,6 @@ fn main() {
 
     // Wasm module verbs take their own arguments and need no retail install.
     let argv: Vec<String> = std::env::args().skip(1).collect();
-    #[cfg(feature = "ui-modules")]
     if let Some((verb, rest)) = argv.split_first()
         && let Some(result) = vera20k::asset_tools::verb_wasm::run(verb, rest)
     {

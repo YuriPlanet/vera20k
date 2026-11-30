@@ -53,9 +53,6 @@ pub(crate) struct MapPictureSession {
     /// preview, when it has one.
     own: Option<(MapHeader, DecodedPreview)>,
     settle_frames: u32,
-    /// The frame the window actually has: Android gives the activity's surface
-    /// rather than the requested 2048x2048, so the plan follows it.
-    frame: (u32, u32),
     plan: Option<Plan>,
     next_tile: usize,
     readback_armed: bool,
@@ -70,7 +67,6 @@ impl MapPictureSession {
             header: None,
             own: None,
             settle_frames: 0,
-            frame: FRAME,
             plan: None,
             next_tile: 0,
             readback_armed: false,
@@ -79,15 +75,7 @@ impl MapPictureSession {
     }
 
     pub(crate) fn size(&self) -> (u32, u32) {
-        self.frame
-    }
-
-    /// Take the window's real frame when the platform gave it a different one
-    /// (Android's surface is the screen, not the requested size).
-    pub(crate) fn set_frame(&mut self, frame: (u32, u32)) {
-        if frame.0 >= 320 && frame.1 >= 240 {
-            self.frame = frame;
-        }
+        FRAME
     }
 
     /// Check the map is the one asked for, then start loading it.
@@ -182,8 +170,8 @@ impl MapPictureSession {
             // The battle starts with the cursor at the battlefield's centre
             // (`loading::transitions`); it rests on the sidebar instead,
             // outside every frame's battlefield.
-            match_state.input.cursor_x = (self.frame.0 - 80) as f32;
-            match_state.input.cursor_y = (self.frame.1 - 44) as f32;
+            match_state.input.cursor_x = (FRAME.0 - 80) as f32;
+            match_state.input.cursor_y = (FRAME.1 - 44) as f32;
         }
         let plan = self.plan.as_ref().expect("planned above");
         let camera = plan.tiles[self.next_tile].camera;
@@ -338,7 +326,8 @@ impl MapPictureSession {
             "a frame arrived that was not asked for"
         );
         // The readback hands every 8-bit colour frame over as BGRA bytes; an
-        // RGBA one (Android's surface) was swapped there.
+        // RGBA one (`GpuContext::new_offscreen`'s, the Android helper's) was
+        // swapped there.
         ensure!(
             matches!(
                 format,

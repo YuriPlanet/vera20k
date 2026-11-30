@@ -18,7 +18,7 @@ Everything Android-specific lives in `android/`: it is both the
 | Path | What it is |
 |---|---|
 | `android/lib_main/` | The `vera20k-android` cdylib (`libvera20k_android.so`): `android_main`, the working-directory fix, and the hand-off to `vera20k::entry::run_with_loop`. It installs the hooks the engine reaches through statics — the text-input bridge (`util::android_ime`), the display insets, the launcher icon, the device identity, the Wi-Fi binding and the map-picture start — and the body is `#![cfg(target_os = "android")]`, so desktop builds compile it empty. `build.rs` links `-Wl,--wrap=pthread_create`, which raises the game's threads to an 8 MiB stack. |
-| `android/lib_mappic/` | The `vera20k-mappic` cdylib (`libvera20k_mappic.so`): `MapPictureService.nativeRun`, which reads the request the menus wrote and calls `app::run_map_picture_headless`. It links the client with `ui-fonts` and `wasm-engine` off, so it neither embeds the fallback fonts nor carries Wasmtime, and it declares the `android_main`/`__wrap_pthread_create` symbols the client's Android glue still references. |
+| `android/lib_mappic/` | The `vera20k-mappic` cdylib (`libvera20k_mappic.so`): `MapPictureService.nativeRun`, which calls `app::run_map_picture_helper` to draw the request the menus wrote. It links the client with `ui-fonts` and `wasm-engine` off, so it neither embeds the fallback fonts nor carries Wasmtime, and it declares the `android_main`/`__wrap_pthread_create` symbols the client's Android glue still references. |
 | `android/app/` | The only Gradle module: `VeraActivity`, `hasCode="true"`. |
 | `android/app/src/main/java/org/vera20k/VeraActivity.kt` | Starts the system folder picker and reads the selected tree through Android's `ContentResolver`. |
 | `android/app/src/main/java/org/vera20k/AssetImportJob.kt` | Owns import admission, cancellation, safe destination paths and atomic publication of the completed copy. Its filesystem tests run on the JVM. |
@@ -64,11 +64,11 @@ rustup target add aarch64-linux-android
 #    "ld.lld: error: unable to find library -laaudio".
 $env:CARGO_PROFILE_SHIPPING_STRIP = "symbols"
 cargo ndk -t arm64-v8a --platform 26 -o android\app\src\main\jniLibs build `
-  --profile shipping -p vera20k-android --no-default-features `
-  --features ui-modules,ui-fonts,wasm-engine
+  --profile shipping -p vera20k-android --no-default-features
 
-# 1b. The map-picture helper library. Its default feature set is empty: no
-#     fallback fonts and no Wasm engine, which is most of its size.
+# 1b. The map-picture helper library, in a Cargo run of its own: in one with
+#     the game's library it would get that library's fallback fonts and Wasm
+#     engine, which are most of its size.
 cargo ndk -t arm64-v8a --platform 26 -o android\app\src\main\jniLibs build `
   --profile shipping -p vera20k-mappic
 
@@ -129,16 +129,23 @@ started the desktop way: `current_exe()` is `/system/bin/app_process64`, and a
 bare app_process aborts with `Error changing dalvik-cache ownership`. The run
 therefore lives in a process of its own.
 
-1. The menus write `files/tmp/mappic-request`: the map, its SHA-256 and the PNG
-   path (`MapPictureRequest::write_request_file`).
+1. The menus write `files/tmp/mappic-request`: the arguments a desktop run
+   gets, one to a line, so the map, its SHA-256, the PNG path, the game's mod
+   and RA2 Mode (`map_picture::start_helper`, `MapPictureRequest::run_args`).
+   They start a helper only once the last one's process has ended, which
+   frees the lock it holds on `files/tmp/mappic.lock`
+   (`map_picture::helper_ended`): a start that reached a process still ending
+   would run there and be lost with it.
 2. `util::mappic::start` reaches `VeraActivity.startMapPicture`, which starts
    `MapPictureService` in the `:mappic` process. A service, not an activity:
    starting an activity pauses the game's own and winit drops its surface and
    audio, so a picture froze the menus for the seconds it took.
 3. The service loads `libvera20k_mappic.so`; its JNI entry takes the service's
    files directory, adopts it as the data folder, logs to
-   `files/logs/map-picture.log`, and calls `app::run_map_picture_headless` on an
-   8 MiB thread. That runs the same session the desktop run does — real
+   `files/logs/map-picture.log`, and calls `app::run_map_picture_helper` on an
+   8 MiB thread. That takes the request's edition and mod as a desktop run
+   takes its arguments, ends itself after the same time limit
+   (`map_picture::watch_lifetime`), and runs the same session — real
    renderer, the map's own preview place, start markers — into an offscreen GPU
    frame (`GpuContext::new_offscreen`, `PlatformWindow::Headless`) instead of a
    window, and the process is killed when it finishes so the next picture starts
@@ -150,7 +157,9 @@ therefore lives in a process of its own.
    picture..."), in the shell's yellow on a half-transparent plate.
 
 The helper is a second copy of the client, so what it does not need is compiled
-out, and each piece is a Cargo feature that stays on for the game:
+out. Each piece is a Cargo feature only Android builds read: every other build
+has it whatever its features, and the game's library turns both on
+(`android/lib_main/Cargo.toml`). Neither enters the network build check.
 
 | Feature | Off in the helper | Saves |
 |---|---|---|
@@ -466,7 +475,7 @@ When an edit refuses input, the game sends its accepted text and caret back to
 the keyboard after composition ends. Chat can keep supplementary characters,
 including emoji. Android counts the caret in UTF-16 units.
 
-The engine needs an 8 MiB stack on the glue's game thread; `android/build.rs`
+The engine needs an 8 MiB stack on the glue's game thread; `android/lib_main/build.rs`
 links `-Wl,--wrap=pthread_create` and the wrapper raises a smaller requested
 stack to 8 MiB (`util::thread_stack::android_stack`). It never lowers one: a
 thread that asked for more keeps it, and a caller that brought its own stack
@@ -498,7 +507,7 @@ The battlefield fills the window on Android, so the screen's punch-hole and
 corner arc cover the top-left of what the game draws there. `VeraActivity`
 records the cutout's safe inset and the top-left rounded corner's radius in its
 `updateDisplayInsets`; the Android crate reads them over JNI
-(`android/src/lib.rs::display_insets`), `util::display_insets::get` returns them in
+(`android/lib_main/src/lib.rs::display_insets`), `util::display_insets::get` returns them in
 screen pixels, and `frame_offset` converts them to render-frame units through the
 window and render sizes. The message lane moves in by them, the
 in-match performance panel starts on the lane's line (its x is
