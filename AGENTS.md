@@ -221,24 +221,28 @@ After each fetch, fast-forward the main checkout (`merge --ff-only origin/main`)
 is on `main` with no tracked changes and no Cargo run from it: sessions load this
 contract from it. Its `ini/`, config and `LOCAL.md` are machine-local.
 
-Before a run (test, capture, benchmark, replay), ask which result would change your
-next step, and skip it if none would; when reading the code settles the question, say
-so and offer to close the task. In a goal, "native comparison" means reading gamemd's
-instructions against the Rust, with native execution only where this contract calls
-for it, and "production validation" means the changed path ran once in the game or a
-headless map. Never run gamemd as a whole game under Wine. A check counts only if it
-ran: the test filter matched tests, no retail test printed `SKIPPED`, each build
-printed `Finished`, and an empty search counts only after the same search finds a
-known use. For performance work, find waste by reading the code, starting where
-existing profiles point, and fix it; run one `--release` before/after comparison at
-the end of the chain, not timing per step.
+Tests, builds and runs cost time: spend only what the change needs. Before a run (test,
+build, capture, benchmark, replay), ask which result would change your next step, and
+skip it if none would; when reading the code settles the question, say so and offer to
+close the task. Batch edits into one compile, run the narrowest command that answers
+your question, don't repeat a check on unchanged code, and add no tests, harnesses or
+runs to complete a set. Find performance waste by reading the code, starting where
+existing profiles point, and fix it, with one `--release` before/after comparison at
+the end of the chain, not timing per step. Start the Release workflow (a dev build or
+release) or another CI workflow only when asked.
+
+In a goal, "native comparison" means reading gamemd's instructions against the Rust,
+with native execution only where this contract calls for it, and "production
+validation" means the changed path ran once in the game or a headless map. Never run
+gamemd as a whole game under Wine. A check counts only if it ran: the test filter
+matched tests, no retail test printed `SKIPPED`, each build printed `Finished`, and an
+empty search counts only after the same search finds a known use.
 
 Run Cargo through `python -m tools.cargo_run -- <cargo arguments>` from the checkout:
 it waits for and serializes other builds, so never look for, compete with or kill one.
-Each compile blocks every other session's Cargo: batch edits, run the narrowest command
-that answers your question, and run builds, test runs, sim-bench battles and
-retail-asset scans one at a time. Use `--profile fast` for captures and play-tests,
-`--release` for timing, and the
+Each compile blocks every other session's Cargo, so run builds, test runs, sim-bench
+battles and retail-asset scans one at a time. Use `--profile fast` for captures and
+play-tests, `--release` for timing, and the
 [Cargo ownership procedure](tools/README.md#cargo-ownership-and-labeled-builds) for
 labels. A long battle on a `test-support` build grows test-only recorders until the OS
 kills it. Run `python -m tools.prepare_checkout` in a new worktree or clone, and
@@ -250,8 +254,7 @@ kills it. Run `python -m tools.prepare_checkout` in a new worktree or clone, and
 - PR readiness: after any critic fixes, focused tests for the touched modules and their
   direct consumers, with retail `ini/`, `RA2_DIR`, `VERA20K_REQUIRE_RETAIL_INI=1` and
   `VERA20K_REQUIRE_RETAIL_ASSETS=1`. `#[ignore = "slow; …"]` tests only when the change
-  touches what they cover; baseline runs, the full suite and platform workflows only
-  when asked.
+  touches what they cover; baseline runs and the full suite only when asked.
 - Production code touching anything behind `test-support` (which tests switch on) or
   `#[cfg(test)]` also needs `python -m tools.cargo_run -- check -p vera20k --lib --bins`,
   and a file with a browser switch (`feature = "wasm"`, `target_arch = "wasm32"`) the
