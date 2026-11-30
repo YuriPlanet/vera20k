@@ -150,6 +150,10 @@ impl TouchMouseMapper {
 
     /// Whether the next lone finger's drag pans the camera; the caller sets
     /// it as that finger lands.
+    #[cfg_attr(
+        not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
+        expect(dead_code, reason = "only the browser touch HUD sets it")
+    )]
     pub(crate) fn set_one_finger_pan(&mut self, on: bool) {
         self.one_finger_pan = on;
     }
