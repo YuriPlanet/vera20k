@@ -67,8 +67,7 @@ pub(crate) fn render_diplomacy_shell(
             let Some(shown) = shown else {
                 continue;
             };
-            let insignia = shown.insignia.as_deref();
-            if let Some(entry) = insignia.and_then(|name| chrome?.lan_player_side(name)) {
+            if let Some(entry) = shown.insignia.as_ref().and_then(|flag| chrome?.country_flag(flag)) {
                 let rect = layout.insignia[row];
                 push_flag_entry_clipped_centered(
                     &mut paint.controls,

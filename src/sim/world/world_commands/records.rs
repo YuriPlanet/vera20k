@@ -717,21 +717,23 @@ impl Simulation {
         .ok()
     }
 
-    /// Ares 3.0 RaiseTrenchRedirectClick (`1006A170`, from the Enter click
-    /// of `10016F60`, hook `0x443414`): the TrenchRedirectClick event (0x60)
-    /// naming the clicked building's `cell` and the selected trench
-    /// `source_id`, stamped with the source building's House.
+    /// P1 0x1001764F takes the target Building's vt+0x1B8 MapCoords
+    /// (41BEA0, raw Location / 256), then raises event 0x60 at 0x1006B150.
+    /// Its source House uses the normal synchronized-control stamping.
     pub fn encode_ares_trench_redirect_record(
         &self,
         source_id: u64,
-        (x, y): (u16, u16),
+        target_id: u64,
     ) -> Option<CommandRecord> {
-        let owner = self.substrate.entities.get(source_id)?.owner();
+        let entities = &self.substrate.entities;
+        let owner = entities.get(source_id)?.owner();
         let house_id = self.subject_command_sender(owner, CommandCapability::Tactical)?;
+        let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entities.get(target_id)?.position);
+        let packed = crate::util::lepton::lepton_to_cell_packed;
         crate::sim::command::AresTrenchRedirectRecord::encode_cell(
             house_id,
             self.session.binary_frame() as i32,
-            (i16::try_from(x).ok()?, i16::try_from(y).ok()?),
+            (packed(x), packed(y)),
             i32::try_from(source_id).ok()?,
         )
         .ok()

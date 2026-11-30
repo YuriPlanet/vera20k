@@ -221,6 +221,39 @@ fn nominal_type_does_not_mark_ordinary_infantry_and_marker_changes_hash() {
     );
 }
 
+#[test]
+fn sale_skips_a_second_engineer_after_nine_retries_without_ares() {
+    let _ares = crate::rules::ares_switch::read_ares_way(false);
+    let text = RULES.replace("[ENGINEER]\n", "[ENGINEER]\nEngineer=yes\n");
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(&text),
+        &IniFile::from_str(ART),
+    )
+    .unwrap();
+    assert!(!rules.ares_form());
+    let mut sim = sim_with_houses(31);
+    let building = spawn(&mut sim, &rules, "GACNST", "Americans", 10, 10);
+    // The first Engineer's admission uses far fewer than 32 draws. A late
+    // ordinary crew roll lets the broken, uncapped path finish this fixture.
+    let mut draws = [0; 64];
+    draws[32] = 99;
+    sim.scenario_rng = SimRng::with_next_draws_for_test(&draws);
+    let before = sim.substrate.entities.keys_sorted();
+    assert!(sim.spawn_sale_crew(
+        &rules,
+        None,
+        building,
+        2,
+        &[(10, 10)],
+        &mut Default::default(),
+    ));
+    let survivors = new_ids(&sim, &before);
+    assert_eq!(survivors.len(), 1);
+    let survivor = sim.substrate.entities.get(survivors[0]).unwrap();
+    assert_eq!(sim.interner.resolve(survivor.type_ref()), "ENGINEER");
+    assert!(sim.scenario_rng.logical_state().index_a < 32);
+}
+
 /// Real producer timing and active-count goldens, not a replay of Rust's
 /// crew selection/placement algorithm. Failed placement has separate controls.
 #[test]
@@ -2749,7 +2782,7 @@ fn ares_fatal_vehicle_returns_saved_captor_pilot_and_existing_passenger() {
     }
 }
 
-/// Aircraft41668B ->10048C50 uses the same survivor owner, before its
+/// Aircraft 0x41668B -> 0x100498A0 uses the same survivor owner, before its
 /// nullable Crashable override. Negative passenger chance has no Unit fallback.
 #[test]
 fn ares_fatal_aircraft_parachutes_crew_and_honors_explicit_no_crash() {
@@ -2823,4 +2856,106 @@ fn ares_fatal_aircraft_parachutes_crew_and_honors_explicit_no_crash() {
             .is_none_or(|aircraft| !aircraft.is_object_alive()),
         "Crashable=no skips the falling wreck and reaches UnInit now"
     );
+}
+
+fn shp_aircraft_fixture(extra: &str) -> (Simulation, RuleSet, OverlayTypeRegistry, u64) {
+    let art = IniFile::from_str("[HORNET]\nVoxel=no\n");
+    let (mut sim, rules, overlays) =
+        crate::sim::world::entry_test_fixture::fixture_with_rules_and_fixed_art(extra, &art);
+    assert!(!rules.ares());
+    let owner = sim.interner.intern("Americans");
+    sim.houses
+        .register(HouseState::new(owner, 0, None, false, 0, 10));
+    let plane = sim
+        .spawn_object_at_height("HORNET", "Americans", 20, 15, 0, 0, &rules)
+        .unwrap();
+    assert!(sim.entities().get(plane).unwrap().animation.is_some());
+    (sim, rules, overlays, plane)
+}
+
+fn lift_and_destroy_shp_aircraft(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    overlays: &OverlayTypeRegistry,
+    plane: u64,
+) {
+    let mut effects = FrameEffects::default();
+    assert!(sim.foot_mark_remove(plane, rules, Some(overlays), &mut effects));
+    sim.substrate
+        .entities
+        .get_mut(plane)
+        .unwrap()
+        .position
+        .set_exact_z_leptons_for_test(Some(500));
+    assert!(sim.foot_mark_put(plane, rules, Some(overlays), &mut effects));
+    let warhead = sim.interner.intern("Super");
+    let hit = EntityDamageEvent::direct_receiver(
+        plane,
+        100_000,
+        0,
+        RAD_NO_ATTACKER,
+        None,
+        warhead,
+        ORDINARY,
+    );
+    sim.commit_noncombat_aoe_hits(rules, Some(overlays), &[hit], &mut effects);
+}
+
+#[test]
+fn built_in_shp_aircraft_releases_crew_and_cargo_before_no_crash_removal() {
+    use crate::sim::passenger::{BoardingArm, board_passenger};
+    let (mut sim, rules, overlays, plane) = shp_aircraft_fixture(
+        "[Countries]\n0=Americans\n[Sides]\nGDI=Americans\n[Americans]\nSide=GDI\n\
+         [General]\nAlliedCrew=CREW\n[InfantryTypes]\n2=CREW\n\
+         [CREW]\nStrength=100\nSpeedType=Foot\nLocomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\
+         [HORNET]\nCrewed=yes\nPassengers=1\nSurvivor.Pilots=1\n\
+         Survivor.PilotChance=0\nSurvivor.RookiePilotChance=100\n\
+         Survivor.PassengerChance=100\nCrashable=no\n",
+    );
+    let passenger = spawn(&mut sim, &rules, "ENGINEER", "Americans", 21, 15);
+    assert!(board_passenger(
+        &mut sim,
+        &rules,
+        passenger,
+        plane,
+        BoardingArm::InfantryTransport,
+        Some(&overlays),
+        &mut FrameEffects::default(),
+    ));
+    let before = sim.substrate.entities.keys_sorted();
+    lift_and_destroy_shp_aircraft(&mut sim, &rules, &overlays, plane);
+    let escaped = new_ids(&sim, &before);
+    assert_eq!(escaped.len(), 1);
+    let pilot = sim.entities().get(escaped[0]).unwrap();
+    assert_eq!(sim.interner.resolve(pilot.type_ref()), "CREW");
+    assert!(pilot.is_object_alive() && pilot.is_falling_down());
+    assert_eq!(pilot.health.current(), 50);
+    let passenger = sim.entities().get(passenger).unwrap();
+    assert!(passenger.is_object_alive() && passenger.is_falling_down());
+    assert!(passenger.passenger_role().transporter().is_none());
+    assert!(
+        sim.entities()
+            .get(plane)
+            .is_none_or(|plane| !plane.is_object_alive())
+    );
+}
+
+#[test]
+fn built_in_shp_aircraft_stays_as_a_crashing_wreck_with_optional_spin() {
+    for (extra, spins) in [("", true), ("[HORNET]\nCrashSpin=no\n", false)] {
+        let (mut sim, rules, overlays, plane) = shp_aircraft_fixture(extra);
+        let mut expected = sim.scenario_rng.clone();
+        if spins {
+            expected.next_range_i32_inclusive(0, 0x7fff_fffe);
+            expected.next_range_i32_inclusive(0, 1);
+            expected.next_range_i32_inclusive(0, 0x7fff_fffe);
+        }
+        lift_and_destroy_shp_aircraft(&mut sim, &rules, &overlays, plane);
+        let wreck = sim.entities().get(plane).unwrap();
+        assert_eq!(wreck.health.current(), 0);
+        assert!(wreck.is_object_alive() && wreck.crash.is_crashing());
+        assert!(!wreck.death.is_dying());
+        assert_eq!(wreck.rocking.is_some(), spins);
+        assert_eq!(sim.scenario_rng.state(), expected.state());
+    }
 }

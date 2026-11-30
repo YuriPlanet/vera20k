@@ -987,6 +987,7 @@ impl Simulation {
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         event: crate::sim::combat::TerrainDamageEvent,
+        attacker: Option<u64>,
         ignore_defenses: bool,
         frame_effects: &mut FrameEffects<'_>,
     ) -> damage_consequences::DamageCommitReceipt {
@@ -997,6 +998,7 @@ impl Simulation {
             self,
             &mut run,
             event,
+            attacker,
             ignore_defenses,
             rules,
             overlay_registry,

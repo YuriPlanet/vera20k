@@ -130,6 +130,7 @@ pub(super) fn build_particle_system_instance(
         system,
         kind,
         &mut input.detail.borrow_mut(),
+        Some(input.sim.session().game_options().game_speed),
         input.rules.ares() || system.ares().is_some(),
     );
     if let Some(mut record) = record {
@@ -162,7 +163,10 @@ pub(super) fn build_spotlight_instance(
         base_size: 16,
         flags: light.glow_flags,
     }
-    .draw_record(&mut input.detail.borrow_mut());
+    .draw_record(
+        &mut input.detail.borrow_mut(),
+        Some(input.sim.session().game_options().game_speed),
+    );
     let project = |p: [i32; 3]| {
         let xy = absolute_leptons_to_screen(p[0], p[1], p[2]);
         [
@@ -214,12 +218,11 @@ pub(super) fn build_particle_instance(
         return;
     }
     let kind = rules.particle_type(particle.type_id());
-    // ParticleDraw62CEC0 reads the shared unsigned FPS/minimum owner.
-    // Damaging particles alone can pass a below-minimum frame rate.
-    let enough_fps = {
-        let mut detail = input.detail.borrow_mut();
-        detail.frame_rate() >= detail.minimum_frame_rate()
-    };
+    // Ares 3.0p1 62CEC9 -> 1005EF60 switches the FPS gate. The existing
+    // damaging-particle exception at 62CED6 still runs below threshold.
+    let enough_fps = input.detail.borrow_mut().visual_effects_admitted(Some(
+        input.sim.session().game_options().game_speed,
+    ));
     if !enough_fps && kind.damage == 0 {
         return;
     }
@@ -404,13 +407,11 @@ pub(super) fn build_ares_particle_draws(
     if !input.rules.ares() && extensions.peek().is_none() {
         return;
     }
-    let enabled = {
-        let mut detail = input.detail.borrow_mut();
-        let current = detail.frame_rate();
-        let speed = sim.session().game_options().game_speed.clamp(1, 6) as u32;
-        current >= 60 / speed || current >= detail.minimum_frame_rate()
-    };
-    if !enabled {
+    // Ares 3.0p1 Tactical draw 6D9427 -> 10029C10 -> 10027293 uses
+    // the same speed-adjusted gate after the particle/detail prerequisites.
+    if !input.detail.borrow_mut().visual_effects_admitted(Some(
+        sim.session().game_options().game_speed,
+    )) {
         return;
     }
     // ignoreShroud unless FogOfWar (SpecialFlags 0x1000) is on.

@@ -1,6 +1,6 @@
 //! Ares Prism forwarding (BuildingExt `cPrismForwarding`, `+0x10`), which
 //! replaces the stock Prism support of Mission_Attack and ProcessDelayedFire
-//! while Ares plays. A firing tower (`PrismForwarding.*` of
+//! when Prism forwarding is configured. A firing tower (`PrismForwarding.*` of
 //! `rules::ares_prism_forwarding`, a `CanAttack` type) recruits whole chains
 //! of supporters in one Mission_Attack visit; each supporter beams its charge
 //! at the tower it feeds once its own charge ends, adding its support
@@ -33,10 +33,6 @@
 //! network test reads that clock; no DetachAll.
 //!
 //! RESIDUALS:
-//! - FireLaser's `IsRadBeam=` and `IsElectricBolt=` support weapons
-//!   (`10016490`) draw no beam or bolt (presentation; the bolt would also
-//!   take its Main draws and spark system). The `IsLaser=` beam, `Report=`
-//!   and `ROF=` of a support weapon are ported.
 //! - The BuildingExt destructor's RemoveFromNetwork: a building removed
 //!   without a Detach_All leaves its id in its neighbours' links, which every
 //!   walk below skips.
@@ -63,6 +59,9 @@ use crate::sim::world::{ObjectSubstrate, Simulation};
 /// ModifierReserve). Every link is a building's stable id.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub(crate) struct AresPrismForwarding {
+    /// This pending fire belongs to the forwarding owner, not stock Prism.
+    #[serde(default)]
+    armed: bool,
     /// `Senders` (`+0x4`): the towers feeding this one, in the order they
     /// were attached.
     senders: Vec<u64>,
@@ -79,6 +78,10 @@ pub(crate) struct AresPrismForwarding {
 }
 
 impl AresPrismForwarding {
+    pub(crate) fn is_armed(&self) -> bool {
+        self.armed
+    }
+
     /// Folded only while the building is part of a network or holds a
     /// reserve.
     pub(crate) fn hash_state(&self, hasher: &mut impl std::hash::Hasher) {
@@ -104,12 +107,6 @@ impl AresPrismForwarding {
     #[cfg(test)]
     pub(crate) fn charge_delay(&self) -> i32 {
         self.charge_delay
-    }
-
-    /// Install a fixture's modifier reserve.
-    #[cfg(test)]
-    pub(crate) fn set_modifier_reserve_for_test(&mut self, reserve: i32) {
-        self.modifier_reserve = i64::from(reserve);
     }
 }
 
@@ -263,6 +260,7 @@ fn remove_from_network(entities: &mut EntityStore, id: u64, cease: bool) {
         return;
     }
     if entity.seldom.ares.ares_prism.charge_delay != 0 || cease {
+        entity.seldom.ares.ares_prism.armed = false;
         entity.seldom.ares.ares_prism.charge_delay = 0;
         entity.seldom.ares.ares_prism.modifier_reserve = 0;
         entity.seldom.ares.ares_prism.damage_reserve = 0;
@@ -284,8 +282,14 @@ impl ObjectSubstrate {
     /// destroyed (`cease`, hook `0x4424EF`), sold (`0x447113`), detached
     /// (`0x44EBF0`), gone offline (`0x454B3D`), drained (`0x70FD9A`) or
     /// warped (`0x71AF76`); a capture passes no `cease` (`0x448277`).
-    pub(crate) fn ares_prism_remove_from_network(&mut self, id: u64, cease: bool) {
-        remove_from_network(&mut self.entities, id, cease);
+    pub(crate) fn uses_prism_for_pending_fire(&self, id: u64, ares: bool) -> bool {
+        ares || self.entities.get(id).is_some_and(|entity| entity.seldom.ares.ares_prism.is_armed())
+    }
+
+    pub(crate) fn ares_prism_remove_from_network(&mut self, id: u64, cease: bool, ares: bool) {
+        if self.uses_prism_for_pending_fire(id, ares) {
+            remove_from_network(&mut self.entities, id, cease);
+        }
     }
 
     /// The delayed shot's `DamageMultiplier` (`100169A0`):
@@ -803,6 +807,7 @@ fn charge_delay_set(
     let delay = link_charge
         .wrapping_add(link_fire)
         .wrapping_sub(entity.building.pending_building_fire.remaining_ticks());
+    entity.seldom.ares.ares_prism.armed = !rules.ares();
     entity.seldom.ares.ares_prism.charge_delay = delay;
     entity.building.prism_support_count.count = longest_chain.wrapping_sub(chain);
     if delay == 0 {
@@ -940,6 +945,7 @@ pub(super) fn update_prism(
     }
     let entities = &mut sim.substrate.entities;
     if let Some(entity) = entities.get_mut(id) {
+        entity.seldom.ares.ares_prism.armed = false;
         entity.seldom.ares.ares_prism.modifier_reserve = 0;
         entity.seldom.ares.ares_prism.damage_reserve = 0;
     }
@@ -950,11 +956,11 @@ pub(super) fn update_prism(
     set_support_target(entities, id, None);
 }
 
-/// `BuildingClass_FireLaser @ 10016490` (hook `0x44ABD0`): the support beam
-/// from the tower's weapon-0 FLH to `to`. With a support weapon in the base
-/// slot of its (elite) `SupportWeapon` index, an `IsLaser=` weapon draws its
-/// own beam (its colours, or the House's for `IsHouseColor=`, and its
-/// `LaserDuration=`), a `Report=` plays one item picked by a Scenario
+/// Ares 3.0p1 BuildingClass_FireLaser `0x44ABD0` → `0x10016B20`.
+/// All effects use weapon-0 FLH (`0x10016B73`). The rank selects an index
+/// into the base weapon array (`0x10016BA3..0x10016BBB`), as in the range
+/// query (`0x100197EC..0x10019800`). Laser, radiation and bolt are separate
+/// branches. A `Report=` plays one item picked by a Scenario
 /// `RandomRanged(0, count - 1)`, and ReloadTimer (Techno+1FC, not the weapon
 /// rearm timer stock restarts) takes the weapon's `ROF=`; otherwise the stock
 /// House-colour beam and `PrismSupportDelay=`.
@@ -991,6 +997,12 @@ fn fire_laser(sim: &mut Simulation, rules: &RuleSet, id: u64, to: ProjectileCoor
     }
     let rearm = match weapon {
         Some(weapon) => {
+            if weapon.is_rad_beam {
+                crate::sim::combat::radiation_beam::prism_support(sim, rules, owner, from, to, weapon);
+            }
+            if weapon.is_electric_bolt {
+                crate::sim::combat::electric_bolt::prism_support(sim, rules, from, to, weapon);
+            }
             let count = weapon.report_count();
             if count > 0 {
                 let pick = sim.scenario_rng.next_range_i32_inclusive(0, count - 1);

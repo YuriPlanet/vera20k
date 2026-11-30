@@ -7,7 +7,7 @@
 /// Resolved BuildingType foundation. The stock name is an input token, not a
 /// free-form size. Ares owns declared dimensions, occupied cells and exit cells
 /// independently; one resolved value follows the type into its existing cache.
-/// Only a Rules read the Ares way installs `Custom` or `InvalidCustom`.
+/// Fixed ART custom geometry is read in Ares games or on a built-in rubble pair.
 /// Every object's record copies its type's foundation, so the rare custom
 /// shape sits behind a pointer and a stock one stays two bytes plus a tag.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -224,10 +224,9 @@ impl Foundation {
         }
     }
 
-    /// BuildingType ReadINI suffix464A49/464A56 ->1000DD40. Fixed ART
-    /// [effective Image], once per extension; never a layered RULES key.
-    /// Native execution: tools/rules_oracle/ares_foundation.json. Its caller
-    /// runs it only for a Rules read the Ares way.
+    /// BuildingType ReadINI 464A49/464A56 -> P1 1000E0F9..1000E23D.
+    /// Fixed ART [effective Image], once per type. Native execution:
+    /// tools/rules_oracle/ares_foundation.json.
     pub(crate) fn read_custom_pass(&mut self, art: &crate::rules::ini_parser::IniSection) {
         let _ares = crate::rules::ares_switch::ares_reads();
         if matches!(self, Self::Custom(_) | Self::InvalidCustom)

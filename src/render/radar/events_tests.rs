@@ -24,6 +24,50 @@ fn source(cell: (u16, u16), pixel: (i32, i32)) -> RadarEventSource {
 }
 
 #[test]
+fn builtin_sensor_speech_uses_independent_speed_normalized_cooldowns() {
+    use crate::rules::{ini_parser::IniFile, native_processing::RulesLayerStack, ruleset::RuleSet};
+    use crate::sim::game_options::GameOptions;
+
+    let ini = IniFile::from_str(
+        "[AudioVisual]
+StealthSpeakDelay=0.0101
+SubterraneanSpeakDelay=0.0201
+         [VehicleTypes]
+0=TUNNEL
+1=QUIET
+[TUNNEL]
+Strength=100
+         [QUIET]
+Strength=100
+SensorArray.Warn=no
+",
+    );
+    let rules = RuleSet::from_rules_layers(&RulesLayerStack::new(ini).with_ares_keys_off(true))
+        .unwrap();
+    assert!(!rules.ares());
+    assert!(rules.object("TUNNEL").unwrap().sensor_array_warn());
+    assert!(!rules.object("QUIET").unwrap().sensor_array_warn());
+    let delays = rules.ares_cloak_power().sensor_speak_delays();
+    assert!((9.0..10.0).contains(&(delays[0] * 900.0)), "{delays:?}");
+    assert!((18.0..19.0).contains(&(delays[1] * 900.0)), "{delays:?}");
+    let options = GameOptions {
+        game_speed: 2,
+        ..GameOptions::default()
+    };
+    let mut queue = queue_ready();
+
+    assert_eq!(queue.sensor_speech(1, 100, &options, delays), Some("EVA_CloakedUnitDetected"));
+    assert_eq!(queue.sensor_speech(2, 100, &options, delays), Some("EVA_SubterraneanUnitDetected"));
+    let mut restored = ClientRadarEvents::from_saved(queue.saved()).unwrap();
+    assert_eq!(restored.sensor_speech(1, 123, &options, delays), None);
+    restored.finish_baseline();
+    assert_eq!(restored.sensor_speech(1, 123, &options, delays), None);
+    assert_eq!(restored.sensor_speech(1, 124, &options, delays), Some("EVA_CloakedUnitDetected"));
+    assert_eq!(restored.sensor_speech(2, 147, &options, delays), None);
+    assert_eq!(restored.sensor_speech(2, 148, &options, delays), Some("EVA_SubterraneanUnitDetected"));
+}
+
+#[test]
 fn terrain_rebuild_preserves_live_alert_and_restarts_sighting_baseline() {
     let mut queue = queue_ready();
     let config = configured();

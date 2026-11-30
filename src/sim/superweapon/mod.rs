@@ -2643,15 +2643,27 @@ fn finish_ares_launch(
 struct SuperProviders {
     /// A live provider building (stock found flag; Ares Available).
     provided: std::collections::BTreeSet<InternedId>,
-    /// A provider that powers it, before the low-power pass: stock reads its
-    /// online byte `+0x660` (`0x0050B020`); Ares GetSuperWeaponStatuses
-    /// `10038F10` (PowerSourced) also wants it not under EMP (vt+0x37C) and
-    /// operated (`10062F50`).
+    /// Provider online byte `+0x660` (`0x0050B020`) in the stock pass.
+    stock_online: std::collections::BTreeSet<InternedId>,
+    /// P1 GetSuperWeaponStatuses `0x100399B0` also checks EMP and Operator.
     online: std::collections::BTreeSet<InternedId>,
+    /// These Supers have at least one building with an Operator requirement.
+    operator_managed: std::collections::BTreeSet<InternedId>,
     /// Ares Charging, which only the Ares hold pass reads: such a provider
     /// that is not warped out (vt+0x1D4) and whose current and queued
     /// missions are neither Construction nor Selling.
     charging: std::collections::BTreeSet<InternedId>,
+}
+
+impl SuperProviders {
+    fn uses_extended_status(&self, id: InternedId, uses_extension_rules: bool) -> bool {
+        uses_extension_rules || self.operator_managed.contains(&id)
+    }
+
+    fn is_online(&self, id: InternedId, extended: bool) -> bool {
+        let online = if extended { &self.online } else { &self.stock_online };
+        online.contains(&id)
+    }
 }
 
 /// Shared provider facts for one reached House pass. Source authority is the
@@ -2689,14 +2701,16 @@ fn provider_supers(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> Supe
         }
     }
     for building in owned_live_buildings(sim, owner) {
-        // 10038F10 asks the building's power once: HasPower, not under EMP
-        // and NoOperatorRequired or operated (10062F50). The stock pass
-        // reads the online byte alone and has no Charging status.
+        // P1 0x100399B0 uses HasPower, EMP and IsOperated (0x10045FB0).
         let stock_online = building.building_online();
-        let powered = has_extension_rules
+        let operator = rules.operators_enabled()
+            && sim.entity_object_type(building, rules).is_some_and(|kind| {
+                kind.driver_rules().requires_operator()
+            });
+        let powered = (has_extension_rules || rules.operators_enabled())
             && stock_online
             && building.emp_remaining() <= 0
-            && sim.ares_is_operated(building.stable_id(), rules);
+            && (!operator || sim.ares_is_operated(building.stable_id(), rules));
         let charging = powered && !building.is_warped_out() && {
             use crate::sim::mission::MissionType::{Construction, Selling};
             ![
@@ -2708,15 +2722,17 @@ fn provider_supers(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> Supe
         };
         for name in provided_supers(sim, rules, building, ares) {
             if let Some(id) = sim.interner.get(name) {
-                let ares = rules
-                    .super_weapon(name)
-                    .is_some_and(|sw| sw.uses_extension_rules(rules));
-                let online = if ares { powered } else { stock_online };
                 providers.provided.insert(id);
-                if online {
+                if stock_online {
+                    providers.stock_online.insert(id);
+                }
+                if operator {
+                    providers.operator_managed.insert(id);
+                }
+                if powered {
                     providers.online.insert(id);
                 }
-                if ares && charging {
+                if charging {
                     providers.charging.insert(id);
                 }
             }
@@ -2759,15 +2775,16 @@ pub(crate) fn update_owned_supers(
             .super_weapons
             .instance_mut(&owner, &type_id)
             .expect("selected retained Super");
+        let status_extension = providers.uses_extended_status(type_id, ares);
         let hold = super_hold(
             instance,
             sw,
             defeated,
             allowed,
             providers.provided.contains(&type_id),
-            !low_power && providers.online.contains(&type_id),
+            !low_power && providers.is_online(type_id, status_extension),
             providers.charging.contains(&type_id),
-            ares,
+            status_extension,
         );
         let draining = sw.use_charge_drain && instance.charge_drain_state == 2;
         let ending = match hold {
@@ -2948,8 +2965,9 @@ pub(crate) fn grant_provided_supers(sim: &mut Simulation, rules: &RuleSet, owner
         // Ares 10039580 grants with `!PowerSourced` (10038F10): a powered
         // provider (or SW.AlwaysGranted), withdrawn on low power only for an
         // IsPowered type. The stock pass holds on the power ratio alone.
-        let low_power = if sw.uses_extension_rules(rules) {
-            !(providers.online.contains(&type_id) && !(low_power && sw.is_powered))
+        let extended = providers.uses_extended_status(type_id, sw.uses_extension_rules(rules));
+        let low_power = if extended {
+            !(providers.is_online(type_id, extended) && !(low_power && sw.is_powered))
         } else {
             low_power
         };

@@ -118,21 +118,30 @@ impl<'a> WallGateConnections<'a> {
     /// Stock 0x00480552..0x00480620, also reached with Ares 3.0p1. Follow
     /// the ground object list and accept a Building with positive Health
     /// whose type matches the Rules gate slot for this wall and direction.
+    /// 48055F admits GASAND and GAWALL, with WallTower in any direction at
+    /// 4805AB; 4805BA admits NAWALL only to its directional gate slots.
     pub(crate) fn connects(&self, cell: (u16, u16), wall: u8, east_west: bool) -> bool {
         let rule_slot = match (wall, east_west) {
-            (2, true) => &self.gate_types.gdi_gate_one,
-            (2, false) => &self.gate_types.gdi_gate_two,
+            (0 | 2, true) => &self.gate_types.gdi_gate_one,
+            (0 | 2, false) => &self.gate_types.gdi_gate_two,
             (26, true) => &self.gate_types.nod_gate_one,
             (26, false) => &self.gate_types.nod_gate_two,
-            // Residual: the GASAND and WallTower arms.
             _ => return false,
         };
-        let Some(gate) = rule_slot
+        let gate = rule_slot
             .as_deref()
-            .and_then(|name| self.interner.get(name))
-        else {
-            return false;
+            .and_then(|name| self.interner.get(name));
+        let tower = if matches!(wall, 0 | 2) {
+            self.gate_types
+                .wall_tower
+                .as_deref()
+                .and_then(|name| self.interner.get(name))
+        } else {
+            None
         };
+        if gate.is_none() && tower.is_none() {
+            return false;
+        }
         let Some(occupants) = self.occupancy.get(cell.0, cell.1) else {
             return false;
         };
@@ -140,7 +149,10 @@ impl<'a> WallGateConnections<'a> {
             .iter_layer(crate::sim::movement::locomotor::MovementLayer::Ground)
             .filter(|entry| entry.is_building)
             .filter_map(|entry| self.entities.get(entry.entity_id))
-            .any(|building| building.type_ref() == gate && building.is_alive())
+            .any(|building| {
+                building.is_alive()
+                    && (Some(building.type_ref()) == gate || Some(building.type_ref()) == tower)
+            })
     }
 }
 

@@ -83,14 +83,13 @@ enum HandleSource {
 
 /// Direct launch adapters bypass PrepareSession52E11E/123. Share its Country
 /// allocation/body #1 without cached shell settings or the PortPool RNG draw.
-/// Only Ares' Country loading screen reads that Country before Full_Init
-/// (`loading::pump`), so this runs only when the Rules are read the Ares way;
-/// any other game keeps the direct launch as it was.
+/// `loading::pump` uses the retained Country before Full_Init when the
+/// current Rules select Country-specific loading art.
 pub(crate) fn prepare_external_skirmish_countries(
     assets: &mut crate::app::process_assets::ProcessAssets,
     session: &SkirmishLaunchSession,
 ) {
-    if !assets.reads_ares_way() {
+    if !assets.native_rules().is_some_and(|rules| rules.uses_country_loading_art()) {
         return;
     }
     assets.read_multiplayer_country(
@@ -3954,6 +3953,43 @@ WOLTaunts=junk
             start_runtime.scenario_rng_state(),
             back_runtime.scenario_rng_state()
         );
+    }
+
+    #[test]
+    fn skirmish_starts_solo_or_allied_by_default_and_keeps_the_profile_opt_out() {
+        use crate::app::frontend::startup_options::RetailStartupOptions;
+        use crate::app::persistence::options_profile::RetailOptionsProfile;
+        use crate::skirmish_launch::LaunchValidationError;
+
+        let mut profile = RetailOptionsProfile::from_startup(&RetailStartupOptions::default());
+        profile.apply_ini(&IniFile::from_str("[VERA]\n"));
+        let modes = [mode()];
+        let maps = [map()];
+        let mut shell = SkirmishShellState {
+            selected_mode: modes[0].id.into(),
+            player_team: 0,
+            ..Default::default()
+        };
+        for opponent in &mut shell.opponents {
+            opponent.row_type = SkirmishAiRowType::None;
+            opponent.enabled = false;
+        }
+        let launch = |shell: &SkirmishShellState, profile: &RetailOptionsProfile| {
+            crate::ui::skirmish_shell::launch_session(shell, &maps, &modes, profile.solo_skirmish)
+        };
+        assert!(launch(&shell, &profile).unwrap().opponents.is_empty());
+        shell.opponents[0].row_type = SkirmishAiRowType::Normal;
+        shell.opponents[0].enabled = true;
+        shell.opponents[0].team = 0;
+        let allied = launch(&shell, &profile).unwrap();
+        assert_eq!(allied.opponents.len(), 1);
+        assert_eq!(allied.opponents[0].team, LaunchTeam::Team(0));
+
+        profile.apply_ini(&IniFile::from_str("[VERA]\nSoloSkirmish=no\n"));
+        assert_eq!(launch(&shell, &profile), Err(LaunchValidationError::SameExplicitTeam { team: 0 }));
+        shell.opponents[0].row_type = SkirmishAiRowType::None;
+        shell.opponents[0].enabled = false;
+        assert_eq!(launch(&shell, &profile), Err(LaunchValidationError::NoEnabledOpponent));
     }
 
     #[test]

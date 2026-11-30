@@ -107,11 +107,10 @@ use crate::sim::world::{ConcealOutcome, FrameEffects, SimSoundEvent, Simulation,
 pub struct PassengerCargo {
     /// Stable IDs in CargoClass head order (last boarded first).
     passengers: Vec<u64>,
-    /// `Size=` captured for each entry in `passengers`, at the same index.
+    /// Each rider's live `Size=`, cached alongside its stable ID.
     ///
-    /// CargoClass can remove an individual expiring object without receiving
-    /// its size as a separate argument. Keeping the admission-time size with
-    /// the entry gives the Rust cargo list the same exact bookkeeping ability.
+    /// Board and type changes update the cache. The native CargoClass reads
+    /// the current Type at 473483..473491 on every size query.
     #[serde(default)]
     passenger_sizes: Vec<f64>,
     /// Capacity from `Passengers=`.
@@ -183,7 +182,7 @@ impl PassengerCargo {
         &self.passengers
     }
 
-    /// The `Size=` each passenger had when it boarded, by index.
+    /// Each rider's live `Size=`, in CargoClass head order.
     pub(crate) fn passenger_sizes(&self) -> &[f64] {
         &self.passenger_sizes
     }
@@ -206,9 +205,7 @@ impl PassengerCargo {
 
     /// CargoTotalSize473460: add each current passenger Size as binary64 to
     /// the signed accumulator, then apply native FTOL's signed-64 result
-    /// truncated to its low 32 bits after every passenger. The passenger
-    /// identity/type and session rules are immutable, so admission-time
-    /// doubles remain the current Size values for this live cargo list.
+    /// truncated to its low 32 bits after every passenger.
     fn cargo_total_size(passenger_sizes: &[f64]) -> i32 {
         use crate::util::native_x87::{MaskedX87Chop53 as X87, NativeF64Bits};
 
@@ -264,6 +261,18 @@ impl PassengerCargo {
         self.total_size = Self::cargo_total_size(&self.passenger_sizes);
     }
 
+    /// CargoTotalSize 473483..473491 observes a new Type as soon as the
+    /// rider converts in place. Keep this cache and its ordered sum current.
+    pub(crate) fn rider_changed_size(&mut self, rider: u64, size: f64) {
+        if let Some(slot) = self.passengers.iter().position(|&id| id == rider)
+            && let Some(current) = self.passenger_sizes.get_mut(slot)
+            && current.to_bits() != size.to_bits()
+        {
+            *current = size;
+            self.recompute_total_size();
+        }
+    }
+
     /// Re-evaluate CargoTotalSize for snapshot consistency checks.
     pub(crate) fn recomputed_total_size(&self) -> i32 {
         Self::cargo_total_size(&self.passenger_sizes)
@@ -305,7 +314,7 @@ impl PassengerCargo {
         self.passengers = passengers;
     }
 
-    /// Install a fixture's admission-time sizes.
+    /// Install a fixture's rider sizes.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_passenger_sizes_for_test(&mut self, sizes: Vec<f64>) {
         self.passenger_sizes = sizes;
@@ -583,7 +592,8 @@ impl Simulation {
                 &self.session,
                 &mut self.scenario_rng,
                 &mut self.substrate,
-                &self.houses,
+                &mut self.houses,
+                &mut self.power_states,
                 rules,
                 carrier,
                 head,
@@ -592,10 +602,10 @@ impl Simulation {
         true
     }
 
-    /// Ares conductAbduction's tail (10054A80), after its Limbo: the
+    /// Ares 3.0p1 conductAbduction's tail (0x10055C2F..0x10055C80): the
     /// abductee's Transporter (`+0x11C`) is the abductor, an allied rider of
     /// an `OpenTopped=` abductor enters it ([`Self::enter_open_topped`],
-    /// through the DLL's thunk 10044880 at 10054FB1), then AddPassenger
+    /// through the DLL's thunk 0x10045360 at 0x10055C61), then AddPassenger
     /// (vt+0x394). CreateInitialPayload's Foot arm (10043C10,
     /// `sim::ares_transports`) takes the same steps with
     /// VocClass::VoicesEnabled cleared around AddPassenger (`voices` false);
@@ -618,6 +628,13 @@ impl Simulation {
         }
         if rider {
             let _ = self.enter_open_topped(passenger, context.rules(), context.effects());
+        }
+        // Native sets Absorbed (+0x439) for a Building carrier before
+        // AddPassenger. The house tracker consumes that latch for Infantry.
+        if self.substrate.entities.get(carrier).is_some_and(|carrier| {
+            carrier.category() == EntityCategory::Structure
+        }) {
+            self.substrate.set_infantry_absorber_entry(passenger, true);
         }
         self.add_passenger_voiced(carrier, &[(passenger, size)], voices, context)
     }
@@ -1073,8 +1090,8 @@ pub fn can_enter_transport(
 /// building's type is `CanBeOccupied=`, it is not under construction or
 /// being sold, it stands in the playfield and is not warped out; the
 /// infantryman is an `Occupier=` of the building's house (or the building's
-/// house is `MultiplayPassive=`), the building is neither full nor at red
-/// health, and the infantryman is not mind-controlled. An infantryman that
+/// house is `MultiplayPassive=`), the building is not full, and the
+/// infantryman is not mind-controlled. An infantryman that
 /// is no `Occupier=` (`0x00457D56`) may enter only as an `Assaulter=`
 /// ([`assaulter_admitted`]).
 ///
@@ -1152,7 +1169,10 @@ pub fn can_dock_occupier_garrison(
         if occupants.count() as u32 == building_obj.max_number_occupants {
             return false;
         }
-        if red_health {
+        // P1 BuildingClass_CanBeOccupied_SpecificOccupiers 0x10017710
+        // (hook 0x457D58), 0x10017767..0x10017786: query red health only
+        // for a TechLevel -1 building before the mind-control veto.
+        if sim.object_tech_level(building_obj) == -1 && red_health {
             return false;
         }
         // `0x00457D98`: `TechnoClass::IsMindControlled`.
@@ -1631,7 +1651,8 @@ fn receive_gunner(
     session: &ScenarioSession,
     scenario_rng: &mut SimRng,
     substrate: &mut ObjectSubstrate,
-    houses: &Houses,
+    houses: &mut Houses,
+    power_states: &mut crate::sim::power_system::PowerStates,
     rules: &RuleSet,
     transport_id: u64,
     pax_id: u64,
@@ -1656,7 +1677,9 @@ fn receive_gunner(
         .rearm_timer
         .remaining(session.binary_frame() as i32)
         != 0;
-    if substrate.temporal_receive_gunner(transport_id, pax_id) {
+    if Simulation::temporal_receive_gunner(
+        substrate, houses, power_states, transport_id, pax_id, rules.ares_form(),
+    ) {
         if let Some(transport) = substrate.entities.get_mut(transport_id) {
             transport.set_gunner_weapon(7, object, rules.ares());
         }

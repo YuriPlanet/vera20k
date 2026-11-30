@@ -1187,7 +1187,7 @@ pub(crate) fn commit_receiver(
             (death, damage)
         }
         combat_aoe::AreaDamageReceiver::Terrain(event) => {
-            commit_terrain(world, run, event, false, rules, overlay_registry, pings)
+            commit_terrain(world, run, event, None, false, rules, overlay_registry, pings)
         }
     }
 }
@@ -1199,6 +1199,7 @@ pub(crate) fn commit_terrain(
     world: &mut Simulation,
     run: &mut ReceiverRun,
     event: TerrainDamageEvent,
+    attacker: Option<u64>,
     ignore_defenses: bool,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
@@ -1210,6 +1211,9 @@ pub(crate) fn commit_terrain(
     let Some(warhead) = world.interner.warhead_type(event.warhead_ref, rules) else {
         return (effects, caller_damage.read(world, rules));
     };
+    let attacker_rank = attacker
+        .and_then(|id| world.substrate.entities.get(id))
+        .map(|source| source.veterancy.raw());
     let mut packet = event.damage;
     let receive = world.terrain_objects.receive_damage(
         &mut run.finalizing_terrain,
@@ -1222,6 +1226,7 @@ pub(crate) fn commit_terrain(
         &world.interner,
         world.session.no_damage(),
         ignore_defenses,
+        attacker_rank.map(|rank| (rank, &mut world.scenario_rng)),
     );
     caller_damage.write(world, rules, packet);
     // Ares 3.0 TerrainClass_ReceiveDamage_ForestFire (1004F4E0, hook
@@ -2780,11 +2785,7 @@ pub(crate) fn handle_death(
             // Ares BuildingClass_ReceiveDamage_PrismForward (10016950, hook
             // 0x4424EF), after the bunker release and before the captives go
             // free: the building leaves its Prism network.
-            if rules.ares() {
-                world
-                    .substrate
-                    .ares_prism_remove_from_network(dead_id, true);
-            }
+            world.substrate.ares_prism_remove_from_network(dead_id, true, rules.ares());
             let (nested, pings) =
                 world.building_now_dead_contacts(dead_id, &contacts, rules, overlay_registry, run);
             effects.append(nested);
@@ -2890,7 +2891,7 @@ fn finish_concrete_death(
         .rfind(|event| event.target_id == dead_id)
         .map(|event| event.receiver_flags);
     let ignore_defenses = killing_flags.is_some_and(|flags| flags.ignore_defenses);
-    // Ares's survivor release (`0x100464C0`) reads only IgnoreDefenses.
+    // Ares 3.0p1 survivor release (0x10047030) reads only IgnoreDefenses.
     let prevent_crew_escape = killing_flags.is_some_and(|flags| flags.arg6);
 
     // BuildingClass runs DestructionEffects/SpawnSurvivors only after
@@ -3017,9 +3018,13 @@ fn finish_concrete_death(
         // The house InfDeath 8 and 9 give their anim (`0x0051887B`,
         // `0x00518A96`): the source's owner (`+0x21C`), else the house
         // argument.
-        let anim_house = killing_attacker(world, damage_events, dead_id)
-            .and_then(|attacker| world.substrate.entities.get(attacker))
-            .map(|attacker| attacker.owner())
+        let attacker = killing_attacker(world, damage_events, dead_id)
+            .and_then(|attacker| world.substrate.entities.get(attacker));
+        let killed_by_laser_fence = attacker.is_some_and(|attacker| {
+            attacker.category() == EntityCategory::Structure
+                && world.object_type(attacker.type_ref(), rules).is_some_and(|object| object.laser_fence)
+        });
+        let anim_house = attacker.map(|attacker| attacker.owner())
             .or_else(|| {
                 damage_events
                     .iter()
@@ -3037,6 +3042,7 @@ fn finish_concrete_death(
         let postlude = world.begin_infantry_receiver_death(
             dead_id,
             inf_death,
+            killed_by_laser_fence,
             anim_house,
             inf_death_anim,
             rules,
@@ -3045,7 +3051,8 @@ fn finish_concrete_death(
         );
         concrete_smudge_plans.push(ConcreteDeathSmudgePlan::Infantry(postlude));
         effects.despawned_ids.push(dead_id);
-    } else if has_animation
+    } else if category != EntityCategory::Aircraft
+        && has_animation
         && deferred_death.is_none()
         && !world
             .substrate
@@ -3053,9 +3060,8 @@ fn finish_concrete_death(
             .get(dead_id)
             .is_some_and(|entity| entity.sinking.is_active())
     {
-        // Non-Infantry SHP lifetime remains on its existing, VERA-only path.
-        // Natively only InfantryClass::ReceiveDamage reads InfDeath; this
-        // corpse borrows the infantry table's Die1/Die2 arms.
+        // The VERA SHP death sequence borrows the Infantry Die1/Die2
+        // arms. Aircraft 0x4165C0 reaches 0x41668B for either art format.
         if let Some(entity) = world.substrate.entities.get_mut(dead_id) {
             entity.death.begin();
             if let (Some(sequence), Some(anim)) = (
@@ -3067,8 +3073,7 @@ fn finish_concrete_death(
         }
         // VERA-only death sequence: native's UnInit would Limbo the object
         // here, whose ReReveal (`0x006F6B16`) takes its sight off the maps.
-        // An aircraft's corpse defers that UnInit to the sequence's end (a
-        // Unit's receiver runs it next), so its sight leaves now.
+        // It removes the corpse's sight before the sequence ends.
         world.release_object_sight_with_context(
             dead_id,
             crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),
@@ -3087,7 +3092,7 @@ fn finish_concrete_death(
                 .get(dead_id)
                 .is_some_and(|aircraft| {
                     aircraft.seldom.selection.is_selected()
-                        && world.owner_is_human(aircraft.owner())
+                        && world.house_is_human_player(aircraft.owner())
                 });
             let dying = crate::sim::crew_survival::DyingTransport {
                 attacker: killing_attacker(world, damage_events, dead_id),
@@ -3102,15 +3107,14 @@ fn finish_concrete_death(
                 frame_effects,
             );
         }
-        let may_crash = !rules.ares()
-            || world
-                .substrate
-                .entities
-                .get(dead_id)
-                .and_then(|aircraft| world.entity_object_type(aircraft, rules))
-                .is_none_or(|object| object.aircraft_crashable_override() != Some(false));
-        //10048CB5..10048CDB skips the original Crash only for an explicit
-        //Crashable=no; absence still takes Aircraft416694's original call.
+        // P1 10049911..1004992B returns AL=0 and resumes 0x41669A on
+        // explicit Crashable=no. The other values replay the call at 0x416694.
+        let may_crash = world
+            .substrate
+            .entities
+            .get(dead_id)
+            .and_then(|aircraft| world.entity_object_type(aircraft, rules))
+            .is_none_or(|object| object.aircraft_crashable_override() != Some(false));
         if !may_crash
             || !world.foot_crash(
                 dead_id,
@@ -3187,17 +3191,8 @@ fn finish_concrete_death(
                     frame_effects,
                 );
                 if callbacks_enabled(world) {
-                    // Ares 3.0 10017160 (hook 0x441F12): after NoSurvivor,
-                    // before SpawnSurvivors, the building turns into its
-                    // Rubble.Destroyed.
-                    if rules.ares() {
-                        world.ares_destroy_into_rubble(
-                            dead_id,
-                            rules,
-                            overlay_registry,
-                            frame_effects,
-                        );
-                    }
+                    // P1 441F12 -> 10017830 switches authored rubble before survivors.
+                    world.ares_destroy_into_rubble(dead_id, rules, overlay_registry, frame_effects);
                     let deferred = &mut effects.smudge_spawn_requests;
                     world.spawn_building_survivors(
                         rules,
@@ -3223,16 +3218,8 @@ fn finish_concrete_death(
                         attacker,
                         crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),
                     );
-                    // Ares 3.0 10017130 (hook 0x441F2C): the Foots on the
-                    // foundation leave the rubble.
-                    if rules.ares() {
-                        world.ares_kick_out_of_rubble(
-                            dead_id,
-                            rules,
-                            overlay_registry,
-                            frame_effects,
-                        );
-                    }
+                    // P1 441F2C -> 10017800 ejects Foot on a switched foundation.
+                    world.ares_kick_out_of_rubble(dead_id, rules, overlay_registry, frame_effects);
                 }
                 // Ares 3.0 10014520 (hook 0x44266B): after DestructionEffects
                 // the building runs Destroyed(Attacker) (vt+0x3B8, Death_
@@ -3359,12 +3346,16 @@ fn run_special_detonation_arm(
             world.temporal_detonation(owner, target, rules, overlay_registry, effects);
         }
         SpecialDetonationAction::IvanBomb => {
-            // Ares replaces the arm (hook 0x46934D, Ares.dll 10056AF0).
-            if rules.ares() {
+            let weapon = detonation.payload.installed_weapon();
+            let uses_manual_policy = weapon
+                .and_then(|weapon| world.interner.weapon_type(weapon, rules))
+                .is_some_and(|weapon| weapon.ares_ivan_bomb.has_manual_detonation_policy());
+            // P1 46934D -> 100577A0 uses PlantBomb and its own spread walk.
+            if rules.ares() || uses_manual_policy {
                 world.ares_ivan_bomb_detonation(detonation, rules);
             } else {
-                // 0x00469343..0x00469375: the bullet's owner plants on a Techno.
-                world.bomb_attach(owner, object, None, rules);
+                // 469343..469375 is the stock single-victim attach.
+                world.bomb_attach(owner, object, weapon, rules);
             }
         }
         SpecialDetonationAction::BombDisarm => {
@@ -3931,6 +3922,40 @@ fn ares_damage_occupants(
     true
 }
 
+/// Ares 3.0p1 BulletClass_Detonate (46920B -> 10054390): a snapped
+/// target calls ConductAbduction 10055730 at 1005447C. Success neuters the
+/// bullet at 10054489 and resumes the extension tail at 10054501.
+fn abductor_detonation(
+    world: &mut Simulation,
+    detonation: &ProjectileDetonation,
+    weapon: Option<&crate::rules::weapon_type::WeaponType>,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+    effects: &mut FrameEffects<'_>,
+) -> bool {
+    let Some(weapon) =
+        weapon.filter(|weapon| weapon.ares_abductor.abductor && !weapon.ares_abductor.temporal)
+    else {
+        return false;
+    };
+    let Some(TargetKind::Entity(target)) = ares_snapped_target(world, detonation) else {
+        return false;
+    };
+    if !world.ares_conduct_abduction(
+        detonation.source_id,
+        target,
+        weapon,
+        rules,
+        registry,
+        effects,
+        None,
+    ) {
+        return false;
+    }
+    world.projectiles.neuter(detonation.projectile_id);
+    true
+}
+
 /// `BulletClass::DetonateAtCoord @ 0x004690B0` up to its receivers: the
 /// radiation site, then the special-warhead chain or, in its final else, the
 /// shrapnel (`0x00469A51`) and `Apply_area_damage` (`0x00489280`) records,
@@ -3985,8 +4010,12 @@ fn emit_detonation_receivers<'r>(
             });
     }
 
-    // Installed Ares46920B ->100536E0/10052870 runs after radiation,
-    // before the exclusive special/ordinary damage arms (including Damage=0).
+    // Ares 3.0p1 46920B -> 10054390 runs after radiation, before the
+    // exclusive special/ordinary damage arms (including Damage=0).
+    let weapon = detonation
+        .payload
+        .installed_weapon()
+        .and_then(|weapon| world.interner.weapon_type(weapon, rules));
     if rules.ares() {
         let coordinate = ares_warhead_effect_coordinate(world, detonation);
         // 100536E0 raises the ripple first, whatever happens to the target.
@@ -3998,29 +4027,15 @@ fn emit_detonation_receivers<'r>(
             .entities
             .get(detonation.source_id)
             .map(|source| source.owner());
-        let weapon = detonation
-            .payload
-            .installed_weapon()
-            .and_then(|weapon| world.interner.weapon_type(weapon, rules));
-        // The abduction of a snapped bullet whose weapon is not
-        // `Abductor.Temporal` (`sim::abduction`): taken, the bullet is
-        // neutered and the effects below give way to applyPermaMC.
-        let abducted = match (ares_snapped_target(world, detonation), weapon) {
-            (Some(TargetKind::Entity(target)), Some(weapon)) if !weapon.ares_abductor.temporal => {
-                world.ares_conduct_abduction(
-                    detonation.source_id,
-                    target,
-                    weapon,
-                    rules,
-                    overlay_registry,
-                    run.effects(),
-                )
-            }
-            _ => false,
-        };
-        if abducted {
-            world.projectiles.neuter(detonation.projectile_id);
-        } else {
+        // A successful abduction bypasses the remaining pre-damage effects.
+        if !abductor_detonation(
+            world,
+            detonation,
+            weapon,
+            rules,
+            overlay_registry,
+            run.effects(),
+        ) {
             //100536E0 passes the Bullet's WeaponType (+0x130) Damage (+0xA4)
             // to applyIronCurtain, 0 without a WeaponType.
             let weapon_damage = weapon.map_or(0, |weapon| weapon.damage);
@@ -4079,7 +4094,14 @@ fn emit_detonation_receivers<'r>(
         ) {
             return (None, false);
         }
-    } else if warhead
+    } else if !abductor_detonation(
+        world,
+        detonation,
+        weapon,
+        rules,
+        overlay_registry,
+        run.effects(),
+    ) && warhead
         .ares_rules()
         .is_some_and(|ext| ext.duration() != 0 || ext.attach_effect().is_enabled(false))
     {
@@ -4534,12 +4556,13 @@ pub(crate) fn commit_projectile_detonations_inline(
             .payload
             .projectile_type()
             .and_then(|projectile| world.interner.projectile_type(projectile, rules));
-        // A death weapon and a Phobos instant AttachEffect shot both skip the
-        // BulletClass cluster loop and its draws.
+        // Direct DetonateAtCoord callers skip the BulletClass cluster loop
+        // and its draws. P1 animation Weapon= enters at 1000B1A1.
         let single_detonation = matches!(
             detonation.reason,
             crate::sim::projectile::ProjectileDetonationReason::DeathWeapon
                 | crate::sim::projectile::ProjectileDetonationReason::AttachEffectShot
+                | crate::sim::projectile::ProjectileDetonationReason::AnimationWeapon
         );
         // Phobos `BulletClass_Explodes_AirburstCheck1/2` and Ares
         // BulletClass_Fire_SplitsB (1001A810, hook 0x468FFA) make `Splits`

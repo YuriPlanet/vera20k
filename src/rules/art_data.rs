@@ -914,8 +914,8 @@ pub const fn anim_translucency_source_alpha(draw_bits: u32) -> f32 {
 }
 
 fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
-    // The Ares AnimTypeExt keys are read only for Rules read the Ares way.
     let ares_way = crate::rules::ares_switch::ares_way();
+    let is_veins = section.read_bool("IsVeins", false);
     // `End=`/`LoopEnd=` stay unresolved until the image loads; `None` marks an
     // absent key.
     let explicit_end = section
@@ -961,12 +961,16 @@ fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
         phobos_make_infantry_owner: crate::rules::ares_switch::not_ares_read(|| {
             crate::rules::ares_warhead::HouseSelector::Victim.read(section, "MakeInfantryOwner")
         }),
-        ares_make_infantry_owner: if ares_way {
+        // P1 AnimTypeExt 1000A51A..1000A52C, also used by the built-in
+        // InfantryType DeathAnims path.
+        ares_make_infantry_owner: crate::rules::ares_switch::not_ares_read(|| {
             crate::rules::ares_warhead::HouseSelector::Invoker.read(section, "MakeInfantryOwner")
-        } else {
-            crate::rules::ares_warhead::HouseSelector::Invoker
-        },
-        ares_custom_palette: if ares_way {
+        }),
+        // P1 AnimTypeExt 0x1000A536..0x1000A544 stores the palette even
+        // for IsVeins: projectile draw 0x468379 can still use its Convert.
+        // In the stock-form reader this retains the key for that projectile arm.
+        ares_custom_palette: if ares_way || is_veins {
+            let _built_in = (!ares_way).then(crate::rules::ares_switch::not_ares_reads);
             crate::rules::ares_switch::ares_read(|| {
                 section.read_name("CustomPalette", 2048).map(str::to_owned)
             })
@@ -1003,7 +1007,7 @@ fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
         min_z_vel: section.read_double_bits("MinZVel", ANIM_MIN_Z_VEL_DEFAULT),
         max_xy_vel: section.read_double_bits("MaxXYVel", ANIM_MAX_XY_VEL_DEFAULT),
         is_meteor: section.read_bool("IsMeteor", false),
-        is_veins: section.read_bool("IsVeins", false),
+        is_veins,
         is_flaming_guy: section.read_bool("IsFlamingGuy", false),
         scorch: section.read_bool("Scorch", false),
         crater: section.read_bool("Crater", false),
@@ -1024,11 +1028,10 @@ fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
         } else {
             [0, 0]
         },
-        ares_damage_delay: if ares_way {
+        // P1 1000A582 -> 1000A5B0 reads Damage.Delay after Weapon.
+        ares_damage_delay: crate::rules::ares_switch::not_ares_read(|| {
             section.read_ares_int("Damage.Delay", 0)
-        } else {
-            0
-        },
+        }),
         ares_weapon: None,
         // Both constructor defaults are 1, not 0.
         should_fog_remove: section.read_bool("ShouldFogRemove", true),
@@ -2589,8 +2592,8 @@ pub fn object_shp_candidates(
 ///
 /// gamemd-derived. `AnimTypeClass::LoadImageAndResolveFrameBounds @
 /// 0x00427B50` builds `<Image or ID>.SHP` for a `Theater=no` type, passes it to
-/// `FUN_005F96B0` (which replaces the second letter with the theater's, only
-/// for names matching `[GNCY][AT]`, and does nothing for theater `-1`, the
+/// `FUN_005F96B0` (which replaces the second letter with the theater's for
+/// eligible names, and does nothing for theater `-1`, the
 /// value `ReadINI` passes), loads it, and on a miss lets `FUN_005F9710` force
 /// the second letter to `G` unconditionally and retries. The theater pass at
 /// `0x00427940` (map load, `MouseClass::Load`, the random map generator)
@@ -2941,9 +2944,10 @@ fn apply_theater_letter(name: &str, theater_name: &str) -> String {
     chars.into_iter().collect()
 }
 
-/// The two names gamemd's theater lookup tries for an SHP (uppercase, without
-/// extension): `FUN_005F96B0` puts the theater's letter second in a
-/// `[GNCY][AT]` name, then `FUN_005F9710` puts `G` second on the same buffer.
+/// The two names the theater lookup tries for an SHP. Ares 3.0p1 hooks
+/// `0x5F96B0 -> 0x100420B0 -> 0x5F9702` and puts the theater's letter second
+/// in a name starting with an ASCII letter followed by A or T. On a miss
+/// `0x5F9710` puts G second on the same buffer.
 pub fn theater_shp_names(upper_name: &str, theater_name: &str) -> [String; 2] {
     let first = if takes_theater_letter(upper_name) {
         apply_theater_letter(upper_name, theater_name)
@@ -3038,11 +3042,8 @@ fn push_shp_pair(candidates: &mut Vec<String>, base_name: &str, theater_ext: &st
     );
 }
 
-/// `FUN_005F96B0`: the theater letter replaces the second character only when
-/// the first is `G`, `N`, `C` or `Y` and the second is `A` or `T`.
-fn takes_theater_letter(upper_name: &str) -> bool {
-    let mut chars = upper_name.chars();
-    matches!(chars.next(), Some('G' | 'N' | 'C' | 'Y')) && matches!(chars.next(), Some('A' | 'T'))
+fn takes_theater_letter(name: &str) -> bool {
+    matches!(name.as_bytes(), [first, b'A' | b'a' | b'T' | b't', ..] if first.is_ascii_alphabetic())
 }
 
 fn push_candidate(candidates: &mut Vec<String>, candidate: String) {

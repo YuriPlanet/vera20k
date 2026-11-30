@@ -166,10 +166,7 @@ impl Simulation {
         let Some(source) = self.substrate.entities.get(owner) else {
             return;
         };
-        let Some(kind) = self.object_type(source.type_ref(), rules) else {
-            return;
-        };
-        let Some(weapon) = weapon_zero(rules, kind, source.veterancy.rank()) else {
+        let Some(weapon) = self.parasite_weapon(source, rules) else {
             return;
         };
         let Some(warhead_name) = weapon.warhead.as_deref() else {

@@ -33,11 +33,11 @@
 //! Native execution: `tools/spy_infiltration_oracle.py` runs `0x004571E0`
 //! over every arm (`spy_infiltration_tests` replays it).
 //!
-//! With Ares, `BuildingExt::ExtData::InfiltratedBy @ 10012000` wraps the
-//! function (hook `0x004571E0`): a building of a house the spy's house is
-//! allied to (`IsAlliedWith`, the spy's own included) is left alone, and a
-//! `SpyEffect.Custom=` type runs every Ares arm that applies instead of the
-//! one native arm ([`Simulation::ares_infiltrated_by`]).
+//! Ares 3.0p1 `BuildingClass_Infiltrate` (hook `0x004571E0` ->
+//! `0x100164D0` -> `0x10012590`) first refuses an allied building, then
+//! a `SpyEffect.Custom=` type runs every configured custom arm
+//! ([`Simulation::ares_infiltrated_by`]). It resumes at `0x004575A2`
+//! after the standard effects. Custom infiltration is built in.
 //!
 //! [`HouseState::steal_tech`]: crate::sim::house_state::HouseState::steal_tech
 
@@ -81,7 +81,7 @@ pub enum InfiltrationEffect {
     Ares(AresInfiltrationArms),
 }
 
-/// The arms `BuildingExt::ExtData::InfiltratedBy @ 10012000` took, which
+/// The arms P1 `BuildingExt::ExtData::InfiltratedBy @ 10012590` takes, which
 /// pick its EVA lines (`eva_producers::infiltration_eva_events`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AresInfiltrationArms {
@@ -118,14 +118,8 @@ pub struct AresInfiltrationArms {
 /// `0x00448D95`). The selected-building cameo and status text read it
 /// (3.0p1 `BuildingClass_DrawVisible`, hook `0x0043E7B0`).
 ///
-/// RESIDUAL: Ares' `UpdateDisplayTo` (`0x0044F7A0`) also folds the bits of
-/// `SpyEffect.RevealRadar` buildings, and the `SpyEffect.KeepRadar` houses
-/// of HouseExt `RadarPersist` (`+0x44`), into the owner's RadarVisibleTo
-/// (`HouseClass+0x54E4`), which the RevealArea gate (`0x00567AC1`,
-/// `0x0056757F`) reads to map the owner's reveals for those houses. VERA
-/// keeps no RadarVisibleTo (`vision::reveal_admits`), so a radar spy sees
-/// nothing of the owner's sight. Trigger: a spy entering a
-/// `SpyEffect.RevealRadar=` building; no retail type sets it.
+/// P1 folds the bits of the owner's placed RevealRadar buildings together
+/// with its KeepRadar houses into RadarVisibleTo (10013760).
 ///
 /// RESIDUAL: `DrawHealthBar @ 0x006F64A0`'s pip arm tests the bit at the
 /// player's HouseType index (`Type+0x34`), which Ares' house-index bits
@@ -145,13 +139,13 @@ impl DisplayProductionTo {
     }
 
     /// `0x0044161C`: the destroyed building shows nothing any more.
-    pub(crate) fn clear(&mut self) {
+    fn clear(&mut self) {
         self.0.clear();
     }
 
     /// `0x00448312`, `0x00448D95`: the new owner's bit goes.
-    pub(crate) fn remove(&mut self, house: InternedId) {
-        self.0.remove(&house);
+    fn remove(&mut self, house: InternedId) -> bool {
+        self.0.remove(&house)
     }
 
     /// Folded only while a house is in it.
@@ -185,17 +179,17 @@ impl Simulation {
             return;
         };
         let owner = building.owner();
-        let ares = rules.ares_form();
-        // Ares 3.0 10012000 (hook 0x004571E0): the spy's house answers
-        // IsAlliedWith for the owner first, its own house included.
-        if ares
-            && self
-                .house_alliances
-                .is_allied(&self.interner, infiltrator, owner)
-        {
+        let Some(object) = self.object_type(building.type_ref(), rules) else {
             return;
-        }
-        if owner == infiltrator {
+        };
+        let custom = object.infiltration_rules().custom;
+        // P1 100125CC..10012602 tests the spy's alliance, then Custom.
+        if owner == infiltrator
+            || ((rules.ares_form() || custom)
+                && self
+                    .house_alliances
+                    .is_allied(&self.interner, infiltrator, owner))
+        {
             return;
         }
         // vt+0x1B8 (`0x00457221`), the cell `ChangeOwner`'s capture event
@@ -205,10 +199,7 @@ impl Simulation {
             building.position.rx(),
             building.position.ry(),
         );
-        let Some(object) = self.object_type(building.type_ref(), rules) else {
-            return;
-        };
-        if ares && object.infiltration_rules().custom {
+        if custom {
             let arms = self.ares_infiltrated_by(building_id, owner, infiltrator, object, rules);
             self.announce_infiltration(owner, infiltrator, InfiltrationEffect::Ares(arms), radar);
             return;
@@ -294,7 +285,7 @@ impl Simulation {
         }
     }
 
-    /// The Ares arms of `BuildingExt::ExtData::InfiltratedBy @ 10012000`
+    /// The P1 arms of `BuildingExt::ExtData::InfiltratedBy @ 10012590`
     /// (hook `0x004571E0`) for a `SpyEffect.Custom=` building of `owner`
     /// entered by a spy of `infiltrator`, in its order. Each applies on its
     /// own key:
@@ -431,17 +422,91 @@ impl Simulation {
             .houses
             .get_mut(&infiltrator)
             .is_some_and(|house| house.grant_ares_spy_veterancy(veterancy));
-        // RevealProduction, then RevealRadar: both add the spy's house to
-        // DisplayProductionTo ([`DisplayProductionTo`] has the radar
-        // residual).
+        // P1 10012BBB..10012C33: both arms set DisplayProductionTo.
+        // Only RevealRadar can add the KeepRadar viewer to HouseExt +44.
         arms.production_revealed = spy.reveal_production;
         arms.radar_revealed = spy.reveal_radar;
+        if spy.reveal_radar
+            && spy.keep_radar
+            && let Some(house) = self.houses.get_mut(&owner)
+        {
+            house.retain_persistent_spy_radar(infiltrator);
+        }
         if (spy.reveal_production || spy.reveal_radar)
             && let Some(building) = self.substrate.entities.get_mut(building_id)
         {
             building.seldom.ares.display_production_to.add(infiltrator);
         }
+        if spy.reveal_radar {
+            self.update_spy_radar_from_building(building_id, rules);
+        }
         arms
+    }
+
+    /// BuildingClass_Destroy_OldSpy1, 44161C -> 10016110 -> 10013760.
+    pub(crate) fn clear_destroyed_building_spy_intelligence(&mut self, id: u64, rules: &RuleSet) {
+        if let Some(building) = self.substrate.entities.get_mut(id) {
+            building.seldom.ares.display_production_to.clear();
+        }
+        self.update_spy_radar_from_building(id, rules);
+    }
+
+    /// BuildingClass_ChangeOwnership_OldSpy1, 448312 -> 100160A0. Rebuild
+    /// for the old owner only when the incoming owner's bit was cleared.
+    /// The 448D95 -> 100160E0 suffix clears the same bit a second time.
+    pub(crate) fn clear_captured_building_spy_intelligence(
+        &mut self,
+        id: u64,
+        new_owner: InternedId,
+        rules: &RuleSet,
+    ) {
+        if self
+            .substrate
+            .entities
+            .get_mut(id)
+            .is_some_and(|building| building.seldom.ares.display_production_to.remove(new_owner))
+        {
+            self.update_spy_radar_from_building(id, rules);
+        }
+    }
+
+    /// P1 UpdateDisplayTo 44F7A0 -> 10016550 -> 10013760, inlined at
+    /// 10012C39..10012C94. Radar=yes on the receiver starts the fold; the
+    /// owner's building vector contributes every placed RevealRadar type.
+    /// Limbo/UnInit on a sale and a capture by an unmarked house leave the
+    /// retained mask until a subsequent UpdateDisplayTo.
+    fn update_spy_radar_from_building(&mut self, id: u64, rules: &RuleSet) {
+        let Some(building) = self.substrate.entities.get(id) else {
+            return;
+        };
+        if !self
+            .object_type(building.type_ref(), rules)
+            .is_some_and(|object| object.radar)
+        {
+            return;
+        }
+        let owner = building.owner();
+        let Some(house) = self.houses.get(&owner) else {
+            return;
+        };
+        let mut viewers = house.persistent_spy_radar_viewers().clone();
+        for &building in house.base_projection().buildings() {
+            if let Some(entity) = self.substrate.entities.get(building)
+                && !entity.lifecycle.in_limbo()
+                && self
+                    .object_type(entity.type_ref(), rules)
+                    .is_some_and(|object| object.infiltration_rules().reveal_radar)
+            {
+                viewers.extend(entity.seldom.ares.display_production_to.0.iter().copied());
+            }
+        }
+        if self
+            .houses
+            .get_mut(&owner)
+            .is_some_and(|house| house.refresh_spy_radar_viewers(viewers))
+        {
+            self.reveal_viewers.forget();
+        }
     }
 
     /// `SpyEffect.ResetSuperweapons`: [`crate::sim::superweapon::reset_super`]

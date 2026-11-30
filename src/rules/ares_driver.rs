@@ -75,6 +75,10 @@ impl DriverTypeRules {
     pub(crate) fn operator(&self) -> &OperatorRequirement {
         &self.operator
     }
+
+    pub(crate) fn requires_operator(&self) -> bool {
+        !matches!(self.operator, OperatorRequirement::None)
+    }
     pub(crate) fn can_drive(&self) -> bool {
         self.can_drive
     }

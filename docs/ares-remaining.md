@@ -4,7 +4,7 @@ This page lists what the Ares 3.0 port still lacks, and for each gap the gamemd 
 depends on. The supported chains are listed in [ares.md](ares.md); each chain's addresses,
 dispositions and smaller residuals are in its own `docs/ares-*.md`, and the hooks skipped
 on purpose are in [ares-skipped-hooks.md](ares-skipped-hooks.md).
-The [Ares 3.0p1 V3.0 index](zh-CN/ares-3.0-differences-v3.0.html) tracks
+The [Ares 3.0p1 V3.5 index](zh-CN/ares-3.0-differences-v3.5.html) tracks
 the individual items and their implementation status on `Base-for-modders`.
 
 ## Where it stands
@@ -71,12 +71,12 @@ only that house.
 
 - The limits on planes, passengers, pods, scatter attempts and debris bound the work a
   rules value can trigger in one frame. Drop pods also reject out-of-bounds landing
-  animation indices. [V3.0 limits](zh-CN/ares-3.0-differences-v3.0.html#ares-entry-difference-114)
+  animation indices. [Current limits](zh-CN/ares-3.0-differences-v3.5.html#ares-entry-difference-114)
 - Native Ares save import is outside the current compatibility scope. A saved defensive
   preferred cell would matter only if the imported field already held a coordinate.
   Earlier VERA superweapon layouts remain subject to the save version check.
-  [Defensive preferred cell](zh-CN/ares-3.0-differences-v3.0.html#ares-entry-difference-027) ·
-  [VERA save layout](zh-CN/ares-3.0-differences-v3.0.html#superweapon-legacy-save-layout)
+  [Defensive preferred cell](zh-CN/ares-3.0-differences-v3.5.html#ares-entry-difference-027) ·
+  [VERA save layout](zh-CN/ares-3.0-differences-v3.5.html#superweapon-legacy-save-layout)
 
 ## Smaller gameplay residuals
 

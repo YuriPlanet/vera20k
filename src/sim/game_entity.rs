@@ -41,6 +41,7 @@ mod pip_fill;
 mod type_conversion;
 pub(crate) use distributed_fire::DistributedFireCandidate;
 pub use pip_fill::rounded_pip_quantity;
+pub(crate) use pip_fill::rounded_pip_quantity_from_amount;
 pub(in crate::sim) use type_conversion::LiveTypeStore;
 
 use crate::sim::object_fall::ObjectFallState;
@@ -484,6 +485,9 @@ pub struct BuildingPart {
     building_upgrades: crate::sim::building_upgrades::BuildingUpgrades,
     /// Building43FB20 operational edge and Techno6FB170/6FB470 deposit latch.
     pub(crate) gap_generator: crate::sim::world::GapGeneratorRuntime,
+    /// Building+6EB/+6EC, the ordered cloak-field direction and radius.
+    #[serde(default)]
+    pub(crate) cloak_generator: crate::sim::world::CloakGeneratorRuntime,
     /// A building's repair byte (`BuildingClass+0x6E8`), a [`RepairByte`]
     /// that `production::production_repair` owns.
     ///
@@ -690,6 +694,10 @@ pub struct Seldom {
     /// and `0x0043BACB`, Sell's `Set_Current` at `0x0044A08C`, an MCV
     /// deploy's `Set_Current` at `0x00739827`) are not ported.
     barrel_elevation: crate::sim::movement::FacingClass,
+    /// A convertible Unit keeps its native +0x3A0 controller when its
+    /// current Type draws and aims with the body. P1 10044319 writes only ROT.
+    #[serde(default)]
+    inactive_secondary_facing: Option<crate::sim::movement::FacingClass>,
     /// UnitClass+6C8. The constructor clears this next-Unit reference at
     /// 7353EC; the map reader74368C, ChangeOwner7463A0 and Find_Path4D3920
     /// share it with the accelerating Drive/Ship speed hand-off (4B1218 /
@@ -1444,13 +1452,11 @@ impl GameEntity {
 
     /// UnitClass::Reload736CA0, reached at UnitAI736689 only. MobileFire=no
     /// uses ILocomotion+10; a moving positive clock is re-anchored, not paused.
-    /// The inherited Techno Reload6FB010 then adds at most one round, or
-    /// Ares' amount when Ares plays (`ares`, see [`Self::reload_techno_ammo`]).
+    /// The inherited Techno Reload6FB010 then uses the type's reload amount.
     pub(crate) fn reload_unit_ammo(
         &mut self,
         object: &crate::rules::object_type::ObjectType,
         now: i32,
-        ares: bool,
     ) -> Result<(), String> {
         if !object.mobile_fire {
             let moving = crate::sim::movement::motion_query::is_moving(self).ok_or_else(|| {
@@ -1463,7 +1469,7 @@ impl GameEntity {
                     .start(now, remaining.wrapping_add(1));
             }
         }
-        self.reload_techno_ammo(object, now, ares);
+        self.reload_techno_ammo(object, now);
         Ok(())
     }
 
@@ -1482,7 +1488,7 @@ impl GameEntity {
     }
 
     /// Whether [`Self::reload_techno_ammo`] reloads a round at `now`.
-    fn techno_ammo_reloads(
+    pub(in crate::sim) fn techno_ammo_reloads(
         &self,
         object: &crate::rules::object_type::ObjectType,
         now: i32,
@@ -1493,27 +1499,20 @@ impl GameEntity {
     }
 
     /// gamemd.exe TechnoClass::Reload0x006FB010, shared by Unit's override
-    /// and Ares InfantryClass_Update_Reload10047980 (gamemd51BCB2). When
-    /// Ares plays (`ares`, [`RuleSet::ares`]), its ReloadAmount (10047A70,
-    /// hook 0x6FB05B) sets the rounds in place of one.
-    ///
-    /// [`RuleSet::ares`]: crate::rules::ruleset::RuleSet::ares
+    /// and Ares 3.0p1 InfantryClass_Update_Reload100485D0 (gamemd51BCB2).
+    /// 6FB05B -> 100486C0 uses ReloadAmount (default 1), or the authored
+    /// EmptyReloadAmount at zero, then rejoins at 6FB061 to mark and re-arm.
     pub(crate) fn reload_techno_ammo(
         &mut self,
         object: &crate::rules::object_type::ObjectType,
         now: i32,
-        ares: bool,
     ) {
         if self.techno_ammo_reloads(object, now) {
             let ammo = self.ammo_mut().unwrap();
-            if ares {
-                ammo.reload_rounds(
-                    object.techno_combat().ammo().reload_amount(ammo.current()),
-                    object.ammo,
-                );
-            } else {
-                ammo.reload_round();
-            }
+            ammo.reload_rounds(
+                object.techno_combat().ammo().reload_amount(ammo.current()),
+                object.ammo,
+            );
             // Foot/Unit Mark(2)4D3780 returns immediately, before any
             // callback or spatial write. No redraw event is synthesized.
             self.start_reloading_ammo(object, now);
@@ -2262,6 +2261,52 @@ impl GameEntity {
             });
     }
 
+    /// Techno constructor 6F2EF6 creates +3A0, and Unit constructor
+    /// 7354BB..7354C9 initializes its direction even if the Type lacks a turret.
+    pub(crate) fn install_secondary_facing(
+        &mut self,
+        facing: crate::sim::movement::FacingClass,
+        active: bool,
+    ) {
+        if active {
+            self.barrel_facing = Some(facing);
+            self.seldom.inactive_secondary_facing = None;
+        } else {
+            self.barrel_facing = None;
+            self.seldom.inactive_secondary_facing = Some(facing);
+        }
+    }
+
+    pub(crate) fn retained_secondary_facing(&self) -> Option<&crate::sim::movement::FacingClass> {
+        self.barrel_facing
+            .as_ref()
+            .or(self.seldom.inactive_secondary_facing.as_ref())
+    }
+
+    /// Unit737BD2 / Aircraft414417 snap +3A0 even when the Unit hides its turret.
+    pub(crate) fn snap_retained_secondary_facing(&mut self, direction: u16, frame: u32) {
+        if let Some(facing) = self
+            .barrel_facing
+            .as_mut()
+            .or(self.seldom.inactive_secondary_facing.as_mut())
+        {
+            facing.snap(direction, frame);
+        }
+    }
+
+    /// P1 10044319 updates the rate regardless of the destination's art.
+    fn rebind_secondary_facing(&mut self, active: bool, turn_rate: i32) {
+        let mut facing = self
+            .barrel_facing
+            .take()
+            .or(self.seldom.inactive_secondary_facing.take())
+            .unwrap_or_else(|| {
+                crate::sim::movement::FacingClass::new(self.body_facing.destination(), 0)
+            });
+        facing.set_rot(turn_rate);
+        self.install_secondary_facing(facing, active);
+    }
+
     /// Spawn owns Aircraft initialization. Legacy/headless movers may lack the
     /// Secondary controller; initialize it once from the body's heading without
     /// replacing an existing live turn. The body's rate stands in for `ROT=`:
@@ -2483,6 +2528,7 @@ impl GameEntity {
                 discovery: Default::default(),
                 suppress_deploy_voice: Default::default(),
                 barrel_elevation: crate::sim::movement::FacingClass::new(0, BARREL_ELEVATION_ROT),
+                inactive_secondary_facing: None,
                 unit_follower: None,
                 is_unit_follower: false,
                 initial_owner: owner,
@@ -3073,7 +3119,7 @@ impl GameEntity {
 mod tests {
     use super::*;
 
-    /// Ares ReloadAmount/EmptyReloadAmount (Ares.dll 10047A70, hook
+    /// Ares 3.0p1 ReloadAmount/EmptyReloadAmount (100486C0, hook
     /// 0x6FB05B): Reload adds `EmptyReloadAmount` to an empty count, else
     /// `ReloadAmount`, capped by `Ammo=`; a negative amount stops at zero.
     #[test]
@@ -3091,7 +3137,7 @@ mod tests {
             let mut ammo = TechnoAmmo::new(5);
             ammo.set_current_for_test(from);
             entity.install_ammo_for_test(Some(ammo));
-            entity.reload_techno_ammo(object, 0, rules.ares());
+            entity.reload_techno_ammo(object, 0);
             entity.ammo().unwrap().current()
         };
         assert_eq!(

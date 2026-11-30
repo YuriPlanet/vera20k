@@ -163,6 +163,10 @@ pub struct AresCountryLoading {
     special: String,
     brief: String,
     color: i32,
+    #[serde(default)]
+    authored: bool,
+    #[serde(default)]
+    color_initialized: bool,
 }
 
 impl Default for AresCountryLoading {
@@ -185,7 +189,20 @@ impl AresCountryLoading {
             special: defaults.map_or("GUI:Unknown", |entry| entry.special).into(),
             brief: defaults.map_or("GUI:Unknown", |entry| entry.brief).into(),
             color: -1,
+            authored: false,
+            color_initialized: false,
         }
+    }
+
+    pub(crate) fn authored(&self) -> bool {
+        self.authored
+    }
+
+    pub(crate) fn has_loading_keys(section: &crate::rules::ini_parser::IniSection) -> bool {
+        section.keys().any(|key| matches!(key,
+            "File.LoadScreen" | "File.LoadScreenPAL" | "LoadScreenText.Name"
+                | "LoadScreenText.SpecialName" | "LoadScreenText.Brief" | "LoadScreenText.Color"
+        ))
     }
 
     pub fn files(&self) -> (&str, &str) {
@@ -236,6 +253,7 @@ impl AresCountryLoading {
             ("LoadScreenText.Brief", &mut self.brief, false),
         ] {
             if let Some(value) = section.read_name(key, 2048) {
+                self.authored = true;
                 *field = if file && crate::rules::ini_parser::is_native_none_type_name(value) {
                     String::new()
                 } else {
@@ -253,11 +271,26 @@ impl AresCountryLoading {
         find: impl Fn(&str) -> Option<i32>,
     ) {
         let _ares = crate::rules::ares_switch::ares_reads();
-        self.color = section.read_ares_color_scheme_index("LoadScreenText.Color", self.color, find);
+        let color = section.read_ares_color_scheme_index("LoadScreenText.Color", i32::MIN, find);
+        if color != i32::MIN {
+            self.authored = true;
+            self.color = color;
+        }
+    }
+
+    pub(crate) fn inherit_authored_loading(&mut self, parent: &Self) {
+        if self.authored || parent.authored {
+            *self = parent.clone();
+            self.authored = true;
+        }
     }
 
     /// First-phase1001C549 uses Side only for this color, not any GUI file/key.
     pub(crate) fn initialize_color(&mut self, side: i32, find: impl Fn(&str) -> Option<i32>) {
+        if self.color_initialized {
+            return;
+        }
+        self.color_initialized = true;
         let index = match side {
             0 => find("AlliedLoad"),
             1 => find("SovietLoad"),

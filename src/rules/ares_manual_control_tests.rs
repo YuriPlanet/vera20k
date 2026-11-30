@@ -30,9 +30,10 @@ fn ares_no_manual_fire_native_physical_layers_reach_every_techno_family() {
                     IniFile::from_str(row["physical_ini"].as_str().unwrap()),
                 );
                 let rules = RuleSet::from_processed_rules(&layers.process().unwrap()).unwrap();
+                assert_eq!(rules.ares(), ares_way);
                 assert_eq!(
                     rules.object("CONTROL").unwrap().no_manual_fire(),
-                    ares_way && row["after"] == 1,
+                    row["after"] == 1,
                     "{family}: {}",
                     row["file"],
                 );
@@ -64,14 +65,12 @@ fn ares_no_manual_fire_registry_save_retains_policy_and_configuration_identity()
         };
         let enabled = continue_policy("yes");
         let disabled = continue_policy("no");
-        assert_eq!(
-            enabled.object("CONTROL").unwrap().no_manual_fire(),
-            ares_way,
-        );
+        assert_eq!(enabled.ares(), ares_way);
+        assert!(enabled.object("CONTROL").unwrap().no_manual_fire());
         assert!(!disabled.object("CONTROL").unwrap().no_manual_fire());
-        assert_eq!(
-            enabled.simulation_config_hash() != disabled.simulation_config_hash(),
-            ares_way,
+        assert_ne!(
+            enabled.simulation_config_hash(),
+            disabled.simulation_config_hash(),
             "identical current source stacks must retain effective policy identity",
         );
     }

@@ -8,7 +8,7 @@
 //! immutable process art follows InitGame52C1EF..52C302's literal files, with
 //! native palette shifts and index-zero transparency; never theater/remap art.
 //! An Ares side naming `GraphicalText.Image=`/`.Palette=` replaces those two
-//! slots per game load (`Game_LoadUI_LoadSideData` 0x1002F4A0), each slot
+//! slots per game load (P1 53534C -> 1002FFE0 -> 1002F800), each slot
 //! falling back to the literal file on its own.
 
 use crate::app::AppState;
@@ -66,11 +66,8 @@ impl OutcomeBannerArt {
         Self::build_slots(gpu, batch, assets, None, None)
     }
 
-    /// `Game_LoadUI_LoadSideData` (`0x1002F4A0`) hands the local side's
-    /// `GraphicalText.Image=` / `.Palette=` to the slot writer at `0x1002ECC0`,
-    /// and the draw resolves each slot through `0x1002DF10` / `0x1002DF00`,
-    /// which answer InitGame's literal surface whenever that slot is unset or
-    /// never loaded. Each slot therefore falls back on its own.
+    /// P1 6D4E79 -> 10030610 reads each slot through 1002EA30/1002EA40,
+    /// which returns the literal stock asset when that slot failed to load.
     pub(crate) fn build_for_side(
         gpu: &GpuContext,
         batch: &BatchRenderer,
@@ -152,9 +149,9 @@ impl OutcomeBannerArt {
                     let from = ((row * width + col) * 4) as usize;
                     let to = ((row * atlas_width + x + col) * 4) as usize;
                     let pixel: [u8; 4] = pixels[from..from + 4].try_into().ok()?;
-                    //52C235..52C283 shifts raw PAL bytes then48E740 binds
-                    //the converter. Reuse the enrolled RGB565 presentation
-                    //boundary shared by native sidebar/loading surfaces.
+                    // P1 1002F943 shifts PAL bytes, and 1002F96D calls
+                    // Convert48E740 with one row. Its active 16-bit branch
+                    // 48EB48 -> 4BBB00 uses the source palette at unity.
                     rgba[to..to + 4].copy_from_slice(
                         &crate::render::native_surface_format::ACTIVE_RETAIL_RGB565_PRESENTATION
                             .quantize_rgba8(pixel),

@@ -424,9 +424,62 @@ impl RuleSet {
         // retired `ares` build feature and keeps a released game's hash.
         b"rules-build-compatibility-v1".hash(&mut hasher);
         false.hash(&mut hasher);
+        // The manual self-guard action also consumes this retained type bit
+        // after a later Rules pass that omits the key.
+        let no_self_guard_area = self.object_list.iter()
+            .filter(|object| object.category == ObjectCategory::Infantry && object.no_self_guard_area())
+            .map(|object| object.id.to_ascii_uppercase())
+            .collect::<std::collections::BTreeSet<_>>();
+        if !no_self_guard_area.is_empty() {
+            b"infantry-self-guard-input-v1".hash(&mut hasher);
+            no_self_guard_area.hash(&mut hasher);
+        }
         // The game's Ares switch: two peers or a replay with the same layers
         // but another `ares.mix` answer play different games. Folded only
         // when Ares plays, so a stock game's hash stays as it was.
+        let turn_overrides = self
+            .object_list
+            .iter()
+            .filter_map(|object| {
+                object
+                    .turret_rot_override()
+                    .map(|rate| ((object.category, object.id.to_ascii_uppercase()), rate))
+            })
+            .collect::<BTreeMap<_, _>>();
+        if !turn_overrides.is_empty() {
+            b"ares-secondary-turn-rate-v1".hash(&mut hasher);
+            turn_overrides.hash(&mut hasher);
+        }
+        let conversions = self
+            .object_list
+            .iter()
+            .filter_map(|object| {
+                use crate::rules::ares_veterancy::PromotedRank::{Elite, Veteran};
+
+                let targets = (
+                    object.techno_combat().convert_deploy(),
+                    object.surface_conversion(true),
+                    object.surface_conversion(false),
+                    object.script_conversion(),
+                );
+                let veterancy = object.ares_veterancy();
+                let promotion = [Veteran, Elite].map(|rank| {
+                    veterancy
+                        .promote_type(rank)
+                        .map(|target| (target, veterancy.promote_experience(rank)))
+                });
+                (targets != (None, None, None, None) || promotion != [None, None]).then(|| {
+                    (
+                        (object.category, object.id.to_ascii_uppercase()),
+                        (targets, promotion),
+                    )
+                })
+            })
+            .collect::<BTreeMap<_, _>>();
+        if !conversions.is_empty() {
+            b"techno-type-conversion-v1".hash(&mut hasher);
+            conversions.hash(&mut hasher);
+        }
         if self.ares {
             b"ares-plays-v1".hash(&mut hasher);
         } else {
@@ -444,6 +497,96 @@ impl RuleSet {
                 b"dock-unload-art-v1".hash(&mut hasher);
                 docks.hash(&mut hasher);
             }
+            let rubble = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
+                let ext = object.building_type_ext();
+                (ext.rubble_destroyed.applies() || ext.rubble_intact.applies()).then_some((
+                    &object.id,
+                    (
+                        &ext.rubble_destroyed,
+                        &ext.rubble_intact,
+                        ext.engineer_repairable,
+                    ),
+                ))
+            }));
+            if !rubble.is_empty() {
+                b"building-rubble-switches-v1".hash(&mut hasher);
+                rubble.hash(&mut hasher);
+            }
+            let trenches = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
+                let kind = object.building_type_ext().is_trench.as_deref()?;
+                Some((&object.id, kind))
+            }));
+            if !trenches.is_empty() {
+                b"builtin-trench-kind-v1".hash(&mut hasher);
+                trenches.hash(&mut hasher);
+            }
+            // Earlier Rules passes may retain these controls even when the
+            // current source stack leaves the flags absent or invalid.
+            let controls = self
+                .object_list
+                .iter()
+                .filter_map(|object| {
+                    let movement = object.techno_combat().movement();
+                    let flags = (
+                        object.no_manual_fire(),
+                        movement.no_manual_enter(),
+                        movement.no_manual_unload(),
+                    );
+                    (flags != (false, false, false))
+                        .then(|| ((object.category, object.id.to_ascii_uppercase()), flags))
+                })
+                .collect::<BTreeMap<_, _>>();
+            if !controls.is_empty() {
+                b"manual-techno-controls-v1".hash(&mut hasher);
+                controls.hash(&mut hasher);
+            }
+            let psionics = self
+                .object_list
+                .iter()
+                .filter_map(|object| {
+                    let tiers = object
+                        .promotion_abilities()
+                        .map(|abilities| abilities.psionics_immunity_tiers())
+                        .unwrap_or_default();
+                    let override_value =
+                        object.techno_combat().combat().berserk_immunity_override();
+                    (tiers != (false, false) || override_value.is_some()).then(|| {
+                        (
+                            (object.category, object.id.to_ascii_uppercase()),
+                            (tiers, override_value),
+                        )
+                    })
+                })
+                .collect::<BTreeMap<_, _>>();
+            if !psionics.is_empty() {
+                b"psionics-rank-immunity-v1".hash(&mut hasher);
+                psionics.hash(&mut hasher);
+            }
+        }
+        if !self.ares_form() && self.builtin_tiberium_storage {
+            b"builtin-tiberium-storage-v1".hash(&mut hasher);
+            self.object_list
+                .iter()
+                .filter(|object| object.category == ObjectCategory::Building)
+                .filter_map(|object| {
+                    let storage = object.techno_combat().tiberium();
+                    let settings = (storage.refinery_use_storage(), storage.tiberium_spill());
+                    (settings != (false, false)).then(|| (object.id.to_ascii_uppercase(), settings))
+                })
+                .collect::<BTreeMap<_, _>>()
+                .hash(&mut hasher);
+        }
+        if self.uses_keep_alive_events && !self.ares {
+            b"builtin-keep-alive-events-v1".hash(&mut hasher);
+            self.hash_keep_alive_types(&mut hasher);
+        }
+        let infiltration = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
+            let infiltration = object.infiltration_rules();
+            infiltration.custom.then_some((&object.id, infiltration))
+        }));
+        if !infiltration.is_empty() {
+            b"custom-building-infiltration-v1".hash(&mut hasher);
+            infiltration.hash(&mut hasher);
         }
         if self.ares {
             b"ares-global-controls-v1".hash(&mut hasher);
@@ -486,58 +629,7 @@ impl RuleSet {
             }
             b"ares-keep-alive-v1".hash(&mut hasher);
             self.hash_superweapon_techno_state(&mut hasher);
-            self.object_list
-                .iter()
-                .map(|object| {
-                    (
-                        (object.category, object.id.to_ascii_uppercase()),
-                        object.keep_alive(),
-                    )
-                })
-                .collect::<BTreeMap<_, _>>()
-                .hash(&mut hasher);
-            let conversions = self
-                .object_list
-                .iter()
-                .filter_map(|object| {
-                    object
-                        .script_conversion()
-                        .map(|target| ((object.category, object.id.to_ascii_uppercase()), target))
-                })
-                .collect::<BTreeMap<_, _>>();
-            if !conversions.is_empty() {
-                b"ares-script-conversion-v1".hash(&mut hasher);
-                conversions.hash(&mut hasher);
-            }
-            let surface_conversions = self
-                .object_list
-                .iter()
-                .filter_map(|object| {
-                    let targets = (
-                        object.surface_conversion(true),
-                        object.surface_conversion(false),
-                    );
-                    (targets.0.is_some() || targets.1.is_some())
-                        .then(|| ((object.category, object.id.to_ascii_uppercase()), targets))
-                })
-                .collect::<BTreeMap<_, _>>();
-            if !surface_conversions.is_empty() {
-                b"ares-surface-conversion-v1".hash(&mut hasher);
-                surface_conversions.hash(&mut hasher);
-            }
-            let turn_overrides = self
-                .object_list
-                .iter()
-                .filter_map(|object| {
-                    object
-                        .turret_rot_override()
-                        .map(|rate| ((object.category, object.id.to_ascii_uppercase()), rate))
-                })
-                .collect::<BTreeMap<_, _>>();
-            if !turn_overrides.is_empty() {
-                b"ares-secondary-turn-rate-v1".hash(&mut hasher);
-                turn_overrides.hash(&mut hasher);
-            }
+            self.hash_keep_alive_types(&mut hasher);
         }
         // Equal flattened INIs may have different retained group lists.
         self.ares_prerequisites.hash(&mut hasher);
@@ -616,6 +708,25 @@ impl RuleSet {
                 bounty.hash(&mut hasher);
             }
         }
+        // Retained grinder and victim rules drive the built-in reverse-engineering events.
+        let reverse_engineering = self
+            .object_list
+            .iter()
+            .filter_map(|object| {
+                let (reversible, as_type) = object.techno_combat().reverse_engineering();
+                let grinder = object.building_type_ext().reverse_engineers_victims();
+                (grinder || !reversible || as_type.is_some()).then(|| {
+                    (
+                        (object.category, object.id.to_ascii_uppercase()),
+                        (grinder, reversible, as_type),
+                    )
+                })
+            })
+            .collect::<BTreeMap<_, _>>();
+        if !reverse_engineering.is_empty() {
+            b"reverse-engineering-rules-v1".hash(&mut hasher);
+            reverse_engineering.hash(&mut hasher);
+        }
         // Script67 uses TypeExt driver fields in either rules mode. Hash the
         // retained values even if the merged INI contains an invalid override.
         let drivers = self
@@ -642,6 +753,68 @@ impl RuleSet {
             b"ares-driver-rules-v1".hash(&mut hasher);
             drivers.hash(&mut hasher);
         }
+        if !self.ares {
+            let protected_drivers = self
+                .object_list
+                .iter()
+                .filter_map(|object| {
+                    let tiers = object.promotion_abilities()?.driver_protection_tiers();
+                    (tiers != (false, false))
+                        .then(|| ((object.category, object.id.to_ascii_uppercase()), tiers))
+                })
+                .collect::<BTreeMap<_, _>>();
+            if !protected_drivers.is_empty() {
+                b"driver-rank-protection-v1".hash(&mut hasher);
+                protected_drivers.hash(&mut hasher);
+            }
+        }
+        if !self.ares {
+            let weapon_costs =
+                Self::by_upper_id(self.weapon_entries().filter_map(|(id, weapon)| {
+                    let cost = weapon.ammo_cost();
+                    (cost != 1).then_some((id, cost))
+                }));
+            if !weapon_costs.is_empty() {
+                b"builtin-weapon-ammo-v1".hash(&mut hasher);
+                weapon_costs.hash(&mut hasher);
+            }
+            let ammo_rules = self
+                .object_list
+                .iter()
+                .filter(|object| object.ammo >= 0)
+                .filter_map(|object| {
+                    let ammo = object.techno_combat().ammo();
+                    let rule = (ammo.no_ammo_weapon_rule(), ammo.reload_amount_override());
+                    (rule != (None, None))
+                        .then(|| ((object.category, object.id.to_ascii_uppercase()), rule))
+                })
+                .collect::<BTreeMap<_, _>>();
+            if !ammo_rules.is_empty() {
+                b"builtin-techno-ammo-v1".hash(&mut hasher);
+                ammo_rules.hash(&mut hasher);
+            }
+        }
+        if !self.ares {
+            // An earlier Process pass can retain these aircraft-specific
+            // values when the current source leaves them out.
+            let aircraft_death = self
+                .object_list
+                .iter()
+                .filter(|object| object.category == ObjectCategory::Aircraft)
+                .filter_map(|object| {
+                    let crew = object.crew_rules();
+                    let crew = crew.has_aircraft_survivor_overrides().then_some(crew);
+                    let refuse_crash = object.aircraft_crashable_override() == Some(false);
+                    let skip_spin = !object.techno_combat().movement().crash_spin();
+                    (crew.is_some() || refuse_crash || skip_spin)
+                        .then(|| (object.id.to_ascii_uppercase(), (crew, refuse_crash, skip_spin)))
+                })
+                .collect::<BTreeMap<_, _>>();
+            if !aircraft_death.is_empty() {
+                b"builtin-aircraft-death-v1".hash(&mut hasher);
+                aircraft_death.hash(&mut hasher);
+            }
+        }
         if self.ares {
             let aircraft_crash_overrides = self
                 .object_list
@@ -656,6 +829,15 @@ impl RuleSet {
                 b"ares-aircraft-crashable-v1".hash(&mut hasher);
                 aircraft_crash_overrides.hash(&mut hasher);
             }
+        }
+        let abductors = self
+            .weapons_iter()
+            .filter(|weapon| weapon.ares_abductor.abductor)
+            .map(|weapon| (weapon.id.to_ascii_uppercase(), &weapon.ares_abductor))
+            .collect::<BTreeMap<_, _>>();
+        if !abductors.is_empty() {
+            b"abductor-weapon-rules-v1".hash(&mut hasher);
+            abductors.hash(&mut hasher);
         }
         // TechnoClass::IronCurtain (hook 0x70E2B0) uses the corresponding
         // authored modifier for either protection kind.
@@ -901,29 +1083,84 @@ impl RuleSet {
             .hash(&mut hasher);
         self.general.ambient_change_step.hash(&mut hasher);
         self.general.prism_support.hash(&mut hasher);
+        if self.prism_forwarding_enabled() {
+            if !self.ares {
+                b"prism-forwarding-v1".hash(&mut hasher);
+            }
+            let mut support_weapons = Vec::new();
+            for object in self
+                .object_list
+                .iter()
+                .filter(|object| object.category == ObjectCategory::Building)
+            {
+                let prism = object.building_type_ext().prism_forwarding();
+                // The Ares domain already folds the type extension.
+                if !self.ares && (prism.authored() || prism.can_attack() || prism.can_forward()) {
+                    object.id.hash(&mut hasher);
+                    prism.hash(&mut hasher);
+                }
+                if !prism.can_forward() {
+                    continue;
+                }
+                for elite in [false, true] {
+                    let weapon = usize::try_from(prism.support_weapon_index(elite))
+                        .ok()
+                        .and_then(|slot| object.weapon_at(slot))
+                        .and_then(|id| self.weapon(id));
+                    if let Some(weapon) = weapon {
+                        // P1 0x10016D10..0x10016DAC: a bolt can draw Main RNG
+                        // and create a live system; Report draws Scenario RNG.
+                        // All modes take the retained weapon ROF for cooldown.
+                        support_weapons.push((
+                            &object.id,
+                            elite,
+                            &weapon.id,
+                            weapon.rof,
+                            &weapon.report,
+                            weapon.is_electric_bolt,
+                            weapon
+                                .is_electric_bolt
+                                .then_some(&weapon.ares_visuals.bolt_particle_system),
+                        ));
+                    }
+                }
+            }
+            if !support_weapons.is_empty() {
+                b"prism-support-weapons-v1".hash(&mut hasher);
+                support_weapons.hash(&mut hasher);
+            }
+        }
+        if let Some(width) = self.cloak_generator_mask_width() {
+            b"building-cloak-field-config-v1".hash(&mut hasher);
+            width.hash(&mut hasher);
+            Self::by_upper_id(self.object_list.iter().filter_map(|object| {
+                (object.category == ObjectCategory::Building && object.cloak_generator)
+                    .then_some((&object.id, object.cloak_radius_in_cells))
+            })).hash(&mut hasher);
+            self.ares_cloak_power().cloak_height(self.general.hover_height).hash(&mut hasher);
+        }
         // These current-default inputs survive a process registry handoff.
         self.general.ion_cannon_damage.hash(&mut hasher);
         self.general.spotlight.hash(&mut hasher);
-        if self.ares {
-            let extensions: Vec<_> = self
-                .object_list
-                .iter()
-                .filter(|object| {
-                    object.has_spotlight || object.spotlight_rules() != Default::default()
-                })
-                .map(|object| {
-                    (
-                        object.category,
-                        &object.id,
-                        object.has_spotlight,
-                        object.spotlight_rules(),
-                    )
-                })
-                .collect();
-            if !extensions.is_empty() {
-                b"ares-spotlight-type-v1".hash(&mut hasher);
-                extensions.hash(&mut hasher);
-            }
+        let extensions: Vec<_> = self
+            .object_list
+            .iter()
+            .filter(|object| {
+                (self.ares || object.category != ObjectCategory::Building)
+                    && (object.has_spotlight || object.spotlight_rules() != Default::default())
+            })
+            .map(|object| {
+                (
+                    object.category,
+                    &object.id,
+                    object.has_spotlight,
+                    object.spotlight_rules(),
+                )
+            })
+            .collect();
+        if !extensions.is_empty() {
+            b"ares-spotlight-type-v1".hash(&mut hasher);
+            extensions.hash(&mut hasher);
         }
         self.object_list
             .iter()
@@ -1091,6 +1328,13 @@ impl RuleSet {
             })
             .collect::<BTreeMap<_, _>>()
             .hash(&mut hasher);
+        let death_anims = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
+            (!object.death_anims.is_empty()).then_some((&object.id, &object.death_anims))
+        }));
+        if !death_anims.is_empty() {
+            b"infantry-type-death-anims".hash(&mut hasher);
+            death_anims.hash(&mut hasher);
+        }
         // Ares 3.0p1 0x1003FFEA retains a valid DeployDir across rejected
         // reads. Its effective Hover override can differ under equal
         // current source text.
@@ -1132,6 +1376,16 @@ impl RuleSet {
             b"projectile-attached-system-v1".hash(&mut hasher);
             attached_systems.hash(&mut hasher);
         }
+        let manual_bombs = Self::by_upper_id(self.weapon_entries().filter_map(|(id, weapon)| {
+            let settings = &weapon.ares_ivan_bomb;
+            settings
+                .has_manual_detonation_policy()
+                .then_some((id, settings.manual_detonation_policy()))
+        }));
+        if !manual_bombs.is_empty() {
+            b"ivan-manual-detonation-weapons-v1".hash(&mut hasher);
+            manual_bombs.hash(&mut hasher);
+        }
         // A later invalid raw token retains BulletType+294. Equal flattened
         // INIs can therefore differ in the child-fan and parent-cluster gates.
         let airburst_flags = self
@@ -1142,6 +1396,20 @@ impl RuleSet {
         if !airburst_flags.is_empty() {
             b"airburst-retained-flag-v1".hash(&mut hasher);
             airburst_flags.hash(&mut hasher);
+        }
+        // Fold the built-in split options when they differ from defaults.
+        // The full Ares domain below already folds them.
+        if !self.ares {
+            let defaults = crate::rules::ares_bullet_type::BulletTypeExtRules::default()
+                .airburst_options();
+            let options = Self::by_upper_id(self.projectile_entries().filter_map(|(id, projectile)| {
+                let options = projectile.bullet_type_ext.airburst_options();
+                (options != defaults).then_some((id, options))
+            }));
+            if !options.is_empty() {
+                b"builtin-airburst-options-v1".hash(&mut hasher);
+                options.hash(&mut hasher);
+            }
         }
         // Ares BulletTypeExt keys: solidity, trenches and launch scatter.
         if self.ares {
@@ -1413,8 +1681,28 @@ impl RuleSet {
                 }
             }
         }
+        let damage_particles = self.object_list.iter().filter_map(|object| {
+            let settings = object.techno_combat().damage().builtin_particle_settings()?;
+            Some(((object.category, object.id.to_ascii_uppercase()), settings))
+        }).collect::<std::collections::BTreeMap<_, _>>();
+        if !damage_particles.is_empty() {
+            b"damage-particle-settings-v1".hash(&mut hasher);
+            damage_particles.hash(&mut hasher);
+        }
+        let terrain_culling = Self::by_upper_id(self.warhead_entries().filter_map(|(id, warhead)| {
+            (warhead.wood && warhead.culling)
+                .then(|| (id, [0, 1, 2].map(|rank| warhead.culling_controls(rank))))
+        }));
+        if !terrain_culling.is_empty() {
+            b"terrain-culling-warheads-v1".hash(&mut hasher);
+            terrain_culling.hash(&mut hasher);
+        }
         for particle in &self.particle_types {
             (&particle.name, &particle.warhead).hash(&mut hasher);
+            if f64::from_bits(particle.ares_damage_range.bits()) > 0.0 {
+                b"gas-particle-damage-range-v1".hash(&mut hasher);
+                particle.ares_damage_range.hash(&mut hasher);
+            }
             if particle.use_line_trail {
                 b"particle-use-line-trail-v1".hash(&mut hasher);
             }
@@ -1444,6 +1732,24 @@ impl RuleSet {
                 tiberium.debris(),
                 tiberium.image(),
             )
+                .hash(&mut hasher);
+        }
+        if self.ares_tiberium_globals().heal_enabled() {
+            b"tiberium-healing-v1".hash(&mut hasher);
+            (
+                self.general.tiberium_heal_minutes.to_bits(),
+                self.general.repair_step,
+                self.general.infantry_repair_step,
+            )
+                .hash(&mut hasher);
+            for tiberium in self.tiberium_types.types() {
+                tiberium.ares().hash(&mut hasher);
+            }
+            self.object_list
+                .iter()
+                .filter(|object| object.tiberium_heal)
+                .map(|object| (object.category, object.id.to_ascii_uppercase()))
+                .collect::<Vec<_>>()
                 .hash(&mut hasher);
         }
         // Ares TiberiumExt and the TechnoTypeExt tiberium/harvester keys keep
@@ -1650,6 +1956,15 @@ impl RuleSet {
         // The live family order is independent of HashMap iteration and may
         // survive earlier passes absent from the current source stack.
         self.weapon_array.hash(&mut hasher);
+        let bomb_weapons = Self::by_upper_id(self.weapon_entries().filter_map(|(id, weapon)| {
+            let bomb = &weapon.ares_ivan_bomb;
+            let settings = (bomb.delay, bomb.detonate_on_sell);
+            (settings != (None, None)).then_some((id, settings))
+        }));
+        if !bomb_weapons.is_empty() {
+            b"ivan-bomb-delay-sale-v1".hash(&mut hasher);
+            bomb_weapons.hash(&mut hasher);
+        }
         Self::by_upper_id(self.warhead_entries().map(|(name, wh)| {
             (
                 name,
@@ -1821,6 +2136,13 @@ impl RuleSet {
                 promotion_sounds.hash(&mut hasher);
             }
         }
+        let repair_voices = self.object_list.iter().filter_map(|object| {
+            object.voice_ifv_repair().map(|cue| ((object.category, object.id.as_str()), cue))
+        }).collect::<BTreeMap<_, _>>();
+        if !repair_voices.is_empty() {
+            b"type-ifv-repair-voice-v1".hash(&mut hasher);
+            repair_voices.hash(&mut hasher);
+        }
         self.general.voice_ifv_repair().hash(&mut hasher);
         self.general.upgrade_veteran_sound.hash(&mut hasher);
         self.general.upgrade_elite_sound.hash(&mut hasher);
@@ -1946,6 +2268,19 @@ impl RuleSet {
         self.hash_building_body_config(&mut hasher);
         self.hash_building_slot_config(&mut hasher);
         hasher.finish()
+    }
+
+    fn hash_keep_alive_types(&self, hasher: &mut impl Hasher) {
+        self.object_list
+            .iter()
+            .map(|object| {
+                (
+                    (object.category, object.id.to_ascii_uppercase()),
+                    object.keep_alive(),
+                )
+            })
+            .collect::<BTreeMap<_, _>>()
+            .hash(hasher);
     }
 
     fn hash_superweapon_techno_state(&self, hasher: &mut impl Hasher) {

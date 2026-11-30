@@ -223,6 +223,7 @@ pub(super) fn source_available(
         return false;
     }
     let providers = super::provider_supers(sim, rules, owner);
+    let extended = providers.uses_extended_status(source, sw.uses_extension_rules(rules));
     let low_power = sim
         .power_states
         .get(&owner)
@@ -234,9 +235,9 @@ pub(super) fn source_available(
             house.is_defeated(),
             sim.session.game_options().super_weapons || !sw.disableable_from_shell,
             providers.provided.contains(&source),
-            !low_power && providers.online.contains(&source),
+            !low_power && providers.is_online(source, extended),
             providers.charging.contains(&source),
-            sw.uses_extension_rules(rules),
+            extended,
         ),
         super::SuperHold::Unchanged | super::SuperHold::Suspend(false)
     )

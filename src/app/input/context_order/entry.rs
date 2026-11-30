@@ -168,17 +168,10 @@ pub(in crate::app::input) fn hovered_entry_action(
 
     let grind_only = match hover.kind {
         HoverTargetKind::FriendlyStructure | HoverTargetKind::FriendlyUnit => false,
-        // TacticalPick classifies for the represented House. The delegated
-        // actor may still enter its own Grinder (Infantry 0x0051F0AF,
-        // Unit 0x00740122), even when that House is hostile to the viewer.
-        HoverTargetKind::EnemyStructure if sim.session().has_custom_control_grants() => {
-            let actor = sim.entities().get(actor_id)?;
-            let target = sim.entities().get(hover.stable_id)?;
-            if actor.owner() != target.owner() {
-                return None;
-            }
-            true
-        }
+        // TacticalPick classifies for the viewer. The entry owner checks
+        // a delegated actor's own Grinder and an Ivan's allied Grinder
+        // using the actor's house. Only Grind can dispatch on this path.
+        HoverTargetKind::EnemyStructure if sim.session().has_custom_control_grants() => true,
         _ => return None,
     };
     let action = entry_action_with(
@@ -232,6 +225,17 @@ fn entry_action_with(
             overlay_registry,
         ) {
             AttackAction::Select => (EntryBaseAction::Select, false),
+            // P1 1002602B..10026051 reads the raw force-fire keys. The
+            // attack-move chord cancels Ctrl for the base action before
+            // this hook, but it still holds the force-fire key here.
+            AttackAction::Attack
+                if !matches!(
+                    modifier,
+                    OrderModifier::ForceFire | OrderModifier::AttackMove
+                ) =>
+            {
+                (EntryBaseAction::UnforcedAttack, false)
+            }
             AttackAction::Attack => return None,
             action => (EntryBaseAction::Other, action == AttackAction::Move),
         },
@@ -362,7 +366,7 @@ pub(super) fn entry_orders(
 }
 
 /// Ares 3.0p1 `1004A2E0` (hook `0x51E7BF`): whether `actor` captures the
-/// vehicle `target`, for the cursor and the click alike, while Ares plays.
+/// vehicle `target`, for the cursor and the click alike.
 pub(in crate::app::input) fn vehicle_capture_action(
     sim: &crate::sim::world::Simulation,
     control: &ControlProjection<'_>,
@@ -373,21 +377,19 @@ pub(in crate::app::input) fn vehicle_capture_action(
     force_move_key: bool,
 ) -> bool {
     // Shift and the admitted Ctrl+Alt GuardArea return before51E7A6.
-    rules.ares()
-        && !matches!(
-            object_key_action_with(
-                sim,
-                control,
-                rules,
-                actor,
-                target,
-                Some(target),
-                modifier,
-                force_move_key
-            ),
-            Some(ObjectKeyAction::ToggleSelect | ObjectKeyAction::GuardArea)
-        )
-        && sim.ares_vehicle_capture_action(control, actor, target, rules)
+    !matches!(
+        object_key_action_with(
+            sim,
+            control,
+            rules,
+            actor,
+            target,
+            Some(target),
+            modifier,
+            force_move_key
+        ),
+        Some(ObjectKeyAction::ToggleSelect | ObjectKeyAction::GuardArea)
+    ) && sim.ares_vehicle_capture_action(control, actor, target, rules)
 }
 
 /// Engineer object actions before event enqueue. No duplicate geometry query.

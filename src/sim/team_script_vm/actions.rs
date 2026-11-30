@@ -17,8 +17,7 @@
 //! `deploy` rows (actions 14, 43, 8 and 9) in `transport_tests`.
 //!
 //! RESIDUALS:
-//! - Every stock action, 0 to 64, is ported, and Ares' 67 and 68 in an Ares
-//!   game ([`action_is_ported`]). As natively, a higher action and action 2
+//! - An unknown action and action 2
 //!   finish nothing, so the team stays on that step for good. Where native
 //!   indexes a type array out of bounds, or would build a team from a
 //!   TeamType VERA holds no definition for (action 18), the team stays on
@@ -133,9 +132,8 @@ impl Simulation {
 
 /// Whether the dispatch has a port of `action_id`'s handler. Mode-specific
 /// residuals can still refuse a path (Script22 currently admits single player).
-/// `ares` is [`RuleSet::ares`](crate::rules::ruleset::RuleSet::ares).
-pub(super) const fn action_is_ported(action_id: i32, ares: bool) -> bool {
-    matches!(action_id, 0..=65 | 67) || (ares && action_id == 68)
+pub(super) const fn action_is_ported(action_id: i32) -> bool {
+    matches!(action_id, 0..=70)
 }
 
 /// A member's NavCom as a team target, for `Distance`.
@@ -157,8 +155,7 @@ impl Simulation {
     /// destroys the team; the mission target and move target are cleared.
     /// Otherwise the move target falls back to the mission target. Ares 3.0p1
     /// `0x6E9443 -> 0x1003AD90` checks extensions before the stock `0..=0x40`
-    /// table and resumes at `0x6E95AB` for a handled action. Script actions 65
-    /// and 67 provide their own opt-in.
+    /// table and resumes at `0x6E95AB` for a handled action.
     pub(super) fn team_step_script(
         &mut self,
         team_id: u64,
@@ -231,7 +228,7 @@ impl Simulation {
                 argument: 0,
             },
         );
-        if !action_is_ported(action.action_id, rules.ares()) {
+        if !action_is_ported(action.action_id) {
             return;
         }
         self.team_run_action(team_id, action, first, rules, registry, frame_effects);
@@ -248,8 +245,6 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) {
         let current_frame = self.session.binary_frame() as i32;
-        // The Ares action bodies below follow how the Rules were read.
-        let ares = rules.ares_form();
         match action.action_id {
             48 => self.team_action_scout_houses(team_id, rules, registry, frame_effects),
             0 => self.team_action_attack_quarry(
@@ -500,6 +495,76 @@ impl Simulation {
                     let owner = team.owner();
                     if self.houses.contains_key(&owner) {
                         self.power_states.house_mut(owner).add_aux_power(action.argument);
+                    }
+                    team.advance_pending = true;
+                }
+            }
+            66 => {
+                // 0x1003A721..0x1003A7D5 always uses Special and ignores
+                // the argument. Ownership changes may unlink team members.
+                if let Some(owner) = self.house_kind(
+                    crate::rules::ares_warhead::HouseSelector::Special,
+                    None,
+                    None,
+                    None,
+                    None,
+                    rules,
+                    None,
+                ) {
+                    loop {
+                        let mut changed = false;
+                        let mut member = self
+                            .team_script_vm
+                            .teams
+                            .get(&team_id)
+                            .and_then(|team| team.members().next());
+                        while let Some(id) = member {
+                            member = self
+                                .team_script_vm
+                                .teams
+                                .get(&team_id)
+                                .and_then(|team| team.next_member_after(id));
+                            if self.live_driver_can_be_removed(id, rules) {
+                                changed |= self.ares_replace_driver(
+                                    id,
+                                    None,
+                                    owner,
+                                    false,
+                                    rules,
+                                    registry,
+                                    frame_effects,
+                                );
+                            }
+                        }
+                        if !changed {
+                            break;
+                        }
+                    }
+                }
+                if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+                    team.advance_pending = true;
+                }
+            }
+            69 | 70 => {
+                // 0x1003A847 (Sonar), 0x1003A8BA (DisableWeapons):
+                // zero clears, negative leaves the timer, positive extends.
+                if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+                    for member in team.members() {
+                        let Some(foot) = self.substrate.entities.get_mut(member) else {
+                            continue;
+                        };
+                        let timer = if action.action_id == 69 {
+                            &mut foot.seldom.ares.sonar_timer
+                        } else {
+                            &mut foot.seldom.ares.ares_disable_weapons
+                        };
+                        if action.argument == 0 {
+                            *timer = Default::default();
+                        } else if action.argument > 0
+                            && action.argument > timer.remaining(current_frame)
+                        {
+                            timer.start(current_frame, action.argument);
+                        }
                     }
                     team.advance_pending = true;
                 }
@@ -932,10 +997,9 @@ impl Simulation {
                     team.advance_pending = true;
                 }
             }
-            // A game not read the Ares way takes the refusal arm below.
-            68 if ares => {
-                // Installed TeamClass_Update hook6E9443 ->1003A310 ->
-                // dispatch10039C30/action6810039D7C: linked members use
+            68 => {
+                // P1 action 68 at 1003A7FC..1003A845 calls 10044130:
+                // linked members use
                 // their own current Type's Convert.Script pointer. The
                 // argument is ignored, and even an empty team completes.
                 let members: Vec<_> = self
@@ -1070,7 +1134,7 @@ impl Simulation {
                 }
             }
             action_id => {
-                debug_assert!(!action_is_ported(action_id, rules.ares()));
+                debug_assert!(!action_is_ported(action_id));
                 self.refuse_team_script_action(team_id, action_id);
             }
         }

@@ -29,7 +29,7 @@ use crate::rules::superweapon_type::PhobosSuperWeaponAvailability;
 use crate::rules::superweapon_type::SuperWeaponBuildingRequirements;
 use crate::rules::superweapon_type::UnitDeliveryRules;
 use crate::util::native_x87::NativeF64Bits;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::hash::Hasher;
 
@@ -356,6 +356,10 @@ pub(super) struct ProcessedType {
     /// BuildingType45DF13 initializes +EF0 to zero; ReadINI461225..46125D
     /// updates it from fixed ART after ObjectType5F933B reads effective Image.
     pub(super) building_foundation: crate::rules::foundation::Foundation,
+    /// The built-in rubble pair can select custom ART while stock ReadINI
+    /// continues updating its own selector for a later removal of the link.
+    #[serde(default)]
+    pub(super) rubble_custom_foundation: Option<crate::rules::foundation::Foundation>,
     /// Constructor45DEBC..45DEC8 clears BuildingType+EBC/EC0/EC4.
     pub(super) building_target_coord_offset: [i32; 3],
     /// BuildingTypeClass ctor45DD90 clears both triples; reached
@@ -658,6 +662,9 @@ pub(crate) struct TechnoTypeReferences {
     pub(super) elite_occupy_weapon: Option<String>,
     /// InfantryType `DeadBodies=` (`0x005241F3`), AnimTypes.
     pub(super) dead_bodies: Vec<String>,
+    /// InfantryType `DeathAnims=` (+E6C vector, count +E7C; 5242E9..52435B).
+    #[serde(default)]
+    pub(super) death_anims: Vec<String>,
     /// BuildingType `FreeUnit=` (+EA0, `0x00460540..0x0046056D`), a UnitType,
     /// and `ToOverlay=`, which BuildingType ReadINI reads from the fixed ART
     /// section +1F8 names (`0x004611F5..0x0046121F`), an OverlayType.
@@ -700,6 +707,7 @@ impl TechnoTypeReferences {
             occupy_weapon: None,
             elite_occupy_weapon: None,
             dead_bodies: Vec::new(),
+            death_anims: Vec::new(),
             free_unit: None,
             to_overlay: None,
             convert_script: None,
@@ -743,9 +751,10 @@ impl TechnoTypeReferences {
             .elite_occupy_weapon
             .clone_from(&self.elite_occupy_weapon);
         object.dead_bodies.clone_from(&self.dead_bodies);
+        object.death_anims.clone_from(&self.death_anims);
         object.free_unit.clone_from(&self.free_unit);
         object.to_overlay.clone_from(&self.to_overlay);
-        // Ares' Convert.* targets; only a read the Ares way sets them.
+        // P1 Find-only Convert.* targets, retained through the layered reader.
         object.bind_script_conversion(self.convert_script.as_ref());
         object.bind_surface_conversions(self.convert_water.as_ref(), self.convert_land.as_ref());
     }
@@ -774,10 +783,9 @@ pub(crate) struct AnimTypeReferences {
     pub(super) trailer_anim: Option<String>,
     pub(super) warhead: Option<String>,
     pub(super) spawns_particle: Option<String>,
-    /// Ares AnimTypeExt `Weapon` (1000A590 -> 1000A370: WeaponType Find,
-    /// no allocation), read last by the LoadFromINI hook (0x4287DC/0x4287E9).
-    /// `none` clears it; an unknown name keeps it. Only a read the Ares way
-    /// sets it.
+    /// P1 AnimTypeExt `Weapon` (1000A56F -> 1000A5D0, WeaponType Find,
+    /// no allocation). The reader clears it for `none` and retains it for
+    /// an unresolved name.
     #[serde(default)]
     pub(super) weapon: Option<String>,
     /// The one sound slot (+2F8, constructor -1) `AnimTypeClass::Start @
@@ -790,8 +798,7 @@ pub(crate) struct AnimTypeReferences {
     pub(super) stop_sound: Option<String>,
 }
 
-// A stock-way read never sets `weapon`, so a stock game's hash folds the
-// stock references alone, as before.
+// Hash the optional weapon only when a type has one.
 impl Hash for AnimTypeReferences {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.next.hash(state);
@@ -823,7 +830,6 @@ impl AnimTypeReferences {
         config.trailer_anim = upper(&self.trailer_anim);
         config.warhead = upper(&self.warhead);
         config.spawns_particle = upper(&self.spawns_particle);
-        // Ares AnimTypeExt `Weapon`; None unless read the Ares way.
         config.ares_weapon = self.weapon.clone();
         config.start_sound = upper(&self.start_sound);
         config.stop_sound = upper(&self.stop_sound);
@@ -977,6 +983,7 @@ pub(crate) struct WeaponState<'a> {
     pub(crate) open_topped_anim: Option<&'a str>,
     pub(crate) attached_particle_system: Option<&'a str>,
     pub(crate) ares_bolt_particle_system: &'a Option<Option<String>>,
+    pub(crate) prism_support: bool,
     pub(crate) ares_ivan_bomb_warhead: &'a Option<Option<String>>,
     pub(crate) ares_abductor_anim: Option<&'a str>,
     pub(crate) ares_cursors: crate::rules::ares_mouse_cursor::WeaponCursors,
@@ -1022,6 +1029,9 @@ pub(super) struct WeaponReadState {
     /// `Some(None)` is an explicit `none`.
     #[serde(default)]
     pub(super) ares_bolt_particle_system: Option<Option<String>>,
+    /// An installed Prism forwarding slot names this weapon.
+    #[serde(default)]
+    pub(super) prism_support: bool,
     /// Ares `IvanBomb.Warhead` (WeaponTypeExt +0x8C), the same
     /// non-allocating Nullable Find over the Warhead family.
     #[serde(default)]
@@ -1036,7 +1046,29 @@ pub(super) struct WeaponReadState {
     pub(super) ares_cursors: crate::rules::ares_mouse_cursor::WeaponCursors,
 }
 
+/// Both ends of each retained Rubble.Destroyed/Intact reference. The
+/// Find-only reader retained the target's exact registry name.
+pub(super) fn rubble_foundation_participants(members: &[ProcessedType]) -> HashSet<String> {
+    members
+        .iter()
+        .flat_map(|member| {
+            let ext = &member.building_type_ext;
+            [&ext.rubble_destroyed, &ext.rubble_intact]
+                .into_iter()
+                .filter_map(|switch| switch.building_type.as_deref())
+                .flat_map(|target| [member.native_stored_id.as_str(), target])
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
 impl ProcessedType {
+    pub(super) fn effective_foundation(&self) -> &crate::rules::foundation::Foundation {
+        self.rubble_custom_foundation
+            .as_ref()
+            .unwrap_or(&self.building_foundation)
+    }
+
     pub(super) fn read_object_sound(&mut self, section: &IniSection, sounds: &SoundRegistry) {
         // ObjectTypeClass::ReadINI5F92D0: ReadString128 then VocFind7514D0.
         // All subclasses share this field, their own admitted section and
@@ -1088,6 +1120,7 @@ impl ProcessedType {
             anim_art_read: false,
             terrain_type_read_state: None,
             building_foundation: crate::rules::foundation::Foundation::default(),
+            rubble_custom_foundation: None,
             building_target_coord_offset: [0; 3],
             building_half_damage_smoke_location1: [0; 3],
             building_half_damage_smoke_location2: [0; 3],

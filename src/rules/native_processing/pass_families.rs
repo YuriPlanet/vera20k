@@ -118,11 +118,11 @@ impl RulesPassProcessor {
                                 .clone()
                         });
                 }
-                // Ares AnimTypeClass_LoadFromINI (1000A4B0, hooks 0x4287DC /
-                // 0x4287E9) runs after the original body.
-                if crate::rules::ares_switch::ares_way()
-                    && let Some(weapon) =
-                        self.resolve_existing_type_from(section, "Weapon", RulesTypeFamily::Weapon)
+                // P1 4287DC/4287E9 -> 1000A7A0 runs after the original
+                // body. Weapon= at 1000A56F -> 1000A5D0 is Find-only.
+                let _builtin = crate::rules::ares_switch::not_ares_reads();
+                if let Some(weapon) =
+                    self.resolve_existing_type_from(section, "Weapon", RulesTypeFamily::Weapon)
                 {
                     references.weapon = weapon;
                 }
@@ -145,9 +145,14 @@ impl RulesPassProcessor {
                 state.damage = raw.read_int("Damage", state.damage);
                 state.speed = raw.read_speed("Speed", state.speed);
                 state.range_leptons = raw.read_range("Range", state.range_leptons);
-                // Ares 3.0 WeaponTypeClass_LoadFromINI_ListLength (1005C0F0,
-                // hook 0x772462): ParseList, shared 0x800 buffer, Find-only.
-                let anims = if ares_way {
+                // Ares 3.0p1 WeaponTypeClass_LoadFromINI_ListLength
+                // (0x772462 -> 1005CD80 -> 1005BE50 -> 0x77255F):
+                // the 0x800-byte Find-only list. An authored directional
+                // list beyond eight entries uses this reader in either mode.
+                // The ordinary stock reader still constructs missing types.
+                let anims = if ares_way
+                    || raw.read_list("Anim", 0x800).is_some_and(|anims| anims.len() > 8)
+                {
                     self.resolve_existing_list_from(&raw, "Anim", RulesTypeFamily::Animation, 0x800)
                 } else {
                     self.resolve_list_from(&raw, "Anim", RulesTypeFamily::Animation, 0x80)
@@ -209,7 +214,9 @@ impl RulesPassProcessor {
                 // whole ReadINI (hooks 0x7729B0/0x7729C7/0x7729D6). Its
                 // Nullable<ParticleSystemTypeClass*> read finds only a type
                 // that exists by now.
-                if ares_way {
+                let prism_support = self.families[&RulesTypeFamily::Weapon][index].weapon.prism_support;
+                if ares_way || prism_support {
+                    let _built_in = (!ares_way).then(crate::rules::ares_switch::not_ares_reads);
                     let current = &self.families[&RulesTypeFamily::Weapon][index]
                         .weapon
                         .ares_bolt_particle_system;
@@ -224,6 +231,8 @@ impl RulesPassProcessor {
                     self.family_mut(RulesTypeFamily::Weapon)[index]
                         .weapon
                         .ares_bolt_particle_system = system;
+                }
+                if ares_way {
                     let current = &self.families[&RulesTypeFamily::Weapon][index]
                         .weapon
                         .ares_ivan_bomb_warhead;
@@ -238,6 +247,11 @@ impl RulesPassProcessor {
                     self.family_mut(RulesTypeFamily::Weapon)[index]
                         .weapon
                         .ares_ivan_bomb_warhead = warhead;
+                }
+                // 3.0p1 WeaponTypeExt::LoadFromINIFile 100564FB..1005650C:
+                // Abductor.Anim is a Find-only AnimType pointer.
+                {
+                    let _built_in = crate::rules::ares_switch::not_ares_reads();
                     let current = Some(
                         self.families[&RulesTypeFamily::Weapon][index]
                             .weapon
@@ -256,6 +270,8 @@ impl RulesPassProcessor {
                     self.family_mut(RulesTypeFamily::Weapon)[index]
                         .weapon
                         .ares_abductor_anim = anim;
+                }
+                if ares_way {
                     read_member(&mut self.families, RulesTypeFamily::Weapon, index)
                         .weapon
                         .ares_cursors
@@ -985,6 +1001,8 @@ impl RulesPassProcessor {
                         self.resolve_existing_type_from(&section, key, RulesTypeFamily::Warhead)
                     });
                     self.tiberiums[index].tiberium_ext = ext;
+                } else {
+                    self.tiberiums[index].tiberium_ext.read_heal_fields(&section);
                 }
             }
         }

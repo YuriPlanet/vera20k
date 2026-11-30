@@ -31,6 +31,9 @@ pub enum DepartureRoute {
     /// CargoClass's own removal, so no gunner reset, and a refused Unlimbo
     /// puts the cargo back at the head (`0x00416C4E`).
     Carryall,
+    /// Ares 3.0p1 416C4D skips reattachment: the refused cargo receives
+    /// lethal C4 damage before the Carryall itself.
+    CarryallTerminal,
     /// A dying Unit's passenger (`UnitClass::ReceiveDamage` `0x00737FD4`,
     /// `FootClass::RemoveFirstPassenger @ 0x004DE710`). Its attempt never
     /// fails: a refused passenger dies instead of re-boarding.
@@ -98,19 +101,28 @@ pub fn depart_cargo_head(
         open_topped: prior.is_some_and(|link| link.open_topped),
     };
     let result = attempt(sim, passenger_id, effects);
-    if result.is_ok() && was_on_carryall && route != DepartureRoute::Carryall {
+    if result.is_ok() && was_on_carryall
+        && !matches!(route, DepartureRoute::Carryall | DepartureRoute::CarryallTerminal)
+    {
         sim.team_script_vm.take_carryall_team(passenger_id);
     }
     if let Err(failure) = result.as_ref()
         && route != DepartureRoute::Hospital
+        && !(route == DepartureRoute::CarryallTerminal
+             && matches!(failure, DepartureFailure::Placement | DepartureFailure::GroundReveal(_)))
     {
+        let retry_route = if route == DepartureRoute::CarryallTerminal {
+            DepartureRoute::Carryall
+        } else {
+            route
+        };
         restore_departure(
             sim,
             rules,
             link,
             passenger_id,
             passenger_size,
-            route,
+            retry_route,
             *failure,
             effects,
         );
@@ -160,7 +172,7 @@ fn restore_departure(
                 unreachable!("invalid paradrop departure phase")
             }
         },
-        DepartureRoute::DeathEscape | DepartureRoute::Hospital => {
+        DepartureRoute::DeathEscape | DepartureRoute::Hospital | DepartureRoute::CarryallTerminal => {
             unreachable!("this departure route never reattaches its passenger")
         }
         DepartureRoute::Vehicle
@@ -211,7 +223,8 @@ fn restore_departure(
             &sim.session,
             &mut sim.scenario_rng,
             &mut sim.substrate,
-            &sim.houses,
+            &mut sim.houses,
+            &mut sim.power_states,
             rules,
             transport_id,
             passenger_id,

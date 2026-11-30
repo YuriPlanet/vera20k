@@ -495,17 +495,21 @@ pub(super) fn techno_common_steps(
     effects: &mut FrameEffects<'_>,
     turret_rotate_sample: Option<bool>,
 ) -> bool {
-    // Ares TechnoClass_Update1004B348..1004B397 converts for the current
-    // surface before the same visit updates self-attached effects1004B434.
-    // The hook reads the type before converting and keeps it for the
-    // PassengerTurret step after.
-    if rules.ares() {
-        let hook_type = sim
-            .substrate
-            .entities
-            .get(id)
-            .map(|entity| entity.type_ref());
+    // P1 6F9E50 -> 1004BF80 converts for the current surface before
+    // updating self-attached effects. PassengerTurret reads the pre-hook Type.
+    let hook_type = rules
+        .ares()
+        .then(|| {
+            sim.substrate
+                .entities
+                .get(id)
+                .map(|entity| entity.type_ref())
+        })
+        .flatten();
+    if rules.uses_surface_type_conversion() {
         sim.update_ares_surface_conversion(id, rules, effects);
+    }
+    if rules.ares() {
         if let Some(object) =
             hook_type.and_then(|type_ref| sim.interner.object_type(type_ref, rules))
             && let Some(entity) = sim.substrate.entities.get_mut(id)
@@ -529,10 +533,9 @@ pub(super) fn techno_common_steps(
     // phase and the animation check for every AttachEffect on this object.
     #[cfg(feature = "phobos")]
     sim.update_phobos_attach_effects_with(id, rules, effects, overlay_registry);
-    if rules.ares() {
-        sim.update_ares_operator_operability(id, rules, effects);
-    }
-    if rules.emp_enabled() {
+    let operator_managed = rules.operators_enabled()
+        && sim.update_ares_operator_operability(id, rules, effects);
+    if rules.emp_enabled() && !operator_managed {
         // Installed6F9E50 ->1004B320 owns delayed Building reactivation before
         //the stock head. EMP expiry itself must not invent a future-power sweep.
         sim.update_ares_emp_operability(id, rules, effects);
@@ -540,6 +543,7 @@ pub(super) fn techno_common_steps(
     // Ares1004B320 stops a deactivated Unit's driving. A configured EMP
     // victim can also reach this slot when the rest of Ares is off.
     if rules.ares()
+        || operator_managed
         || (rules.emp_enabled()
             && sim
                 .substrate
@@ -551,7 +555,9 @@ pub(super) fn techno_common_steps(
     }
     if rules.ares() {
         sim.update_ares_radar_jammer(id, rules);
-        sim.update_ares_driver_killed_mission(id, rules, effects);
+    }
+    sim.update_ares_driver_killed_mission(id, rules, effects);
+    if rules.ares() {
         // Ares1004B64B..1004B658 follows the extension updates and precedes
         // the original common head, consuming a ready displayed bounty sum.
         sim.flush_bounty_display(id, rules, effects, false);
@@ -601,7 +607,7 @@ pub(super) fn techno_common_steps(
             );
         }
     }
-    if rules.ares() {
+    if rules.ares() || sim.has_pending_type_promotion(id, rules) {
         // Ares TechnoClass_Update_Veterancy1004F2E0 (hook6FA054..6FA14B).
         sim.update_ares_veterancy(id, false, true, rules, effects);
     } else if !quiet {
@@ -1208,6 +1214,12 @@ pub(super) fn behind_indicator_step(sim: &mut Simulation, id: u64, rules: &RuleS
         {
             sim.destroy_anim(anim, rules);
         }
+        return;
+    }
+    // Ares 3.0p1 TechnoClass_Update_DrawHidden (6FA2C7 -> 1005E100):
+    // InOpenToppedTransport (+82) skips UpdateBehindIndicator (70F1D0)
+    // and rejoins at 6FA30C. The earlier no-hiding cleanup still runs.
+    if entity.passenger_role().in_open_transport() {
         return;
     }
     if screen_visual_character(sim, entity, rules) != 0 || entity.behind_anim().is_some() {

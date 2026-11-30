@@ -1,10 +1,9 @@
 //! `CaptureManagerClass`: mind control (Yuri, Yuri Prime, Psychic Commando,
 //! Mastermind, Psychic Tower).
 //!
-//! Native owner: one manager per Techno whose weapon 0 carries a
-//! `MindControl=` warhead (`TechnoClass::Init_Managers @ 0x006F4090..
-//! 0x006F40F2`, `TechnoClass+0x2BC`; ctor `0x004717D0(owner, Damage,
-//! InfiniteMindControl)`). The firer's Inviso `[PsychicControl]` shot reaches
+//! Native owner: one manager per Techno armed with a `MindControl=` warhead.
+//! P1 `6F407D -> 1004B190` sets `TechnoClass+0x2BC` using the first matching
+//! rookie or elite weapon's `Damage` and `InfiniteMindControl`. The firer's Inviso `[PsychicControl]` shot reaches
 //! the MindControl arm of `BulletClass::DetonateAtCoord` (`0x0046920B..
 //! 0x0046933E`), which calls [`Simulation::capture_unit`] on the bullet's own
 //! target. The victim holds only the back-link [`MindControlLink`]
@@ -108,7 +107,7 @@ pub struct ControlNode {
 /// storing this value.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CaptureManagerState {
-    /// `+0x3C` weapon 0's signed `Damage=`: the link limit.
+    /// `+0x3C` the first MindControl weapon's signed `Damage=`: the link limit.
     max_control: i32,
     /// `+0x40` `InfiniteMindControl=`: no capacity gate; only such a manager
     /// overloads.
@@ -283,6 +282,15 @@ impl Simulation {
         let Some(controller) = self.substrate.entities.get(id) else {
             return Vec::new();
         };
+        // Ares 3.0p1 CaptureManagerClass_DrawLinks (472198 -> 1005D3E0)
+        // checks the Foot controller's ParasiteClass pointer (+69C) and
+        // limbo byte (+81), then skips to 472287 before drawing any nodes.
+        if controller.category() != EntityCategory::Structure
+            && controller.in_limbo()
+            && controller.parasite.class().is_some()
+        {
+            return Vec::new();
+        }
         let Some(manager) = controller.capture_manager.as_ref() else {
             return Vec::new();
         };
@@ -468,12 +476,14 @@ pub(crate) struct CaptureVictimFacts {
 
 impl CaptureVictimFacts {
     /// `frame` evaluates gate 7 (vt+0x160, an active Iron Curtain or Force
-    /// Shield). `ares` is the game's `RuleSet::ares_form`.
-    pub(crate) fn of(target: &GameEntity, target_obj: &ObjectType, frame: u32, ares: bool) -> Self {
+    /// Shield).
+    pub(crate) fn of(target: &GameEntity, target_obj: &ObjectType, frame: u32) -> Self {
         // 3: `ImmuneToPsionics=` (`+0xD35`); 4: a Unit in a tank bunker
         // (`+0x2E4`); 5: already controlled; 6: a trigger transfer (+0x2CC,
         // 471CF0); 7: the Iron Curtain; 9: Selling or Construction.
-        let refused = target_obj.immune_to_psionics
+        // Ares 3.0p1 CaptureManagerClass_CanCapture (471C96 -> 10049B20)
+        // checks the target's rank flags at 10049B60..10049BA5, after +D35.
+        let refused = target_obj.psionics_immune_at(target.veterancy.raw())
             || (target.category() == EntityCategory::Unit
                 && target.bunker.link().installed_in().is_some())
             || target.seldom.mind_control.is_mind_controlled()
@@ -489,8 +499,8 @@ impl CaptureVictimFacts {
                 target.mission.current().known(),
                 Some(MissionType::Construction | MissionType::Selling)
             );
-        // Ares CanCapture10048FB8 refuses a killed driver for every consumer.
-        let refused = refused || (ares && target.driver_killed());
+        // Ares 3.0p1 10049C02..10049C1B refuses a killed driver for every consumer.
+        let refused = refused || target.driver_killed();
         #[cfg(feature = "phobos")]
         let mind_control_size = target_obj.mind_control_size;
         #[cfg(not(feature = "phobos"))]
@@ -520,8 +530,8 @@ pub(crate) struct CaptureControllerFacts {
 impl CaptureControllerFacts {
     /// `None` without a manager or resolvable owner type. GetFireError
     /// dereferences the manager unconditionally for a MindControl warhead
-    /// (`0x006FCB3B`); a type whose weapon 0 is not MindControl but whose
-    /// other weapon is would crash there, which no stock type authors.
+    /// (`0x006FCB3B`). A weapon installed outside the authored slots may
+    /// have no manager; this check refuses the shot safely.
     pub(crate) fn of(world: &Simulation, controller: &GameEntity, rules: &RuleSet) -> Option<Self> {
         let manager = controller.capture_manager.as_ref()?;
         #[cfg(feature = "phobos")]
@@ -595,23 +605,12 @@ fn capacity_admits(controller: CaptureControllerFacts, _victim: CaptureVictimFac
     controller.infinite || controller.count < controller.max_control || controller.max_control == 1
 }
 
-/// `TechnoClass::Init_Managers @ 0x006F3F40` (`0x006F4090..0x006F40F2`): a
-/// manager for every class (buildings too) whose `GetWeapon(0)` warhead is
-/// MindControl. It runs from the constructors and InitFromType
-/// (`0x007355F1`, `0x00517CC4`, `0x00442C43`, ...), before a map reader sets
-/// veterancy (`0x0051FB00` -> `0x007500E0`), so the weapon is always the
-/// rookie one: an elite Psychic Commando keeps one link.
+/// P1 1004B241..1004B270 and 1004B30A..1004B339 keep the first
+/// qualifying weapon's Damage and InfiniteMindControl, including for buildings.
 pub(crate) fn init_capture_manager(
-    object_type: &ObjectType,
-    rules: &RuleSet,
-) -> Option<CaptureManagerState> {
-    let weapon_name =
-        crate::sim::combat::combat_weapon::weapon_for_index(object_type, 0, 0)?.weapon_id?;
-    let weapon = rules.weapon(weapon_name)?;
-    let warhead = rules.weapon_warhead(weapon)?;
-    warhead
-        .mind_control
-        .then(|| CaptureManagerState::constructed(weapon.damage, weapon.infinite_mind_control))
+    weapon: &crate::rules::weapon_type::WeaponType,
+) -> CaptureManagerState {
+    CaptureManagerState::constructed(weapon.damage, weapon.infinite_mind_control)
 }
 
 impl Simulation {
@@ -769,12 +768,7 @@ impl Simulation {
         };
         can_capture(
             controller,
-            CaptureVictimFacts::of(
-                target,
-                target_obj,
-                self.session.binary_frame(),
-                rules.ares_form(),
-            ),
+            CaptureVictimFacts::of(target, target_obj, self.session.binary_frame()),
         )
     }
 
@@ -988,8 +982,10 @@ impl Simulation {
         let Some(object) = self.substrate.entities.get(id) else {
             return false;
         };
-        // Ares CanBePermaMindControlled10049E54 shares the driverless refusal.
-        if rules.ares_form() && object.driver_killed() {
+        // Ares 3.0p1 TechnoClass_CanBePermaMC (53C450 -> 1004AA00)
+        // checks rank immunity at 1004AA5E..1004AA9F and tests the
+        // driverless byte at 1004AAB4.
+        if object.driver_killed() {
             return false;
         }
         if object.category() == EntityCategory::Structure {
@@ -998,7 +994,7 @@ impl Simulation {
         let Some(object_type) = self.object_type(object.type_ref(), rules) else {
             return false;
         };
-        !object_type.immune_to_psionics
+        !object_type.psionics_immune_at(object.veterancy.raw())
             && !crate::sim::superweapon::invulnerability::is_invulnerable(
                 object.invulnerability.as_ref(),
                 self.session.binary_frame(),
@@ -1064,11 +1060,7 @@ impl Simulation {
         let Some(object_type) = self.object_type(object.type_ref(), rules) else {
             return false;
         };
-        if object_type.immune_to_psionics
-            || object_type
-                .promotion_abilities()
-                .is_some_and(|abilities| abilities.psionics_immune(object.veterancy.raw()))
-        {
+        if object_type.psionics_immune_at(object.veterancy.raw()) {
             return false;
         }
         if let Some(controller) = object.seldom.mind_control.controller {
@@ -1553,10 +1545,10 @@ impl Simulation {
         {
             return;
         }
-        // Ares 3.0 CaptureManagerClass_DecideUnitFate_BuildingFate
-        // (1005C680, hook 0x47243F): a building queues Guard, with no roll;
-        // the other fates do nothing for a building.
-        if rules.ares_form() && !unit_is_foot {
+        // P1 CaptureManagerClass_DecideUnitFate_BuildingFate
+        // (0x47243F -> 0x1005D3A0): queue Guard for a building, bypassing
+        // the unit fate roll.
+        if !unit_is_foot {
             let now = self.session.binary_frame();
             let _ = self.mission_queue_exact(
                 unit_id,

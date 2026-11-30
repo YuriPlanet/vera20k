@@ -96,15 +96,25 @@ pub(crate) fn build(
         let Some(entity) = frame.object(id) else {
             continue;
         };
-        let Some(object) = sim.interner().object_type(entity.type_ref(), rules) else {
-            continue;
-        };
-        if !object.has_radial_indicator() || entity.category() != EntityCategory::Structure {
-            continue;
+        if entity.category() == EntityCategory::Structure {
+            let Some(object) = sim
+                .interner()
+                .object_type(entity.type_ref(), rules)
+                .filter(|object| object.has_radial_indicator())
+            else {
+                continue;
+            };
+            push_building_indicator(
+                &mut draws, sim, rules, entity, object, true, colors, viewport, time_ms,
+            );
+        } else {
+            // 41BE80 -> 1004A6D0 uses CurrentObjects' selection and the
+            // native current-player check (campaign flags or PlayerPtr).
+            let range = entity.hud.mobile_radial_range();
+            if range > 0 && sim.house_is_human_player(entity.owner()) {
+                draws.push(object_indicator(sim, rules, entity, range, false, colors, viewport));
+            }
         }
-        push_building_indicator(
-            &mut draws, sim, rules, entity, object, true, colors, viewport, time_ms,
-        );
     }
     // 0x006DBE74: with Unit Action Lines off (Options+0x1E) the pass ends
     // here, before the placement and superweapon rings.
@@ -313,23 +323,8 @@ fn push_building_indicator(
     if range <= 0 || !entity.building_online() || !sim.house_is_human_player(entity.owner()) {
         return;
     }
-    let position = entity.hud.get_coords;
-    let center = screen_center(viewport, position.x, position.y, position.z);
-    let index = colors
-        .get(sim.interner().resolve(entity.owner()))
-        .copied()
-        .unwrap_or(crate::rules::house_colors::NO_REMAP);
-    let rgb = crate::render::palette_light::house_color_rgb(&rules.house_color_ramps, index);
-    let draw = RadialIndicatorDraw {
-        center,
-        radius: range as f32,
-        truncate_radius: true,
-        pixel_radius: false,
-        rgb,
-        fade: true,
-        rays,
-        frame: sim.session().binary_frame() as i32,
-    };
+    let draw = object_indicator(sim, rules, entity, range, rays, colors, viewport);
+    let rgb = draw.rgb;
     if !object.concentric_radial_indicator() {
         draws.push(draw);
         return;
@@ -362,6 +357,34 @@ fn push_building_indicator(
             rgb,
             ..outer
         });
+    }
+}
+
+/// Plain indicator command shared by Building45695D and the mobile call
+/// in Ares 3.0p1 1004A7F0. Both use the captured GetCoords and owner's RGB.
+fn object_indicator(
+    sim: &Simulation,
+    rules: &RuleSet,
+    entity: &ObjectRecord,
+    range: i32,
+    rays: bool,
+    colors: &HouseColorMap,
+    viewport: SurfaceLineViewport,
+) -> RadialIndicatorDraw {
+    let position = entity.hud.get_coords;
+    let index = colors
+        .get(sim.interner().resolve(entity.owner()))
+        .copied()
+        .unwrap_or(crate::rules::house_colors::NO_REMAP);
+    RadialIndicatorDraw {
+        center: screen_center(viewport, position.x, position.y, position.z),
+        radius: range as f32,
+        truncate_radius: true,
+        pixel_radius: false,
+        rgb: crate::render::palette_light::house_color_rgb(&rules.house_color_ramps, index),
+        fade: true,
+        rays,
+        frame: sim.session().binary_frame() as i32,
     }
 }
 

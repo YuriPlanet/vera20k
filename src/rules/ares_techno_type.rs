@@ -247,6 +247,10 @@ pub(crate) struct PresentationTypeRules {
     /// The CSF label (at most 31 bytes, `detail::read<CSFText>` 10076510).
     enemy_ui_name: Option<String>,
     radial_indicator_radius: Option<i32>,
+    /// TechnoTypeExt +0x650. This is the full-width radius; the original
+    /// TechnoType +0xCD2 retains only a low byte in stock-form simulation.
+    #[serde(default)]
+    radial_gap_radius: i32,
 }
 
 impl PresentationTypeRules {
@@ -274,11 +278,13 @@ impl PresentationTypeRules {
         self.enemy_ui_name.as_deref()
     }
 
-    /// `RadialIndicatorRadius`: a building's radial indicator range in cells
-    /// in place of GetSensorRange's own answer (BuildingClass_GetRangeOf
-    /// Radial_Radius, Ares.dll 10048E60, hook 0x4566B0).
+    /// `RadialIndicatorRadius`: the indicator's explicit cell radius.
     pub(crate) fn radial_indicator_radius(&self) -> Option<i32> {
         self.radial_indicator_radius
+    }
+
+    pub(crate) fn radial_gap_radius(&self) -> i32 {
+        self.radial_gap_radius
     }
 }
 
@@ -415,7 +421,7 @@ impl MovementTypeRules {
     }
 
     /// `CrashSpin=no` skips Crash's spin and its three draws
-    /// (FootClass_Crash_Spin, Ares.dll 10049050, hook 0x4DECAE).
+    /// (Ares 3.0p1 FootClass_Crash_Spin, 0x4DECAE -> 0x10049CA0).
     pub(crate) fn crash_spin(&self) -> bool {
         self.crash_spin
     }
@@ -530,6 +536,10 @@ pub(crate) struct DamagePresentationRules {
     /// `DamageSparks` (Nullable<bool> +0x3F0), unset: the type's own
     /// `TechnoTypeClass+0xC8F`.
     damage_sparks: Option<bool>,
+    #[serde(default)]
+    smoke_systems: Option<Option<Vec<String>>>,
+    #[serde(default)]
+    spark_systems: Option<Vec<String>>,
 }
 
 impl DamagePresentationRules {
@@ -552,6 +562,19 @@ impl DamagePresentationRules {
     /// 1004B760, hook 0x6FACD9).
     pub(crate) fn damage_sparks(&self, type_default: bool) -> bool {
         self.damage_sparks.unwrap_or(type_default)
+    }
+
+    pub(crate) fn smoke_systems(&self) -> Option<Option<&[String]>> {
+        self.smoke_systems.as_ref().map(|systems| systems.as_deref())
+    }
+
+    pub(crate) fn spark_systems(&self) -> Option<&[String]> {
+        self.spark_systems.as_deref()
+    }
+
+    pub(crate) fn builtin_particle_settings(&self) -> Option<impl std::hash::Hash + '_> {
+        let settings = (self.damage_sparks, self.smoke_systems(), self.spark_systems());
+        (settings != (None, None, None)).then_some(settings)
     }
 }
 
@@ -614,6 +637,10 @@ impl CombatTypeRules {
     /// hook 0x701BFE).
     pub(crate) fn immune_to_berserk(&self, psionics_immune: bool) -> bool {
         self.immune_to_berserk.unwrap_or(psionics_immune)
+    }
+
+    pub(crate) fn berserk_immunity_override(&self) -> Option<bool> {
+        self.immune_to_berserk
     }
 
     /// `OmniCrusher.Aggressive=no` skips Approach_Target's OmniCrusher arm
@@ -726,6 +753,21 @@ impl Default for AmmoTypeRules {
 }
 
 impl AmmoTypeRules {
+    pub(crate) fn no_ammo_weapon_rule(&self) -> Option<(i32, i32)> {
+        (self.no_ammo_weapon >= 0).then_some((self.no_ammo_amount, self.no_ammo_weapon))
+    }
+
+    pub(crate) fn reload_amount_override(&self) -> Option<(i32, Option<i32>)> {
+        (self.reload_amount != 1 || self.empty_reload_amount.is_some())
+            .then_some((self.reload_amount, self.empty_reload_amount))
+    }
+
+    /// A full Ares game visits its shared reload path. In stock-form rules,
+    /// authored ammo extension settings opt just this type into that path.
+    pub(crate) fn uses_timed_reload(&self, ares: bool) -> bool {
+        ares || self.reload_amount_override().is_some() || self.no_ammo_weapon_rule().is_some()
+    }
+
     /// The minutes between a docked aircraft's reloads at its airfield
     /// (BuildingClass_MissionRepair_Reload, Ares.dll 10014190, hook
     /// 0x44C844): `ReloadRate`, else `[General] ReloadRate`.
@@ -735,7 +777,7 @@ impl AmmoTypeRules {
     }
 
     /// The rounds one `TechnoClass::Reload` adds (TechnoClass_Reload_
-    /// ReloadAmount, Ares.dll 10047A70, hook 0x6FB05B): `ReloadAmount`, or
+    /// ReloadAmount, Ares 3.0p1 100486C0, hook 0x6FB05B): `ReloadAmount`, or
     /// `EmptyReloadAmount` when set and the count is zero.
     pub(crate) fn reload_amount(&self, ammo: i32) -> i32 {
         match self.empty_reload_amount {
@@ -746,9 +788,10 @@ impl AmmoTypeRules {
 
     /// The weapon index `What_Weapon_Should_I_Use` answers once the count is
     /// at or below `NoAmmoAmount` (TechnoClass_SelectWeapon_NoAmmoWeapon,
-    /// Ares.dll 10047AE0, hook 0x6F3410); the caller tests `Ammo= >= 0`.
+    /// Ares 3.0p1 10048730, hook 0x6F3410); the caller tests `Ammo= >= 0`.
     pub(crate) fn no_ammo_weapon(&self, ammo: i32) -> Option<i32> {
-        (self.no_ammo_weapon >= 0 && ammo <= self.no_ammo_amount).then_some(self.no_ammo_weapon)
+        let (threshold, slot) = self.no_ammo_weapon_rule()?;
+        (ammo <= threshold).then_some(slot)
     }
 }
 
@@ -894,6 +937,23 @@ impl CustomMissileRules {
 }
 
 impl AresTechnoTypeRules {
+    /// Ares 3.0p1 TechnoTypeExt::LoadFromINIFile reads the retained transport
+    /// flags at 1003FC5D (NoManualUnload) and 1003FC89 (NoManualEnter).
+    pub(crate) fn read_manual_passenger_controls(&mut self, section: &IniSection) {
+        let movement = &mut self.movement;
+        movement.no_manual_unload =
+            section.read_ares_bool("NoManualUnload", movement.no_manual_unload);
+        movement.no_manual_enter =
+            section.read_ares_bool("NoManualEnter", movement.no_manual_enter);
+    }
+
+    /// Ares 3.0p1 TechnoTypeExt::LoadFromINIFile 1003FA73 reads the nullable
+    /// Psychedelic-only immunity override at +428/+429.
+    pub(crate) fn read_berserk_immunity(&mut self, section: &IniSection) {
+        self.combat.immune_to_berserk =
+            section.read_ares_nullable_bool("ImmuneToBerserk", self.combat.immune_to_berserk);
+    }
+
     /// TechnoTypeExt `LoadFromINIFile` 3.0p1 `0x1003FFEA` calls the nullable
     /// direction reader `0x10040330` -> `0x10041670`. Absent, invalid and
     /// out-of-range values keep the earlier result.
@@ -1001,11 +1061,7 @@ impl AresTechnoTypeRules {
                 .map(|num| num.min(INITIAL_PAYLOAD_NUM_LIMIT))
                 .collect();
         }
-        residual.can_be_reversed =
-            section.read_ares_bool("CanBeReversed", residual.can_be_reversed);
-        if let Some(reversed_as) = resolve_techno("ReversedAs") {
-            residual.reversed_as = reversed_as;
-        }
+        self.read_reverse_engineering(section, &mut resolve_techno);
         // #1208, read after RadarJamRadius.
         self.movement.passenger_turret =
             section.read_ares_bool("PassengerTurret", self.movement.passenger_turret);
@@ -1048,7 +1104,7 @@ impl AresTechnoTypeRules {
             pointer("Missile.EliteWeapon", TypeRef::Weapon, elite_weapon);
         }
         // After Missile.* and Crashable; AirRate after the cloak sounds.
-        self.movement.crash_spin = section.read_ares_bool("CrashSpin", self.movement.crash_spin);
+        self.read_crash_spin(section);
         self.movement.air_rate = section.read_ares_int("AirRate", self.movement.air_rate);
         // Right after AirRate the tiberium block, later the Harvester.* one.
         self.tiberium.read_pass(section);
@@ -1071,13 +1127,11 @@ impl AresTechnoTypeRules {
         // particle-system lists, the berserk, Assaulter and crush blocks.
         let combat = &mut self.combat;
         combat.civilian_enemy = section.read_ares_bool("CivilianEnemy", combat.civilian_enemy);
-        let damage = &mut self.damage;
-        damage.damage_sparks =
-            section.read_ares_nullable_bool("DamageSparks", damage.damage_sparks);
-        combat.berserk_rof_multiplier = section
-            .read_ares_nullable_double_bits("Berserk.ROFMultiplier", combat.berserk_rof_multiplier);
-        combat.immune_to_berserk =
-            section.read_ares_nullable_bool("ImmuneToBerserk", combat.immune_to_berserk);
+        self.read_damage_sparks(section);
+        self.combat.berserk_rof_multiplier = section.read_ares_nullable_double_bits(
+            "Berserk.ROFMultiplier", self.combat.berserk_rof_multiplier,
+        );
+        self.read_berserk_immunity(section);
         // After DesignatorRange/InhibitorRange.
         self.residual.assaulter_level =
             section.read_ares_int("Assaulter.Level", self.residual.assaulter_level);
@@ -1093,11 +1147,7 @@ impl AresTechnoTypeRules {
         }
         let ammo = &mut self.ammo;
         ammo.reload_rate = section.read_ares_nullable_double_bits("ReloadRate", ammo.reload_rate);
-        ammo.reload_amount = section.read_ares_int("ReloadAmount", ammo.reload_amount);
-        ammo.empty_reload_amount =
-            section.read_ares_nullable_int("EmptyReloadAmount", ammo.empty_reload_amount);
-        ammo.no_ammo_amount = section.read_ares_int("NoAmmoAmount", ammo.no_ammo_amount);
-        ammo.no_ammo_weapon = section.read_ares_int("NoAmmoWeapon", ammo.no_ammo_weapon);
+        self.read_weapon_ammo(section);
         // After Saboteur.
         let combat = &mut self.combat;
         combat.can_passive_acquire_guard =
@@ -1123,19 +1173,10 @@ impl AresTechnoTypeRules {
         if let Some(types) = resolve_techno_list("Passengers.Disallowed") {
             movement.passengers_disallowed = types;
         }
-        movement.no_manual_unload =
-            section.read_ares_bool("NoManualUnload", movement.no_manual_unload);
-        movement.no_manual_enter =
-            section.read_ares_bool("NoManualEnter", movement.no_manual_enter);
-        self.residual.no_self_guard_area =
-            section.read_ares_bool("NoSelfGuardArea", self.residual.no_self_guard_area);
+        self.read_manual_passenger_controls(section);
+        self.read_no_self_guard_area(section);
         // Nullable<CSFText> 1003F6B0: a nonempty value sets the label.
-        self.presentation.enemy_ui_name = section.read_string_with(
-            "EnemyUIName",
-            2048,
-            self.presentation.enemy_ui_name.take(),
-            |_, label| Some(crate::rules::ini_value::truncate_native_bytes(label, 31).to_owned()),
-        );
+        self.read_enemy_ui_name(section);
         // After the Bounty.*, Promote.* and FactoryPlant keys: the tunnel
         // anims (DigInSound/DigOutSound bind with the other sounds).
         for (slot, key) in ["DigIn", "DigOut"].into_iter().enumerate() {
@@ -1158,23 +1199,41 @@ impl AresTechnoTypeRules {
             fall.caps[arm] = section.read_ares_nullable_int(key, fall.caps[arm]);
         }
         // After the BuildTime.* keys.
-        if let Some(fake_of) = resolve_techno("FakeOf") {
-            self.residual.fake_of = fake_of;
-        }
+        self.read_fake_of(&mut resolve_techno);
         // After FakeOf: an invalid or out-of-range facing keeps the value.
         self.read_deploy_dir(section);
         // Then Convert.Deploy, ahead of Convert.Water/Land/Script.
-        if let Some(convert_deploy) = resolve_techno("Convert.Deploy") {
-            self.residual.convert_deploy = convert_deploy;
-        }
+        self.read_convert_deploy(&mut resolve_techno);
         // After Harvester.KickDelay, then KeepAlive (`sim::house_tracking`).
         self.residual.unsellable =
             section.read_ares_nullable_bool("Unsellable", self.residual.unsellable);
         // Last, after Unsellable and KeepAlive.
+        self.read_radial_indicator(section);
+    }
+
+    /// P1 10040000..10040011: absent/unknown retains, explicit none clears.
+    pub(crate) fn read_convert_deploy(
+        &mut self,
+        resolve_techno: impl FnOnce(
+            &str,
+        ) -> Option<
+            Option<crate::rules::superweapon_type::TechnoTypeReference>,
+        >,
+    ) {
+        if let Some(target) = resolve_techno("Convert.Deploy") {
+            self.residual.convert_deploy = target;
+        }
+    }
+
+    /// Ares 3.0p1 100400F2..10040119: nullable radius at +0x648,
+    /// followed by the full-width gap radius at +0x650 (default zero).
+    pub(crate) fn read_radial_indicator(&mut self, section: &IniSection) {
         self.presentation.radial_indicator_radius = section.read_ares_nullable_int(
             "RadialIndicatorRadius",
             self.presentation.radial_indicator_radius,
         );
+        self.presentation.radial_gap_radius =
+            section.read_ares_int("GapRadiusInCells", self.presentation.radial_gap_radius);
     }
 
     /// The type's sounds in TechnoTypeExt (NullableIdx<VocClass> 1000E9D0
@@ -1240,12 +1299,80 @@ impl AresTechnoTypeRules {
         &self.ammo
     }
 
+    /// P1 TechnoTypeExt 0x1003FC8E..0x1003FC9F retains the +0x4C8 byte.
+    pub(crate) fn read_enemy_ui_name(&mut self, section: &IniSection) {
+        self.presentation.enemy_ui_name = section.read_string_with(
+            "EnemyUIName",
+            2048,
+            self.presentation.enemy_ui_name.take(),
+            |_, label| Some(crate::rules::ini_value::truncate_native_bytes(label, 31).to_owned()),
+        );
+    }
+
+    pub(crate) fn read_no_self_guard_area(&mut self, section: &IniSection) {
+        self.residual.no_self_guard_area =
+            section.read_ares_bool("NoSelfGuardArea", self.residual.no_self_guard_area);
+    }
+
+    pub(crate) fn no_self_guard_area(&self) -> bool {
+        self.residual.no_self_guard_area
+    }
+
+    pub(crate) fn read_fake_of(&mut self, mut resolve: impl FnMut(&str) -> ResolvedTechno) {
+        // Ares 3.0p1 1003FFD4 -> 100406A0. Find-only; an unresolved
+        // name retains the previous layer and an explicit none clears it.
+        if let Some(reference) = resolve("FakeOf") {
+            self.residual.fake_of = reference;
+        }
+    }
+
+    pub(crate) fn fake_of(&self) -> Option<&crate::rules::superweapon_type::TechnoTypeReference> {
+        self.residual.fake_of.as_ref()
+    }
+
+    /// Ares 3.0p1 0x1003F763 reads the retained spin byte (+0x325).
+    pub(crate) fn read_crash_spin(&mut self, section: &IniSection) {
+        self.movement.crash_spin = section.read_ares_bool("CrashSpin", self.movement.crash_spin);
+    }
+
+    /// Ares 3.0p1 1003FB14..1003FB67 reads the reload amounts before the
+    /// empty-magazine weapon rule, retaining the prior values on misses.
+    pub(crate) fn read_weapon_ammo(&mut self, section: &IniSection) {
+        let ammo = &mut self.ammo;
+        ammo.reload_amount = section.read_ares_int("ReloadAmount", ammo.reload_amount);
+        ammo.empty_reload_amount =
+            section.read_ares_nullable_int("EmptyReloadAmount", ammo.empty_reload_amount);
+        ammo.no_ammo_amount = section.read_ares_int("NoAmmoAmount", ammo.no_ammo_amount);
+        ammo.no_ammo_weapon = section.read_ares_int("NoAmmoWeapon", ammo.no_ammo_weapon);
+    }
+
     pub(crate) fn combat(&self) -> &CombatTypeRules {
         &self.combat
     }
 
     pub(crate) fn damage(&self) -> &DamagePresentationRules {
         &self.damage
+    }
+
+    /// Ares 3.0p1 1003FA0A reads this nullable flag before the two lists.
+    pub(crate) fn read_damage_sparks(&mut self, section: &IniSection) {
+        self.damage.damage_sparks =
+            section.read_ares_nullable_bool("DamageSparks", self.damage.damage_sparks);
+    }
+
+    /// Ares 3.0p1 1003FA20/1003FA36 -> 10040350. A reached list can
+    /// retain no entries; only `<default>` clears the override.
+    pub(crate) fn project_damage_particle_systems(
+        &mut self,
+        smoke: Option<Option<Vec<String>>>,
+        sparks: Option<Option<Vec<String>>>,
+    ) {
+        if smoke.is_some() {
+            self.damage.smoke_systems = smoke;
+        }
+        if let Some(sparks) = sparks {
+            self.damage.spark_systems = sparks;
+        }
     }
 
     pub(crate) fn movement(&self) -> &MovementTypeRules {
@@ -1281,8 +1408,27 @@ impl AresTechnoTypeRules {
         &mut self.prerequisites
     }
 
+    pub(crate) fn read_building_storage(&mut self, section: &IniSection) {
+        self.tiberium.read_building_storage(section);
+    }
+
     pub(crate) fn tiberium(&self) -> &crate::rules::ares_tiberium::TiberiumTechnoRules {
         &self.tiberium
+    }
+
+    /// Ares 3.0p1 TechnoTypeExt::LoadFromINIFile 1003F4BB..1003F4E2
+    /// reads CanBeReversed (default true), then ReversedAs (Find, default null).
+    pub(crate) fn read_reverse_engineering(
+        &mut self,
+        section: &IniSection,
+        resolve_techno: impl FnOnce(&str) -> ResolvedTechno,
+    ) {
+        let residual = &mut self.residual;
+        residual.can_be_reversed =
+            section.read_ares_bool("CanBeReversed", residual.can_be_reversed);
+        if let Some(reversed_as) = resolve_techno("ReversedAs") {
+            residual.reversed_as = reversed_as;
+        }
     }
 
     /// `CanBeReversed` and `ReversedAs`: whether a victim of this type is

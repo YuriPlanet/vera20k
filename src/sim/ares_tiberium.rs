@@ -93,7 +93,7 @@ fn repair_step(category: EntityCategory, rules: &RuleSet) -> i32 {
     }
 }
 
-/// The step `TiberiumExt::GetHealStep @ 10050840` picks by the type's class.
+/// P1 `TiberiumExt::GetHealStep @ 0x100514F0` picks by the type's class.
 fn heal_step_kind(category: EntityCategory) -> HealStepKind {
     match category {
         EntityCategory::Infantry => HealStepKind::Infantry,
@@ -290,7 +290,7 @@ impl Simulation {
         true
     }
 
-    /// Ares 3.0 10014BA0 (hook 0x4DA53E), the tiberium arm: a live
+    /// P1 FootClass_Update (0x4DA53E -> 0x100151B0), the tiberium arm: a live
     /// `TiberiumHeal=` Foot (or one holding the TIBERIUM_HEAL ability), hurt
     /// and no higher than HoverHeight, on a Tiberium land cell heals the
     /// mineral's `GetHealStep` on frames divisible by
@@ -298,8 +298,8 @@ impl Simulation {
     /// without a mineral uses the type's repair step and `[General]
     /// TiberiumHeal`.
     ///
-    /// RESIDUAL: a delay below one frame divides by zero natively (a crash);
-    /// VERA heals nothing then.
+    /// 0x10015334 divides by the computed interval. A zero-frame
+    /// interval is ignored here so authored data cannot crash the game.
     pub(crate) fn ares_foot_tiberium_heal(&mut self, id: u64, rules: &RuleSet) {
         if !rules.ares_tiberium_globals().heal_enabled() || !self.at_tiberium_height(id, rules) {
             return;

@@ -474,7 +474,7 @@ fn retained_welding_system_then_particles_matches_original_shared_destination() 
                 base_size: fixture::int(&native_light["base_size"]),
                 flags: 0,
             }
-            .draw_record(&mut detail)
+            .draw_record(&mut detail, None)
             .unwrap();
             assert_eq!(
                 serde_json::json!(light.surface_index),

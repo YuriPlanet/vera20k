@@ -241,7 +241,7 @@ pub(super) fn tick_particle(
     Ok(())
 }
 
-/// `owner` is the system's owner (`+0xE0`); only Ares reads it here.
+/// `owner` is the system's owner (`+0xE0`). P1 reads it in the cell loop.
 fn apply_damage(
     p: &Particle,
     sim: &mut Simulation,
@@ -260,14 +260,14 @@ fn apply_damage(
     // GetCellAt (0x00565738..0x00565754) truncates toward zero; the shift
     // differs only at a negative coordinate, which no gas particle reaches.
     let cell = ((p.coords.x >> 8) as u16, (p.coords.y >> 8) as u16);
-    let ares = rules.ares_form();
-    if ares {
-        let range = f64::from_bits(pt.ares_damage_range.bits());
-        if range > 0.0 {
-            damage_in_range(p, sim, rules, owner_house, warhead, range, context);
-            return;
-        }
+    let range = f64::from_bits(pt.ares_damage_range.bits());
+    if range > 0.0 {
+        damage_in_range(p, sim, rules, owner_house, warhead, range, context);
+        return;
     }
+    let ares = rules.ares_form();
+    let terrain_culling = sim.interner.warhead_type(warhead, rules)
+        .is_some_and(|kind| kind.wood && kind.culling);
     let mut current = sim.cell_objects(cell, MovementLayer::Ground).next();
     while let Some(member) = current {
         //62C293 captures NextObject before its synchronous damage callback.
@@ -304,17 +304,16 @@ fn apply_damage(
                     .wrapping_abs()
                     .wrapping_add(p.coords.y.wrapping_sub(coords.y).wrapping_abs()),
             );
-            // Ares 3.0 ParticleClass_Update_Gas (1005CFE0, hook 0x62C2ED):
-            // a Techno system owner is the attacker and its house the source.
-            let (attacker, owner_house) = match owner
-                .filter(|_| ares)
-                .and_then(|id| sim.entities().get(id).map(|techno| (id, techno.owner())))
-            {
-                Some((id, house)) => (id, Some(house)),
-                None => (RAD_NO_ATTACKER, owner_house),
-            };
+            // P1 62C2ED -> 1005DDB0 reinstalls the attacker on every call
+            // from the system's live Techno owner.
+            let techno_owner =
+                owner.and_then(|id| sim.entities().get(id).map(|techno| (id, techno.owner())));
             match member {
                 CellObjectMember::Entity(id) => {
+                    let (attacker, owner_house) = match techno_owner.filter(|_| ares) {
+                        Some((id, house)) => (id, Some(house)),
+                        None => (RAD_NO_ATTACKER, owner_house),
+                    };
                     sim.commit_direct_damage_receiver(
                         rules,
                         context.registry(),
@@ -334,10 +333,7 @@ fn apply_damage(
                     );
                 }
                 CellObjectMember::Terrain(id) => {
-                    // RESIDUAL: under Ares, hook 0x62C2ED (1005CFE0) also
-                    // passes the attacker to a tree, which Ares Culling (hook
-                    // 0x5F5456) reads; the terrain receiver takes none, so a
-                    // Culling= Wood= gas warhead never culls one. Mod data only.
+                    let attacker = techno_owner.filter(|_| ares || terrain_culling).map(|(id, _)| id);
                     sim.commit_direct_terrain_damage_receiver(
                         rules,
                         context.registry(),
@@ -351,6 +347,7 @@ fn apply_damage(
                             warhead_ref: warhead,
                             near_center_ic_isolation_eligible: false,
                         },
+                        attacker,
                         // 0x0062C2DC..0x0062C300 push IgnoreDefenses = 0.
                         false,
                         context.effects(),
@@ -362,8 +359,8 @@ fn apply_damage(
     }
 }
 
-/// Ares 3.0 ParticleClass_Update_Gas_DamageRange (100297C0, hook 0x62C23D,
-/// resuming at 0x62C313): the objects of every cell within `ceil(range)`
+/// P1 ParticleClass_Update_Gas_DamageRange (62C23D -> 1002A2D0,
+/// resuming at 62C313): the objects of every cell within `ceil(range)`
 /// of the particle's cell, in CellSpreadEnumerator order (100294D0), whose
 /// Location is within `range * 256` leptons (squared, in doubles), each once;
 /// then each that is still alive with Health above zero takes the type's
@@ -484,7 +481,8 @@ fn damage_in_range(
                         warhead_ref: warhead,
                         near_center_ic_isolation_eligible: false,
                     },
-                    // 100297C0's ReceiveDamage (vt+0x16C) passes 0 too.
+                    // 1002A467 supplies a null attacker, even in a Techno's system.
+                    None,
                     false,
                     context.effects(),
                 );

@@ -636,30 +636,16 @@ pub(crate) fn finish_presentation_assets(
             rules.ares(),
         ),
     )?;
-    // `Game_LoadUI_LoadSideData` (0x1002F4A0) hands the local side's
-    // `GraphicalText.Image=` / `.Palette=` to the overlay slot writer at
-    // 0x1002ECC0 on every game load, freeing the previous match's surfaces
-    // first. Only a side that names one of the two keys differs from the
-    // process InitGame art, so the override atlas belongs to this world.
-    // Only when Ares plays in the game (`RuleSet::ares`).
-    let outcome_banner_side_art = if rules.ares() {
-        let (image, palette) = rules
-            .side_graphical_text(simulation.session().scenario_side())
-            .unwrap_or((None, None));
-        if image.is_some() || palette.is_some() {
+    // P1 53534C -> 1002FFE0 rebuilds the scenario Side's banner slots
+    // after freeing the previous match's art.
+    let outcome_banner_side_art = rules
+        .side_graphical_text(simulation.session().scenario_side())
+        .filter(|(image, palette)| image.is_some() || palette.is_some())
+        .and_then(|(image, palette)| {
             crate::app::presentation::outcome_banner::OutcomeBannerArt::build_for_side(
-                gpu,
-                batch,
-                asset_manager,
-                image,
-                palette,
+                gpu, batch, asset_manager, image, palette,
             )
-        } else {
-            None
-        }
-    } else {
-        None
-    };
+        });
     // `[EndGameScreens]` may name the local player's own country a win/lose
     // card. It takes the retail `GRFXTXT` banner's slot in the tactical
     // viewport, so it is built with the world like the banner art above; the

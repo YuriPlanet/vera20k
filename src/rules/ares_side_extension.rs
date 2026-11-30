@@ -42,6 +42,7 @@ pub struct AresSideExtension {
     pub parachute_anim: Option<Option<String>>,
     /// `+0x80` `ToolTipColor=` (three bytes).
     pub tooltip_color: [u8; 3],
+    pub(crate) tooltip_color_authored: bool,
     /// `+0x84` `MessageTextColor=` (runtime ColorScheme array index). The
     /// reader resolves a scheme name through the shared kind-1 lookup
     /// `0x1001BB30`; the defaults are 11 (Nod), 25 (ThirdSide), 21 (others).
@@ -126,9 +127,9 @@ impl AresSideExtension {
     }
 
     /// The `DialogBackground.Image/.Palette` names, while both are set. The
-    /// game-load writer `0x1002ECC0` fills the image and palette slots only
-    /// from a non-empty name (`0x1002EE6B`, `0x1002EEB9`), and the hook at
-    /// `0x622223` (body `0x1002FB50`) resumes past the stock selection at
+    /// Ares 3.0p1 game-load writer `0x1002F9AB..0x1002FA34` fills the image
+    /// and palette slots from their non-empty side names. The hook at
+    /// `0x622223` (`0x10030690`) resumes past the stock selection at
     /// `0x62226A` only while both loaded slots are non-null; the caller
     /// still needs both files to load.
     pub fn dialog_background(&self) -> Option<(&str, &str)> {
@@ -156,6 +157,7 @@ impl Default for AresSideExtension {
             // at their zero/-1 member defaults; `SideExt::initialize`
             // overwrites them by stored Side ID on the first reached pass.
             tooltip_color: [0, 0, 0],
+            tooltip_color_authored: false,
             message_text_color_index: 0,
             sidebar_mix_file_index: 0,
             sidebar_yuri_file_names: false,

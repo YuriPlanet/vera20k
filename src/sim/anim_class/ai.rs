@@ -448,15 +448,15 @@ impl Simulation {
             sim.substrate.anims.get_mut(id).unwrap().damage_accumulator =
                 NativeF64Bits::from_bits(bits);
         };
-        // Ares 3.0 AnimClass_Update_DamageDelay (1000AFE0, hook 0x424538,
-        // resuming at 0x42464C or 0x42465D): with `Damage.Delay=` above zero
+        // P1 AnimClass_Update_DamageDelay (424538 -> 1000B020, resuming
+        // at 42464C or 42465D): with `Damage.Delay=` above zero
         // and `Damage=` at least 1, +0x188 counts frames and the whole Damage
         // (truncated, times 5 on a terrain owner) lands once the count reaches
         // the delay, which then restarts from zero. Otherwise the original
         // fraction accumulates. Its conversion (100772B0) truncates and gives
         // the integer indefinite out of range; a result below 1 or a
         // no-effects anim delivers nothing and keeps the count.
-        let whole = if ares {
+        let whole = if ares || config.ares_weapon.is_some() {
             let multiplier = if terrain_owner { 5 } else { 1 };
             let delay = config.ares_damage_delay;
             let delayed = delay >= 1 && !(damage < 1.0);
@@ -560,12 +560,11 @@ impl Simulation {
         .bridge_state_changed
     }
 
-    /// Ares AnimClass_Update_DamageDelay's `Weapon=` arm (1000B116..
-    /// 1000B169): BulletTypeExt::CreateBullet of the weapon's Projectile at
-    /// the anim's cell, no owner, the computed damage, the weapon's Warhead
-    /// and Bright, given the weapon, Removed, detonated at the anim's
-    /// GetCoords and Released. That is the bare `DetonateAtCoord`
-    /// Fire_Death_Weapon makes (`ProjectileDetonationReason::DeathWeapon`).
+    /// P1 1000B16B -> 100198D0 -> CreateBullet46B050, targeting the
+    /// anim's cell without an owner, Speed or Range. 1000B17E installs
+    /// the weapon, 1000B184 calls Limbo on the already limboed Bullet,
+    /// then 1000B1A1 detonates at the separate anim GetCoords and
+    /// 1000B1A9 releases the still-unfired Bullet.
     /// Returns whether a bridge changed.
     fn ares_anim_weapon_detonation(
         &mut self,
@@ -576,21 +575,20 @@ impl Simulation {
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let (Some(warhead), Some(coord)) =
-            (weapon.warhead.as_deref(), self.anim_absolute_coord(id))
-        else {
+        let (Some(warhead), Some(anim), Some(coord)) = (
+            weapon.warhead.as_deref(),
+            self.anim(id),
+            self.anim_absolute_coord(id),
+        ) else {
             return false;
         };
         let impact = crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z);
-        let (rx, ry) = (coord.x.div_euclid(256), coord.y.div_euclid(256));
-        let target = match (u16::try_from(rx), u16::try_from(ry)) {
-            (Ok(rx), Ok(ry)) => crate::sim::projectile::ProjectileTarget::looked_up_cell(
-                self.resolved_terrain.as_ref(),
-                rx,
-                ry,
-            ),
-            _ => crate::sim::projectile::ProjectileTarget::DummyCell,
-        };
+        // 1000B156 calls ObjectClass::GetCell 5F6960, which reads the
+        // stored coordinate. Only the impact adds an attached Anim's owner.
+        let stored = anim.world_coord();
+        use crate::sim::projectile::ProjectileTarget;
+        let target = Self::map_coord_cell(&self.resolved_terrain, stored.x, stored.y)
+            .map_or(ProjectileTarget::DummyCell, |(rx, ry)| ProjectileTarget::Cell { rx, ry });
         let payload = crate::sim::projectile::ProjectilePayload::new(
             damage,
             self.interner.intern(warhead),
@@ -600,16 +598,22 @@ impl Simulation {
                 .map(|id| self.interner.intern(id)),
             weapon.bright,
         )
-        .with_installed_weapon(Some(self.interner.intern(&weapon.id)));
+        .with_installed_weapon(Some(self.interner.intern(&weapon.id)))
+        .with_ares_range(rules.weapon_projectile(weapon).filter(|kind| kind.ranged).map(|_| 0));
+        let source_id = crate::sim::combat::RAD_NO_ATTACKER;
+        let projectile_id = self.construct_projectile(source_id, target, payload, rules);
         let detonation = crate::sim::projectile::ProjectileDetonation {
-            projectile_id: id,
-            source_id: crate::sim::combat::RAD_NO_ATTACKER,
+            projectile_id,
+            source_id,
             target,
             impact,
             payload,
-            reason: crate::sim::projectile::ProjectileDetonationReason::DeathWeapon,
+            reason: crate::sim::projectile::ProjectileDetonationReason::AnimationWeapon,
         };
-        self.commit_logic_projectile_detonations(rules, overlay_registry, &[detonation], effects)
+        let bridge_changed =
+            self.commit_logic_projectile_detonations(rules, overlay_registry, &[detonation], effects);
+        self.destroy_unfired_projectile(projectile_id, rules, effects);
+        bridge_changed
     }
 
     /// The end of a `MakeInfantry=` anim's last loop with no `Next=`

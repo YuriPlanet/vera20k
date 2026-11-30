@@ -364,7 +364,7 @@ impl RuleSet {
     /// Original main-VXL half sizes retained by the same immutable binding as
     /// IsVoxel6F9E10. Draw_Matrix and GetFLH consume this input independently
     /// of the renderer's model or pose caches.
-    pub(crate) fn object_voxel_half_sizes(&self, type_id: &str) -> Option<[f32; 2]> {
+    pub fn object_voxel_half_sizes(&self, type_id: &str) -> Option<[f32; 2]> {
         self.voxel_assets.half_sizes(type_id)
     }
 

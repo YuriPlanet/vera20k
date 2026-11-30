@@ -841,8 +841,8 @@ fn ares_simple_deployer_faces_deploy_dir_before_its_animation() {
 /// visit, then converts in place to its `Convert.Deploy` type and is no
 /// longer deployed; the Unload queues Guard as usual.
 #[test]
-fn ares_simple_deployer_converts_to_its_convert_deploy_type() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
+fn builtin_simple_deployer_converts_to_its_convert_deploy_type() {
+    let _builtin = crate::rules::ares_switch::read_ares_way(false);
     let ini = IniFile::from_str(
         "[InfantryTypes]\n[AircraftTypes]\n[BuildingTypes]\n\
          [VehicleTypes]\n0=SDEP\n1=SDEP2\n\

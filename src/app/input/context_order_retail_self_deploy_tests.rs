@@ -252,6 +252,44 @@ fn a_no_manual_unload_transport_has_no_self_action() {
     );
 }
 
+#[test]
+fn no_manual_unload_aircraft_uses_the_arrow_with_ares_off() {
+    use crate::sim::passenger::{PassengerCargo, PassengerRole};
+
+    let _ares = crate::rules::ares_switch::read_ares_way(false);
+    let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+        "[AircraftTypes]\n0=SEALED\n1=REGULAR\n\
+         [SEALED]\nStrength=100\nPassengers=2\nNoManualUnload=yes\n\
+         [REGULAR]\nStrength=100\nPassengers=2\n",
+    ))
+    .unwrap();
+    assert!(!rules.ares());
+    let mut sim = arena(&rules);
+    for (name, x, sealed) in [("SEALED", 10, true), ("REGULAR", 20, false)] {
+        let aircraft = sim
+            .spawn_object(name, "Americans", x, 10, 0, &rules)
+            .unwrap();
+        let mut cargo = PassengerCargo::new(2, 0.0);
+        cargo.board_forced_chain(&[(99, 1.0)]);
+        sim.entity_mut_for_test(aircraft)
+            .unwrap()
+            .set_passenger_role_for_test(PassengerRole::transport(cargo));
+        let result = self_click(&sim, &rules, aircraft, HoverTargetKind::FriendlyUnit, false);
+        let expected = if sealed {
+            (CursorFeedbackKind::Default, None)
+        } else {
+            (
+                CursorFeedbackKind::Deploy,
+                Some(Command::UnloadPassengers {
+                    transport_id: aircraft,
+                }),
+            )
+        };
+        assert_eq!(result, expected);
+        assert!(sim.can_deploy_slash_unload(aircraft, &rules));
+    }
+}
+
 /// The player's lone selected Gap Generator offers Deploy over itself only
 /// while its House's power surplus exceeds the type's extra drain
 /// (`ExtraPower=-9000`, Building What_Action `0x004472B4..0x004472E1`);

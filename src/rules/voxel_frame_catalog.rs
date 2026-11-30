@@ -41,6 +41,16 @@ pub enum VxlLayer {
 
 pub const NO_SPAWN_ALT_SUFFIX: &str = "WO";
 
+// Internal atlas keys keep the independent WO body separate from a rules
+// type that happens to be named <Type>WO. Native IDs terminate at this byte.
+pub fn no_spawn_alt_atlas_id(type_id: &str) -> String {
+    format!("\0{type_id}{NO_SPAWN_ALT_SUFFIX}")
+}
+
+pub fn no_spawn_alt_atlas_type(atlas_id: &str) -> Option<&str> {
+    atlas_id.strip_prefix('\0')?.strip_suffix(NO_SPAWN_ALT_SUFFIX)
+}
+
 /// Every voxel model an object of `type_id` can select at presentation time:
 /// its own, its `UnloadingClass=`, Ares `WaterImage=` and its `%sWO`.
 ///
@@ -59,13 +69,8 @@ pub fn unit_atlas_variants(type_id: &str, rules: Option<&RuleSet>) -> Vec<String
     }
 
     if object.is_some_and(ObjectType::no_spawn_alt) {
-        // Native stores the `%sWO` pair in the same AuxVoxel slot used by
-        // turrets. Stock NoSpawnAlt types therefore render it as one
-        // composite body and cannot also own a turret. Ares gives the pair
-        // its own slot (hooks 0x5F8277, 0x5F848C) and draws it as the body
-        // (UnitClass_DrawVXL_NoSpawnAlt 10041460, hook 0x73B6E3), so a
-        // Turret=yes type keeps its turret there; this composite omits it.
-        variants.push(format!("{type_id}{NO_SPAWN_ALT_SUFFIX}"));
+        // Ares 3.0p1 loads this body independently of the gun slots.
+        variants.push(no_spawn_alt_atlas_id(type_id));
     }
 
     if rules.is_some_and(RuleSet::ares) {
@@ -223,8 +228,9 @@ pub(crate) fn building_voxel_pair_names(
 
 /// Unit73B8D9/70DCF0 uses a positive TurretCount to select indexed mode,
 /// then reads the current slot without comparing it to that count. The
-/// ObjectType5F865F/5F887B loads retain earlier native slots when a later
-/// read shrinks the count. Enumerate their physically retained libraries.
+/// ObjectType5F865F/5F887B loads retain the original array's slots when a
+/// later read shrinks the count. Ares 3.0p1 resizes the extra slots in
+/// 10042D00/10042B70. Enumerate the physically retained libraries.
 /// Layers and gun indices the model can draw. Body and shadow storage stay
 /// independent of the selected gun, while every indexed gun has its own HVA.
 /// Missing optional barrels never create atlas work. The shared physical
@@ -239,6 +245,9 @@ pub fn seed_layers_for(
     else {
         return Vec::new();
     };
+    if no_spawn_alt_atlas_type(type_id).is_some() {
+        return model.main().map_or_else(Vec::new, |_| vec![(VxlLayer::Body, 0)]);
+    }
     let building = rules
         .and_then(|rules| rules.object(type_id))
         .is_some_and(|object| object.category == ObjectCategory::Building);
@@ -297,7 +306,9 @@ pub fn detect_hva_frame_count(
     if layer == VxlLayer::Shadow {
         return 1;
     }
-    if rules.and_then(|rules| rules.object(type_id)).is_some() {
+    if no_spawn_alt_atlas_type(type_id).is_some()
+        || rules.and_then(|rules| rules.object(type_id)).is_some()
+    {
         let Some(model) =
             super::voxel_asset_catalog::load_voxel_model(asset_manager, type_id, rules)
         else {

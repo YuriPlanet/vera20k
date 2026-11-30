@@ -52,7 +52,14 @@ impl CloakPowerTypeRules {
         self.cloak_powered = section.read_ares_bool("Cloakable.Powered", self.cloak_powered);
         self.cloak_deployed = section.read_ares_bool("Cloakable.Deployed", self.cloak_deployed);
         self.cloak_stages = section.read_ares_nullable_int("Cloakable.Stages", self.cloak_stages);
-        self.sensor_array_warn = section.read_ares_bool("SensorArray.Warn", self.sensor_array_warn);
+        self.read_sensor_warning(section);
+    }
+
+    /// P1 1001750F consumes this detected TechnoType's +0x204 bit.
+    pub(crate) fn read_sensor_warning(&mut self, section: &IniSection) {
+        self.sensor_array_warn = crate::rules::ares_switch::not_ares_read(|| {
+            section.read_ares_bool("SensorArray.Warn", self.sensor_array_warn)
+        });
     }
 
     /// RadarJamRadius in cells; nonzero types run a JammerClass.
@@ -82,6 +89,10 @@ impl CloakPowerTypeRules {
 
     pub(crate) fn sensor_array_warn(&self) -> bool {
         self.sensor_array_warn
+    }
+
+    pub(crate) fn bind_sensor_warning(&mut self, enabled: bool) {
+        self.sensor_array_warn = enabled;
     }
 }
 
@@ -136,6 +147,12 @@ impl CloakPowerGlobalRules {
             self.deactivate_dim[slot] =
                 section.read_ares_double_bits(key, self.deactivate_dim[slot]);
         }
+        self.read_speak_delays(section);
+    }
+
+    /// P1 1002B8CB..1002B8FA retains [AudioVisual] minutes across layers.
+    pub(crate) fn read_speak_delays(&mut self, section: &IniSection) {
+        let _builtin = crate::rules::ares_switch::not_ares_reads();
         for (slot, key) in ["StealthSpeakDelay", "SubterraneanSpeakDelay"]
             .into_iter()
             .enumerate()
@@ -144,16 +161,21 @@ impl CloakPowerGlobalRules {
         }
     }
 
+    /// P1 order: cloaked followed by subterranean, in minutes.
+    pub fn sensor_speak_delays(&self) -> [f64; 2] {
+        self.speak_delay.map(|delay| f64::from_bits(delay.bits()))
+    }
+
     /// LoadAfterTypeData1002A800: General's Nullable<int>10008CC0, after
     /// the AudioVisual DecloakSound that the sound binder owns.
     pub(crate) fn read_after_type_data(&mut self, pass: &IniFile) {
-        let _ares = crate::rules::ares_switch::ares_reads();
+        let _builtin = crate::rules::ares_switch::not_ares_reads();
         if let Some(section) = pass.section("General") {
             self.cloak_height = section.read_ares_nullable_int("CloakHeight", self.cloak_height);
         }
     }
 
-    /// CloakHeight, else `[General]HoverHeight` (CloakDisallowed10043A40).
+    /// P1 0x100445FA uses CloakHeight when present; 0x10044604 uses HoverHeight otherwise.
     pub(crate) fn cloak_height(&self, hover_height: i32) -> i32 {
         self.cloak_height.unwrap_or(hover_height)
     }

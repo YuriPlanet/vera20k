@@ -105,6 +105,13 @@ impl super::object_health::ObjectHealthHost for ReceiverHealthHost<'_, '_, '_> {
         )
     }
 
+    fn has_authored_damage_events(&self) -> bool {
+        self.execute_world_callbacks
+            && self
+                .world
+                .object_tag_authors_events(self.event.target_id, &[83, 84])
+    }
+
     fn invoke(&mut self, callback: super::object_health::HealthCallback) {
         use super::object_health::HealthCallback;
         let id = self.event.target_id;

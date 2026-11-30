@@ -399,27 +399,31 @@ impl SpawnManagerState {
             .count()
     }
 
-    /// Slots physically docked on the parent. Native
-    /// `SpawnManagerClass::CountDockedSpawns` (`0x006B7D50`) counts only
-    /// states 0 (`ReadyDocked`) and 6 (`Reloading`). `NoSpawnAlt` queries this
-    /// at draw time; [`Self::count_alive_spawns`] belongs to the fire gate.
+    /// Ares 3.0p1 SpawnManagerClass_CountDockedSpawns (0x6B7D50 ->
+    /// 0x1005DE70). KillNodes 0x6B71F7..0x6B7214 leaves a live owner's
+    /// emptied slot at state 7 with a started, zero-duration timer. This
+    /// still counts as docked for NoSpawnAlt, including during Temporal warp.
     pub fn count_docked_spawns(&self) -> usize {
         self.slots
             .iter()
-            .filter(|slot| {
-                matches!(
-                    slot.state,
-                    SpawnSlotState::ReadyDocked | SpawnSlotState::Reloading
-                )
+            .filter(|slot| match slot.state {
+                SpawnSlotState::ReadyDocked | SpawnSlotState::Reloading => true,
+                SpawnSlotState::Regenerating => {
+                    slot.timer.start_frame() >= 0 && slot.timer.duration() == 0
+                }
+                _ => false,
             })
             .count()
     }
 
-    /// Phobos `SpawnManagerClass::CountLaunchingSpawns`: children that are
-    /// alive but not docked, i.e. the complement of
-    /// [`Self::count_docked_spawns`] inside [`Self::count_alive_spawns`].
+    /// Phobos CountLaunchingSpawns partitions the alive children; the
+    /// zero-duration Ares state-7 exception has no alive child to launch.
     pub fn count_launching_spawns(&self) -> usize {
-        self.count_alive_spawns() - self.count_docked_spawns()
+        use SpawnSlotState::*;
+        self.slots
+            .iter()
+            .filter(|slot| matches!(slot.state, KamikazeWait | InFlight | Attacking | ComingHome))
+            .count()
     }
 
     /// Native `0x006B7D80`, read by the Drive/Ship Process_Movement gate
@@ -538,6 +542,8 @@ enum SpawnDestination {
     Adjacent(u8),
     /// The owner itself.
     Owner,
+    /// Case 4's resumed approach to the dock.
+    Dock,
 }
 
 /// What the manager's bodies reach outside the manager: its owner, its
@@ -665,7 +671,7 @@ fn visit_slot(host: &mut impl SpawnHost, index: usize, frame: i32) {
             }
             match host.manager().promote_queued_target() {
                 None => {
-                    recall(host, child);
+                    recall(host, child, SpawnDestination::Owner);
                     host.manager().slots[index].state = ComingHome;
                 }
                 Some(_) => {
@@ -685,7 +691,7 @@ fn visit_slot(host: &mut impl SpawnHost, index: usize, frame: i32) {
                     host.queue_mission(child, MissionType::Attack);
                 }
                 None => {
-                    recall(host, child);
+                    recall(host, child, SpawnDestination::Owner);
                     host.manager().slots[index].state = ComingHome;
                 }
             }
@@ -708,7 +714,7 @@ fn visit_slot(host: &mut impl SpawnHost, index: usize, frame: i32) {
                     slot.state = Reloading;
                     slot.timer = CdTimer::started(frame, reload);
                 }
-                None => recall(host, child),
+                None => recall(host, child, SpawnDestination::Dock),
             }
         }
         Reloading => {
@@ -795,8 +801,8 @@ fn fill_slot(host: &mut impl SpawnHost, index: usize) {
 
 /// `Assign_Destination(owner, 1)`, `Assign_Target(NULL)` and
 /// `Queue_Mission(Move, 0)` (`0x006B7663..0x006B7687`, `0x006B7838..`).
-fn recall(host: &mut impl SpawnHost, child: u64) {
-    host.set_destination(child, SpawnDestination::Owner);
+fn recall(host: &mut impl SpawnHost, child: u64, destination: SpawnDestination) {
+    host.set_destination(child, destination);
     host.assign_target(child, None);
     host.queue_mission(child, MissionType::Move);
 }
@@ -1099,6 +1105,28 @@ pub(crate) fn notify_pointer_expired(
     }
 }
 
+/// P1 DetachSpecificSpawnee (0x10044E60) clears the matching slot and
+/// marks it regenerating without restarting its timer. Clear SpawnOwner
+/// before the caller changes house so its standard detach cannot free it twice.
+pub(crate) fn detach_abducted_spawnee(sim: &mut Simulation, child: u64) -> bool {
+    let entities = &mut sim.substrate.entities;
+    let Some(owner) = entities.get(child).and_then(|entity| entity.seldom.spawn_owner_id.owner()) else {
+        return false;
+    };
+    let Some(slot) = entities.get_mut(owner)
+        .and_then(|entity| entity.spawn_manager.as_mut())
+        .and_then(|manager| manager.slots.iter_mut().find(|slot| slot.spawn == Some(child)))
+    else {
+        return false;
+    };
+    slot.spawn = None;
+    slot.state = SpawnSlotState::Regenerating;
+    if let Some(child) = entities.get_mut(child) {
+        child.seldom.spawn_owner_id.forget();
+    }
+    true
+}
+
 /// [`clear_all_targets`] for one owner. Native callers besides the manager's
 /// own bodies: the Stop event (`0x004C7634`), Stun (`0x006FCD90`, wired for
 /// its death arm), Retaliate_And_Scan's CANT arm (`0x007098FB`) and
@@ -1388,8 +1416,9 @@ impl SpawnHost for WorldSpawn<'_, '_> {
         // direction, with no `0x00A8E7AC` raised: AircraftClass::Unlimbo
         // (`0x00414310`) reaches Object's class +1AC query (`0x005F4F1B`),
         // AircraftClass::Can_Enter_Cell, which can refuse it. The request
-        // keeps the owner's coarse level; a `MissileSpawn=` type keeps its Z
-        // whole (`unlimbo_z`), an aircraft's is replaced. A placed child snaps
+        // keeps the owner's coarse level. Ares 3.0p1's Aircraft Put hook
+        // keeps the same exact launch Z for a SpawnOwner's child, through
+        // the shared `unlimbo_z` owner. A placed child snaps
         // its body to the direction (`0x006F6DAA`). The original ignores the
         // answer: a refused child stays in limbo where it was.
         let Some(mut requested) = self
@@ -1485,6 +1514,34 @@ impl SpawnHost for WorldSpawn<'_, '_> {
             // owner's vt+0x4C: a moving carrier's destination, a standing
             // one's center.
             SpawnDestination::Owner => Some(TargetKind::Entity(self.owner_id).into()),
+            SpawnDestination::Dock => {
+                use crate::map::resolved_terrain::NativeCellQuery;
+                use crate::sim::components::NavTargetRef;
+                use crate::sim::movement::{air_movement, ground_pose};
+
+                let Some(owner) = self.sim.substrate.entities.get(self.owner_id) else {
+                    return;
+                };
+                let cells = self.sim.resolved_terrain.as_ref().map(NativeCellQuery::canonical);
+                // Ares 3.0p1 SpawnManagerClass_Update_SpawnHigh (0x6B783B ->
+                // 0x1004A920, resumes the Assign_Destination at 0x6B783B).
+                // Case 4 switches from the owner object to its physical
+                // Object+0x1BC cell only when Object+0x1C8 GetHeight is positive.
+                if air_movement::queried_flight_height(owner, cells.as_ref()) > 0 {
+                    let (x, y) = cells.as_ref().map_or_else(
+                        || (owner.position.rx(), owner.position.ry()),
+                        |cells| {
+                            let physical = ground_pose::position_world_coord(&owner.position);
+                            let cell = ground_pose::query_object_cell(cells, physical);
+                            let (x, y) = cells.coord(cell);
+                            (x as u16, y as u16)
+                        },
+                    );
+                    Some(NavTargetRef::cell(x, y))
+                } else {
+                    Some(TargetKind::Entity(self.owner_id).into())
+                }
+            }
         };
         self.sim
             .assign_aircraft_destination(child, destination, rules, self.context.effects());

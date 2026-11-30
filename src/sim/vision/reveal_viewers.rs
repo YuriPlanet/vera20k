@@ -1,7 +1,7 @@
 //! VERA-only: the client maps and each owner's reveal viewers, remembered
 //! through the passes that ask them for every moving source.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use super::VisionConfig;
@@ -17,7 +17,8 @@ use crate::sim::intern::{InternedId, StringInterner};
 /// graph, `AllyReveal=` and the interned names. A change of client maps
 /// forgets every answer; inside the bracket names only grow, so their count
 /// keys the answers, with `AllyReveal=` beside each direct one; the ally
-/// graph's writers (`install_house_alliances`, `set_ally_bit`) forget them.
+/// graph's writers (`install_house_alliances`, `set_ally_bit`) or a new
+/// spy-radar mask (`update_spy_radar_from_building`) forget them.
 /// Outside the bracket every ask computes afresh, so a graph written between
 /// passes needs no forgetting. Callers pass the Simulation's own client maps,
 /// alliances and interner. Debug builds check each remembered answer against
@@ -68,9 +69,12 @@ impl RevealViewers {
         config: &VisionConfig,
         interner: &StringInterner,
         clients: &[InternedId],
+        radar_viewers: Option<&BTreeSet<InternedId>>,
     ) -> Arc<[InternedId]> {
-        let fresh =
-            || super::direct_reveal_viewers(alliances, owner, config, interner, clients).into();
+        let fresh = || {
+            super::direct_reveal_viewers(alliances, owner, config, interner, clients, radar_viewers)
+                .into()
+        };
         if !self.current(interner, clients) {
             return fresh();
         }

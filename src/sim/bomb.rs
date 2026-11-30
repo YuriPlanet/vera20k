@@ -159,10 +159,9 @@ pub struct Bomb {
     /// `bomb_list_update`; saved like `+0x68`, but not hashed.
     #[serde(default)]
     seen_by: u64,
-    /// Ares `WeaponTypeExt::BombExt`: the weapon whose `PlantBomb`
-    /// (10055AE0) planted it, whose `IvanBomb.*` settings every bomb hook
-    /// reads. Saved like the extension map; native's CRC omits it. `None`
-    /// in a game not read the Ares way.
+    /// Ares `WeaponTypeExt::BombExt`: the planting weapon whose inline
+    /// settings its hooks read. Stock bombs keep this for authored sale,
+    /// clock or manual detonation rules. Saved like the extension map; native's CRC omits it.
     #[serde(default)]
     weapon: Option<InternedId>,
     /// `+0x30`, the kind: a death bomb (1) has no fuse (`IsTimerExpired`)
@@ -277,7 +276,7 @@ impl Bomb {
         ivan_bomb_settings(interner, self.weapon, rules)
     }
 
-    /// Ares BombClass_GetCurrentFrame (Ares.dll 100568C0, hook 0x438A00), in
+    /// P1 BombClass_GetCurrentFrame (0x438A00 -> 0x10057570 -> 0x438A62), in
     /// place of GetClockFrame, for an image of `frames` frames: frame 0 for
     /// fewer than two; a death bomb's last frame; else `frames / 2` stages of
     /// two frames, the stage `elapsed / (delay / stages)` capped at the last
@@ -522,7 +521,8 @@ impl Simulation {
         weapon: Option<InternedId>,
         rules: &RuleSet,
     ) {
-        let ares = rules.ares_form();
+        let settings = ivan_bomb_settings(&self.interner, weapon, rules);
+        let ares = rules.ares_form() || settings.has_manual_detonation_policy();
         // An object UnInit has passed reads as the null pointer its expiry
         // left natively.
         let substrate = &self.substrate;
@@ -559,7 +559,6 @@ impl Simulation {
         // Keep presentation names outside the gameplay interner so a sound
         // change cannot shift IDs allocated for later gameplay state.
         let (weapon, death_bomb, ticking_sound, delay, attach_sound) = if ares {
-            let settings = ivan_bomb_settings(&self.interner, weapon, rules);
             let death_bomb =
                 if self
                     .house_alliances
@@ -585,12 +584,16 @@ impl Simulation {
                     .unwrap_or_else(|| rules.general.bomb_attach_sound.clone()),
             )
         } else {
-            // The stock bomb keeps no weapon and is never a death bomb.
+            // The stock planter keeps the native target admission and cue;
+            // explicit sale and clock keys retain the weapon for their hooks.
+            let retain_weapon = settings.detonate_on_sell.is_some() || settings.uses_clock();
             (
-                None,
+                weapon.filter(|_| retain_weapon),
                 false,
                 rules.general.bomb_ticking_sound.clone(),
-                rules.combat_damage.ivan_timed_delay,
+                settings
+                    .delay
+                    .unwrap_or(rules.combat_damage.ivan_timed_delay),
                 rules.general.bomb_attach_sound.clone(),
             )
         };
@@ -637,7 +640,7 @@ impl Simulation {
         }
     }
 
-    /// Ares BulletClass_DetonateAt_IvanBombs (Ares.dll 10056AF0, hook
+    /// P1 BulletClass_DetonateAt_IvanBombs (100577A0, hook
     /// 0x46934D, resuming past the arm at 0x469AA4) in place of the stock
     /// IvanBomb arm: with a live bullet owner and an installed weapon (else a
     /// logged warning and nothing), a warhead `CellSpread` under 0.5 plants
@@ -727,13 +730,13 @@ impl Simulation {
 
     /// The clock frame over the carrier for an image of `frames` frames:
     /// `BombClass::GetClockFrame @ 0x00438A00` ([`Bomb::clock_frame`]), or
-    /// under Ares BombClass_GetCurrentFrame (100568C0) with the planting
-    /// weapon's `IvanBomb.Delay`/`IvanBomb.FlickerRate` over the Rules ones.
+    /// P1 10057570 with the planting weapon's Delay and FlickerRate over
+    /// the Rules values for an authored clock or a full Ares game.
     /// `None` without a bomb or where native divides by zero.
     pub fn bomb_clock_frame(&self, carrier: u64, rules: &RuleSet, frames: usize) -> Option<i32> {
         let frame = self.session.binary_frame() as i32;
-        if rules.ares_form() {
-            self.bomb_clock(carrier, rules)?.frame(frame, frames)
+        if let Some(clock) = self.bomb_clock(carrier, rules) {
+            clock.frame(frame, frames)
         } else {
             let bomb = self.substrate.entities.get(carrier)?.bomb.as_ref()?;
             bomb.clock_frame(
@@ -749,6 +752,9 @@ impl Simulation {
     pub fn bomb_clock(&self, carrier: u64, rules: &RuleSet) -> Option<BombClock> {
         let bomb = self.substrate.entities.get(carrier)?.bomb.as_ref()?;
         let settings = bomb.ares_settings(&self.interner, rules);
+        if !rules.ares_form() && !settings.uses_clock() && !bomb.is_death_bomb() {
+            return None;
+        }
         Some(BombClock {
             start_frame: bomb.start_frame,
             death_bomb: bomb.death_bomb,
@@ -762,8 +768,8 @@ impl Simulation {
     }
 
     /// The carrier bomb's Ares `IvanBomb.Image` candidates, in pass order
-    /// (TechnoClass_DrawExtras_IvanBombImage 10056CC0, hook 0x6F523C, draws
-    /// the last that loads in place of BOMBCURS.SHP).
+    /// (P1 0x6F523C -> 0x10057970 -> 0x6F5247 draws the last that loads in
+    /// place of BOMBCURS.SHP).
     pub fn bomb_images<'r>(&self, carrier: u64, rules: &'r RuleSet) -> &'r [String] {
         self.substrate
             .entities
@@ -772,33 +778,29 @@ impl Simulation {
             .map_or(&[], |bomb| &bomb.ares_settings(&self.interner, rules).image)
     }
 
-    /// Ares `WeaponTypeExt::OnSell` (10055A80) from the sale hooks
-    /// BuildingClass_Sell_DetonateNoBuildup (10056AD0, hook 0x4471D5),
-    /// BuildingClass_Mi_Selling_DetonatePostBuildup (10056AB0, hook 0x44A1FF)
-    /// and FootClass_Sell_Detonate (10056AD0, hook 0x4D9F7B): the sold
-    /// carrier's bomb goes off ([`Self::bomb_detonate`]) when its weapon has
-    /// `IvanBomb.DetonateOnSell` (the default). Returns whether the carrier
-    /// is still alive afterwards.
+    /// P1 OnSell 10056730 from 44A1FF -> 10057760 and 4471D5/4D9F7B ->
+    /// 10057780. Their zero return resumes the sale even if the blast
+    /// killed the carrier. The sale owner reads the retained receiver.
     pub(crate) fn bomb_detonate_on_sell(
         &mut self,
         carrier: u64,
         rules: &RuleSet,
         overlay_registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    ) {
         let sells = self
             .substrate
             .entities
             .get(carrier)
             .and_then(|entity| entity.bomb.as_ref())
-            .is_some_and(|bomb| bomb.ares_settings(&self.interner, rules).detonate_on_sell);
+            .is_some_and(|bomb| {
+                bomb.ares_settings(&self.interner, rules)
+                    .detonate_on_sell
+                    .unwrap_or_else(|| rules.ares_form())
+            });
         if sells {
             self.bomb_detonate(carrier, rules, overlay_registry, frame_effects);
         }
-        self.substrate
-            .entities
-            .get(carrier)
-            .is_some_and(|entity| entity.lifecycle.object_alive())
     }
 
     /// Ares TransferIvanBomb, inlined in 10045A80 (UnitClass_Deploy_Transfer,
@@ -910,23 +912,24 @@ impl Simulation {
         // 0x438799, 0x438843, 0x438879): the weapon's damage and warhead
         // over the Rules ones, and `IvanBomb.DestroysBridges=no` skips the
         // hut's bridge (to 0x438989).
-        let (damage, warhead, bridge_hut) = if rules.ares_form() {
-            let settings = bomb.ares_settings(interner, rules);
-            (
-                settings.damage.unwrap_or(rules.combat_damage.ivan_damage),
-                settings
-                    .warhead
-                    .clone()
-                    .unwrap_or_else(|| rules.combat_damage.ivan_warhead.clone()),
-                bridge_hut && settings.destroys_bridges,
-            )
-        } else {
-            (
-                rules.combat_damage.ivan_damage,
-                rules.combat_damage.ivan_warhead.clone(),
-                bridge_hut,
-            )
-        };
+        let settings = bomb.ares_settings(interner, rules);
+        let (damage, warhead, bridge_hut) =
+            if rules.ares_form() || settings.has_manual_detonation_policy() {
+                (
+                    settings.damage.unwrap_or(rules.combat_damage.ivan_damage),
+                    settings
+                        .warhead
+                        .clone()
+                        .unwrap_or_else(|| rules.combat_damage.ivan_warhead.clone()),
+                    bridge_hut && settings.destroys_bridges,
+                )
+            } else {
+                (
+                    rules.combat_damage.ivan_damage,
+                    rules.combat_damage.ivan_warhead.clone(),
+                    bridge_hut,
+                )
+            };
         let location = object_location(entity, resolved_terrain.as_ref());
         Some(BombBlast {
             source: bomb.planter.unwrap_or(crate::sim::combat::RAD_NO_ATTACKER),
@@ -967,11 +970,8 @@ impl Simulation {
     /// lets that kind go off on a click: a death bomb `CanDetonateDeathBomb=`,
     /// a timed one `CanDetonateTimeBomb=`. Retail sets both to no.
     ///
-    /// Ares 3.0 answers it at the entry of What_Action instead
-    /// (`TechnoClass_GetActionOnObject_IvanBombsA @ 10056D30`, hook
-    /// `0x006FFEC0`, ahead of the berserk and warp exits; `IvanBombsB @
-    /// 10056D70`, hook `0x006FFF9E`, skips the stock rung):
-    /// `TechnoExt::CanDetonateAttachedBomb @ 100433A0` reads the planting
+    /// P1 6FFEC0 -> 100579E0 answers before the berserk and warp exits.
+    /// Its 10043E80 first checks the bomb owner's player identity, then reads the planting
     /// weapon's `IvanBomb.CanDetonateTimeBomb`/`.CanDetonateDeathBomb` over the
     /// Rules keys.
     pub fn bomb_detonate_action(&self, carrier: u64, rules: &RuleSet) -> bool {
@@ -987,18 +987,11 @@ impl Simulation {
         if !self.control_projection().can_order(bomb.house()) {
             return false;
         }
-        if rules.ares_form() {
-            return bomb.ares_settings(&self.interner, rules).can_detonate(
-                bomb.is_death_bomb(),
-                combat.can_detonate_time_bomb,
-                combat.can_detonate_death_bomb,
-            );
-        }
-        if bomb.is_death_bomb() {
-            combat.can_detonate_death_bomb
-        } else {
-            combat.can_detonate_time_bomb
-        }
+        bomb.ares_settings(&self.interner, rules).can_detonate(
+            bomb.is_death_bomb(),
+            combat.can_detonate_time_bomb,
+            combat.can_detonate_death_bomb,
+        )
     }
 
     /// The DETONATE arm of `EventClass::Execute @ 0x004C6CB0`

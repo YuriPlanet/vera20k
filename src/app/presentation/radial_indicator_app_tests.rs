@@ -728,6 +728,37 @@ fn unit_action_lines_off_hides_placement_and_superweapon_rings() {
 }
 
 #[test]
+fn built_in_mobile_indicator_uses_radius_gap_and_current_weapon_in_selection_order() {
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        "[VehicleTypes]\n0=RANGE\n1=GAP\n2=OVERRIDE\n\
+         [RANGE]\nStrength=100\nHasRadialIndicator=yes\nPrimary=GUN\n\
+         [GAP]\nStrength=100\nHasRadialIndicator=yes\nGapGenerator=yes\nGapRadiusInCells=130\n\
+         [OVERRIDE]\nStrength=100\nHasRadialIndicator=yes\nGapGenerator=yes\nGapRadiusInCells=3\nRadialIndicatorRadius=7\n\
+         [GUN]\nDamage=8\nRange=6.75\nWarhead=WH\nProjectile=P\n\
+         [P]\nAG=yes\n[WH]\nVerses=100%\n",
+    ))
+    .unwrap();
+    assert!(!rules.ares());
+    let mut sim = state(&rules);
+    let selected = [
+        ("OVERRIDE", "British", 8),
+        ("OVERRIDE", "Americans", 14),
+        ("GAP", "Americans", 20),
+        ("RANGE", "Americans", 26),
+    ]
+    .map(|(kind, owner, x)| {
+        sim.spawn_object(kind, owner, x, 16, 0, &rules).unwrap()
+    });
+    let draws = query(&sim, &rules, &selected, 0);
+    assert_eq!(
+        draws.iter().map(|draw| draw.radius).collect::<Vec<_>>(),
+        [7., 130., 6.]
+    );
+    assert!(draws.iter().all(|draw| draw.fade && !draw.rays));
+}
+
+#[test]
 fn stock_selected_gap_uses_current_house_ledger_order_and_online_not_power() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
     else {

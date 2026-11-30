@@ -977,6 +977,13 @@ pub struct RuleSet {
     builtin_generic_attach_effects: bool,
     /// A retained warhead has a nonzero EMP duration.
     builtin_emp: bool,
+    /// At least one projected TechnoType has a retained Operator requirement.
+    builtin_operator: bool,
+    /// A building has explicitly enabled `Refinery.UseStorage`.
+    builtin_tiberium_storage: bool,
+    /// A reached BuildingType configures Prism forwarding.
+    builtin_prism_forwarding: bool,
+    cloak_generator_mask_width: Option<u8>,
     /// Whether Phobos plays in this game, decided once from its Rules
     /// projection by `rules::phobos_switch`. Read through [`Self::phobos`].
     phobos: bool,
@@ -1184,6 +1191,10 @@ pub struct RuleSet {
     /// Per-mission behaviour table parsed from the `[<MissionName>]` sections
     /// (Rate/AARate + NoThreat/Zombie/Recruitable/Paralyzed/Retaliate/Scatter).
     pub mission_control: MissionControl,
+    /// Whether authored events 87/88 read the House KeepAlive counters.
+    /// Derived from the scenario's processed INI before any object spawns.
+    uses_keep_alive_events: bool,
+    uses_surface_type_conversion: bool,
     /// Deterministic hash of the processed source INI (RULESMD, optional
     /// LANGRULE, selected mode, then the map's rules-shaped pass) this RuleSet
     /// was built from. Unlike a

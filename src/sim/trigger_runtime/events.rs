@@ -16,14 +16,23 @@ impl Simulation {
         rules: &crate::rules::ruleset::RuleSet,
     ) -> Option<crate::sim::intern::InternedId> {
         if rules.ares_form() {
-            (value != 0x2325)
-                .then(|| self.house_by_trigger_selector(value, rules))
-                .flatten()
+            self.event_extension_house(value, rules)
         } else {
             u16::try_from(value).ok().and_then(|country| {
                 self.house_by_country_index(crate::rules::ruleset::CountryIdx(country), rules)
             })
         }
+    }
+
+    pub(super) fn event_extension_house(
+        &self,
+        value: i32,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> Option<crate::sim::intern::InternedId> {
+        if value == 0x2325 {
+            return None;
+        }
+        self.house_by_trigger_selector(value, rules)
     }
 
     /// The shared lookup at 71F069 continues with a null House in stock

@@ -420,7 +420,7 @@ impl crate::sim::world::Simulation {
         // Ares InfantryClass_UpdatePanic1004CC80 (hook5200B3): a
         // Deactivated infantryman only counts its fear down, even Fearless,
         // and takes none of the stance, refill or Scatter work.
-        if ares && actor.deactivated.is_offline() {
+        if actor.deactivated.is_offline() && self.uses_extended_deactivation(actor, rules) {
             if let Some(infantry) = self
                 .substrate
                 .entities
@@ -465,9 +465,13 @@ impl crate::sim::world::Simulation {
             // InfantryClass__Fear_Decay_Handler @0x005200B0, retail gamemd.exe:
             //5200E1..520105: only this positive-fear visit reaching zero can refill an empty
             // armed actor. Copy the current type's signed Ammo; no reload
-            // timer, RNG draw or detach belongs to this arm. Installed Ares
-            // InfantryClass_UpdatePanic_DontReload (5200D7) resumes at 52010B.
-            if !ares {
+            // timer, RNG draw or detach belongs to this arm. Ares 3.0p1
+            // 5200D7 -> 100485C0 skips it for timed reload at 52010B.
+            if !object
+                .techno_combat()
+                .ammo()
+                .uses_timed_reload(rules.ares())
+            {
                 let refill = self.substrate.entities.get(id).and_then(|actor| {
                     if actor.infantry.as_ref()?.fear_level != 0 || actor.ammo()?.current() != 0 {
                         return None;

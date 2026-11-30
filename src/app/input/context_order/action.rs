@@ -287,6 +287,36 @@ pub(crate) fn attack_action(
     )
 }
 
+/// Infantry 0x51E6D8..0x51E754 asks the signed GetWeaponDamageValue(-1)
+/// and IsHumanPlayer (0x50B6F0), then returns AreaGuard over itself. P1
+/// 0x51E748 -> 0x1004A370 skips to 0x51E7A6 when the retained flag is set.
+/// The object-action producers call it after Shift and Disarm.
+pub(in crate::app::input) fn infantry_self_guard_area(
+    sim: &crate::sim::world::Simulation,
+    rules: &crate::rules::ruleset::RuleSet,
+    actor: u64,
+    target: u64,
+) -> bool {
+    if actor != target {
+        return false;
+    }
+    let Some(actor) = sim.entities().get(actor).filter(|actor| {
+        actor.category() == EntityCategory::Infantry && sim.house_is_human_player(actor.owner())
+    }) else {
+        return false;
+    };
+    sim.entity_object_type(actor, rules).is_some_and(|kind| {
+        !kind.no_self_guard_area()
+            && crate::sim::combat::combat_weapon::weapon_damage_value(
+                actor,
+                kind,
+                sim.entities(),
+                rules,
+                sim.interner(),
+            ) < 0
+    })
+}
+
 pub(super) fn attack_action_with(
     sim: &crate::sim::world::Simulation,
     control: &ControlProjection<'_>,
@@ -296,6 +326,11 @@ pub(super) fn attack_action_with(
     forced: bool,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
 ) -> AttackAction {
+    if let TargetKind::Entity(target) = *target
+        && infantry_self_guard_area(sim, rules, actor_id, target)
+    {
+        return AttackAction::GuardArea;
+    }
     let mut action = base_action(
         sim,
         control,

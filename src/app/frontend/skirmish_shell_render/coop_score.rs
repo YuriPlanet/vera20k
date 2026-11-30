@@ -184,8 +184,8 @@ pub(crate) fn render_coop_score(
         }
         if let Some(flag) = slot
             .flag
-            .as_deref()
-            .and_then(|name| atlas.lan_player_side(name))
+            .as_ref()
+            .and_then(|flag| atlas.country_flag(flag))
             && let Some(rect) = layout.control_rect(FLAGS[row])
         {
             push_flag_entry_clipped_centered(&mut controls, flag, rect, scale, SHELL_CONTROL_DEPTH);

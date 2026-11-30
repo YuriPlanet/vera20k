@@ -64,6 +64,28 @@ fn ares_railgun_ground_stop_spends_no_cliff_draw() {
     assert_eq!(sim.scenario_rng.logical_state(), before);
 }
 
+#[test]
+fn builtin_zero_railgun_ambient_damage_skips_the_target_cliff_roll() {
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    let rules = rules();
+    let mut sim = world_with_cliff();
+    let before = sim.scenario_rng.logical_state();
+    let mut weapon = rules.weapon("RAIL").unwrap().clone();
+    weapon.ambient_damage = 0;
+    super::railgun::line_damage(
+        &mut sim,
+        &rules,
+        None,
+        &mut FrameEffects::default(),
+        &mut DeathEffects::default(),
+        0,
+        ProjectileCoord::new(128, 384, 0x400),
+        TargetKind::Cell(1, 1),
+        &weapon,
+    );
+    assert_eq!(sim.scenario_rng.logical_state(), before);
+}
+
 /// DamageArea_DestroyCliff (1005BE20, hook 0x489562): an area detonation
 /// on a destroyable cliff spends one RandomRanged(0, 99) draw against
 /// CollapseChance.

@@ -1309,6 +1309,7 @@ mod retail_construction_tests {
                 warhead_ref,
                 near_center_ic_isolation_eligible: false,
             },
+            None,
             true,
             &mut Default::default(),
         );

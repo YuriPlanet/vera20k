@@ -85,8 +85,8 @@ pub(super) fn unit_scatter_admitted(
     rules: &RuleSet,
     binary_frame: u32,
 ) -> bool {
-    // Techno CanScatter6F3283 -> Ares10049F90/6F32C5: no driver, no scatter.
-    if rules.ares_form() && unit.driver_killed() {
+    // Techno CanScatter6F3283 -> Ares 3.0p1 1004ABF0/6F32C5: no driver, no scatter.
+    if unit.driver_killed() {
         return false;
     }
     if matches!(unit.mission.effective().raw(), 0 | 6 | 16)

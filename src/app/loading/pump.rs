@@ -435,7 +435,7 @@ impl LoadingRequest {
         &self,
         ra2_dir: std::path::PathBuf,
         asset_manager: &mut AssetManager,
-        native_rules: Option<&mut crate::rules::process_owner::NativeRulesProcessOwner>,
+        mut native_rules: Option<&mut crate::rules::process_owner::NativeRulesProcessOwner>,
         resident: Option<&mut crate::sim::world::Simulation>,
         map_additions: Option<&crate::app::mod_additions::MapAdditions>,
         progress: &mut dyn LoadingProgressSink,
@@ -457,7 +457,7 @@ impl LoadingRequest {
         let mut loaded = init::load_map_initial_with_assets(
             ra2_dir,
             asset_manager,
-            native_rules,
+            native_rules.as_deref_mut(),
             resident,
             Some(map_file),
             self.startup()
@@ -495,6 +495,12 @@ impl LoadingRequest {
                     "network map include files changed after admission"
                 );
             }
+        }
+        if let Some(campaign) = self.startup().campaign() {
+            let rules = native_rules
+                .as_deref()
+                .ok_or_else(|| anyhow::anyhow!("campaign loading requires the Rules owner"))?;
+            loaded.select_campaign_inis(asset_manager, campaign, rules)?;
         }
         // The client applies the code for its mode to the map it launches.
         // The native mode object and the normal Rules layers still own their
@@ -1110,26 +1116,21 @@ impl LoadingJob {
     }
 }
 
-fn ordinary_country_loading_index(
-    startup: &LoadingStartup,
-) -> Option<crate::rules::ruleset::CountryIdx> {
-    // A replay of a network game has the same cold Rules boundary as a live
-    // match. An ordinary Country prefix would transfer the old world's writes
-    // into that rebuilt registry after the initial map load.
-    if startup.match_spec().topology().is_lockstep()
-        || matches!(
-            startup,
-            LoadingStartup::Campaign(_) | LoadingStartup::Generic { .. }
-        )
+fn country_loading_index(startup: &LoadingStartup) -> Option<crate::rules::ruleset::CountryIdx> {
+    if matches!(startup, LoadingStartup::Campaign(_) | LoadingStartup::Generic { .. })
         || crate::map::rmg::is_seed_selection(startup.selected_map_file())
     {
         return None;
     }
     let launch = startup.launch_session()?;
-    if launch.local_player().is_observer() {
+    (!launch.local_player().is_observer()).then(|| launch.local_slot().country.index())
+}
+
+fn ordinary_country_loading_index(startup: &LoadingStartup) -> Option<crate::rules::ruleset::CountryIdx> {
+    if startup.session_mode().is_network() {
         return None;
     }
-    Some(launch.local_slot().country.index())
+    country_loading_index(startup)
 }
 
 fn bind_early_country_loading(
@@ -1141,12 +1142,21 @@ fn bind_early_country_loading(
     let Some(index) = ordinary_country_loading_index(startup) else {
         return Ok(());
     };
-    let (country, side) = owner.country_loading(index).ok_or_else(|| {
-        anyhow::anyhow!(
-            "loading Country {} was not allocated by session admission",
-            index.0
-        )
-    })?;
+    if !bind_country_loading(native, index, owner, assets) && owner.reads_ares_way() {
+        anyhow::bail!("loading Country {} was not allocated by session admission", index.0);
+    }
+    Ok(())
+}
+
+fn bind_country_loading(
+    native: &mut NativeLoadingScreenState,
+    index: crate::rules::ruleset::CountryIdx,
+    owner: &crate::rules::process_owner::NativeRulesProcessOwner,
+    assets: &AssetManager,
+) -> bool {
+    let Some((country, side)) = owner.country_loading(index) else {
+        return false;
+    };
     let palette_name = country.files().1.to_owned();
     let palette = if palette_name.is_empty() {
         None
@@ -1169,7 +1179,7 @@ fn bind_early_country_loading(
         palette,
         text_rgb,
     });
-    Ok(())
+    true
 }
 
 fn prepare_country_loading_prefix(
@@ -1177,8 +1187,16 @@ fn prepare_country_loading_prefix(
     resident: Option<&mut crate::sim::world::Simulation>,
     prepared: &mut PreparedScenarioLoad,
     native: &mut NativeLoadingScreenState,
+    assets: &AssetManager,
 ) -> anyhow::Result<()> {
-    let Some(early) = native.early_country_loading.as_ref() else {
+    let startup = prepared.request.startup();
+    let network = startup.session_mode().is_network();
+    let country = if network {
+        country_loading_index(startup)
+    } else {
+        native.early_country_loading.as_ref().map(|early| early.country)
+    };
+    let Some(country) = country else {
         return Ok(());
     };
     anyhow::ensure!(
@@ -1191,8 +1209,21 @@ fn prepare_country_loading_prefix(
     let owner = process_assets
         .native_rules_mut_with_tile_cache()
         .0
-        .expect("early Country loading retains its process owner");
-    if let Some(resident) = resident {
+        .expect("Country loading retains its process owner");
+    if network && !owner.uses_country_loading_art() {
+        return Ok(());
+    }
+    if network {
+        // Native 0x6847B7 / 0x72B690 read the pre-Full_Init Country: the
+        // network cold reset drops the shell's allocation and first body.
+        owner.read_multiplayer_country(
+            &crate::rules::ini_parser::IniFile::empty(),
+            i32::from(country.0),
+        );
+        owner.refresh_multiplayer_country_bodies();
+        bind_country_loading(native, country, owner, assets);
+    }
+    if !network && let Some(resident) = resident {
         // This runtime is now permanently outgoing, even if later art or map
         // loading fails. Shell/failure screens retain it only for projection;
         // it must never restart after its runtime Rules writes are transferred.
@@ -1200,13 +1231,9 @@ fn prepare_country_loading_prefix(
         crate::app::process_assets::transfer_outgoing_simulation_rules(owner, resident)?;
     }
     let preparation = owner.prepare_noncampaign_scenario_prefix();
-    native.late_country_loading = Some(
-        owner
-            .country_loading(early.country)
-            .expect("E_multi preserves an already allocated Country")
-            .0
-            .clone(),
-    );
+    // P1 0x553412 reads the late Country slots after E_multi. Reuse the
+    // prefix's ticket through Full_Init without replacing the early palette.
+    native.late_country_loading = owner.country_loading(country).map(|(loading, _)| loading.clone());
     prepared.rules_prefix = Some(preparation);
     Ok(())
 }
@@ -2510,7 +2537,9 @@ fn prepare_loading_session(
                 process_assets.reload_campaigns(assets);
             }
             let ares = process_assets.reads_ares_way();
-            if ares && let Some(native) = native.as_mut() {
+            if process_assets.native_rules().is_some_and(|owner| owner.uses_country_loading_art())
+                && let Some(native) = native.as_mut()
+            {
                 let early = process_assets
                     .native_rules()
                     .ok_or_else(|| {
@@ -2576,13 +2605,13 @@ fn prepare_loading_session(
                             crate::app::match_runtime::frame_pacer::wall_clock_ms(),
                         );
                     }
-                    if ares
-                        && let Some(native) = native.as_mut()
+                    if let Some(native) = native.as_mut()
                         && let Err(err) = prepare_country_loading_prefix(
                             process_assets,
                             resident,
                             &mut prepared,
                             native,
+                            assets,
                         )
                     {
                         prepared.cancel_rules_prefix(process_assets);
@@ -2923,8 +2952,8 @@ pub(crate) fn ensure_native_loading_atlas(state: &mut AppState) -> anyhow::Resul
         // Original Full_Init686D46 opens MISSIONMD for the current filename.
         // Missing keys retain SetDefaults' zero/empty values. Missing metadata
         // suppresses DrawLoading552D60 without inventing a generic screen.
-        if let Ok(selected) =
-            crate::rules::retail_sources::select_ini(assets, assets.ini_roots().mission())
+        if let LoadingStage::Prepared(prepared) = &session.stage
+            && let Some(selected) = prepared.initial.campaign_mission_ini()
         {
             log::info!(
                 "Campaign MISSION source: {}",
@@ -3562,12 +3591,9 @@ pub(super) fn loading_art_variant_from_launch_country(
     })
 }
 
-/// `Game_GetFlagSurface @ 0x1001DCE0` (Ares patch site `0x4E3562`, 5 bytes)
-/// answers each loading row's insignia from that row's own HouseType index, so
-/// an added Country draws its `File.Flag` where the stock chain at `0x4E3579`
-/// has no entry. An observer row is not a Country index and keeps the stock
-/// `-3` insignia; a game without Ares (`RuleSet::ares`) answers `None` and
-/// keeps the table.
+/// Ares 3.0p1 `Game_GetFlagSurface` (hook `0x4E3562`) answers from
+/// the HouseType index. Observer and unconfigured stock rows keep the stock
+/// table. The loading atlas checks that the candidate PCX decodes.
 fn loading_row_insignia(
     rules: Option<&crate::rules::ruleset::RuleSet>,
     variant: Option<LoadingArtVariant>,

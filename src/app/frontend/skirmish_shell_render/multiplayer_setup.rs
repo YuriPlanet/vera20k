@@ -521,8 +521,8 @@ pub(crate) fn render_multiplayer_setup(
             }
             if let Some(flag) = icon
                 .country
-                .as_deref()
-                .and_then(|country| atlas.lan_player_side(country))
+                .as_ref()
+                .and_then(|country| atlas.country_flag(country))
             {
                 push_flag_entry_clipped_centered(
                     &mut controls,

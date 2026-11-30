@@ -19,11 +19,16 @@ const RULES: &str = "[InfantryTypes]\n0=ENGI\n\
     [General]\nEngineerCaptureLevel=0.5\n[CombatDamage]\nC4Warhead=Super\n";
 
 fn arena() -> (Simulation, RuleSet) {
+    arena_with_rubble_art(
+        RULES,
+        "[BLDG]\nFoundation=2x2\n[RUIN]\nFoundation=2x2\n[SHED]\nFoundation=2x2\n",
+    )
+}
+
+fn arena_with_rubble_art(ini: &str, art: &str) -> (Simulation, RuleSet) {
     let rules = RuleSet::from_ini_with_fixed_art_for_test(
-        &crate::sim::arena_fixture::clear_ground_ini(RULES),
-        &IniFile::from_str(
-            "[BLDG]\nFoundation=2x2\n[RUIN]\nFoundation=2x2\n[SHED]\nFoundation=2x2\n",
-        ),
+        &crate::sim::arena_fixture::clear_ground_ini(ini),
+        &IniFile::from_str(art),
     )
     .unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x441F12);
@@ -99,8 +104,9 @@ fn arrive(sim: &mut Simulation, rules: &RuleSet, building: u64, selected: bool) 
 /// `Rubble.Destroyed.Strength=-50`.
 #[test]
 fn a_destroyed_building_turns_into_its_rubble() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
     let (mut sim, rules) = arena();
+    assert!(!rules.ares());
     let building = sim
         .spawn_object("BLDG", "Russians", 10, 10, 0, &rules)
         .unwrap();
@@ -132,8 +138,23 @@ fn a_destroyed_building_turns_into_its_rubble() {
 /// in its place; he is kicked out of the new building, not consumed.
 #[test]
 fn an_engineer_rebuilds_a_friendly_rubble_and_survives() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let (mut sim, rules) = arena();
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    // The intact building is declared first and has no rubble link of its own.
+    let ini = RULES.replace("Rubble.Destroyed=RUIN\n", "").replace(
+        "[RUIN]\nStrength=400\nRepairable=yes",
+        "[RUIN]\nStrength=400\nRepairable=no\nEngineerRepairable=yes",
+    );
+    let (mut sim, rules) = arena_with_rubble_art(
+        &ini,
+        // P1 1002637D sends the engineer through ExitObject, whose GetDock
+        // scans the new building's outline at 44F335. Its first exit is clear.
+        "[BLDG]\nFoundation=Custom\nFoundation.X=2\nFoundation.Y=1\nFoundation.0=0,0\nFoundation.1=1,0\n\
+         FoundationOutline.0=-1,0\nFoundationOutline.1=0,-1\nFoundationOutline.2=2,0\n\
+         [RUIN]\nFoundation=Custom\nFoundation.X=2\nFoundation.Y=1\nFoundation.0=1,0\nFoundation.1=0,0\n",
+    );
+    assert!(!rules.ares());
+    assert_eq!(rules.object("RUIN").unwrap().foundation.selector(), 127);
+    assert_eq!(rules.object("BLDG").unwrap().foundation.selector(), 127);
     let ruin = sim
         .spawn_object("RUIN", "Americans", 10, 10, 0, &rules)
         .unwrap();
@@ -155,6 +176,39 @@ fn an_engineer_rebuilds_a_friendly_rubble_and_survives() {
     assert!(placed(&sim, "RUIN").is_empty(), "the rubble is gone");
     let engineer = sim.substrate.entities.get(engineer).unwrap();
     assert!(engineer.is_object_alive() && !engineer.in_limbo());
+}
+
+#[test]
+fn a_mismatched_rubble_link_is_rejected_but_remove_still_applies() {
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    let ini = RULES.replace(
+        "Rubble.Intact=BLDG\n",
+        "Rubble.Intact=BLDG\nRubble.Intact.Remove=yes\n",
+    );
+    let (mut sim, rules) = arena_with_rubble_art(
+        &ini,
+        "[BLDG]\nFoundation=1x1\n\
+         [RUIN]\nFoundation=Custom\nFoundation.X=1\nFoundation.Y=1\nFoundation.0=0,0\n",
+    );
+    assert!(!rules.ares());
+    let source = rules.object("BLDG").unwrap().building_type_ext();
+    assert!(!source.rubble_destroyed.applies());
+    let ruin = rules.object("RUIN").unwrap().building_type_ext();
+    assert_eq!(ruin.rubble_intact.building_type, None);
+    assert!(ruin.rubble_intact.remove);
+
+    let id = sim
+        .spawn_object("RUIN", "Americans", 10, 10, 0, &rules)
+        .unwrap();
+    let engineer = arrive(&mut sim, &rules, id, false);
+    assert!(placed(&sim, "RUIN").is_empty());
+    assert!(placed(&sim, "BLDG").is_empty());
+    assert!(
+        sim.substrate
+            .entities
+            .get(engineer)
+            .is_some_and(|e| e.is_object_alive())
+    );
 }
 
 /// A selected engineer kicked out of the building he rebuilt is Selected

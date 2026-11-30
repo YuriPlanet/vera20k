@@ -1135,22 +1135,23 @@ fn a_c4_planter_arriving_at_a_building_raises_its_entered_by_event() {
 /// admission must not raise it, and the building's House is not the actor.
 #[test]
 fn garrison_arrival_raises_entered_by_only_for_an_admitted_infantryman() {
-    // Ares 3.0 10017060 (hook 0x457D58) refuses a red building only when it
-    // is civilian (TechLevel -1); this one is not. `None` is that red entry:
-    // admitted when Ares plays.
-    for (actor_house, health, entered) in
-        [(0, 500, Some(true)), (1, 500, Some(false)), (0, 50, None)]
-    {
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    // P1 0x457D58 -> 0x10017710: low health bars civilian TechLevel -1.
+    for (actor_house, health, tech_level, entered) in [
+        (0, 500, 1, true),
+        (1, 500, 1, false),
+        (0, 50, 1, true),
+        (0, 50, -1, false),
+    ] {
         let (mut sim, rules, registry, houses) = super::tests::event_ingress_fixture_with_rules(
-            "[Country7]\nMultiplayPassive=yes\n\
+            &format!("[Country7]\nMultiplayPassive=yes\n\
              [InfantryTypes]\n0=TAGINF\n[TAGINF]\nStrength=100\nSpeed=4\n\
              Occupier=yes\nSpeedType=Foot\n\
-             Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\
+             Locomotor={{4A582744-9839-11d1-B709-00A024DDAFD1}}\n\
              [BuildingTypes]\n0=TAGGARRISON\n[TAGGARRISON]\nStrength=500\n\
-             CanBeOccupied=yes\nMaxNumberOccupants=3\n",
+             CanBeOccupied=yes\nMaxNumberOccupants=3\nTechLevel={tech_level}\n"),
         );
-        let red_entered = rules.ares_form();
-        let entered = entered.unwrap_or(red_entered);
+        assert!(!rules.ares_form());
         sim.houses
             .get_mut(&houses[1])
             .unwrap()
@@ -1190,7 +1191,7 @@ fn garrison_arrival_raises_entered_by_only_for_an_admitted_infantryman() {
                 .unwrap()
                 .passenger_role()
                 .inside_transport_id(),
-            (health == 500 || red_entered).then_some(building),
+            (health == 500 || (actor_house == 0 && tech_level >= 0)).then_some(building),
         );
     }
 }

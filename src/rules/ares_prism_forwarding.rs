@@ -29,6 +29,9 @@ pub(crate) enum PrismForwardingMode {
 pub(crate) struct PrismForwardingRules {
     /// Initialize ran (it seeds once, at the type's first reached read).
     initialized: bool,
+    /// An authored forwarding mode or setting on a participating type.
+    #[serde(default)]
+    authored: bool,
     mode: PrismForwardingMode,
     /// `PrismForwarding.Targets` (`+0xE4`, Find-only
     /// `ValueableVector<BuildingTypeClass*>` `10010850`): the types this
@@ -70,6 +73,7 @@ impl Default for PrismForwardingRules {
     fn default() -> Self {
         Self {
             initialized: false,
+            authored: false,
             mode: PrismForwardingMode::No,
             targets: Vec::new(),
             max_feeds: None,
@@ -123,9 +127,18 @@ impl PrismForwardingRules {
                 }
             }
         });
+        self.authored |= section.keys().any(|key| key == "PrismForwarding");
         if self.mode == PrismForwardingMode::No {
             return false;
         }
+        self.authored |= section.keys().any(|key| matches!(key,
+            "PrismForwarding.Targets" | "PrismForwarding.MaxFeeds"
+            | "PrismForwarding.MaxChainLength" | "PrismForwarding.MaxNetworkSize"
+            | "PrismForwarding.SupportModifier" | "PrismForwarding.DamageAdd"
+            | "PrismForwarding.ToAllies" | "PrismForwarding.BreakSupport"
+            | "PrismForwarding.Intensity" | "PrismForwarding.ChargeDelay"
+            | "PrismForwarding.SupportWeapon" | "PrismForwarding.EliteSupportWeapon"
+        ));
         // 3.0 no longer reads PrismForwarding.MyHeight.
         if let Some(targets) = targets {
             self.targets = targets;
@@ -151,6 +164,10 @@ impl PrismForwardingRules {
             self.charge_delay = 1;
         }
         true
+    }
+
+    pub(crate) fn authored(&self) -> bool {
+        self.authored
     }
 
     /// The slot `PrismForwarding.[Elite]SupportWeapon` was written to.

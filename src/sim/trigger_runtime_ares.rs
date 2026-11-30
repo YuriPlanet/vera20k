@@ -17,10 +17,12 @@ use crate::sim::intern::InternedId;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
 pub(super) const fn event_hooks_enabled(kind: i32, ares: bool) -> bool {
-    // Vehicle capture publishes its explicit attached events for Script67
-    // as well as for the existing Ares input paths. Ares 3.0p1
+    // Ares 3.0p1 ReplaceDriver 0x10046240 and vehicle capture 0x10045B60
+    // publish the attached driver events used by the built-in map commands.
     // 0x1005062B/0x10050678 evaluate the built-in SuperWeapon House events.
-    ares || matches!(kind, 69 | 70 | 75..=77)
+    // P1's 62..66 and 83..85 also consume the built-in EMP, spotlight and
+    // damage callbacks. TEventExt::HasOccured 1005042E indexes all of them.
+    ares || matches!(kind, 62..=88)
 }
 
 impl Simulation {
@@ -165,8 +167,10 @@ impl Simulation {
             // House `value` (ResolveHouseParam) has no KeepAlive objects (87)
             // or KeepAlive Buildings (88) left. Native reads a missing House
             // through a null pointer; VERA answers false.
+            // 10050928..10050948 excludes 8997 and resolves Player@ separately
+            // from a Country. Use this owner even for a map without full Ares.
             87 | 88 => self
-                .event_value_house(value, rules)
+                .event_extension_house(value, rules)
                 .and_then(|house| self.houses.get(&house))
                 .is_some_and(|house| {
                     let (all, buildings) = house.tracking().keep_alive_counts();
@@ -350,7 +354,8 @@ impl Simulation {
             }
             149 => {
                 // The triggering object's Group (TechnoClass+0x214) becomes
-                // Value; Execute passes no object once it is dead.
+                // Value. P1 1003A2D3 -> 1003A366/1003A36C returns handled
+                // and successful when Execute passes no live object.
                 let Some(value) = value else {
                     return Some(false);
                 };
@@ -406,19 +411,9 @@ impl Simulation {
             let mut changed = false;
             let mut ordinal = 0;
             while let Some(id) = self.substrate.entities.foot_registry_at(ordinal) {
-                let eligible = self.substrate.entities.get(id).is_some_and(|foot| {
-                    foot.health.current() > 0
-                        && foot.lifecycle.object_alive()
-                        && foot.lifecycle.cell_marked()
-                        && !foot.lifecycle.in_limbo()
-                        && !foot.driver_killed()
-                }) && self
+                let eligible = self
                     .tag_contains_live_trigger(super::TagAttachment::Object(id), live)
-                    && self.ares_can_kill_driver(
-                        id,
-                        crate::util::native_x87::NativeF64Bits::ONE,
-                        rules,
-                    );
+                    && self.live_driver_can_be_removed(id, rules);
                 if eligible {
                     any = true;
                     if self.ares_replace_driver(

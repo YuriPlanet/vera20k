@@ -8,6 +8,76 @@ use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::{DelayedFire, PendingBuildingFire};
 use crate::util::fixed_math::SimFixed;
 
+fn cloak_generator_rules(height: i32) -> RuleSet {
+    use crate::rules::native_processing::RulesLayerStack;
+
+    let rules = crate::sim::arena_fixture::clear_ground_ini(&format!(
+        "[General]\nCloakHeight={height}\nCloakingStages=9\nCloakDelay=0\n\
+         [BuildingTypes]\n0=GEN\n[VehicleTypes]\n0=SCOUT\n\
+         [GEN]\nStrength=600\nCloakGenerator=yes\nCloakRadiusInCells=3\n\
+         [SCOUT]\nStrength=200\nSpeed=4\nCloakingSpeed=1\nCloakable=no\n",
+    ));
+    let rules = RuleSet::from_rules_layers(
+        &RulesLayerStack::new(rules).with_ares_mix(false).with_ares_keys_off(true),
+    )
+    .unwrap();
+    assert!(!rules.ares());
+    rules
+}
+
+fn register_cloak_generator_houses(sim: &mut Simulation) -> [InternedId; 2] {
+    ["Americans", "Russians"].map(|name| {
+        let house = sim.interner.intern(name);
+        sim.houses.register(crate::sim::house_state::HouseState::new(house, 0, None, true, 0, 10));
+        house
+    })
+}
+
+#[test]
+fn building_logic_publishes_a_cloak_field_and_the_receiver_checks_cloak_height() {
+    for height in [0, -1] {
+        let rules = cloak_generator_rules(height);
+        let mut sim = Simulation::with_seed(42);
+        let [owner, enemy] = register_cloak_generator_houses(&mut sim);
+        let grid = crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
+        sim.fog.set_width_for_test(32);
+        sim.fog.set_height_for_test(32);
+        let _generator = sim.spawn_object("GEN", "Americans", 20, 20, 0, &rules).unwrap();
+        let scout = sim.spawn_object("SCOUT", "Americans", 22, 20, 0, &rules).unwrap();
+        for _ in 0..12 {
+            sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33);
+        }
+        assert!(owner_cloak_field_bit(&sim, owner, 22, 20));
+        assert!(!owner_cloak_field_bit(&sim, enemy, 22, 20));
+        let scout = sim.substrate.entities.get(scout).unwrap();
+        assert_eq!(scout.cloak.as_ref().is_some_and(|state| state.state() != 0), height == 0);
+    }
+}
+
+#[test]
+fn a_captured_cloak_generator_erases_old_bits_and_neighbors_republish_overlap() {
+    let rules = cloak_generator_rules(0);
+    let mut sim = Simulation::with_seed(43);
+    let [old_owner, new_owner] = register_cloak_generator_houses(&mut sim);
+    let grid = crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
+    sim.fog.set_width_for_test(32);
+    sim.fog.set_height_for_test(32);
+    let transferred = sim.spawn_object("GEN", "Americans", 20, 20, 0, &rules).unwrap();
+    let _neighbor = sim.spawn_object("GEN", "Americans", 25, 20, 0, &rules).unwrap();
+    for _ in 0..12 {
+        sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33);
+    }
+    assert!(owner_cloak_field_bit(&sim, old_owner, 17, 20));
+    assert!(owner_cloak_field_bit(&sim, old_owner, 23, 20));
+    sim.change_owner_with_rules(transferred, new_owner, &rules, None, &mut FrameEffects::default());
+    assert!(!owner_cloak_field_bit(&sim, old_owner, 17, 20));
+    for _ in 0..12 {
+        sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33);
+    }
+    assert!(owner_cloak_field_bit(&sim, old_owner, 23, 20));
+    assert!(owner_cloak_field_bit(&sim, new_owner, 17, 20));
+}
+
 fn rules() -> RuleSet {
     RuleSet::from_ini_with_fixed_art_for_test(
         &crate::sim::arena_fixture::clear_ground_ini(

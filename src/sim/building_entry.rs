@@ -315,15 +315,20 @@ impl Simulation {
             }
         }
         self.dispatch_object_tag_event(id, 48, Some(id), None, context.reborrow());
-        let grinding = self
+        let (grinding, reverse_engineers) = self
             .substrate
             .entities
             .get(building_id)
             .and_then(|building| self.object_type(building.type_ref(), rules))
-            .is_some_and(|object| object.grinding);
-        // Ares 3.0 100498D0 (hook 0x5198AD) / 1004C460 (hook 0x73A1BC), first
-        // in the Grinding arm: reverse engineering and the hijacker refund.
-        if rules.ares_form() && grinding {
+            .map_or((false, false), |object| {
+                (
+                    object.grinding,
+                    object.building_type_ext().reverse_engineers_victims(),
+                )
+            });
+        // Ares 3.0p1 1004A530 (hook 0x5198AD) / 1004D0C0 (hook 0x73A1BC):
+        // these callbacks run before the ordinary EnterGrinderSound.
+        if grinding && (reverse_engineers || rules.ares_form()) {
             self.ares_entered_grinder(id, building_id, rules, context.reborrow());
         }
         if grinding

@@ -37,6 +37,10 @@ pub(crate) struct CountryVeterancyState {
     pub(super) aircraft: Vec<String>,
     /// Stock-way reads retain the country settings required by built-in behavior.
     pub(super) ares: AresCountryState,
+    /// Stock-way `File.Flag` response, including RANI for explicit none.
+    /// Presentation fields do not affect the sim CRC.
+    #[serde(default)]
+    pub(super) builtin_flag: Option<String>,
 }
 
 // A stock game with no authored extension payload folds the three lists alone.
@@ -195,10 +199,7 @@ impl AresSideState {
                 section.read_ares_int("Sidebar.MixFileIndex", fields.sidebar_mix_file_index);
             fields.sidebar_yuri_file_names =
                 section.read_ares_bool("Sidebar.YuriFileNames", fields.sidebar_yuri_file_names);
-            if let Some(raw) = section.raw_value("ToolTipColor") {
-                // `Valueable<ColorStruct>`: present-empty/invalid retains.
-                fields.tooltip_color = IniSection::read_color_rgb_value(raw, fields.tooltip_color);
-            }
+            read_side_tooltip_color(fields, section);
             fields.survivor_divisor =
                 section.read_ares_nullable_int("SurvivorDivisor", fields.survivor_divisor);
             // `ValueableIdx<ColorScheme>` 0x1001CC70 over `0x1001BB30(name, 1)`.
@@ -249,26 +250,11 @@ impl AresSideState {
                     "MultiplayerScore.LoseTheme",
                     &mut fields.multiplayer_score_lose_theme,
                 ),
-                ("GraphicalText.Image", &mut fields.graphical_text_image),
-                ("GraphicalText.Palette", &mut fields.graphical_text_palette),
-                (
-                    "DialogBackground.Image",
-                    &mut fields.dialog_background_image,
-                ),
-                (
-                    "DialogBackground.Palette",
-                    &mut fields.dialog_background_palette,
-                ),
             ] {
-                // AresFixedString<0x20> (`0x1002E5D0..`): ReadString(0x800)
-                // returning 0 retains, `none`/`<none>` clears, anything else
-                // copies its first 0x1F bytes.
-                if let Some(value) = section.read_name(key, 0x800) {
-                    *target = (!is_native_none_type_name(value)).then(|| {
-                        crate::rules::ini_value::truncate_native_bytes(value, 0x1f).to_owned()
-                    });
-                }
+                read_side_fixed_string(section, key, target);
             }
+            read_side_graphical_text(fields, section);
+            read_side_dialog_background(fields, section);
         }
         self.phase = 2;
     }
@@ -342,6 +328,57 @@ impl AresSideState {
         fields.multiplayer_score_win_theme = Some("SCORE".to_owned());
         fields.multiplayer_score_lose_theme = Some("SCORE".to_owned());
     }
+}
+
+/// P1 SideExt 1002F0BB -> 1002F720 reads all three color channels.
+pub(super) fn read_side_tooltip_color(
+    fields: &mut crate::rules::ares_side_extension::AresSideExtension,
+    section: &IniSection,
+) {
+    if let Some(color) = section.read_ares_nullable_color("ToolTipColor", None) {
+        fields.tooltip_color = color;
+        fields.tooltip_color_authored = true;
+    }
+}
+
+/// P1 SideExt 1002F490/1002F4D0 retain each graphical text filename.
+pub(super) fn read_side_graphical_text(
+    fields: &mut crate::rules::ares_side_extension::AresSideExtension,
+    section: &IniSection,
+) {
+    for (key, target) in [
+        ("GraphicalText.Image", &mut fields.graphical_text_image),
+        ("GraphicalText.Palette", &mut fields.graphical_text_palette),
+    ] {
+        read_side_fixed_string(section, key, target);
+    }
+}
+
+fn read_side_fixed_string(section: &IniSection, key: &str, target: &mut Option<String>) {
+    // AresFixedString<0x20>: ReadString(0x800) returning zero retains the
+    // previous value; none clears it, otherwise copy at most 0x1F bytes.
+    if let Some(value) = section.read_name(key, 0x800) {
+        *target = (!is_native_none_type_name(value))
+            .then(|| crate::rules::ini_value::truncate_native_bytes(value, 0x1f).to_owned());
+    }
+}
+
+/// Ares 3.0p1 SideExt `0x1002F510/0x1002F550`: the image then palette
+/// at +0x238/+0x258, using the same fixed-string reader in both Rules paths.
+pub(super) fn read_side_dialog_background(
+    fields: &mut crate::rules::ares_side_extension::AresSideExtension,
+    section: &IniSection,
+) {
+    read_side_fixed_string(
+        section,
+        "DialogBackground.Image",
+        &mut fields.dialog_background_image,
+    );
+    read_side_fixed_string(
+        section,
+        "DialogBackground.Palette",
+        &mut fields.dialog_background_palette,
+    );
 }
 
 /// SideExt 1002E450 binds the HunterSeeker fallback through UnitType::Find.
@@ -624,6 +661,17 @@ impl CountryVeterancyState {
         &self,
     ) -> &crate::rules::ares_country_presentation::AresCountryPresentation {
         &self.ares.presentation
+    }
+
+    pub(crate) fn flag_surface(&self, ares_way: bool) -> Option<&str> {
+        if ares_way {
+            Some(
+                self.ares.presentation.flag.as_deref()
+                    .unwrap_or(crate::rules::ruleset::STOCK_UNKNOWN_INSIGNIA),
+            )
+        } else {
+            self.builtin_flag.as_deref()
+        }
     }
 
     /// The country's own `AI.PowerPlants=` list.

@@ -58,6 +58,8 @@ struct StructureHud {
 
 #[derive(Clone, Debug, Default)]
 struct HudMore {
+    /// The selected mobile's potential radial radius, zero when unavailable.
+    mobile_radial_range: i32,
     /// [`scale_pip_rows`]: its pip-scale rows before the draw's admission.
     scale_pips: Vec<ScalePipDraw>,
     /// `MindControlLink::controller`.
@@ -81,7 +83,8 @@ struct HudMore {
 
 impl HudMore {
     fn is_empty(&self) -> bool {
-        self.scale_pips.is_empty()
+        self.mobile_radial_range == 0
+            && self.scale_pips.is_empty()
             && self.controller.is_none()
             && self.capture_links.is_empty()
             && self.bomb.is_none()
@@ -107,14 +110,12 @@ struct HudBomb {
 }
 
 impl HudBomb {
-    /// `Simulation::bomb_clock_frame` at `binary_frame`, the captured one,
-    /// over an image of `frames` frames. `ares_form` is the game's
-    /// `RuleSet::ares_form`, which `Simulation::bomb_clock_frame` reads.
-    fn clock_frame(&self, binary_frame: i32, frames: usize, ares_form: bool) -> Option<i32> {
-        if ares_form {
-            self.clock?.frame(binary_frame, frames)
-        } else {
-            self.clock_frame
+    /// Stock GetClockFrame is independent of the art. P1 10057570
+    /// receives the SHP's frame count from the selected art.
+    fn clock_frame(&self, binary_frame: i32, frames: usize) -> Option<i32> {
+        match self.clock {
+            Some(clock) => clock.frame(binary_frame, frames),
+            None => self.clock_frame,
         }
     }
 }
@@ -167,6 +168,30 @@ impl HudFacts {
             }
         });
         let more = HudMore {
+            // Ares 3.0p1 1004A6F4..1004A708 checks the type flag and the
+            // live deactivated byte before any range is read for a mobile.
+            mobile_radial_range: sim.entity_object_type(entity, rules)
+                .filter(|object| {
+                    matches!(
+                        entity.category(),
+                        EntityCategory::Infantry | EntityCategory::Unit | EntityCategory::Aircraft
+                    ) && object.has_radial_indicator()
+                        && !entity.deactivated.is_offline()
+                })
+                .map_or(0, |object| {
+                    object
+                        .mobile_radial_indicator_range(|| {
+                            crate::sim::combat::combat_weapon::current_weapon(
+                                entity,
+                                object,
+                                sim.entities(),
+                                rules,
+                                sim.interner(),
+                            )
+                            .map(|weapon| weapon.range_leptons)
+                        })
+                        .max(0)
+                }),
             // Owned rows, as the frame outlives this tick; an object with no
             // pip rows gets an empty list, which allocates nothing.
             scale_pips: scale_pip_rows(sim, entity, rules),
@@ -260,6 +285,10 @@ impl HudFacts {
     /// A Structure's radial-ring range; 0 for other objects.
     pub(crate) fn sensor_range(&self) -> i32 {
         self.structure.map_or(0, |structure| structure.sensor_range)
+    }
+
+    pub(crate) fn mobile_radial_range(&self) -> i32 {
+        self.more().map_or(0, |more| more.mobile_radial_range)
     }
 
     /// A Structure's stamped foundation in leptons; zero for other objects.
@@ -638,8 +667,8 @@ fn admitted_techno_observer(
 /// Ares writes the bit (`sim::spy_infiltration::DisplayProductionTo`, which
 /// records why this arm stays out).
 /// Building6F67DC..67FE also admits CanBeOccupied/PipsDrawForAll; the
-/// mobile caller never reads the latter.709B61 suppresses the complete
-/// Building Tiberium tail. All pip/group consumers share these decisions.
+/// mobile caller never reads the latter. The storage tail uses the Ares
+/// 3.0p1 gate at 709B4E -> 10014E40. All pip/group consumers share it.
 /// Source: procedural_drawing_oracle/absorber_pips.
 fn entity_status_pips_drawable(
     sim: &crate::sim::world::Simulation,
@@ -664,7 +693,8 @@ fn entity_status_pips_drawable(
         .then(|| rules.and_then(|rules| sim.interner().object_type(entity.type_ref(), rules)))
         .flatten();
     if building_type
-        .is_some_and(|object| object.pip_scale == crate::rules::object_type::PipScale::Tiberium)
+        .zip(rules)
+        .is_some_and(|(object, rules)| object.building_skips_scale_pips(rules))
     {
         return false;
     }
@@ -1088,6 +1118,7 @@ pub(crate) fn build_building_status_render_instances(
     let current_house = sim.interner().resolve(current_house_id);
     let viewer = sim.houses().get(&current_house_id);
     let ares_form = rules.ares_form();
+    let is_observer = sim.session().is_observer_house(current_house_id);
     // `current_house_id` is the frame's local player, whom its records answer
     // for, and whose view decides the allies' labels' colour. The sweep is
     // BuildingClass::Array (every retained building, in stable-id order), not
@@ -1160,7 +1191,7 @@ pub(crate) fn build_building_status_render_instances(
             })
             .flatten();
         let label = (selected && cameo.is_none())
-            .then(|| building_status_text(entity, object, allied, primary, ares_form))
+            .then(|| building_status_text(entity, object, allied, primary, is_observer, ares_form))
             .flatten();
         if cameo.is_none() && label.is_none() && lines.is_empty() && info_lines.is_empty() {
             continue;
@@ -1272,9 +1303,8 @@ pub(crate) fn build_building_status_render_instances(
                     ],
                 ))
             }
-            // Fake and Money arise only when `ares_form` holds (above).
             BuildingStatusText::Fake => csf.text("TXT_FAKE"),
-            // Ares 10015F10: the owner's Available_Money (IHouse +0x18).
+            // P1 100166A6..100166D2: the owner's Available_Money (IHouse +0x18).
             BuildingStatusText::Money => Cow::Owned(format_csf(
                 &csf.text("TXT_MONEY_FORMAT_1"),
                 &[CsfArg::Int(i64::from(
@@ -1334,41 +1364,39 @@ fn rect_overlaps(a: [i32; 4], b: [i32; 4]) -> bool {
 /// `entity_status_pips_drawable`). 70AA88..70AAA4 admits the positive type
 /// Power arm only when the primary latch is clear; 70ABEA then tests that
 /// latch for PRIMARY.
-/// Ares 3.0 10015AB0 (hook 0x0043E7B0) also admits a building whose
-/// `SpyEffect.RevealProduction` spy bit the current house holds
-/// (`sim::spy_infiltration::DisplayProductionTo`); its DrawExtraInfo
-/// 10015F10 (hook 0x0070AA60) puts the Power arm first, shows a
-/// `Storage=` building's money to a house not allied to its owner,
-/// and PRIMARY only to an allied one. A `Fake=` type's TXT_FAKE
-/// (10015F10's first test, `TypeExt+0x5F`) replaces all three.
-/// These follow `ares_form`, as the spy bit and `Fake=` do.
-/// RESIDUAL: Ares' observer arms are not ported; an observer sees
-/// what the house it watches sees.
+/// P1 43E7B0 -> 10016130 returns at 43E8F2 after the selected cameo,
+/// or admits selected allies, a house with RevealProduction and the
+/// building's spy bit, and the observer (100163D1..10016410).
+/// DrawExtraInfo 70AA60 -> 100165A0 draws Fake first, then Power, then
+/// Storage money for a spy or observer, and PRIMARY for an allied player.
+/// 1001662E..1001663A excludes the observer from the allied status arm.
 fn building_status_text(
     entity: &ObjectRecord,
     object: &crate::rules::object_type::ObjectType,
     allied: bool,
     primary: bool,
+    is_observer: bool,
     ares_form: bool,
 ) -> Option<BuildingStatusText> {
-    if !ares_form {
+    let revealed = object.spy_reveals_production() && entity.hud.shows_production_to_observer();
+    if !(ares_form || revealed || is_observer) {
         return match (allied, primary, object.power > 0) {
             (false, _, _) | (true, false, false) => None,
             (true, true, _) => Some(BuildingStatusText::Primary),
             (true, false, true) => Some(BuildingStatusText::Power),
         };
     }
-    let revealed = object.spy_reveals_production() && entity.hud.shows_production_to_observer();
-    if !(allied || revealed) {
+    if !(allied || revealed || is_observer) {
         return None;
     }
+    let allied_player = allied && !is_observer;
     if object.ares_fake() {
         Some(BuildingStatusText::Fake)
     } else if object.power > 0 {
         Some(BuildingStatusText::Power)
-    } else if object.storage > 0 && !allied {
+    } else if object.storage > 0 && !allied_player {
         Some(BuildingStatusText::Money)
-    } else if primary && allied {
+    } else if primary && allied_player {
         Some(BuildingStatusText::Primary)
     } else {
         None
@@ -1552,8 +1580,10 @@ impl StatusViewport {
 /// One Display parent's clock, wrench, rank, health and pip commands in Extras order.
 #[derive(Debug, Default)]
 pub(crate) struct TechnoExtras {
-    ///6F519B..524E: BOMBCURS/MOUSEPAL N1 prefix, before every other status.
+    /// 6F519B..6F524E draws the bomb SHP through the MOUSEPAL N1 prefix.
     pub bomb_clock: Option<SpriteInstance>,
+    /// The selected custom SHP, if any. None is the stock BOMBCURS strip.
+    pub bomb_image: Option<String>,
     ///6F5253..5345: WRENCH/MOUSEPAL N1 prefix, before rank and Building lines.
     pub wrench: Option<SpriteInstance>,
     /// Ares 10049FE0 (hook 0x6F526C): the POWEROFF/MOUSEPAL marker drawn
@@ -2004,37 +2034,33 @@ fn ares_insignia_draw<'a>(
         .map(|frame| (shape, frame, name))
 }
 
-/// DrawExtras' wrench test (`0x006F5253`): a repairing building. Ares
-/// TechnoClass_DrawExtras_PowerOff (10049FE0, hook 0x6F526C) draws none over
-/// a building warping out (+0x270, +0x271) and shows it to a player not
-/// allied with the owner only while the building is uncloaked and
-/// `[General] EnemyWrench=` holds; an observer (no viewer) sees it. The
-/// hook's power-off marker is [`power_off_marker_admitted`]. The hook runs
-/// when the Rules were read the Ares way (`RuleSet::ares_form`), which
-/// `EnemyWrench=` and the power toggle's marker state need.
+/// Ares 3.0p1 DrawExtras (0x6F526C -> 0x1004AC40) admits the observer
+/// identity alongside the owner and allies at 0x1004AC85..91. The other
+/// viewers require EnemyWrench and an uncloaked building. The caller tests
+/// the marker's resource and whether the cell is shrouded.
 fn repair_wrench_admitted(
     sim: &crate::sim::world::Simulation,
     entity: &ObjectRecord,
     rules: Option<&RuleSet>,
     local_owner: Option<&str>,
 ) -> bool {
-    let ares_form = rules.is_some_and(RuleSet::ares_form);
-    let repairing = entity.category() == EntityCategory::Structure && entity.repairing.is_on();
-    if ares_form {
-        repairing
-            && !entity.is_warped_out()
-            && !entity.is_warping_in()
-            && (local_owner
-                .and_then(|name| sim.interner().get(name))
-                .is_none_or(|viewer| {
-                    sim.house_alliances()
-                        .is_allied(sim.interner(), viewer, entity.owner())
-                })
-                || (entity.cloak.as_ref().is_none_or(|cloak| cloak.state() == 0)
-                    && rules.is_none_or(RuleSet::ares_enemy_wrench)))
-    } else {
-        repairing
-    }
+    entity.category() == EntityCategory::Structure
+        && entity.repairing.is_on()
+        && rules.is_none_or(|rules| {
+            !entity.is_warped_out()
+                && !entity.is_warping_in()
+                && (local_owner
+                    .and_then(|name| sim.interner().get(name))
+                    .is_some_and(|viewer| {
+                        crate::app::presentation::observer_strip::shows_observer_sidebar(
+                            sim, viewer,
+                        ) || sim
+                            .house_alliances()
+                            .is_allied(sim.interner(), viewer, entity.owner())
+                    })
+                    || (entity.cloak.as_ref().is_none_or(|cloak| cloak.state() == 0)
+                        && rules.ares_enemy_wrench()))
+        })
 }
 
 /// Ares 3.0p1 TechnoClass_DrawExtras_PowerOff (`0x6F526C -> 0x1004AC40`): the
@@ -2097,7 +2123,7 @@ pub(crate) fn techno_extras_for_parent(
     if entity.sinking.is_active() || entity.passenger_role.is_inside_transport() {
         return strip;
     }
-    // The bomb clock and the 10049FE0 markers follow `RuleSet::ares_form`.
+    // The repair and power-off markers here follow `RuleSet::ares_form`.
     // The submerged strip follows `RuleSet::ares`.
     let ares_form = rules.is_some_and(RuleSet::ares_form);
     let ares = rules.is_some_and(RuleSet::ares);
@@ -2110,15 +2136,10 @@ pub(crate) fn techno_extras_for_parent(
     let bomb_visible = bomb.is_some_and(|bomb| {
         viewport.ignore_visibility || (local_owner.is_some() && bomb.seen_by_observer)
     });
-    let repairing = repair_wrench_admitted(sim, entity, rules, local_owner);
+    let repairing = overlay.repair_wrench().is_some()
+        && repair_wrench_admitted(sim, entity, rules, local_owner);
     // The power-off marker joins the wrench behind the same shroud test,
     // using the retained GoOffline state and its own SHP (3.0p1 0x1004AC40).
-    // The Ares reader still selects the extended wrench admission.
-    let repairing = if ares_form {
-        repairing && overlay.repair_wrench().is_some()
-    } else {
-        repairing
-    };
     let power_off = overlay.power_off().is_some() && power_off_marker_admitted(sim, entity);
     if (bomb_visible || repairing || power_off)
         && (viewport.ignore_visibility
@@ -2168,25 +2189,18 @@ pub(crate) fn techno_extras_for_parent(
             )
             .then_some(instance)
         };
-        // Ares hook 0x6F523C (10056CC0) draws the bomb weapon's
-        // `IvanBomb.Image` in place of BOMBCURS.SHP, and hook 0x438A00
-        // (100568C0) counts the frame over that image.
-        let images: &[String] = if ares_form {
-            bomb.map_or(&[][..], |bomb| &bomb.images[..])
-        } else {
-            &[]
-        };
+        // P1 10057970 selects the art and 10057570 counts its frames.
         if bomb_visible
             && rules.is_some()
-            && let (Some(bomb), Some(shape)) = (bomb, overlay.bomb_image(images))
-            && let Some(frame) = bomb.clock_frame(
-                sim.session().binary_frame() as i32,
-                shape.frame_count(),
-                ares_form,
-            )
+            && let Some(bomb) = bomb
+            && let Some((image, shape)) = overlay.choose_bomb_image(&bomb.images)
+            && let Some(frame) =
+                bomb.clock_frame(sim.session().binary_frame() as i32, shape.frame_count())
             && let Ok(frame) = usize::try_from(frame)
+            && let Some(instance) = prefix(shape, frame, 0.0)
         {
-            strip.bomb_clock = prefix(shape, frame, 0.0);
+            strip.bomb_clock = Some(instance);
+            strip.bomb_image = image.map(str::to_owned);
         }
         let binary_frame = sim.session().binary_frame() as i32;
         let options = sim.session().game_options();
@@ -2689,7 +2703,7 @@ pub(crate) fn scale_pip_draws<'a>(
 ) -> &'a [ScalePipDraw] {
     // Ares6F6A58 ->1004A260 skips mobile scale pips to6F6AB6. The health
     // strip itself still draws; it has a separate admission path. Runs in
-    // every game: only Ares code (when `RuleSet::ares`) kills a driver.
+    // every game, including a driver removed by the built-in trigger action.
     if entity.driver_killed() {
         return &[];
     }
@@ -2715,6 +2729,9 @@ fn scale_pip_rows(
         return Vec::new();
     };
     let building = entity.category() == EntityCategory::Structure;
+    if building && object.building_skips_scale_pips(rules) {
+        return Vec::new();
+    }
     let row_y = if building { 0 } else { 10 };
     let pip = |slot: usize, frame: usize, y: i32| ScalePipDraw {
         frame,
@@ -2774,7 +2791,10 @@ fn scale_pip_rows(
         }));
         return pips;
     }
-    if object.passengers > 0 && !rules.ares() {
+    if object.passengers > 0
+        && !rules.ares()
+        && !(building && object.pip_scale == crate::rules::object_type::PipScale::Tiberium)
+    {
         let slots = usize::try_from(object.pip_max(rules))
             .unwrap_or(0)
             .min(PIP_ROW_LIMIT);
@@ -2919,12 +2939,6 @@ fn scale_pip_rows(
     //70A1E9..70A340 reads the Techno's Storage (+0x33C) for every
     //PipScale=Tiberium type, with no harvester or slave test: a Yuri Slave
     //shows the load it digs as a War Miner does.
-    let bales = entity.storage_bales();
-    let gems = bales
-        .iter()
-        .filter(|bale| bale.resource_type == crate::sim::miner::ResourceType::Gem)
-        .count();
-    let ore = bales.len() - gems;
     let maximum = object.pip_max(rules);
     let slots = usize::try_from(maximum).unwrap_or(0).min(PIP_ROW_LIMIT);
     //70A230..29C independently rounds Storage slot1 (gems) and (slot3+2)+0
@@ -2932,13 +2946,21 @@ fn scale_pip_rows(
     //Ambient0E7F is PC53/chop: stock4/40 remains just below0.5 after the
     //multiply, so rational half-up is wrong. Reuse the existing numeric owner;
     //original executable controls: passenger_pips.json/numeric_results.
-    let count = |amount: usize| {
-        let rounded =
-            crate::sim::game_entity::rounded_pip_quantity(amount as i32, object.storage, maximum);
-        usize::try_from(rounded).unwrap_or(0).min(slots)
+    let (gems, ore) = if building {
+        sim.building_tiberium_pip_counts(entity.stable_id(), object.storage, maximum)
+    } else {
+        let bales = entity.storage_bales();
+        let gems = bales
+            .iter()
+            .filter(|bale| bale.resource_type == crate::sim::miner::ResourceType::Gem)
+            .count();
+        let count = |amount: usize| {
+            crate::sim::game_entity::rounded_pip_quantity(amount as i32, object.storage, maximum)
+        };
+        (count(gems), count(bales.len() - gems))
     };
-    let gem_pips = count(gems);
-    let ore_pips = count(ore).min(slots - gem_pips);
+    let gem_pips = usize::try_from(gems).unwrap_or(0).min(slots);
+    let ore_pips = usize::try_from(ore).unwrap_or(0).min(slots - gem_pips);
     pips.extend((0..slots).map(|slot| {
         let frame = if slot < gem_pips {
             5
@@ -3121,14 +3143,19 @@ mod tests {
         use crate::render::sidebar_cameo_atlas::SidebarCameoEntry;
         use crate::rules::ruleset::RuleSet;
         use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+        use crate::sim::command::{Command, CommandEnvelope};
         use crate::sim::production::enqueue_by_type;
         use crate::sim::world::{FrameEffects, Simulation};
         use std::collections::BTreeSet;
 
+        let _ares = crate::rules::ares_switch::read_ares_way(false);
         let rules = RuleSet::from_ini(&clear_ground_ini(
             "[Countries]\n0=Americans\n1=Russians\n\
-             [BuildingTypes]\n0=GAWEAP\n[VehicleTypes]\n0=MTNK\n\
-             [GAWEAP]\nStrength=100\nOwner=Americans\nFactory=UnitType\nPower=20\n\
+             [BuildingTypes]\n0=GAWEAP\n[VehicleTypes]\n0=MTNK\n[InfantryTypes]\n0=SPY\n\
+             [GAWEAP]\nStrength=100\nOwner=Americans\nFactory=UnitType\nPower=20\nSpyable=yes\n\
+             SpyEffect.Custom=yes\nSpyEffect.RevealProduction=yes\n\
+             [SPY]\nStrength=100\nSpeed=4\nSpeedType=Foot\nInfiltrate=yes\nAgent=yes\n\
+             Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\
              [MTNK]\nStrength=100\nSpeed=6\nOwner=Americans\nTechLevel=1\nCost=100\nTrainable=yes\n",
         ))
         .unwrap();
@@ -3145,6 +3172,42 @@ mod tests {
         let factory = sim
             .spawn_object("GAWEAP", "Americans", 8, 8, 0, &rules)
             .unwrap();
+        let spy_house = sim.interner().get("Russians").unwrap();
+        let house = sim.houses_mut_for_test().get_mut(&spy_house).unwrap();
+        house.set_is_human_for_test(true);
+        house.set_player_control_for_test(true);
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(spy_house));
+        sim.set_input_delay_ticks(0);
+        let spy = sim
+            .spawn_object("SPY", "Russians", 5, 8, 0, &rules)
+            .unwrap();
+        assert!(sim.infiltrator_building_action(spy, factory, &rules));
+        sim.queue_command(CommandEnvelope::new(
+            spy_house,
+            sim.session().tick() + 1,
+            Command::CaptureBuilding {
+                engineer_id: spy,
+                target_building_id: factory,
+            },
+        ));
+        let path = sim.path_grid_snapshot().unwrap();
+        let spied = |sim: &Simulation| {
+            sim.entities()
+                .get(factory)
+                .unwrap()
+                .shows_production_to(spy_house)
+        };
+        for _ in 0..300 {
+            let commands = sim.take_due_commands();
+            sim.advance_tick(&commands, Some(&rules), Some(&path), None, 33);
+            if spied(&sim) {
+                break;
+            }
+        }
+        assert!(spied(&sim));
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(player));
         sim.entity_mut_for_test(factory)
             .unwrap()
             .seldom
@@ -3170,7 +3233,7 @@ mod tests {
                 sim,
                 &PresentationFrame::of_test(sim, &rules),
                 &opportunities,
-                player,
+                sim.session().current_house().unwrap(),
                 &Default::default(),
                 &rules.house_color_ramps,
                 &font,
@@ -3216,6 +3279,17 @@ mod tests {
             .unwrap()
             .grant_veteran_units();
         assert_eq!(draw(&sim, true).instances[0].uv_origin, alternate.uv_origin);
+        assert!(matches!(
+            draw(&sim, false).runs.as_slice(),
+            [BuildingStatusRun::Text { .. }]
+        ));
+
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(spy_house));
+        assert!(matches!(
+            draw(&sim, true).runs.as_slice(),
+            [BuildingStatusRun::ProductionCameo(0)]
+        ));
         assert!(matches!(
             draw(&sim, false).runs.as_slice(),
             [BuildingStatusRun::Text { .. }]
@@ -3268,6 +3342,39 @@ mod tests {
         );
         assert_eq!(rows(unit), [reload]);
         assert_eq!(rows(building), rows(unit));
+    }
+
+    #[test]
+    fn refinery_storage_pips_follow_each_buildings_admission_with_ares_off() {
+        use crate::rules::ruleset::RuleSet;
+        let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+            "[BuildingTypes]\n0=STORE\n1=CASH\n2=SILO\n\
+             [STORE]\nStrength=100\nRefinery=yes\nStorage=20\nPipScale=Tiberium\nRefinery.UseStorage=yes\n\
+             [CASH]\nStrength=100\nResourceDestination=yes\nStorage=20\nPipScale=Tiberium\n\
+             [SILO]\nStrength=100\nStorage=20\nPipScale=Tiberium\n",
+        ))
+        .unwrap();
+        assert!(!rules.ares());
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
+        let ids = [("STORE", 8), ("CASH", 14), ("SILO", 20)].map(|(name, cell)| {
+            sim.spawn_object(name, "Americans", cell, 12, 0, &rules)
+                .unwrap()
+        });
+        let frame = crate::app::presentation::frame::PresentationFrame::of_test(&sim, &rules);
+        let pips = |id| {
+            super::scale_pip_draws(
+                &sim,
+                frame.object(id).unwrap(),
+                Some(id),
+                sim.interner().get("Americans"),
+                &rules,
+            )
+        };
+        for id in [ids[0], ids[2]] {
+            assert_eq!(pips(id).len(), 7);
+            assert!(pips(id).iter().all(|pip| pip.frame == 0));
+        }
+        assert!(pips(ids[1]).is_empty());
     }
 
     /// A huge `Ammo=` or `Passengers=` builds a pip row of
@@ -3358,9 +3465,9 @@ mod tests {
     /// `EnemyWrench=yes` (the default).
     #[test]
     fn ares_enemy_wrench_gates_the_enemys_repair_wrench() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
         use crate::rules::ruleset::RuleSet;
-        let shown = |general: &str| {
+        let shown = |general: &str, ares_way| {
+            let _ares = crate::rules::ares_switch::read_ares_way(ares_way);
             let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&format!(
                 "[General]\n{general}[BuildingTypes]\n0=POWR\n[POWR]\nStrength=750\n"
             )))
@@ -3375,12 +3482,19 @@ mod tests {
             );
             let record =
                 crate::app::presentation::frame::ObjectRecord::of_test_sim(&sim, &rules, id);
-            ["Americans", "Russians"].map(|viewer| {
-                super::repair_wrench_admitted(&sim, &record, Some(&rules), Some(viewer))
-            })
+            let for_owner =
+                super::repair_wrench_admitted(&sim, &record, Some(&rules), Some("Americans"));
+            sim.install_watcher();
+            let while_following =
+                super::repair_wrench_admitted(&sim, &record, Some(&rules), Some("Russians"));
+            assert!(sim.observe());
+            let whole_map =
+                super::repair_wrench_admitted(&sim, &record, Some(&rules), Some("Russians"));
+            [for_owner, while_following, whole_map]
         };
-        assert_eq!(shown(""), [true, true]);
-        assert_eq!(shown("EnemyWrench=no\n"), [true, false]);
+        assert_eq!(shown("EnemyWrench=no\n", true), [true, false, true]);
+        assert_eq!(shown("EnemyWrench=no\n", false), [true, false, true]);
+        assert_eq!(shown("", false), [true, true, true]);
     }
 
     /// Ares TechnoClass_DrawExtras_PowerOff (10049FE0, hook 0x6F526C): the

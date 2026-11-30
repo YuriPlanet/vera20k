@@ -100,9 +100,13 @@ enum PoseTiltKey {
         pitch: u32,
         roll: u32,
     },
-    Jumpjet([u32; 2]),
+    Jumpjet {
+        angles: [u32; 2],
+        half_sizes: Option<[u32; 2]>,
+    },
     Rocket(u32),
     Ground {
+        type_half_sizes: Option<[u32; 2]>,
         angles: [u32; 2],
         tunnel_tilt: Option<u32>,
         body_facing: u8,
@@ -127,9 +131,13 @@ impl From<PoseTilt> for PoseTiltKey {
                 pitch: pitch.to_bits(),
                 roll: roll.to_bits(),
             },
-            PoseTilt::Jumpjet(angles) => Self::Jumpjet(angles.map(f32::to_bits)),
+            PoseTilt::Jumpjet { angles, half_sizes } => Self::Jumpjet {
+                angles: angles.map(f32::to_bits),
+                half_sizes: half_sizes.map(|sizes| sizes.map(f32::to_bits)),
+            },
             PoseTilt::Rocket(pitch) => Self::Rocket(pitch.to_bits()),
             PoseTilt::Ground(pose) => Self::Ground {
+                type_half_sizes: pose.type_half_sizes.map(|sizes| sizes.map(f32::to_bits)),
                 angles: pose.angles.map(f32::to_bits),
                 tunnel_tilt: pose.tunnel_tilt.map(f32::to_bits),
                 body_facing: pose.body_facing,
@@ -796,6 +804,7 @@ mod tests {
 
     fn ground_pose(roll: f32) -> PoseTilt {
         PoseTilt::Ground(crate::render::vxl_raster::GroundPose {
+            type_half_sizes: None,
             angles: [roll, 0.],
             tunnel_tilt: None,
             body_facing: 64,

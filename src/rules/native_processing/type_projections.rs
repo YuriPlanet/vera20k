@@ -108,7 +108,7 @@ impl ProcessedRulesLayers {
             .map(|member| {
                 (
                     member.native_stored_id.as_str(),
-                    &member.building_foundation,
+                    member.effective_foundation(),
                 )
             })
     }
@@ -656,6 +656,7 @@ impl ProcessedRulesLayers {
                     open_topped_anim: member.weapon.open_topped_anim.as_deref(),
                     attached_particle_system: member.weapon.attached_particle_system.as_deref(),
                     ares_bolt_particle_system: &member.weapon.ares_bolt_particle_system,
+                    prism_support: member.weapon.prism_support,
                     ares_ivan_bomb_warhead: &member.weapon.ares_ivan_bomb_warhead,
                     ares_abductor_anim: member.weapon.ares_abductor_anim.as_deref(),
                     ares_cursors: member.weapon.ares_cursors,

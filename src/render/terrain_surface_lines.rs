@@ -152,13 +152,15 @@ fn raster_draw(
                     let laser = matches!(wave.polygon, WavePolygon::Laser(_));
                     let operation = match wave.blend {
                         // Draw_Laser 7609E0's stock blend, which Ares
-                        // WaveClass_Draw2/Draw3 (10057000/10057040, hooks
-                        // 0x760BC2/0x760DE2) keep for disabled colours.
+                        // P1 WaveClass_Draw2/Draw3 (10057CB0/10057CF0,
+                        // hooks 0x760BC2/0x760DE2) keep for disabled colours.
                         WaveBlend::Native | WaveBlend::AresDisabled if laser => {
                             modify(crate::render::wave_geometry::WaveColor::STOCK_LASER)
                         }
                         WaveBlend::Native => operation,
                         WaveBlend::AresDisabled if sonic => operation,
+                        // P1 0x760286 -> 0x10057DC0 bypasses the stock
+                        // magnetic store even after 0x10057D80 returns 0.
                         WaveBlend::AresDisabled => return,
                         WaveBlend::Ares(color) => modify(color),
                     };

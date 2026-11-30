@@ -49,11 +49,8 @@ fn check_surface_conversion(ares: bool) {
         sim.object_ai_stage(Some(&rules));
     }
     let actor = sim.entities().get(id).unwrap();
-    assert_eq!(
-        sim.interner.resolve(actor.type_ref()),
-        if rules.ares() { "WATER" } else { "LAND" }
-    );
-    assert_eq!(actor.health.current(), if rules.ares() { 200 } else { 100 });
+    assert_eq!(sim.interner.resolve(actor.type_ref()), "WATER");
+    assert_eq!(actor.health.current(), 200);
     assert_eq!(actor.owner(), owner);
     assert_eq!(sim.entities().len(), 1);
     assert!(!actor.locomotor.as_ref().unwrap().is_powered());
@@ -99,10 +96,7 @@ fn check_surface_conversion(ares: bool) {
             .land_type = land.as_index();
         sim.object_ai_stage(Some(&rules));
         let actor = sim.entities().get(id).unwrap();
-        assert_eq!(
-            sim.interner.resolve(actor.type_ref()),
-            if rules.ares() { expected } else { "LAND" }
-        );
+        assert_eq!(sim.interner.resolve(actor.type_ref()), expected);
         assert_eq!(actor.owner(), owner);
         assert!(!actor.locomotor.as_ref().unwrap().is_powered());
         assert_eq!(sim.entities().len(), 1);

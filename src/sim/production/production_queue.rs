@@ -1094,14 +1094,9 @@ impl ExitProducer {
                 .houses
                 .get(&house)
                 .is_some_and(|house| !house.is_controlled_by_human(sim.session.rule_policy())),
-            // Ares 3.0 BuildingClass_KickOutUnit_ArmoryExitBug 10014100
-            // (hook 0x00444D26) tests `Hospital= || Armory=` here, so an
-            // Armory's trainee also takes the post.
-            hospital: if rules.ares_form() {
-                object.is_some_and(|object| object.hospital || object.armory())
-            } else {
-                object.is_some_and(|object| object.hospital)
-            },
+            // P1 BuildingClass_KickOutUnit_ArmoryExitBug (0x444D26 ->
+            // 0x10014690) tests both flags before resuming at 0x444D2C.
+            hospital: object.is_some_and(|object| object.hospital || object.armory()),
             factory: object.is_some_and(|object| object.has_factory()),
         })
     }

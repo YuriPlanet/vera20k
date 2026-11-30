@@ -10,8 +10,8 @@
 //! return value, happen here. Whether a caller tests the local player first is
 //! that caller's own rule: the Chronosphere's type-13 pair and trigger Action55
 //! have none.
-//! Type 5 is produced render-side by the radar object tracker
-//! (`TechnoClass::IdleAnimDispatch 0x0070DAD7`).
+//! Type 5 is produced by the radar object tracker (Techno 70DAD7).
+//! P1 70DA95 -> 100174F0 adds a local EVA request before the radar ping.
 
 use crate::util::time::{Duration, Instant};
 
@@ -320,6 +320,7 @@ pub(crate) struct ClientRadarEvents {
     last_cycle_at: Option<Instant>,
     last_advanced_frame: Option<u64>,
     suppress_until_baseline: bool,
+    sensor_speech_timers: [crate::sim::timer::CdTimer; 2],
 }
 
 impl Default for ClientRadarEvents {
@@ -332,13 +333,17 @@ impl Default for ClientRadarEvents {
             last_cycle_at: None,
             last_advanced_frame: None,
             suppress_until_baseline: true,
+            sensor_speech_timers: Default::default(),
         }
     }
 }
 
 impl ClientRadarEvents {
     pub fn reset_for_view_change(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            sensor_speech_timers: self.sensor_speech_timers,
+            ..Self::default()
+        };
     }
 
     /// RadarInit655B20 rebuilds the object tracker without deleting live
@@ -352,6 +357,7 @@ impl ClientRadarEvents {
     pub fn saved(&self) -> SavedRadarEvents {
         SavedRadarEvents {
             last_advanced_frame: self.last_advanced_frame,
+            sensor_speech_timers: self.sensor_speech_timers,
             events: self
                 .events
                 .iter()
@@ -417,12 +423,49 @@ impl ClientRadarEvents {
         Ok(Self {
             events,
             last_advanced_frame: saved.last_advanced_frame,
+            sensor_speech_timers: saved.sensor_speech_timers,
             ..Self::default()
         })
     }
 
     pub fn finish_baseline(&mut self) {
         self.suppress_until_baseline = false;
+    }
+
+    /// P1 100174F0 selects the speech from the visibility out-code.
+    /// 100172B0..10017300 checks the local Frame timer, starts it using
+    /// SpeedNormalize(trunc(minutes * 900)), then calls PlayEVA by name.
+    pub(super) fn sensor_speech(
+        &mut self,
+        out_code: u8,
+        frame: u32,
+        options: &crate::sim::game_options::GameOptions,
+        delays: [f64; 2],
+    ) -> Option<&'static str> {
+        if self.suppress_until_baseline {
+            return None;
+        }
+        let (slot, voice) = match out_code {
+            1 => (0, "EVA_CloakedUnitDetected"),
+            2 => (1, "EVA_SubterraneanUnitDetected"),
+            _ => return None,
+        };
+        let timer = &mut self.sensor_speech_timers[slot];
+        if timer.start_frame() != crate::sim::timer::PAUSED_START_FRAME
+            && timer.remaining(frame as i32) > 0
+        {
+            return None;
+        }
+        let raw_frames = (delays[slot] * 900.0).trunc();
+        // Negative or unrepresentable input cannot index the native
+        // SpeedNormalize short-delay table safely.
+        let frames = if (0.0..=f64::from(i32::MAX)).contains(&raw_frames) {
+            raw_frames as i32
+        } else {
+            0
+        };
+        timer.start(frame as i32, options.speed_normalize(frames));
+        Some(voice)
     }
 
     /// The tracker's type-5 feed. The first object scan after a load or view

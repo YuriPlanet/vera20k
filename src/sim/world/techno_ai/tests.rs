@@ -190,6 +190,37 @@ fn a_tank_behind_a_building_takes_the_behind_anim_until_it_leaves() {
     );
 }
 
+#[test]
+fn an_open_topped_passenger_behind_a_building_takes_no_marker() {
+    use crate::sim::passenger::PassengerRole;
+
+    let Some(rules) = retail_rules_with_bound_anims() else {
+        return;
+    };
+    assert!(!rules.ares());
+    let mut sim = Simulation::new();
+    sim.session.set_map_width_for_test(32);
+    sim.session.set_map_height_for_test(32);
+    sim.resolve_type_handles(&rules);
+    let rider = sim
+        .spawn_object("E1", "Americans", 10, 10, 0, &rules)
+        .unwrap();
+    let carrier = sim
+        .spawn_object("BFRT", "Americans", 11, 10, 0, &rules)
+        .unwrap();
+    hide(&mut sim, true, (10, 10));
+    for open_topped in [true, false] {
+        sim.substrate
+            .entities
+            .get_mut(rider)
+            .unwrap()
+            .set_passenger_role_for_test(PassengerRole::boarded_for_test(carrier, open_topped));
+        behind_indicator_step(&mut sim, rider, &rules);
+        let rider = sim.substrate.entities.get(rider).unwrap();
+        assert_eq!(rider.behind_anim().is_some(), !open_topped);
+    }
+}
+
 /// TechnoClass::AI's healer drops (`0x006FA9D8..0x006FAAEF`) in
 /// skirmish: a human house's medic lets go of an enemy (a target Yuri
 /// took over) and keeps an ally; a healing Unit lets go of an airborne

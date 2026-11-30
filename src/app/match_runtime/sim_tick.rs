@@ -2738,6 +2738,7 @@ fn finish_simulation_frame(
                             .in_game_options
                             .detail_level,
                         &mut state.match_state.match_presentation.detail.borrow_mut(),
+                        Some(sim.session().game_options().game_speed),
                     );
             }
             // Parity capture, if requested. The sim has already finalized all

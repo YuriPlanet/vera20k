@@ -141,9 +141,9 @@ pub(crate) fn ares_can_cull(
     condition_yellow: f64,
     scenario_rng: &mut crate::sim::rng::SimRng,
 ) -> bool {
-    let Some(combat) = warhead.ares_combat().filter(|_| warhead.culling) else {
+    if !warhead.culling {
         return false;
-    };
+    }
     let veterancy = f32::from_bits(attacker_veterancy.bits());
     let rank = if !(veterancy < 2.0) {
         2
@@ -152,7 +152,7 @@ pub(crate) fn ares_can_cull(
     } else {
         1
     };
-    let (below_health, chance) = combat.culling(rank);
+    let (below_health, chance) = warhead.culling_controls(rank);
     if below_health > 0 {
         let percent = X87::ftol_i32_low_masked(X87::mul(
             victim.ratio(victim_strength),
@@ -193,6 +193,9 @@ pub(super) trait ObjectHealthHost {
     /// Ares ObjectClass_ReceiveDamage_Culling (10053A10): whether a positive
     /// packet culls the object (CanCull 10052590, which may draw).
     fn culls(&mut self) -> bool {
+        false
+    }
+    fn has_authored_damage_events(&self) -> bool {
         false
     }
     fn invoke(&mut self, callback: HealthCallback);
@@ -389,7 +392,7 @@ pub(super) fn commit(
         host.object()
             .is_some_and(|target| target.lifecycle.object_alive())
     }
-    // Ares 3.0 ObjectClass_ReceiveDamage_Trigger (100505A0, hook 0x5F57B5)
+    // Ares 3.0p1 ObjectClass_ReceiveDamage_Trigger (10051250, hook 0x5F57B5)
     // raises 6 and 44 also without an attacker, then 84 and 83 (attacked or
     // destroyed by House / by anybody) on every hit the object survives so
     // far, each only while it is still alive.
@@ -407,7 +410,7 @@ pub(super) fn commit(
             with_source: true,
         });
     }
-    if ares {
+    if ares || host.has_authored_damage_events() {
         for kind in [84, 83] {
             if !alive(host) {
                 break;

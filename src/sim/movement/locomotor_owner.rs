@@ -16,6 +16,7 @@
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::world::FrameEffects;
 
 /// The Unit setter's Drive for a Teleporter (`0x007425E6..0x0074277E`): the
 /// Chrono Miner stays a Teleport unit while a Drive drives it. An active
@@ -216,6 +217,56 @@ impl crate::sim::world::Simulation {
             }
         }
         ended.restored
+    }
+
+    /// P1 conductAbduction 0x10055983..0x100559E6 clears movement and
+    /// restores the physical cell mark before the later Techno Limbo.
+    pub(crate) fn prepare_abductee_locomotor_removal(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        use super::ground_pose::object_get_coords;
+        use crate::sim::components::DriveCoord;
+        let _ = self.force_track(id, -1, DriveCoord { x: 0, y: 0, z: 0 }, rules, registry, effects);
+        let Some(entity) = self.substrate.entities.get(id) else {
+            return;
+        };
+        let coords = object_get_coords(entity, self.resolved_terrain.as_ref());
+        self.locomotor_mark_all_occupation_bits(id, false, rules.ares_form());
+        Self::object_raw_receiver_at(
+            &mut self.substrate,
+            &self.path_grid,
+            &self.resolved_terrain,
+            id,
+            coords,
+            true,
+            rules.ares_form(),
+        );
+    }
+
+    /// P1 0x10055AB0..0x10055C28 forcibly ends each active piggyback
+    /// without Is_Ok_To_End, links a fresh locomotor of the type's class,
+    /// then clears any lift flags that survived the End_Piggyback calls.
+    pub(crate) fn reset_abductee_locomotor(&mut self, id: u64, rules: &RuleSet) {
+        while self.substrate.entities.get(id).is_some_and(|entity| {
+            entity.locomotor.as_ref().is_some_and(|active| active.piggyback().is_some())
+        }) && self.end_admitted_piggyback(id, rules)
+        {}
+        let Some(object) = self.substrate.entities.get(id)
+            .and_then(|entity| self.interner.object_type(entity.type_ref(), rules))
+        else {
+            return;
+        };
+        let frame = self.session.binary_frame();
+        if let Some(entity) = self.substrate.entities.get_mut(id) {
+            entity.locomotor = Some(super::locomotor::LocomotorState::from_object_type(object, frame));
+            if entity.lift.end() {
+                entity.foot_occupation_enabled.suspend();
+            }
+        }
     }
 
     /// The active locomotor's `Mark_All_Occupation_Bits(mode)` (ILocomotion

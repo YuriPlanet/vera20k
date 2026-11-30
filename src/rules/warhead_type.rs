@@ -552,6 +552,14 @@ impl WarheadType {
         self.ares.as_ref().map(|ares| ares.combat())
     }
 
+    /// P1's rank fields retain their constructor defaults without rank keys.
+    pub(crate) fn culling_controls(&self, rank: usize) -> (i32, i32) {
+        self.ares_combat().map_or_else(
+            || crate::rules::ares_warhead::WarheadCombatRules::default().culling(rank),
+            |combat| combat.culling(rank),
+        )
+    }
+
     pub(crate) fn nuke_impact_settings(&self) -> (Option<i32>, Option<&str>, bool) {
         self.builtin_nuke_impact_settings()
             .or_else(|| {

@@ -53,11 +53,15 @@ use crate::rules::sound_ini::{EvaRegistry, SoundRegistry};
 #[derive(Debug)]
 pub(crate) enum NativeLangRuleSource {
     Prevalidated(IniFile),
-    Selected(crate::rules::retail_sources::SelectedIni),
+    Selected {
+        startup: crate::rules::retail_sources::SelectedIni,
+        after_clear: Option<crate::rules::retail_sources::SelectedIni>,
+        iterator_count: i32,
+    },
     SelectionFailed(String),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 enum NativeLangRuleRead {
     Absent,
     Accepted(IniFile),
@@ -71,35 +75,66 @@ enum NativeLangRuleRead {
     SelectionFailed,
 }
 
+fn scenario_ini_views_digest(existing: &IniFile, ordinary: Option<&IniFile>) -> String {
+    let existing = existing.multiplayer_digest();
+    let Some(ordinary) = ordinary.map(IniFile::multiplayer_digest) else {
+        return existing;
+    };
+    if ordinary == existing {
+        return existing;
+    }
+    let mut bytes = b"VERA20k scenario INI numbering v1\0".to_vec();
+    bytes.extend_from_slice(existing.as_bytes());
+    bytes.extend_from_slice(ordinary.as_bytes());
+    crate::util::sha256::sha256_hex(&bytes)
+}
+
 impl NativeLangRuleSource {
     fn read_for_process(&self) -> NativeLangRuleRead {
+        self.read_with_numbering(false)
+    }
+
+    fn read_with_numbering(&self, after_clear_classes: bool) -> NativeLangRuleRead {
         match self {
             Self::Prevalidated(ini) => NativeLangRuleRead::Accepted(ini.clone()),
-            Self::Selected(selected) => {
-                match selected
-                    .physical_ini
-                    .verify_digest(selected.source.payload_len)
-                {
-                    DigestVerification::Empty => NativeLangRuleRead::Accepted(selected.ini.clone()),
-                    DigestVerification::Valid => {
-                        let mut ini = selected.ini.clone();
-                        ini.remove_digest_for_checked_load();
-                        NativeLangRuleRead::Accepted(ini)
-                    }
-                    DigestVerification::Missing | DigestVerification::Invalid => {
-                        NativeLangRuleRead::DigestRejected
-                    }
-                    DigestVerification::Indeterminate => NativeLangRuleRead::DigestIndeterminate,
-                }
+            Self::Selected {
+                startup,
+                after_clear,
+                ..
+            } => {
+                let selected = if after_clear_classes {
+                    after_clear.as_ref().unwrap_or(startup)
+                } else {
+                    startup
+                };
+                Self::verify_selected(selected)
             }
             Self::SelectionFailed(_) => NativeLangRuleRead::SelectionFailed,
+        }
+    }
+
+    fn verify_selected(selected: &crate::rules::retail_sources::SelectedIni) -> NativeLangRuleRead {
+        match selected
+            .physical_ini
+            .verify_digest(selected.source.payload_len)
+        {
+            DigestVerification::Empty => NativeLangRuleRead::Accepted(selected.ini.clone()),
+            DigestVerification::Valid => {
+                let mut ini = selected.ini.clone();
+                ini.remove_digest_for_checked_load();
+                NativeLangRuleRead::Accepted(ini)
+            }
+            DigestVerification::Missing | DigestVerification::Invalid => {
+                NativeLangRuleRead::DigestRejected
+            }
+            DigestVerification::Indeterminate => NativeLangRuleRead::DigestIndeterminate,
         }
     }
 
     fn source_ini(&self) -> Option<&IniFile> {
         match self {
             Self::Prevalidated(ini) => Some(ini),
-            Self::Selected(selected) => Some(&selected.ini),
+            Self::Selected { startup, .. } => Some(&startup.ini),
             Self::SelectionFailed(_) => None,
         }
     }
@@ -317,11 +352,19 @@ pub struct NativeScenarioRulesLoad {
     receipt: NativeScenarioRulesReceipt,
 }
 
+/// LANGRULE's physical digest verdict and numbered campaign view, selected
+/// after the basename INI and MISSIONMD for one loading attempt.
+pub struct NativeCampaignLangRuleRead(NativeLangRuleRead);
+
 /// The mutually exclusive native pre-reset family and its optional source.
 /// Campaigns use a basename INI and never a multiplayer mode override.
 pub enum NativeScenarioRulesPrefix<'a> {
     NonCampaign(Option<&'a IniFile>),
     Campaign(Option<&'a IniFile>),
+    NumberedCampaign {
+        named: Option<&'a IniFile>,
+        langrule: &'a NativeCampaignLangRuleRead,
+    },
     /// Admitted generated .SED route: Full_Init's saved DL skips ClearClasses.
     RandomMap(Option<&'a IniFile>),
     /// Ordinary E_multi already ran before the first loading frame. Consume
@@ -518,7 +561,7 @@ impl NativeRulesProcessOwner {
             .registry_state();
         let mut files = Vec::new();
         for (_, _, _, _, _, country) in state.country_projection() {
-            let Some(flag) = country.presentation().flag.as_deref() else {
+            let Some(flag) = country.flag_surface(self.reads_ares_way()) else {
                 continue;
             };
             if !files
@@ -602,9 +645,8 @@ impl NativeRulesProcessOwner {
             .unwrap_or_default()
     }
 
-    /// `Game_GetFlagSurface @ 0x1001DCE0` for a shell HouseType country index:
-    /// that country's `File.Flag`, or the `rani.pcx` null-surface branch when
-    /// the file is cleared. `None` when no Country holds that index.
+    /// File candidate for Ares 3.0p1 `Game_GetFlagSurface` (hook `0x4E3562`).
+    /// An unconfigured stock-way country still uses the stock lookup.
     pub fn country_flag_surface(&self, index: u16) -> Option<&str> {
         let id = self.country_name(i32::from(index))?;
         let state = self
@@ -615,13 +657,7 @@ impl NativeRulesProcessOwner {
         state
             .country_projection()
             .find(|(candidate, ..)| candidate.eq_ignore_ascii_case(id))
-            .map(|(_, _, _, _, _, country)| {
-                country
-                    .presentation()
-                    .flag
-                    .as_deref()
-                    .unwrap_or(crate::rules::ruleset::STOCK_UNKNOWN_INSIGNIA)
-            })
+            .and_then(|(_, _, _, _, _, country)| country.flag_surface(self.reads_ares_way()))
     }
 
     pub fn country_name(&self, index: i32) -> Option<&str> {
@@ -638,6 +674,18 @@ impl NativeRulesProcessOwner {
         self.sources.ships_ares
     }
 
+    /// A cold launch only needs its early Country picture when this root
+    /// will provide the extension settings (P1 1001CB46).
+    pub fn uses_country_loading_art(&self) -> bool {
+        if self.reads_ares_way() {
+            return true;
+        }
+        let root = self.scenario_root();
+        root.section_names().into_iter().any(|name| {
+            root.section(name).is_some_and(crate::rules::country_loading::AresCountryLoading::has_loading_keys)
+        })
+    }
+
     /// Ares loading hooks read the actual retained Country before Full_Init
     /// destroys the registry. Consumers clone this view once per loading attempt.
     pub fn country_loading(
@@ -650,7 +698,10 @@ impl NativeRulesProcessOwner {
             .registry_state()
             .country_projection()
             .nth(usize::from(index.0))
-            .map(|(_, _, _, side, _, country)| (country.loading(), side))
+            .and_then(|(_, _, _, side, _, country)| {
+                let loading = country.loading();
+                (self.reads_ares_way() || loading.authored()).then_some((loading, side))
+            })
     }
 
     /// Ares1002FB80 reads the retained Country's Side then Country directly
@@ -816,6 +867,118 @@ impl NativeRulesProcessOwner {
         ]
     }
 
+    /// The same mode parser serves Full_Init and the mode's network rules
+    /// fingerprint. P1 0x668AE4 reads LANGRULE after the ordinary ClearClasses
+    /// reset before the selected mode reader at 0x668BA0.
+    pub fn select_ordinary_scenario_mode(
+        &self,
+        assets: &crate::assets::asset_manager::AssetManager,
+        name: Option<&str>,
+    ) -> Result<Option<IniFile>, String> {
+        crate::rules::retail_sources::select_mode_ini_numbered(
+            assets,
+            name,
+            self.ordinary_scenario_mode_start(),
+        )
+    }
+
+    /// Read campaign LANGRULE after the early Full_Init INI files.
+    /// 0x686D25 reads the basename INI and 0x686D7A reads MISSIONMD.
+    /// 0x668AE4 later reads LANGRULE again after those keys were numbered.
+    pub fn select_campaign_langrule(
+        &self,
+        assets: &crate::assets::asset_manager::AssetManager,
+        sequence: &mut crate::rules::retail_sources::FullInitIniSequence,
+    ) -> Result<NativeCampaignLangRuleRead, String> {
+        let Some(NativeLangRuleSource::Selected {
+            startup,
+            iterator_count,
+            ..
+        }) = &self.sources.langrule
+        else {
+            return Ok(NativeCampaignLangRuleRead(self.read_langrule_for_process()));
+        };
+        if *iterator_count == 0 || sequence.next_iterator_key == 0 {
+            sequence.next_iterator_key = sequence.next_iterator_key.wrapping_add(*iterator_count);
+            return Ok(NativeCampaignLangRuleRead(
+                self.sources
+                    .langrule
+                    .as_ref()
+                    .map_or(NativeLangRuleRead::Absent, |source| {
+                        source.read_with_numbering(true)
+                    }),
+            ));
+        }
+        let selected = sequence.select(assets, &startup.source.logical_name)?;
+        crate::rules::retail_sources::validate_numbered_ini_replay(startup, &selected)?;
+        Ok(NativeCampaignLangRuleRead(
+            NativeLangRuleSource::verify_selected(&selected),
+        ))
+    }
+
+    /// Full_Init 0x6879FF calls 0x4ACE70; a physically loaded theater INI
+    /// reaches ReadCCFile at 0x545530. TMCJ4F's 0x687B66 read follows it.
+    /// Same-theater native reuse can skip 0x545530. The ordinary loader starts
+    /// this sequence after LANGRULE and the mode and advances it over the
+    /// theater snapshot it actually read.
+    pub fn ordinary_scenario_post_mode_ini_sequence(
+        &self,
+        mode: Option<&IniFile>,
+    ) -> crate::rules::retail_sources::FullInitIniSequence {
+        let language_count = self.ordinary_scenario_mode_start();
+        let mode_suppressed = match &self.sources.langrule {
+            Some(NativeLangRuleSource::Selected {
+                startup,
+                after_clear,
+                ..
+            }) => {
+                let selected = after_clear.as_ref().unwrap_or(startup);
+                matches!(
+                    selected
+                        .physical_ini
+                        .verify_digest(selected.source.payload_len),
+                    DigestVerification::Indeterminate
+                        | DigestVerification::Missing
+                        | DigestVerification::Invalid
+                )
+            }
+            _ => false,
+        };
+        let after_mode = if mode_suppressed {
+            language_count
+        } else {
+            mode.map_or(language_count, IniFile::next_iterator_key)
+        };
+        crate::rules::retail_sources::FullInitIniSequence::starting_at(after_mode)
+    }
+
+    fn ordinary_scenario_mode_start(&self) -> i32 {
+        match &self.sources.langrule {
+            Some(NativeLangRuleSource::Selected { iterator_count, .. }) => *iterator_count,
+            _ => 0,
+        }
+    }
+
+    /// The room also admits generated matches, which retain standalone mode
+    /// numbering. Bind both outcomes if they differ, keeping the existing
+    /// hash for sources whose numbering has no effect.
+    pub fn multiplayer_scenario_mode_digest(
+        &self,
+        assets: &crate::assets::asset_manager::AssetManager,
+        name: &str,
+    ) -> Result<Option<String>, String> {
+        let mode = crate::rules::retail_sources::select_mode_ini(assets, Some(name))?;
+        let Some(mode) = mode else {
+            return Ok(None);
+        };
+        let ordinary = if self.ordinary_scenario_mode_start() == 0 {
+            None
+        } else {
+            self.select_ordinary_scenario_mode(assets, Some(name))?
+        };
+        Ok(Some(scenario_ini_views_digest(&mode, ordinary.as_ref())))
+    }
+
     /// Multiplayer agreement follows the frozen process sources, including
     /// LANGRULE. Reopening those files would hash different state from the
     /// sources Full_Init686B20 actually consumes. The root is digested as
@@ -823,10 +986,17 @@ impl NativeRulesProcessOwner {
     pub fn multiplayer_source_digests(&self) -> [Option<String>; 3] {
         [
             Some(self.scenario_root().multiplayer_digest()),
-            self.sources
-                .langrule
-                .as_ref()
-                .and_then(|source| source.source_ini().map(IniFile::multiplayer_digest)),
+            self.sources.langrule.as_ref().and_then(|source| {
+                let startup = source.source_ini()?;
+                let ordinary = match source {
+                    NativeLangRuleSource::Selected {
+                        after_clear: Some(reset),
+                        ..
+                    } => Some(&reset.ini),
+                    _ => None,
+                };
+                Some(scenario_ini_views_digest(startup, ordinary))
+            }),
             Some(self.sources.fixed_art.multiplayer_digest()),
         ]
     }
@@ -1241,6 +1411,17 @@ impl NativeRulesProcessOwner {
         F: FnOnce(RuleSet) -> T,
     {
         let clear_classes = !matches!(&prefix, NativeScenarioRulesPrefix::RandomMap(_));
+        let regular_noncampaign = matches!(
+            &prefix,
+            NativeScenarioRulesPrefix::NonCampaign(_)
+                | NativeScenarioRulesPrefix::PreparedNonCampaign { .. }
+        );
+        let numbered_campaign_langrule = match &prefix {
+            NativeScenarioRulesPrefix::NumberedCampaign { langrule, .. } => {
+                Some(langrule.0.clone())
+            }
+            _ => None,
+        };
         let (pre_reset_trace, mode_rules_override) = match prefix {
             NativeScenarioRulesPrefix::NonCampaign(mode)
             | NativeScenarioRulesPrefix::RandomMap(mode) => {
@@ -1257,7 +1438,8 @@ impl NativeRulesProcessOwner {
                 self.take_prepared_noncampaign_trace(preparation),
                 mode_rules_override,
             ),
-            NativeScenarioRulesPrefix::Campaign(named) => {
+            NativeScenarioRulesPrefix::Campaign(named)
+            | NativeScenarioRulesPrefix::NumberedCampaign { named, .. } => {
                 let state = self.take_pre_reset_state(true);
                 let trace = match process_native_campaign_rules_prepass(
                     state,
@@ -1279,7 +1461,14 @@ impl NativeRulesProcessOwner {
         };
         let (pre_reset_events, pre_reset_super_count, pre_reset_state) =
             pre_reset_trace.into_parts();
-        let langrule = self.read_langrule_for_process();
+        let langrule = numbered_campaign_langrule.unwrap_or_else(|| {
+            self.sources
+                .langrule
+                .as_ref()
+                .map_or(NativeLangRuleRead::Absent, |source| {
+                    source.read_with_numbering(regular_noncampaign)
+                })
+        });
         let skip_root_color_add_and_mode = matches!(
             langrule,
             NativeLangRuleRead::DigestRejected | NativeLangRuleRead::DigestIndeterminate

@@ -471,3 +471,36 @@ fn initial_unknown_type_keeps_provider_trigger_and_saved_click_lifecycle() {
     assert!(sim.sound_events.is_empty());
     assert_eq!(sim.rng_state(), rng);
 }
+
+/// Ares 3.0p1 provider status 0x10039B7D..0x10039BB6 checks Operator cargo.
+#[test]
+fn builtin_operator_holds_a_stock_super_weapon_until_boarding() {
+    use crate::sim::passenger::{BoardingArm, board_passenger};
+
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[InfantryTypes]\n0=OP\n[BuildingTypes]\n0=NAMISL\n\
+         [OP]\nStrength=100\n[NAMISL]\nStrength=1000\nSuperWeapon=NukeSpecial\n\
+         Operator=OP\nInfantryAbsorb=yes\nPassengers=1\nSizeLimit=1\n\
+         [SuperWeaponTypes]\n0=NukeSpecial\n\
+         [NukeSpecial]\nType=MultiMissile\nRechargeTime=10\nIsPowered=yes\n",
+    ))
+    .unwrap();
+    assert!(!rules.ares());
+    let mut sim = Simulation::with_seed(0);
+    let owner = sim.intern("Americans");
+    sim.houses.register(HouseState::new(owner, 0, None, true, 0, 10));
+    let sw = sim.intern("NukeSpecial");
+    sim.super_weapons.map_mut_for_test().entry(owner).or_default()
+        .insert(sw, SuperWeaponInstance::new(sw, owner, 0));
+    let silo = sim.spawn_object("NAMISL", "Americans", 10, 10, 0, &rules).unwrap();
+    let operator = sim.spawn_object("OP", "Americans", 9, 10, 0, &rules).unwrap();
+    grant_provided_supers(&mut sim, &rules, owner);
+    assert!(sim.super_weapons[&owner][&sw].is_suspended);
+    assert!(board_passenger(
+        &mut sim, &rules, operator, silo, BoardingArm::InfantryBuilding, None,
+        &mut FrameEffects::default(),
+    ));
+    update_owned_supers(&mut sim, &rules, owner, &mut FrameEffects::default());
+    assert!(!sim.super_weapons[&owner][&sw].is_suspended);
+}

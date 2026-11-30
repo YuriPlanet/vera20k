@@ -122,7 +122,7 @@ impl Simulation {
             .ok_or("Scatter lost its infantryman")?;
         // Ares InfantryClass_Scatter1004CC60 (hook51D0DD): a Deactivated
         // infantryman returns before the Doing test.
-        if rules.ares_form() && infantry.deactivated.is_offline() {
+        if infantry.deactivated.is_offline() && self.uses_extended_deactivation(infantry, rules) {
             return Ok(false);
         }
         let doing = infantry

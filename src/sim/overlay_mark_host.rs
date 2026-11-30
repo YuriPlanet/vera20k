@@ -277,7 +277,7 @@ impl OverlayMarkHost for SimulationMarkHost<'_> {
         let (x, y) = self.coord(anchor);
         let registry = self.registry;
         self.sim.with_wall_host(self.rules, |grid, terrain, host| {
-            crate::sim::overlay_grid::refresh_wall_neighborhood_with_host(
+            let _ = crate::sim::overlay_grid::refresh_wall_neighborhood_with_host(
                 grid,
                 registry,
                 Some(terrain),

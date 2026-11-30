@@ -137,7 +137,7 @@ pub enum DeathAnimFollowUp {
     },
     /// BuildingClass::DestructionEffects' frozen GetRemapColour result
     /// (`0x00441D37..0x00441D41`). Original441D2F requires a custom group;
-    /// Ares441D25 ->441D37 assigns the result for ordinary types as well.
+    /// P1 0x441D25 -> 0x1005D150 -> 0x441D37 assigns the ordinary result.
     ///
     /// RESIDUAL: AnimClass::Save (`0x004253B0`) finds no global index for
     /// this scheme, so Load (`0x00425280`) regenerates the palette by name and
@@ -567,13 +567,7 @@ impl Simulation {
     ) {
         // 1. `0x004415F9..0x00441617`.
         self.clear_building_damage_fire_slots(building_id, rules);
-        // Ares 3.0 10015A90 (hook 0x0044161C): the destroyed building shows
-        // its production to nobody (`sim::spy_infiltration`).
-        if rules.ares()
-            && let Some(building) = self.substrate.entities.get_mut(building_id)
-        {
-            building.seldom.ares.display_production_to.clear();
-        }
+        self.clear_destroyed_building_spy_intelligence(building_id, rules);
         // Ares Destroy_SensorArray10016CA0 (hook4416A2) removes an active
         // sensor array ahead of the gap and RevealToAll steps.
         if rules.ares() {
@@ -584,6 +578,7 @@ impl Simulation {
                 Some(rules.overlay_registry()),
             );
         }
+        self.clear_cloak_generator(building_id, rules, Some(rules.overlay_registry()), effects);
         let Some(entity) = self.substrate.entities.get(building_id) else {
             return;
         };
@@ -736,13 +731,12 @@ impl Simulation {
             }
         }
 
-        // 10. Ares 3.0 BuildingClass_Destroy_Refinery (10023DA0, hook
+        // 10. Ares 3.0p1 BuildingClass_Destroy_Refinery (100248C0, hook
         // 0x441B30) replaces the stock spill to 0x441C0C: the store leaves
         // the building and House, spilling with TiberiumSpill
-        // (`sim::ares_tiberium_storage`), when the money takes its Ares form
-        // (`RuleSet::ares_form`), as everything that fills the store. The
+        // (`sim::ares_tiberium_storage`), when storage is enabled. The
         // stock spill has no store to read without it.
-        if rules.ares_form() {
+        if rules.tiberium_storage_enabled() {
             self.ares_destroy_refinery_storage(building_id, rules, effects);
         }
 
@@ -789,21 +783,18 @@ impl Simulation {
                 },
                 0,
             );
-            // Ares441D25 ->441D37 removes the DF0 gate, not the assignment.
-            // GetRemapColour705D70 selects the actual loaded group, else the
-            // house's ordinary scheme. TerrainPalette belongs to body DrawSHP
-            // and does not alter this result. Freeze the resource identity now.
+            // P1 0x441D25 -> 0x1005D150 -> 0x441D37 bypasses the
+            // custom-group admission gate. GetRemapColour 0x705D70
+            // chooses the loaded group or the ordinary house scheme.
             let remap = if let Some(name) = rules.loaded_custom_palette_name(object) {
-                Some(crate::sim::anim_class::AnimRemap::ExtraBuildingScheme {
+                crate::sim::anim_class::AnimRemap::ExtraBuildingScheme {
                     house: owner,
                     palette: self.interner.intern(name),
-                })
-            } else if rules.ares() {
-                Some(crate::sim::anim_class::AnimRemap::House(owner))
+                }
             } else {
-                None
+                crate::sim::anim_class::AnimRemap::House(owner)
             };
-            let follow_up = remap.map(DeathAnimFollowUp::Remap);
+            let follow_up = Some(DeathAnimFollowUp::Remap(remap));
             self.emit_death_anim(rules, anims, anim, DeathAnimSpawn { follow_up, ..spawn });
         }
         // 14. `0x00441D69..0x00441EF6`: one `DestroyParticleSystems=` Smoke

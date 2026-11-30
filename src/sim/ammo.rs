@@ -97,7 +97,7 @@ impl TechnoAmmo {
 
     /// TechnoClass::DecreaseAmmo70D670, virtual+390: only positive counts
     /// debit. Aircraft overrides the slot with RET41B900 at the caller.
-    /// Ares100441F0 calls the same DecreaseAmmo slot once per positive
+    /// Ares 3.0p1 10044CD0 calls the same DecreaseAmmo slot once per positive
     /// weapon Ammo. Its closed form preserves negative/unlimited counts.
     pub(crate) fn decrease_by(&mut self, amount: i32) {
         if self.current > 0 && amount > 0 {
@@ -132,7 +132,7 @@ impl TechnoAmmo {
         self.current = self.current.wrapping_add(1);
     }
 
-    /// Ares TechnoClass_Reload_ReloadAmount (Ares.dll 10047A70, hook
+    /// Ares 3.0p1 TechnoClass_Reload_ReloadAmount (100486C0, hook
     /// 0x6FB05B) in place of Reload's one round: add `amount` (negative
     /// removes), then a negative count is zero and the type's `Ammo=` caps it.
     pub(crate) fn reload_rounds(&mut self, amount: i32, type_ammo: i32) {

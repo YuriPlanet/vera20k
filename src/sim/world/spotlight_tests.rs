@@ -237,7 +237,10 @@ fn shared_ids_logic_snapshot_and_parent_limbo_retire_the_independent_child() {
 }
 
 fn map(event: i32, action: i32, value: i32) -> crate::map::map_file::MapFile {
-    crate::map::map_file::MapFile::from_bytes(format!("[Map]\nTheater=TEMPERATE\nSize=0,0,2,1\nLocalSize=0,0,2,1\n[IsoMapPack5]\n1=DwALABwBAAIA/////wAAABEAAA==\n[Basic]\nNewINIFormat=4\n[Triggers]\nT=Neutral,<none>,Light,0,1,1,1,0\nU=Neutral,<none>,Other,0,1,1,1,0\n[Events]\nT=1,{event},0,0\nU=1,35,0,0\n[Actions]\nT=1,{action},0,{value},0,0,0,0,A\nU=1,56,0,1,0,0,0,0,A\n[Tags]\nTAG=0,Light,T\nOTHER=0,Other,U\n[VariableNames]\n0=Seen,0\n1=Other,0\n").as_bytes()).unwrap()
+    // Event 66 also answers true to the earlier 35, so its Tag must repeat
+    // to observe the separate event 66 raise after that first callback.
+    let repeat = if event == 66 { 2 } else { 0 };
+    crate::map::map_file::MapFile::from_bytes(format!("[Map]\nTheater=TEMPERATE\nSize=0,0,2,1\nLocalSize=0,0,2,1\n[IsoMapPack5]\n1=DwALABwBAAIA/////wAAABEAAA==\n[Basic]\nNewINIFormat=4\n[Triggers]\nT=Neutral,<none>,Light,0,1,1,1,0\nU=Neutral,<none>,Other,0,1,1,1,0\n[Events]\nT=1,{event},0,0\nU=1,35,0,0\n[Actions]\nT=1,{action},0,{value},0,0,0,0,A\nU=1,56,0,1,0,0,0,0,A\n[Tags]\nTAG={repeat},Light,T\nOTHER=0,Other,U\n[VariableNames]\n0=Seen,0\n1=Other,0\n").as_bytes()).unwrap()
 }
 fn init(sim: &mut Simulation, map: &crate::map::map_file::MapFile) {
     sim.initialize_trigger_definitions(
@@ -299,12 +302,13 @@ fn spotlight_action52_counts_only_matching_live_trigger_buildings_and_keeps_full
     }
 }
 #[test]
-fn spotlight_event35_uses_child_ground_lists_mode_gate_and_synchronous_tag_action() {
-    for (mode, layer, offset, seen) in [
-        (1, MovementLayer::Ground, 0, true),
-        (1, MovementLayer::Bridge, 0, false),
-        (2, MovementLayer::Ground, 0, false),
-        (1, MovementLayer::Ground, 300, false),
+fn spotlight_events_use_child_ground_lists_mode_gate_and_synchronous_tag_actions() {
+    for (event, mode, layer, offset, seen) in [
+        (35, 1, MovementLayer::Ground, 0, true),
+        (35, 1, MovementLayer::Bridge, 0, false),
+        (35, 2, MovementLayer::Ground, 0, false),
+        (35, 1, MovementLayer::Ground, 300, false),
+        (66, 1, MovementLayer::Ground, 0, true),
     ] {
         let rules = rules();
         let mut sim = Simulation::with_seed(8);
@@ -353,7 +357,7 @@ fn spotlight_event35_uses_child_ground_lists_mode_gate_and_synchronous_tag_actio
             None,
             crate::sim::occupancy::CellListInsertion::PrependNonBuilding,
         );
-        let map = map(35, 56, 0);
+        let map = map(event, 56, 0);
         init(&mut sim, &map);
         sim.attach_object_trigger_tag(p, Some("TAG"));
         sim.set_spotlight_behavior(id, mode);
@@ -372,6 +376,12 @@ fn spotlight_event35_uses_child_ground_lists_mode_gate_and_synchronous_tag_actio
                 .iter()
                 .any(|&(_, kind)| kind == 35),
             seen
+        );
+        assert_eq!(
+            sim.tag_dispatch_trace_for_test()
+                .iter()
+                .any(|&(_, kind)| kind == 66),
+            event == 66 && seen
         );
     }
 }

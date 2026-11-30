@@ -151,6 +151,11 @@ impl RuleSet {
         self.type_handle(id).map(|h| self.object_by_handle(h))
     }
 
+    pub fn fake_of_type(&self, object: &ObjectType) -> Option<&ObjectType> {
+        let reference = object.techno_combat().fake_of()?;
+        self.object_in_category(reference.category, &reference.id)
+    }
+
     /// Cameo10034E75/10034F3F and SPECIAL_PLACE10038EB9 use the same
     /// retained flag. Expose the fact without exporting mutable SWExt state.
     pub fn super_weapon_uses_ai_targeting(&self, id: &str) -> bool {
@@ -560,6 +565,18 @@ impl RuleSet {
     /// ordered Rules pass the warheads' debris), and when a copy takes its
     /// own serial.
     pub(super) fn resolve_handles(&mut self) {
+        // 0x46546A..0x4654AB uses the greatest signed BuildingType+1707,
+        // not just active emitters' radii. Stock need not allocate the mask.
+        let buildings = || self.object_list.iter().filter(|object| object.category == ObjectCategory::Building);
+        self.cloak_generator_mask_width = if buildings().any(|object| object.cloak_generator) {
+            buildings()
+                .filter_map(|object| u8::try_from(object.cloak_radius_in_cells).ok())
+                .max()
+                .filter(|&radius| radius != 0)
+                .map(|radius| radius + 16)
+        } else {
+            None
+        };
         let resolve = |id: Option<&str>| id.and_then(|id| self.weapon_handle(id));
         let resolved: Vec<TypeWeapons> = self
             .object_list
@@ -846,6 +863,20 @@ impl RuleSet {
         self.ares || self.builtin_emp
     }
 
+    /// At least one projected type requires an operator in this scenario.
+    #[inline]
+    pub fn operators_enabled(&self) -> bool {
+        self.builtin_operator
+    }
+
+    pub(crate) fn cloak_generator_mask_width(&self) -> Option<u8> {
+        self.cloak_generator_mask_width
+    }
+
+    pub(crate) fn prism_forwarding_enabled(&self) -> bool {
+        self.ares || self.builtin_prism_forwarding
+    }
+
     /// Whether Phobos plays in this game: its Rules layers or map hold a key
     /// of a Phobos piece that runs in every build, or the build has the
     /// `phobos` feature (`rules::phobos_switch`). Sim and presentation read
@@ -874,6 +905,22 @@ impl RuleSet {
     /// these until loading reads its Rules the Ares way.
     pub fn ares_form(&self) -> bool {
         self.reads_ares_way
+    }
+
+    pub(crate) fn uses_surface_type_conversion(&self) -> bool {
+        self.uses_surface_type_conversion
+    }
+
+    /// Map events 87 and 88 observe the same KeepAlive registration counts as
+    /// Ares. Stock victory and defeat retain their original rules.
+    pub(crate) fn tracks_keep_alive(&self) -> bool {
+        self.ares_form() || self.uses_keep_alive_events
+    }
+
+    /// The House ledger is shared by a full Ares game and a stock-way game
+    /// with an explicit `Refinery.UseStorage=yes` building.
+    pub fn tiberium_storage_enabled(&self) -> bool {
+        self.ares_form() || self.builtin_tiberium_storage
     }
 
     /// Resolve one retained palette request. Ares715857->715876 removes

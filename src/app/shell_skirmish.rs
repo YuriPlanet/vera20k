@@ -316,18 +316,11 @@ impl App {
             return false;
         };
 
-        // Ares' country flags join the atlas when Ares.dll is loaded (the
-        // game is read the Ares way).
-        let ares = state.process_assets.reads_ares_way();
-        let extra_flags = if ares {
-            state
-                .process_assets
-                .native_rules()
-                .map(|rules| rules.country_flag_files())
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+        let extra_flags = state
+            .process_assets
+            .native_rules()
+            .map(|rules| rules.country_flag_files())
+            .unwrap_or_default();
         let dialog_background = state.frontend.shell_dialog_background.clone();
         let started = crate::util::time::Instant::now();
         state.frontend.skirmish_shell_chrome =

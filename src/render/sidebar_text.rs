@@ -35,9 +35,12 @@ pub fn side_highlight_color(theme: SidebarTheme) -> [f32; 3] {
 /// from radar/chrome art or a UI-theme palette.
 pub fn native_radar_outline_color(theme: SidebarTheme) -> [f32; 3] {
     let source = side_highlight_color(theme);
-    let to_byte = |channel: f32| (channel * 255.0).round() as u8;
+    packed_sidebar_tint(source.map(|channel| (channel * 255.0).round() as u8))
+}
+
+pub(crate) fn packed_sidebar_tint(source: [u8; 3]) -> [f32; 3] {
     let format = super::native_surface_format::RGB565;
-    let [red, green, blue] = format.unpack_rgb8(format.pack_rgb8(source.map(to_byte)));
+    let [red, green, blue] = format.unpack_rgb8(format.pack_rgb8(source));
     let expanded = [red, green, blue, 255];
     // Batch's Legacy palette path multiplies encoded RGB, then decodes for
     // the sRGB target. Feed the same enrolled packed-word presentation used

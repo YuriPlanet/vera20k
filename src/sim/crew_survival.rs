@@ -162,7 +162,7 @@ impl HasBeenCaptured {
 /// clears it (`0x0043B95A`) and DestructionEffects sets it from the killing
 /// ReceiveDamage's IgnoreDefenses (`0x00441EFC..0x00441F0B`, [`Self::mark`]).
 /// With Ares, Mission_Selling's stage-1 tail sets it once the sale's survivors
-/// are out (BuildingClass_Mi_Selling_Crew 1005C530, hook 0x44A8A2).
+/// are out (Ares 3.0p1 BuildingClass_Mi_Selling_Crew 1005D230, hook 0x44A8A2).
 /// How_Many_Survivors (`0x00451334`), SpawnSurvivors' absorbed passengers
 /// (`0x00442F2A`) and Mission_Selling (`0x0044A4CA`) read it, and the frame CRC
 /// hashes it (`0x00454407`). A building that outlives its killing blow at
@@ -1254,7 +1254,7 @@ impl Simulation {
     /// (How_Many_Survivors, counted before the passengers left). Each takes
     /// the building's crew type (`vt+0x30C`: the Engineer roll, then
     /// GetCrew), picked again while it names an Engineer once one has been
-    /// picked (`0x0044A5F0..0x0044A623`; with Ares at most nine times);
+    /// picked (`0x0044A5F0..0x0044A623`; the P1 hook allows nine repicks);
     /// is constructed (the TechnoClass
     /// constructor's draw); picks a cell of the occupy list `cells` with
     /// `RandomRanged(0, n - 1)` (`0x0044A67A`) and places at its request
@@ -1289,7 +1289,6 @@ impl Simulation {
             return false;
         };
         let is_engineer = |crew: &str| rules.object(crew).is_some_and(|object| object.engineer);
-        let ares = rules.ares_form();
         let mut engineer_picked = false;
         let mut spawned = false;
         for _ in 0..count {
@@ -1303,50 +1302,33 @@ impl Simulation {
             ) else {
                 continue;
             };
-            // Ares 3.0 BuildingClass_Mi_Selling_EngineerFreeze (1005C550,
-            // hook 0x44A5F0): once an Engineer is out, at most nine more
-            // picks; a tenth Engineer, or no type, leaves this survivor out.
-            let crew = if ares {
-                if engineer_picked && is_engineer(&crew) {
-                    let mut repick = None;
-                    for _ in 0..9 {
-                        let Some(next) = Self::building_crew_type(
-                            &self.interner,
-                            &mut self.scenario_rng,
-                            &self.substrate,
-                            &self.houses,
-                            rules,
-                            building_id,
-                        ) else {
-                            break;
-                        };
-                        if !is_engineer(&next) {
-                            repick = Some(next);
-                            break;
-                        }
-                    }
-                    let Some(crew) = repick else {
-                        continue;
-                    };
-                    crew
-                } else {
-                    crew
-                }
-            } else {
-                let mut crew = crew;
-                while engineer_picked && is_engineer(&crew) {
-                    match Self::building_crew_type(
+            // Ares 3.0p1 BuildingClass_Mi_Selling_EngineerFreeze (1005D250,
+            // hook 0x44A5F0): once an Engineer is out, try at most nine more
+            // picks. No crew type or nine more Engineers resumes at 0x44A628
+            // without a survivor for this iteration.
+            let crew = if engineer_picked && is_engineer(&crew) {
+                let mut repick = None;
+                for _ in 0..9 {
+                    let Some(next) = Self::building_crew_type(
                         &self.interner,
                         &mut self.scenario_rng,
                         &self.substrate,
                         &self.houses,
                         rules,
                         building_id,
-                    ) {
-                        Some(next) => crew = next,
-                        None => break,
+                    ) else {
+                        break;
+                    };
+                    if !is_engineer(&next) {
+                        repick = Some(next);
+                        break;
                     }
                 }
+                let Some(crew) = repick else {
+                    continue;
+                };
+                crew
+            } else {
                 crew
             };
             if is_engineer(&crew) {
@@ -1448,9 +1430,9 @@ fn techno_crew_type(rng: &mut SimRng, rules: &RuleSet, side: i32, armed: bool) -
     crew
 }
 
-/// Installed Ares GetCrew707D20 hook1004C780..1004C867. This is the optional
-/// replacement of the retail query above, shared by every Ares crew caller.
-/// Side readers10021230/10021520 and1002DE60/1002E170 preserve explicit NULL.
+/// Ares 3.0p1 GetCrew 0x707D20 -> 0x1004D3E0. This replaces the retail
+/// query above for the shared survivor transaction and resumes at 0x707DCF.
+/// Side getters 0x10021CB0 and 0x10021F90 preserve explicit null pointers.
 fn ares_techno_crew_type(
     rng: &mut SimRng,
     rules: &RuleSet,
@@ -1469,7 +1451,7 @@ fn ares_techno_crew_type(
         .map(|value| value.map(str::to_owned))
         .unwrap_or_else(|| rules.general.technician.clone());
     // The HouseType's +BC guard and House's +1E8 selector are distinct reads.
-    //1004C7F0 precedes both the chance draw and per-side type override.
+    //1004D450 precedes both the chance draw and per-side type override.
     if rules
         .country_side_index_raw(interner.resolve(house.house_type_id()))
         .unwrap_or(-1)
@@ -1497,7 +1479,13 @@ fn ares_techno_crew_type(
     rules
         .side_crew(side_index)
         .map(|value| value.map(str::to_owned))
-        .unwrap_or_else(|| rules.general.technician.clone())
+        .unwrap_or_else(|| {
+            if entity.category() == EntityCategory::Aircraft && !rules.reads_ares_way() {
+                rules.ares_default_side_crew(side_index).map(str::to_owned)
+            } else {
+                rules.general.technician.clone()
+            }
+        })
 }
 
 impl crate::sim::world::ObjectSubstrate {

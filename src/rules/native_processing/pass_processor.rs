@@ -317,18 +317,23 @@ impl RulesPassProcessor {
         });
         self.read_prerequisite_lists(pass);
         self.allocate_general_references(pass);
-        // Ares RulesData_LoadBeforeTypeData (hook 0x679A15, 1002AEF0):
-        // 1002B2FF..1002B34D reads each [WeaponTypes] value into the 0x800
-        // buffer and calls WeaponType FindOrAllocate10010570, before the
-        // type bodies. AnimType's Weapon= remains Find-only1000A370, so a
-        // declared animation-only weapon must already exist here.
-        // Source: Ares src/Ext/Rules/Body.cpp, LoadBeforeTypeData.
-        if ares_way {
+        // P1 RulesData_LoadBeforeTypeData (679A15 -> 1002D500):
+        // 1002BDFF..1002BE4D preallocates each [WeaponTypes] entry before
+        // the type bodies, using a 0x800 buffer. The animation's Find-only
+        // Weapon= needs this registry even with ordinary rules.
+        {
+            let _builtin = crate::rules::ares_switch::not_ares_reads();
             self.allocate_explicit_family(pass, "WeaponTypes", RulesTypeFamily::Weapon, 0x800);
+        }
+        if ares_way {
             self.ares_global_controls.read_before_type_data(pass);
         } else {
             let _builtin = crate::rules::ares_switch::not_ares_reads();
             self.ares_global_controls.building.read_tunnel_types(pass);
+            self.ares_global_controls.read_silos_needed_message(pass);
+            if let Some(section) = pass.section("AudioVisual") {
+                self.ares_global_controls.cloak_power.read_speak_delays(section);
+            }
         }
         self.ares_global_controls.read_chrono_infantry_crush(pass);
         // The same 1002AB60 reads the tiberium globals after CanMakeStuffUp;
@@ -345,6 +350,8 @@ impl RulesPassProcessor {
                 self.resolve_existing_type_from(section, key, family)
             });
             self.ares_global_controls.tiberium = tiberium;
+        } else if let Some(general) = pass.section("General") {
+            self.ares_global_controls.tiberium.read_heal_enabled(general);
         }
         // Phobos `AttachEffectTypeClass::LoadFromINI`'s `Read<true>` type
         // factories run before this pass's type bodies, so a WeaponType or
@@ -363,17 +370,21 @@ impl RulesPassProcessor {
         // pointer-vector reader10010850, which finds and never allocates.
         // 1002A800 reads InfantryElectrocuted first (Find only), then
         // EnemyWrench and, after HSBuilding, the hunter-seeker values.
-        if ares_way {
-            let electrocuted = pass.section("AudioVisual").and_then(|section| {
+        let electrocuted = if ares_way {
+            pass.section("AudioVisual").and_then(|section| {
                 self.resolve_existing_type_from(
                     section,
                     "InfantryElectrocuted",
                     RulesTypeFamily::Animation,
                 )
-            });
-            self.ares_global_controls
-                .general
-                .read_after_type_data(pass, electrocuted);
+            })
+        } else {
+            None
+        };
+        self.ares_global_controls
+            .general
+            .read_after_type_data(pass, electrocuted);
+        if ares_way {
             self.ares_global_controls
                 .building
                 .read_after_type_data(pass);
@@ -464,12 +475,9 @@ impl RulesPassProcessor {
             self.ares_global_controls
                 .bounty
                 .read_after_type_data(pass, enablers);
-            //1002A800 reads CloakHeight right after DecloakSound, which the
-            // fixed-catalog sound binder owns.
-            self.ares_global_controls
-                .cloak_power
-                .read_after_type_data(pass);
         }
+        // The fixed sound binder owns the earlier DecloakSound read.
+        self.ares_global_controls.cloak_power.read_after_type_data(pass);
 
         // ReadDifficulty66D270 skips an absent section. Once present, each
         // absent key receives its literal default, rather than a prior-pass
@@ -1098,6 +1106,8 @@ impl RulesPassProcessor {
                     matches!(
                         key,
                         "HunterSeeker" | "ParaDrop.Aircraft" | "ParaDrop.Types" | "ParaDrop.Num"
+                            | "ToolTipColor" | "GraphicalText.Image" | "GraphicalText.Palette"
+                            | "DialogBackground.Image" | "DialogBackground.Palette"
                     )
                 }) {
                     continue;
@@ -1116,6 +1126,9 @@ impl RulesPassProcessor {
                 );
                 let side_types = SideRegisteredTypes::collect(&self.families);
                 super::ares_house_state::read_side_paradrop(&mut side.fields, section, &side_types);
+                super::ares_house_state::read_side_tooltip_color(&mut side.fields, section);
+                super::ares_house_state::read_side_graphical_text(&mut side.fields, section);
+                super::ares_house_state::read_side_dialog_background(&mut side.fields, section);
                 self.family_mut(RulesTypeFamily::Side)[index].ares_side = Some(side);
             }
         }

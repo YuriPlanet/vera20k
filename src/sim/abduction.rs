@@ -1,13 +1,13 @@
 //! Ares `Abductor=` weapons (#680 Chrono Prison): the shot puts an eligible
 //! target into its firer's passenger hold instead of hitting it.
 //!
-//! Native owner: `WeaponTypeExt::ExtData::conductAbduction` (Ares.dll
-//! 10054A80), from two hooks:
-//! - BulletClass_Detonate (100536E0, hook 0x46920B): a bullet snapped to its
+//! Native owner: Ares 3.0p1 `WeaponTypeExt::ExtData::conductAbduction`
+//! (0x10055730), from two hooks:
+//! - BulletClass_Detonate (0x46920B -> 0x10054390): a bullet snapped to its
 //!   target (within 64 leptons) of a weapon without `Abductor.Temporal`
 //!   abducts its Foot target; the bullet is then neutered and the other
 //!   WarheadTypeExt effects are skipped (`sim::combat::world_receiver`).
-//! - TemporalClass_Update_Abductor (100564F0, hook 0x71AAAC): the warp of an
+//! - TemporalClass_Update_Abductor (0x71AAAC -> 0x100571A0): the warp of an
 //!   `Abductor.Temporal` weapon abducts the target it erases instead of
 //!   destroying it (`sim::temporal`).
 //!
@@ -17,19 +17,9 @@
 //! and spawns go, its slaves are freed to the abductor, and it leaves its
 //! team.
 //!
-//! RESIDUALS (trigger: an abducted object in that state; frequency: mod
-//! data only, no retail weapon is an `Abductor`):
-//! - A spawned or enslaved abductee: Ares's DetachSpecificSpawnee and
-//!   FreeSpecificSlave (10044380, 10044980) are not ported, so it stays its
-//!   spawner's or master's; a slave master's manager stays detached after
-//!   FreeSlaves (native zeroes it and gives it back to the abductee).
-//! - The spawn manager's ResetTarget, CurrentTargets, Flashing, the
-//!   locomotor's Force_Track and occupation re-mark, the piggyback end and
-//!   the fresh locomotor of the type's kind, and the magnetron latches: a
-//!   piggybacked or lifted abductee keeps that state in the hold.
-//! - A Building abductor's abductee is not marked Absorbed.
-//! - A non-Foot target, which native casts to FootClass regardless, is
-//!   refused.
+//! The abduction kills no object directly. Passenger and slave callbacks
+//! can still consume their own draws or retire objects. Non-Foot targets
+//! are refused before the native routine's Foot-only vtable/locomotor tail.
 
 use crate::rules::ruleset::RuleSet;
 use crate::rules::weapon_type::WeaponType;
@@ -38,13 +28,14 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
 impl Simulation {
-    /// `conductAbduction` (Ares.dll 10054A80): `owner` takes `target` into its
+    /// `conductAbduction` (Ares 3.0p1 10055730): `owner` takes `target` into its
     /// hold with `weapon`'s `Abductor.*` settings. Refused unless the weapon
     /// is an `Abductor`, the target's type is not `ImmuneToAbduction`, the
     /// weapon's warhead CanAffectHouse it for the owner's house, it is not
     /// Iron Curtained, its health ratio is at most `AbductBelowPercent`, its
     /// health at most a positive `MaxHealth`, and the owner can hold it
-    /// (CanHoldPassenger 100448E0). Answers whether it was taken.
+    /// (CanHoldPassenger 0x100453C0). Temporal has already run FreeSlaves;
+    /// it carries the detached manager's allocation through this call.
     pub(crate) fn ares_conduct_abduction(
         &mut self,
         owner: u64,
@@ -53,6 +44,7 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
+        released_slaves: Option<crate::sim::slave_manager::SlaveManager>,
     ) -> bool {
         let settings = &weapon.ares_abductor;
         if !settings.abductor || !self.ares_abduction_admits(owner, target, weapon, rules) {
@@ -60,12 +52,11 @@ impl Simulation {
         }
         let mut context = UninitContext::new(rules).with_effects(effects);
         let now = self.session.binary_frame();
-        // "The target forgets what it was doing": Stop_Moving (vt+0x500,
-        // 0x004DF0D0), the null destination (vt+0x480) and target (vt+0x3C8),
-        // SetFocus(NULL) (0x0070C610), QueueMission(Sleep, 1), the mission
-        // tick and the gattling stage.
-        if let Some(entity) = self.substrate.entities.get_mut(target) {
-            entity.navigation.stop_moving();
+        // 0x1005581C calls the Foot's class Stop_Driver (vt+0x500) before
+        // null destination and target. Foot's null destination detaches a
+        // Magnetron's held/source links (0x4D9518..0x4D953F).
+        if let Err(cause) = self.foot_stop_driver(target, rules, registry, context.effects()) {
+            log::debug!("abductee {target} Stop_Driver: {cause}");
         }
         self.assign_null_destination(target, rules, registry, context.effects());
         let _ = self.assign_target_represented(target, None, rules, context.effects());
@@ -81,6 +72,7 @@ impl Simulation {
         );
         if let Some(entity) = self.substrate.entities.get_mut(target) {
             entity.mission.clear_ai_counter();
+            entity.navigation.clear_nav_com_aux();
             entity.gattling.set_stage(0);
         }
         // TeamClass::LiberateMember (0x006EA870).
@@ -106,17 +98,42 @@ impl Simulation {
         {
             self.temporal_clear_linked_list(head, rules, context.effects());
         }
-        // SpawnManagerClass::KillNodes, then SlaveManagerClass::Killed with
-        // the abductor as the killer.
-        crate::sim::spawn_manager::kill_all_spawns_with_context(self, target, context.reborrow());
-        self.free_slaves(
-            target,
-            Some(owner),
-            None,
-            rules,
-            registry,
-            context.effects(),
-        );
+        use crate::rules::ares_warhead::HouseSelector;
+        use crate::sim::spawn_manager;
+
+        // 0x100558EA -> 0x10044E60 releases a spawnee to Special. A
+        // spawner's own pool then takes KillNodes and ClearAllTargets.
+        if spawn_manager::detach_abducted_spawnee(self, target)
+            && let Some(special) =
+                self.house_kind(HouseSelector::Special, None, None, None, None, rules, None)
+        {
+            self.change_owner_with_rules(target, special, rules, registry, context.effects());
+        }
+        spawn_manager::kill_all_spawns_with_context(self, target, context.reborrow());
+        spawn_manager::clear_all_spawn_targets(self, target, rules, context.effects());
+        // 0x10055924 -> 0x10045460 calls native RemoveSlave, then Special.
+        if self.substrate.entities.get(target).is_some_and(|entity| {
+            entity.category() == crate::map::entities::EntityCategory::Infantry
+                && entity.seldom.slave.owner().is_some()
+        }) {
+            Self::remove_slave(&self.session, &mut self.substrate, target);
+            if let Some(special) =
+                self.house_kind(HouseSelector::Special, None, None, None, None, rules, None)
+            {
+                self.change_owner_with_rules(target, special, rules, registry, context.effects());
+            }
+        }
+        // 0x1005593C..0x1005594C frees a master's slaves with the abductor
+        // as killer; 0x100038D0 resets and reattaches that same manager.
+        // A Temporal erase has already run the FreeSlaves callbacks.
+        let manager = released_slaves.or_else(|| {
+            self.free_slaves_retaining_storage(
+                target, Some(owner), None, rules, registry, context.effects(),
+            )
+        });
+        if let Some(manager) = manager {
+            self.restore_cleared_slave_manager(target, manager, None);
+        }
         if let Some(anim) = settings.anim.as_deref()
             && let Some(entity) = self.substrate.entities.get(target)
         {
@@ -147,8 +164,14 @@ impl Simulation {
                 log::debug!("Abductor.Anim [{anim}] did not construct: {error}");
             }
         }
-        // ClearPlanningTokens(NULL) (0x006386E0).
+        // P1 0x100559B9 Force_Track(-1, zero), 0x100559D7 mark all
+        // occupation off, then 0x100559E6 mark the current Foot cell.
+        self.prepare_abductee_locomotor_removal(target, rules, registry, context.effects());
         self.planning_detach_actor(target);
+        // Direct +0xF0 clear at 0x10055A03, including a disguised target.
+        if let Some(entity) = self.substrate.entities.get_mut(target) {
+            entity.flashing.start(0);
+        }
         let owner_house = self
             .substrate
             .entities
@@ -173,6 +196,7 @@ impl Simulation {
         if let Some(entity) = self.substrate.entities.get_mut(target) {
             entity.on_bridge.store(false);
         }
+        self.reset_abductee_locomotor(target, rules);
         let rider = self.substrate.entities.get(owner).is_some_and(|carrier| {
             self.interner
                 .object_type(carrier.type_ref(), rules)
@@ -196,7 +220,12 @@ impl Simulation {
         let boarded =
             self.ares_abduct_into_hold(target, owner, size, rider, true, context.reborrow());
         log::info!("ABDUCT {target} into {owner}: {boarded}");
-        // The trigger events after AddPassenger and Undiscover: 72 (abducted
+        // P1 0x10055C8A repeats ClearDiscoveryOnConceal after AddPassenger.
+        Self::techno_clear_discovery_on_conceal(
+            &self.session, &mut self.substrate, &self.houses, target,
+        );
+        // Ares 3.0p1 10055CA1..10055D02, after AddPassenger and Undiscover:
+        // 72 (abducted
         // by House, source the abductor) and 71 on the abductee, then 74
         // (abducts something of House, source its previous owner House) and
         // 73 on the abductor; 71 and 73 only while their object is alive.
@@ -284,7 +313,7 @@ impl Simulation {
         if max_health > 0 && max_health < victim.health.current() {
             return false;
         }
-        // CanHoldPassenger (100448E0).
+        // P1 CanHoldPassenger (0x100453C0).
         if victim_type.size > carrier_type.size_limit {
             return false;
         }
@@ -307,12 +336,7 @@ impl Simulation {
         };
         self.interner
             .object_type(entity.type_ref(), rules)
-            .is_none_or(|object| {
-                object.immune_to_psionics
-                    || object
-                        .promotion_abilities()
-                        .is_some_and(|abilities| abilities.psionics_immune(entity.veterancy.raw()))
-            })
+            .is_none_or(|object| object.psionics_immune_at(entity.veterancy.raw()))
     }
 }
 

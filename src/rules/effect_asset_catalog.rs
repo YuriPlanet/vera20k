@@ -393,6 +393,12 @@ pub fn anim_class_roots(rules: &RuleSet) -> Vec<String> {
         {
             insert(name);
         }
+        // P1 ConductAbduction (10055730) constructs this ordinary AnimClass.
+        if weapon.ares_abductor.abductor
+            && let Some(name) = &weapon.ares_abductor.anim
+        {
+            insert(name);
+        }
     }
     // Bullet AI466826..4668B8 constructs the retained ART Trailer before
     // moving the projectile. Its ordinary AnimClass needs the same binding
@@ -422,6 +428,7 @@ pub fn anim_class_roots(rules: &RuleSet) -> Vec<String> {
             .chain(&object.debris_anims)
             .chain(&object.deploying_anim)
             .chain(&object.dead_bodies)
+            .chain(&object.death_anims)
         {
             insert(name);
         }

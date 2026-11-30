@@ -175,6 +175,33 @@ pub(crate) fn shp_file_piece(
     shp_piece(&load_shp(assets, file)?, label, palette, frame).ok()
 }
 
+/// Selection backing `Game_GetFlagSurface` (`0x4E3562` → Ares 3.0p1
+/// `0x1001E5B0`). A null retained PCX takes the RANI branch at `0x4E3567`.
+/// An ordinary stock-table result keeps the stock lookup result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CountryFlag<T> {
+    Retained(T),
+    Stock(&'static str),
+}
+
+impl<T: AsRef<str>> CountryFlag<T> {
+    pub(crate) fn bind<R>(&self, mut load: impl FnMut(&str) -> Option<R>) -> Option<R> {
+        match self {
+            Self::Retained(file) => {
+                let file = file.as_ref();
+                load(file).or_else(|| {
+                    if file.eq_ignore_ascii_case("rani.pcx") {
+                        None
+                    } else {
+                        load("rani.pcx")
+                    }
+                })
+            }
+            Self::Stock(file) => load(file),
+        }
+    }
+}
+
 /// A PCX through its embedded palette, full canvas, labelled by its
 /// lower-case name. `keyed` applies [`PACKED_TRANSPARENT_RGB`].
 pub(crate) fn pcx_piece(assets: &AssetManager, file: &str, keyed: bool) -> Option<ChromePiece> {

@@ -234,6 +234,9 @@ fn voxel_jumpjet_tilt_locomotor_matrix(step: u8, angles: [f32; 2], half_sizes: [
 /// supplies the main first-section half sizes, including for its gun parts.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GroundPose {
+    /// The actual type's retained main-voxel dimensions when its draw
+    /// substitutes a different body after the locomotor selects its matrix.
+    pub type_half_sizes: Option<[f32; 2]>,
     pub angles: [f32; 2],
     /// A Tunnel's dig tilt in radians, replacing `angles` for the body matrix:
     /// `TunnelLocomotionClass::Draw_Matrix @ 0x00729B40` rotates the facing
@@ -2278,6 +2281,7 @@ mod tests {
         use std::f32::consts::FRAC_PI_2;
         let half_sizes = [30.0, 20.0];
         let tunnel = GroundPose {
+            type_half_sizes: None,
             angles: [0., 0.],
             tunnel_tilt: Some(FRAC_PI_2),
             body_facing: 0,

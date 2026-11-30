@@ -1230,9 +1230,10 @@ mod receiver {
         /// Ares3.0 deliver100624C5..10062509 and10062526..10062563 raise
         /// house-specific events before generic events. Natural expiry does not.
         #[test]
-        fn ares_emp_tagged_delivery_orders_events_and_natural_expiry_does_not_emit_them() {
-            let _ares = crate::rules::ares_switch::read_ares_way(true);
+        fn builtin_emp_tagged_delivery_orders_events_and_natural_expiry_does_not_emit_them() {
+            let _ares = crate::rules::ares_switch::read_ares_way(false);
             let (mut sim, rules, target, source) = tagged_emp_scene(0, 2);
+            assert!(!rules.ares());
             let wh = rules.warhead("EMPWH").unwrap();
             sim.deliver_ares_emp(target, Some(source), wh, &rules, &mut FrameEffects::empty());
             assert_eq!(emp_event_kinds(&sim), [63, 62]);

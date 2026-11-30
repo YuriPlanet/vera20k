@@ -410,11 +410,11 @@ fn armed_objects_over_an_allied_grinder_are_not_ground() {
     assert_eq!(selected, [tank, gi]);
 }
 
-/// A Crazy Ivan (`AttackCursorOnFriendlies=yes`) over the player's own
-/// Grinder (`Bombable=` by default) has base action Attack, so the Ivan row
-/// (`0x0051EB24`) answers IvanBomb before the grinder row is reached.
+/// P1 51EB48 -> 10025FD0 replaces the default IvanBomb with Grind;
+/// holding either force-attack key reaches the original IvanBomb action.
 #[test]
-fn a_crazy_ivan_bombs_the_players_grinder_rather_than_entering() {
+fn an_ivan_grinds_at_his_own_grinder_unless_force_attack_is_held() {
+    let _ares = crate::rules::ares_switch::read_ares_way(false);
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;
     };
@@ -427,24 +427,98 @@ fn a_crazy_ivan_bombs_the_players_grinder_rather_than_entering() {
     let ivan = sim
         .spawn_object("IVAN", "Americans", 15, 19, 0, rules)
         .expect("ivan");
+    assert!(!rules.ares());
     assert_eq!(
         cursor(&sim, rules, &registry, ivan, grinder),
-        Some(CursorId::IvanBomb)
+        Some(CursorId::Enter)
     );
-    let mut selected = vec![ivan];
-    assert_eq!(
+    let entry = |modifier| {
         entry_orders(
             &sim,
             rules,
-            &selected.clone(),
-            &mut selected,
+            &[ivan],
+            &mut vec![ivan],
             &hover(grinder),
-            OrderModifier::Normal,
+            modifier,
             false,
-            Some(&registry)
-        ),
-        None
+            Some(&registry),
+        )
+    };
+    assert_eq!(
+        entry(OrderModifier::Normal),
+        Some(vec![eaten(ivan, grinder)])
     );
+    assert_eq!(
+        chord_cursor(
+            &sim,
+            rules,
+            &registry,
+            ivan,
+            grinder,
+            OrderModifier::ForceFire,
+            false
+        ),
+        Some(CursorId::IvanBomb),
+    );
+    assert_eq!(entry(OrderModifier::ForceFire), None);
+    assert_eq!(
+        entry(OrderModifier::AttackMove),
+        None,
+        "the raw force-attack key is held"
+    );
+}
+
+#[test]
+fn the_ivan_in_a_mixed_selection_grinds_at_a_one_way_allied_grinder() {
+    let _ares = crate::rules::ares_switch::read_ares_way(false);
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &retail.rules;
+    let registry = crate::rules::overlay_types::OverlayTypeRegistry::from_ini(
+        &retail.processed_rules,
+        Some(&retail.fixed_art),
+    );
+    let (mut sim, grinder, _, gi) = scene(rules, "Russians");
+    sim.spawn_object("GAPOWR", "Americans", 3, 18, 0, rules)
+        .expect("american power plant");
+    sim.house_alliances_mut_for_test()
+        .entry("RUSSIANS".into())
+        .or_default()
+        .remove("AMERICANS");
+    let ivan = sim
+        .spawn_object("IVAN", "Americans", 17, 17, 0, rules)
+        .expect("ivan");
+    assert_eq!(
+        cursor(&sim, rules, &registry, ivan, grinder),
+        Some(CursorId::Enter)
+    );
+    let mut selected = vec![gi, ivan];
+    let orders = entry_orders(
+        &sim,
+        rules,
+        &[gi, ivan],
+        &mut selected,
+        &hover(grinder),
+        OrderModifier::Normal,
+        false,
+        Some(&registry),
+    )
+    .expect("Ivan's Grind action dispatches");
+    assert_eq!(orders, [eaten(ivan, grinder)]);
+    assert_eq!(selected, [gi]);
+    assert!(sim.apply_command("Americans", &orders[0], Some(rules)));
+    for _ in 0..500 {
+        sim.advance_tick(&[], Some(rules), None, None, 67);
+        if sim.entities().get(ivan).is_none() {
+            break;
+        }
+    }
+    assert!(
+        sim.entities().get(ivan).is_none(),
+        "the allied Grinder eats the attacker"
+    );
+    assert!(sim.entities().get(gi).is_some());
 }
 
 /// Alt answers Move before any object row (`0x007001E9`), in the

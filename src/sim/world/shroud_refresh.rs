@@ -2061,6 +2061,25 @@ impl Simulation {
         ordered.into()
     }
 
+    /// The map's House gate for a known source and one concrete viewer.
+    pub(crate) fn map_reveal_admits(
+        &self,
+        owner: InternedId,
+        viewer: InternedId,
+        config: &vision::VisionConfig,
+    ) -> bool {
+        vision::reveal_admits(
+            &self.house_alliances,
+            owner,
+            viewer,
+            config,
+            &self.interner,
+            self.houses
+                .get(&owner)
+                .and_then(crate::sim::house_state::HouseState::spy_radar_viewers),
+        )
+    }
+
     /// Each active logical client executes its native UpdateReveal state
     /// before the separate RevealArea house gate decides whether that client's
     /// map receives a cell contribution.
@@ -2105,6 +2124,10 @@ impl Simulation {
         // Each logical PlayerPtr has its own native Techno +250/+254/+260.
         // Publish all source state before any RevealArea receiver can reenter;
         // a client whose +250 is already set takes no part.
+        let radar_viewers = self
+            .houses
+            .get(&owner)
+            .and_then(crate::sim::house_state::HouseState::spy_radar_viewers);
         let mut admitted = self.fog.take_admitted_viewers();
         admitted.extend(
             requested_viewers
@@ -2118,6 +2141,7 @@ impl Simulation {
                         viewer,
                         config,
                         &self.interner,
+                        radar_viewers,
                     )
                 }),
         );
@@ -2246,13 +2270,7 @@ impl Simulation {
             let Some(source) = self.fog.clear_source_sight_latch(id, viewer) else {
                 continue;
             };
-            if !vision::reveal_admits(
-                &self.house_alliances,
-                source.owner,
-                viewer,
-                config,
-                &self.interner,
-            ) {
+            if !self.map_reveal_admits(source.owner, viewer, config) {
                 // Native RevealArea's House gate refuses this release. Retire
                 // only the derived index; the old map counts stay remembered.
                 self.fog.abandon_sight_admission(id, viewer);
@@ -2548,6 +2566,9 @@ impl Simulation {
                     &config,
                     &self.interner,
                     &clients,
+                    self.houses
+                        .get(&owner)
+                        .and_then(crate::sim::house_state::HouseState::spy_radar_viewers),
                 );
                 let viewers: Vec<_> = viewers
                     .iter()
@@ -2598,12 +2619,16 @@ impl Simulation {
         }
         let radius = vision::sight_walk_radius(geometry.radius);
         let clients = self.fog_viewers();
+        let owner = entity.owner();
         let projected = self.reveal_viewers.direct(
             self.house_alliances.as_map(),
-            entity.owner(),
+            owner,
             &config,
             &self.interner,
             &clients,
+            self.houses
+                .get(&owner)
+                .and_then(crate::sim::house_state::HouseState::spy_radar_viewers),
         );
         let viewers: Vec<_> = projected
             .iter()
@@ -2862,6 +2887,7 @@ impl Simulation {
                 viewer,
                 config,
                 &self.interner,
+                None, // The caller tests alliance membership before entering RevealArea.
             )
     }
 

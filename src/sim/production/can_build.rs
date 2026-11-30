@@ -210,8 +210,8 @@ pub(crate) fn requirements_met(
     // list (`sim::reverse_engineering`, Overridden) and the HouseExt
     // StolenTech bits (+0x40) Prerequisite.StolenTechs needs (Incomplete).
     let ares = rules.ares_form();
+    let prerequisites = obj.techno_combat().prerequisites();
     if ares {
-        let prerequisites = obj.techno_combat().prerequisites();
         if !prerequisites.admits_theater(sim.session.theater()) {
             return RequirementStatus::Unbuildable;
         }
@@ -222,12 +222,12 @@ pub(crate) fn requirements_met(
         {
             return RequirementStatus::Forbidden;
         }
-        if house.has_ares_reverse_engineered(obj.category, &obj.id) {
-            return RequirementStatus::Overridden;
-        }
-        if !house.has_ares_stolen_techs(prerequisites.required_stolen_techs()) {
-            return RequirementStatus::Incomplete;
-        }
+    }
+    if house.has_ares_reverse_engineered(obj.category, &obj.id) {
+        return RequirementStatus::Overridden;
+    }
+    if ares && !house.has_ares_stolen_techs(prerequisites.required_stolen_techs()) {
+        return RequirementStatus::Incomplete;
     }
     if override_on_map || crate::sim::secret_lab::house_grants(sim, rules, house, obj) {
         return RequirementStatus::Overridden;
@@ -920,8 +920,8 @@ pub fn ready_object_factory(
     };
     let power = if rules.ares_form() {
         FactoryPower::Online
-    } else if rules.toggle_power_allowed() {
-        FactoryPower::ManualSwitch
+    } else if rules.toggle_power_allowed() || rules.operators_enabled() {
+        FactoryPower::BuiltinReady
     } else {
         FactoryPower::Any
     };
@@ -971,7 +971,7 @@ pub fn find_factory(
 enum FactoryPower {
     Any,
     Online,
-    ManualSwitch,
+    BuiltinReady,
 }
 
 impl FactoryPower {
@@ -1165,10 +1165,14 @@ fn scan_factories<'a>(
             }
             //10020E73..10020E92 preserves offline availability separately
             // from an earlier online candidate; it cannot downgrade one.
-            if (ares
-                && require_online
+            let operator_offline = building_type.driver_rules().requires_operator()
+                && building.deactivated.is_offline();
+            if (ares && require_online
                 && (!building.building_online() || building.deactivated.is_offline()))
-                || (power == FactoryPower::ManualSwitch && building.ares_toggled_off())
+                || (power != FactoryPower::Any && operator_offline)
+                || (power == FactoryPower::BuiltinReady
+                    && rules.toggle_power_allowed()
+                    && building.ares_toggled_off())
             {
                 if !matches!(
                     candidate,

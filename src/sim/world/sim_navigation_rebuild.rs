@@ -12,8 +12,8 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_firestorm::FirestormZoneView;
 use crate::sim::cell_kernel::WallGateConnections;
 use crate::sim::overlay_grid::{
-    OverlayGrid, damage_wall_overlay_with_runtime_host, recalc_overlay_passability_with_building,
-    refresh_wall_neighborhood_with_host,
+    OverlayGrid, damage_wall_overlay_with_runtime_host, is_pristine_wall_target,
+    recalc_overlay_passability_with_building, refresh_wall_neighborhood_with_host,
 };
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::terrain_speed;
@@ -556,6 +556,58 @@ impl Simulation {
         Some(apply(grid, terrain, &mut host))
     }
 
+    /// BuildingClass::Unlimbo440F61..44103F refreshes a WallTower's four
+    /// neighbors after placement. BuildingClass::Limbo445AE1..445B74 uses
+    /// compass order before the tower leaves the cell, and damages pristine
+    /// walls through the regular Cell480CB0 transaction.
+    pub(crate) fn refresh_wall_tower_neighbors(
+        &mut self,
+        id: u64,
+        removing: bool,
+        rules: &RuleSet,
+    ) {
+        let Some(tower_type) = rules
+            .general
+            .building_types
+            .wall_tower
+            .as_deref()
+            .and_then(|name| self.interner.get(name))
+        else {
+            return;
+        };
+        let Some(tower) = self.substrate.entities.get(id).filter(|entity| {
+            entity.category() == EntityCategory::Structure && entity.type_ref() == tower_type
+        }) else {
+            return;
+        };
+        let (x, y) = (tower.position.rx() as i16, tower.position.ry() as i16);
+        let directions = if removing { [0, 2, 4, 6] } else { [2, 6, 4, 0] };
+        let registry = rules.overlay_registry();
+        for direction in directions {
+            let (dx, dy) = crate::util::direction::DIRECTION_DELTAS[direction];
+            let anchor = (
+                i32::from(x.wrapping_add(dx as i16)),
+                i32::from(y.wrapping_add(dy as i16)),
+            );
+            let to_damage = self
+                .with_wall_host(rules, |grid, terrain, host| {
+                    let target = refresh_wall_neighborhood_with_host(
+                        grid,
+                        registry,
+                        Some(&mut *terrain),
+                        anchor,
+                        Some(host),
+                    )?;
+                    (removing && is_pristine_wall_target(grid, terrain, registry, target))
+                        .then_some(target)
+                })
+                .flatten();
+            if let Some(target) = to_damage {
+                self.apply_wall_damage(target, 200, registry, rules);
+            }
+        }
+    }
+
     /// BuildingClass::Unlimbo 0x0044104D..0x0044115E and BuildingClass::Limbo
     /// 0x00445B81..0x00445C73 call CellClass::PostDestructionWallCleanup
     /// at the two fixed endpoints of each applicable gate orientation.
@@ -586,7 +638,7 @@ impl Simulation {
         let registry = rules.overlay_registry();
         self.with_wall_host(rules, |grid, terrain, host| {
             let mut refresh = |anchor| {
-                refresh_wall_neighborhood_with_host(
+                let _ = refresh_wall_neighborhood_with_host(
                     grid,
                     registry,
                     Some(terrain),

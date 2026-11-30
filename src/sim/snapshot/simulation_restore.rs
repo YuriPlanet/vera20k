@@ -372,10 +372,12 @@ impl Simulation {
                 });
             }
         }
-        for (&object_id, _) in self.projectiles.iter() {
+        for (&object_id, projectile) in self.projectiles.iter() {
             let in_logic = seen_logic.contains(&object_id);
             let pending_delete = pending_delete_ids.contains(&object_id);
-            if !in_logic && !pending_delete {
+            // MoveTo468670 can refuse a newly constructed split child.
+            // P1 1001AE5F keeps it without Logic or a deferred deletion.
+            if !in_logic && !pending_delete && !projectile.has_unfired_location() {
                 return Err(SnapshotRestoreError::MissingRequiredLogicIdentity {
                     registry: "ProjectileStore",
                     object_id,

@@ -17,10 +17,10 @@ fn formation_units(
     sim: &crate::sim::world::Simulation,
     current_objects: &[u64],
     place: impl Fn(&crate::sim::game_entity::GameEntity) -> (i32, i32),
-    ares: bool,
+    rules: &crate::rules::ruleset::RuleSet,
 ) -> Vec<(u64, (i32, i32))> {
     let control = sim.control_projection();
-    sim.click_order_receivers(current_objects, ares)
+    sim.click_order_receivers(current_objects, rules)
         .into_iter()
         .filter(|&id| context_order_receiver(sim, &control, id))
         .filter_map(|id| {
@@ -46,7 +46,7 @@ pub(crate) fn formation_unit_count(state: &AppState) -> usize {
         &rt.simulation,
         &current_objects,
         standing_cell,
-        rt.resources.rules.ares(),
+        &rt.resources.rules,
     )
     .len()
 }
@@ -119,7 +119,7 @@ pub(crate) fn queue_formation_line(
     let control = sim.control_projection();
     let mut current_objects = current_objects;
     current_objects.retain(|&actor| context_order_receiver(sim, &control, actor));
-    let units = formation_units(sim, &current_objects, standing_cell, resources.rules.ares());
+    let units = formation_units(sim, &current_objects, standing_cell, &resources.rules);
     if units.len() < 2 {
         return false;
     }
@@ -212,7 +212,7 @@ pub(crate) fn toggle_formation_lock(state: &mut AppState) {
         sim,
         &current_objects,
         heading_cell,
-        rt.resources.rules.ares(),
+        &rt.resources.rules,
     );
     let ids: Vec<u64> = units.iter().map(|&(id, _)| id).collect();
     let locks = &mut state.match_state.input.formation_locks;

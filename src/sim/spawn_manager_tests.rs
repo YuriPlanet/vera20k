@@ -1589,7 +1589,7 @@ fn missile_flight_speed_uses_the_ra2_conversion() {
 }
 
 #[test]
-fn gsi_13_07_count_docked_spawns_accepts_only_states_zero_and_six() {
+fn ordinary_timers_keep_docked_count_to_ready_and_reloading_states() {
     let rules = make_spawner_rules();
     let mut sim = Simulation::new();
     let v3 = sim
@@ -1613,8 +1613,22 @@ fn gsi_13_07_count_docked_spawns_accepts_only_states_zero_and_six() {
         (SpawnSlotState::Regenerating, 0),
     ] {
         manager.slots[0].state = state;
+        manager.slots[0].timer = CdTimer::started(0, 30);
         assert_eq!(manager.count_docked_spawns(), expected, "state {state:?}");
     }
+}
+
+#[test]
+fn live_spawner_kill_counts_empty_zero_timer_slot_as_docked() {
+    let rules = make_spawner_rules();
+    let mut sim = flat_sim();
+    let owner = sim.spawn_object("V3", "Soviet", 10, 10, 0, &rules).unwrap();
+    // The same production KillNodes owner invoked by Temporal initiation.
+    super::kill_all_spawns_with_context(&mut sim, owner, crate::sim::world::UninitContext::new(&rules));
+    let manager = sim.substrate.entities.get(owner).unwrap().spawn_manager.as_ref().unwrap();
+    assert_eq!(manager.count_alive_spawns(), 0);
+    assert_eq!(manager.count_docked_spawns(), 1);
+    assert_eq!(manager.count_launching_spawns(), 0);
 }
 
 #[test]
@@ -1912,6 +1926,68 @@ fn a_dead_carriers_hornets_crash_from_the_last_slot() {
     }
 }
 
+fn flying_carrier_after_launch() -> (RuleSet, Simulation, u64, usize, u64) {
+    use crate::rules::native_processing::RulesLayerStack;
+    use crate::sim::world::FrameEffects;
+    use super::SpawnManagerMode;
+
+    let text = spawner_rules_text().replace(
+        "[CARRIER]\n",
+        "[CARRIER]\nJumpjet=yes\nBalloonHover=yes\nConsideredAircraft=yes\n         Locomotor={92612C46-F71F-11d1-AC9F-006008055BB5}\nJumpjetHeight=500\n",
+    );
+    let rules = RuleSet::from_rules_layers(
+        &RulesLayerStack::new(crate::sim::arena_fixture::clear_ground_ini(&text))
+            .with_ares_keys_off(true),
+    )
+    .unwrap();
+    assert!(!rules.ares());
+    let mut sim = flat_sim();
+    let carrier = sim.spawn_object("CARRIER", "Americans", 10, 10, 0, &rules).unwrap();
+    sim.set_object_height(carrier, 500, &rules, &mut FrameEffects::default());
+    let owner = sim.substrate.entities.get_mut(carrier).unwrap();
+    let manager = owner.spawn_manager.as_mut().unwrap();
+    manager.current_target = Some(TargetKind::Cell(20, 10));
+    manager.mode = SpawnManagerMode::Launching;
+    manager.update_timer = CdTimer::default();
+    spawn_manager_ai(&mut sim, &rules, carrier, &mut FrameEffects::default());
+    let manager = sim.substrate.entities.get(carrier).unwrap().spawn_manager.as_ref().unwrap();
+    let (slot, launched) = manager.slots.iter().enumerate()
+        .find(|(_, slot)| slot.state == SpawnSlotState::InFlight)
+        .expect("carrier launches a wing member");
+    let hornet = launched.spawn.unwrap();
+    assert!(!sim.substrate.entities.get(hornet).unwrap().lifecycle.in_limbo());
+    (rules, sim, carrier, slot, hornet)
+}
+
+#[test]
+fn flying_carrier_launch_keeps_the_spawn_aircrafts_exact_flh_height() {
+    let (_, sim, _, _, hornet) = flying_carrier_after_launch();
+    let child = sim.substrate.entities.get(hornet).unwrap();
+    // Zero art FLH, plus the original ten-lepton lift at 0x6B74B9.
+    assert_eq!(child.position.exact_z_leptons(), Some(510));
+}
+
+#[test]
+fn flying_carrier_final_recall_uses_its_physical_cell() {
+    use crate::sim::components::NavTargetRef;
+
+    let (rules, mut sim, carrier, slot, hornet) = flying_carrier_after_launch();
+    let owner = sim.substrate.entities.get_mut(carrier).unwrap();
+    let deck = owner.position;
+    let manager = owner.spawn_manager.as_mut().unwrap();
+    manager.set_target(None);
+    manager.current_target = None;
+    manager.slots[slot].state = SpawnSlotState::ComingHome;
+    manager.update_timer = CdTimer::default();
+    let child = sim.substrate.entities.get_mut(hornet).unwrap();
+    child.position = deck;
+    // Exactly twenty leptons above the owner takes the final recall arm.
+    child.position.set_exact_z_leptons_for_test(Some(520));
+    spawn_manager_ai(&mut sim, &rules, carrier, &mut crate::sim::world::FrameEffects::default());
+    let child = sim.substrate.entities.get(hornet).unwrap();
+    assert_eq!(child.navigation.nav_com(), Some(NavTargetRef::cell(10, 10)));
+}
+
 /// The dock compares the child's Location Z with its owner's
 /// (`0x006B77C7..0x006B77FD`), not the child's height above the ground under
 /// it: over the owner's cell, a ComingHome child less than 0x14 leptons above
@@ -2016,9 +2092,8 @@ fn a_hornet_docks_by_its_z_above_the_carrier() {
 /// the manager's slot arm frees a slot only for a dead child, one on the
 /// retreat tracker or a missile slot (`SpawnManagerClass::PointerExpired
 /// 0x006B7CDD..0x006B7CF2`). The docked Hornet reloads on `SpawnReloadRate`
-/// and is ready again. VERA does not land a recalled Hornet yet (the Fly
-/// arrival's BeginLanding call, `0x004CF520`, is unported and the recall Move
-/// ends in Idle), so the landing step is staged by hand here.
+/// and is ready again. Stage the final approach here to check just the
+/// manager's relative-height gate and the Limbo callback.
 #[test]
 fn a_landing_hornet_keeps_its_slot_and_reloads() {
     let rules = make_spawner_rules();

@@ -156,6 +156,7 @@ pub struct MinimapRenderer {
     /// Client-local type-5 live array and accepted-cell review ring. Native
     /// owns both beside RadarClass surfaces, never in serialized world state.
     radar_events: ClientRadarEvents,
+    pending_sensor_speech: Vec<&'static str>,
     /// Client-local `RadarClass+0x14DC..0x14F8` current/previous rectangle.
     pub(super) viewport_state: NativeRadarViewportState,
 }
@@ -250,6 +251,7 @@ impl MinimapRenderer {
             }),
             radar_tracker: RetainedRadarTracker::default(),
             radar_events: ClientRadarEvents::default(),
+            pending_sensor_speech: Vec::new(),
             viewport_state: NativeRadarViewportState::default(),
         }
     }
@@ -429,6 +431,7 @@ impl MinimapRenderer {
         house_colors: &HouseColorMap,
         sim_tick: u64,
         binary_frame: u32,
+        game_options: &crate::sim::game_options::GameOptions,
         local_owner: Option<InternedId>,
         fog: &FogState,
         alliances: &crate::sim::house_diplomacy::HouseAlliances,
@@ -528,7 +531,9 @@ impl MinimapRenderer {
                     cells.as_ref(),
                 );
                 if let Some(event) = self.radar_tracker.update_object(update, true) {
-                    self.create_enemy_sensed_event(event, sim_tick, rules);
+                    self.create_enemy_sensed_event(
+                        event, sim_tick, binary_frame, game_options, rules,
+                    );
                 }
             }
         }
@@ -550,7 +555,7 @@ impl MinimapRenderer {
                 cells.as_ref(),
             );
             if let Some(event) = self.radar_tracker.update_object(update, false) {
-                self.create_enemy_sensed_event(event, sim_tick, rules);
+                self.create_enemy_sensed_event(event, sim_tick, binary_frame, game_options, rules);
             }
         }
         self.radar_events.finish_baseline();
@@ -776,12 +781,28 @@ impl MinimapRenderer {
         }
     }
 
+    pub(crate) fn take_sensor_speech(&mut self) -> Vec<&'static str> {
+        std::mem::take(&mut self.pending_sensor_speech)
+    }
+
     fn create_enemy_sensed_event(
         &mut self,
         event: super::tracker::RadarSensedPresentationEvent,
         sim_tick: u64,
+        binary_frame: u32,
+        game_options: &crate::sim::game_options::GameOptions,
         rules: Option<&RuleSet>,
     ) {
+        if let Some(rules) = rules
+            && let Some(voice) = self.radar_events.sensor_speech(
+                event.out_code,
+                binary_frame,
+                game_options,
+                rules.ares_cloak_power().sensor_speak_delays(),
+            )
+        {
+            self.pending_sensor_speech.push(voice);
+        }
         let Some(surface) = self.native_radar_surface else {
             return;
         };

@@ -966,7 +966,8 @@ fn retail_temporal_gunner_unload_rearms_before_exit_and_retry() {
                 assert_eq!(departing, passenger);
                 assert_selection(sim, ifv, (0, 0));
                 assert!(entity(sim, passenger).temporal.has_link());
-                assert!(!entity(sim, ifv).temporal.has_link());
+                assert!(entity(sim, ifv).temporal.has_link(), "the IFV has its own manager back at the exit");
+                assert!(!entity(sim, ifv).temporal.is_warping_someone());
                 assert!(!entity(sim, target).temporal.is_warped());
                 assert_eq!(
                     entity(sim, passenger).seldom.weapon_burst.index(),

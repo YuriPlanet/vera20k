@@ -142,6 +142,17 @@ impl ObjectType {
     ) -> Option<&crate::rules::ares_abilities::PromotionAbilities> {
         self.promotion_abilities.as_ref()
     }
+    /// Type immunity and the P1 TechnoTypeExt veteran/elite psionics flags
+    /// resolved against the object's raw experience.
+    pub(crate) fn psionics_immune_at(
+        &self,
+        experience: crate::util::native_x87::NativeF32Bits,
+    ) -> bool {
+        self.immune_to_psionics
+            || self
+                .promotion_abilities()
+                .is_some_and(|abilities| abilities.psionics_immune(experience))
+    }
     pub(crate) fn self_attach_effect(
         &self,
     ) -> Option<&crate::rules::ares_warhead::AttachEffectRules> {
@@ -202,6 +213,11 @@ impl ObjectType {
     /// The building type is immune to manual Force Shield targeting.
     pub fn force_shield_pointer_blocked(&self) -> bool {
         f64::from_bits(self.curtain_modifiers[1].bits()) <= 0.0
+    }
+
+    /// `NoSelfGuardArea` skips the Infantry healer's self cursor at 0x51E748.
+    pub fn no_self_guard_area(&self) -> bool {
+        self.techno_combat.no_self_guard_area()
     }
 
     pub(crate) fn crew_rules(&self) -> &crate::rules::ares_crew::CrewTypeRules {
@@ -286,6 +302,10 @@ impl ObjectType {
         self.cloak_power.sensor_array_warn()
     }
 
+    pub(crate) fn bind_sensor_warning(&mut self, enabled: bool) {
+        self.cloak_power.bind_sensor_warning(enabled);
+    }
+
     /// The cloak (`false`) or decloak (`true`) sound override, `None` when
     /// unset. Hooks70380A/70375B use it before their Rules fallbacks.
     pub(crate) fn cloak_sound_override(&self, decloak: bool) -> Option<Option<&str>> {
@@ -332,10 +352,10 @@ impl ObjectType {
         self.self_attach_effect = attachment
             .filter(|settings| ares_way || settings.is_enabled(false))
             .cloned();
+        self.aircraft_crashable = aircraft_crashable;
+        self.turret_rot_override = turret_rot_override;
         if ares_way {
             self.cloak_allowed = cloak_allowed;
-            self.turret_rot_override = turret_rot_override;
-            self.aircraft_crashable = aircraft_crashable;
         }
     }
 
@@ -345,12 +365,23 @@ impl ObjectType {
         self.convert_script.as_ref()
     }
 
+    pub(crate) fn can_convert_in_place(&self) -> bool {
+        use crate::rules::ares_veterancy::PromotedRank::{Elite, Veteran};
+
+        self.script_conversion().is_some()
+            || self.surface_conversion(true).is_some()
+            || self.surface_conversion(false).is_some()
+            || self.techno_combat().convert_deploy().is_some()
+            || self.ares_veterancy().promote_type(Veteran).is_some()
+            || self.ares_veterancy().promote_type(Elite).is_some()
+    }
+
     /// Retained nullable input; preserve presence independently of ROT.
     pub(crate) fn turret_rot_override(&self) -> Option<i32> {
         self.turret_rot_override
     }
 
-    /// Ares conversion1004380E..10043839 selects the optional secondary ROT.
+    /// P1 100442F2..10044319 selects the optional secondary ROT.
     pub(crate) fn secondary_turn_rate(&self) -> i32 {
         self.turret_rot_override.unwrap_or(self.turret_rot)
     }
@@ -417,6 +448,10 @@ impl ObjectType {
     /// The `<TYPE>WO` art a `NoSpawnAlt=yes` type draws while no spawn is
     /// docked, named after the section.
     pub fn no_spawn_alt_model(&self) -> Option<&str> {
+        self.no_spawn_alt_model.as_deref()?.strip_prefix('\0')
+    }
+
+    pub fn no_spawn_alt_atlas_id(&self) -> Option<&str> {
         self.no_spawn_alt_model.as_deref()
     }
 
@@ -488,6 +523,7 @@ impl ObjectType {
         &mut self,
         ext: &crate::rules::ares_building_type::BuildingTypeExtRules,
         ares_way: bool,
+        builtin_prism: bool,
     ) {
         if ares_way {
             self.building_type_ext = ext.clone();
@@ -495,13 +531,27 @@ impl ObjectType {
             self.building_type_ext.dock_unload_cell = ext.dock_unload_cell;
             self.building_type_ext.dock_unload_facing = ext.dock_unload_facing;
             self.building_type_ext.firestorm_wall = ext.firestorm_wall;
+            self.building_type_ext.is_trench.clone_from(&ext.is_trench);
             self.building_type_ext.lightning_rod = ext.lightning_rod;
             self.building_type_ext.lightning_rod_modifier = ext.lightning_rod_modifier;
             self.building_type_ext.tunnel = ext.tunnel;
+            self.building_type_ext.bind_reverse_engineering(ext);
+            self.building_type_ext
+                .rubble_destroyed
+                .clone_from(&ext.rubble_destroyed);
+            self.building_type_ext
+                .rubble_intact
+                .clone_from(&ext.rubble_intact);
+            if ext.rubble_intact.applies() {
+                self.building_type_ext.engineer_repairable = ext.engineer_repairable;
+            }
+            if builtin_prism {
+                *self.building_type_ext.prism_forwarding_mut() = ext.prism_forwarding().clone();
+            }
         }
     }
 
-    /// Ares CompleteInitialization (`1000D380`, hook 0x679CAF) over this
+    /// P1 CompleteInitialization (679CAF -> 100419C0 -> 1000D670) over this
     /// building's final foundation; `foundation_of` resolves a BuildingType
     /// by name.
     pub(crate) fn complete_building_type_ext<'a>(
@@ -962,6 +1012,20 @@ impl ObjectType {
         self.power_plant_damage_factor
     }
 
+    /// Ares 3.0p1 ObjectClass_DrawRadialIndicator (41BE80 -> 1004A6D0)
+    /// takes the explicit radius, then a gap generator's retained radius,
+    /// then the current weapon's positive range shifted down to cells.
+    pub fn mobile_radial_indicator_range(&self, weapon_range: impl FnOnce() -> Option<i32>) -> i32 {
+        let presentation = self.techno_combat.presentation();
+        if let Some(radius) = presentation.radial_indicator_radius() {
+            radius
+        } else if self.gap_generator {
+            presentation.radial_gap_radius()
+        } else {
+            weapon_range().map_or(0, |range| range.max(0) >> 8)
+        }
+    }
+
     /// Building GetSensorRange4566B0. The caller supplies retained+268 and
     /// GetCurrentWeapon70E1A0's resolved range; Option already represents the
     /// null WeaponStruct/WeaponType test70E240. No General.GapRadius fallback.
@@ -972,9 +1036,10 @@ impl ObjectType {
         weapon_range: Option<i32>,
         ares: bool,
     ) -> i32 {
-        // Ares BuildingClass_GetRangeOfRadial_Radius (10048E60, hook
-        // 0x4566B0) answers a set RadialIndicatorRadius at the entry.
-        if ares && let Some(radius) = self.techno_combat.presentation().radial_indicator_radius() {
+        // Ares 3.0p1 BuildingClass_GetRangeOfRadial_Radius (10049AB0,
+        // hook 0x4566B0)
+        // answers a set RadialIndicatorRadius at the entry.
+        if let Some(radius) = self.techno_combat.presentation().radial_indicator_radius() {
             return radius;
         }
         if self.psychic_detection_radius > 0 {
@@ -1109,11 +1174,11 @@ impl ObjectType {
         // (0x0045ECED..0x0045ED02), caps Tiberium pips at `Storage=`, or a
         // Weeder's at `[General] WeedCapacity=`, a negative one answering 0;
         // Power answers the cap, every other scale TechnoType's. Ares
-        // BuildingTypeClass_GetMaxPips (Ares.dll 10010150, hook 0x45ECE0)
+        // BuildingTypeClass_GetMaxPips (Ares 3.0p1 10010430, hook 0x45ECE0)
         // only loads a custom foundation's `Foundation.X` as that width and
         // resumes at 0x0045ECED. Stock buildings draw no Tiberium pips
-        // (DrawPipScalePips 0x00709B61), so the Tiberium arm shows only with
-        // Ares' storage pips (docs/ares-tiberium.md).
+        // (DrawPipScalePips 0x00709B61). The built-in storage row uses this
+        // same width cap.
         if self.category == ObjectCategory::Building {
             let cap = i32::from(self.foundation.dimensions().0) * 60 / 8;
             match self.pip_scale {
@@ -1170,6 +1235,17 @@ impl ObjectType {
                 .and_then(|name| rules.weapon(name))
                 .map_or(0, |weapon| weapon.damage),
         }
+    }
+
+    /// Ares 3.0p1 TechnoClass_DrawPipscale_SkipSkipTiberium
+    /// (709B4E -> 10014E40): positive-capacity refineries and resource
+    /// destinations take their pip admission from TechnoTypeExt+390.
+    pub fn building_skips_scale_pips(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        self.category == ObjectCategory::Building
+            && (rules.tiberium_storage_enabled() || self.pip_scale == PipScale::Tiberium)
+            && self.storage > 0
+            && (self.refinery || self.resource_destination)
+            && !self.techno_combat.tiberium().refinery_use_storage()
     }
 
     /// The authoritative BuildingType+EB8 class, including non-production
@@ -1261,13 +1337,22 @@ impl ObjectType {
             "VoiceSecondaryEliteWeaponAttack",
         ]
         .map(|key| section.and_then(|section| sounds.read_rules_reference(section, key, None)));
+        // P1 100406E0 reads up to 2047 bytes, resolves VocClass first, then
+        // accepts none/<none>. Missing or unknown values retain the prior pass.
+        self.voice_ifv_repair = crate::rules::ares_switch::not_ares_read(|| {
+            section.and_then(|section| sounds.read_ares_reference(section, "VoiceIFVRepair"))
+        });
         if crate::rules::ares_switch::ares_way() {
             self.ares_voice_repair = section
                 .and_then(|section| sounds.read_rules_reference(section, "VoiceRepair", None));
         }
     }
 
-    /// Ares `VoiceRepair`, see [`Self::ares_voice_repair`]'s field.
+    pub(crate) fn voice_ifv_repair(&self) -> Option<Option<&str>> {
+        self.voice_ifv_repair.as_ref().map(|cue| cue.as_deref())
+    }
+
+    /// The previous spelling, for Ares games without `VoiceIFVRepair`.
     pub(crate) fn ares_voice_repair(&self) -> Option<&str> {
         self.ares_voice_repair.as_deref()
     }
@@ -1445,6 +1530,7 @@ impl ObjectType {
                     .chain(overrides)
                     .filter_map(|name| name.as_deref()),
             )
+            .chain(self.voice_ifv_repair().flatten())
             .chain(airstrike_voices)
             .chain(
                 self.sequence_sounds

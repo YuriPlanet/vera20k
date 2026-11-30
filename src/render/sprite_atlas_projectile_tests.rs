@@ -86,6 +86,49 @@ fn ares_custom_palette_reaches_bullets_and_plain_anims_only() {
 }
 
 #[test]
+fn is_veins_projectile_uses_registered_anim_palette_with_or_without_ares() {
+    for ares in [false, true] {
+        let _reader = crate::rules::ares_switch::read_ares_way(ares);
+        let rules = rules(
+            "[Animations]\n0=VEINSHOT\n\
+             [VehicleTypes]\n0=MTNK\n[MTNK]\nPrimary=Shell\n\
+             [Shell]\nProjectile=VeinShell\n[VeinShell]\nImage=VEINSHOT\n",
+            "[VEINSHOT]\nIsVeins=yes\nCustomPalette=waves~~~.pal\n",
+        );
+        assert_eq!(rules.ares(), ares);
+        let veins = ShpSpriteKey {
+            palette_context: ShpPaletteContext::GlobalAnim,
+            type_id: "VEINSHOT".into(),
+            facing: 0,
+            frame: 0,
+            house_color: crate::rules::house_colors::NO_REMAP,
+        };
+        let bullet = ShpSpriteKey {
+            palette_context: ShpPaletteContext::BulletDefault,
+            type_id: "VeinShell".into(),
+            facing: 0,
+            frame: 0,
+            house_color: crate::rules::house_colors::NO_REMAP,
+        };
+        let mut palettes = AresCustomPalettes::default();
+        let mut opened = Vec::new();
+        for key in [&veins, &bullet] {
+            palettes.register(key, Some(&rules), Some(rules.art()), "sno", &mut |file| {
+                opened.push(file.to_owned());
+                true
+            });
+        }
+        assert_eq!(opened, ["wavessno.pal"]);
+        assert_eq!(palettes.file(&veins), None);
+        let empty = HashSet::new();
+        assert_eq!(
+            sprite_palette_for_key(&bullet, Some(rules.art()), &empty, &empty, None, &palettes),
+            SpritePaletteChoice::AresCustom,
+        );
+    }
+}
+
+#[test]
 fn retail_projectile_reader_matches_original_selected_cannon_inputs() {
     let Some(rules) = retail_unlayered_rules_with_art() else {
         return;

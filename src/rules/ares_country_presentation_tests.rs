@@ -152,3 +152,33 @@ fn ares_custom_country_insignia_replaces_the_stock_loading_chain() {
     );
     assert_eq!(rules.country_insignia_pcx(9).as_deref(), Some("yrii.pcx"));
 }
+
+#[test]
+fn builtin_country_flag_works_without_ares() {
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    let rules = processed(&format!(
+        "{COUNTRIES}[Custom]\nFile.Flag=Custom.PCX\n[Americans]\nFile.Flag=<none>\n"
+    ));
+    assert!(!rules.ares());
+    assert_eq!(
+        rules.country_flag_surface("Custom").as_deref(),
+        Some("custom.pcx")
+    );
+    assert_eq!(
+        rules.country_flag_surface("Americans").as_deref(),
+        Some("rani.pcx")
+    );
+    assert_eq!(rules.country_flag_surface("Alliance"), None);
+}
+
+#[test]
+fn stock_way_country_keeps_authored_observer_assets() {
+    let _built_in = crate::rules::ares_switch::read_ares_way(false);
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[Countries]\n0=Americans\n[Americans]\nFile.ObserverBackground=none\nFile.ObserverFlag=YRII.SHP\nFile.ObserverFlagAltPalette=yes\n",
+    )).unwrap();
+    assert!(!rules.ares());
+    assert_eq!(rules.country_observer_background("Americans"), None);
+    assert_eq!(rules.country_observer_flag("Americans"), Some("YRII.SHP"));
+    assert!(rules.country_observer_flag_alt_palette("Americans"));
+}

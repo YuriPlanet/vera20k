@@ -16,6 +16,7 @@ fn physical_destroyer_pose_uses_loaded_hull_and_omits_unregistered_guns() {
     let model = UnitModel::load(&assets, "DEST", Some(rules)).expect("physical stock DEST model");
     let vpl = VplFile::from_bytes(assets.get_ref("VOXELS.VPL").unwrap()).unwrap();
     let pose = GroundPose {
+        type_half_sizes: None,
         angles: [0.5, 0.],
         body_facing: 64,
         slope_blend: None,
@@ -100,6 +101,7 @@ fn ship_parts_reuse_native_unit_uncached_gun_arm_controls() {
         let turret_step = row["turret_step"].as_u64().unwrap() as u8;
         let raw_pitch = row["barrel"].as_u64().unwrap() as u16;
         let pose = GroundPose {
+            type_half_sizes: None,
             angles: [0.; 2],
             body_facing: body_step * 8,
             slope_blend: None,
@@ -141,6 +143,7 @@ pub(crate) fn native_ground_pose(input: &serde_json::Value) -> GroundPose {
     )
     .remaining(input["frame"].as_i64().unwrap() as i32);
     GroundPose {
+        type_half_sizes: None,
         angles: std::array::from_fn(|i| {
             f32::from_bits(input["angle_bits"][i].as_u64().unwrap() as u32)
         }),

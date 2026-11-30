@@ -253,13 +253,14 @@ pub enum EntryClickAction {
 }
 
 /// The base action (`TechnoClass::What_Action_OnObject`) the entry rows
-/// test. The input layer decides it; Attack (5), GuardArea (0x1A),
-/// ToggleSelect (8) and a Unit's GRepair (0x1D) skip every entry row, and
-/// their callers do not ask.
+/// test. The input layer decides it; GuardArea (0x1A), ToggleSelect (8)
+/// and a Unit's GRepair (0x1D) skip every entry row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryBaseAction {
     /// Select (7): the building rows and the passenger rows.
     Select,
+    /// Attack (5) with neither force-attack key down: the Ivan Grinder row.
+    UnforcedAttack,
     /// Any other base action, such as Alt's Move (1): the passenger rows
     /// only.
     Other,
@@ -299,7 +300,12 @@ impl Simulation {
         let Some(nav @ NavTargetRef::Object { id: target_id }) = actor.navigation.nav_com() else {
             return Ok(VehicleCaptureOutcome::default());
         };
-        let ares_capture = rules.ares() || self.following_script_vehicle_capture(actor, rules);
+        let Some(target) = self.substrate.entities.get(target_id) else {
+            return Ok(VehicleCaptureOutcome::default());
+        };
+        let ares_capture = rules.ares()
+            || target.driver_killed()
+            || self.following_script_vehicle_capture(actor, rules);
         if !self.entity_object_type(actor, rules).is_some_and(|ty| {
             if ares_capture {
                 // Ares 3.0p1 0x5202F9 -> 0x1004A5D0 admits VehicleThief
@@ -311,9 +317,6 @@ impl Simulation {
         }) {
             return Ok(VehicleCaptureOutcome::default());
         }
-        let Some(target) = self.substrate.entities.get(target_id) else {
-            return Ok(VehicleCaptureOutcome::default());
-        };
         if target.category() != EntityCategory::Unit
             || crate::sim::combat::combat_weapon::is_ally_by_object(
                 Some(&self.house_alliances),
@@ -532,21 +535,19 @@ impl Simulation {
     /// queues the mission and sets the target, which the next frozen AI frame
     /// drops (`Simulation::temporal_ai_prologue`); the queued mission waits.
     ///
-    /// With `ares` a Deactivated (`+0x1C8`) object is refused as well: Foot
-    /// ClickedAction_Object and _Cell (hooks `0x004D74EC`, `0x004D7D58`;
-    /// Ares.dll `1004CBC0`, `1004CBA0`), Building Active_Click_With_Cell
-    /// (`0x004436F7`, `1004CB30`) and Building ClickedAction_Object's
-    /// Deactivated arm (`0x00443414`, `10016F60`), which consumes the click.
-    /// The one action they let through, Detonate, is sent by the self-click
-    /// producer, which reads the whole selection.
-    /// `ares` is [`RuleSet::ares`](crate::rules::ruleset::RuleSet::ares).
-    pub fn click_order_receivers(&self, selection: &[u64], ares: bool) -> Vec<u64> {
+    /// P1 also refuses a Deactivated (`+0x1C8`) receiver in Foot's object
+    /// `0x4D74EC -> 0x1004D830` and cell `0x4D7D58 -> 0x1004D810`
+    /// clicks, and Building's object `0x443414 -> 0x10017610` and cell
+    /// `0x4436F7 -> 0x1004D7A0` clicks. Detonate passes their gate through
+    /// the self-click producer, which reads the whole selection.
+    pub fn click_order_receivers(&self, selection: &[u64], rules: &RuleSet) -> Vec<u64> {
         selection
             .iter()
             .copied()
             .filter(|&id| {
                 !self.substrate.entities.get(id).is_some_and(|entity| {
-                    entity.berserk.is_active() || (ares && entity.deactivated.is_offline())
+                    entity.berserk.is_active()
+                        || self.deactivation_blocks_manual_input(entity, rules)
                 })
             })
             .collect()
@@ -781,8 +782,7 @@ impl Simulation {
     /// key is held, when the Verses of the weapon it would pick is above 0
     /// for the target's armor (`0x0051E739`). Infantry ClickedAction
     /// (`0x0051F190`) turns Heal into Attack. None goes on with the stock
-    /// rows; the infantryman itself takes the stock self arm at `0x0051E748`,
-    /// which VERA does not port.
+    /// rows; the infantryman itself takes the self arm at `0x0051E748`.
     pub fn ares_infantry_heal_action(
         &self,
         actor_id: u64,
@@ -966,6 +966,26 @@ impl Simulation {
     ) -> Option<EntryClickAction> {
         let actor = self.substrate.entities.get(actor_id)?;
         let target = self.substrate.entities.get(target_id)?;
+        if base == EntryBaseAction::UnforcedAttack {
+            // Infantry 51EB24..51EB46 reaches the P1 hook at 51EB48 only for
+            // a human Ivan holding action 5. Handler 10025FD0 checks the
+            // building, Grinding, and the actor house's one-way alliance,
+            // then 10025F30 returns action 0xB before 51EB48..51EB7E can
+            // ask Bombable or return IvanBomb/NoIvanBomb.
+            return (actor.category() == EntityCategory::Infantry
+                && control.can_order(actor.owner())
+                && target.category() == EntityCategory::Structure
+                && self
+                    .object_type(actor.type_ref(), rules)
+                    .is_some_and(|ty| ty.ivan)
+                && self
+                    .object_type(target.type_ref(), rules)
+                    .is_some_and(|ty| ty.grinding)
+                && self
+                    .house_alliances
+                    .is_allied(&self.interner, actor.owner(), target.owner()))
+            .then_some(EntryClickAction::Grind);
+        }
         let select = base == EntryBaseAction::Select;
         match actor.category() {
             EntityCategory::Unit => {
@@ -1113,11 +1133,10 @@ impl Simulation {
         {
             return None;
         }
-        // Ares 3.0 Unit 1004BEA0 (hook 0x74031A) and Infantry 100176E0
+        // Ares 3.0p1 Unit 1004CB00 (hook 0x74031A) and Infantry 10017DD0
         // (hook 0x51ED8E) refuse a `NoManualEnter` transport at the same
         // Passengers test (0x74037A, 0x51EE3B).
-        if rules.ares()
-            && !tunnel
+        if !tunnel
             && self
                 .object_type(target.type_ref(), rules)?
                 .techno_combat()
@@ -1529,8 +1548,8 @@ impl Simulation {
         EngineerBuildingAction::Capture
     }
 
-    /// Ares 3.0 `InfantryClass_GetActionOnObject_EngineerOverFriendlyBuilding
-    /// @ 10025420` (hook `0x51E635`): an Engineer over a `Rubble.Intact` or
+    /// P1 EngineerOverFriendlyBuilding 51E635 -> 10025F40: an Engineer over
+    /// a `Rubble.Intact` or
     /// `Rubble.Intact.Remove` building whose house is allied with it (the
     /// building's owner asks) repairs it at any health.
     pub fn ares_engineer_repairs_rubble(
@@ -1587,10 +1606,9 @@ impl Simulation {
         let object = self.object_type(target.type_ref(), rules)?;
         // Ares 3.0 10014850 (hook 0x51E4ED): `EngineerRepairable`, default
         // `Repairable=`.
-        let repairable = if rules.ares() {
-            object
-                .building_type_ext()
-                .engineer_repairable(object.repairable)
+        let ext = object.building_type_ext();
+        let repairable = if rules.ares() || ext.rubble_intact.applies() {
+            ext.engineer_repairable(object.repairable)
         } else {
             object.repairable
         };
@@ -1642,10 +1660,8 @@ impl Simulation {
             {
                 return Some(EngineerBuildingAction::EnterHospital);
             }
-            // Ares 3.0 10025420 (hook 0x51E635): over a rubble its house is
-            // allied with, the repair action at any health; the cursor shows
-            // RepairTrench (`app::input::ares_cursor`).
-            if rules.ares() && self.ares_engineer_repairs_rubble(actor_id, target_id, rules) {
+            // P1 51E635 -> 10025F40 admits allied rubble at any health.
+            if self.ares_engineer_repairs_rubble(actor_id, target_id, rules) {
                 return Some(EngineerBuildingAction::Repair(true));
             }
             let full = matches!(
@@ -2211,12 +2227,12 @@ impl Simulation {
                     return_before_foot: true,
                 });
             }
-            // Ares 3.0 100257A0 (hook 0x519FAF), in the repair arm ahead of
+            // P1 519FAF -> 100262C0, in the repair arm ahead of
             // its full-health test: a rubble is rebuilt (sim::ares_rubble),
             // and only an `EngineerRepairable` (default `Repairable=`)
             // building is repaired; any other turns him away (0x519FB9).
-            if rules.ares() && repair {
-                let ext = object.building_type_ext();
+            let ext = object.building_type_ext();
+            if repair && (ext.rubble_intact.applies() || rules.ares()) {
                 let turned_away = if ext.rubble_intact.applies() {
                     Some(!self.ares_engineer_rebuilds_rubble(
                         engineer_id,

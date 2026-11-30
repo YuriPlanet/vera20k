@@ -165,17 +165,6 @@ fn no_manual_fire_modifier_cursors(ares_way: bool) {
             .filter(|row| row["no_manual_fire_native_reader_value"] == u64::from(setting))
         {
             let case = &row["input"];
-            // A game not read the Ares way ignores the same authored key. Its
-            // expected result is the actual DLL control with the flag off.
-            let expected = if ares_way {
-                row
-            } else {
-                rows.iter()
-                    .find(|other| {
-                        other["input"] == *case && other["no_manual_fire_native_reader_value"] == 0
-                    })
-                    .unwrap()
-            };
             let mut sim = arena(&retail.rules);
             let actor = sim
                 .spawn_object("MTNK", "Americans", 16, 16, 64, &retail.rules)
@@ -237,7 +226,7 @@ fn no_manual_fire_modifier_cursors(ares_way: bool) {
                         )
                     })
             };
-            let native_cursor = match expected["cursor_row"].as_u64().unwrap() {
+            let native_cursor = match row["cursor_row"].as_u64().unwrap() {
                 0 => CursorId::Default,
                 17 => CursorId::Select,
                 18 => CursorId::Move,

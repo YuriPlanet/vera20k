@@ -1011,12 +1011,14 @@ pub(crate) fn ensure_current_sidebar_chrome(state: &mut AppState) {
     let Some(assets) = state.process_assets.manager() else {
         return;
     };
+    let rules = state.match_state.sim_runtime.presentation().map(|rt| &rt.resources.rules);
     if let Some(set) = state.match_state.match_presentation.sidebar_chrome.as_mut() {
         set.ensure_side(
             side,
             &state.renderer.gpu,
             &state.renderer.batch_renderer,
             assets,
+            rules,
         );
     }
 }
@@ -1053,6 +1055,16 @@ pub(crate) fn current_sidebar_theme(
         None => state.rules().is_some_and(|rules| rules.ares()),
     };
     crate::render::sidebar_chrome::sidebar_theme_for_side(current_sidebar_side(state), ares)
+}
+
+/// P1 72F440 -> 1002FEA0 writes the scenario Side color to B0FA1C.
+pub(crate) fn current_sidebar_text_tint(state: &AppState) -> [f32; 3] {
+    state.match_state.sim_runtime.presentation()
+        .and_then(|rt| rt.resources.rules.side_tooltip_color(rt.simulation.session().scenario_side()))
+        .map_or_else(
+            || crate::render::sidebar_text::native_radar_outline_color(current_sidebar_theme(state)),
+            crate::render::sidebar_text::packed_sidebar_tint,
+        )
 }
 
 /// When Ares plays in the game (`RuleSet::ares`), the active native

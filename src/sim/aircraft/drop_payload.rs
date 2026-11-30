@@ -504,12 +504,10 @@ fn land_tail(
     landing: DriveCoord,
     effects: &mut FrameEffects<'_>,
 ) {
-    // Ares 3.0 AircraftClass_Paradrop_Carryall (10048B80, hook 0x415DF6):
-    // the paradropped passenger's Transporter (`+0x11C`) and IsOnCarryall
-    // (`+0x424`) are cleared.
-    if rules.ares_form()
-        && let Some(entity) = sim.substrate.entities.get_mut(passenger)
-    {
+    // Ares 3.0p1 AircraftClass_Paradrop_Carryall (415DF6 -> 100497D0)
+    // clears the passenger's Transporter (+11C) and IsOnCarryall (+424)
+    // only after successful air placement, then runs the original tail.
+    if let Some(entity) = sim.substrate.entities.get_mut(passenger) {
         entity.passenger_role_mut().clear_transporter();
         entity.seldom.on_carryall.set(false);
     }
@@ -807,9 +805,15 @@ mod tests {
             lepton::lepton_to_cell(row["world_xy"][1].as_i64().unwrap() as i32) as u16,
         );
         let rules = drop_test_rules();
+        assert!(!rules.ares());
         for blocked in [false, true] {
             let mut sim = Simulation::new();
             insert_loaded_paradrop_pair(&mut sim, 1, 2);
+            sim.substrate
+                .entities
+                .get_mut(2)
+                .unwrap()
+                .set_passenger_role_for_test(PassengerRole::boarded_for_test(1, false));
             sim.substrate
                 .entities
                 .get_mut(1)
@@ -830,10 +834,12 @@ mod tests {
             let passenger = sim.substrate.entities.get(2).unwrap();
             if blocked {
                 assert_eq!(cargo(&sim, 1), vec![2]);
+                assert_eq!(passenger.passenger_role().transporter(), Some(1));
                 assert!(passenger.lifecycle.in_limbo());
                 assert!(!passenger.is_falling_down());
             } else {
                 assert!(cargo(&sim, 1).is_empty());
+                assert_eq!(passenger.passenger_role().transporter(), None);
                 assert_eq!(
                     (passenger.position.rx(), passenger.position.ry()),
                     native_cell

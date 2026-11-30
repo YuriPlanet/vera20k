@@ -405,7 +405,9 @@ pub(crate) enum ObjectExtrasRun {
     Status {
         #[cfg(test)]
         parent: DrawId,
-        bomb_clock: Option<u32>,
+        /// Uploaded clock instance and its custom SHP name. None as a name
+        /// keeps the stock BOMBCURS texture.
+        bomb_clock: Option<(u32, Option<String>)>,
         wrench: Option<u32>,
         /// Ares POWEROFF marker (10049FE0), after the wrench; `None` unless
         /// the Rules were read the Ares way (`techno_extras_for_parent`).
@@ -665,11 +667,11 @@ pub(crate) fn lower_object_instances(plan: PlannedObjects) -> [ObjectLayerPass; 
                 crate::render::tactical_draw_plan::LayerEntry::Building(_)
             );
             let lines = brackets.remove(&owner);
-            let strip = status.remove(&owner).map(|strip| {
+            let mut strip = status.remove(&owner).map(|strip| {
                 let bomb_clock = strip.bomb_clock.map(|instance| {
                     let index = lowered.extras_instances.len() as u32;
                     lowered.extras_instances.push(instance);
-                    index
+                    (index, strip.bomb_image)
                 });
                 let wrench = strip.wrench.map(|instance| {
                     let index = lowered.extras_instances.len() as u32;
@@ -770,7 +772,7 @@ pub(crate) fn lower_object_instances(plan: PlannedObjects) -> [ObjectLayerPass; 
                     rank_insignia,
                     fills,
                     ..
-                }) = &strip
+                }) = &mut strip
                     && (bomb_clock.is_some()
                         || wrench.is_some()
                         || rank.is_some()
@@ -780,7 +782,7 @@ pub(crate) fn lower_object_instances(plan: PlannedObjects) -> [ObjectLayerPass; 
                     lowered.extras_runs.push(ObjectExtrasRun::Status {
                         #[cfg(test)]
                         parent: owner,
-                        bomb_clock: *bomb_clock,
+                        bomb_clock: bomb_clock.take(),
                         wrench: *wrench,
                         power_off: *power_off,
                         rank: *rank,

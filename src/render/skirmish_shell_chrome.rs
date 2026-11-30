@@ -28,10 +28,9 @@ const MODE_TWO_DIALOG_ART: [(&str, &str); 4] = [
     ("PUDLGBGY.SHP", "DIALOGY.PAL"),
 ];
 
-/// Ares `DialogBackground.Image/.Palette`: `0x1002ECC0` loads the side's image
-/// and palette into two slots at game load, each only from a set name that
-/// loads, and the hook at `0x622223` (body `0x1002FB50`) draws them in place
-/// of the side-selected stock background only while both are non-null. The
+/// Ares 3.0p1 `0x1002F9AB..0x1002FA34` loads the scenario's side pair.
+/// WM_PAINT hook `0x622223 -> 0x10030690` resumes `0x62226A` only while
+/// both decoded slots are non-null; neutral `0x62225F` bypasses the hook. The
 /// entry is labeled by both files, so a pair that reuses a stock SHP name with
 /// another palette keeps its own entry.
 fn render_side_dialog_art(
@@ -70,16 +69,6 @@ fn render_ra2_dialog_art(assets: &AssetManager) -> Option<ChromePiece> {
             let shp = ShpFile::from_bytes(stock?.1.get_by_name(SHAPE)?).ok()?;
             shp_piece(&shp, LABEL, &palette, 0).ok()
         })
-}
-
-/// The atlas label of each mode-2 dialog background slot: the stock art, or
-/// for the three side slots the rendered side pair. The no-session slot 0
-/// (`0x62225F`) is not patched and keeps `PUDLGBGN`.
-fn mode_two_dialog_labels(side_art: Option<&str>) -> [String; 4] {
-    std::array::from_fn(|slot| match side_art {
-        Some(label) if slot > 0 => label.to_owned(),
-        _ => format!("{}#0", MODE_TWO_DIALOG_ART[slot].0.to_ascii_lowercase()),
-    })
 }
 
 fn mode_two_dialog_background_slot(side: Option<SidebarTheme>) -> usize {
@@ -187,6 +176,7 @@ pub struct SkirmishShellChromeAtlas {
     pub lower_side_640_lwscrns: Option<SkirmishShellChromeEntry>,
     pub lower_side_large_lwscrnl: Option<SkirmishShellChromeEntry>,
     mode_two_dialog_backgrounds: [Option<SkirmishShellChromeEntry>; 4],
+    scenario_dialog_background: Option<SkirmishShellChromeEntry>,
     /// Red Alert 2's neutral dialog background ([`render_ra2_dialog_art`]).
     pub ra2_dialog_background: Option<SkirmishShellChromeEntry>,
     pub button_up_left_30: Option<SkirmishShellChromeEntry>,
@@ -307,13 +297,18 @@ impl SkirmishShellChromeAtlas {
         self.lan_icons[usize::from(observer)]
     }
 
-    /// BB5DAFE0 -> country insignia owner4E3560. Reuse the flags already
-    /// loaded for country selectors; unsupported names have no substitute.
-    pub fn lan_player_side(&self, name: &str) -> Option<SkirmishShellChromeEntry> {
-        self.flags
-            .iter()
-            .find(|(file, _)| file.eq_ignore_ascii_case(name))
-            .map(|(_, entry)| *entry)
+    /// BB5DAFE0 → country insignia owner 4E3560. Both skirmish and the
+    /// shared multiplayer shell bind against these same decoded flags.
+    pub(crate) fn country_flag(
+        &self,
+        flag: &crate::render::chrome_atlas::CountryFlag<impl AsRef<str>>,
+    ) -> Option<SkirmishShellChromeEntry> {
+        flag.bind(|name| {
+            self.flags
+                .iter()
+                .find(|(file, _)| file.eq_ignore_ascii_case(name))
+                .map(|(_, entry)| *entry)
+        })
     }
 
     /// C2/C9 0x3ED images: element+0x14 (`wodact`, message 0x49C) and
@@ -354,6 +349,15 @@ impl SkirmishShellChromeAtlas {
     /// outside a session, otherwise the scenario's side. Missing selected art or
     /// palette skips the SHP; it does not borrow another side's background.
     pub fn mode_two_dialog_background(
+        &self,
+        side: Option<SidebarTheme>,
+    ) -> Option<SkirmishShellChromeEntry> {
+        self.scenario_dialog_background
+            .filter(|_| side.is_some())
+            .or_else(|| self.stock_dialog_background(side))
+    }
+
+    pub(crate) fn stock_dialog_background(
         &self,
         side: Option<SidebarTheme>,
     ) -> Option<SkirmishShellChromeEntry> {
@@ -739,8 +743,9 @@ pub fn build_skirmish_shell_chrome_atlas(
             .collect(),
         lower_side_640_lwscrns: first("lwscrns.shp"),
         lower_side_large_lwscrnl: first("lwscrnl.shp"),
-        mode_two_dialog_backgrounds: mode_two_dialog_labels(side_dialog_art.as_deref())
-            .map(|label| labels.get(&label)),
+        mode_two_dialog_backgrounds: MODE_TWO_DIALOG_ART
+            .map(|(name, _)| get(&format!("{}#0", name.to_ascii_lowercase()))),
+        scenario_dialog_background: side_dialog_art.as_deref().and_then(get),
         ra2_dialog_background: get("pudlgbgn.shp#ra2"),
         button_up_left_30: get("bue_li30.pcx"),
         button_up_mid_30: get("bue_mi30.pcx"),
@@ -1212,28 +1217,19 @@ mod tests {
         shp_file_piece(assets, file, file, palette, frame)
     }
 
-    /// The hook at `0x622223` keeps the stock selection unless both slots of
-    /// the side's pair loaded; a loaded pair takes the three side slots, keyed
-    /// on both files.
+    /// `0x622223` can replace the occupied scenario's frame only when both
+    /// files decoded. The pair label preserves palette identity.
     #[test]
-    fn ares_dialog_background_takes_the_side_slots_only_once_loaded() {
+    fn ares_dialog_background_requires_both_decoded_files() {
         let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;
         };
-        let stock = super::mode_two_dialog_labels(None);
-        assert_eq!(stock[1], "pudlgbga.shp#0");
         for missing in [("NOSUCH.SHP", "DIALOG.PAL"), ("PUDLGBGA.SHP", "NOSUCH.PAL")] {
             assert!(super::render_side_dialog_art(&assets, missing).is_none());
         }
         let side = super::render_side_dialog_art(&assets, ("PUDLGBGA.SHP", "DIALOGY.PAL"))
             .expect("a stock SHP under another palette renders");
-        let labels = super::mode_two_dialog_labels(Some(&side.label));
-        assert_eq!(labels[0], stock[0]);
-        assert_eq!(
-            labels[1..],
-            [side.label.clone(), side.label.clone(), side.label]
-        );
-        assert_ne!(labels[1], stock[1]);
+        assert_eq!(side.label, "pudlgbga.shp#dialogy.pal");
     }
 
     /// The updater's art is Red Alert 2's own copy, not the one the ordinary

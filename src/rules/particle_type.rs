@@ -290,8 +290,10 @@ impl ParticleType {
             y_velocity: section.read_int("YVelocity", 1),
             min_z_velocity: section.read_int("MinZVelocity", 0),
             z_velocity_range: section.read_int("ZVelocityRange", 1),
-            ares_damage_range: section
-                .read_ares_double_bits("DamageRange", NativeF64Bits::POSITIVE_ZERO),
+            // P1 ParticleTypeExt reads DamageRange at 10029CF7.
+            ares_damage_range: crate::rules::ares_switch::not_ares_read(|| {
+                section.read_ares_double_bits("DamageRange", NativeF64Bits::POSITIVE_ZERO)
+            }),
         }
     }
 }

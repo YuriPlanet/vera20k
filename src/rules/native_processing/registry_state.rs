@@ -474,7 +474,7 @@ impl NativeRulesRegistryState {
             .into_iter()
             .flatten()
             .map(|member| {
-                // Stock-way rules retain only authored superweapon fallbacks.
+                // Stock-way rules retain the authored built-in Side keys.
                 let extension = member.ares_side.as_ref().map(|state| &state.fields);
                 (member.native_stored_id.as_str(), extension)
             })

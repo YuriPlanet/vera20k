@@ -820,14 +820,14 @@ fn build_pixel_fx_sparkle_instances(state: &AppState, sw: f32, sh: f32) -> Vec<S
     // `[Options] DetailLevel` field (`OptionsClass + 0x18`). The in-game state
     // is the live projection of that retained profile value, so config.toml is
     // not a second interactive authority for the same retail option.
-    // `DrawPixelFXSparkles @ 0x006D7840` first asks `Game__GetMinFrameRate
-    // @ 0x0055AF60` (`0x006D7847`, the latch Anim and LaserDraw share) and
-    // draws nothing while the published rate is below it (`0x006D784C`).
-    let frame_rate_holds = {
-        let mut detail = state.match_state.match_presentation.detail.borrow_mut();
-        let minimum = detail.minimum_frame_rate();
-        minimum <= detail.frame_rate()
-    };
+    // Ares 3.0p1 6D7847 -> 1005EFA0 uses the same speed-adjusted
+    // visual admission gate as Anim Draw and house-color LaserDraw.
+    let frame_rate_holds = state
+        .match_state
+        .match_presentation
+        .detail
+        .borrow_mut()
+        .visual_effects_admitted(Some(sim.session().game_options().game_speed));
     let enable_extra_animations = frame_rate_holds
         && pixel_fx_enabled_for_detail_level(
             state
@@ -1068,6 +1068,7 @@ pub(super) fn update_minimap(state: &mut AppState, local_owner: &Option<String>)
                         .unwrap_or(&presentation.house_color_map),
                     view.session().tick(),
                     view.session().binary_frame(),
+                    view.session().game_options(),
                     local_owner
                         .as_deref()
                         .and_then(|owner| view.interner().get(owner)),
@@ -1091,6 +1092,9 @@ pub(super) fn update_minimap(state: &mut AppState, local_owner: &Option<String>)
         match transaction {
             Ok(_) => {}
             Err(never) => match never {},
+        }
+        for voice in minimap.take_sensor_speech() {
+            crate::app::input::dispatch::push_local_eva(state, voice);
         }
     }
 }
@@ -1444,9 +1448,7 @@ pub(super) fn build_sidebar_instances(state: &mut AppState) -> SidebarInstances 
     let minimap_rect = active_minimap_screen_rect(state);
     let (tactical_w, tactical_h) = crate::app::input::camera::tactical_viewport_size(state);
     let tactical_center_cell = crate::app::input::camera::tactical_centre_cell(state);
-    let sidebar_color = crate::render::sidebar_text::native_radar_outline_color(
-        crate::app::presentation::sidebar_render::current_sidebar_theme(state),
-    );
+    let sidebar_color = crate::app::presentation::sidebar_render::current_sidebar_text_tint(state);
     // Native g_SidebarSurface is 168 x screen_height in surface-local space;
     // SidebarClass::BlitToScreen @ 0x006A70E0 translates that retained surface
     // to the right-sidebar destination without changing the copied extent.
@@ -1584,10 +1586,7 @@ pub(super) fn build_sidebar_instances(state: &mut AppState) -> SidebarInstances 
     };
     // StripClass::Draw packs the B0FA1C side colour into the 16-bit surface
     // format before drawing its labels (6A9BF3..6A9C46).
-    let ready_tint = {
-        let theme = crate::app::presentation::sidebar_render::current_sidebar_theme(state);
-        crate::render::sidebar_text::native_radar_outline_color(theme)
-    };
+    let ready_tint = crate::app::presentation::sidebar_render::current_sidebar_text_tint(state);
     let cameo_layers = view
         .map(|v| build_sidebar_cameo_instances(state, v, status_labels))
         .unwrap_or_default();
@@ -1612,7 +1611,6 @@ pub(super) fn build_sidebar_instances(state: &mut AppState) -> SidebarInstances 
     // text colour as the cameo labels.
     let layout_spec = state.match_state.match_presentation.sidebar_layout_spec;
     if let Some(v) = view.filter(|_| layout_spec.shows(crate::ui::sidebar::SidebarPart::Money)) {
-        let theme = crate::app::presentation::sidebar_render::current_sidebar_theme(state);
         text_layers.status.extend(
             crate::app::presentation::sidebar_text::build_sidebar_credits_instances(
                 &state.renderer.bit_font,
@@ -1623,7 +1621,7 @@ pub(super) fn build_sidebar_instances(state: &mut AppState) -> SidebarInstances 
                     .and_then(|atlas| atlas.top_strip_thin)
                     .map_or(layout_spec.sidebar_width, |plate| plate.pixel_size[0]),
                 &state.csf_text("TXT_TIME_FORMAT_HOURS"),
-                crate::app::presentation::sidebar_text::credits_tint(theme),
+                ready_tint,
                 [
                     state.match_state.input.camera_x,
                     state.match_state.input.camera_y,

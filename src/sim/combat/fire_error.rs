@@ -586,8 +586,8 @@ pub(crate) trait FireQuery {
     /// GetWeapon (vt+0x3F8) of this index: its WeaponType, `None` for an
     /// empty slot.
     fn weapon(&mut self, index: i32) -> Option<WeaponFacts>;
-    /// Installed Ares CanFire_Ammo100479B0, gamemd6FCA0D. Ordinary
-    /// instruction fixtures retain the original one-round requirement.
+    /// Ares 3.0p1 CanFire_Ammo10048600, gamemd6FCA0D. Ordinary
+    /// instruction fixtures retain the default one-round requirement.
     fn weapon_ammo_cost(&mut self, _index: i32) -> i32 {
         1
     }
@@ -934,10 +934,10 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     if kind == FireTargetKind::None || firer.enslaved {
         return Illegal;
     }
-    // Ares TechnoClass_CanFire_DisableWeapons (hook 0x6FC0D3, installed
-    // 10049EA0): `DisableWeapons.Duration` answers Rearm (0x6FC0DF) ahead of
+    // Ares 3.0p1 TechnoClass_CanFire_DisableWeapons (0x6FC0D3 ->
+    // 0x1004AB00): the running timer answers Rearm (0x6FC0DF) ahead of
     // the warping test.
-    if facts.ares && firer.weapons_disabled {
+    if firer.weapons_disabled {
         return Rearm;
     }
     if firer.warping_in || firer.locomotor_target == Link::Target {
@@ -1179,13 +1179,9 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     if effect_live(&weapon, firer) {
         return Rearm;
     }
-    // T47 `0x006FCA0D`: -1 is unlimited.
-    let lacks_ammo = if facts.ares {
-        firer.ammo >= 0 && firer.ammo < query.weapon_ammo_cost(facts.weapon_index)
-    } else {
-        firer.ammo == 0
-    };
-    if lacks_ammo {
+    // Ares 3.0p1 0x6FCA0D -> 0x10048600: a nonnegative magazine count
+    // must cover the selected weapon's cost. Ammo=0 fires at zero.
+    if firer.ammo >= 0 && firer.ammo < query.weapon_ammo_cost(facts.weapon_index) {
         return Ammo;
     }
     // T48 `0x006FCA26`: an aircraft surfaces only from a full cloak.

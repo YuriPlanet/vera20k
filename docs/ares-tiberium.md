@@ -3,8 +3,9 @@
 When a game plays Ares ([Ares](ares.md)), every build lets each `[Tiberiums]` type choose its
 damage, healing and chain-reaction blast, to make objects take damage from,
 heal in, spill and leave tiberium (and die into visceroids), to make
-`ChainReaction=yes` ore explode, to tune harvester scans per type, and to
-let refineries store ore in silos (`Refinery.UseStorage`).
+`ChainReaction=yes` ore explode, and to tune harvester scans per type.
+`Refinery.UseStorage=yes` also enables silo storage with Ares off, including
+the ore and gem pips and the optional `Message.SilosNeeded` warning.
 Other games keep the stock mineral Anim.Start (`0x00424CE0`),
 Apply_area_damage Explodes tail (`0x0048A2D9`), UnitClass::Death_Explosion
 (`0x00738680`), Mission_Harvest and slave-miner scans.
@@ -50,7 +51,7 @@ Harvester.KickDelay=200        ; frames; negative never kicks
 Refinery.UseStorage=yes        ; raw ore goes into the House's silos (no)
 TiberiumSpill=yes              ; its destruction spills the store too
 [General]
-Message.SilosNeeded=MSG:Silos  ; read; its print is a client residual
+Message.SilosNeeded=MSG:Silos  ; local HUD text at the silo warning, optional
 ```
 
 ## Where VERA20K owns it
@@ -159,11 +160,17 @@ Message.SilosNeeded=MSG:Silos  ; read; its print is a client residual
   `TiberiumSpill` each unit draws `RandomRanged(256, 768)` and one
   direction draw (`0x0049F420`, cell centred) and grows one tiberium of
   its slot there. `UpdateAllSilos @ 0x004F9970` only marks `SiloDamage=`
-  buildings for redraw. The silo nag (`10024AE0`, hook `4F8C23`,
+  buildings for redraw. The silo nag (Ares 3.0p1 `10025600`, hook `4F8C23`,
   `sim/house_eva.rs`): with the speak timer expired, a capacity above 50
-  within 30 of its stored total speaks `EVA_SilosNeeded` and re-arms the
-  timer. No retail refinery sets `Refinery.UseStorage`, but every Ares
+  with fewer than 30 open slots speaks `EVA_SilosNeeded`, displays the
+  configured CSF message for `MessageDelay` in the local House's colour,
+  and re-arms the timer. No retail refinery sets `Refinery.UseStorage`, but every Ares
   build's refinery deposit now scores nothing.
+- The storage pip row follows Ares 3.0p1 `709B4E → 10014E40` and the stock
+  drawing block at `70A1E9`. It uses each building's gem and ore totals,
+  rounds each kind independently, then draws gem, ore, and empty pips in
+  that order. Refineries and other resource destinations with storage
+  must opt in with `Refinery.UseStorage=yes` to show this row.
 
 ## Hook dispositions
 
@@ -176,9 +183,9 @@ Message.SilosNeeded=MSG:Silos  ; read; its print is a client residual
 | `73E4A2` | `10024BC0` | UnitClass_Mi_Unload_Storage | Ported (`ares_deposit_tiberium`) |
 | `522D75` | `10024B60` | InfantryClass_Slave_UnloadAt_Storage | Ported (`ares_deposit_tiberium`) |
 | `441B30` | `10023DA0` | BuildingClass_Destroy_Refinery | Ported (`ares_destroy_refinery_storage`) |
-| `4F8C23` | `10024AE0` | HouseClass_Update_SilosNeededEVA | Ported EVA line; message print residual (client) |
-| `44D755` | `10013FD0` | BuildingClass_GetPipFillLevel_Tiberium | Residual: storage pips (client) |
-| `709B4E` | `100148B0` | TechnoClass_DrawPipscale_SkipSkipTiberium | Residual: storage pips (client) |
+| `4F8C23` | `10025600` (3.0p1) | HouseClass_Update_SilosNeededEVA | Local EVA and optional HUD message |
+| `44D755` | `10014560` (3.0p1) | BuildingClass_GetPipFillLevel_Tiberium | Building storage fill from the shared inventory |
+| `709B4E` | `10014E40` (3.0p1) | TechnoClass_DrawPipscale_SkipSkipTiberium | Building admission for the ore and gem pip row |
 
 ## Not covered
 
@@ -190,17 +197,6 @@ Message.SilosNeeded=MSG:Silos  ; read; its print is a client residual
   (called from `UnitClass::AI @ 0x007360C0`) gives a visceroid such a
   Destination, and VERA has no port of it, so the merge could never run.
   Retail defines no `SmallVisceroid=yes` unit.
-- Storage pips (client): `10013FD0` (hook `44D755`) fills a building's
-  tiberium pips from its store over `Storage=`, or from the House's
-  `GetStoragePercentage @ 0x004F6E70` for a type without Storage; `100148B0`
-  (hook `709B4E`) draws the tiberium pip scale on a Refinery or
-  ResourceDestination with `Storage=` only with `Refinery.UseStorage`
-  (other buildings always). VERA's pip drawing (`app/presentation/
-  ui_overlays.rs`, stock `0x00709B61`) skips building tiberium pips and
-  the base fill reads cargo bales. Visible only with UseStorage.
-- `Message.SilosNeeded` is read but not printed: the nag needs a sim
-  event carrying a message line in the House's colour (MessageDelay) to
-  the client's message list; only the EVA line plays.
 - Removed_From_Game's `keepTiberium` arm (cashes a store out without
   touching the House store) has no VERA caller; the `Weeder=` store
   (`+0x314`, `0x004F9700`) is not ported.

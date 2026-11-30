@@ -1,7 +1,7 @@
 # Ares country presentation
 
-Every build uses these when the game is read the Ares way ([Ares](ares.md)), as
-a selected mod that ships `ares.mix` makes it. This covers the Ares 3.0 country
+`File.Flag` also works when Ares is off. The other keys follow the
+[Ares setting](ares.md). This covers the Ares country
 keys that the shell, loading screen and taunt stream consume. The ten stock Country IDs
 (`Americans` … `YuriCountry`) keep their stock presentation wherever they sit
 in `[Countries]`; any other ID takes the installed DLL's unknown-country
@@ -11,7 +11,7 @@ defaults.
 
 | Key | Effect |
 | --- | --- |
-| `File.Flag=` | Insignia surface for every `Game_GetFlagSurface` (`0x1001DCE0`, patch site `0x4E3562`, 5 bytes) consumer: the Skirmish/LAN/WOL player and opponent rows, the Co-Op score screen, the diplomacy rows and the loading progress rows. Stock IDs keep `usai.pcx` … `yrii.pcx` and other IDs `rani.pcx`. The name is lowercased and cut to 31 bytes; an empty value keeps the current file, and `none`/`<none>` clears it, which answers the hook's null-surface branch at `0x4E3567`, so the row shows `rani.pcx`. A country index outside the HouseType array (an observer or Random row) keeps the stock selection chain at `0x4E3579`. |
+| `File.Flag=` | Insignia surface for Skirmish/LAN/WOL setup, Co-Op results, diplomacy and loading rows. Ares 3.0p1 `0x4E3562 → 0x1001E5B0` falls back to `rani.pcx` at `0x4E3567` for `none`, `<none>`, and an absent or unreadable PCX. An empty value keeps the previous file, and filenames are lowercased and cut to 31 bytes. Observer and Random selectors keep the stock selection chain at `0x4E3579`. |
 | `MenuText.Status=` | Status-help CSF key in the country dropdown. Stock IDs keep `STT:PlayerSide*`; other IDs keep `GUI:Unknown`. |
 | `File.Taunt=` | Taunt path (31 bytes; `none` clears it) with `~~` (Ares docs) or `%02i` (stock defaults) replaced by the two-digit taunt number. |
 | `ListIndex=` | Dropdown position; ties keep `[Countries]` order. A negative value hides the row. Default 100. |
@@ -76,10 +76,6 @@ describes.
   a country's own SHP or PCX, and its palette choice, need a per-country
   picture load beside that atlas. Only an Ares mod that sets these keys, in
   a LAN or online game with an observer, sees the difference.
-- A `File.Flag` whose PCX is missing or unparsable leaves the row without an
-  insignia in VERA. Ares clears the name when the load fails
-  (`0x1001C7CA..0x1001C7E5`), so gamemd sees a null surface and answers the
-  `0x4E3567` `rani.pcx` branch. Only a `none` key reaches that branch here.
 - The LAN lobby's own peer rows keep `side_icon: None`, so the three remaining
   `Game_GetFlagSurface` call sites in those row functions (`0x5DB239`,
   `0x5EA41C`, `0x5EA697`) have no VERA counterpart to override.

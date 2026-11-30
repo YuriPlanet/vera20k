@@ -531,16 +531,7 @@ fn compare_category_feedback(
         // Strict retail checks require the physical localized text below.
         return;
     };
-    let worth = input
-        .selection_order
-        .iter()
-        .filter_map(|&id| sim.entities().get(id))
-        .filter_map(|entity| {
-            sim.interner()
-                .object_type(entity.type_ref(), rules)
-                .map(|object| sim.cost_of(entity.owner(), object, rules))
-        })
-        .fold(0_i32, i32::wrapping_add);
+    let worth = super::selection_worth(sim, rules, &input.selection_order);
     let text = navigation_feedback(
         has_candidates,
         input.selection_order.len(),
@@ -560,6 +551,29 @@ fn compare_category_feedback(
     assert_eq!(
         messages[0]["silent"], 1,
         "{label}: native message has no sound"
+    );
+}
+
+#[test]
+fn selection_feedback_uses_the_immediate_fake_type_price_with_ares_off() {
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        "[VehicleTypes]\n0=FAKE\n1=MIDDLE\n2=REAL\n\
+         [FAKE]\nStrength=100\nCost=30\nFakeOf=MIDDLE\n\
+         [MIDDLE]\nStrength=100\nCost=400\nFakeOf=REAL\n\
+         [REAL]\nStrength=100\nCost=900\n",
+    ))
+    .unwrap();
+    assert!(!rules.ares());
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
+    let fake = sim
+        .spawn_object("FAKE", "Americans", 8, 8, 0, &rules)
+        .unwrap();
+    assert_eq!(super::selection_worth(&sim, &rules, &[fake]), 400);
+    let owner = sim.entities().get(fake).unwrap().owner();
+    assert_eq!(
+        sim.cost_of(owner, rules.object("FAKE").unwrap(), &rules),
+        30
     );
 }
 

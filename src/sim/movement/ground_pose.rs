@@ -336,11 +336,10 @@ pub fn query_ground_height(cells: &NativeCellQuery<'_>, point: DriveCoord) -> Re
         .map_err(|error| format!("native ground query: {error:?}"))
 }
 
-/// Object+1BC receiver5F6960 performs two Map565730 lookups from physical
-/// Object+9C. The first lookup is observable when it stamps the shared Dummy;
-/// the second returns the identity retained by the caller.
+/// P1 ObjectClass_GetCell (0x5F698F -> 0x1005DC40 -> 0x5F69B2) preserves the
+/// Map565730 lookup from physical Object+9C at 0x5F698A, including the
+/// shared Dummy stamp and its return identity.
 pub fn query_object_cell(cells: &NativeCellQuery<'_>, physical: DriveCoord) -> NativeCellIdentity {
-    let _ = cells.lookup_world(physical.x, physical.y);
     cells.lookup_world(physical.x, physical.y)
 }
 

@@ -4007,6 +4007,43 @@ fn secret_lab_fallback_capture_paid_queue_snapshot_and_loss_share_the_existing_o
     );
 }
 
+#[test]
+fn capture_of_last_yard_clears_its_defense_queue_without_ares() {
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[Countries]\n0=Americans\n1=Russians\n[BuildingTypes]\n0=YARD\n1=PILL\n\
+         [YARD]\nOwner=Americans,Russians\nFactory=BuildingType\nStrength=1000\n\
+         [PILL]\nOwner=Americans\nTechLevel=1\nCost=100\nStrength=100\nBuildCat=Combat\n",
+    ))
+    .unwrap();
+    assert!(!rules.ares_form());
+    let mut sim = Simulation::new();
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.intern("Americans");
+    let captor = sim.intern("Russians");
+    for (house, side) in [(owner, 0), (captor, 1)] {
+        sim.houses
+            .register(crate::sim::house_state::HouseState::new(
+                house, side, None, true, 50_000, 10,
+            ));
+    }
+    spawn_structure(&mut sim, &rules, 1, "Americans", "YARD", 10, 10);
+    let mut effects = crate::sim::world::FrameEffects::default();
+    assert!(enqueue_by_type(&mut sim, &rules, "Americans", "PILL", &mut effects, false));
+    let producing = |sim: &Simulation| {
+        sim.production
+            .factories()
+            .view(owner, ProductionCategory::Defense)
+            .is_some_and(|factory| factory.object.is_some())
+    };
+    assert!(producing(&sim));
+
+    sim.change_owner_with_rules(1, captor, &rules, None, &mut effects);
+    assert_eq!(sim.entities().get(1).unwrap().owner(), captor);
+    assert!(!producing(&sim));
+}
+
 /// Ares 10025100 (hook 0x509140): the yard's GoOffline refreshes the
 /// BuildingType queue for BuildCat::Combat as well, so the defense under
 /// construction loses its only online factory and is suspended; stock

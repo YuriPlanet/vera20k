@@ -6,8 +6,9 @@
 //! Native: `BuildingTypeClass` load (`0x0045F23E..0x0045F30A`; the demand-load
 //! path `0x00465A53..0x00465AA8` computes the same control). The art
 //! `Buildup=` name (`Type+0xE5C`) plus `.SHP` is looked up with the active
-//! theater's letter in place of the second letter of a `G/N/C/Y` + `A/T` name
-//! (`0x005F96B0`), then with `G` there (`0x005F9710`) when that misses. The SHP
+//! theater's letter in the second position after an ASCII letter and A/T
+//! (`0x005F96B0 -> 0x100420B0` in Ares 3.0p1), then with G there
+//! (`0x005F9710`) when that misses. The SHP
 //! header's frame word (`+6`, read signed) halved toward zero drops the shadow
 //! half and is the frame count, or `GateStages + 1` for a gate (`+0x16B7`); the
 //! rate is `ftol(BuildupTime * 900.0 / count)` under the process control word
@@ -302,7 +303,7 @@ mod tests {
             crate::rules::art_data::building_shp_names("gacnstmk", "SNOW"),
             ["GACNSTMK.SHP".to_string(), "GGCNSTMK.SHP".to_string()]
         );
-        // Not a G/N/C/Y + A/T name: tried as it is, then with G.
+        // X in the second position keeps the first lookup unchanged.
         assert_eq!(
             crate::rules::art_data::building_shp_names("NXPOWRMK", "TEMPERATE"),
             ["NXPOWRMK.SHP".to_string(), "NGPOWRMK.SHP".to_string()]

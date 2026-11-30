@@ -120,16 +120,6 @@ fn no_manual_fire_object_click(ares_way: bool) {
                 && case["alt"] == false
                 && row["no_manual_fire_native_reader_value"] == u64::from(setting)
         }) {
-            let expected = if ares_way {
-                row
-            } else {
-                rows.iter()
-                    .find(|other| {
-                        other["input"] == row["input"]
-                            && other["no_manual_fire_native_reader_value"] == 0
-                    })
-                    .unwrap()
-            };
             let (sim, actor, target) = object_pair(&battle.rules, "MTNK", "enemy");
             let owner = sim.entities().get(actor).unwrap().owner();
             let ctrl = row["input"]["ctrl"].as_bool().unwrap();
@@ -156,7 +146,7 @@ fn no_manual_fire_object_click(ares_way: bool) {
                 actor,
                 target,
             );
-            match expected["action"].as_u64().unwrap() {
+            match row["action"].as_u64().unwrap() {
                 5 => assert!(
                     matches!(command, Some(Command::Attack { attacker_id, target_id }) if attacker_id == actor && target_id == target)
                 ),
@@ -170,7 +160,6 @@ fn no_manual_fire_object_click(ares_way: bool) {
             }
         }
         let (sim, actor, _) = object_pair(&battle.rules, "MTNK", "enemy");
-        let effective = setting && ares_way;
         let native_cell = rows
             .iter()
             .find(|row| {
@@ -179,7 +168,7 @@ fn no_manual_fire_object_click(ares_way: bool) {
                     && case["ctrl"] == true
                     && case["shift"] == false
                     && case["alt"] == false
-                    && row["no_manual_fire_native_reader_value"] == u64::from(effective)
+                    && row["no_manual_fire_native_reader_value"] == u64::from(setting)
             })
             .unwrap();
         let dispatch = attack_branch_orders(
@@ -711,6 +700,56 @@ fn a_building_over_another_selected_building_does_nothing() {
         ),
         BuildingClick::Nothing
     );
+}
+
+#[test]
+fn builtin_trench_enter_dispatches_a_mixed_selection_under_ctrl_alt() {
+    use super::building::building_click_orders;
+    use crate::rules::native_processing::RulesLayerStack;
+
+    let ini = crate::sim::arena_fixture::clear_ground_ini(
+        "[BuildingTypes]\n0=TRN\n[InfantryTypes]\n0=GUARD\n1=UNARMED\n         [TRN]\nStrength=100\nFoundation=1x1\nCanBeOccupied=yes\nMaxNumberOccupants=2\nIsTrench=Sand\n         [GUARD]\nStrength=100\nOccupier=yes\n[UNARMED]\nStrength=100\nSpeed=4\n",
+    );
+    let rules = RuleSet::from_rules_layers(&RulesLayerStack::new(ini).with_ares_keys_off(true))
+        .unwrap();
+    assert!(!rules.ares());
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 12);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let source = sim.spawn_object("TRN", "Americans", 10, 10, 0, &rules).unwrap();
+    let target = sim.spawn_object("TRN", "Americans", 11, 10, 0, &rules).unwrap();
+    let garrison = sim.spawn_object("GUARD", "Americans", 8, 10, 0, &rules).unwrap();
+    let mobile = sim.spawn_object("UNARMED", "Americans", 7, 10, 0, &rules).unwrap();
+    let owner = sim.entities().get(source).unwrap().owner();
+    sim.session_mut_for_test().set_current_house_for_test(Some(owner));
+    sim.entity_mut_for_test(source)
+        .unwrap()
+        .passenger_role_mut_for_test()
+        .set_occupants_for_test(vec![garrison], 0);
+    let selection = [mobile, source];
+    let hover = HoverTargetKindWithId { kind: HoverTargetKind::FriendlyStructure, stable_id: target };
+    let best = cursor_owner(&sim, &rules, &selection, target);
+    assert_eq!(best, Some(source), "the equally armed trench is closer");
+    assert_eq!(
+        crate::app::input::cursor::capability_cursor_for_hover(
+            &sim, &selection, best, &hover, Some(&rules), Some(rules.overlay_registry()),
+            OrderModifier::GuardArea, true, false, &mut Default::default(),
+        ),
+        crate::app::types::CursorFeedbackKind::Enter,
+    );
+    assert_eq!(
+        object_click_release(
+            &sim, &rules, &selection, &selection, target, rules.overlay_registry(), true,
+        ),
+        LeftRelease::Dispatch,
+    );
+    let (orders, _) = building_click_orders(
+        &sim, &rules, &selection, owner, Some(&hover), None, (11, 10), OrderModifier::GuardArea, true,
+    );
+    let [Command::SynchronizedRecord { record }] = orders.as_slice() else {
+        panic!("expected the trench redirect, got {orders:?}");
+    };
+    assert!(crate::sim::command::AresTrenchRedirectRecord::decode(record).is_some());
 }
 
 /// Techno What_Action's self rung (`0x007000B9..0x007000DF`) answers before

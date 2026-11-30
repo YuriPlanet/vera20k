@@ -517,8 +517,35 @@ impl ProcessedRulesLayers {
         )
         .map(|key| key.to_ascii_uppercase())
         .collect();
+        let rubble_participants = families
+            .get(&RulesTypeFamily::Building)
+            .filter(|_| !registry.reads_ares_way)
+            .map(|buildings| super::processed_type::rubble_foundation_participants(buildings))
+            .unwrap_or_default();
         for (&family, members) in &registry.families {
             for member in members {
+                use crate::rules::foundation::Foundation;
+
+                if matches!(member.building_foundation, Foundation::Custom(_))
+                    && (family != RulesTypeFamily::Building || !registry.reads_ares_way)
+                {
+                    return Err(RulesError::InvalidSavedState(
+                        "custom foundation is outside the Ares BuildingType reader",
+                    ));
+                }
+                if member
+                    .rubble_custom_foundation
+                    .as_ref()
+                    .is_some_and(|foundation| {
+                        family != RulesTypeFamily::Building
+                            || !rubble_participants.contains(&member.native_stored_id)
+                            || matches!(foundation, Foundation::Stock(_))
+                    })
+                {
+                    return Err(RulesError::InvalidSavedState(
+                        "custom rubble foundation has no retained building pair",
+                    ));
+                }
                 if (family != RulesTypeFamily::Aircraft
                     && member.aircraft_trailer != AircraftTrailer::default())
                     || member
@@ -663,24 +690,16 @@ impl ProcessedRulesLayers {
             .map_or(0, Vec::len);
         let warhead_count = families.get(&RulesTypeFamily::Warhead).map_or(0, Vec::len);
         let particle_count = families.get(&RulesTypeFamily::Particle).map_or(0, Vec::len);
-        if let Some(member) = families
-            .values()
-            .flatten()
-            .find(|member| !member.building_foundation.valid())
-        {
+        if let Some(member) = families.values().flatten().find(|member| {
+            !member.building_foundation.valid() || !member.effective_foundation().valid()
+        }) {
             return Err(RulesError::InvalidFoundation {
                 type_id: member.native_stored_id.clone(),
             });
         }
         if families.values().flatten().any(|member| {
-            // Only a read the Ares way installs a custom foundation or
-            // weapon slots past the eighteen.
-            (!registry.reads_ares_way
-                && (matches!(
-                    member.building_foundation,
-                    crate::rules::foundation::Foundation::Custom(_)
-                        | crate::rules::foundation::Foundation::InvalidCustom
-                ) || member.weapon_slots.has_extension_slots()))
+            // Only a read the Ares way installs weapon slots past the eighteen.
+            (!registry.reads_ares_way && member.weapon_slots.has_extension_slots())
                 || member
                     .weapon
                     .projectile

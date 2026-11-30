@@ -185,10 +185,9 @@ pub(super) fn building_selection_click(
 /// The selected buildings' own orders for a left click: over a visible
 /// object or a Terrain object (`terrain`) ([`building_object_orders`]; an
 /// enemy the player cannot see is no object, and its Cell takes the click)
-/// or on a Cell ([`building_cell_orders`]). Ctrl+Alt over the player's own
-/// or an allied object answers 0x1A, which has no Building ClickedAction
-/// arm; a Terrain object is no ally, so there it answers Alt's Move
-/// ([`object_key_action`]).
+/// or on a Cell ([`building_cell_orders`]). Trench Enter precedes Ctrl+Alt's
+/// GuardArea (0x1A), which has no Building ClickedAction arm. A Terrain
+/// object takes Alt's Move since it has no allied House.
 pub(super) fn building_click_orders(
     sim: &crate::sim::world::Simulation,
     rules: &crate::rules::ruleset::RuleSet,
@@ -202,17 +201,15 @@ pub(super) fn building_click_orders(
 ) -> (Vec<Command>, bool) {
     let guard_area = modifier == OrderModifier::GuardArea;
     match hover.filter(|target| target.kind != HoverTargetKind::HiddenEnemy) {
-        Some(target)
-            if guard_area
+        Some(target) => {
+            let guard_friendly = guard_area
                 && matches!(
                     target.kind,
                     HoverTargetKind::FriendlyUnit | HoverTargetKind::FriendlyStructure
-                ) =>
-        {
-            (Vec::new(), false)
-        }
-        Some(target) => {
-            building_object_orders(sim, rules, selected, target.stable_id, force_move_key)
+                );
+            building_object_orders(
+                sim, rules, selected, target.stable_id, force_move_key && !guard_friendly,
+            )
         }
         None if let Some(terrain) = terrain => {
             building_object_orders(sim, rules, selected, terrain, force_move_key)
@@ -269,9 +266,7 @@ fn building_object_release(
     let control = sim.control_projection();
     if cursor_owner(sim, rules, current_objects, target_id).is_some_and(|best| {
         receivers.contains(&best)
-            && (building_moves_over_object(sim, &control, rules, best, force_move_key)
-                // Ares 3.0 100171B0 (hook 0x44725F): the trench Enter.
-                || ares_trench_enter_with(sim, &control, rules, best, target_id))
+            && building_moves_over_object(sim, &control, rules, best, force_move_key)
     }) {
         return LeftRelease::Dispatch;
     }
@@ -324,12 +319,11 @@ fn building_object_orders(
         else {
             continue;
         };
-        // Ares 3.0 10016F60 (hook 0x443414): a building whose action over
-        // the building is the trench Enter (100171B0, hook 0x44725F) raises
-        // TrenchRedirectClick (0x60, RaiseTrenchRedirectClick 1006A170)
-        // with that building's Cell, and sends nothing else.
+        // Ares 3.0p1 BuildingClass_ActionOnObject (0x443414 -> 0x10017610,
+        // resumes 0x44344D): Enter over a Building raises TrenchRedirectClick
+        // (0x60, 0x1006B150) with its Cell. The receiver checks admission again.
         if ares_trench_enter_with(sim, &control, rules, id, target) {
-            if let Some(record) = sim.encode_ares_trench_redirect_record(id, cell) {
+            if let Some(record) = sim.encode_ares_trench_redirect_record(id, target) {
                 orders.push(Command::SynchronizedRecord { record });
             }
             continue;
@@ -374,10 +368,10 @@ fn building_object_orders(
     (orders, announce)
 }
 
-/// Ares 3.0 BuildingClass_GetActionOnObject_TargetABuilding (`100171B0`,
-/// hook `0x44725F`): the building `id` answers Enter over the building
-/// `target` when its occupants may traverse there (canTraverseTo
-/// `10011690`), while Ares plays. The cursor asks it too.
+/// P1 BuildingClass_GetActionOnObject_TargetABuilding (0x44725F ->
+/// 0x10017880, resumes 0x447273) returns Enter=3 after the traverse gate
+/// (0x10011C20), before the key rungs of Techno What_Action. The earlier
+/// Techno+0x1C8 Deactivated hook (0x447218 -> 0x1004D7E0) wins.
 pub(in crate::app::input) fn ares_trench_enter(
     sim: &crate::sim::world::Simulation,
     rules: &crate::rules::ruleset::RuleSet,
@@ -387,21 +381,28 @@ pub(in crate::app::input) fn ares_trench_enter(
     ares_trench_enter_with(sim, &sim.control_projection(), rules, id, target)
 }
 
-fn ares_trench_enter_with(
+pub(super) fn ares_trench_enter_with(
     sim: &crate::sim::world::Simulation,
     control: &ControlProjection<'_>,
     rules: &crate::rules::ruleset::RuleSet,
     id: u64,
     target: u64,
 ) -> bool {
-    if !rules.ares() || !sim.ares_can_traverse_to(id, target, rules) {
+    let visible = |entity: &crate::sim::game_entity::GameEntity| {
+        sim.entity_object_type(entity, rules)
+            .is_some_and(|object| !object.invisible_in_game)
+    };
+    // BuildingClass::What_Action 0x44721E/0x447244 precedes the P1 hook.
+    if sim.entities().get(id).is_none_or(|source| source.deactivated.is_offline() || !visible(source))
+        || !sim.entities().get(target).is_some_and(visible)
+        || !sim.ares_can_traverse_to(id, target, rules)
+    {
         return false;
     }
     if !sim.session().has_custom_control_grants() {
         return true;
     }
-    sim.object_coords_cell(target)
-        .and_then(|cell| sim.encode_ares_trench_redirect_record(id, cell))
+    sim.encode_ares_trench_redirect_record(id, target)
         .is_some_and(|record| {
             sim.can_issue_local_command_with(
                 control,

@@ -111,6 +111,15 @@ impl VeterancyTypeRules {
         {
             self.flash[slot] = section.read_ares_nullable_int(key, self.flash[slot]);
         }
+        self.read_promotion_conversion(section, promote_types);
+    }
+
+    /// P1 1003FD98..1003FDBF binds the two types before their XP offsets.
+    pub(crate) fn read_promotion_conversion(
+        &mut self,
+        section: &IniSection,
+        promote_types: [Option<Option<TechnoTypeReference>>; 2],
+    ) {
         for (slot, target) in promote_types.into_iter().enumerate() {
             if let Some(target) = target {
                 self.promote_types[slot] = target;

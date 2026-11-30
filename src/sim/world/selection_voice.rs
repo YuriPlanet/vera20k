@@ -194,17 +194,16 @@ impl Simulation {
             rules,
             &self.interner,
         );
-        // Ares 3.0 TechnoClass_SelectFiringVoice (1004B1D0, hook 0x7090A8):
-        // a repairing weapon takes `VoiceRepair`, else the case-sensitive
-        // `FV` VoiceIFVRepair; then the rank's slot override, an elite one
-        // falling back to the rookie one; then a `RandomRanged(0, n - 1)`
-        // Main draw over VoiceAttack. Each unset tier falls through.
-        if rules.ares() {
+        // P1 TechnoClass_SelectFiringVoice 7090A8 -> 1004BE30 -> 7091C5:
+        // negative damage checks the type cue then exact-case FV's global cue.
+        // The elite, rookie and random VoiceAttack tiers follow in that order.
+        let repair = weapon.is_some_and(|weapon| weapon.damage < 0);
+        let authored = repair.then(|| object.voice_ifv_repair()).flatten();
+        if rules.ares() || authored.is_some() {
             let set = |voice: Option<&'a str>| voice.filter(|voice| !voice.is_empty());
-            let repair = weapon.is_some_and(|weapon| weapon.damage < 0);
             let voice = repair
                 .then(|| {
-                    set(object.ares_voice_repair()).or_else(|| {
+                    set(authored.unwrap_or_else(|| object.ares_voice_repair())).or_else(|| {
                         (object.id == "FV")
                             .then(|| set(rules.general.voice_ifv_repair()))
                             .flatten()

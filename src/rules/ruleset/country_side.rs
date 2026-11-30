@@ -7,7 +7,7 @@ use crate::rules::warhead_type::WarheadType;
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
 
 use super::{
-    CountryDifficultyBiases, CountryIdx, CountryRules, RuleSet, STOCK_UNKNOWN_INSIGNIA, SideIdx,
+    CountryDifficultyBiases, CountryIdx, CountryRules, RuleSet, SideIdx,
 };
 
 impl RuleSet {
@@ -43,23 +43,13 @@ impl RuleSet {
         }
     }
 
-    /// The insignia surface a Country selection draws, as `Game_GetFlagSurface
-    /// @ 0x1001DCE0` (Ares patch site `0x4E3562`, 5 bytes) answers it: the
-    /// country's own `File.Flag`, or the stock `rani.pcx` branch at `0x4E3567`
-    /// when that file is cleared. `None` in a stock game, where each shell
-    /// keeps its fixed country table.
+    /// Candidate for Ares 3.0p1 `Game_GetFlagSurface` (`0x4E3562` →
+    /// `0x1001E5B0`). An unconfigured stock-way country uses the stock table.
     pub fn country_flag_surface(&self, id: &str) -> Option<String> {
-        if self.ares {
-            self.country_rules(id).map(|country| {
-                country
-                    .presentation
-                    .flag
-                    .clone()
-                    .unwrap_or_else(|| STOCK_UNKNOWN_INSIGNIA.to_owned())
-            })
-        } else {
-            None
-        }
+        self.country_rules(id)?
+            .veteran_types
+            .flag_surface(self.ares)
+            .map(str::to_owned)
     }
 
     /// `Game_GetFlagSurface @ 0x1001DCE0` for a HouseType country index. An
@@ -184,6 +174,22 @@ impl RuleSet {
         } else {
             None
         }
+    }
+
+    /// The observer strip's country-specific bindings. A row with two empty
+    /// assets still uses the country hook after an explicit clear.
+    pub fn observer_country_art(&self) -> impl Iterator<Item = (i32, [Option<(&str, bool)>; 2], bool)> {
+        self.country_ids.iter().enumerate().filter_map(|(index, id)| {
+            let presentation = &self.country_rules(id)?.presentation;
+            (self.ares_form() || presentation.observer_override).then_some((
+                index as i32,
+                [
+                    presentation.observer_background.as_deref().map(|name| (name, presentation.observer_background_pcx)),
+                    presentation.observer_flag.as_deref().map(|name| (name, presentation.observer_flag_pcx)),
+                ],
+                presentation.observer_flag_alt_palette,
+            ))
+        })
     }
 
     /// Ares `File.ObserverBackground=` (PCX or SHP), when retained.
@@ -683,21 +689,30 @@ impl RuleSet {
     }
 
     /// `[Side] Crew=` else `AlliedCrew`/`SovietCrew`/`ThirdCrew` by array
-    /// index. `Some(None)` is an explicit `none` (no crew), distinct from an
-    /// unset key (caller falls back as native `SideExt::GetCrew @ 0x1002DE60`).
+    /// index. `Some(None)` is an explicit `none` (no crew), distinct from
+    /// an absent SideExt. P1 0x10021CB0 dispatches to 0x1002E990.
     pub(crate) fn side_crew(&self, side: i32) -> Option<Option<&str>> {
         if self.ares {
             let extension = self.side_extension(side)?;
             Some(match &extension.crew {
                 Some(value) => value.as_deref(),
-                None => match side {
-                    1 => self.general.soviet_crew.as_deref(),
-                    2 => self.general.third_crew.as_deref(),
-                    _ => self.general.allied_crew.as_deref(),
-                },
+                None => self.ares_default_side_crew(side),
             })
         } else {
             None
+        }
+    }
+
+    /// P1 0x10021CDA falls back to Technician without a valid Side;
+    /// otherwise 0x1002E99A reads the matching General crew pointer.
+    pub(crate) fn ares_default_side_crew(&self, side: i32) -> Option<&str> {
+        if !usize::try_from(side).is_ok_and(|index| index < self.side_ids.len()) {
+            return self.general.technician.as_deref();
+        }
+        match side {
+            1 => self.general.soviet_crew.as_deref(),
+            2 => self.general.third_crew.as_deref(),
+            _ => self.general.allied_crew.as_deref(),
         }
     }
 
@@ -848,12 +863,9 @@ impl RuleSet {
     /// `[Side] ToolTipColor=` as RGB (initialized 255,255,0 for Nod/ThirdSide,
     /// 164,210,255 otherwise; `SideExt+80`).
     pub fn side_tooltip_color(&self, side: i32) -> Option<[u8; 3]> {
-        if self.ares {
-            self.side_extension(side)
-                .map(|extension| extension.tooltip_color)
-        } else {
-            None
-        }
+        let extension = self.side_extensions.get(usize::try_from(side).ok()?)?;
+        (extension.tooltip_color_authored || (self.ares && self.reads_ares_way))
+            .then_some(extension.tooltip_color)
     }
 
     /// `[Side] MessageTextColor=` as the runtime ColorScheme index
@@ -897,17 +909,14 @@ impl RuleSet {
 
     /// `[Side] GraphicalText.Image=` (SideExt `+0x1F8`) and
     /// `[Side] GraphicalText.Palette=` (`+0x218`).
-    /// `Game_LoadUI_LoadSideData` (`0x1002F4A0`) loads each into its own
-    /// tactical-overlay slot, and `TacticalClass_DrawOverlay_GraphicalText`
-    /// (`0x1002FAD0`, patch site `0x6D4E79`) reads them through `0x1002DF10` /
-    /// `0x1002DF00`, which fall back to InitGame's literal `GRFXTXT` files per
-    /// slot. `None` when the game has no SideExt for this index.
+    /// P1 `0x53534C` -> `0x1002FFE0` loads each slot and `0x6D4E79` ->
+    /// `0x10030610` reads them through the getters at `0x1002EA30/40`.
+    /// Unset slots keep their literal GRFXTXT asset.
     pub fn side_graphical_text(&self, side: i32) -> Option<(Option<&str>, Option<&str>)> {
-        let extension = self.side_extension(side)?;
-        Some((
-            extension.graphical_text_image.as_deref(),
-            extension.graphical_text_palette.as_deref(),
-        ))
+        let extension = self.side_extensions.get(usize::try_from(side).ok()?)?;
+        let image = extension.graphical_text_image.as_deref();
+        let palette = extension.graphical_text_palette.as_deref();
+        (image.is_some() || palette.is_some() || self.reads_ares_way).then_some((image, palette))
     }
 
     /// Return the country's effective side after its optional `Side=`

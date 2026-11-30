@@ -3,6 +3,35 @@
 use super::*;
 
 #[test]
+fn retained_prism_bolt_inputs_change_the_rules_identity_in_both_reader_modes() {
+    use crate::rules::native_processing::RulesLayerStack;
+
+    let source = IniFile::from_str(
+        "[BuildingTypes]\n0=TOWER\n[TOWER]\nPrismForwarding=yes\n\
+         PrismForwarding.SupportWeapon=LINK\n[LINK]\nIsElectricBolt=yes\n",
+    );
+    for ares in [true, false] {
+        let mut rules = RuleSet::from_rules_layers(
+            &RulesLayerStack::new(source.clone())
+                .with_ares_mix(ares)
+                .with_ares_keys_off(!ares),
+        )
+        .unwrap();
+        assert_eq!(rules.ares(), ares);
+        let source_hash = rules.source_ini_hash();
+        let original = rules.simulation_config_hash();
+        let slot = rules.weapon_handle("LINK").unwrap().0 as usize;
+        // Change the retained projection while the current input text stays fixed.
+        rules.weapon_types[slot].ares_visuals.bolt_particle_system = Some(None);
+        assert_ne!(rules.simulation_config_hash(), original, "Ares={ares}");
+        rules.weapon_types[slot].ares_visuals.bolt_particle_system = None;
+        rules.weapon_types[slot].is_electric_bolt = false;
+        assert_ne!(rules.simulation_config_hash(), original, "Ares={ares}");
+        assert_eq!(rules.source_ini_hash(), source_hash);
+    }
+}
+
+#[test]
 fn named_alpha_image_changes_save_compatibility_for_an_ares_record_system() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let mut rules = RuleSet::from_ini(&IniFile::from_str(

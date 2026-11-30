@@ -86,7 +86,7 @@ pub(crate) struct AresGeneralRules {
     /// The speeds feed the HunterSeeker Fly height step; the proximities
     /// are residual.
     pub(super) hunter_seeker: [i32; 5],
-    /// +0xB0 `Message.SilosNeeded` (Valueable<CSFText>, empty). Residual.
+    /// +0xB0 `Message.SilosNeeded` (Valueable<CSFText>, empty).
     pub(super) message_silos_needed: String,
     /// +0x112 `[AudioVisual] DiskLaserAnimEnabled` (false).
     pub(super) disk_laser_anim_enabled: bool,
@@ -118,6 +118,10 @@ impl Default for AresGeneralRules {
 }
 
 impl AresGeneralRules {
+    pub(crate) fn message_silos_needed(&self) -> &str {
+        &self.message_silos_needed
+    }
+
     /// 1002AB60's reads of these keys, in its order.
     pub(super) fn read_before_type_data(&mut self, pass: &IniFile) {
         let _ares = crate::rules::ares_switch::ares_reads();
@@ -127,8 +131,7 @@ impl AresGeneralRules {
             // 0x1002ABF5.
             self.enemy_insignia = general.read_ares_bool("EnemyInsignia", self.enemy_insignia);
             self.team_retaliate = general.read_ares_bool("TeamRetaliate", self.team_retaliate);
-            self.message_silos_needed =
-                general.read_ares_csf_label("Message.SilosNeeded", &self.message_silos_needed);
+            self.read_silos_needed_message(general);
         }
         if let Some(audio_visual) = pass.section("AudioVisual") {
             self.disk_laser_anim_enabled =
@@ -146,6 +149,12 @@ impl AresGeneralRules {
         }
     }
 
+    fn read_silos_needed_message(&mut self, general: &crate::rules::ini_parser::IniSection) {
+        // Ares 3.0p1 RulesExt 1002B7E1..1002B7F6, CSFText::Read 100775C0.
+        self.message_silos_needed =
+            general.read_ares_csf_label("Message.SilosNeeded", &self.message_silos_needed);
+    }
+
     /// 1002A800 reads InfantryElectrocuted first (Find only), then EnemyWrench
     /// after EngineerAlwaysCaptureTech.
     pub(super) fn read_after_type_data(
@@ -153,14 +162,16 @@ impl AresGeneralRules {
         pass: &IniFile,
         electrocuted: Option<Option<String>>,
     ) {
-        let _ares = crate::rules::ares_switch::ares_reads();
         if let Some(anim) = electrocuted {
             self.infantry_electrocuted = anim;
         }
         let Some(general) = pass.section("General") else {
             return;
         };
-        self.enemy_wrench = general.read_ares_bool("EnemyWrench", self.enemy_wrench);
+        // Ares 3.0p1 0x1002B3C6 reads the retained EnemyWrench byte (+0x49).
+        self.enemy_wrench = crate::rules::ares_switch::not_ares_read(|| {
+            general.read_ares_bool("EnemyWrench", self.enemy_wrench)
+        });
     }
 
     /// 1002A800 reads the stock hunter-seeker flight tunables after HSBuilding.
@@ -425,6 +436,12 @@ impl AresGlobalControls {
         if let Some(section) = pass.section("General") {
             self.chrono_infantry_crush =
                 section.read_ares_bool("ChronoInfantryCrush", self.chrono_infantry_crush);
+        }
+    }
+
+    pub(super) fn read_silos_needed_message(&mut self, pass: &IniFile) {
+        if let Some(section) = pass.section("General") {
+            self.general.read_silos_needed_message(section);
         }
     }
 

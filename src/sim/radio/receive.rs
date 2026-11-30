@@ -1220,10 +1220,10 @@ pub(crate) fn unit_can_enter_radio(
     else {
         return RadioResponse::None;
     };
-    // Ares73758A ->1004C250 returns the native no-response tail73761F.
+    // Ares 3.0p1 73758A ->1004CEB0 returns the native no-response tail73761F.
     // CanDrive admission is separate; ordinary cargo cannot board this hull.
     let ares = rules.ares_form();
-    if ares && transport.driver_killed() {
+    if transport.driver_killed() {
         return RadioResponse::None;
     }
     if transport_type.passengers == 0
@@ -1574,7 +1574,8 @@ fn aircraft_can_enter_radio(
         return RadioResponse::None;
     };
     let ares = rules.ares_form();
-    if ares && transport.driver_killed() {
+    // Ares 3.0p1 41946B ->10049940 returns the no-response tail4190DD.
+    if transport.driver_killed() {
         return RadioResponse::None;
     }
     if aircraft_refuses_radio(transport)

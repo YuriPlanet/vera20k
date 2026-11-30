@@ -100,8 +100,7 @@ impl PoweredCenter {
     }
 }
 
-/// `TechnoClass+0x1C8`: offline for want of a powering building (a Robot
-/// Tank). `TechnoClass::Deactivate @ 0x0070FC90` raises it and `Reactivate @
+/// `TechnoClass+0x1C8`: offline for power, EMP or an unstaffed `Operator=`. `TechnoClass::Deactivate @ 0x0070FC90` raises it and `Reactivate @
 /// 0x0070FBE0` clears it; selection, orders, fire, the select voice and the
 /// voxel draw read it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -124,6 +123,36 @@ impl Deactivation {
 }
 
 impl Simulation {
+    fn has_required_operator(
+        &self,
+        entity: &crate::sim::game_entity::GameEntity,
+        rules: &RuleSet,
+    ) -> bool {
+        rules.operators_enabled()
+            && self.entity_object_type(entity, rules)
+                .is_some_and(|kind| kind.driver_rules().requires_operator())
+    }
+
+    /// The shared Ares deactivation behavior also applies to each type
+    /// that has an operator requirement in a stock-form scenario.
+    pub(crate) fn uses_extended_deactivation(
+        &self,
+        entity: &crate::sim::game_entity::GameEntity,
+        rules: &RuleSet,
+    ) -> bool {
+        rules.ares_form() || self.has_required_operator(entity, rules)
+    }
+
+    /// P1 What_Action and ClickedAction hooks share Techno +0x1C8.
+    /// The callers retain their own selection and Detonate exceptions.
+    pub fn deactivation_blocks_manual_input(
+        &self,
+        entity: &crate::sim::game_entity::GameEntity,
+        rules: &RuleSet,
+    ) -> bool {
+        entity.deactivated.is_offline() && (rules.ares() || self.has_required_operator(entity, rules))
+    }
+
     /// The `PowersUnit=` arms of the operational-edge dispatcher
     /// (`0x004549B0`), which run before the rest of it: coming online, an
     /// uncounted building counts and calls RobotTanksBackOnline
@@ -294,7 +323,7 @@ impl Simulation {
     /// `DeactivateSound=` where it stands unless it was already offline
     /// (`0x0070FD0E..0x0070FD5D`), and the latch (`0x0070FD62`).
     ///
-    /// Ares replaces the body (`1004CDC0`, hook `0x70FC90`, resuming at the
+    /// Ares 3.0p1 replaces the body (`1004DA30`, hook `0x70FC90`, resuming at the
     /// return `0x70FD6E`): the same steps, but no sound while the
     /// IKnowWhatImDoing mutex (`0xA8E7AC`, the object placement scope) is
     /// raised, and on the transition the light goes and a Building refreshes
@@ -305,10 +334,10 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) {
-        let ares = rules.ares_form();
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
         };
+        let ares = self.uses_extended_deactivation(entity, rules);
         if entity.seldom.tether.partner().is_some()
             && let Some(contact) = entity.seldom.radio_contacts.slot(0)
             && self.substrate.occupancy.first_building_on_layer(
@@ -326,7 +355,7 @@ impl Simulation {
         if foot {
             self.locomotor_power_off(id, rules, effects);
         }
-        let quiet = self.ares_activation_sound_mutex(rules);
+        let quiet = self.object_placement_scope_active();
         Self::latch_deactivated(
             &self.interner,
             &mut self.substrate,
@@ -336,13 +365,15 @@ impl Simulation {
             quiet,
             rules,
         );
-        if ares && !was_offline {
-            // Ares Deactivate1004CE21..1004CE72 removes the owned light
-            // only on the transition. The parent and its cargo survive.
+        if !was_offline && (ares || foot) {
+            // P1 70FC90 -> 1004DA30 deletes the light on the transition.
+            // The parent and its cargo survive.
             self.destroy_spotlight_for_parent(
                 id,
                 crate::sim::world::UninitContext::new(rules).with_effects(effects),
             );
+        }
+        if ares && !was_offline {
             // Then a Building's factory queues (`10013250`): an offline
             // factory no longer serves its production.
             self.ares_update_factory_queues(id, rules, effects);
@@ -378,77 +409,71 @@ impl Simulation {
         }
     }
 
-    /// Ares Activate `1004CCB0` and Deactivate `1004CDC0` play the type's
-    /// sound only while IKnowWhatImDoing (`0xA8E7AC`) is clear; stock
-    /// `0x0070FBE0`/`0x0070FC90` have no such test.
-    fn ares_activation_sound_mutex(&self, rules: &RuleSet) -> bool {
-        rules.ares() && self.object_placement_scope_active()
-    }
-
-    /// Ares TechnoUpdate1004B439..1004B526, ordinary Foot branch. Operator
-    /// membership is derived by its existing owner; transitions use the same
-    /// Deactivate/Reactivate owners as power and EMP recovery.
+    /// Ares 3.0p1 Techno_Update `0x6F9E50` → `0x1004BF80`.
+    /// `0x1004C0AA..0x1004C0DC` skips another building's occupants and
+    /// requires a building standing in its own cell to pass `0x4555D0`.
+    /// The return identifies a Techno with an Operator requirement so the
+    /// common AI head can use the appropriate deactivation tail.
     pub(crate) fn update_ares_operator_operability(
         &mut self,
         id: u64,
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
-    ) {
-        let (offline, powered, operated) = {
-            let Some(actor) = self.substrate.entities.get(id) else {
-                return;
-            };
-            if !actor.category().is_foot()
-                || self.entity_object_type(actor, rules).is_none_or(|kind| {
-                    matches!(
-                        kind.driver_rules().operator(),
-                        crate::rules::ares_driver::OperatorRequirement::None
-                    )
-                })
-            {
-                return;
-            }
-            let Some(terrain) = self.resolved_terrain.as_ref() else {
-                return;
-            };
-            let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-            let cell = crate::sim::movement::ground_pose::query_object_cell(
-                &cells,
-                crate::sim::movement::ground_pose::object_location(actor, Some(terrain)),
-            );
-            let (rx, ry) = cells.coord(cell);
-            //1004B459/468: a Foot inside a building skips this update.
-            if u16::try_from(rx)
-                .ok()
-                .zip(u16::try_from(ry).ok())
-                .is_some_and(|(rx, ry)| {
-                    self.substrate
-                        .occupancy
-                        .first_building_on_layer(rx, ry, MovementLayer::Ground)
-                        .is_some()
-                })
-            {
-                return;
-            }
+    ) -> bool {
+        let Some(actor) = self.substrate.entities.get(id) else {
+            return false;
+        };
+        if !self.has_required_operator(actor, rules) {
+            return false;
+        }
+        let Some(terrain) = self.resolved_terrain.as_ref() else {
+            return true;
+        };
+        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+        let cell = crate::sim::movement::ground_pose::query_object_cell(
+            &cells, object_location(actor, Some(terrain)),
+        );
+        let (rx, ry) = cells.coord(cell);
+        let building = u16::try_from(rx).ok().zip(u16::try_from(ry).ok()).and_then(|(rx, ry)| {
+            self.substrate.occupancy.first_building_on_layer(rx, ry, MovementLayer::Ground)
+        });
+        if let Some(building) = building
+            && (building != id || self.building_operational_state(building, rules) != Some(true))
+        {
+            return true;
+        }
+        let offline = actor.deactivated.is_offline();
+        let locomotor_mismatch = if building.is_none() && actor.category().is_foot() {
             let Some(powered) = crate::sim::movement::motion_query::is_powered(actor, Some(&cells))
             else {
-                return;
+                return true;
             };
-            (
-                actor.deactivated.is_offline(),
-                powered,
-                self.ares_is_operated(id, rules),
-            )
+            powered == offline
+        } else {
+            false
         };
-        if !operated {
-            if !offline {
-                self.techno_deactivate(id, rules, effects);
+        let owner = actor.owner();
+        if self.ares_is_operated(id, rules) {
+            // P1 0x1004C14D..0x1004C176 checks EMP and the power source
+            // before the normal activation attempt and its tech recheck.
+            if !locomotor_mismatch
+                && (!offline || actor.is_under_emp() || !self.ares_is_powered(id, rules))
+            {
+                return true;
             }
-        } else if powered == offline || offline {
-            //1004B4ED..1004B526 also repairs a mismatched locomotor power bit.
-            // Reactivate itself owns the EMP, power-source and Operator vetoes.
             self.techno_reactivate(id, rules, effects);
+        } else {
+            if offline {
+                return true;
+            }
+            self.techno_deactivate(id, rules, effects);
         }
+        // P1 0x1004C1CF writes the owner's tech-recheck byte after either
+        // transition attempt on the self-building path.
+        if building == Some(id) {
+            self.houses.request_house_tech_tree_recheck(owner);
+        }
+        true
     }
 
     /// Ares TechnoClass_Update1004B320's Deactivated Unit block, after the
@@ -497,10 +522,10 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) {
-        let ares = rules.ares_form();
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
         };
+        let ares = self.uses_extended_deactivation(entity, rules);
         // Installed Ares Activate1004CCB0 replaces70FBE0 and vetoes before
         // ResetOrders/Power_On/sound. Keep this admission in the shared owner:
         // House50E010's power-center recovery also calls this function.
@@ -531,7 +556,7 @@ impl Simulation {
         {
             locomotor.power_on();
         }
-        let quiet = self.ares_activation_sound_mutex(rules);
+        let quiet = ares && self.object_placement_scope_active();
         Self::latch_deactivated(
             &self.interner,
             &mut self.substrate,
@@ -541,10 +566,12 @@ impl Simulation {
             quiet,
             rules,
         );
-        if ares && was_offline {
-            // Ares Activate1004CD1E..1004CD85 recreates the light after
-            // clearing Deactivated, through the same construction owner.
+        if was_offline && (ares || foot) {
+            // P1 70FBE0 -> 1004D920 recreates the light after clearing
+            // Deactivated through the same construction owner.
             self.construct_spotlight(id, rules);
+        }
+        if ares && was_offline {
             // Then a Building's factory queues (`10013250`): a factory back
             // online resumes a system hold.
             self.ares_update_factory_queues(id, rules, effects);
@@ -645,7 +672,7 @@ impl Simulation {
         // Ares UnitClass_Update_Deactivated1004CFD0 (hook736135) skips the
         // draws and the sparks while IsPowered100454F0 holds: EMP and
         // Operator victims do not sparkle.
-        if rules.ares_form() && self.ares_is_powered(id, rules) {
+        if self.uses_extended_deactivation(entity, rules) && self.ares_is_powered(id, rules) {
             return;
         }
         let dy = self.scenario_rng.next_range_i32_inclusive(-100, 100);

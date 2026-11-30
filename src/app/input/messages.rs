@@ -241,6 +241,9 @@ pub(crate) fn post_selection_navigation_text(state: &mut AppState, text: &str) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HudMessage {
     LowPower,
+    /// HouseClass_Update_SilosNeededEVA (Ares 3.0p1 10025600) prints the
+    /// configured CSF label for the local House.
+    SilosNeeded,
     SuperWeapon(&'static str),
     /// The configured label/style is resolved from its type at presentation.
     AresSuperWeaponRefused(crate::sim::intern::InternedId),
@@ -290,11 +293,22 @@ pub(crate) enum HudMessage {
 }
 
 impl HudMessage {
+    pub(crate) fn silos_needed_text<'a>(
+        rules: &crate::rules::ruleset::RuleSet,
+        csf: &'a crate::assets::csf_file::CsfFile,
+    ) -> Option<std::borrow::Cow<'a, str>> {
+        // RulesExt's string reader 100775C0 goes through LoadString734E60.
+        rules
+            .silos_needed_message()
+            .map(|label| csf.ares_text(label))
+    }
+
     fn csf_key(self) -> Option<&'static str> {
         Some(match self {
             Self::AresSuperWeaponRefused(_)
             | Self::AresSuperWeaponMessage { .. }
-            | Self::AresTechCaptureLabel(_) => return None,
+            | Self::AresTechCaptureLabel(_)
+            | Self::SilosNeeded => return None,
             Self::LowPower => "TXT_LOW_POWER", // original House4F8D4A
             Self::SuperWeapon(key) | Self::BeaconHelp(key) => key,
             Self::PlayerDefeated(_) => "TXT_PLAYER_DEFEATED",
@@ -314,7 +328,8 @@ impl HudMessage {
             Self::SuperWeapon(_) => Some(SUPER_WEAPON_MESSAGE_TIMEOUT_MS),
             Self::AresSuperWeaponRefused(_)
             | Self::AresSuperWeaponMessage { .. }
-            | Self::AresTechCaptureLabel(_) => {
+            | Self::AresTechCaptureLabel(_)
+            | Self::SilosNeeded => {
                 ares_message_delay_timeout_ms(rules.general.message_delay_minutes)
             }
             Self::BeaconHelp(_) => Some(BEACON_HELP_TIMEOUT_MS),
@@ -491,22 +506,41 @@ pub(crate) fn post_hud_message(state: &mut AppState, message: HudMessage) {
         }
         return;
     }
-    if let HudMessage::AresTechCaptureLabel(label) = message {
-        let Some(label) = state.match_state.sim_runtime.runtime().and_then(|runtime| {
-            runtime
-                .simulation
-                .interner()
-                .try_resolve(label)
-                .map(str::to_owned)
-        }) else {
-            return;
-        };
+    let configured_text = match message {
+        HudMessage::AresTechCaptureLabel(label) => {
+            let Some(label) = state.match_state.sim_runtime.runtime().and_then(|runtime| {
+                runtime
+                    .simulation
+                    .interner()
+                    .try_resolve(label)
+                    .map(str::to_owned)
+            }) else {
+                return;
+            };
+            Some((label, true))
+        }
+        HudMessage::SilosNeeded => {
+            let Some(text) = state
+                .rules()
+                .zip(state.process_assets.csf.as_ref())
+                .and_then(|(rules, csf)| HudMessage::silos_needed_text(rules, csf))
+            else {
+                return;
+            };
+            if text.is_empty() {
+                return;
+            }
+            Some((text.into_owned(), false))
+        }
+        _ => None,
+    };
+    if let Some((text, localize)) = configured_text {
         let Some(rules) = state.rules() else {
             return;
         };
         let post = crate::ui::messages::MessagePost {
             prefix: None,
-            text: &label,
+            text: &text,
             rgb: house_message_rgb(
                 crate::app::input::commands::preferred_local_owner_name(state).as_deref(),
                 &state.match_state.match_presentation.house_color_map,
@@ -515,7 +549,7 @@ pub(crate) fn post_hud_message(state: &mut AppState, message: HudMessage) {
             timeout_ms: message.timeout_ms(rules),
             silent: false,
         };
-        post_localized_message(state, &post);
+        post_message(state, &post, localize);
         return;
     }
     if let HudMessage::EvaObjectLine { label, type_id } = message {

@@ -102,23 +102,15 @@ impl Simulation {
     }
 
     /// The building anim power policy's `Powered=` test (`0x004467D0`,
-    /// `0x00451A54`, `0x00454BF7`). Ares 3.0 BuildingClass_Place_NeedsEngineer
-    /// 100143C0 (hook `0x004467D6`), _PlayAnim_NeedsEngineer 10014400
-    /// (`0x00451A54`) and _UpdatePowered_NeedsEngineer 100145F0
-    /// (`0x00454BF7`) also count a `NeedsEngineer=` building no engineer has
-    /// entered (`+0x6CC`).
+    /// `0x00451A54`, `0x00454BF7`). P1 counts `NeedsEngineer=` before an
+    /// engineer has entered (`+0x6CC`), at Place 0x4467D6 -> 0x10014950,
+    /// PlayAnim 0x451A54 -> 0x10014990 and UpdatePowered 0x454BF7 -> 0x10014B80.
     pub(crate) fn anim_power_policy(
         object: &crate::rules::object_type::ObjectType,
         entity: &crate::sim::game_entity::GameEntity,
-        rules: &RuleSet,
     ) -> bool {
-        if rules.ares_form()
-            && object.needs_engineer
-            && !entity.building.building_has_engineer.is_set()
-        {
-            return true;
-        }
         object.powered
+            || (object.needs_engineer && !entity.building.building_has_engineer.is_set())
     }
 
     ///4549B0 slot tail, after the gap publication. Ordinary low power and the
@@ -135,7 +127,7 @@ impl Simulation {
         let Some(object) = self.interner.object_type(entity.type_ref(), rules) else {
             return;
         };
-        if Self::anim_power_policy(object, entity, rules)
+        if Self::anim_power_policy(object, entity)
             && crate::sim::power_system::native_building_power_drain(object.power) > 0
         {
             self.apply_building_anim_power(id, operational, rules);
@@ -398,12 +390,13 @@ mod tests {
         }
     }
 
-    /// Ares 100143C0 (hook 0x4467D6): an unpowered-type `NeedsEngineer=`
-    /// building opens with its powered anims paused until an engineer
-    /// enters; stock leaves them running.
+    /// P1 0x4467D6 -> 0x10014950: NeedsEngineer with no engineer counts
+    /// as powered for animation admission, even with Type.Powered clear.
     #[test]
     fn needs_engineer_opening_pauses_until_engineered() {
+        let _stock = crate::rules::ares_switch::read_ares_way(false);
         let rules = rules(100, "NeedsEngineer=yes");
+        assert!(!rules.ares_form());
         let (mut sim, id) = building(100);
         sim.grand_opening(
             id,
@@ -414,7 +407,7 @@ mod tests {
             &mut crate::sim::world::FrameEffects::default(),
         );
         let anim = sim.entities().get(id).unwrap().building_art.anim_slots[3].unwrap();
-        assert_eq!(sim.anim(anim).unwrap().runtime().paused, rules.ares_form());
+        assert!(sim.anim(anim).unwrap().runtime().paused);
     }
 
     #[test]

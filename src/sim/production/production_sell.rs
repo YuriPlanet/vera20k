@@ -43,9 +43,8 @@
 //! - A malformed upgrade stack whose last type is absent would be
 //!   dereferenced at `0x0044AAD4`. VERA safely leaves its count/types and
 //!   stage unchanged, with no refund; it does not compact sparse slots.
-//! - Dormant in retail data: stage 0's Artillary/TickTank arm, the
-//!   sale's CloakGenerator arm (`Type+0x16C7`,
-//!   `0x0044A292`) and `BuildingClass::SetTarget`'s computer sale of a
+//! - Dormant in retail data: stage 0's Artillary/TickTank arm and
+//!   `BuildingClass::SetTarget`'s computer sale of a
 //!   `TickTank=`/`Artillary=` building (`Type+0x16C4`/`+0x16CA`, which
 //!   queues and commences Selling itself at `0x00443C42`; no retail
 //!   building sets either key).
@@ -209,14 +208,9 @@ pub(crate) fn foot_on_sold(
     id: u64,
     mut context: UninitContext<'_>,
 ) -> bool {
-    // Ares FootClass_Sell_Detonate (hook 0x4D9F7B), On_Sold's first step.
-    // RESIDUAL: a blast that destroys the unit ends the sale here; native
-    // runs the rest of On_Sold on the destroyed unit.
-    if rules.ares_form()
-        && !sim.bomb_detonate_on_sell(id, rules, context.registry(), context.effects())
-    {
-        return true;
-    }
+    // P1 4D9F7B -> 10057780 detonates before the owner cue and refund.
+    // The receiver remains readable until the ordinary pending-delete drain.
+    sim.bomb_detonate_on_sell(id, rules, context.registry(), context.effects());
     let Some(owner) = sim.substrate.entities.get(id).map(|entity| entity.owner()) else {
         return false;
     };
@@ -452,18 +446,12 @@ pub(crate) fn sell_back(
     // building out of its Prism network, on every order.
     if rules.ares_form() {
         sim.ares_kick_out_hospital_armory(id, rules, registry, frame_effects);
-        sim.substrate.ares_prism_remove_from_network(id, true);
     }
+    sim.substrate.ares_prism_remove_from_network(id, true, rules.ares());
     if !buildup {
-        // Ares BuildingClass_Sell_DetonateNoBuildup (hook 0x4471D5) before
-        // the wall's removal; a wall its blast destroys is not removed twice.
-        if rules.ares_form()
-            && firestorm_wall
-            && !sim.bomb_detonate_on_sell(id, rules, registry, frame_effects)
-        {
-            return true;
-        }
         if firestorm_wall {
+            // P1 4471D5 -> 10057780 continues into the wall's no-refund tail.
+            sim.bomb_detonate_on_sell(id, rules, registry, frame_effects);
             let mut context = UninitContext::new(rules).with_effects(frame_effects);
             let _ = sim.techno_limbo_with_context(id, context.reborrow());
             sim.uninit_with_context(id, context);
@@ -814,12 +802,10 @@ pub(crate) fn sell_stage_one(
     if let Some(building) = sim.substrate.entities.get_mut(id) {
         let mut status = building.mission.handler_state();
         if building.building_down() {
-            // Ares 3.0 BuildingClass_Mi_Selling_Crew (1005C530, hook
-            // 0x44A8A2): the building remembers that its survivors are out
-            // (NoSurvivor), so its death during the pack-up spawns none.
-            if rules.ares_form() {
-                building.building.no_survivor.mark();
-            }
+            // Ares 3.0p1 BuildingClass_Mi_Selling_Crew (1005D230, hook
+            // 0x44A8A2): store NoSurvivor and resume the stock stage-2 tail,
+            // so death during pack-up does not spawn a second crew.
+            building.building.no_survivor.mark();
             building.begin_building_pack_up_stage_two(&mut status, now);
         }
         building.mission.set_handler_state(status);
@@ -968,12 +954,9 @@ pub(crate) fn sell_complete(
         KillCallback::Terminal,
         context.reborrow(),
     );
-    // Ares BuildingClass_Mi_Selling_DetonatePostBuildup (hook 0x44A1FF),
-    // after vt+0xE0. RESIDUAL: a blast that destroys the building ends the
-    // sale with no refund; native runs the refund and UnInit on it.
-    if rules.ares_form() && !sim.bomb_detonate_on_sell(id, rules, registry, context.effects()) {
-        return false;
-    }
+    // P1 44A1FF -> 10057760 detonates after vt+E0. Its zero return
+    // leaves the lamp, refund, Limbo and UnInit tail in the native order.
+    sim.bomb_detonate_on_sell(id, rules, registry, context.effects());
     sim.lighting_sources.set_building_light_active(id, false);
     //44A215 queries the live receiver's refund;44A21B re-reads its owner.
     // Pending removal is not an Alive/health gate: the retained receiver's
@@ -988,10 +971,10 @@ pub(crate) fn sell_complete(
     // Detach/HouseAbandon and post-Limbo queue callback must observe this
     // phase, before UnInit's earlier PointerExpired/Alive cleanup.
     sim.techno_limbo_with_context(id, context.reborrow());
-    // When the money takes its Ares form (`RuleSet::ares_form`): the store
+    // When storage is enabled, the store
     // payout `0x0044A232..0x0044A285` through Ares' GiveTiberium
-    // (`10024290`, `sim::ares_tiberium_storage`).
-    if rules.ares_form() {
+    // (`10024DB0`, `sim::ares_tiberium_storage`).
+    if rules.tiberium_storage_enabled() {
         sim.ares_sale_storage_payout(id, rules);
     }
     sim.uninit_with_context(id, context);

@@ -21,7 +21,7 @@ use crate::util::sha256::sha256_hex;
 const MAX_INCLUDED_SOURCE_BYTES: usize = 32 * 1024 * 1024;
 const INCLUDE_BYTES_EXCEEDED: &str = "INI included sources exceed the 32 MiB expansion budget";
 
-#[derive(Clone, Debug, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct IniSourceIdentity {
     pub(crate) logical_name: String,
     pub source_archive: String,
@@ -76,13 +76,67 @@ pub fn select_ini_with_options(
     select_ini_numbered(assets, name, options, &mut next_iterator_key)
 }
 
+/// The key count for files physically read after one Full_Init ClearClasses.
+/// The already parsed map preceded that reset and does not enter this count.
+#[derive(Default)]
+pub struct FullInitIniSequence {
+    pub(super) next_iterator_key: i32,
+}
+
+impl FullInitIniSequence {
+    pub(super) fn starting_at(next_iterator_key: i32) -> Self {
+        Self { next_iterator_key }
+    }
+
+    pub fn select(&mut self, assets: &AssetManager, name: &str) -> Result<SelectedIni, String> {
+        let _ares_way = crate::rules::ares_switch::read_ares_way(assets.ships_ares());
+        select_ini_numbered(
+            assets,
+            name,
+            DirectiveOptions::production(),
+            &mut self.next_iterator_key,
+        )
+    }
+
+    /// Continue a numbered read from a root another asset consumer already
+    /// resolved. The same bounded traversal records every child it reads.
+    pub fn read_resolved(
+        &mut self,
+        assets: &AssetManager,
+        name: &str,
+        root: AssetResolutionRef<'_>,
+    ) -> Result<SelectedIni, String> {
+        let _ares_way = crate::rules::ares_switch::read_ares_way(assets.ships_ares());
+        read_resolved_ini_numbered(
+            assets,
+            name,
+            root,
+            DirectiveOptions::production(),
+            &mut self.next_iterator_key,
+        )
+    }
+}
+
 fn select_ini_numbered(
     assets: &AssetManager,
     name: &str,
     options: DirectiveOptions,
     next_iterator_key: &mut i32,
 ) -> Result<SelectedIni, String> {
-    let mut selected = select_physical_ini(assets, name, *next_iterator_key)?;
+    let root = assets
+        .resolve_ref(name)
+        .ok_or_else(|| format!("retail INI {name} is unavailable"))?;
+    read_resolved_ini_numbered(assets, name, root, options, next_iterator_key)
+}
+
+fn read_resolved_ini_numbered(
+    assets: &AssetManager,
+    name: &str,
+    root: AssetResolutionRef<'_>,
+    options: DirectiveOptions,
+    next_iterator_key: &mut i32,
+) -> Result<SelectedIni, String> {
+    let mut selected = parse_physical_ini(name, root, *next_iterator_key)?;
     let (expanded, included_sources) = expand_ini_with_assets(assets, selected.ini, name, options)?;
     *next_iterator_key = expanded.ini.next_iterator_key();
     selected.ini = expanded.ini;
@@ -149,17 +203,6 @@ pub(crate) fn expand_ini_with_assets(
     Ok((expanded, included_sources))
 }
 
-fn select_physical_ini(
-    assets: &AssetManager,
-    name: &str,
-    first_iterator_key: i32,
-) -> Result<SelectedIni, String> {
-    let selected = assets
-        .resolve_ref(name)
-        .ok_or_else(|| format!("retail INI {name} is unavailable"))?;
-    parse_physical_ini(name, selected, first_iterator_key)
-}
-
 fn parse_physical_ini(
     name: &str,
     selected: AssetResolutionRef<'_>,
@@ -202,18 +245,37 @@ pub fn select_mode_ini(
     assets: &AssetManager,
     selected_name: Option<&str>,
 ) -> Result<Option<IniFile>, String> {
+    select_mode_ini_numbered(assets, selected_name, 0)
+}
+
+pub(super) fn select_mode_ini_numbered(
+    assets: &AssetManager,
+    selected_name: Option<&str>,
+    mut next_iterator_key: i32,
+) -> Result<Option<IniFile>, String> {
     let Some(name) = selected_name else {
         return Ok(None);
     };
     let name = name.trim();
     if name.is_empty() {
-        return Ok(Some(IniFile::empty()));
+        return IniFile::from_bytes_numbered(&[], next_iterator_key)
+            .map(Some)
+            .map_err(|error| error.to_string());
     }
     if assets.resolve_ref(name).is_none() {
         log::warn!("Selected mode INI {name} is missing; processing an empty layer");
-        return Ok(Some(IniFile::empty()));
+        return IniFile::from_bytes_numbered(&[], next_iterator_key)
+            .map(Some)
+            .map_err(|error| error.to_string());
     }
-    select_ini(assets, name).map(|selected| Some(selected.ini))
+    let _ares_way = crate::rules::ares_switch::read_ares_way(assets.ships_ares());
+    select_ini_numbered(
+        assets,
+        name,
+        DirectiveOptions::production(),
+        &mut next_iterator_key,
+    )
+    .map(|selected| Some(selected.ini))
 }
 
 /// Transient selected inputs, consumed when the process authority is constructed.
@@ -229,6 +291,8 @@ pub struct RetailRulesSources {
     pub rulesmd: SelectedIni,
     pub langrule: Option<SelectedIni>,
     langrule_selection_failure: Option<String>,
+    langrule_after_clear: Option<SelectedIni>,
+    langrule_iterator_count: i32,
     pub artmd: SelectedIni,
     personal_rules: PersonalRules,
     /// The game is an Ares game (`AssetManager::ships_ares`): it mounted
@@ -265,6 +329,7 @@ impl RetailRulesSources {
         // VERA's Original mode deliberately omits the optional LANGRULE pass
         // of Load_Game_Rules (0x0052CD70) and Reset (0x00668B05). A selected
         // mod keeps it, including its native Digest validation and layering.
+        let langrule_first_key = next_iterator_key;
         let langrule = if assets.mod_selected() {
             select_optional_ini(assets, "langrule.ini", options, &mut next_iterator_key)
         } else {
@@ -275,6 +340,26 @@ impl RetailRulesSources {
             OptionalIniSelection::Selected(selected) => (Some(selected), None),
             OptionalIniSelection::SelectionFailed(error) => (None, Some(error)),
         };
+        // Read_Scenario_INI reads the map at 0x6867BE before Full_Init.
+        // Ordinary noncampaign Full_Init clears the P1 count at 0x10004FF7.
+        // Reset 0x668AE4 physically reads LANGRULE again before mode 0x668BA0.
+        // Keep both projections of these source identities immutable after
+        // startup, so a match never reopens a potentially changed loose INI.
+        let startup_langrule_count = next_iterator_key.wrapping_sub(langrule_first_key);
+        let langrule_after_clear = match langrule.as_ref() {
+            Some(startup) if langrule_first_key != 0 && startup_langrule_count != 0 => {
+                let mut reset_key = 0;
+                let reset = select_ini_numbered(assets, "langrule.ini", options, &mut reset_key)?;
+                validate_numbered_ini_replay(startup, &reset)?;
+                Some(reset)
+            }
+            _ => None,
+        };
+        let langrule_iterator_count = langrule_after_clear
+            .as_ref()
+            .map_or(startup_langrule_count, |reset| {
+                reset.ini.next_iterator_key()
+            });
         let artmd = select_ini_numbered(
             assets,
             assets.ini_roots().art(),
@@ -285,6 +370,8 @@ impl RetailRulesSources {
             rulesmd,
             langrule,
             langrule_selection_failure,
+            langrule_after_clear,
+            langrule_iterator_count,
             artmd,
             personal_rules: PersonalRules::default(),
             ships_ares,
@@ -308,7 +395,11 @@ impl RetailRulesSources {
         eva: Arc<EvaRegistry>,
     ) -> Result<NativeRulesProcessOwner, String> {
         let langrule = match (self.langrule, self.langrule_selection_failure) {
-            (Some(source), _) => Some(NativeLangRuleSource::Selected(source)),
+            (Some(startup), _) => Some(NativeLangRuleSource::Selected {
+                startup,
+                after_clear: self.langrule_after_clear,
+                iterator_count: self.langrule_iterator_count,
+            }),
             (None, Some(error)) => Some(NativeLangRuleSource::SelectionFailed(error)),
             (None, None) => None,
         };
@@ -363,6 +454,33 @@ impl RetailRulesSources {
             native_owner,
         })
     }
+}
+
+/// Replay a selected input with another numbering start using the same root
+/// and shared dependency identities. A numbering collision may change which
+/// entries of the include list survive.
+pub(super) fn validate_numbered_ini_replay(
+    startup: &SelectedIni,
+    replay: &SelectedIni,
+) -> Result<(), String> {
+    let startup_children = startup
+        .included_sources
+        .iter()
+        .map(|source| (source.logical_name.as_str(), source))
+        .collect::<std::collections::HashMap<_, _>>();
+    if replay.source != startup.source
+        || replay.included_sources.iter().any(|source| {
+            startup_children
+                .get(source.logical_name.as_str())
+                .is_some_and(|known| *known != source)
+        })
+    {
+        return Err(format!(
+            "{} source changed while selecting rules",
+            startup.source.logical_name
+        ));
+    }
+    Ok(())
 }
 
 /// Optional LANGRULE selection uses the same physical parser and Ares include
@@ -587,6 +705,154 @@ mod ini_root_tests;
 mod tests {
     use super::*;
     use crate::map::source::test_support::TestDirectory;
+
+    fn write_digest_checked_numbered_langrule(package: &TestDirectory) {
+        // Verify the physical root regardless of the number chosen for its child.
+        let lang_root = b"[#include]\r\n0=lang-numbered.ini\r\n";
+        let digest = crate::util::base64::base64_encode(&crate::util::sha1::sha1_bytes(lang_root));
+        let mut langrule = lang_root.to_vec();
+        langrule.extend_from_slice(format!("\r\n[Digest]\r\n1={digest}\r\n").as_bytes());
+        package.write("langrule.ini", &langrule);
+        package.write("lang-numbered.ini", b"[LangControl]\n+=Language\n");
+    }
+
+    #[test]
+    fn ordinary_scenario_resets_langrule_numbering_without_renumbering_map() {
+        use crate::assets::asset_manager::{MediaArchiveMode, test_support::audio_test_install};
+        use crate::rules::process_owner::NativeScenarioRulesPrefix;
+
+        let install = audio_test_install("numbered-full-init-install");
+        let package = TestDirectory::new("numbered-full-init-mod");
+        package.write("rulesmd.ini", b"[RulesControl]\n+=Root\n");
+        write_digest_checked_numbered_langrule(&package);
+        package.write("artmd.ini", b"[ArtControl]\n+=Art\n");
+        package.write("MPBATTLEMD.INI", b"[ModeControl]\n+=Mode\n");
+        let assets = AssetManager::with_mod(
+            install.path(),
+            Some(package.path()),
+            MediaArchiveMode::STOCK_DIGITAL,
+        )
+        .unwrap();
+        let selected = RetailRulesSources::select(&assets).unwrap();
+        let lang = selected.langrule.as_ref().unwrap();
+        assert_eq!(
+            lang.physical_ini.verify_digest(lang.source.payload_len),
+            crate::rules::ini_parser::DigestVerification::Valid
+        );
+        let startup_lang = &lang.ini;
+        assert_eq!(
+            startup_lang
+                .section("LangControl")
+                .unwrap()
+                .read_name("var_1", 16),
+            Some("Language")
+        );
+        let mut owner = selected
+            .into_owner(
+                Arc::new(SoundRegistry::default()),
+                Arc::new(EvaRegistry::default()),
+            )
+            .unwrap();
+
+        let map = IniFile::from_str("[MapControl]\n+=Map\n");
+        let mode = owner
+            .select_ordinary_scenario_mode(&assets, Some("MPBATTLEMD.INI"))
+            .unwrap();
+        let (_, rules, _, _) = owner
+            .load_scenario(NativeScenarioRulesPrefix::NonCampaign(mode.as_ref()), &map)
+            .unwrap()
+            .into_parts();
+        for (section, value) in [("LangControl", "Language"), ("MapControl", "Map")] {
+            assert_eq!(
+                rules.section(section).unwrap().read_name("var_0", 16),
+                Some(value)
+            );
+        }
+        assert_eq!(
+            rules.section("ModeControl").unwrap().read_name("var_1", 16),
+            Some("Mode")
+        );
+        let standalone = select_mode_ini(&assets, Some("MPBATTLEMD.INI"))
+            .unwrap()
+            .unwrap();
+        let mode = mode.unwrap();
+        let digest = owner
+            .multiplayer_scenario_mode_digest(&assets, "MPBATTLEMD.INI")
+            .unwrap()
+            .unwrap();
+        assert_ne!(standalone.multiplayer_digest(), mode.multiplayer_digest());
+        assert_ne!(digest, mode.multiplayer_digest());
+        assert_ne!(digest, standalone.multiplayer_digest());
+    }
+
+    #[test]
+    fn campaign_counts_named_and_single_mission_reads_before_langrule() {
+        use crate::assets::asset_manager::{MediaArchiveMode, test_support::audio_test_install};
+        use crate::rules::process_owner::NativeScenarioRulesPrefix;
+
+        let install = audio_test_install("campaign-ini-counter-install");
+        let package = TestDirectory::new("campaign-ini-counter-mod");
+        package.write("rulesmd.ini", b"[RulesControl]\n+=Root\n");
+        write_digest_checked_numbered_langrule(&package);
+        package.write("artmd.ini", b"");
+        package.write("ALL01UMD.INI", b"[CampaignControl]\n+=Campaign\n");
+        package.write("MISSIONMD.INI", b"[MissionControl]\n+=Mission\n");
+        let assets = AssetManager::with_mod(
+            install.path(),
+            Some(package.path()),
+            MediaArchiveMode::STOCK_DIGITAL,
+        )
+        .unwrap();
+        let mut owner = RetailRulesSources::select(&assets)
+            .unwrap()
+            .into_owner(
+                Arc::new(SoundRegistry::default()),
+                Arc::new(EvaRegistry::default()),
+            )
+            .unwrap();
+        let mut sequence = FullInitIniSequence::default();
+        let named = sequence.select(&assets, "ALL01UMD.INI").unwrap();
+        let mission = sequence.select(&assets, "MISSIONMD.INI").unwrap();
+        assert_eq!(
+            named
+                .ini
+                .section("CampaignControl")
+                .unwrap()
+                .read_name("var_0", 16),
+            Some("Campaign")
+        );
+        assert_eq!(
+            mission
+                .ini
+                .section("MissionControl")
+                .unwrap()
+                .read_name("var_1", 16),
+            Some("Mission")
+        );
+        let langrule = owner
+            .select_campaign_langrule(&assets, &mut sequence)
+            .unwrap();
+        let map = IniFile::from_str("[MapControl]\n+=Map\n");
+        let (_, rules, _, _) = owner
+            .load_scenario(
+                NativeScenarioRulesPrefix::NumberedCampaign {
+                    named: Some(&named.ini),
+                    langrule: &langrule,
+                },
+                &map,
+            )
+            .unwrap()
+            .into_parts();
+        assert_eq!(
+            rules.section("LangControl").unwrap().read_name("var_2", 16),
+            Some("Language")
+        );
+        assert_eq!(
+            rules.section("MapControl").unwrap().read_name("var_0", 16),
+            Some("Map")
+        );
+        assert!(rules.section("MissionControl").is_none());
+    }
 
     #[test]
     fn ares_rules_include_prefers_the_selected_mod_subdirectory() {

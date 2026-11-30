@@ -8,6 +8,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 
+const STOCK_INDEXED_VOXEL_GUNS: usize = 18;
+// Bound the amount of model planning and atlas work a type can request.
+const MAX_INDEXED_VOXEL_GUNS: usize = 127;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub(crate) enum LibraryKind {
     Vxl,
@@ -59,6 +63,7 @@ pub(crate) struct ModelGunSlots {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub(crate) struct ModelSlots {
     pub main: ModelPair,
+    pub no_spawn_alt: ModelPair,
     pub auxiliary: ModelPair,
     pub barrel: ModelPair,
     pub indexed: Vec<ModelGunSlots>,
@@ -66,7 +71,7 @@ pub(crate) struct ModelSlots {
 
 impl ModelSlots {
     fn references_mut(&mut self) -> impl Iterator<Item = &mut u32> {
-        [&mut self.main, &mut self.auxiliary, &mut self.barrel]
+        [&mut self.main, &mut self.no_spawn_alt, &mut self.auxiliary, &mut self.barrel]
             .into_iter()
             .chain(
                 self.indexed
@@ -360,23 +365,17 @@ impl VoxelModelPlan {
         let success = self.and(present, valid);
         let mut failed = self.not(success);
         let indexed = input.unit && input.turret_count > 0 && !input.gattling;
-        // Ares ObjectTypeClass_Load3DArt_NoSpawnAlt1 (10041280, hook
-        // 0x5F8277, resuming at the stock Turret test 0x5F8287): a unit
-        // type's NoSpawnAlt loads <Image>WO into TechnoTypeExt's own slot
-        // whatever its Turret=, and a missing or unreadable pair fails the
-        // whole load (LoadVoxel 1003F4E0 with missingOk false). The unit draw
-        // reads that pair by name (`unit_atlas_variants`), so only the
-        // outcome joins the failure flag here. Only Rules read the Ares way
-        // take this load.
-        if crate::rules::ares_switch::ares_way() && input.unit && input.no_spawn_alt {
+        // Ares 3.0p1 ObjectTypeClass_Load3DArt_NoSpawnAlt1
+        // (0x5F8277 -> 0x10041F30, resumes 0x5F8287) replaces the
+        // extension's independent <Image>WO VXL/HVA. LoadVoxel 0x10040140
+        // requires both files. A missing pair also marks the generic load
+        // failed at 0x10041FFF.
+        if input.unit && input.no_spawn_alt {
             let image = format!("{}WO", input.image);
-            let present = self.probe(LibraryKind::Vxl, &image, false);
-            let vxl_valid = self.probe(LibraryKind::Vxl, &image, true);
-            let hva_valid = self.probe(LibraryKind::Hva, &image, true);
-            let valid = self.and(vxl_valid, hva_valid);
-            let loaded = self.and(present, valid);
-            let bad = self.not(loaded);
-            failed = self.or(failed, bad);
+            let valid = self.replace_pair(&mut slots.no_spawn_alt, &image, 1, true);
+            let invalid = self.not(valid);
+            self.clear(&mut slots.no_spawn_alt, invalid);
+            failed = self.or(failed, invalid);
         }
         if input.unit && !input.turret {
             //5F82C4: APC is an exact stored-ID comparison; W precedes WO.
@@ -385,26 +384,22 @@ impl VoxelModelPlan {
                     self.optional_pair(&mut slots.auxiliary, &format!("{}W", input.image), 1, true);
                 failed = self.or(failed, e);
             }
-            // Ares ObjectTypeClass_Load3DArt_NoSpawnAlt2 (100413A0, hook
-            // 0x5F848C) skips this stock WO load to the barrel tests at
-            // 0x5F8844; the pair is loaded above instead when the Rules are
-            // read the Ares way.
-            if input.no_spawn_alt && !crate::rules::ares_switch::ares_way() {
-                let e = self.optional_pair(
-                    &mut slots.auxiliary,
-                    &format!("{}WO", input.image),
-                    1,
-                    true,
-                );
-                failed = self.or(failed, e);
-            }
+            // Ares 3.0p1 NoSpawnAlt2 (0x5F848C -> 0x10042050) skips the
+            // stock auxiliary WO load to 0x5F8844. Any APC-W stays in B8.
         } else if indexed {
-            // Original arrays hold18 entries; larger counts address other native
-            // storage. Omit unsafe alias writes under the existing indexed policy.
-            let count = usize::try_from(input.turret_count).unwrap_or(0).min(18);
-            slots
-                .indexed
-                .resize_with(slots.indexed.len().max(count), ModelGunSlots::default);
+            // Ares 3.0p1 ObjectTypeClass_Load3DArt_Turrets (5F865F -> 10042D00,
+            // resumes 5F8844) and Barrels (5F887B -> 10042B70, resumes 5F8A60)
+            // resize the extra slots at 10042B00 and load TURn/BARLn by index.
+            // Only the first 18 slots retain their old entries past a shrink.
+            let count = (input.turret_count as usize).min(MAX_INDEXED_VOXEL_GUNS);
+            let retained = count.max(slots.indexed.len().min(STOCK_INDEXED_VOXEL_GUNS));
+            if let Some(retired) = slots.indexed.get_mut(retained..) {
+                for gun in retired {
+                    self.clear(&mut gun.turret, 1);
+                    self.clear(&mut gun.barrel, 1);
+                }
+            }
+            slots.indexed.resize_with(retained, ModelGunSlots::default);
             let mut running = 1;
             for i in 0..count {
                 let name = crate::rules::voxel_frame_catalog::voxel_gun_basename(
@@ -428,7 +423,12 @@ impl VoxelModelPlan {
                     crate::rules::voxel_frame_catalog::VxlLayer::Barrel,
                     i as i32,
                 );
-                let error = self.optional_pair(&mut slots.indexed[i].barrel, &name, running, false);
+                let barrel = &mut slots.indexed[i].barrel;
+                // 10042C0D..10042C61 replaces even an absent extension barrel.
+                if i >= STOCK_INDEXED_VOXEL_GUNS {
+                    self.clear(barrel, running);
+                }
+                let error = self.optional_pair(barrel, &name, running, false);
                 failed = self.or(failed, error);
                 let okay = self.not(error);
                 running = self.and(running, okay);
@@ -523,8 +523,8 @@ impl VoxelModelPlan {
                 None => false,
             }
         }
-        slots.indexed.len() <= 18
-            && [&slots.main, &slots.auxiliary, &slots.barrel]
+        slots.indexed.len() <= MAX_INDEXED_VOXEL_GUNS
+            && [&slots.main, &slots.no_spawn_alt, &slots.auxiliary, &slots.barrel]
                 .into_iter()
                 .chain(
                     slots

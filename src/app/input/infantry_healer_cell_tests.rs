@@ -92,6 +92,75 @@ fn retail_healing_infantry_ctrl_cell_guards_the_clicked_post() {
 }
 
 #[test]
+fn built_in_no_self_guard_area_skips_only_the_healer_self_action() {
+    use crate::app::input::cursor::capability_cursor_for_hover;
+    use crate::app::types::HoverTargetKind::FriendlyUnit;
+
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    for (setting, self_guard) in [("no", true), ("yes", false)] {
+        let patch = IniFile::from_str(&format!(
+            "[E1]\nPrimary=RepairBullet\nNoSelfGuardArea={setting}\n"
+        ));
+        let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch(
+            "Hills.mmx", &patch,
+        ) else {
+            return;
+        };
+        let (mut sim, rules, actor) = Simulation::walk_cell_input_test_scene_with(retail.rules, false);
+        assert!(!rules.ares());
+        let engineer = sim.spawn_object("ENGINEER", "Local", 5, 6, 0, &rules).unwrap();
+        let owner = sim.session().current_house().unwrap();
+        let cursor = |selected: &[u64]| {
+            capability_cursor_for_hover(
+                &sim,
+                selected,
+                cursor_owner(&sim, &rules, selected, actor),
+                &HoverTargetKindWithId { kind: FriendlyUnit, stable_id: actor },
+                Some(&rules),
+                Some(rules.overlay_registry()),
+                OrderModifier::Normal,
+                false,
+                false,
+                &mut Default::default(),
+            )
+        };
+        assert_eq!(cursor(&[actor]) == CursorFeedbackKind::GuardArea, self_guard);
+        let mixed = [engineer, actor];
+        let healer_owns_cursor = cursor_owner(&sim, &rules, &mixed, actor) == Some(actor);
+        assert_eq!(
+            cursor(&mixed) == CursorFeedbackKind::GuardArea,
+            healer_owns_cursor && self_guard,
+        );
+        let payload = |target, modifier| {
+            object_attack_click_command_with(
+                &sim,
+                &sim.control_projection(),
+                &rules,
+                rules.overlay_registry(),
+                owner,
+                OrderMode::Move,
+                modifier,
+                false,
+                actor,
+                target,
+            )
+        };
+        let expected = Command::Guard { entity_id: actor, target: Some(TargetKind::Entity(actor)) };
+        assert_eq!(payload(actor, OrderModifier::Normal) == Some(expected.clone()), self_guard);
+        assert_eq!(
+            payload(engineer, OrderModifier::GuardArea),
+            Some(Command::Guard { entity_id: actor, target: Some(TargetKind::Entity(engineer)) })
+        );
+        if self_guard {
+            assert!(sim.apply_command("Local", &expected, Some(&rules)));
+            let actor = sim.entities().get(actor).unwrap();
+            assert_eq!(actor.mission.queued(), MissionId::from_known(MissionType::AreaGuard));
+            assert_eq!(actor.archive_target(), Some(TargetKind::Entity(actor.stable_id())));
+        }
+    }
+}
+
+#[test]
 fn retail_damaging_infantry_ctrl_cell_still_attacks() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;

@@ -8,11 +8,11 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::house_state::HouseState;
 use crate::sim::world::FrameEffects;
 
-/// Riparius worth 25; a 10-unit `UseStorage` refinery, a 10-unit cash
-/// refinery and a 20-unit silo.
+/// Riparius worth 25, Cruentus worth 50, a 10-unit `UseStorage` refinery,
+/// a 10-unit cash refinery and a 20-unit silo.
 fn rules() -> RuleSet {
     RuleSet::from_ini(&IniFile::from_str(
-        "[Tiberiums]\n0=Riparius\n[Riparius]\nValue=25\n\
+        "[Tiberiums]\n0=Riparius\n1=Cruentus\n[Riparius]\nValue=25\n[Cruentus]\nValue=50\n\
          [BuildingTypes]\n0=REFN\n1=SILO\n2=CASHREFN\n\
          [REFN]\nStrength=900\nRefinery=yes\nStorage=10\nRefinery.UseStorage=yes\n\
          [SILO]\nStrength=300\nStorage=20\n\
@@ -82,6 +82,28 @@ fn use_storage_refinery_fills_its_house_storage_in_order() {
     let economy = sim.houses[&owner].economy();
     assert_eq!((economy.credits(), economy.score()), (100, score));
     assert_eq!(stored(&sim, cash), 0);
+}
+
+#[test]
+fn refinery_storage_works_with_ares_off() {
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    let rules = rules();
+    assert!(!rules.ares());
+    let (mut sim, owner, refinery, silo) = scene(&rules, 0);
+    deposit(&mut sim, &rules, refinery, 15);
+    assert_eq!((stored(&sim, refinery), stored(&sim, silo)), (10, 5));
+    assert_eq!(house_stored(&sim, owner), 15);
+
+    let cash_refinery = sim
+        .spawn_object("CASHREFN", "Americans", 14, 4, 0, &rules)
+        .unwrap();
+    deposit(&mut sim, &rules, cash_refinery, 4);
+    assert_eq!(sim.houses[&owner].economy().credits(), 100);
+    assert_eq!(house_stored(&sim, owner), 15);
+
+    crate::sim::miner::pay_refinery_owner(&mut sim, &rules, refinery, TiberiumTypeId(1), 6);
+    assert_eq!(sim.building_tiberium_pip_counts(refinery, 10, 7), (0, 7));
+    assert_eq!(sim.building_tiberium_pip_counts(silo, 20, 7), (2, 2));
 }
 
 #[test]

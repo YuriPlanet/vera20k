@@ -70,16 +70,22 @@ impl TiberiumExtRules {
         if let Some(warhead) = resolve("Warhead") {
             self.warhead = Some(warhead);
         }
-        self.heal_step = section.read_ares_nullable_int("Heal.Step", self.heal_step);
-        self.heal_istep = section.read_ares_nullable_int("Heal.IStep", self.heal_istep);
-        self.heal_ustep = section.read_ares_nullable_int("Heal.UStep", self.heal_ustep);
-        self.heal_delay = section.read_ares_nullable_double_bits("Heal.Delay", self.heal_delay);
+        self.read_heal_fields(section);
         if let Some(warhead) = resolve("ExplosionWarhead") {
             self.explosion_warhead = Some(warhead);
         }
         self.explosion_damage =
             section.read_ares_nullable_int("ExplosionDamage", self.explosion_damage);
         self.debris_chance = section.read_ares_int("Debris.Chance", self.debris_chance);
+    }
+
+    /// P1 TiberiumExt reads these fields at 0x100515D5..0x1005161B.
+    pub(crate) fn read_heal_fields(&mut self, section: &IniSection) {
+        let _builtin = crate::rules::ares_switch::not_ares_reads();
+        self.heal_step = section.read_ares_nullable_int("Heal.Step", self.heal_step);
+        self.heal_istep = section.read_ares_nullable_int("Heal.IStep", self.heal_istep);
+        self.heal_ustep = section.read_ares_nullable_int("Heal.UStep", self.heal_ustep);
+        self.heal_delay = section.read_ares_nullable_double_bits("Heal.Delay", self.heal_delay);
     }
 
     /// `GetDamage @ 100507A0`: `Damage`, else `Power / 10` raised to 1.
@@ -95,7 +101,7 @@ impl TiberiumExtRules {
         }
     }
 
-    /// `GetHealStep @ 10050840`: the type's `GetRepairStep` (vt+0xB4), or
+    /// P1 `GetHealStep @ 0x100514F0`: the type's `GetRepairStep` (vt+0xB4), or
     /// `Heal.IStep` for an InfantryType, `Heal.UStep` for a UnitType and
     /// `Heal.Step` for any other type when set.
     pub(crate) fn heal_step(&self, kind: HealStepKind, repair_step: i32) -> i32 {
@@ -107,8 +113,7 @@ impl TiberiumExtRules {
         .unwrap_or(repair_step)
     }
 
-    /// `GetHealDelay @ 10050820`: `Heal.Delay`, else `[General]
-    /// TiberiumHeal`, in minutes.
+    /// P1 `GetHealDelay @ 0x100514D0`: `Heal.Delay`, else `[General] TiberiumHeal`, in minutes.
     pub(crate) fn heal_delay(&self, rules_minutes: f64) -> f64 {
         self.heal_delay
             .map_or(rules_minutes, |bits| f64::from_bits(bits.bits()))
@@ -162,7 +167,7 @@ impl TiberiumGlobalRules {
         if let Some(general) = pass.section("General") {
             self.damage_enabled =
                 general.read_ares_bool("TiberiumDamageEnabled", self.damage_enabled);
-            self.heal_enabled = general.read_ares_bool("TiberiumHealEnabled", self.heal_enabled);
+            self.read_heal_enabled(general);
         }
         if let Some(found) = pass
             .section("CombatDamage")
@@ -184,6 +189,12 @@ impl TiberiumGlobalRules {
 
     pub(crate) fn damage_enabled(&self) -> bool {
         self.damage_enabled
+    }
+
+    /// P1 0x1002B69A..0x1002B6AB reads [General] TiberiumHealEnabled.
+    pub(crate) fn read_heal_enabled(&mut self, general: &IniSection) {
+        let _builtin = crate::rules::ares_switch::not_ares_reads();
+        self.heal_enabled = general.read_ares_bool("TiberiumHealEnabled", self.heal_enabled);
     }
 
     pub(crate) fn heal_enabled(&self) -> bool {
@@ -245,8 +256,7 @@ impl TiberiumTechnoRules {
         self.tiberium_spill = section.read_ares_bool("TiberiumSpill", self.tiberium_spill);
         self.tiberium_transmogrify =
             section.read_ares_nullable_int("TiberiumTransmogrify", self.tiberium_transmogrify);
-        self.refinery_use_storage =
-            section.read_ares_bool("Refinery.UseStorage", self.refinery_use_storage);
+        self.read_refinery_use_storage(section);
         self.harvester_long_scan =
             section.read_ares_nullable_leptons("Harvester.LongScan", self.harvester_long_scan);
         self.harvester_short_scan =
@@ -257,6 +267,17 @@ impl TiberiumTechnoRules {
             .read_ares_nullable_int("Harvester.TooFarDistance", self.harvester_too_far_distance);
         self.harvester_kick_delay =
             section.read_ares_nullable_int("Harvester.KickDelay", self.harvester_kick_delay);
+    }
+
+    fn read_refinery_use_storage(&mut self, section: &IniSection) {
+        // Ares 3.0p1 TechnoTypeExt read 1003F7D6..1003F7E7 into +390.
+        self.refinery_use_storage =
+            section.read_ares_bool("Refinery.UseStorage", self.refinery_use_storage);
+    }
+
+    pub(crate) fn read_building_storage(&mut self, section: &IniSection) {
+        self.tiberium_spill = section.read_ares_bool("TiberiumSpill", self.tiberium_spill);
+        self.read_refinery_use_storage(section);
     }
 
     /// `TiberiumProof`, else `default` (infantry can be hurt, others not).
@@ -280,7 +301,7 @@ impl TiberiumTechnoRules {
     }
 
     /// `Refinery.UseStorage`: the refinery's raw deposits go to its House's
-    /// silos (`TechnoExt::DepositTiberium @ 10044230`,
+    /// silos (Ares 3.0p1 `TechnoExt::DepositTiberium @ 10044D10`,
     /// `sim::ares_tiberium_storage`).
     pub(crate) fn refinery_use_storage(&self) -> bool {
         self.refinery_use_storage

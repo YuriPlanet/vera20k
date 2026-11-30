@@ -255,17 +255,19 @@ impl Simulation {
     ) -> Option<BuildingSpotlight> {
         let light = self.substrate.spotlights.get(id)?;
         let parent = light.parent.and_then(|p| self.substrate.entities.get(p))?;
+        let builtin_foot = parent.category().is_foot();
         if !light.alive
             || light.mode == 0
             || !parent.lifecycle.object_alive()
-            || (parent.category() != EntityCategory::Structure && !rules.ares())
+            || (parent.category() != EntityCategory::Structure && !builtin_foot)
             || (parent.category() == EntityCategory::Structure
                 && self.building_operational_state(parent.stable_id(), rules) != Some(true))
             || viewer.is_some_and(|viewer| self.fog.is_object_fogged(viewer, parent.stable_id()))
         {
             return None;
         }
-        if rules.ares()
+        let extension_light = builtin_foot || rules.ares();
+        if extension_light
             && (parent
                 .cloak
                 .as_ref()
@@ -286,7 +288,7 @@ impl Simulation {
         // 1004EA40; hooks 0x436072, 0x4360D8, 0x4360FF) offset the three
         // heights from `Spotlight.StartHeight`; Draw_Spotlight (1004EAC0,
         // hook 0x435CD3) sets the colour flags.
-        let (start_height, middle_height, edge_height, glow_flags) = if rules.ares() {
+        let (start_height, middle_height, edge_height, glow_flags) = if extension_light {
             self.entity_object_type(parent, rules).map_or(
                 (start_height, middle_height, edge_height, glow_flags),
                 |object| {
@@ -395,7 +397,7 @@ impl Simulation {
     /// HasSpotlight type (BuildingLightClass::Constructor @ 0x00435820).
     pub(crate) fn construct_spotlight(&mut self, parent_id: u64, rules: &RuleSet) {
         let Some(parent) = self.substrate.entities.get(parent_id).filter(|e| {
-            (e.category() == EntityCategory::Structure || (rules.ares() && e.category().is_foot()))
+            (e.category() == EntityCategory::Structure || e.category().is_foot())
                 && self
                     .entity_object_type(e, rules)
                     .map_or(e.building.building_light.spotlight_capable(), |o| {
@@ -641,7 +643,7 @@ impl Simulation {
         let mut lost_target = false;
         match light.mode {
             1 => {
-                let params = if rules.ares() && parent.category().is_foot() {
+                let params = if parent.category().is_foot() {
                     // BuildingLight_AI1004EC10..1004EDD2: both endpoint
                     // and pivot follow the current Foot facing, not its old
                     // construction cell; the native angle bound becomes0.
@@ -650,8 +652,7 @@ impl Simulation {
                         let frame = self.session.binary_frame();
                         let facing = if options.follows_secondary() {
                             parent
-                                .barrel_facing
-                                .as_ref()
+                                .retained_secondary_facing()
                                 .map_or(0, |facing| facing.current(frame))
                         } else {
                             parent.body_facing_current(frame)
@@ -723,7 +724,7 @@ impl Simulation {
         let scan = (light.mode == 1 || lost_target)
             && self.object_has_trigger_tag(parent_id)
             && (self.building_operational_state(parent_id, rules) == Some(true)
-                || (rules.ares() && parent.category().is_foot()));
+                || parent.category().is_foot());
         let coord = light.coord;
         self.substrate.spotlights.objects.insert(id, light);
         if lost_target {
@@ -753,10 +754,10 @@ impl Simulation {
                     None,
                     context.reborrow(),
                 );
-                // Ares 3.0 BuildingLightClass_Update_Trigger (10050550, hook
+                // Ares 3.0p1 BuildingLightClass_Update_Trigger (10051200, hook
                 // 0x4368C9): then 66 (in spotlight) on the same object while
                 // it is alive.
-                if rules.ares()
+                if (rules.ares() || self.object_tag_authors_events(parent_id, &[66]))
                     && self
                         .substrate
                         .entities

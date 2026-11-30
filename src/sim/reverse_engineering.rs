@@ -11,8 +11,8 @@
 //! The two hooks sit in the PerCellProcess grinder arms, after the Eaten
 //! arrival's refunds and Tag event 48 and before `EnterGrinderSound`
 //! ([`Simulation::foot_per_cell_eaten`]):
-//! - InfantryClass_UpdatePosition_EnteredGrinder (Ares.dll 100498D0, hook
-//!   0x5198AD) and UnitClass_UpdatePosition_EnteredGrinder (1004C460, hook
+//! - InfantryClass_UpdatePosition_EnteredGrinder (Ares 3.0p1 1004A530, hook
+//!   0x5198AD) and UnitClass_UpdatePosition_EnteredGrinder (1004D0C0, hook
 //!   0x73A1BC) reverse engineer; when that recorded something, the victim
 //!   owner's player hears `EVA_ReverseEngineeredInfantry` (or `...Vehicle`)
 //!   and `EVA_NewTechnologyAcquired`, then the grinder's Tag raises Ares
@@ -35,7 +35,7 @@ use crate::sim::world::{SimSoundEvent, Simulation, UninitContext};
 mod tests;
 
 impl Simulation {
-    /// The grinder hooks' body (Ares.dll 100498D0, hook 0x5198AD; 1004C460,
+    /// The grinder hooks' body (Ares 3.0p1 1004A530, hook 0x5198AD; 1004D0C0,
     /// hook 0x73A1BC) for `victim` entering the `Grinding=` building
     /// `grinder`.
     pub(crate) fn ares_entered_grinder(
@@ -81,14 +81,14 @@ impl Simulation {
             );
             self.dispatch_object_tag_event(grinder, 79, Some(grinder), None, context);
         }
-        if vehicle {
+        if vehicle && rules.ares_form() {
             self.refund_ground_hijacker(victim, grinder, rules);
         }
     }
 
-    /// BuildingExt::ExtData::ReverseEngineer (Ares.dll 10012E00): only a
+    /// BuildingExt::ExtData::ReverseEngineer (Ares 3.0p1 10013390): only a
     /// `ReverseEngineersVictims=` building reverse engineers, for its owner,
-    /// through HouseExt::ExtData::ReverseEngineer (10022360): a
+    /// through HouseExt::ExtData::ReverseEngineer (10022DE0): a
     /// `CanBeReversed=` victim records `ReversedAs=` (the victim's own type
     /// when unset) unless the House lists it already. When the type was not
     /// buildable before (PrereqValidate 10021B00, `can_build` with requirements

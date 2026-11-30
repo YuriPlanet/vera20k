@@ -363,6 +363,9 @@ pub(super) fn object_click_release(
     else {
         return LeftRelease::Dispatch;
     };
+    if super::ares_trench_enter(sim, rules, best, target_id) {
+        return LeftRelease::Dispatch;
+    }
     let mut action = attack_action(
         sim,
         rules,

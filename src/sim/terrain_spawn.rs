@@ -1450,6 +1450,7 @@ mod tests {
             &rules,
             Some(&registry),
             secondary,
+            None,
             false,
             &mut FrameEffects::default(),
         );

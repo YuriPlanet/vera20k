@@ -336,6 +336,7 @@ impl Simulation {
                     context.effects(),
                 );
                 self.clear_building_damage_fire_slots(stable_id, context.rules());
+                self.refresh_wall_tower_neighbors(stable_id, true, context.rules());
             }
             HouseTracking::unregister_factory(&mut self.substrate, &mut self.houses, stable_id);
             // Building445D99 follows Recount and precedes Techno Limbo.
@@ -523,6 +524,8 @@ impl Simulation {
             .get(stable_id)
             .is_some_and(|entity| !entity.lifecycle.in_limbo)
         {
+            // Clear while the building's Cell and owner are still available.
+            self.clear_cloak_generator(stable_id, context.rules(), context.registry(), context.effects());
             //6F6B16 ordinary sight release precedes TypeCD1 gap removal at
             //6F6B6A; both precede Object Limbo. Repeated Limbo emits neither.
             // A `RevealToAll=` type takes the branch at `0x006F6AEF..0x006F6B06`

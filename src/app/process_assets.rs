@@ -804,7 +804,7 @@ impl ProcessAssets {
         switches: bool,
     ) -> Result<Vec<Vec<AgreedIni>>, String> {
         use crate::rules::ini_parser::IniFile;
-        use crate::rules::retail_sources::{select_ini, select_mode_ini};
+        use crate::rules::retail_sources::select_ini;
         let roots = assets.ini_roots();
         let ai = select_ini(assets, roots.ai())?;
         let [root, langrule, art] = rules.multiplayer_source_digests();
@@ -846,14 +846,9 @@ impl ProcessAssets {
         modes
             .iter()
             .map(|mode| {
-                let selected_mode = select_mode_ini(assets, Some(*mode))?;
+                let mode_digest = rules.multiplayer_scenario_mode_digest(assets, mode)?;
                 let mut inis = before_mode.to_vec();
-                inis.push(ini(
-                    "mode",
-                    *mode,
-                    selected_mode.as_ref().map(IniFile::multiplayer_digest),
-                    true,
-                ));
+                inis.push(ini("mode", *mode, mode_digest, true));
                 inis.extend(theaters.iter().cloned());
                 Ok(inis)
             })
@@ -1184,15 +1179,10 @@ impl ProcessAssets {
 
     /// `Game_GetFlagSurface @ 0x1001DCE0` country insignia by HouseType index,
     /// for lobby/diplomacy rows that resolve before a match Rules projection
-    /// exists. `None` unless Ares.dll is loaded (the game is read the Ares
-    /// way).
+    /// exists.
     pub(crate) fn country_flag_surface(&self, index: u16) -> Option<String> {
         let rules = self.native_rules.as_ref()?;
-        if rules.reads_ares_way() {
-            rules.country_flag_surface(index).map(str::to_owned)
-        } else {
-            None
-        }
+        rules.country_flag_surface(index).map(str::to_owned)
     }
 
     pub(crate) fn project_multiplayer_countries(

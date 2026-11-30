@@ -218,6 +218,22 @@ fn ares_side_graphical_text_slots_keep_the_literal_fallback() {
     assert_eq!(rules.side_graphical_text(9), None);
 }
 
+#[test]
+fn retained_side_banner_and_text_colour_are_available_without_ares() {
+    let _builtin = crate::rules::ares_switch::read_ares_way(false);
+    let mut rules = RulesLayerStack::new(IniFile::from_str(&format!(
+        "{TYPES}{GENERAL}[Sides]\nGDI=x\nNod=x\n[GDI]\nToolTipColor=$A4,120,17\nGraphicalText.Image=Banner.SHP\nGraphicalText.Palette=Banner.PAL\n",
+    ))).with_ares_keys_off(true);
+    rules.push(RulesLayerKind::Scenario, IniFile::from_str(
+        "[GDI]\nToolTipColor=1,2\nGraphicalText.Image=\nGraphicalText.Palette=none\n",
+    ));
+    let rules = RuleSet::from_rules_layers(&rules).unwrap();
+    assert!(!rules.ares());
+    assert_eq!(rules.side_tooltip_color(0), Some([164, 120, 17]));
+    assert_eq!(rules.side_tooltip_color(1), None);
+    assert_eq!(rules.side_graphical_text(0), Some((Some("Banner.SHP"), None)));
+}
+
 /// The score shells read SideExt through the live process owner, which holds
 /// it once a scenario's Rules passes have run.
 fn process_owner(ini: &str) -> crate::rules::process_owner::NativeRulesProcessOwner {
@@ -237,6 +253,20 @@ fn process_owner(ini: &str) -> crate::rules::process_owner::NativeRulesProcessOw
         )
         .expect("side score scenario rules");
     owner
+}
+
+#[test]
+fn builtin_side_dialog_background_keeps_the_scenario_pair_with_ares_off() {
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    let rules = format!(
+        "{TYPES}{GENERAL}[Sides]\nGDI=x\nNod=x\nThirdSide=x\nFourth=x\n\
+         [Fourth]\nDialogBackground.Image=MOD.SHP\nDialogBackground.Palette=MOD.PAL\n\
+         [Nod]\nDialogBackground.Image=ONLY.SHP\n"
+    );
+    let owner = process_owner(&rules);
+    assert!(!owner.reads_ares_way());
+    assert_eq!(owner.side_dialog_background(3), Some(("MOD.SHP", "MOD.PAL")));
+    assert_eq!(owner.side_dialog_background(1), None);
 }
 
 #[test]

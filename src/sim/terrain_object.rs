@@ -995,6 +995,7 @@ impl TerrainObjectStore {
         interner: &StringInterner,
         scenario_no_damage: bool,
         ignore_defenses: bool,
+        attacker: Option<(crate::util::native_x87::NativeF32Bits, &mut crate::sim::rng::SimRng)>,
     ) -> TerrainAreaReceiveResult {
         if finalizing_terrain.contains(&stable_id) {
             return TerrainAreaReceiveResult::Ignored;
@@ -1042,7 +1043,7 @@ impl TerrainObjectStore {
         // TerrainClass 0071B920 always checks Wood/Immune above, then forwards
         // ignore_defenses to ObjectClass 005F5390. BlowUpBridge 0047DD70 passes
         // true: current Health bypasses verses, falloff, NoDamage and MaxDamage.
-        let resolved_damage = if ignore_defenses {
+        let mut resolved_damage = if ignore_defenses {
             *raw_damage
         } else {
             damage::kernel::apply_warhead_damage(
@@ -1055,6 +1056,24 @@ impl TerrainObjectStore {
                 rules.combat_damage.max_damage,
             )
         };
+        // Terrain71B986 passes the attacker into Object5F5390. P1
+        // 5F5456 -> 100546C0 checks the scaled, positive packet and
+        // 10053240 can replace it with the tree's current Health.
+        if resolved_damage > 0
+            && !ignore_defenses
+            && let Some((rank, scenario_rng)) = attacker
+            && crate::sim::combat::ares_can_cull(
+                warhead,
+                rank,
+                crate::sim::combat::Health::new(snapshot.health),
+                terrain_type.strength,
+                rules.general.condition_red,
+                rules.general.condition_yellow,
+                scenario_rng,
+            )
+        {
+            resolved_damage = snapshot.health;
+        }
         *raw_damage = resolved_damage;
         if resolved_damage == 0 {
             return TerrainAreaReceiveResult::Ignored;
@@ -1246,6 +1265,7 @@ impl TerrainAreaState {
             interner,
             false,
             false,
+            None,
         )
     }
 
@@ -1452,6 +1472,7 @@ mod tests {
                 warhead_ref,
                 near_center_ic_isolation_eligible: false,
             },
+            None,
             true,
             &mut crate::sim::world::FrameEffects::default(),
         );
@@ -1488,6 +1509,7 @@ mod tests {
                     warhead_ref,
                     near_center_ic_isolation_eligible: false,
                 },
+                None,
                 true,
                 &mut crate::sim::world::FrameEffects::default(),
             );
@@ -1523,6 +1545,7 @@ mod tests {
                 warhead_ref,
                 near_center_ic_isolation_eligible: false,
             },
+            None,
             true,
             &mut crate::sim::world::FrameEffects::default(),
         );

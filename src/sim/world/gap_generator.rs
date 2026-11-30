@@ -265,15 +265,14 @@ impl Simulation {
         if !operational {
             // Ares BuildingClass_UpdatePowered_PrismForward (10016950, hook
             // 0x454B3D) takes the building out of its Prism network first.
-            if rules.ares() {
-                self.substrate.ares_prism_remove_from_network(id, true);
-            }
+            self.substrate.ares_prism_remove_from_network(id, true, rules.ares());
             self.free_all_captures(id, rules, registry, frame_effects);
             // Ares hook454B5F (10016E30) on the off edge.
             if rules.ares() {
                 self.update_ares_sensor_array(id, rules, registry);
             }
         }
+        self.set_cloak_generator_operational(id, operational, rules);
         if let Some((_, radius)) = self.gap_operational_state(id, rules) {
             // `0x00454B91..0x00454BEB`: the off edge's removal (`+0x269` set)
             // also drops a super-charge.

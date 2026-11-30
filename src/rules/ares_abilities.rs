@@ -1,4 +1,4 @@
-//! The seven TypeExt rank abilities read by Ares100405A0. The retained
+//! The seven TypeExt rank abilities read by Ares 3.0p1 at 10041260. The retained
 //! processing registry owns these flags; individual effects only query them.
 
 use crate::util::native_x87::NativeF32Bits;
@@ -16,17 +16,21 @@ impl PromotionAbilities {
         ares_way: bool,
     ) {
         let _ares = crate::rules::ares_switch::ares_reads();
-        // TypeExt1003E4FA/1003E510 -> ReadAbilities100405A0. An absent or
+        // Ares 3.0p1 TypeExt1003F15A/1003F170 -> ReadAbilities10041260. An absent or
         // empty ReadString2048 keeps the tier. A nonempty value clears all
         // seven bytes before comma-only tokenization and table lookup.
-        // P1's EMPIMMUNE entry at 0x1009DE70 is the only flag used by the
-        // built-in Tunnel victim path.
-        let count = if ares_way { self.veteran.len() } else { 1 };
-        Self::read_tier(section, "VeteranAbilities", &mut self.veteran[..count]);
-        Self::read_tier(section, "EliteAbilities", &mut self.elite[..count]);
+        // EMP immunity, driver protection and psionics immunity are consumed
+        // in either rules mode.
+        Self::read_tier(section, "VeteranAbilities", &mut self.veteran, ares_way);
+        Self::read_tier(section, "EliteAbilities", &mut self.elite, ares_way);
     }
 
-    fn read_tier(section: &crate::rules::ini_parser::IniSection, key: &str, flags: &mut [bool]) {
+    fn read_tier(
+        section: &crate::rules::ini_parser::IniSection,
+        key: &str,
+        flags: &mut [bool; 7],
+        ares_way: bool,
+    ) {
         const NAMES: [&str; 7] = [
             "empimmune",
             "radimmune",
@@ -35,10 +39,12 @@ impl PromotionAbilities {
             "poisonimmune",
             "psionicsimmune",
             "psionicweaponimmune",
-        ]; // Installed string table1009CDC4.
+        ]; // 3.0p1 ability string pointer table 1009DE54.
         if let Some(tokens) = section.read_list(key, 2048) {
-            for (flag, name) in flags.iter_mut().zip(NAMES) {
-                *flag = tokens.iter().any(|token| token.eq_ignore_ascii_case(name));
+            for (index, (flag, name)) in flags.iter_mut().zip(NAMES).enumerate() {
+                if ares_way || matches!(index, 0 | 2 | 5) {
+                    *flag = tokens.iter().any(|token| token.eq_ignore_ascii_case(name));
+                }
             }
         }
     }
@@ -47,16 +53,24 @@ impl PromotionAbilities {
         rank >= 100 && self.veteran[0] || rank >= 200 && self.elite[0]
     }
 
-    /// CanKillDriver1004358F..100435CE samples the raw binary32 XP, not the
-    /// cached rank. Above two, either tier protects; below one neither does.
+    /// Ares 3.0p1 CanKillDriver10044070..100440AE uses raw binary32 XP.
+    /// From two either tier protects, and from one the veteran tier does.
     pub(crate) fn driver_protected(&self, experience: NativeF32Bits) -> bool {
         self.has_at(2, experience)
+    }
+
+    pub(crate) fn driver_protection_tiers(&self) -> (bool, bool) {
+        (self.veteran[2], self.elite[2])
     }
 
     /// `PSIONICSIMMUNE` (TypeExt+131/+138) by the same raw-XP test, as
     /// TechnoExt::ApplyPermaMC 10045E30 inlines HasAresAbility.
     pub(crate) fn psionics_immune(&self, experience: NativeF32Bits) -> bool {
         self.has_at(5, experience)
+    }
+
+    pub(crate) fn psionics_immunity_tiers(&self) -> (bool, bool) {
+        (self.veteran[5], self.elite[5])
     }
 
     /// `RADIMMUNE` (TypeExt+12D/+134): FootClass_Update_RadImmune

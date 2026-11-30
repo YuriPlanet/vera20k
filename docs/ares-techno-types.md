@@ -1,8 +1,8 @@
 # Optional Ares TechnoType combat and movement keys
 
-When a game plays Ares ([Ares](ares.md)), every build plays the keys below.
-Other games ignore them and keep the stock rocket, reload, crush, targeting,
-smoke and crash paths.
+The low-ammo weapon keys and per-weapon ammo costs work in Base-for-modders
+with Ares disabled. The remaining extension keys below follow the game's
+[Ares setting](ares.md).
 
 ```ini
 [MyRocket]                       ; rulesmd.ini AircraftType
@@ -70,10 +70,17 @@ read, so an unregistered one puffs nothing.
 
 ## Ammo, gattlings and combat
 
-Reload adds `ReloadAmount` (or `EmptyReloadAmount` to an empty count) clamped to
-zero and `Ammo=` (10047A70, hook 0x6FB05B), for the Unit and Infantry reloads.
+Reload adds `ReloadAmount` (or `EmptyReloadAmount` to an empty count), clamped
+to zero and `Ammo=` (Ares 3.0p1 0x6FB05B → 0x100486C0). With Ares disabled,
+an empty-magazine weapon rule or a non-default reload amount opts the type
+into the shared timed Infantry or Building reload. Vehicle reload uses the
+same authors' reload amounts.
 `NoAmmoWeapon` answers What_Weapon_Should_I_Use right after its open-topped arm
-(10047AE0, 0x6F3410). Ares' gattling hook (1004B6C0, 0x70DEBA) makes the stage
+(Ares 3.0p1 0x6F3410 → 0x10048730). A non-gattling multi-turret unit has
+already returned its current gunner slot by that point. Set `Ammo=0` on the
+fallback weapon to fire it with an empty magazine
+(Ares 3.0p1 0x6FCA0D → 0x10048600).
+Ares' gattling hook (1004B6C0, 0x70DEBA) makes the stage
 test read the charged value, so in a game that plays Ares every gattling steps up one
 charge earlier, and restarts a `Gattling.Cycle` type at the cap. Crushing a
 Techno makes the crusher receive its `CrushDamage` (1004BCE0, 0x7418AA). A
@@ -125,7 +132,8 @@ FallRate.NoParachute=1           ; free-fall step (stock gravity is 1.4)
 FallRate.ParachuteMax=           ; else [General] ParachuteMaxFallRate
 FallRate.NoParachuteMax=         ; else [General] NoParachuteMaxFallRate
 AirRate=0                        ; airborne body frame every AirRate frames
-NoManualUnload=no                ; the player cannot unload it
+NoManualFire=no                  ; disable manually ordered attacks
+NoManualUnload=no                ; restrict the player's unload action
 NoManualEnter=no                 ; the player cannot order passengers in
 IsDesolator=                     ; DESO: yes; the deployed radiation shim
 IsDesolator.RadDependant=        ; DESO: yes; read, no 3.0 consumer
@@ -157,11 +165,14 @@ Techno by its `FallRate.*` (default 1, also free fall) and selects the arm by
 the Parachute pointer (+0x88) rather than +84; an object without a TechnoType
 (a flaming guy) steps 1 either way; the stock free-fall replay
 (`drop_as_bomb_oracle_tests`) runs without Ares only. `AirRate` decides an airborne Foot's body counter alone (100493D0, hook
-0x4DA8B2). `NoManualUnload` leaves a Unit transport's and an Aircraft's self
-click with no action (1004BEF0, 0x740031; 10048A90, 0x417DD2) and refuses an
-unbunkered transport in CanDeploySlashUnload (10049E70, 0x700EEC);
-`NoManualEnter` refuses the passenger rows (1004BEA0, 0x74031A; 100176E0,
-0x51ED8E).
+0x4DA8B2). In the mod base, `NoManualFire`, `NoManualUnload` and
+`NoManualEnter` work without enabling Ares. `NoManualUnload` suppresses
+the Unit and Aircraft mouse self-unload actions (3.0p1 1004CB50 at 0x740031,
+100496E0 at 0x417DD2). The Unit's self action can continue to NoMove through
+the stock tail. The ground deploy shortcut checks the flag for an unbunkered
+transport (1004AAD0 at 0x700EEC). Aircraft use their own shortcut admission.
+`NoManualEnter` refuses the passenger rows (1004CB00 at 0x74031A,
+10017DD0 at 0x51ED8E) and retains the infantry tunnel exception.
 
 ## Type roles
 
@@ -173,9 +184,9 @@ roll register holding the frame. `IsBomb` raises IsABomb at the paradrop
 canopy (10047C60, 0x5F5ADD). A `Drain.Local` plant or drainer subtracts the
 limited drain from the House output in place of zeroing it, which then never
 stays negative (10024690/10024760, hooks 0x508D32/0x508D4A). A building
-other than a Hospital or Armory reloads through TechnoClass::Reload (100478E0,
-hook 0x43FE8E), so `ReloadAmount` and the reload clock reach it where the
-stock visit refills an empty magazine at once.
+other than a Hospital or Armory reloads through TechnoClass::Reload (Ares
+3.0p1 0x43FE8E → 0x10048530) when using timed reload. Its clock and reload
+amount apply to every reload step up to the magazine limit.
 
 ## Where VERA20K owns part 2
 
@@ -227,7 +238,6 @@ nothing consumes them:
 - `RadialIndicatorRadius` of non-building technos (0x41BE80) and the
   `~~~` theater placeholder in `CameoPalette` (the cameo atlas is not
   built per theater).
-- The infantry `NoManualEnter` hook also admits Ares tunnels, not ported.
 - The `HunterSeeker.*` speeds and proximities, and the RulesExt
   `HunterSeeker*` defaults, need the unported hunter flight (hooks
   0x4CCB84..0x4D8D95).

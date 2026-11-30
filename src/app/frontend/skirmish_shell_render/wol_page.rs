@@ -32,8 +32,11 @@ fn caption(state: &AppState, key: &str, rect: RectPx, align: ShellAlign) -> Pain
 /// The mode-2 paint (`0x006221D1`) picks the neutral background in the
 /// shell and the scenario side's in a match.
 fn side(state: &AppState) -> Option<crate::ui::sidebar::SidebarTheme> {
-    (state.frontend.screen == crate::app::GameScreen::InGame)
-        .then(|| crate::app::presentation::sidebar_render::current_sidebar_theme(state))
+    if state.frontend.screen == crate::app::GameScreen::InGame {
+        super::scenario_dialog_theme(state)
+    } else {
+        None
+    }
 }
 
 /// Draw the box first, then its children over it. The mode-2 paint

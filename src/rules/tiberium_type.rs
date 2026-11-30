@@ -237,10 +237,8 @@ impl TiberiumTypeRegistry {
             }
             types.push(ty);
         }
-        if crate::rules::ares_switch::ares_way() {
-            for (ty, ext) in types.iter_mut().zip(processed.tiberium_ext_states()) {
-                ty.ares = ext.clone();
-            }
+        for (ty, ext) in types.iter_mut().zip(processed.tiberium_ext_states()) {
+            ty.ares = ext.clone();
         }
         Self { types }
     }

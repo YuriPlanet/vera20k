@@ -165,7 +165,7 @@ fn a_refused_make_infantry_anim_ends_with_its_infantryman() {
     assert!(!gi.is_object_alive(), "and UnInit, not left in limbo");
 }
 
-/// BuildingClass_Mi_Selling_EngineerFreeze (1005C550, hook 0x44A5F0): with
+/// BuildingClass_Mi_Selling_EngineerFreeze (1005D250, hook 0x44A5F0): with
 /// every pick an Engineer, the first survivor is one and the others are left
 /// out after nine more picks each, where the original picks forever.
 #[test]
@@ -195,12 +195,14 @@ fn a_sale_that_only_picks_engineers_lets_one_out() {
     assert_eq!(sim.interner.resolve(engineer.type_ref()), "ENGI");
 }
 
-/// BuildingClass_Mi_Selling_Crew (1005C530, hook 0x44A8A2): once the sale's
+/// BuildingClass_Mi_Selling_Crew (1005D230, hook 0x44A8A2): once the sale's
 /// survivors are out the building has none left for a death in the pack-up.
 #[test]
 fn a_sale_past_its_survivors_leaves_none_for_its_death() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let rules = rules();
+    let _ares = crate::rules::ares_switch::read_ares_way(false);
+    let text = RULES.replace("Crew.EngineerChance=100\n", "");
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&text)).unwrap();
+    assert!(!rules.ares_form());
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x44A8A2);
     let shed = spawn(&mut sim, &rules, "SHED", "Russians", 10, 10);
     crate::sim::production::begin_selling(
@@ -252,12 +254,14 @@ fn a_vehicle_charges_a_coil() {
     );
 }
 
-/// Networking_RespondToEvent_Selling (1005CE40, hook 0x4C6DDB): an object
+/// Networking_RespondToEvent_Selling (1005DC10, hook 0x4C6DDB): an object
 /// already on Selling with no archive keeps none.
 #[test]
 fn a_selling_building_takes_no_new_archive() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let rules = rules();
+    let _ares = crate::rules::ares_switch::read_ares_way(false);
+    let text = RULES.replace("Crew.EngineerChance=100\n", "");
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&text)).unwrap();
+    assert!(!rules.ares_form());
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x4C6DDB);
     let shed = spawn(&mut sim, &rules, "SHED", "Americans", 10, 10);
     let tank = spawn(&mut sim, &rules, "TANK", "Americans", 14, 10);

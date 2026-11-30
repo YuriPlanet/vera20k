@@ -937,6 +937,50 @@ fn allied_object_move_voice_matches_native_rng_and_queue() {
     }
 }
 
+fn repair_voice_scene(kind: &str, later_read: &str) -> (Simulation, RuleSet, u64) {
+    use crate::map::entities::EntityCategory;
+    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+
+    let mut layers = RulesLayerStack::new(IniFile::from_str(&format!(
+        "[VehicleTypes]\n0={kind}\n\
+         [{kind}]\nStrength=300\nPrimary=RepairWeapon\nVoiceAttack=Attack\n\
+         VoicePrimaryWeaponAttack=Primary\nVoiceIFVRepair=Custom\n\
+         [RepairWeapon]\nDamage=-20\nProjectile=RepairProjectile\nWarhead=RepairWarhead\n\
+         [RepairProjectile]\nAG=yes\n[RepairWarhead]\nVerses=100%\n\
+         [AudioVisual]\nVoiceIFVRepair=GlobalRepair\n",
+    )));
+    layers.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str(&format!("[{kind}]\nVoiceIFVRepair={later_read}\n")),
+    );
+    let processed = layers.process().unwrap();
+    let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
+    let sounds = SoundRegistry::from_ini(&IniFile::from_str(
+        "[SoundList]\n0=Attack\n1=Primary\n2=Custom\n3=GlobalRepair\n",
+    ));
+    rules.bind_type_sound_references(&processed, &sounds);
+    assert!(!rules.ares());
+    scene_for_rules(rules, &serde_json::json!({}), kind, EntityCategory::Unit)
+}
+
+#[test]
+fn authored_ifv_repair_voice_survives_an_unknown_later_cue_without_ares() {
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    let (mut sim, rules, actor) = repair_voice_scene("REPAIRER", "UnknownCue");
+    let (voice, draws) = trace_draws(|| sim.order_voice_request(&rules, actor, "VoiceAttack", None, true));
+    assert_eq!((voice, draws.len()), (Some("Custom"), 0));
+}
+
+#[test]
+fn explicit_ifv_repair_voice_clear_uses_exact_fv_then_weapon_fallback() {
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    for (kind, expected) in [("FV", "GlobalRepair"), ("fv", "Primary")] {
+        let (mut sim, rules, actor) = repair_voice_scene(kind, "<none>");
+        let (voice, draws) = trace_draws(|| sim.order_voice_request(&rules, actor, "VoiceAttack", None, true));
+        assert_eq!((voice, draws.len()), (Some(expected), 0), "{kind}");
+    }
+}
+
 /// Ares 3.0 TechnoClass_SelectFiringVoice (1004B1D0, hook 0x7090A8): an
 /// elite unit without an elite override speaks its rookie override, with no
 /// Main draw (stock draws from VoiceAttack instead).

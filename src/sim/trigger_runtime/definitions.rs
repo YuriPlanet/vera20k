@@ -294,7 +294,7 @@ impl RuntimeDefinitions {
                 flags |= event_flags(event.condition.kind, ares);
             }
             for action in &typ.actions {
-                flags |= action_flags(action.entry.kind, ares);
+                flags |= action_flags(action.entry.kind);
             }
             next = typ.linked;
         }
@@ -358,14 +358,11 @@ fn event_flags(kind: i32, ares: bool) -> u8 {
     event_classification(kind)
 }
 
-/// An action's Tag flags in this game: the stock table
-/// ([`action_classification`]), behind Ares' own answer when Ares plays
-/// (`RuleSet::ares_form`).
-fn action_flags(kind: i32, ares: bool) -> u8 {
-    // Ares 3.0 TActionExt::GetFlags 10039930 (hook 0x6E3EE0): kill drivers
-    // (147) and set group (149) act on attached objects; AuxPower (146) and
-    // the EVA voice (148) answer 0, as the stock table does above 111.
-    if ares && matches!(kind, 147 | 149) {
+/// An action's Tag flags from the stock table and built-in Ares actions.
+fn action_flags(kind: i32) -> u8 {
+    // Ares 3.0p1 TActionExt::GetFlags (6E3EE0 -> 1003A510 -> 1003A3B0):
+    // entries 146..149 in the table at 1003A3F4 return 0, 2, 0, 2.
+    if matches!(kind, 147 | 149) {
         return 2;
     }
     action_classification(kind)

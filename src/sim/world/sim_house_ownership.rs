@@ -142,10 +142,9 @@ impl Simulation {
                     .add_building_drain(drain);
             }
         }
-        // When the money takes its Ares form (`RuleSet::ares_form`, the one
-        // switch of Ares' stores): the building's store joins the House's
+        // When storage is enabled, the building's store joins the House's
         // (`0x00502B83`, `sim::ares_tiberium_storage`).
-        if rules.ares_form() {
+        if rules.tiberium_storage_enabled() {
             self.ares_storage_added_to_game(stable_id, rules);
         }
     }
@@ -180,10 +179,10 @@ impl Simulation {
         {
             house.remove_from_game_tracking(entity);
         }
-        // When the money takes its Ares form (`RuleSet::ares_form`): the
+        // When storage is enabled, the
         // building's store leaves the House's (`0x00502801..0x00502821`,
         // `sim::ares_tiberium_storage`).
-        if rules.ares_form() && structure {
+        if rules.tiberium_storage_enabled() && structure {
             self.ares_storage_removed_from_game(stable_id, owner);
         }
         if structure {
@@ -561,9 +560,10 @@ impl Simulation {
         // It then takes the building out of its Prism network unless it is
         // a `ToAllies` supporter whose network stays allied, and then
         // forgets its radar jammers.
-        if rules.ares()
-            && category == EntityCategory::Structure
+        if category == EntityCategory::Structure
+            && self.substrate.uses_prism_for_pending_fire(stable_id, rules.ares())
             && self.ares_prism_change_owner(stable_id, new_owner, rules)
+            && rules.ares()
         {
             self.clear_registered_jammers(stable_id);
         }
@@ -591,6 +591,7 @@ impl Simulation {
             self.ares_sensor_array_dispatch(stable_id, false, rules, registry);
         }
         if category == EntityCategory::Structure {
+            self.clear_cloak_generator(stable_id, rules, registry, effects);
             //448260: gap removal precedes ordinary sight release and owner
             //swap. This order differs from Techno Limbo's sight-then-gap.
             // `ReReveal(0, 0, 0, 0)` (`0x00448BD9`) releases the old owner's
@@ -629,14 +630,8 @@ impl Simulation {
             new_owner,
             rules,
         );
-        // Ares 3.0 10015A20 and 10015A60 (hooks 0x00448312, 0x00448D95,
-        // before and after the owner swap): the new owner's spy bit goes
-        // (`sim::spy_infiltration::DisplayProductionTo`); nothing re-adds it
-        // between the two.
-        if rules.ares()
-            && let Some(building) = self.substrate.entities.get_mut(stable_id)
-        {
-            building.seldom.ares.display_production_to.remove(new_owner);
+        if category == EntityCategory::Structure {
+            self.clear_captured_building_spy_intelligence(stable_id, new_owner, rules);
         }
         // Building4483BB first drops its old owner's connected sections.
         if category == EntityCategory::Structure {
@@ -1009,11 +1004,14 @@ impl Simulation {
         // Foot4DBF81 samples the live type, new owner and current cell only
         // after Techno/leave-team/history callbacks. High flight keeps +55C.
         self.add_unit_sensors_at_current(stable_id, rules, registry);
+        if category == EntityCategory::Structure && on_map {
+            self.restart_captured_cloak_generator(stable_id, rules);
+        }
         self.reapply_building_gap_after_owner_change(stable_id, rules);
         self.relink_docked_after_owner_change(stable_id, &taken_along, rules, effects);
         // Building449267/449284: old House then new House, after lists,
-        // primary and opening moved. Literal BuildCat0 selects the yard's
-        // Building slot; Defense has no extra capture callback.
+        // primary and opening moved. P1 0x509140 -> 0x10025C20 refreshes
+        // Defense along with the yard's ordinary Building slot.
         if category == EntityCategory::Structure
             && let Some(factory_category) = self
                 .substrate
@@ -1028,7 +1026,7 @@ impl Simulation {
                 old_owner,
                 factory_category,
                 effects,
-                false,
+                true,
             );
             production::update_factory_queue(
                 self,
@@ -1036,7 +1034,7 @@ impl Simulation {
                 new_owner,
                 factory_category,
                 effects,
-                false,
+                true,
             );
         }
         // Building4492D7..449368: the computer's captured-building sale is

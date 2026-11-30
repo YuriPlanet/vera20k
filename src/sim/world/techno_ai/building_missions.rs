@@ -472,12 +472,10 @@ fn mission_unload(
         crate::sim::passenger::garrison_eject::GarrisonEjectMode::Release,
         &mut ctx.effects,
     );
-    // Ares 3.0 BuildingClass_UnloadPassengers_Unload 100145B0 (hook
-    // 0x0044D8A1): a `Hospital=` or `Armory=` building kicks out its first
-    // passenger (BuildingExt::KickOutHospitalArmory, `sim::ares_transports`).
-    if rules.ares() {
-        sim.ares_kick_out_hospital_armory(id, rules, ctx.overlay_registry, &mut ctx.effects);
-    }
+    // P1 BuildingClass_UnloadPassengers_Unload (0x44D8A1 -> 0x10014B40)
+    // calls KickOutHospitalArmory 0x10012EB0, then resumes the original
+    // UnloadPassengers work.
+    sim.ares_kick_out_hospital_armory(id, rules, ctx.overlay_registry, &mut ctx.effects);
     // Ares 3.0p1 0x10017B90 (hook 0x0044D8A7): a loaded tunnel entrance unloads
     // one member of its owner's network (`sim::ares_tunnel`).
     if let Some(delay) =
@@ -1194,11 +1192,15 @@ pub(super) fn gattling_idle(
     };
     let now = session.binary_frame() as i32;
     let refills = !obj.hospital && !obj.armory();
-    // Only a Gattling type, or an empty count it refills, changes anything.
-    // Ares reloads by its own clock, so there every refilling type is taken.
+    let timed_reload = obj.techno_combat().ammo().uses_timed_reload(rules.ares());
     let Some(entity) = substrate.entities.get_mut_if(id, |entity| {
         obj.is_gattling
-            || (refills && (rules.ares() || entity.ammo().is_some_and(TechnoAmmo::is_empty)))
+            || (refills
+                && if timed_reload {
+                    entity.techno_ammo_reloads(obj, now)
+                } else {
+                    entity.ammo().is_some_and(TechnoAmmo::is_empty)
+                })
     }) else {
         return;
     };
@@ -1208,12 +1210,12 @@ pub(super) fn gattling_idle(
     // Building Update43FE8E..43FEB8: after TechnoAI/mission and the first
     // Gattling step, exactly zero refills from the live type. No timer or
     // rearm mutation; Hospital/Armory retain their depleted count.
-    // Ares 3.0 BuildingClass_Update_Reload (100478E0, hook 0x43FE8E) calls
+    // Ares 3.0p1 BuildingClass_Update_Reload (10048530, hook 0x43FE8E) calls
     // TechnoClass::Reload (vt+0x424) there instead, with its clock and
     // `ReloadAmount`.
     if refills {
-        if rules.ares() {
-            entity.reload_techno_ammo(obj, now, rules.ares());
+        if timed_reload {
+            entity.reload_techno_ammo(obj, now);
         } else if let Some(ammo) = entity.ammo_mut() {
             ammo.refill_empty_from_type(obj.ammo);
         }
@@ -1296,7 +1298,7 @@ fn fire_arm(
     else {
         return;
     };
-    if rules.ares() {
+    if rules.prism_forwarding_enabled() {
         // Ares BuildingClass_Mi_Attack_IsPrism (100167E0, hook 0x44B2FE) takes
         // the arm for a `PrismForwarding=` tower in place of the PrismType test.
         if ares_prism_forwarding::mission_attack_prism(sim, id, rules, obj) {
@@ -1527,7 +1529,7 @@ pub(super) fn process_delayed_fire(
     if entity.death.is_dying() || entity.health.current() == 0 {
         return;
     }
-    if rules.ares() {
+    if rules.ares() || entity.seldom.ares.ares_prism.is_armed() {
         ares_prism_forwarding::update_prism(sim, id, rules, ctx, bridge_state_changed);
     } else {
         stock_delayed_fire(sim, id, rules, ctx, bridge_state_changed);
@@ -1782,7 +1784,7 @@ impl crate::sim::world::ObjectSubstrate {
     /// Ares BuildingClass_Update_Prism (100169A0) writes the reserves'
     /// multiplier instead and clears them after the shot.
     pub(crate) fn take_support_bonus(&mut self, id: u64, rules: &RuleSet) -> i32 {
-        if rules.ares() {
+        if self.uses_prism_for_pending_fire(id, rules.ares()) {
             self.ares_prism_shot_multiplier(id)
         } else {
             self.stock_support_bonus(id, rules)

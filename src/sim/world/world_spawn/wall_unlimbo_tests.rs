@@ -191,6 +191,57 @@ fn placing_and_removing_a_gate_updates_existing_concrete_wall_ends() {
 }
 
 #[test]
+fn placing_sandbags_uses_the_gdi_gate_axis_and_all_wall_tower_edges() {
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    let rules = RULES
+        .replace("5=MODWALL\n", "5=MODWALL\n6=GASAND\n")
+        .replace("[GASAND]\nWall=yes", "[GASAND]\nStrength=300\nWall=yes");
+    let art = ART.to_owned() + "[GASAND]\nFoundation=1x1\nToOverlay=GASAND\n";
+    let (mut sim, rules, registry) = arena_with_art(&rules, &art);
+    for (ty, x, y) in [
+        ("GATE", 10, 10),
+        ("GASAND", 9, 10),
+        ("GASAND", 10, 9),
+        ("GASAND", 17, 18),
+        ("GAWALL", 18, 17),
+        ("TOWER", 18, 18),
+        ("MODWALL", 19, 18),
+    ] {
+        sim.spawn_object_with_overlay_registry(ty, "Americans", x, y, 0, &rules, &registry)
+            .expect("place wall or building");
+    }
+    let grid = sim.overlay_grid.as_ref().unwrap();
+    assert_eq!(grid.cell(9, 10).overlay_id, Some(0));
+    assert_eq!(grid.cell(9, 10).overlay_data, 0x02);
+    assert_eq!(grid.cell(10, 9).overlay_data, 0);
+    assert_eq!(grid.cell(17, 18).overlay_data, 0x02);
+    assert_eq!(grid.cell(18, 17).overlay_data, 0x04);
+    assert_eq!(grid.cell(19, 18).overlay_data, 0);
+}
+
+#[test]
+fn removing_a_wall_tower_damages_only_its_pristine_neighbors() {
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    let rules = RULES.replace("[GAWALL]\nStrength=300", "[GAWALL]\nStrength=1");
+    let (mut sim, rules, registry) = arena(&rules);
+    for (x, y) in [(13, 14), (14, 13)] {
+        sim.spawn_object_with_overlay_registry("GAWALL", "Americans", x, y, 0, &rules, &registry)
+            .expect("place wall before tower");
+    }
+    let tower = sim
+        .spawn_object_with_overlay_registry("TOWER", "Americans", 14, 14, 0, &rules, &registry)
+        .expect("wall tower at the junction");
+    sim.overlay_grid
+        .as_mut()
+        .unwrap()
+        .set_overlay_data(14, 13, 0x14);
+    sim.uninit_with_context(tower, UninitContext::new(&rules));
+    let grid = sim.overlay_grid.as_ref().unwrap();
+    assert_eq!(grid.cell(13, 14).overlay_id, None);
+    assert_eq!(grid.cell(14, 13).overlay_id, Some(GAWALL));
+}
+
+#[test]
 fn placing_a_wall_connects_to_an_existing_gate_of_the_matching_family_and_axis() {
     let _stock = crate::rules::ares_switch::read_ares_way(false);
     let (mut sim, rules, registry) = gate_connection_arena();

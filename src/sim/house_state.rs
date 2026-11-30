@@ -864,6 +864,10 @@ pub struct HouseState {
     /// `BuildingClass::Infiltrate` (`sim::spy_infiltration`).
     #[serde(default)]
     spy_gains: SpyGains,
+    /// Ares 3.0p1 HouseExt +0x44 RadarPersist and House +0x54E4
+    /// RadarVisibleTo, written by the spy infiltration and reset hooks.
+    #[serde(default)]
+    spy_radar: SpyRadarSharing,
     /// Ares HouseExt `+0x58` Academies: this house's on-map buildings whose
     /// type has a positive `Academy.*Veterancy`, in the order
     /// `HouseExt::UpdateAcademy` (`10022760`) appended them. Placement
@@ -1047,6 +1051,12 @@ struct HouseSuperWeaponTargets {
     /// the scripted target cell. Steam gamemd.
     #[serde(default = "default_super_target_kind")]
     preferred_kind: i32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+struct SpyRadarSharing {
+    persistent: BTreeSet<InternedId>,
+    viewers: BTreeSet<InternedId>,
 }
 
 const fn default_super_target_kind() -> i32 {
@@ -2432,12 +2442,38 @@ impl HouseState {
         }
     }
 
+    /// P1 10012C0F..10012C1E, the RevealRadar arm with KeepRadar.
+    pub(crate) fn retain_persistent_spy_radar(&mut self, infiltrator: InternedId) {
+        self.spy_radar.persistent.insert(infiltrator);
+    }
+
+    pub(crate) fn persistent_spy_radar_viewers(&self) -> &BTreeSet<InternedId> {
+        &self.spy_radar.persistent
+    }
+
+    /// P1 100137C1/10012C94. Report whether cached reveal viewers changed.
+    pub(crate) fn refresh_spy_radar_viewers(&mut self, viewers: BTreeSet<InternedId>) -> bool {
+        if self.spy_radar.viewers == viewers {
+            return false;
+        }
+        self.spy_radar.viewers = viewers;
+        true
+    }
+
+    pub(crate) fn spy_radar_viewers(&self) -> Option<&BTreeSet<InternedId>> {
+        (!self.spy_radar.viewers.is_empty()).then_some(&self.spy_radar.viewers)
+    }
+
     /// Folded only once a spy has taken something, so other houses hash as
     /// earlier schemas did.
     pub(crate) fn hash_spy_gains(&self, hasher: &mut impl std::hash::Hasher) {
         if self.spy_gains != SpyGains::default() {
             std::hash::Hash::hash(b"house-spy-gains-v1", hasher);
             std::hash::Hash::hash(&self.spy_gains, hasher);
+        }
+        if self.spy_radar != SpyRadarSharing::default() {
+            std::hash::Hash::hash(b"house-spy-radar-sharing-v1", hasher);
+            std::hash::Hash::hash(&self.spy_radar, hasher);
         }
         // The other veterancy grant a house holds, folded while it has one.
         if !self.ares_academies.is_empty() {
@@ -3080,6 +3116,7 @@ impl HouseState {
             produced_type_counts: Default::default(),
             lost_building: None,
             spy_gains: SpyGains::default(),
+            spy_radar: SpyRadarSharing::default(),
             ares_academies: Vec::new(),
             ares_reverse_engineered: Vec::new(),
             ares_stolen_tech: 0,

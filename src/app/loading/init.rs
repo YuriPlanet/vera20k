@@ -58,7 +58,6 @@ use crate::render::unit_atlas::UnitAtlas;
 #[cfg(test)]
 use crate::rules::art_data::ArtRegistry;
 use crate::rules::effect_asset_catalog::resolved_overlay_shp_ids;
-#[cfg(test)]
 use crate::rules::ini_parser::IniFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::rule_policy::{BootstrapRuleProfile, RulePolicy};
@@ -1541,6 +1540,7 @@ pub struct MapLoadResult {
 pub(crate) struct MapLoadInitial {
     map_data: MapFile,
     map_source: LoadedMapSource,
+    campaign_inis: Option<CampaignFullInitInis>,
     /// Move-only generated-map authority; fixed maps never synthesize one.
     mapgen_rng_continuation: Option<crate::rng_continuation::MapGenRngContinuation>,
     /// Draw-free snapshot of the retained process cursor for an authored load.
@@ -1626,7 +1626,39 @@ fn prepare_scenario_rules(
     })
 }
 
+struct CampaignFullInitInis {
+    named: Option<crate::rules::ini_parser::IniFile>,
+    mission: Option<crate::rules::retail_sources::SelectedIni>,
+    langrule: crate::rules::process_owner::NativeCampaignLangRuleRead,
+}
+
 impl MapLoadInitial {
+    pub(super) fn select_campaign_inis(
+        &mut self,
+        assets: &AssetManager,
+        campaign: &crate::app::match_bootstrap::PreparedCampaignStartup,
+        rules: &crate::rules::process_owner::NativeRulesProcessOwner,
+    ) -> Result<()> {
+        let mut sequence = crate::rules::retail_sources::FullInitIniSequence::default();
+        let named = select_campaign_named_ini_numbered(assets, campaign, &mut sequence)?;
+        let mission = sequence.select(assets, assets.ini_roots().mission()).ok();
+        let langrule = rules
+            .select_campaign_langrule(assets, &mut sequence)
+            .map_err(anyhow::Error::msg)?;
+        self.campaign_inis = Some(CampaignFullInitInis {
+            named,
+            mission,
+            langrule,
+        });
+        Ok(())
+    }
+
+    pub(super) fn campaign_mission_ini(
+        &self,
+    ) -> Option<&crate::rules::retail_sources::SelectedIni> {
+        self.campaign_inis.as_ref()?.mission.as_ref()
+    }
+
     pub(super) fn has_generated_rules(&self) -> bool {
         self.generated_rules.is_some()
     }
@@ -1722,6 +1754,7 @@ impl MapLoadInitial {
         Self {
             map_data,
             map_source,
+            campaign_inis: None,
             mapgen_rng_continuation: None,
             retained_process_mapgen: None,
             retained_campaign_special_flags: None,
@@ -2086,6 +2119,7 @@ impl MapLoadInitial {
         let MapLoadInitial {
             map_data,
             map_source,
+            campaign_inis: _,
             mapgen_rng_continuation,
             retained_process_mapgen: _,
             retained_campaign_special_flags: _,
@@ -2657,8 +2691,12 @@ pub(crate) fn load_map_initial_with_assets(
             owner.refresh_multiplayer_country_bodies();
         }
         let synthetic_ini = generated_full_init_ini(&settings, &options, owner)?;
-        let tmcj4f =
-            select_tmcj4f_for_full_init(asset_manager, full_init_entry_mode, the_team_enabled)?;
+        let tmcj4f = select_tmcj4f_for_full_init(
+            asset_manager,
+            full_init_entry_mode,
+            the_team_enabled,
+            &mut crate::rules::retail_sources::FullInitIniSequence::default(),
+        )?;
         let generated_rules = prepare_scenario_rules(
             owner,
             asset_manager,
@@ -2777,6 +2815,7 @@ pub(crate) fn load_map_initial_with_assets(
                 seed_name: seed_name.to_string(),
                 seed_source,
             },
+            campaign_inis: None,
             mapgen_rng_continuation: Some(mapgen_rng_continuation),
             retained_process_mapgen: None,
             retained_campaign_special_flags: None,
@@ -2842,6 +2881,7 @@ pub(crate) fn load_map_initial_with_assets(
     Ok(MapLoadInitial {
         map_data,
         map_source,
+        campaign_inis: None,
         mapgen_rng_continuation: None,
         retained_process_mapgen: None,
         retained_campaign_special_flags: None,
@@ -3049,6 +3089,7 @@ fn load_map_first_step(
     let MapLoadInitial {
         mut map_data,
         map_source,
+        campaign_inis,
         mapgen_rng_continuation,
         retained_process_mapgen,
         retained_campaign_special_flags,
@@ -3129,8 +3170,33 @@ fn load_map_first_step(
     };
     // Load theater INI for tileset lookup, palette, and LAT configuration.
     // Also loads theater-specific MIX archives (e.g., isotemmd.mix) at highest priority.
-    let theater_result: Option<theater::TheaterData> =
-        theater::load_theater(services.asset_manager, &map_data.header.theater);
+    let the_team_enabled = services.the_team_enabled;
+    let (theater_result, ordinary_mode_and_tail) = if generated_rules.is_none()
+        && should_read_tmcj4f(full_init_entry_mode, the_team_enabled)
+    {
+        let native_rules_owner = &*services.native_rules_owner;
+        theater::load_theater_with_control_read(
+            services.asset_manager,
+            &map_data.header.theater,
+            |assets, name, root| {
+                select_ordinary_mode_and_tail(
+                    native_rules_owner,
+                    assets,
+                    match_launch_descriptor
+                        .as_ref()
+                        .map(|launch| launch.session().mode.override_file.as_str()),
+                    full_init_entry_mode,
+                    the_team_enabled,
+                    Some((name, root)),
+                )
+            },
+        )
+    } else {
+        (
+            theater::load_theater(services.asset_manager, &map_data.header.theater),
+            None,
+        )
+    };
     if theater_cache_mismatch {
         services.progress.milestone(12)?;
         // Native advances while rebuilding each color scheme. Rust's theater
@@ -3185,21 +3251,17 @@ fn load_map_first_step(
                     materialization != FreshMapMaterialization::AcceptedGenerated,
                     "generated map lost its early Full_Init Rules receipt"
                 );
-                let mode_override_ini = crate::rules::retail_sources::select_mode_ini(
-                    asset_manager,
-                    skirmish_launch_session.map(|launch| launch.mode.override_file.as_str()),
-                )
-                .map_err(anyhow::Error::msg)?;
-                let campaign_named_ini = select_campaign_named_ini_for_full_init(
-                    asset_manager,
-                    campaign.as_ref(),
-                    full_init_entry_mode,
-                )?;
-                let tmcj4f_ini = select_tmcj4f_for_full_init(
-                    asset_manager,
-                    full_init_entry_mode,
-                    services.the_team_enabled,
-                )?;
+                let (mode_override_ini, tmcj4f_ini) = match ordinary_mode_and_tail {
+                    Some(prepared) => prepared?,
+                    None => select_ordinary_mode_and_tail(
+                        native_rules_owner,
+                        asset_manager,
+                        skirmish_launch_session.map(|launch| launch.mode.override_file.as_str()),
+                        full_init_entry_mode,
+                        services.the_team_enabled,
+                        None,
+                    )?,
+                };
                 let rules_prefix = if bootstrap_rule_profile.uses_multiplayer_rules() {
                     if let Some(preparation) = prepared_prefix {
                         crate::rules::process_owner::NativeScenarioRulesPrefix::PreparedNonCampaign {
@@ -3216,9 +3278,13 @@ fn load_map_first_step(
                         native_rules_owner.cancel_prepared_noncampaign_scenario_prefix(preparation);
                         anyhow::bail!("campaign loading cannot consume an ordinary prefix");
                     }
-                    crate::rules::process_owner::NativeScenarioRulesPrefix::Campaign(
-                        campaign_named_ini.as_ref(),
-                    )
+                    match campaign_inis.as_ref() {
+                        Some(inis) => crate::rules::process_owner::NativeScenarioRulesPrefix::NumberedCampaign {
+                            named: inis.named.as_ref(),
+                            langrule: &inis.langrule,
+                        },
+                        None => crate::rules::process_owner::NativeScenarioRulesPrefix::Campaign(None),
+                    }
                 };
                 prepare_scenario_rules(
                     native_rules_owner,
@@ -4172,6 +4238,7 @@ fn load_map_first_step(
 /// (0x00686B3D) only picks the pass: 0x00686C9D skips the file while the flag
 /// is set, then 0x00687599 clears it (0x006875A8) and reruns the body from
 /// 0x00686B5D, whose second pass reads it.
+#[cfg(test)]
 fn select_campaign_named_ini_for_full_init(
     asset_manager: &mut AssetManager,
     campaign: Option<&crate::app::match_bootstrap::PreparedCampaignStartup>,
@@ -4186,6 +4253,18 @@ fn select_campaign_named_ini_for_full_init(
     let Some(campaign) = campaign else {
         return Ok(None);
     };
+    select_campaign_named_ini_numbered(
+        asset_manager,
+        campaign,
+        &mut crate::rules::retail_sources::FullInitIniSequence::default(),
+    )
+}
+
+fn select_campaign_named_ini_numbered(
+    asset_manager: &AssetManager,
+    campaign: &crate::app::match_bootstrap::PreparedCampaignStartup,
+    sequence: &mut crate::rules::retail_sources::FullInitIniSequence,
+) -> Result<Option<crate::rules::ini_parser::IniFile>> {
     let mut name = PathBuf::from(campaign.scenario());
     name.set_extension("INI");
     let name = name.to_string_lossy();
@@ -4195,16 +4274,49 @@ fn select_campaign_named_ini_for_full_init(
     // This Full_Init ReadCCFile caller passes zero for both digest options,
     // so any `[Digest]` section stays in the INIClass.
     Ok(Some(
-        crate::rules::retail_sources::select_ini(asset_manager, &name)
+        sequence
+            .select(asset_manager, &name)
             .map_err(anyhow::Error::msg)?
             .ini,
     ))
 }
 
-fn select_tmcj4f_for_full_init(
-    asset_manager: &mut AssetManager,
+fn select_ordinary_mode_and_tail(
+    rules: &crate::rules::process_owner::NativeRulesProcessOwner,
+    assets: &AssetManager,
+    mode_name: Option<&str>,
     game_mode: crate::app::match_runtime::session::SessionMode,
     the_team_enabled: bool,
+    theater_root: Option<(&str, crate::assets::asset_manager::AssetResolutionRef<'_>)>,
+) -> Result<(Option<IniFile>, Option<IniFile>)> {
+    let mode = rules
+        .select_ordinary_scenario_mode(assets, mode_name)
+        .map_err(anyhow::Error::msg)?;
+    if !should_read_tmcj4f(game_mode, the_team_enabled) {
+        return Ok((mode, None));
+    }
+    let Some(tail_root) = assets.resolve_ref("TMCJ4F.INI") else {
+        return Ok((mode, None));
+    };
+    let mut sequence = rules.ordinary_scenario_post_mode_ini_sequence(mode.as_ref());
+    if let Some((name, root)) = theater_root {
+        // Native 0x545530 -> 0x4741F0 reaches P1's 0x474314 epilogue
+        // (0x100655E0), so its children consume numbers before 0x687B66.
+        sequence
+            .read_resolved(assets, name, root)
+            .map_err(anyhow::Error::msg)?;
+    }
+    let tail = sequence
+        .read_resolved(assets, "TMCJ4F.INI", tail_root)
+        .map_err(anyhow::Error::msg)?;
+    Ok((mode, Some(tail.ini)))
+}
+
+fn select_tmcj4f_for_full_init(
+    asset_manager: &AssetManager,
+    game_mode: crate::app::match_runtime::session::SessionMode,
+    the_team_enabled: bool,
+    sequence: &mut crate::rules::retail_sources::FullInitIniSequence,
 ) -> Result<Option<crate::rules::ini_parser::IniFile>> {
     if !should_read_tmcj4f(game_mode, the_team_enabled)
         || asset_manager.resolve_ref("TMCJ4F.INI").is_none()
@@ -4214,7 +4326,8 @@ fn select_tmcj4f_for_full_init(
     // ReadCCFile at 0x00687B66 takes ESI for both digest options. Every path
     // there zeroes it (0x006876F8, 0x0068773D), so there is no Digest check
     // and `[Digest]` stays in the INIClass.
-    crate::rules::retail_sources::select_ini(asset_manager, "TMCJ4F.INI")
+    sequence
+        .select(asset_manager, "TMCJ4F.INI")
         .map(|selected| Some(selected.ini))
         .map_err(anyhow::Error::msg)
 }
@@ -4573,6 +4686,50 @@ mod full_init_rules_gate_tests {
     }
 
     #[test]
+    fn tmcj4f_continues_the_numbered_mode_and_theater_reads() {
+        use crate::app::match_runtime::session::SessionMode;
+        use crate::map::source::test_support::TestDirectory;
+
+        let directory = TestDirectory::new("tmcj-numbered-tail");
+        directory.write("MODE.INI", b"[ModeControl]\n+=Mode\n");
+        directory.write("TMCJ4F.INI", b"[TailControl]\n+=Tail\n");
+        directory.write(
+            "temperatmd.ini",
+            b"[TileSet0000]\nFileName=clear\nTilesInSet=1\n[TheaterControl]\n+=Root\n[#include]\n0=config/theater-extra.ini\n",
+        );
+        std::fs::create_dir(directory.path().join("config")).unwrap();
+        directory.write(
+            "config/theater-extra.ini",
+            b"[TheaterControl]\n+=Child\n[#include]\n1=theater-leaf.ini\n",
+        );
+        directory.write("theater-leaf.ini", b"[TheaterControl]\n+=Leaf\n");
+        directory.write("isotem.pal", &[0; 768]);
+        directory.write("unittem.pal", &[0; 768]);
+        let mut assets = AssetManager::from_loose_root_for_test(directory.path());
+        let owner = rules_owner();
+        let (loaded, prepared) = theater::load_theater_with_control_read(
+            &mut assets,
+            "TEMPERATE",
+            |assets, name, root| {
+                select_ordinary_mode_and_tail(
+                    &owner,
+                    assets,
+                    Some("MODE.INI"),
+                    SessionMode::Skirmish,
+                    true,
+                    Some((name, root)),
+                )
+            },
+        );
+        assert!(loaded.is_some());
+        let (_, selected) = prepared.unwrap().unwrap();
+        let selected = selected.unwrap();
+        let keys = selected.section("TailControl").unwrap();
+        assert_eq!(keys.read_name("var_4", 16), Some("Tail"));
+        assert_eq!(keys.read_name("var_2", 16), None);
+    }
+
+    #[test]
     fn tmcj4f_native_cases_gate_the_read_and_ignore_its_digest() {
         use crate::app::match_runtime::session::SessionMode;
         use crate::assets::asset_manager::AssetManager;
@@ -4594,11 +4751,17 @@ mod full_init_rules_gate_tests {
             if let Some(raw_ini) = raw_ini {
                 directory.write(filename, raw_ini.as_bytes());
             }
-            let mut assets = AssetManager::from_loose_root_for_test(directory.path());
+            let assets = AssetManager::from_loose_root_for_test(directory.path());
             let mode = SessionMode::from_game_mode(input["mode"].as_i64().unwrap() as i32);
             let team_flag = input["flag"].as_u64().unwrap() == 1;
             let gate_open = should_read_tmcj4f(mode, team_flag);
-            let selected = select_tmcj4f_for_full_init(&mut assets, mode, team_flag).unwrap();
+            let selected = select_tmcj4f_for_full_init(
+                &assets,
+                mode,
+                team_flag,
+                &mut crate::rules::retail_sources::FullInitIniSequence::default(),
+            )
+            .unwrap();
             let process_reached = case["process_reached"].as_bool().unwrap();
             assert_eq!(selected.is_some(), process_reached, "{case_name}");
             assert_eq!(

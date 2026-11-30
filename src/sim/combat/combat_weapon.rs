@@ -385,6 +385,49 @@ pub(crate) fn weapon_for_index(
     })
 }
 
+/// The managers built from a TechnoType's authored weapons. Their state
+/// belongs to the capture, Temporal and Parasite owners after construction.
+#[derive(Default)]
+pub(crate) struct SpecialWeaponManagers<'r> {
+    pub(crate) capture_weapon: Option<&'r WeaponType>,
+    pub(crate) temporal_slot: Option<u8>,
+    pub(crate) parasite_slot: Option<u8>,
+}
+
+/// P1 6F407D -> 1004B190, then 6F4103 -> 1004B4D0 skips the original
+/// single-slot allocations and resumes at 6F41C0. 1003E810 visits the raw
+/// rookie record followed by its elite counterpart for each active slot.
+pub(crate) fn special_weapon_managers<'r>(
+    object: &ObjectType,
+    category: EntityCategory,
+    rules: &'r RuleSet,
+) -> SpecialWeaponManagers<'r> {
+    let count = if object.turret_count > 0 { object.weapon_count.max(0) as usize } else { 2 };
+    let mut managers = SpecialWeaponManagers::default();
+    for slot in 0..count.min(object.weapon_record_count()) {
+        for (rookie, weapon) in [(true, object.weapon_at(slot)), (false, object.elite_weapon_at(slot))] {
+            let Some(weapon) = weapon.and_then(|name| rules.weapon(name)) else {
+                continue;
+            };
+            let Some(warhead) = rules.weapon_warhead(weapon) else {
+                continue;
+            };
+            if warhead.mind_control && managers.capture_weapon.is_none() {
+                managers.capture_weapon = Some(weapon);
+            }
+            if warhead.temporal && managers.temporal_slot.is_none() {
+                managers.temporal_slot = Some(slot as u8);
+            }
+            // P1 1004B37F..1004B38B tests the same pointer against both
+            // zero and nonzero. Only the rookie branch can install Parasite.
+            if rookie && category.is_foot() && warhead.parasite && managers.parasite_slot.is_none() {
+                managers.parasite_slot = Some(slot as u8);
+            }
+        }
+    }
+    managers
+}
+
 /// `TechnoClass::IsNotSprayAttack @ 0x0070DD70`: the type's `SprayAttack`
 /// byte at `+0x691`, negated. `GetDeployWeapon @ 0x0070E120` consumes this
 /// full 0/1 result as its `GetWeapon @ 0x0070E140` index.
@@ -837,11 +880,10 @@ fn techno_what_weapon_should_i_use<'r>(
     if let Some(slot) = attacker.open_transport_weapon {
         return slot;
     }
-    // Ares TechnoClass_SelectWeapon_NoAmmoWeapon (Ares.dll 10047AE0, hook
-    // 0x6F3410, before H): a type with `Ammo= >= 0` fires `NoAmmoWeapon`
-    // once its count is at or below `NoAmmoAmount`.
-    if rules.ares()
-        && obj.ammo >= 0
+    // Ares 3.0p1 TechnoClass_SelectWeapon_NoAmmoWeapon
+    // (0x6F3410 -> 0x10048730 -> 0x6F3406) runs after the early
+    // turret, NeverUse and open-topped weapon exits.
+    if obj.ammo >= 0
         && let Some(slot) = obj.techno_combat().ammo().no_ammo_weapon(attacker.ammo)
     {
         return slot;
@@ -1976,29 +2018,78 @@ mod tests {
         }
     }
 
-    /// Ares NoAmmoWeapon (Ares.dll 10047AE0, hook 0x6F3410): once Ammo is
+    /// Ares 3.0p1 NoAmmoWeapon (10048730, hook 0x6F3410): once Ammo is
     /// at or below `NoAmmoAmount` the ladder answers `NoAmmoWeapon` right
     /// after the open-topped arm; above it the ladder runs on to slot 0.
     #[test]
-    fn ares_no_ammo_weapon_answers_at_low_ammo() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
+    fn builtin_no_ammo_weapon_respects_the_early_weapon_selection_arms() {
+        let _stock = crate::rules::ares_switch::read_ares_way(false);
         let rules = RuleSet::from_ini(&IniFile::from_str(
-            "[VehicleTypes]\n0=LAUNCH\n1=TGT\n[LAUNCH]\nStrength=100\nAmmo=4\n\
+            "[VehicleTypes]\n0=LAUNCH\n1=TGT\n2=TURRETED\n3=NEVER\n\
+             [LAUNCH]\nStrength=100\nAmmo=4\n\
              NoAmmoAmount=1\nNoAmmoWeapon=1\nPrimary=W0\nSecondary=W1\n\
+             [TURRETED]\nStrength=100\nAmmo=4\nTurretCount=2\n\
+             NoAmmoAmount=1\nNoAmmoWeapon=1\nPrimary=W0\nSecondary=W1\n\
+             [NEVER]\nStrength=100\nAmmo=4\nNoAmmoAmount=1\nNoAmmoWeapon=1\n\
+             Primary=W0\nSecondary=WN\n\
              [TGT]\nStrength=100\n[W0]\nDamage=10\nWarhead=WH\nProjectile=P\n\
-             [W1]\nDamage=10\nWarhead=WH\nProjectile=P\n[P]\nAG=yes\n[WH]\nVerses=100%\n",
+             [W1]\nDamage=10\nWarhead=WH\nProjectile=P\n\
+             [WN]\nDamage=10\nWarhead=WH\nProjectile=P\nNeverUse=yes\n\
+             [P]\nAG=yes\n[WH]\nVerses=100%\n",
         ))
         .unwrap();
-        let launcher = rules.object("LAUNCH").unwrap();
+        assert!(!rules.ares());
         let target = techno(rules.object("TGT").unwrap(), TechnoKind::Unit);
-        let select = |ammo| {
+        let select = |vehicle, ammo| {
+            let launcher = rules.object(vehicle).unwrap();
             let mut attacker = facts(TechnoKind::Unit);
             attacker.ammo = ammo;
+            attacker.current_weapon_number = 0;
             what_weapon_should_i_use(&rules, launcher, &attacker, Some(&target), |index| {
                 rules.weapon(weapon_for_index(launcher, 0, index)?.weapon_id?)
             })
         };
-        assert_eq!((select(2), select(1), select(0)), (0, 1, 1));
+        assert_eq!((select("LAUNCH", 2), select("LAUNCH", 1)), (0, 1));
+        assert_eq!(select("TURRETED", 0), 0);
+        assert_eq!(select("NEVER", 0), 0);
+    }
+
+    #[test]
+    fn builtin_zero_cost_weapon_can_fire_from_an_empty_magazine() {
+        use crate::sim::combat::{
+            TargetKind, fire_error::FireError, fire_error_world::FireSubject,
+        };
+
+        let _stock = crate::rules::ares_switch::read_ares_way(false);
+        let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+            "[VehicleTypes]\n0=LAUNCH\n1=TGT\n\
+             [LAUNCH]\nStrength=100\nAmmo=4\nInitialAmmo=0\nPrimary=W0\nSecondary=W1\n\
+             [TGT]\nStrength=100\n[W0]\nDamage=10\nRange=5\nWarhead=WH\nProjectile=P\n\
+             [W1]\nDamage=10\nRange=5\nWarhead=WH\nProjectile=P\nAmmo=0\n\
+             [P]\nAG=yes\n[WH]\nVerses=100%\n",
+        ))
+        .unwrap();
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
+        let firer = sim
+            .spawn_object("LAUNCH", "Americans", 8, 8, 0, &rules)
+            .unwrap();
+        let target = sim
+            .spawn_object("TGT", "Russians", 8, 6, 0, &rules)
+            .unwrap();
+        let fire = |weapon_index| {
+            FireSubject {
+                world: &sim,
+                rules: &rules,
+                fog: None,
+                firer: sim.entities().get(firer).unwrap(),
+                obj: rules.object("LAUNCH").unwrap(),
+                target: Some(TargetKind::Entity(target)),
+                weapon_index,
+            }
+            .fire_error(false)
+        };
+        assert_eq!(fire(0), FireError::Ammo);
+        assert_eq!(fire(1), FireError::Ok);
     }
 
     // ---- Class overrides ---------------------------------------------------

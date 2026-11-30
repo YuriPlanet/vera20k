@@ -125,7 +125,8 @@ impl Simulation {
         // The cursor hook asks the target's vt+0x80 before capture admission.
         // The shared admission already asks it for other classes, but accepts
         // Units with NonVehicle=yes for scripted capture.
-        if !control.can_order(actor.owner())
+        if (!rules.ares() && !target.driver_killed())
+            || !control.can_order(actor.owner())
             || (target.category() == EntityCategory::Unit
                 && self
                     .entity_object_type(target, rules)
@@ -470,7 +471,7 @@ impl Simulation {
         })
     }
 
-    /// IsOperated10045440, inlined in admission10045097 (installed Ares).
+    /// Ares 3.0p1 IsOperated at 0x10045FB0.
     /// Ext+9D caches only the unrestricted case. Recompute this derived query
     /// from the authoritative type and Cargo instead of adding another latch.
     pub fn ares_is_operated(&self, id: u64, rules: &RuleSet) -> bool {

@@ -53,12 +53,12 @@ pub(crate) struct WaveDraw {
     pub clip_path: WaveClipPath,
     pub blend: WaveBlend,
     /// Ares plays: its WaveClass_Draw_Green/Draw_Magnetron (Ares.dll
-    /// 100570B0) clamp the distance table index.
+    /// P1 10057D60) clamp the distance table index.
     pub ares: bool,
 }
 
-/// Ares 3.0 `WaveColorData` (GetWaveColorData 10055270, computed once per
-/// DrawIt by WaveClass_Draw_Colors 10057080 at hook 0x75FA29): the R, G, B
+/// Ares 3.0p1 `WaveColorData` (GetWaveColorData 10055F20, computed once per
+/// DrawIt by WaveClass_Draw_Colors 10057D30 at hook 0x75FA29): the R, G, B
 /// Intensity scales and added Color of the wave's weapon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct WaveColor {
@@ -70,14 +70,14 @@ impl WaveColor {
     /// `Draw_Laser @ 0x007609E0`'s stock blend, red + (nLaserIntensity * 64
     /// >> 8) and blue + (nLaserIntensity * 96 >> 8) clamped at 255, is
     /// ModifyWaveColor with Intensity 0,0,0 and Color 64,0,96, which is also
-    /// GetWaveColorData 10055270's default for a weapon that is neither
+    /// GetWaveColorData 10055F20's default for a weapon that is neither
     /// Sonic nor MagBeam.
     pub(crate) const STOCK_LASER: Self = Self {
         intensity: [0; 3],
         color: [64, 0, 96],
     };
 
-    /// ModifyWaveColor 10055920's per-channel terms for pixel intensity
+    /// ModifyWaveColor 100565D0's per-channel terms for pixel intensity
     /// `strength`: `channel + added + ((channel * scale) >> 16)`, with
     /// `added = (Color * strength) >> 8` and `scale = Intensity * strength`
     /// (32-bit wrapping, as the native multiplies).
@@ -96,12 +96,13 @@ impl WaveColor {
 pub(crate) enum WaveBlend {
     /// The stock Sonic75EEB2/MagBeam760247 blends.
     Native,
-    /// Ares ModifyWaveColor (WaveClass_Draw_Sonic 10057140 at 0x75EE57,
-    /// WaveClass_Draw_Magnetron2 100570D0 at 0x7601FB) with enabled data.
+    /// Ares ModifyWaveColor (WaveClass_Draw_Sonic 10057DF0 at 0x75EE57,
+    /// WaveClass_Draw_Magnetron2 10057D80 at 0x7601FB) with enabled data.
     Ares(WaveColor),
-    /// Ares with all six values zero: Sonic keeps the stock blend, while
-    /// MagBeam stores nothing (WaveClass_Draw_Magnetron3 10057110 at
-    /// 0x760286 always skips the stock store).
+    /// Ares P1 with all six values zero: Sonic and Laser retain their stock
+    /// stores. MagBeam's hook 0x7601FB returns to stock arithmetic, then
+    /// 0x760286 -> 0x10057DC0 unconditionally resumes at 0x7602D3 and skips
+    /// the sole destination-word write at 0x7602D0.
     AresDisabled,
 }
 

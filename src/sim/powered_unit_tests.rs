@@ -843,14 +843,15 @@ fn ares_deactivated_infantry_only_counts_fear_down_and_never_scatters() {
     assert!(!draws(&mut sim, offline));
 }
 
-/// Ares Deactivate `1004CDC0` (hook `0x70FC90`) plays `DeactivateSound=`
-/// only while IKnowWhatImDoing (`0xA8E7AC`, VERA's object placement scope)
-/// is clear; stock `0x0070FC90` has no such test.
+/// P1 Deactivate `0x70FC90 -> 0x1004DA30`: a raised placement scope
+/// (`0xA8E7AC`) skips the sound call at `0x1004DAC9`.
 #[test]
-fn deactivate_sound_waits_for_the_ares_placement_mutex() {
+fn deactivate_sound_waits_for_the_placement_scope() {
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
     let Some(rules) = retail_rules() else {
         return;
     };
+    assert!(!rules.ares_form());
     let (mut sim, _grid) = arena(&rules);
     let tanks = [
         spawn(&mut sim, &rules, "ROBO", "Americans", 12, 14),
@@ -863,8 +864,60 @@ fn deactivate_sound_waits_for_the_ares_placement_mutex() {
     sim.techno_deactivate(tanks[1], &rules, &mut FrameEffects::default());
     let events = sim.sound_events.take_for_test();
     assert!(tanks.iter().all(|&id| offline(&sim, id)));
-    assert_eq!(
-        sounds(&rules, &events, "RobotTankOffline"),
-        if rules.ares() { 1 } else { 2 }
-    );
+    assert_eq!(sounds(&rules, &events, "RobotTankOffline"), 1);
+}
+
+/// P1 Techno AI 0x1004C0AA..0x1004C1D5 visits a building on its own
+/// cell. The ordinary 0x447FD4 -> 0x6FC117 fire admission reads the result.
+#[test]
+fn builtin_operator_building_refuses_fire_until_its_passenger_boards() {
+    use crate::sim::combat::{TargetKind, fire_error::FireError, fire_error_world::FireSubject};
+    use crate::sim::passenger::{BoardingArm, board_passenger};
+
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        "[BuildingTypes]\n0=GUN\n[InfantryTypes]\n0=OP\n1=OTHER\n\
+         [GUN]\nStrength=500\nPrimary=Shell\nInfantryAbsorb=yes\n\
+         Passengers=2\nSizeLimit=3\nOperator=OP\n\
+         [OP]\nStrength=100\nSpeed=4\nLocomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n\
+         [OTHER]\nStrength=100\nSpeed=4\nLocomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n\
+         [Shell]\nDamage=10\nROF=30\nRange=7\nProjectile=InvisibleLow\nWarhead=AP\n\
+         [InvisibleLow]\nInviso=yes\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .unwrap();
+    assert!(!rules.ares());
+    let (mut sim, grid) = arena(&rules);
+    let gun = spawn(&mut sim, &rules, "GUN", "Americans", 15, 15);
+    let other = spawn(&mut sim, &rules, "OTHER", "Americans", 14, 15);
+    let operator = spawn(&mut sim, &rules, "OP", "Americans", 15, 14);
+    let enemy = spawn(&mut sim, &rules, "OTHER", "Russians", 17, 15);
+    let fire_error = |sim: &Simulation| {
+        FireSubject {
+            world: sim,
+            rules: &rules,
+            fog: None,
+            firer: sim.entities().get(gun).unwrap(),
+            obj: rules.object("GUN").unwrap(),
+            target: Some(TargetKind::Entity(enemy)),
+            weapon_index: 0,
+        }
+        .fire_error(false)
+    };
+    assert_eq!(sim.building_operational_state(gun, &rules), Some(true));
+    assert_ne!(fire_error(&sim), FireError::Illegal);
+    assert!(board_passenger(
+        &mut sim, &rules, other, gun, BoardingArm::InfantryBuilding, None,
+        &mut FrameEffects::default(),
+    ));
+    sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33);
+    assert!(offline(&sim, gun));
+    assert_eq!(fire_error(&sim), FireError::Illegal);
+    assert_eq!(sim.building_operational_state(gun, &rules), Some(true));
+    assert!(board_passenger(
+        &mut sim, &rules, operator, gun, BoardingArm::InfantryBuilding, None,
+        &mut FrameEffects::default(),
+    ));
+    sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33);
+    assert!(!offline(&sim, gun));
+    assert_ne!(fire_error(&sim), FireError::Illegal);
 }

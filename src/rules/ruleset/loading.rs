@@ -263,6 +263,7 @@ impl RuleSet {
         }
         for (category, name, driver) in processed.driver_states() {
             if let Some(handle) = rules.object_category_index.get(category, name) {
+                rules.builtin_operator |= driver.requires_operator();
                 rules.object_list[handle.0 as usize].bind_driver_rules(driver);
             }
         }
@@ -273,12 +274,33 @@ impl RuleSet {
                 }
             }
         }
-        if crate::rules::ares_switch::ares_way() {
-            for (category, name, enabled, options) in processed.ares_spotlight_states() {
-                if let Some(handle) = rules.object_category_index.get(category, name) {
-                    rules.object_list[handle.0 as usize].bind_ares_spotlight(enabled, options);
-                }
+        let ares_way = crate::rules::ares_switch::ares_way();
+        for (category, name, crew) in processed.crew_states() {
+            if (ares_way || category == ObjectCategory::Aircraft)
+                && let Some(handle) = rules.object_category_index.get(category, name)
+            {
+                rules.object_list[handle.0 as usize].bind_crew_rules(crew);
             }
+        }
+        for (category, name, enabled, options) in processed.ares_spotlight_states() {
+            if (ares_way || category != ObjectCategory::Building)
+                && let Some(handle) = rules.object_category_index.get(category, name)
+            {
+                rules.object_list[handle.0 as usize].bind_ares_spotlight(enabled, options);
+            }
+        }
+        for (name, infiltration) in processed.infiltration_states() {
+            if infiltration == &Default::default() {
+                continue;
+            }
+            if let Some(handle) = rules
+                .object_category_index
+                .get(ObjectCategory::Building, name)
+            {
+                rules.object_list[handle.0 as usize].bind_infiltration_rules(infiltration);
+            }
+        }
+        if ares_way {
             for (category, name, group) in processed.selection_group_states() {
                 if let Some(handle) = rules.object_category_index.get(category, name) {
                     rules.object_list[handle.0 as usize].bind_selection_group(group);
@@ -287,24 +309,6 @@ impl RuleSet {
             for (category, name, bounty) in processed.bounty_states() {
                 if let Some(handle) = rules.object_category_index.get(category, name) {
                     rules.object_list[handle.0 as usize].bind_bounty_rules(bounty);
-                }
-            }
-            for (category, name, crew) in processed.crew_states() {
-                if let Some(handle) = rules.object_category_index.get(category, name) {
-                    rules.object_list[handle.0 as usize].bind_crew_rules(crew);
-                }
-            }
-            for (name, infiltration) in processed.infiltration_states() {
-                if let Some(handle) = rules
-                    .object_category_index
-                    .get(ObjectCategory::Building, name)
-                {
-                    rules.object_list[handle.0 as usize].bind_infiltration_rules(infiltration);
-                }
-            }
-            for (category, name, veterancy) in processed.veterancy_states() {
-                if let Some(handle) = rules.object_category_index.get(category, name) {
-                    rules.object_list[handle.0 as usize].bind_ares_veterancy(veterancy);
                 }
             }
             for (category, name, production) in processed.production_states() {
@@ -369,6 +373,12 @@ impl RuleSet {
                     object.powers_unit = None;
                 }
             }
+        } else {
+            for (category, name, retained) in processed.cloak_power_states() {
+                if let Some(handle) = rules.object_category_index.get(category, name) {
+                    rules.object_list[handle.0 as usize].bind_sensor_warning(retained.sensor_array_warn());
+                }
+            }
         }
         let ares_warheads = crate::rules::ares_switch::ares_way();
         let builtin_nuke = !ares_warheads
@@ -389,9 +399,11 @@ impl RuleSet {
             let builtin =
                 retained.is_some_and(|settings| settings.attach_effect().is_enabled(false));
             let generic = builtin_generic_warheads.contains(&name.to_ascii_uppercase());
-            let ares = retained
-                .filter(|settings| ares_warheads || builtin || settings.duration() != 0 || generic);
             if let Some(warhead) = rules.warhead_mut(name) {
+                let terrain_culling = warhead.culling && warhead.wood;
+                let ares = retained.filter(|settings| {
+                    ares_warheads || builtin || settings.duration() != 0 || generic || terrain_culling
+                });
                 warhead.bind_ares_rules(ares, ares_warheads);
                 if builtin_nuke && let Some(retained) = retained {
                     warhead.bind_builtin_nuke_impact(retained.combat());
@@ -572,6 +584,13 @@ impl RuleSet {
                 object.project_image_state(image);
                 object.crush_sound = crush_sound.map(str::to_owned);
                 references.apply_to(object);
+                rules.uses_surface_type_conversion |= object.surface_conversion(true).is_some()
+                    || object.surface_conversion(false).is_some();
+            }
+        }
+        for (category, name, veterancy) in processed.veterancy_states() {
+            if let Some(handle) = rules.object_category_index.get(category, name) {
+                rules.object_list[handle.0 as usize].bind_ares_veterancy(veterancy);
             }
         }
         // Hover deploy facing uses the type after its DeployingAnim and
@@ -581,6 +600,8 @@ impl RuleSet {
         for (category, name, retained) in processed.techno_combat_states() {
             if let Some(handle) = rules.object_category_index.get(category, name) {
                 rules.object_list[handle.0 as usize].bind_techno_combat_rules(retained, ares_way);
+                rules.builtin_tiberium_storage |= category == ObjectCategory::Building
+                    && retained.tiberium().refinery_use_storage();
             }
         }
         for (name, trailer) in processed.aircraft_trailer_states() {
@@ -706,13 +727,19 @@ impl RuleSet {
             }
         }
         let ares_way = crate::rules::ares_switch::ares_way();
+        rules.builtin_prism_forwarding = processed.building_type_ext_states().any(|(name, ext)| {
+            let prism = ext.prism_forwarding();
+            prism.authored()
+                && (prism.can_attack() || prism.can_forward()
+                    || rules.general.prism_type.as_deref().is_some_and(|id| id.eq_ignore_ascii_case(name)))
+        });
         for (name, ext) in processed.building_type_ext_states() {
             if let Some(handle) = rules
                 .object_category_index
                 .get(ObjectCategory::Building, name)
             {
                 let building = &mut rules.object_list[handle.0 as usize];
-                building.bind_building_type_ext(ext, ares_way);
+                building.bind_building_type_ext(ext, ares_way, rules.builtin_prism_forwarding);
                 if ares_way {
                     // AIBaseNormal joins the base-reservation gate above.
                     building.base_reservation_spacing = building
@@ -721,9 +748,12 @@ impl RuleSet {
                 }
             }
         }
-        if ares_way {
-            // Ares CompleteInitialization 1000D380 (hook 0x679CAF), once the
-            // foundations above are final: a rubble pair shares one foundation.
+        // P1 679CAF -> 100419C0 -> 1000D670 compares the final ART geometry.
+        if rules.object_list.iter().any(|object| {
+            let ext = object.building_type_ext();
+            ext.rubble_destroyed.building_type.is_some()
+                || ext.rubble_intact.building_type.is_some()
+        }) {
             let foundations: HashMap<String, crate::rules::foundation::Foundation> = rules
                 .object_list
                 .iter()
@@ -798,6 +828,19 @@ impl RuleSet {
         for (name, art, image) in processed.projectile_art_states() {
             if let Some(projectile) = rules.projectile_mut(name) {
                 art.apply_to(image, projectile);
+                if !projectile.rotates
+                    && projectile.anim_low == 0
+                    && projectile.anim_high == 0
+                    && projectile.bullet_type_ext.anim_length > 1
+                    && projectile.anim_rate == 0
+                {
+                    // P1 0x1001AFC7 would divide by zero. Warn at final
+                    // Rules/ART binding and retain each facing's first frame.
+                    log::warn!(
+                        "Projectile {name}: rotating AnimLength={} has AnimRate=0; using the first frame of each facing",
+                        projectile.bullet_type_ext.anim_length
+                    );
+                }
             }
         }
         for (name, (airburst, shrapnel)) in processed.projectile_weapon_states() {
@@ -1490,6 +1533,12 @@ impl RuleSet {
         country_side_registry: ProjectedCountrySideRegistry,
     ) -> Result<Self, RulesError> {
         let ini = processed.ini();
+        let uses_keep_alive_events = crate::map::events::parse_events(ini).values().any(|event| {
+            event
+                .conditions()
+                .iter()
+                .any(|condition| matches!(condition.kind, 87 | 88))
+        });
         let mut object_list: Vec<ObjectType> = Vec::new();
         let mut object_index: LookupMap<String, TypeHandle> = LookupMap::default();
         let mut object_category_index: CategoryIndex<TypeHandle> = CategoryIndex::default();
@@ -1757,7 +1806,9 @@ impl RuleSet {
                 log::trace!("Weapon '{}' allocated but has no section", state.id);
                 continue;
             };
-            let mut weapon = WeaponType::from_ini_section(&section.name, section);
+            let mut weapon = WeaponType::from_projected_ini_section(
+                &section.name, section, state.prism_support,
+            );
             weapon.speed = state.speed;
             weapon.range_leptons = state.range_leptons;
             weapon.projectile = state.projectile.map(str::to_owned);
@@ -1768,10 +1819,12 @@ impl RuleSet {
             weapon.occupant_anim = state.occupant_anim.map(str::to_owned);
             weapon.open_topped_anim = state.open_topped_anim.map(str::to_owned);
             weapon.attached_particle_system = state.attached_particle_system.map(str::to_owned);
-            if crate::rules::ares_switch::ares_way() {
+            weapon.ares_abductor.anim = state.ares_abductor_anim.map(str::to_owned);
+            if crate::rules::ares_switch::ares_way() || state.prism_support {
                 weapon.ares_visuals.bolt_particle_system = state.ares_bolt_particle_system.clone();
+            }
+            if crate::rules::ares_switch::ares_way() {
                 weapon.ares_ivan_bomb.warhead = state.ares_ivan_bomb_warhead.clone();
-                weapon.ares_abductor.anim = state.ares_abductor_anim.map(str::to_owned);
                 weapon.ares_cursors = state.ares_cursors;
             }
             // A repeated ID replaces the earlier weapon under its key. The
@@ -2098,6 +2151,10 @@ impl RuleSet {
             builtin_attach_effects: false,
             builtin_generic_attach_effects: false,
             builtin_emp: false,
+            builtin_operator: false,
+            builtin_tiberium_storage: false,
+            builtin_prism_forwarding: false,
+            cloak_generator_mask_width: None,
             phobos: false,
             reads_ares_way: false,
             ares_global_controls: processed.ares_global_controls().clone(),
@@ -2189,6 +2246,8 @@ impl RuleSet {
             animation_sequence_by_handle: Vec::new(),
             unit_shp_read_states: BTreeMap::new(),
             mission_control,
+            uses_keep_alive_events,
+            uses_surface_type_conversion: false,
             // The boundary-sensitive RulesLayerStack hash.
             source_ini_hash: processed.content_hash(),
         };
@@ -2306,6 +2365,8 @@ fn project_country_side_registry<'a>(
             if crate::rules::ares_switch::ares_way() {
                 fields.presentation = veteran.presentation().clone();
                 fields.power_plants = veteran.power_plants().to_vec();
+            } else if veteran.presentation().observer_override {
+                fields.presentation.inherit_observer_art(veteran.presentation());
             }
             fields
         });

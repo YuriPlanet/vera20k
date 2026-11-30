@@ -1283,13 +1283,7 @@ fn reveal_on_fire(
         let origin = ((coord.x / 256) as u16, (coord.y / 256) as u16, coord.z);
         if admitted.contains(&house)
             && let Some(victim) = victim
-            && crate::sim::vision::reveal_admits(
-                &world.house_alliances,
-                victim,
-                house,
-                &config,
-                &world.interner,
-            )
+            && world.map_reveal_admits(victim, house, &config)
         {
             let local_origin = world.reveal_area(
                 &[house],
@@ -1399,8 +1393,9 @@ pub(crate) fn snapshot_get_rof(
             // attachment has no ROF modifier and Ares is off.
             attached_rof: {
                 use crate::util::native_x87::NativeF64Bits;
-                let multiplier =
-                    firer.map_or(NativeF64Bits::ONE, |entity| entity.attached_rof_multiplier());
+                let multiplier = firer.map_or(NativeF64Bits::ONE, |entity| {
+                    entity.attached_rof_multiplier()
+                });
                 (rules.ares() || multiplier != NativeF64Bits::ONE).then_some(multiplier)
             },
             #[cfg(feature = "phobos")]
@@ -2015,7 +2010,8 @@ pub(super) fn emit_admitted_fire(
             // tower's `PrismForwarding.DamageAdd` and damage reserve to the
             // returned bullet's Health.
             let base_damage = match snap.building_shot {
-                Some(super::BuildingShot::Delayed { .. }) if rules.ares() => base_damage
+                Some(super::BuildingShot::Delayed { .. })
+                    if world.substrate.uses_prism_for_pending_fire(snap.stable_id, rules.ares()) => base_damage
                     .wrapping_add(world.ares_prism_shot_damage_add(snap.stable_id, rules)),
                 _ => base_damage,
             };
@@ -2127,7 +2123,6 @@ pub(super) fn emit_admitted_fire(
             fire.aim_facing16,
             snap.garrison.is_some(),
             in_open_transport,
-            rules.ares(),
         )
         .map(|name| world.interner.intern(name)),
         occupied_building: snap.garrison.is_some(),
@@ -2380,13 +2375,25 @@ pub(super) fn emit_admitted_fire(
     {
         world.commit_fired_wave(rules, event, wave_type, selected.index);
     }
-    // FireAt6FF65A: shared DecreaseAmmo70D670 (+390) debits only signed>0.
+    // Ares 3.0p1 6FF656 -> 10048640 calls DecreaseAmmo70D670 through
+    // 10044CD0 for each positive cost round, then rearms a finite building.
     // Aircraft's override is RET41B900; release/dock retain their own writes.
     if let Some(entity) = world.substrate.entities.get_mut(snap.stable_id)
         && entity.category() != EntityCategory::Aircraft
         && let Some(ammo) = entity.ammo_mut()
     {
         ammo.decrease_by(weapon.ammo_cost());
+        if snap.category == EntityCategory::Structure
+            && weapon.ammo_cost() > 0
+            && let Some(object) = world.interner.object_type(entity.type_ref(), rules)
+            && object.ammo > 0
+            && object
+                .techno_combat()
+                .ammo()
+                .uses_timed_reload(rules.ares())
+        {
+            entity.start_reloading_ammo(object, binary_frame as i32);
+        }
     }
     // `0x006FF66C`, after DecreaseAmmo (`0x006FF656`): RevealOnFire.
     reveal_on_fire(
@@ -2402,18 +2409,18 @@ pub(super) fn emit_admitted_fire(
     // Concrete class FireAt suffixes follow the base tail, including
     // LimboLaunch. Ares reload / Infantry panic and Unit's firing counter /
     // Scalable work stay here for ordinary and direct mission FireAt callers.
-    if rules.ares()
-        && snap.category == EntityCategory::Infantry
+    if snap.category == EntityCategory::Infantry
         && weapon.ammo_cost() > 0
         && let Some(entity) = world.substrate.entities.get_mut(snap.stable_id)
         && !entity.lifecycle.in_limbo()
         && let Some(live_type) = world.interner.object_type(entity.type_ref(), rules)
         && live_type.ammo > 0
-        && entity
+        && live_type
+            .techno_combat()
             .ammo()
-            .is_some_and(|ammo| ammo.current() < live_type.ammo)
+            .uses_timed_reload(rules.ares())
     {
-        // Installed Ares InfantryClass_Fire_Ammo10047910, gamemd51DF8C:
+        // Ares 3.0p1 InfantryClass_Fire_Ammo10048560, gamemd51DF8C:
         // after a returned Bullet, start the shared reload clock. The
         // Weapon Ammo<=0 arm consumes nothing and does not restart it.
         entity.start_reloading_ammo(live_type, binary_frame as i32);
@@ -2438,21 +2445,13 @@ pub(super) fn emit_admitted_fire(
     }
     if snap.category == EntityCategory::Unit {
         // UnitFireAt7413D3..741401: only a nonnull base Bullet return
-        // restarts a finite, non-full automatic magazine. Re-read the live
-        // type after the common tail, before the firing counter/scalable.
+        // restarts a finite, non-full automatic magazine. The P1 hook
+        // at 7413FF -> 10048780 also requires positive weapon Ammo.
         if let Some(entity) = world.substrate.entities.get_mut(snap.stable_id)
             && let Some(live_type) = world.interner.object_type(entity.type_ref(), rules)
-            && if rules.ares() {
-                // Ares UnitClass_Fire_Ammo10047B30 replaces7413D3:
-                // positive Weapon Ammo invokes StartReloading directly.
-                weapon.ammo_cost() > 0
-            } else {
-                live_type.ammo > 0
-                    && entity
-                        .ammo()
-                        .is_some_and(|ammo| ammo.current() < live_type.ammo)
-                    && !live_type.manual_reload
-            }
+            && live_type.ammo > 0
+            && !live_type.manual_reload
+            && weapon.ammo_cost() > 0
         {
             entity.start_reloading_ammo(live_type, binary_frame as i32);
         }

@@ -1338,7 +1338,7 @@ fn ares_smoke_keys_replace_the_aircraft_smoke() {
     );
 }
 
-/// Ares FootClass_Crash_Spin (Ares.dll 10049050, hook 0x4DECAE):
+/// Ares 3.0p1 FootClass_Crash_Spin (0x4DECAE -> 0x10049CA0):
 /// `CrashSpin=no` crashes without the spin and its three draws.
 #[test]
 fn ares_crash_spin_no_skips_the_spin_draws() {

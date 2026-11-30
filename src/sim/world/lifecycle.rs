@@ -328,6 +328,11 @@ impl ObjectLifecycle {
         self.object_alive = true;
     }
 
+    /// Clear IsAlive before notifying objects that retain this target.
+    pub(crate) fn clear_alive(&mut self) {
+        self.object_alive = false;
+    }
+
     /// Install a fixture's IsAlive.
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_object_alive_for_test(&mut self, alive: bool) {

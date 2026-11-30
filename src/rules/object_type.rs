@@ -598,6 +598,9 @@ pub struct ObjectType {
     /// `0x005241FB`): the corpse anims its Die1..Die5 completion picks from
     /// (`0x00520BC6`). Empty for other classes; no retail infantry sets it.
     pub dead_bodies: Vec<String>,
+    /// InfantryType `DeathAnims=`: zero-based by InfDeath, with slot 0 as
+    /// fallback (518460..51848A). Empty for other classes.
+    pub death_anims: Vec<String>,
     /// An InfantryType's `NotHuman=` (`+0xEAD`, read at `0x005243D2`,
     /// constructor 0 at `0x0052375A`): a death completion with no own
     /// `DeadBodies=` leaves no `[General] DeadBodies=` corpse (`0x00520C42`).
@@ -999,9 +1002,10 @@ pub struct ObjectType {
     /// The same retained reader stores at713109. Capture708DC0 falls to
     /// Enter709020 for -1; registered scalars queue without a Main draw.
     voice_capture: Option<String>,
-    /// Ares TechnoTypeExt `VoiceRepair` (ValueableIdx<VocClass>, unset -1):
-    /// the attack voice of a repairing weapon (TechnoClass_SelectFiringVoice
-    /// 1004B1D0, hook 0x7090A8).
+    /// P1 TechnoTypeExt +0x1B8, VoiceIFVRepair, read at 1003F34B..1003F35C.
+    /// An explicit none still opts into the P1 firing voice fallback.
+    voice_ifv_repair: Option<Option<String>>,
+    /// The older VERA spelling, read in Ares games when VoiceIFVRepair is absent.
     ares_voice_repair: Option<String>,
     /// `PreventAttackMove=` — the type refuses attack-move orders even when it
     /// carries a real `Primary=`.
@@ -1668,7 +1672,7 @@ pub struct ObjectType {
     /// such a type answers its Jumpjet's impact notice (`0x0074619D`).
     pub crashable: bool,
     /// Ares TypeExt+323/+324: the optional Aircraft Crashable override,
-    /// independent of original Unit TechnoType+D95 (10048CB5..10048CDB).
+    /// independent of original Unit TechnoType+D95 (P1 10049911..1004992B).
     aircraft_crashable: Option<bool>,
     /// Ares TypeExt+150 `IronCurtain.Modifier` and +158
     /// `ForceShield.Modifier` (constructor 1.0), projected from the retained

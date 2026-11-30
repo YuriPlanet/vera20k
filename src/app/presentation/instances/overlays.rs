@@ -513,8 +513,11 @@ pub(crate) fn build_display_effect_instances(
         if !crate::sim::anim_class::anim_draw_detail_visible(
             crate::sim::anim_class::AnimDrawDetailInput {
                 frame_rate_below_minimum: {
-                    let mut detail = input.detail.borrow_mut();
-                    detail.frame_rate() < detail.minimum_frame_rate()
+                    // Ares 3.0p1 422FCC -> 1005EE10, then resumes at
+                    // 422FD9 below threshold or 422FEC when admitted.
+                    !input.detail.borrow_mut().visual_effects_admitted(Some(
+                        sim.session().game_options().game_speed,
+                    ))
                 },
                 type_detail_level: config.map_or(0, |value| value.detail_level),
                 game_detail_level: input.detail_level as i32,

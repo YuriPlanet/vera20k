@@ -393,8 +393,7 @@ pub(crate) fn support_beam(
     birth.width = 3;
     // 10016490 gives a support weapon's beam its `LaserThickness=` when it
     // is not negative (the unset -1 keeps 3).
-    if rules.ares()
-        && let Some(weapon) = weapon
+    if let Some(weapon) = weapon
         && weapon.ares_visuals.laser_thickness >= 0
     {
         birth.width = weapon.ares_visuals.laser_thickness;

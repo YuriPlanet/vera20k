@@ -278,8 +278,7 @@ impl<'a> FireSubject<'a> {
             warped_out: firer.is_warped_out(),
             warping_in: firer.is_warping_in(),
             robot_offline: firer.deactivated.is_offline(),
-            weapons_disabled: self.rules.ares()
-                && firer.seldom.ares.ares_disable_weapons.start_frame()
+            weapons_disabled: firer.seldom.ares.ares_disable_weapons.start_frame()
                     != crate::sim::timer::PAUSED_START_FRAME
                 && firer
                     .seldom
@@ -409,7 +408,7 @@ impl<'a> FireSubject<'a> {
                 && firer
                     .building_upgrades()
                     .has_turret(obj, self.rules, &self.world.interner),
-            prism_breaks_support: self.rules.ares()
+            prism_breaks_support: (self.rules.ares() || firer.seldom.ares.ares_prism.is_armed())
                 && self
                     .world
                     .ares_prism_breaks_support(firer.stable_id(), self.rules),
@@ -517,19 +516,12 @@ impl<'a> FireSubject<'a> {
                         drainable: target_obj.drainable,
                         berserk_friendly: target_obj.berserk_friendly,
                         unnatural: target_obj.unnatural,
-                        // Ares TechnoClass_CanFire_PsionicsImmune (10049EF0,
-                        // hook 0x6FC417): the rank's PSIONICSIMMUNE joins the
-                        // type flag and `ImmuneToBerserk` overrides both.
-                        immune_to_psionics: if self.rules.ares() {
-                            target_obj.techno_combat().combat().immune_to_berserk(
-                                target_obj.immune_to_psionics
-                                    || target_obj.promotion_abilities().is_some_and(|abilities| {
-                                        abilities.psionics_immune(entity.veterancy.raw())
-                                    }),
-                            )
-                        } else {
-                            target_obj.immune_to_psionics
-                        },
+                        // Ares 3.0p1 TechnoClass_CanFire_PsionicsImmune
+                        // (6FC417 -> 1004AB50 -> 6FC41D): the Psychedelic
+                        // override applies after combining type and rank.
+                        immune_to_psionics: target_obj.techno_combat().combat().immune_to_berserk(
+                            target_obj.psionics_immune_at(entity.veterancy.raw()),
+                        ),
                         spawned: target_obj.spawned,
                         balloon_hover: target_obj.balloon_hover,
                         jumpjet: target_obj.jumpjet,

@@ -1015,7 +1015,7 @@ pub struct EvaEntry {
     /// `Yuri=` column (`+0x2C`).
     pub yuri: Option<String>,
     /// Ares100639C0's nine-byte slots, in the owning registry's EVATypes order;
-    /// `None` when EVAMD was read the stock way (`ares_switch::ares_way`).
+    /// `None` when no extra voices were registered in a stock-way read.
     extra_columns: Option<Vec<Option<String>>>,
     /// `Type=` (`+0x4C`), default STANDARD.
     pub eva_type: EvaType,
@@ -1145,7 +1145,7 @@ impl EvaRegistry {
         // capacity200 includes NUL; stock tags and later case variants are
         // skipped. Evidence: tools/spatial_oracle/ares_eva.{json,md}.
         let mut extra_tags: Vec<String> = Vec::new();
-        if ares_way && let Some(list) = ini.section("EVATypes") {
+        if let Some(list) = ini.section("EVATypes") {
             for name in list.keys().filter_map(|key| list.read_name(key, 200)) {
                 if EVA_STOCK_TAGS
                     .iter()
@@ -1170,7 +1170,7 @@ impl EvaRegistry {
                 }
                 names.insert(id, entries.len());
                 let mut entry = EvaEntry::from_section(name, ini.section(name));
-                if ares_way {
+                if ares_way || !extra_tags.is_empty() {
                     entry.read_extra_columns(ini.section(name), &extra_tags);
                 }
                 entries.push(entry);
@@ -1189,7 +1189,7 @@ impl EvaRegistry {
 
     /// Ares' voice count, `EVAVoices::Types` plus the three stock tags: the
     /// bound trigger action 148 checks before it selects a voice
-    /// (TActionExt::Execute 100396C0).
+    /// (Ares 3.0p1 TActionExt::Execute 1003A290).
     pub fn voice_count(&self) -> i32 {
         i32::try_from(self.extra_tags.len())
             .expect("an INI cannot list 2^31 EVA voices")
@@ -1207,7 +1207,6 @@ impl EvaRegistry {
         {
             return Some(index as i32);
         }
-        // A registry read the stock way holds no EVATypes, so it finds none.
         self.extra_tags
             .iter()
             .position(|name| name.eq_ignore_ascii_case(tag))

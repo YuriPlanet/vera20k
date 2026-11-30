@@ -84,7 +84,10 @@ pub enum PoseTilt {
     FlyNormal { pitch: f32, roll: f32 },
     /// `JumpjetLocomotionClass`'s `TiltCrashJumpjet=` arm (`0x0054DCC0`), with
     /// the same roll and pitch.
-    Jumpjet([f32; 2]),
+    Jumpjet {
+        angles: [f32; 2],
+        half_sizes: Option<[f32; 2]>,
+    },
     /// `RocketLocomotionClass::Draw_Matrix` (`0x00663470`): CurrentPitch in
     /// radians above the horizon, never zero here.
     Rocket(f32),
@@ -1243,10 +1246,13 @@ impl UnitModel {
         type_id: &str,
         rules: Option<&RuleSet>,
     ) -> Option<Self> {
+        let gun_type = crate::rules::voxel_frame_catalog::no_spawn_alt_atlas_type(type_id)
+            .unwrap_or(type_id);
         // ReadINI reads it for TechnoTypes only; bullets and voxel anims
-        // share this model but draw outside 706ED0.
+        // share this model but draw outside 706ED0. WO belongs to its type's
+        // ordinary ART record. The caller still supplies the actual drawer.
         let use_buffer = rules.is_some_and(|rules| {
-            rules.object(type_id).is_some() && rules.art().use_buffer(type_id)
+            rules.object(gun_type).is_some() && rules.art().use_buffer(gun_type)
         });
         // ObjectType5F8110 and BuildingType45FA90 have one physical loader.
         // The catalog retains optional old slots and copied generations;
@@ -1264,11 +1270,11 @@ impl UnitModel {
         {
             return None;
         }
-        let count = crate::rules::voxel_frame_catalog::indexed_turret_count(type_id, rules);
+        let count = crate::rules::voxel_frame_catalog::indexed_turret_count(gun_type, rules);
         let guns = if count > 0 {
             // Unit73B8D9/70DCF0 uses a positive count to select indexed mode,
             // then draws the retained current slot without a count comparison.
-            // ObjectType5F865F keeps earlier native slots after a count shrink.
+            // ObjectType5F865F keeps the original slots after a count shrink.
             // Allocation follows the loader's represented physical slots.
             (0..model.indexed_count())
                 .map(|index| {
@@ -1280,7 +1286,7 @@ impl UnitModel {
                 })
                 .collect()
         } else if building
-            || crate::rules::voxel_frame_catalog::draws_turret_parts(type_id, rules, 0)
+            || crate::rules::voxel_frame_catalog::draws_turret_parts(gun_type, rules, 0)
         {
             vec![GunParts {
                 turret: model.auxiliary().cloned(),
@@ -1507,9 +1513,9 @@ impl UnitModel {
     /// pitched draw -1 unless the pitch is the block's PitchInitial or stored
     /// PitchFinal product (`0x00663470`); either image depends only on the
     /// facing step and the angles, so a fresh render in the stored style is
-    /// the cached one. The Jumpjet arm's half sizes come from this model's
-    /// main voxel; one that never loaded leaves them at the constructor's
-    /// zero (`0x00710C4E`). `depth_tested` is 0xB43180 at the draw; a
+    /// the cached one. Half sizes normally use the main voxel; the caller
+    /// can supply the actual type's sizes for an alternate body, including
+    /// the constructor's zero (`0x00710C4E`). `depth_tested` is 0xB43180 at the draw; a
     /// drawer whose actual type has `UseBuffer=` always sets it.
     pub(crate) fn render_pose(
         &self,
@@ -1562,12 +1568,14 @@ impl UnitModel {
         // retained style. The selected model cannot override that answer.
         let use_buffer = depth_tested;
         let body = self.body.as_ref()?;
+        let rendered_half_sizes = || {
+            crate::rules::voxel_asset_catalog::voxel_tilt_half_sizes(body.vxl()).unwrap_or_default()
+        };
         if let PoseTilt::Ground(pose) = tilt {
             let matrices = vxl_raster::ground_unit_pose_matrices(
                 key.slope_type,
                 pose,
-                crate::rules::voxel_asset_catalog::voxel_tilt_half_sizes(body.vxl())
-                    .unwrap_or([0.; 2]),
+                pose.type_half_sizes.unwrap_or_else(rendered_half_sizes),
                 key.facing,
                 key.barrel_pitch,
             );
@@ -1592,10 +1600,9 @@ impl UnitModel {
         let body_tilt = match tilt {
             PoseTilt::Fly(angles) => vxl_raster::BodyTilt::Fly(angles),
             PoseTilt::FlyNormal { pitch, roll } => vxl_raster::BodyTilt::FlyNormal { pitch, roll },
-            PoseTilt::Jumpjet(angles) => vxl_raster::BodyTilt::Jumpjet {
+            PoseTilt::Jumpjet { angles, half_sizes } => vxl_raster::BodyTilt::Jumpjet {
                 angles,
-                half_sizes: crate::rules::voxel_asset_catalog::voxel_tilt_half_sizes(body.vxl())
-                    .unwrap_or([0.0; 2]),
+                half_sizes: half_sizes.unwrap_or_else(rendered_half_sizes),
             },
             PoseTilt::Rocket(pitch) => vxl_raster::BodyTilt::Rocket(pitch),
             PoseTilt::Ground(_) => unreachable!("ground parts returned above"),

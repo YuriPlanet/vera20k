@@ -126,9 +126,7 @@ fn unpanic_uses_the_type_gate_and_preserves_stance_and_clocks() {
         assert!(state.advance_pending());
         assert!(state.refusal().is_none());
     }
-    for ares_way in [false, true] {
-        assert!(action_is_ported(41, ares_way));
-    }
+    assert!(action_is_ported(41));
 }
 
 fn tick(sim: &mut Simulation, rules: &RuleSet) {
