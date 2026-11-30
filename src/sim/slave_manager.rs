@@ -471,7 +471,7 @@ fn cell_distance(dx: i16, dy: i16) -> i32 {
 }
 
 fn slave_manager(entities: &EntityStore, master: u64) -> Option<&SlaveManager> {
-    entities.get(master)?.slave_manager.as_deref()
+    entities.get(master)?.slave_manager()
 }
 
 impl Simulation {
@@ -534,7 +534,7 @@ impl Simulation {
         let slave_type = self.interner.intern(&slave_type.id);
         let now = Self::now_frame(&self.session);
         if let Some(parent) = self.substrate.entities.get_mut(master) {
-            parent.slave_manager = Some(Box::new(SlaveManager::new(
+            parent.install_slave_manager(Box::new(SlaveManager::new(
                 slave_type, slaves, regen, reload, now,
             )));
         }
@@ -556,11 +556,10 @@ impl Simulation {
             .entities
             .get_mut_if(master, |entity| {
                 entity
-                    .slave_manager
-                    .as_ref()
+                    .slave_manager()
                     .is_some_and(|manager| manager.ai_timer.expired(now))
             })
-            .and_then(|entity| entity.slave_manager.as_mut())
+            .and_then(|entity| entity.slave_manager_mut())
         else {
             return Ok(());
         };

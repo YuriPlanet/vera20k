@@ -2802,7 +2802,11 @@ mod tests {
                 0,
             )))
         };
-        sim.substrate.entities.get_mut(hut).unwrap().slave_manager = manager(&[slave]);
+        sim.substrate
+            .entities
+            .get_mut(hut)
+            .unwrap()
+            .install_slave_manager(manager(&[slave]));
         sim.substrate.raw_cell_occupation.mark_ground(16, 15, 0x20);
         let cell = sim
             .resolved_terrain
@@ -2841,9 +2845,17 @@ mod tests {
             0,
             "receiver clears only a local latch"
         );
-        sim.substrate.entities.get_mut(hut).unwrap().slave_manager = manager(&[]);
+        sim.substrate
+            .entities
+            .get_mut(hut)
+            .unwrap()
+            .install_slave_manager(manager(&[]));
         assert!(probe(&mut sim), "empty manager cannot skip the blocker");
-        sim.substrate.entities.get_mut(hut).unwrap().slave_manager = manager(&[slave]);
+        sim.substrate
+            .entities
+            .get_mut(hut)
+            .unwrap()
+            .install_slave_manager(manager(&[slave]));
         // Supplied overlapping Building list tests native continuation, not
         // ordinary construction legality or a retail repair footprint scene.
         let mut later = GameEntity::test_default_of_category(

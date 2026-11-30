@@ -1402,7 +1402,7 @@ pub(super) fn techno_after_acquisition(
     };
     if !quiet {
         if entity.bomb().is_some()
-            || entity.slave_manager.is_some()
+            || entity.slave_manager().is_some()
             || entity.capture_manager.is_some()
         {
             let Some(updated) = update_attached_managers(sim, id, rules, ctx, outcome) else {

@@ -390,7 +390,7 @@ pub struct GameEntity {
     pub miner: Option<Box<Miner>>,
     /// `SlaveManagerClass` of an `Enslaves=` master (`TechnoClass+0x2D8`).
     #[serde(default)]
-    pub slave_manager: Option<Box<crate::sim::slave_manager::SlaveManager>>,
+    slave_manager: Option<Box<crate::sim::slave_manager::SlaveManager>>,
     /// The cloak state, progress and timers, a [`CloakRuntime`] that
     /// `sim::cloak_disguise` owns; the cloak AI installs it for a cloakable
     /// object.
@@ -2179,6 +2179,39 @@ impl GameEntity {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_bomb_for_test(&mut self, bomb: crate::sim::bomb::Bomb) {
         self.attach_bomb(bomb);
+    }
+
+    /// The slave manager owned by this master, if any.
+    pub fn slave_manager(&self) -> Option<&crate::sim::slave_manager::SlaveManager> {
+        self.slave_manager.as_deref()
+    }
+
+    pub(crate) fn slave_manager_mut(
+        &mut self,
+    ) -> Option<&mut crate::sim::slave_manager::SlaveManager> {
+        let _ = self.note_names();
+        self.slave_manager.as_deref_mut()
+    }
+
+    pub(crate) fn install_slave_manager(
+        &mut self,
+        manager: Box<crate::sim::slave_manager::SlaveManager>,
+    ) {
+        let _ = self.note_names();
+        self.slave_manager = Some(manager);
+    }
+
+    pub(crate) fn take_slave_manager(
+        &mut self,
+    ) -> Option<Box<crate::sim::slave_manager::SlaveManager>> {
+        let _ = self.note_names();
+        self.slave_manager.take()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn clear_slave_manager(&mut self) {
+        let _ = self.note_names();
+        self.slave_manager = None;
     }
 
     /// A VXL/HVA model (true) or an SHP sprite.

@@ -446,7 +446,7 @@ fn factory_restore_preserves_supported_held_states_and_constructor_graphs() {
                             .collect::<Vec<_>>()
                     }),
                     entity.seldom.slave.owner(),
-                    entity.slave_manager.clone().map(|mut manager| {
+                    entity.slave_manager().cloned().map(|mut manager| {
                         // SlaveManagerClass::Load (0x6B11AC) leaves the worker
                         // graph and its timers intact and starts the AI timer due.
                         manager.set_for_test(
@@ -506,7 +506,7 @@ fn factory_restore_preserves_supported_held_states_and_constructor_graphs() {
                         .map(|slot| slot.spawn())
                         .collect::<Vec<_>>()),
                     entity.seldom.slave.owner(),
-                    entity.slave_manager.clone(),
+                    entity.slave_manager().cloned(),
                 ))
                 .collect::<Vec<_>>(),
             identities,
@@ -677,8 +677,7 @@ fn factory_restore_rejects_inconsistent_roots() {
                 let manager = saved
                     .entity_mut_for_test(parent)
                     .unwrap()
-                    .slave_manager
-                    .as_mut()
+                    .slave_manager_mut()
                     .unwrap();
                 let mut nodes = manager.nodes().to_vec();
                 nodes[0].set_slave_for_test(Some(parent));

@@ -259,7 +259,7 @@ pub(super) fn hash_entity_owed(
         latches.hash(hasher);
     }
     entity.native_unique_id().hash(hasher);
-    if let Some(manager) = entity.slave_manager.as_ref() {
+    if let Some(manager) = entity.slave_manager() {
         b"slave-manager-v209".hash(hasher);
         manager.hash(hasher);
     }

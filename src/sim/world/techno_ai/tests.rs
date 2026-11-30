@@ -844,7 +844,7 @@ fn a_plain_active_unit_skips_absent_common_managers() {
 fn a_slave_manager_stays_untouched_until_its_update_is_due() {
     let mut sim = Simulation::new();
     let mut entity = GameEntity::test_default(1, "TEST", "Americans", 5, 5);
-    entity.slave_manager = Some(Box::new(crate::sim::slave_manager::SlaveManager::new(
+    entity.install_slave_manager(Box::new(crate::sim::slave_manager::SlaveManager::new(
         sim.interner.intern("SLAVE"),
         [],
         0,
@@ -878,8 +878,7 @@ fn a_slave_manager_stays_untouched_until_its_update_is_due() {
             .entities
             .get(1)
             .unwrap()
-            .slave_manager
-            .as_ref()
+            .slave_manager()
             .unwrap()
             .ai_timer()
             .start_frame(),

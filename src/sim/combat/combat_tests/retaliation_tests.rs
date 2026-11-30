@@ -1815,7 +1815,7 @@ fn gsi_04_07_damage_spawn_and_slave_managers_block_retaliation() {
                 .object("SLAVEMASTER")
                 .and_then(|object| object.enslaves.as_deref())
                 .expect("resolved Enslaves profile creates native SlaveManager");
-            victim.slave_manager = Some(Box::new(crate::sim::slave_manager::SlaveManager::new(
+            victim.install_slave_manager(Box::new(crate::sim::slave_manager::SlaveManager::new(
                 interner.intern(slave_type),
                 [None; 0],
                 0,

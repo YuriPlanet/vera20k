@@ -4063,8 +4063,7 @@ fn a_placed_slave_refinery_waits_out_its_build_up_in_the_deployed_state() {
     let entity = sim.substrate.entities.get(refinery).unwrap();
     assert!(entity.building_up(), "placed buildings build up");
     let manager = entity
-        .slave_manager
-        .as_ref()
+        .slave_manager()
         .expect("Enslaves= builds the manager");
     assert_eq!(manager.state(), ManagerState::Deployed);
     assert_eq!(manager.frame(), i32::MAX);

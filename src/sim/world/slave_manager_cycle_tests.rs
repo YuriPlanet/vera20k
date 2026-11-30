@@ -60,8 +60,7 @@ fn node_states(s: &SlaveScene) -> Vec<SlaveState> {
         .entities
         .get(s.master)
         .unwrap()
-        .slave_manager
-        .as_ref()
+        .slave_manager()
         .unwrap()
         .nodes()
         .iter()
@@ -76,8 +75,7 @@ fn manager_state(s: &SlaveScene) -> ManagerState {
         .entities
         .get(s.master)
         .unwrap()
-        .slave_manager
-        .as_ref()
+        .slave_manager()
         .unwrap()
         .state()
 }
@@ -214,8 +212,7 @@ fn manager_state_of(s: &SlaveScene, holder: u64) -> ManagerState {
         .entities
         .get(holder)
         .unwrap()
-        .slave_manager
-        .as_ref()
+        .slave_manager()
         .unwrap()
         .state()
 }
@@ -333,7 +330,7 @@ fn a_destroyed_refinery_frees_its_slaves_to_the_killer() {
             .entities
             .get(s.master)
             .unwrap()
-            .slave_manager
+            .slave_manager()
             .is_none()
     );
     for index in [0, 1] {
@@ -472,8 +469,7 @@ fn deploy_and_undeploy_hand_the_slave_manager_over() {
             .entities
             .get(master)
             .unwrap()
-            .slave_manager
-            .as_ref()
+            .slave_manager()
             .unwrap()
             .slaves()
             .collect()
@@ -517,8 +513,7 @@ fn deploy_and_undeploy_hand_the_slave_manager_over() {
         .entities
         .get(yarefn)
         .unwrap()
-        .slave_manager
-        .as_ref()
+        .slave_manager()
         .unwrap()
         .state();
     assert_eq!(state, ManagerState::Deployed);
@@ -527,7 +522,7 @@ fn deploy_and_undeploy_hand_the_slave_manager_over() {
             .entities
             .get(smin)
             .unwrap()
-            .slave_manager
+            .slave_manager()
             .is_none()
     );
     assert!(
@@ -633,7 +628,7 @@ fn a_refinery_whose_ore_runs_out_packs_up_and_moves_to_the_next_field() {
             .substrate
             .entities
             .values()
-            .find(|entity| entity.lifecycle.object_alive() && entity.slave_manager.is_some())
+            .find(|entity| entity.lifecycle.object_alive() && entity.slave_manager().is_some())
             .map(|entity| entity.stable_id())
     };
     let mut packed = false;
@@ -668,7 +663,7 @@ fn a_refinery_whose_ore_runs_out_packs_up_and_moves_to_the_next_field() {
                 assert_eq!(unit.navigation.nav_com(), Some(NavTargetRef::cell(12, 12)));
                 assert_eq!(unit.mission.queued().known(), Some(MissionType::Move));
                 assert_eq!(manager_state_of(&s, holder), ManagerState::PackingUp);
-                let manager = unit.slave_manager.as_ref().unwrap();
+                let manager = unit.slave_manager().unwrap();
                 assert_eq!(manager.slaves().collect::<Vec<_>>(), slaves);
             }
             miner.get_or_insert(holder);
@@ -933,7 +928,7 @@ fn a_player_cell_order_relocates_a_refinery_with_its_existing_slave_manager() {
             frame(&mut s);
             if let Some(unit) = s.scene.sim.entities().values().find(|entity| {
                 entity.is_object_alive()
-                    && entity.slave_manager.is_some()
+                    && entity.slave_manager().is_some()
                     && entity.category() == crate::map::entities::EntityCategory::Unit
             }) {
                 converted = Some(unit.stable_id());
@@ -963,18 +958,14 @@ fn a_player_cell_order_relocates_a_refinery_with_its_existing_slave_manager() {
             );
             assert!(
                 matches!(
-                    unit.slave_manager.as_ref().unwrap().state(),
+                    unit.slave_manager().unwrap().state(),
                     ManagerState::PackingUp | ManagerState::Scanning
                 ),
                 "the converted Unit may already run the native PackingUp -> Scanning visit"
             );
         }
         assert_eq!(
-            unit.slave_manager
-                .as_ref()
-                .unwrap()
-                .slaves()
-                .collect::<Vec<_>>(),
+            unit.slave_manager().unwrap().slaves().collect::<Vec<_>>(),
             [slave]
         );
         assert_eq!(

@@ -549,7 +549,7 @@ fn slave_manager_roundtrips_and_hashes_its_nodes_and_links() {
         crate::sim::game_entity::GameEntity::test_default(1, "SMIN", "Americans", 4, 5);
     parent.set_techno_ctor_random_word_for_test(0x1111);
     let slav = sim.intern("SLAV");
-    parent.slave_manager = Some(Box::new(SlaveManager::new(
+    parent.install_slave_manager(Box::new(SlaveManager::new(
         slav,
         [Some(2), Some(3)],
         500,
@@ -581,8 +581,8 @@ fn slave_manager_roundtrips_and_hashes_its_nodes_and_links() {
     let restored = GameSnapshot::load(&bytes).unwrap().sim;
     assert_eq!(restored.scenario_rng.logical_state(), source_rng);
     assert_eq!(
-        restored.substrate.entities.get(1).unwrap().slave_manager,
-        sim.substrate.entities.get(1).unwrap().slave_manager
+        restored.substrate.entities.get(1).unwrap().slave_manager(),
+        sim.substrate.entities.get(1).unwrap().slave_manager()
     );
     for (stable_id, word) in [(2, 0x2222), (3, 0x3333)] {
         let slave = restored.substrate.entities.get(stable_id).unwrap();
@@ -609,8 +609,7 @@ fn slave_manager_roundtrips_and_hashes_its_nodes_and_links() {
         .entities
         .get_mut(1)
         .unwrap()
-        .slave_manager
-        .as_mut()
+        .slave_manager_mut()
         .unwrap();
     let mut nodes = manager.nodes().to_vec();
     nodes[0].set_state_for_test(SlaveState::Scanning);
@@ -624,8 +623,7 @@ fn slave_manager_roundtrips_and_hashes_its_nodes_and_links() {
         .entities
         .get_mut(1)
         .unwrap()
-        .slave_manager
-        .as_mut()
+        .slave_manager_mut()
         .unwrap();
     let mut nodes: Vec<SlaveNode> = manager.nodes().to_vec();
     nodes.reverse();

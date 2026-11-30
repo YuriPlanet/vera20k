@@ -617,7 +617,7 @@ pub(super) fn restore_object_references(
                 master_id,
             )?;
         }
-        if let Some(manager) = entity.slave_manager.as_ref() {
+        if let Some(manager) = entity.slave_manager() {
             for slave_id in manager.slaves() {
                 require_resolved_reference(
                     entity_ids.contains(&slave_id),

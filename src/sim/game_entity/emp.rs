@@ -853,7 +853,7 @@ mod receiver {
                 .substrate
                 .entities
                 .get_mut(target)
-                .and_then(|entity| entity.slave_manager.as_mut())
+                .and_then(|entity| entity.slave_manager_mut())
             {
                 manager.suspend_work();
             }
@@ -1071,7 +1071,7 @@ mod receiver {
                 .substrate
                 .entities
                 .get_mut(target)
-                .and_then(|entity| entity.slave_manager.as_mut())
+                .and_then(|entity| entity.slave_manager_mut())
             {
                 manager.resume_work(frame);
             }

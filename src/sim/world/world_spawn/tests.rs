@@ -2355,7 +2355,7 @@ fn techno_constructor_manager_pools_draw_parent_then_children_and_cancel_as_one_
             .substrate
             .entities
             .get(parent_id)
-            .and_then(|parent| parent.slave_manager.as_ref())
+            .and_then(|parent| parent.slave_manager())
             .expect("constructor slave manager")
             .slaves()
             .collect::<Vec<_>>();
@@ -2425,8 +2425,7 @@ fn techno_constructor_manager_pools_survive_delivery_without_reconstruction() {
                 .entities
                 .get(parent_id)
                 .unwrap()
-                .slave_manager
-                .as_ref()
+                .slave_manager()
                 .unwrap()
                 .slaves()
                 .collect::<Vec<_>>()
@@ -2465,8 +2464,7 @@ fn techno_constructor_manager_pools_survive_delivery_without_reconstruction() {
                 .entities
                 .get(parent_id)
                 .unwrap()
-                .slave_manager
-                .as_ref()
+                .slave_manager()
                 .unwrap()
                 .slaves()
                 .collect::<Vec<_>>()

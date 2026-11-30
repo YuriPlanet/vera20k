@@ -140,7 +140,7 @@ impl SlaveScene {
             .substrate
             .entities
             .get(self.master)
-            .is_some_and(|entity| entity.slave_manager.is_some())
+            .is_some_and(|entity| entity.slave_manager().is_some())
         {
             return self.master;
         }
@@ -148,7 +148,7 @@ impl SlaveScene {
             .entities
             .values()
             .find(|entity| {
-                entity.slave_manager.is_some()
+                entity.slave_manager().is_some()
                     && entity.stable_id() != self.refinery
                     && entity.stable_id() != self.master
             })
@@ -230,7 +230,7 @@ pub(super) fn row_scene_edited(
             .entities
             .get_mut(refinery)
             .unwrap()
-            .slave_manager = None;
+            .clear_slave_manager();
         // Facing north, YAREFN's DeployFacing, so UnitClass::Deploy converts.
         let smin = sim
             .spawn_object_with_overlay_registry("SMIN", "Americans", 15, 15, 0, rules, registry())
@@ -302,8 +302,7 @@ pub(super) fn row_scene_edited(
         .entities
         .get_mut(master)
         .unwrap()
-        .slave_manager
-        .as_mut()
+        .slave_manager_mut()
         .expect("Enslaves= builds the manager")
         .set_for_test(
             manager_state,
@@ -477,8 +476,7 @@ fn compare_state(s: &SlaveScene, row: &Value, context: &str) {
         .entities
         .get(holder)
         .unwrap()
-        .slave_manager
-        .as_ref()
+        .slave_manager()
         .unwrap();
     let frame = sim.session.binary_frame() as i64;
     let nodes: Vec<Value> = manager

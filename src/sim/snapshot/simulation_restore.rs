@@ -50,7 +50,7 @@ pub(super) fn restore_object_timers_after_player_load(
         if let Some(manager) = entity.spawn_manager.as_mut() {
             manager.restart_timers_after_load(frame);
         }
-        if let Some(manager) = entity.slave_manager.as_mut() {
+        if let Some(manager) = entity.slave_manager_mut() {
             manager.restart_timer_after_load(frame);
         }
     }

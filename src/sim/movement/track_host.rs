@@ -1970,7 +1970,7 @@ fn unit_idle_guard_pick(
     if wide
         && teams.team_for_member(id).is_none()
         && entity.seldom.slave.owner().is_none()
-        && entity.slave_manager.is_none()
+        && entity.slave_manager().is_none()
         && entity.bunker.link().installed_in().is_none()
     {
         MissionType::AreaGuard

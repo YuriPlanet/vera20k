@@ -497,7 +497,7 @@ impl Simulation {
             .substrate
             .entities
             .get_mut(id)
-            .and_then(|entity| entity.slave_manager.as_mut())
+            .and_then(|entity| entity.slave_manager_mut())
         {
             manager.suspend_work();
         }
@@ -577,7 +577,7 @@ impl Simulation {
             .substrate
             .entities
             .get_mut(id)
-            .and_then(|entity| entity.slave_manager.as_mut())
+            .and_then(|entity| entity.slave_manager_mut())
         {
             manager.resume_work(frame);
         }

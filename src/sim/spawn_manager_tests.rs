@@ -564,8 +564,7 @@ fn player_load_expires_manager_clocks_and_preserves_child_clocks() {
         .entities
         .get_mut(miner)
         .unwrap()
-        .slave_manager
-        .as_mut()
+        .slave_manager_mut()
         .unwrap();
     let mut nodes = slaves.nodes().to_vec();
     nodes[0] = SlaveNode::for_test(nodes[0].slave(), nodes[0].state(), child);
@@ -579,13 +578,7 @@ fn player_load_expires_manager_clocks_and_preserves_child_clocks() {
             .spawn_manager
             .as_ref()
             .unwrap();
-        let slaves = sim
-            .entities()
-            .get(miner)
-            .unwrap()
-            .slave_manager
-            .as_ref()
-            .unwrap();
+        let slaves = sim.entities().get(miner).unwrap().slave_manager().unwrap();
         (
             [
                 spawns.update_timer(),

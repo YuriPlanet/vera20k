@@ -1829,8 +1829,7 @@ pub(crate) fn validate_restored_factory_state(
                 .any(|id| roots.contains(&id))
         });
         let slave_alias = entity
-            .slave_manager
-            .as_ref()
+            .slave_manager()
             .is_some_and(|manager| manager.slaves().any(|id| roots.contains(&id)));
         if spawn_alias || slave_alias {
             return Err(fail(owner, "factory root aliases a held constructor child"));

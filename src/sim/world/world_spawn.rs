@@ -2372,7 +2372,7 @@ impl Simulation {
             .substrate
             .entities
             .get(stable_id)
-            .and_then(|entity| entity.slave_manager.as_ref())
+            .and_then(|entity| entity.slave_manager())
             .map(|manager| manager.slaves().collect::<Vec<_>>())
             .unwrap_or_default();
         // Factory cancel and rejected constructors invoke the same scalar
