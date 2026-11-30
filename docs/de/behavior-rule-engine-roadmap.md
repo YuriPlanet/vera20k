@@ -10,9 +10,6 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-
-**Englisch** · [简体中文](zh-CN/behavior-rule-engine-roadmap.md)
-
 Dieses Dokument behandelt das Design, die INI-Syntax, die Phobos- und Stock-Trigger-Integration sowie den schrittweisen Implementierungsplan (`Phase 0 – Phase 6`, Schritte `B01–B20`) für die native Verhaltens- und Regel-Engine von VERA20k. Es löst zwei Probleme: Mods können zeitgesteuerte Effekte, Ereignisauslöser, Rekorder und Parameterüberschreibungen über INI-Regeln erstellen und Auslöser-Hosts über einzelne Objekte hinaus auf die Welt, Häuser, Kartenregionen und Objektgruppen erweitern.
 
 Im aktuellen `main` befindet sich der zugehörige Code an zwei Stellen: Phobos `AttachEffect` befindet sich in den Zeilen [rules/attach_effect.rs](../src/rules/attach_effect.rs) (`1,644`), in den Zeilen [sim/attach_effect.rs](../src/sim/attach_effect.rs) (`6,087`) und in den Zeilen [game_entity/attach_effect.rs](../src/sim/game_entity/attach_effect.rs) (`1,095`), referenziert durch `59`-Dateien in den Produktionsdateien von `src/` (`43`); Aktien- und Ares-Kartenauslöser leben in [trigger_runtime.rs](../src/sim/trigger_runtime.rs) (`6,508` Zeilen). Regeln und Einschränkungen stammen von [AGENTS.md](../AGENTS.md), [Networking.md](Networking.md), [wasm.md](wasm.md), [capabilities.md](capabilities.md) und [architecture_guards.rs](../src/architecture_guards.rs).

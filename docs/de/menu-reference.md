@@ -4,15 +4,11 @@ title: "Menüreferenz"
 lang: de
 ---
 
-
 # Menüreferenz <a id="menu-reference"></a>
 
 [English](../menu-reference.md) · [简体中文](../zh-CN/menu-reference.md) · **Deutsch**
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
-
-
-[简体中文](zh-CN/menu-reference.md) · **Englisch**
 
 Jede Seite und jedes Menü, die ein Spieler während oder außerhalb eines Spiels öffnen kann, muss aus dem Quellcode gelesen werden. Wenn der Code nicht mit dieser Seite übereinstimmt, ist der Code richtig; Korrigieren Sie diese Seite mit der gleichen Änderung.
 
