@@ -76,6 +76,7 @@ impl AresWarheadRules {
         self.read_emp_pass(section, sparkle);
         self.read_affected_houses(section);
         self.combat.read_malicious(section);
+        self.combat.read_culling(section);
         self.attach_effect.read_pass(section, animation);
     }
 
@@ -471,6 +472,11 @@ impl WarheadCombatRules {
         }
         self.flash_duration = section.read_ares_int("Flash.Duration", self.flash_duration);
         self.allow_zero_damage = section.read_ares_bool("AllowZeroDamage", self.allow_zero_damage);
+        self.read_culling(section);
+    }
+
+    // P1 WarheadTypeExt 1005303E/10053056 reads the two rank tables.
+    fn read_culling(&mut self, section: &IniSection) {
         self.culling_below_health = read_promotable_int(
             section,
             ["Culling.BelowHealth", "Culling.RookieBelowHealth"],

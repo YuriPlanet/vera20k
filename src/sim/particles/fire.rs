@@ -204,6 +204,7 @@ impl FireWorld for LiveFire<'_> {
                         warhead_ref: hit.warhead,
                         near_center_ic_isolation_eligible: false,
                     },
+                    None,
                     false,
                     self.0.effects(),
                 );

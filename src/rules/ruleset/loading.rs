@@ -389,10 +389,12 @@ impl RuleSet {
             let builtin =
                 retained.is_some_and(|settings| settings.attach_effect().is_enabled(false));
             let generic = builtin_generic_warheads.contains(&name.to_ascii_uppercase());
-            let ares = retained
-                .filter(|settings| ares_warheads || builtin || settings.duration() != 0 || generic);
             if let Some(warhead) = rules.warhead_mut(name) {
                 warhead.bind_ares_rules(ares, ares_warheads);
+                let terrain_culling = warhead.culling && warhead.wood;
+                let ares = retained.filter(|settings| {
+                    ares_warheads || builtin || settings.duration() != 0 || generic || terrain_culling
+                });
                 if builtin_nuke && let Some(retained) = retained {
                     warhead.bind_builtin_nuke_impact(retained.combat());
                 }

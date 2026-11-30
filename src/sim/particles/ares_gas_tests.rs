@@ -73,6 +73,101 @@ fn ares_gas_damage_range_reaches_the_next_cell() {
     assert!(sim.entities().get(target).unwrap().health.current() < 1000);
 }
 
+/// P1 62C2ED -> 1005DDB0 can cull a tree through 71B986 and 100546C0.
+/// DamageRange's separate loop supplies no attacker at 1002A467.
+#[test]
+fn builtin_owned_gas_culls_a_tree_only_on_the_ordinary_cell_path() {
+    use crate::rules::native_processing::RulesLayerStack;
+    use crate::sim::{
+        combat::{TargetKind, world_fire::FireVisit},
+        world::FrameEffects,
+    };
+
+    let _ares = crate::rules::ares_switch::read_ares_way(false);
+    for (has_owner, range, expected_health) in [(true, 0, 0), (false, 0, 25), (true, 1, 25)] {
+        let ini = crate::sim::arena_fixture::clear_ground_ini(&format!(
+            "[General]\nTreeStrength=100\n[VehicleTypes]\n0=SOURCE\n[SOURCE]\nStrength=100\nPrimary=GUN\n\
+             [GUN]\nDamage=0\nROF=1\nRange=10\nSpeed=100\nProjectile=INVIS\nWarhead=SHOT\n\
+             UseFireParticles=yes\nAttachedParticleSystem=EmitterSys\n[INVIS]\nInviso=yes\nAG=yes\n\
+             [TerrainTypes]\n0=TREE01\n[TREE01]\nStrength=100\nArmor=wood\nImmune=no\n\
+             TemperateOccupationBits=7\n\
+             [ParticleSystems]\n0=GasCloudSys\n1=EmitterSys\n[GasCloudSys]\nBehavesLike=Gas\n\
+             [EmitterSys]\nBehavesLike=Fire\nHoldsWhat=GASP\nSpawnFrames=1\n\
+             [Particles]\n0=GASP\n[GASP]\nBehavesLike=Gas\nMaxEC=100\nMaxDC=1\n\
+             Damage=5\nWarhead=WGAS\nDamageRange={range}\n\
+             [Warheads]\n0=WGAS\n1=SHOT\n[WGAS]\nWood=yes\nCulling=yes\nCulling.BelowHealth=35\n\
+             Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n[SHOT]\n"
+        ));
+        let rules = RuleSet::from_rules_layers(&RulesLayerStack::new(ini).with_ares_keys_off(true))
+            .unwrap();
+        assert!(!rules.ares());
+        let mut sim = world(&rules);
+        crate::sim::terrain_spawn::seed_terrain_animations(
+            &mut sim,
+            &[crate::map::overlay::TerrainObject {
+                rx: 12,
+                ry: 12,
+                name: "TREE01".into(),
+            }],
+            &rules,
+            false,
+        );
+        let tree = sim.terrain_objects.cell_index()[&(12, 12)];
+        sim.terrain_objects
+            .objects_mut_for_test()
+            .get_mut(&tree)
+            .unwrap()
+            .set_health_for_test(30);
+        let coords = sim.terrain_objects.get(tree).unwrap().world_coord();
+        let coords = IVec3::new(coords.x, coords.y, coords.z);
+        let kind = rules.p_type_id_by_name("GASP").unwrap();
+        if has_owner {
+            let firer = sim
+                .spawn_object("SOURCE", "Americans", 8, 12, 64, &rules)
+                .unwrap();
+            sim.commit_fire_visit(
+                FireVisit::Direct {
+                    id: firer,
+                    target: TargetKind::Cell(13, 12),
+                    weapon_index: 0,
+                },
+                &rules,
+                None,
+                &mut FrameEffects::default(),
+            );
+            let system = sim
+                .entities()
+                .get(firer)
+                .unwrap()
+                .seldom
+                .fire_particle_system
+                .system()
+                .expect("FireAt links the authored Fire system to its firer");
+            super::system_ai::tick_particle_systems(&mut sim, &rules);
+            let system = sim.substrate.particle_systems.get_mut(system).unwrap();
+            assert_eq!(system.owner_entity, Some(firer));
+            let [gas] = system.particles.as_mut_slice() else {
+                panic!("AI_Fire should spawn its authored Gas particle");
+            };
+            assert_eq!(gas.type_id, kind);
+            // Sample the owned particle once it reaches the tree's cell.
+            // FireAt and AI_Fire already established its real owner and type.
+            gas.coords = coords;
+        } else {
+            sim.spawn_gas_particle(kind, coords, &rules).unwrap();
+        }
+        sim.session.set_binary_frame_for_test(1);
+        super::system_ai::tick_particle_systems(&mut sim, &rules);
+        assert_eq!(
+            sim.terrain_objects
+                .get(tree)
+                .map_or(0, |tree| tree.health()),
+            expected_health,
+            "owned={has_owner}, DamageRange={range}"
+        );
+    }
+}
+
 /// AnimClass_Expired_SpawnsParticle (1000AE40, hook 0x425002): with both
 /// ranges at 2 cells, each SpawnsParticle particle lands 512 leptons from
 /// the anim, where the original puts every one on the anim.

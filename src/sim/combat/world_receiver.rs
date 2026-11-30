@@ -1187,7 +1187,7 @@ pub(crate) fn commit_receiver(
             (death, damage)
         }
         combat_aoe::AreaDamageReceiver::Terrain(event) => {
-            commit_terrain(world, run, event, false, rules, overlay_registry, pings)
+            commit_terrain(world, run, event, None, false, rules, overlay_registry, pings)
         }
     }
 }
@@ -1199,6 +1199,7 @@ pub(crate) fn commit_terrain(
     world: &mut Simulation,
     run: &mut ReceiverRun,
     event: TerrainDamageEvent,
+    attacker: Option<u64>,
     ignore_defenses: bool,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
@@ -1210,6 +1211,9 @@ pub(crate) fn commit_terrain(
     let Some(warhead) = world.interner.warhead_type(event.warhead_ref, rules) else {
         return (effects, caller_damage.read(world, rules));
     };
+    let attacker_rank = attacker
+        .and_then(|id| world.substrate.entities.get(id))
+        .map(|source| source.veterancy.raw());
     let mut packet = event.damage;
     let receive = world.terrain_objects.receive_damage(
         &mut run.finalizing_terrain,
@@ -1222,6 +1226,7 @@ pub(crate) fn commit_terrain(
         &world.interner,
         world.session.no_damage(),
         ignore_defenses,
+        attacker_rank.map(|rank| (rank, &mut world.scenario_rng)),
     );
     caller_damage.write(world, rules, packet);
     // Ares 3.0 TerrainClass_ReceiveDamage_ForestFire (1004F4E0, hook

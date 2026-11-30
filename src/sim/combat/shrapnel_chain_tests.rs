@@ -702,6 +702,7 @@ fn terrain_bullet_expiry_matches_original_live_observer() {
             &mut scene.world,
             &mut run,
             event,
+            None,
             false,
             &scene.rules,
             None,

@@ -78,6 +78,7 @@ pub(super) fn apply(
                         rules,
                         registry,
                         event,
+                        None,
                         true,
                         frame_effects,
                     );

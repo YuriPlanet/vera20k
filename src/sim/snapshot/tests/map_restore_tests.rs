@@ -79,6 +79,7 @@ fn retail_static_tree_display_survives_load_without_logic_membership() {
             warhead_ref,
             near_center_ic_isolation_eligible: false,
         },
+        None,
         true,
         &mut crate::sim::world::FrameEffects::default(),
     );

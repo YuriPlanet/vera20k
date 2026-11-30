@@ -1546,8 +1546,20 @@ impl RuleSet {
                 &voxel_anim.expire_anim,
                 &voxel_anim.trailer_anim,
                 &voxel_anim.warhead,
+        let terrain_culling = Self::by_upper_id(self.warhead_entries().filter_map(|(id, warhead)| {
+            (warhead.wood && warhead.culling)
+                .then(|| (id, [0, 1, 2].map(|rank| warhead.culling_controls(rank))))
+        }));
+        if !terrain_culling.is_empty() {
+            b"terrain-culling-warheads-v1".hash(&mut hasher);
+            terrain_culling.hash(&mut hasher);
+        }
                 &voxel_anim.attached_system,
             )
+            if f64::from_bits(particle.ares_damage_range.bits()) > 0.0 {
+                b"gas-particle-damage-range-v1".hash(&mut hasher);
+                particle.ares_damage_range.hash(&mut hasher);
+            }
                 .hash(&mut hasher);
         }
         self.anim_type_references.hash(&mut hasher);

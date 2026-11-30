@@ -557,6 +557,7 @@ impl Simulation {
                                 rules,
                                 Some(rules.overlay_registry()),
                                 event,
+                                None,
                                 false,
                                 effects,
                             )

@@ -141,9 +141,9 @@ pub(crate) fn ares_can_cull(
     condition_yellow: f64,
     scenario_rng: &mut crate::sim::rng::SimRng,
 ) -> bool {
-    let Some(combat) = warhead.ares_combat().filter(|_| warhead.culling) else {
+    if !warhead.culling {
         return false;
-    };
+    }
     let veterancy = f32::from_bits(attacker_veterancy.bits());
     let rank = if !(veterancy < 2.0) {
         2
@@ -152,7 +152,7 @@ pub(crate) fn ares_can_cull(
     } else {
         1
     };
-    let (below_health, chance) = combat.culling(rank);
+    let (below_health, chance) = warhead.culling_controls(rank);
     if below_health > 0 {
         let percent = X87::ftol_i32_low_masked(X87::mul(
             victim.ratio(victim_strength),

@@ -187,6 +187,7 @@ impl BridgeOccupantHost for Occupants<'_, '_> {
                     self.live.rules,
                     Some(self.live.rules.overlay_registry()),
                     event,
+                    None,
                     true,
                     &mut self.live.frame_effects,
                 );
