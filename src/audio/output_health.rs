@@ -83,7 +83,8 @@ fn output_device(device: &Device) -> Option<OutputDevice> {
 }
 
 /// The playback devices the host has now, in its order, and which of them is
-/// the system default. Read when Options opens.
+/// the system default. Read when Options opens and once a second while it is
+/// open.
 pub(crate) fn list_outputs() -> (Vec<OutputDevice>, Option<OutputDevice>) {
     let host = rodio::cpal::default_host();
     let devices = host

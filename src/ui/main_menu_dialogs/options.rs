@@ -228,7 +228,8 @@ pub(crate) const HAS_AUDIO_OUTPUT: bool = !cfg!(all(
 const AUDIO_OUTPUTS_REFRESH_MS: u64 = 1_000;
 
 /// One playback device the Output Device list offers, as the audio layer
-/// listed it when the page opened (`audio::output_health::list_outputs`).
+/// last listed it (`audio::output_health::list_outputs`): when the page
+/// opened, then once a second while it is open.
 /// VERA's own data: gamemd opens one DirectSound device and offers no choice.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AudioOutputChoice {

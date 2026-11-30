@@ -2671,24 +2671,22 @@ fn read_audio_outputs(
     );
 }
 
-/// Every open Options page (the main menu's, the in-game menu's and the Esc
-/// menu's settings) reads the playback devices again once a second, so its
-/// Output Device list follows a default changed in the system's sound settings
-/// and devices plugged in or out.
+/// Every open Options page (the main menu's and the in-game menu's) reads the
+/// playback devices again once a second, so its Output Device list follows a
+/// default changed in the system's sound settings and devices plugged in or
+/// out. The Esc menu's settings have no Output Device list.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) fn follow_audio_outputs(
     frontend: &mut crate::app::frontend::state::FrontendState,
     presentation: &mut crate::app::presentation::state::MatchPresentationState,
     now_ms: u64,
 ) {
-    let menu_settings = frontend
-        .shell_message_box
-        .as_mut()
-        .and_then(crate::app::frontend::state::ShellMessageBox::menu_settings_mut);
     let dialogs = [
         frontend.options_dialog.as_mut(),
-        presentation.options_page.as_mut().map(|page| &mut page.dialog),
-        menu_settings,
+        presentation
+            .options_page
+            .as_mut()
+            .map(|page| &mut page.dialog),
     ];
     for dialog in dialogs.into_iter().flatten() {
         if dialog.audio_outputs_due(now_ms) {
