@@ -65,36 +65,36 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
 | `43CA80` | BuildingClass_ReceivedRadioCommand_DockUnloadCell | `10014540` | früher portiert |
-| `43FD2C` | BuildingClass_Update_ProduceCash | `100146E0` | portiert: `credit_income::produce_cash_step` |
+| `43FD2C` | BuildingClass_Update_ProduceCash | `100146E0` | ported: `credit_income::produce_cash_step` |
 | `44019D` | BuildingClass_Update_Battery | `10014690` | früher portiert |
-| `4409F4` | BuildingClass_Put_ProduceCash | `10014490` | portiert: Der Cash-Timer des Upgrades beginnt bei „Put“ für sein `ProduceCashDelay` (`credit_income::ares_produce_cash_on_put`), dann werden die Fabrikpläne des Upgrades, das gesetzt wird, nach seinem eigenen Typ und Land, nicht nach dem Host (`try_install_building_upgrade`) |
+| `4409F4` | BuildingClass_Put_ProduceCash | `10014490` | ported: the upgrade's cash timer starts at Put for its `ProduceCashDelay` (`credit_income::ares_produce_cash_on_put`), then the factory plans of the upgrade being put, by its own type and Country, not the host's (`try_install_building_upgrade`) |
 | `440C08` | BuildingClass_Put_AIBaseNormal | `10014460` | früher portiert |
 | `44266B` | BuildingClass_ReceiveDamage_Destroyed | `10014520` | portiert: Ein durch Schaden zerstörtes Gebäude läuft `building_death_announcement` nach DestructionEffects ([ares-warhead-residuals.md](ares-warhead-residuals.md)) |
-| `444D26` | BuildingClass_KickOutUnit_ArmoryExitBug | `10014100` | portiert: Der Ausgang einer Waffenkammer nimmt den Krankenhausposten ein (`production_queue::ExitProducer`) |
+| `444D26` | BuildingClass_KickOutUnit_ArmoryExitBug | `10014100` | ported: an Armory's exit takes the Hospital post (`production_queue::ExitProducer`) |
 | `445A72` | BuildingClass_Remove_AIBaseNormal | `10014580` | früher portiert |
 | `4467D6` | BuildingClass_Place_NeedsEngineer | `100143C0` | portiert: unengineered NeedsEngineer zählt bei der Eröffnung als Powered (`anim_power_policy`) |
-| `446E9F` | BuildingClass_Place_FreeUnit_Mission | `10014390` | portiert: Eine Nicht-Harvester-FreeUnit wird auf Area_Guard (`production_refinery`) | geboren
+| `446E9F` | BuildingClass_Place_FreeUnit_Mission | `10014390` | geboren |
 | `447A63` | BuildingClass_QueueImageAnim_Sell | `100144E0` | früher portiert |
-| `4482BD` | BuildingClass_ChangeOwnership_ProduceCash | `10013D40` | portiert: `credit_income::produce_cash_on_owner_change` |
+| `4482BD` | BuildingClass_ChangeOwnership_ProduceCash | `10013D40` | ported: `credit_income::produce_cash_on_owner_change` |
 | `44840B` | BuildingClass_ChangeOwnership_Tech | `10013E40` | früher portiert |
 | `44BB1B` | BuildingClass_Mi_Repair_Promote | `10014170` | nicht anwendbar: Null-Trainee-Wache des Armoury-Förderarms, den VERA nicht portiert |
-| `44C844` | BuildingClass_MissionRepair_Reload | `10014190` | portiert: Reload-Timer pro Docker (BuildingExt DockReloadTimers) und TechnoType `ReloadRate` (`sim::docking::airfield_reload`); Ein Slot, den Ares nie geschrieben hat, lautet 0 |
+| `44C844` | BuildingClass_MissionRepair_Reload | `10014190` | ported: per-docker reload timers (BuildingExt DockReloadTimers) and TechnoType `ReloadRate` (`sim::docking::airfield_reload`); a slot Ares never wrote reads 0 |
 | `44D4CA` | BuildingClass_Mi_Missile_NoReport | `10014130` | früher portiert |
 | `44D755` | BuildingClass_GetPipFillLevel_Tiberium | `10013FD0` | Rest: Speicherpips (ares-tiberium.md) |
-| `44D760` | BuildingClass_Destroyed_UnitLost | `10013F10` | portiert: Gebäude `EVA.Lost` (`combat::ares_building_lost_event`) |
-| `44D8A1` | BuildingClass_UnloadPassengers_Unload | `100145B0` | portiert: Hospital/Armory Mission_Unload wirft den ersten Passagier raus (`building_missions::mission_unload`) |
+| `44D760` | BuildingClass_Destroyed_UnitLost | `10013F10` | ported: building `EVA.Lost` (`combat::ares_building_lost_event`) |
+| `44D8A1` | BuildingClass_UnloadPassengers_Unload | `100145B0` | ported: Hospital/Armory Mission_Unload kicks out the first passenger (`building_missions::mission_unload`) |
 | `44E855` | BuildingClass_PowerProduced_EMP | `10014440` | portiert: Eine EMP-Anlage gibt keinen Strom ab (`power_system`) |
 | `4509B4` | BuildingClass_UpdateRepair_Funds | `10014630` | früher portiert |
 | `451A54` | BuildingClass_PlayAnim_NeedsEngineer | `10014400` | portiert: Gleiches gilt für eine neue Slot-Animation (`building_art`) |
-| `4521C8` | BuildingClass_Disable_Temporal_Factories | `10013FA0` | portiert: `ObjectSubstrate::set_building_online_for_temporal` stellt die Aktualisierung in die Warteschlange und wird vor dem Factory-Sweep ausgeführt (`Simulation::ares_refresh_temporal_factories`) |
-| `452210` | BuildingClass_Enable_TogglePower | `10013FB0` | portiert: Eine vorübergehende Freigabe stellt es wieder her, anstatt den Latch auf | zu erzwingen
+| `4521C8` | BuildingClass_Disable_Temporal_Factories | `10013FA0` | ported: `ObjectSubstrate::set_building_online_for_temporal` queues the refresh, run before the factory sweep (`Simulation::ares_refresh_temporal_factories`) |
+| `452210` | BuildingClass_Enable_TogglePower | `10013FB0` | zu erzwingen |
 | `452218` | BuildingClass_Enable_Temporal_Factories | `10013FA0` | portiert: mit `4521C8`. LetGo (0x71ABC0) wird von ca. 15 Aufrufseiten ohne Regeln ausgeführt, sodass die Aktualisierung auf den Sweep wartet. Eine Warteschlangenreihenfolge dazwischen liest den alten Hold |
-| `452287` | BuildingClass_GoOnline_TogglePower | `10014090` | portiert: GoOnline zeichnet TogglePower_HasPower (`building_power`) | auf
+| `452287` | BuildingClass_GoOnline_TogglePower | `10014090` | auf |
 | `452393` | BuildingClass_GoOffline_TogglePower | `10014070` | portiert: GoOffline zeichnet es auf |
 | `454BF7` | BuildingClass_UpdatePowered_NeedsEngineer | `100145F0` | portiert: dasselbe im Power-Update (`update_building_anim_power`) |
 | `4555D5` | BuildingClass_IsPowerOnline_KeepOnline | `100140B0` | früher portiert |
 | `456370` | BuildingClass_UnmarkBaseSpace_AIBaseNormal | `100145C0` | früher portiert |
-| `459C03` | BuildingClass_CanBeSelectedNow_MassSelectable | `10013CF0` | portiert: `MassSelectable` Bandauswahl (`ObjectType::band_selectable`) |
+| `459C03` | BuildingClass_CanBeSelectedNow_MassSelectable | `10013CF0` | ported: `MassSelectable` band selection (`ObjectType::band_selectable`) |
 | `4A8FF5` | MapClass_CanBuildingTypeBePlacedHere_Ignore | `10014890` | portiert: Eine NoBaseNormal-Lieferung bedient weiterhin BuildOffAlly (`is_within_build_area`) |
 | `51E4ED` | InfantryClass_GetActionOnObject_EngineerRepairable | `10014850` | früher portiert |
 | `51FA82` | InfantryClass_GetActionOnCell_EngineerRepairable | `10014810` | nicht anwendbar: der Fogged-Building-Arm von What_Action_OnCell (0x51F953..0x51FAAB) ist nicht portiert |
@@ -106,11 +106,11 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
-| `45EC90` | BuildingTypeClass_GetFoundationWidth | `10015310` | Äquivalent: benutzerdefinierte Breite (`Foundation::dimensions`) |
+| `45EC90` | BuildingTypeClass_GetFoundationWidth | `10015310` | equivalent: custom width (`Foundation::dimensions`) |
 | `45ECA0` | BuildingTypeClass_GetFoundationHeight | `100152D0` | früher portiert |
 | `4A8C77` | DisplayClass_ProcessFoundation1_UnlimitBuffer | `10015340` | Äquivalent: kein fester Fundamentpuffer (`selection_overlay`) |
 | `4A8DD7` | DisplayClass_ProcessFoundation2_UnlimitBuffer | `100153B0` | Äquivalent: kein fester Fundamentpuffer |
-| `568411` | MapClass_AddContentAt_Foundation_P1 | `10015490` | Äquivalent: vollständige Stiftungsliste (`occupancy::hidden_diagonal_cells`) |
+| `568411` | MapClass_AddContentAt_Foundation_P1 | `10015490` | equivalent: full foundation list (`occupancy::hidden_diagonal_cells`) |
 | `568565` | MapClass_AddContentAt_Foundation_OccupyHeight | `10015420` | Äquivalent: exakte Deduplizierung abgedeckter Zellen (`hidden_diagonal_cells`) |
 | `568841` | MapClass_RemoveContentAt_Foundation_P1 | `10015520` | Äquivalent: vollständige Fundamentliste bei Entfernung |
 | `568997` | MapClass_RemoveContentAt_Foundation_OccupyHeight | `100154B0` | Äquivalent: genaue Deduplizierung, signierter Schutz beim Entfernen (`decrement_guarded`) |
@@ -132,7 +132,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `505C95` | HouseClass_GenerateAIBuildList_CountExtra | `10023940` | früher portiert |
 | `505CF1` | HouseClass_GenerateAIBuildList_PadWithN1 | `10023B30` | portiert: kurze Pläne, gepolstert mit Verteidigungsknoten, kein Unentschieden |
 | `50610E` | HouseClass_FindPositionForBuilding_FixShipyard | `100238A0` | Äquivalent: Keine Werft antwortet auf die leere Zelle (`naval_base_placement`) |
-| `506306` | HouseClass_FindPlaceToBuild_Evaluate | `10023860` | portiert: `AIInnerBase` wählt den inneren Basisschlüssel aus (`ai_base_site::SiteKey::InnerBase`) |
+| `506306` | HouseClass_FindPlaceToBuild_Evaluate | `10023860` | ported: `AIInnerBase` picks the inner-base key (`ai_base_site::SiteKey::InnerBase`) |
 | `5D705E` | MPGameMode_SpawnBaseUnit_BaseUnit | `10023C80` | Äquivalent: Keine Basiseinheit überspringt den Bau (`scenario_bootstrap`) |
 | `688B37` | MPGameModeClass_CreateStartingUnits_B | `10023BF0` | nicht anwendbar: Generate_Random_Units läuft nur ohne Spielmodusobjekt (0x686937); VERA startet Scharmützelhäuser über den Modus |
 
@@ -140,15 +140,15 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
-| `441B30` | BuildingClass_Destroy_Refinery | `10023DA0` | portiert: `sim::ares_tiberium_storage` (ares-tiberium.md) |
+| `441B30` | BuildingClass_Destroy_Refinery | `10023DA0` | ported: `sim::ares_tiberium_storage` (ares-tiberium.md) |
 | `4F62FF` | HouseClass_CTOR_FixNameOverflow | `10023FF0` | Äquivalent: kein fester UIName-Puffer (`HouseUiName`) |
-| `4F645F` | HouseClass_CTOR_FixSideIndices | `10024030` | Äquivalent: Häuser vertreten die Seite ihres Landes für jeden Index (`resolve_house_side_index`); Kartenhäuser nehmen es erneut in ReadINI (0x500B40) | auf
+| `4F645F` | HouseClass_CTOR_FixSideIndices | `10024030` | auf |
 | `4F7870` | HouseClass_CanBuild | `10024090` | früher portiert |
 | `4F8440` | HouseClass_Update_TogglePower | `10024B40` | früher portiert |
 | `4F8B08` | HouseClass_Update_DamageDelay | `100247A0` | früher portiert |
-| `4F8C23` | HouseClass_Update_SilosNeededEVA | `10024AE0` | portiert: die EVA-Leitung (`sim::house_eva`); Rest: der `Message.SilosNeeded` Text (Präsentation) |
+| `4F8C23` | HouseClass_Update_SilosNeededEVA | `10024AE0` | ported: the EVA line (`sim::house_eva`); residual: the `Message.SilosNeeded` text (presentation) |
 | `4F8EBD` | HouseClass_Update_HasBeenDefeated | `10024990` | früher portiert |
-| `4F9610` | HouseClass_GiveTiberium_Storage | `10024290` | portiert: `sim::ares_tiberium_storage` (ares-tiberium.md) |
+| `4F9610` | HouseClass_GiveTiberium_Storage | `10024290` | ported: `sim::ares_tiberium_storage` (ares-tiberium.md) |
 | `4FC731` | HouseClass_DestroyAll_ReturnStructures | `10024150` | früher portiert |
 | `4FF563` | HouseClass_RegisterTechnoLoss_StatCounters_KeepAlive | `100245D0` | früher portiert |
 | `4FF71B` | HouseClass_RegisterTechnoGain_StatCounters_KeepAlive | `10024580` | früher portiert |
@@ -162,33 +162,33 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `508EBC` | HouseClass_Radar_Update_CheckEligible | `10024550` | früher portiert |
 | `508F91` | HouseClass_SpySat_Update_CheckEligible | `10024620` | früher portiert |
 | `50965E` | HouseClass_CanInstantiateTeam | `100240D0` | portiert: Eine Factory lässt einen TaskForce-Eintrag nur innerhalb von BuildLimit zu, es sei denn, AllowBypassBuildLimit (`ai_team_creation`) |
-| `522D75` | InfantryClass_Slave_UnloadAt_Storage | `10024B60` | portiert: `sim::ares_tiberium_storage` (ares-tiberium.md) |
-| `73E4A2` | UnitClass_Mi_Unload_Storage | `10024BC0` | portiert: `sim::ares_tiberium_storage` (ares-tiberium.md) |
+| `522D75` | InfantryClass_Slave_UnloadAt_Storage | `10024B60` | ported: `sim::ares_tiberium_storage` (ares-tiberium.md) |
+| `73E4A2` | UnitClass_Mi_Unload_Storage | `10024BC0` | ported: `sim::ares_tiberium_storage` (ares-tiberium.md) |
 
 ### Haus/Haken.100.cpp <a id="househooks100cpp"></a>
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
 | `4FEA60` | HouseClass_AI_UnitProduction | `10023410` | portiert: Harvester-Zweig mit signiertem TechLevel, dann GetTypeToProduces `RandomRanged(0, 99)` (`ai_unit_choice`) |
-| `4FEEE0` | HouseClass_AI_InfantryProduction | `100233B0` | portiert: GetTypeToProduce draw (`ai_unit_choice::pick`) |
+| `4FEEE0` | HouseClass_AI_InfantryProduction | `100233B0` | ported: GetTypeToProduce draw (`ai_unit_choice::pick`) |
 | `4FF210` | HouseClass_AI_AircraftProduction | `10023350` | portiert: GetTypeToProduce draw |
 
 ### House/Hooks.Queue.cpp <a id="househooksqueuecpp"></a>
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
-| `443CCA` | BuildingClass_KickOutUnit_AircraftType | `10024D60` | portiert: gibt den Flugzeugslot frei (`production_queue::exit_produced_object`) |
+| `443CCA` | BuildingClass_KickOutUnit_AircraftType | `10024D60` | ported: frees the aircraft slot (`production_queue::exit_produced_object`) |
 | `444119` | BuildingClass_KickOutUnit_UnitType | `10024DC0` | portiert: gibt den Fahrzeug- oder Schiffsplatz durch das eigene `Naval=` (gleich) der Einheit frei |
 | `444131` | BuildingClass_KickOutUnit_InfantryType | `10024DA0` | portiert: gibt den Infanterie-Slot frei (gleich) |
 | `44531F` | BuildingClass_KickOutUnit_BuildingType | `10024D80` | nicht anwendbar: nicht erreichbar, der Exit setzt die Auswahl, die der 0x44531B-Vergleich liest, auf -1 bei 0x444F3F |
-| `4502F4` | BuildingClass_Update_Factory | `10024E00` | portiert: serielle AI-Warteschlangen unter `AllowParallelAIQueues=no` (`factory_ai::parallel_start_allowed`, `RuleSet::serial_ai_queues_act`) |
-| `4CA07A` | FactoryClass_AbandonProduction | `10024EE0` | portiert: Das verlassene Produkt einer beliebigen Fabrik gibt seinen Platz frei (`factory_lifecycle::settle_abandoned`) |
+| `4502F4` | BuildingClass_Update_Factory | `10024E00` | ported: serial AI queues under `AllowParallelAIQueues=no` (`factory_ai::parallel_start_allowed`, `RuleSet::serial_ai_queues_act`) |
+| `4CA07A` | FactoryClass_AbandonProduction | `10024EE0` | ported: any factory's abandoned product frees its slot (`factory_lifecycle::settle_abandoned`) |
 | `509140` | HouseClass_Update_Factories_Queues | `10025100` | portiert: Das BuildingType-Update aktualisiert auch die Kampf-(Verteidigungs-)Warteschlange (`update_factory_queue`); Das Flag zum Neuzeichnen der Seitenleiste ist Präsentation |
 | `50B370` | HouseClass_ShouldDisableCameo | `10024F80` | portiert: ersetzt CheckBuildLimit für jeden Aufrufer (BuildLimitRemaining abzüglich der Warteschlange, das gehaltene Objekt wird einmal gezählt, das AirportBound-Limit geht weiter zu BuildLimit, einer verwendbaren Factory) |
-| `535DB6` | SetStructureTabCommandClass_Execute_Power | `10025150` | portiert: Der Struktur-Tab-Hotkey fragt nach einer eingeschalteten Fabrik (`dispatch::ready_tab_factory`) |
-| `535E76` | SetDefenseTabCommandClass_Execute_Power | `10025130` | portiert: Der Verteidigungs-Tab-Hotkey fragt nach einer eingeschalteten Fabrik (`dispatch::ready_tab_factory`) |
-| `6A9822` | StripClass_Draw_Power | `100251D0` | portiert: Ein fertiges Gebäude wird nur dann als „Bereit“ angezeigt, wenn `FindFactory(1, 1)` eine Fabrik mit Stromversorgung findet (`SidebarProjectionState::factory_statuses`) |
-| `6AB312` | SidebarClass_ProcessCameoClick_Power | `10025170` | portiert: Der Cameo-Klick fragt `HouseExt::FindFactory(owner, type, 0, 1, 0, 1)` und endet lautlos mit nur stromlosen Fabriken (`dispatch::ready_cameo_factory`, `production::ares_object_factory`) |
+| `535DB6` | SetStructureTabCommandClass_Execute_Power | `10025150` | ported: the structure-tab hotkey asks a powered factory (`dispatch::ready_tab_factory`) |
+| `535E76` | SetDefenseTabCommandClass_Execute_Power | `10025130` | ported: the defense-tab hotkey asks a powered factory (`dispatch::ready_tab_factory`) |
+| `6A9822` | StripClass_Draw_Power | `100251D0` | ported: a finished building shows Ready only while `FindFactory(1, 1)` finds a powered factory (`SidebarProjectionState::factory_statuses`) |
+| `6AB312` | SidebarClass_ProcessCameoClick_Power | `10025170` | ported: the cameo click asks `HouseExt::FindFactory(owner, type, 0, 1, 0, 1)` and ends silently with only unpowered factories (`dispatch::ready_cameo_factory`, `production::ares_object_factory`) |
 
 ### House/Hooks.Academy.cpp <a id="househooksacademycpp"></a>
 
@@ -217,7 +217,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 |---|---|---|---|
 | `4F6532` | HouseClass_CTOR | `100230E0` | nicht anwendbar: HouseExt-Zuweisung; Ares House State lebt in `HouseState` |
 | `4F7371` | HouseClass_DTOR | `10023100` | nicht anwendbar: HouseExt-Release |
-| `50114D` | HouseClass_InitFromINI | `10023140` | portiert: `Degrades=` (`HouseState::read_ares_degrades`) eines Kartenhausabschnitts, der die Länder im Degrade-Update überschreibt |
+| `50114D` | HouseClass_InitFromINI | `10023140` | ported: a map house section's `Degrades=` (`HouseState::read_ares_degrades`), overriding the country's in the degrade update |
 | `503040` | HouseClass_SaveLoad_Prefix | `10023230` | nicht anwendbar: ExtMap-Stream-Präfix; VERA serialisiert `HouseState` |
 | `504069` | HouseClass_Load_Suffix | `10023160` | nicht anwendbar: ExtMap-Ladesuffix |
 | `504080` | HouseClass_SaveLoad_Prefix | `10023230` | nicht anwendbar: ExtMap-Stream-Präfix |
@@ -229,13 +229,13 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 |---|---|---|---|
 | `48DA3B` | sub_48D1E0_PlayTaunt | `1001E400` | früher portiert (File.Taunt) |
 | `4E3562` | Game_GetFlagSurface | `1001DCE0` | früher portiert |
-| `4E3792` | HExt_Unlimit1 | `1001DD70` | Äquivalent: Das Ländermenü hat keine 0..9-Kappe (`country_choices`) |
+| `4E3792` | HTExt_Unlimit1 | `1001DD70` | Äquivalent: Das Ländermenü hat keine 0..9-Kappe (`country_choices`) |
 | `4E38D8` | LoadPlayerCountryString | `1001DF10` | Äquivalent: `MenuText.Status` (Länderpräsentation) |
 | `4E3A6A` | hWnd_PopulateWithCountryNames | `1001E2C0` | früher portiert |
-| `4E3A9C` | HExt_Unlimit2 | `1001DD80` | Äquivalent: keine Obergrenze |
-| `4E3F31` | HExt_Unlimit3 | `1001DD90` | Äquivalent: keine Obergrenze |
-| `4E412C` | HExt_Unlimit4 | `1001DDA0` | Äquivalent: keine Obergrenze |
-| `4E41A7` | HExt_Unlimit5 | `1001DDB0` | Äquivalent: keine Obergrenze |
+| `4E3A9C` | HTExt_Unlimit2 | `1001DD80` | Äquivalent: keine Obergrenze |
+| `4E3F31` | HTExt_Unlimit3 | `1001DD90` | Äquivalent: keine Obergrenze |
+| `4E412C` | HTExt_Unlimit4 | `1001DDA0` | Äquivalent: keine Obergrenze |
+| `4E41A7` | HTExt_Unlimit5 | `1001DDB0` | Äquivalent: keine Obergrenze |
 | `4FE782` | HouseClass_AI_BaseConstructionUpdate_PickPowerplant | `1001DDC0` | früher portiert |
 | `536438` | TauntCommandClass_Execute | `1001E290` | früher portiert (Länderpräsentation: File.Taunt) |
 | `553412` | LoadProgressMgr_Draw_LSFile | `1001DFD0` | früher portiert |
@@ -258,7 +258,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `51849A` | InfantryClass_ReceiveDamage_DeathAnim | `10025D60` | Rest: `DeathAnims=` Besitzer: Der Stock DeathAnims-Sprung ist nicht portiert (ruht im Einzelhandel) |
 | `518575` | InfantryClass_ReceiveDamage_InfantryVirus1 | `10025EF0` | portiert: NotHuman InfantryVirus-Besitzer, gleich |
 | `5185C8` | InfantryClass_ReceiveDamage_InfDeath | `10025DE0` | früher portiert |
-| `518698` | InfantryClass_ReceiveDamage_Anims | `10025D20` | portiert: InfantryExplode-Besitzer (`InfantryDeathPostlude::commit`) |
+| `518698` | InfantryClass_ReceiveDamage_Anims | `10025D20` | ported: InfantryExplode owner (`InfantryDeathPostlude::commit`) |
 | `5186F2` | InfantryClass_ReceiveDamage_Anims | `10025D20` | portiert: FlamingInfantry-Besitzer |
 | `518755` | InfantryClass_ReceiveDamage_Anims | `10025D20` | portiert: Stromschlag-Animationsbesitzer |
 | `5187BB` | InfantryClass_ReceiveDamage_Anims | `10025D20` | portiert: InfantryHeadPop-Besitzer |
@@ -283,7 +283,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `51E5BB` | InfantryClass_GetActionOnObject_MultiEngineerA | `10025540` | früher portiert |
 | `51E5E1` | InfantryClass_GetActionOnObject_MultiEngineerB | `10025550` | früher portiert |
 | `51E635` | InfantryClass_GetActionOnObject_EngineerOverFriendlyBuilding | `10025420` | früher portiert |
-| `51EB48` | InfantryClass_GetActionOnObject_IvanGrinder | `100254B0` | portiert: Ein Crazy Ivan über einen verbündeten Grinder antwortet auf Grind (Mission Eaten), es sei denn, die Force-Fire-Taste ist gedrückt (`context_order::ares_ivan_grinds`) |
+| `51EB48` | InfantryClass_GetActionOnObject_IvanGrinder | `100254B0` | ported: a Crazy Ivan over an allied Grinder answers Grind (mission Eaten) unless the force-fire key is down (`context_order::ares_ivan_grinds`) |
 | `5201CC` | InfantryClass_UpdatePanic_ProneWater | `100256F0` | portiert: keine Panikneigung am Strand/Wasser (`infantry_fear_turn`) |
 
 ### Infanterie/Hooks.Doggie.cpp <a id="infantryhooksdoggiecpp"></a>
@@ -308,7 +308,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
-| `43BE50` | BuildingClass_DTOR_HasAnySW | `10034980` | Äquivalent: Die Update_Owned_Supers des Destruktors verwenden bereits `provided_supers` (`world::lifecycle`) |
+| `43BE50` | BuildingClass_DTOR_HasAnySW | `10034980` | equivalent: the destructor's Update_Owned_Supers already uses `provided_supers` (`world::lifecycle`) |
 | `4463F0` | BuildingClass_Place_SuperWeaponAnimsA | `10034A60` | früher portiert |
 | `44656D` | BuildingClass_Place_SuperWeaponAnimsB | `10034AE0` | Äquivalent: überspringt die zweite Standardschleife (`open_super_weapon_anims`) |
 | `4468F4` | BuildingClass_Place_AnnounceSW | `100349D0` | früher portiert |
@@ -317,11 +317,11 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `451132` | BuildingClass_ProcessAnims_SuperWeaponsB | `10034B60` | Äquivalent: überspringt den zweiten Durchgang der Aktie |
 | `457630` | BuildingClass_SWAvailable | `10034BB0` | früher portiert |
 | `457690` | BuildingClass_SW2Available | `10034B70` | früher portiert |
-| `4AC20C` | DisplayClass_LeftMouseButtonUp | `10034BF0` | portiert: Wenn die Ares-Superwaffen eingeschaltet sind, benennt eine Ares-Aktion den bewaffneten Typ, eine Standardaktion benennt ihn nur, wenn es sich um `Action=` des bewaffneten Typs handelt, und alles andere benennt keinen (`commands::special_place_type`) |
+| `4AC20C` | DisplayClass_LeftMouseButtonUp | `10034BF0` | ported: with the Ares superweapons on, an Ares action names the armed type, a stock action names it only when it is the armed type's `Action=`, and anything else names none (`commands::special_place_type`) |
 | `4F9004` | HouseClass_Update_TrySWFire | `10034CD0` | früher portiert |
 | `4FAE72` | HouseClass_SWFire_PreDependent | `10034C90` | früher portiert |
-| `4FAF2A` | HouseClass_SWDefendAgainst_Aborted | `10034C70` | portiert: ein noch aufgeladener Super alarmiert kein Haus (`superweapon::fire`) |
-| `50CFAA` | HouseClass_PickOffensiveSWTarget | `10034C50` | portiert: Ein getarntes Rallye-Ziel wird ohne seine Anziehung übersprungen (`ai_fire::pick_best_rally_target`) |
+| `4FAF2A` | HouseClass_SWDefendAgainst_Aborted | `10034C70` | ported: a still-charged Super alerts no house (`superweapon::fire`) |
+| `50CFAA` | HouseClass_PickOffensiveSWTarget | `10034C50` | ported: a cloaked rally target is skipped without its draw (`ai_fire::pick_best_rally_target`) |
 | `653B3A` | RadarClass_GetMouseAction_CustomSWAction | `10034D00` | früher portiert |
 | `6A932B` | StripClass_GetTip_MoneySW | `10034F80` | Rest: Money SW Tooltip-Text (Präsentation) |
 | `6A99B7` | StripClass_Draw_SuperDarken | `10034EF0` | früher portiert |
@@ -340,7 +340,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `6CC0EA` | SuperClass_AnnounceQuantity | `10035070` | früher portiert |
 | `6CC2B0` | SuperClass_NameReadiness | `100356A0` | früher portiert |
 | `6CC390` | SuperClass_Launch | `100355C0` | früher portiert |
-| `6CEE96` | SuperWeaponTypeClass_FindIndex | `10035A20` | Äquivalent: Benutzerdefinierte SW `Type=` Namen werden im SuperWeaponType-Reader | aufgelöst
+| `6CEE96` | SuperWeaponTypeClass_FindIndex | `10035A20` | aufgelöst |
 | `6CEEB0` | SuperWeaponTypeClass_FindFirstOfAction | `100359A0` | Rest: Die Interkontinentalraketenkiste nimmt auch einen Ares-Nuke-Typ-SW auf (ruhend: Einzelhandels-NukeSpecial hat Action=Nuke) |
 | `6CEF84` | SuperWeaponTypeClass_GetAction | `10035A40` | früher portiert |
-| `6D49D1` | TacticalClass_Draw_TimerVisibility | `10035A80` | portiert: `SW.TimerVisibility` (`AresSuperWeaponPresentation`) durch IsTimerVisible `10032E80` (`sim::superweapon::ares_timer_visible`), gefragt vor den Timer-Leitungen (`app/presentation/super_timers.rs`) |
+| `6D49D1` | TacticalClass_Draw_TimerVisibility | `10035A80` | ported: `SW.TimerVisibility` (`AresSuperWeaponPresentation`) through IsTimerVisible `10032E80` (`sim::superweapon::ares_timer_visible`), asked before the timer lines (`app/presentation/super_timers.rs`) |

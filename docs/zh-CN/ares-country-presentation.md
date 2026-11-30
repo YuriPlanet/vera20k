@@ -17,13 +17,13 @@ lang: zh-CN
 
 |关键|效果|
 | --- | --- |
-| `File.Flag=` |每个`Game_GetFlagSurface`（`0x1001DCE0`，补丁站点`0x4E3562`，5字节）消费者的徽章表面：小冲突/LAN/WOL玩家和对手行，合作得分屏幕，外交行和加载进度行。库存 ID 保留 `usai.pcx` … `yrii.pcx` 和其他 ID `rani.pcx`。名称小写并缩减为 31 字节；空值保留当前文件，`none`/`<none>` 清除它，这会回答`0x4E3567` 处钩子的空表面分支，因此该行显示`rani.pcx`。 HouseType 数组外部的国家/地区索引（观察者或随机行）将选股链保持在`0x4E3579`。 |
-| `MenuText.Status=` |国家/地区下拉列表中的状态帮助 CSF 键。库存ID保留`STT:PlayerSide*`；其他ID保留`GUI:Unknown`。 |
-| `File.Taunt=` |嘲讽路径（31 字节；`none` 清除它），用 `~~`（Ares 文档）或 `%02i`（库存默认值）替换为两位数的嘲讽编号。 |
-| `ListIndex=` |下拉位置；领带保持`[Countries]`秩序。负值会隐藏该行。默认 100。
-| `RandomSelectionWeight=` |人类“随机”国家权重。默认 1。
+| `File.Flag=` | 每个`Game_GetFlagSurface`（`0x1001DCE0`，补丁站点`0x4E3562`，5字节）消费者的徽章表面：小冲突/LAN/WOL玩家和对手行，合作得分屏幕，外交行和加载进度行。库存 ID 保留 `usai.pcx` … `yrii.pcx` 和其他 ID `rani.pcx`。名称小写并缩减为 31 字节；空值保留当前文件，`none`/`<none>` 清除它，这会回答`0x4E3567` 处钩子的空表面分支，因此该行显示`rani.pcx`。 HouseType 数组外部的国家/地区索引（观察者或随机行）将选股链保持在`0x4E3579`。 |
+| `MenuText.Status=` | 国家/地区下拉列表中的状态帮助 CSF 键。库存ID保留`STT:PlayerSide*`；其他ID保留`GUI:Unknown`。 |
+| `File.Taunt=` | 嘲讽路径（31 字节；`none` 清除它），用 `~~`（Ares 文档）或 `%02i`（库存默认值）替换为两位数的嘲讽编号。 |
+| `ListIndex=` | 下拉位置；领带保持`[Countries]`秩序。负值会隐藏该行。默认 100。 |
+| `RandomSelectionWeight=` | 人类“随机”国家权重。默认 1。 |
 | `AIRandomSelectionWeight=` | AI“随机”国家权重。可选：在读取设置它之前，AI 行使用 `RandomSelectionWeight`。 `ParentCountry` 不会复制它。 |
-| `File.ObserverFlag=`、`File.ObserverBackground=`、`File.ObserverFlagAltPalette=` |保留观察者地带艺术。它唯一的消费者是`StripClass_Draw_DrawObserverBackground @ 0x6AA0CA`和`StripClass_Draw_DrawObserverFlag @ 0x6AA164`； VERA 的观察带 (`app::presentation::observer_strip`) 尚未读取它。 |
+| `File.ObserverFlag=`, `File.ObserverBackground=`, `File.ObserverFlagAltPalette=` | Retained observer-strip art. Its only consumers are `StripClass_Draw_DrawObserverBackground @ 0x6AA0CA` and `StripClass_Draw_DrawObserverFlag @ 0x6AA164`; VERA's observer strip (`app::presentation::observer_strip`) does not read it yet. |
 
 `ParentCountry=` 在主规则块 (`0x1001C770`) 读取子级的 `File.*` 和 `MenuText.Status` 键后运行一次性副本 (`0x1001BDC0`)，因此父级的旗帜、状态、嘲讽和观察者艺术会覆盖它们。只有复制后读取的公共密钥（`RandomSelectionWeight`、`AIRandomSelectionWeight`、`ListIndex`）覆盖它； `ListIndex` 成为父级 + 1，除非子级设置它。相同的副本适用于加载屏幕字段。
 

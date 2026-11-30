@@ -41,7 +41,7 @@ lang: zh-CN
 | `watch` / `renew_watch` / `unwatch` | `{match_id}` ([Watching](#watching)) |
 | `map_upload` | `{digest,byte_length,offset,data,resource?}` |
 | `chat` | `{text,to:[name],action,visit?}` |
-| `ping` | `{}`（接受并忽略；仅较旧的游戏发送）|
+| `ping` | `{}`（接受并忽略；仅较旧的游戏发送） |
 | `locales` | `{names:[name]}` |
 | `set_locale` | `{locale}` |
 | `buddies` | `{}` |
@@ -227,12 +227,12 @@ WatchGrant 是`{address,ticket,packet_key,payload_key,ordering_certificate}`。�
 |字节 |意义|
 |---|---|
 | 0–3 | ASCII `VFO1` |
-| 4–19 |按名册字节顺序匹配 UUID |
+| 4–19 | 按名册字节顺序匹配 UUID |
 | 20–51 | 20–51整个签名名单（包括其包装）的 SHA-256 |
 | 52 | 52主页在该名册中的索引 |
 | 53 | 53 0 表示正常排序关闭，1 表示已确认的联合失败 |
-| 54–61 |发布时间（以 Unix 秒为单位，小端字节序） |
-| 62–93 |该家庭的票证密钥下的 HMAC-SHA256，通过 `VERA20k relay federation outcome v1\0` 后跟字节 0–61 |
+| 54–61 | 发布时间（以 Unix 秒为单位，小端字节序） |
+| 62–93 | 该家庭的票证密钥下的 HMAC-SHA256，通过 `VERA20k relay federation outcome v1\0` 后跟字节 0–61 |
 
 大厅返回204以获取已接受的收据，包括相同的重试。主场只能报告一场比赛的一个结果。冲突报告收到 409。中继在 7 天内重试网络故障、408、429 或服务器错误。端点不需要玩家凭证。球员的断线、让步、质量报告或未完成比赛不能确定基础设施故障。
 

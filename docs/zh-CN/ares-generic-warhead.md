@@ -62,12 +62,12 @@ SuperWeapon=ExampleStrike
 
 | ra2-mono 源 |锈适应|
 | --- | --- |
-| `TryParseTargetMask`、`TryParseHouseMask` |替换为 Ares 自己的读者（`0x10034430`、`0x100341D0`）：`TargetMask::read_ares`、`HouseMask::read_ares` |
+| `TryParseTargetMask`, `TryParseHouseMask` | Replaced by Ares's own readers (`0x10034430`, `0x100341D0`): `TargetMask::read_ares`, `HouseMask::read_ares` |
 | `Evaluate` 及其输入/结果类型 | `evaluate_target`;相同顺序的地形/内容/房屋/寿衣/范围门，输入拒绝原因 |
 | `ResolveSuperweaponLaunchSites` | VERA保留房屋建筑清单和共享运行状态查询；没有复制 OOP/ECS 桥 |
-| `EvaluateSuperweaponTargetPreflight` |只读占用、联盟和雾观测；同一扇门服务于光标、命令和人工智能 |
-| `TryQueueSupportWarheadSuperweapon` |现有 VERA 同步区域损坏所有者、有效负载验证和源头归属 |
-| GenericWarhead 房屋过滤器回归 |普通 HP 伤害替代 ra2-mono 的 AttachEffect 观察；目标要求永远不会取代弹头过滤器|
+| `EvaluateSuperweaponTargetPreflight` | 只读占用、联盟和雾观测；同一扇门服务于光标、命令和人工智能 |
+| `TryQueueSupportWarheadSuperweapon` | 现有 VERA 同步区域损坏所有者、有效负载验证和源头归属 |
+| GenericWarhead 房屋过滤器回归 | 普通 HP 伤害替代 ra2-mono 的 AttachEffect 观察；目标要求永远不会取代弹头过滤器 |
 
 有意的边界/适应：
 

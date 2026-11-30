@@ -69,9 +69,9 @@ Die Include- und Vererbungsdurchquerung wurde von **baixiong443**s ra2-mono `Ini
 | native Quelle | VERA-Adaption |
 | --- | --- |
 | Ares.dll `CCINIClass_ReadCCFile1`/`2` Hooks (gamemd `0x474200`/`0x474314`, `ReadCCFile` `0x4741F0`) | Ares-Dialekt in `rules/ini_directives.rs`: ein Spaziergang über die gemeinsam genutzte Liste gespeicherter Befehl, Überspringen einmal pro Root-Ladevorgang, Überspringen fehlender Dateien, Zusammenführen nach dem Laden |
-| Ares `INIClass::GetKeyCount` `0x526960`, `GetKeyName` `0x526CC0`, `ReadString` `0x528A10` | `IniSection::physical_entries` walk plus `read_name` mit der nativen `0x80` Pufferkapazität |
+| Ares `INIClass::GetKeyCount` `0x526960`, `GetKeyName` `0x526CC0`, `ReadString` `0x528A10` | `IniSection::physical_entries` walk plus `read_name` with the native `0x80` buffer capacity |
 | Phobos `src/Misc/Hooks.INIInheritance.cpp` (`CCINIClass_Load_Inheritance` `0x474230`) | Phobos-Dialekt: `$Include`, `SavedIncludes` einmal pro Datei, schwerwiegende fehlende Datei, nach dem Laden zusammenführen |
-| Phobos `src/Phobos.cpp` `-Include` (`0x474200`/`0x474314` wiederhergestellt) | Das `$Include` eines Dokuments übernimmt das `[#include]`; ausgewählt von `DirectiveOptions::production` |
+| Phobos `src/Phobos.cpp` `-Include` (`0x474200`/`0x474314` wiederhergestellt) | A document's `$Include` takes over from its `[#include]`; selected by `DirectiveOptions::production` |
 | ra2-mono `IniFile.cs` (`InheritFromParent`, `DirectiveTraversal`), `IniDirectiveProcessingOptions.cs` | `$Inherits` Richtlinie, strukturierte Diagnose, strikter Modus und die VERA-Tiefen-/Arbeitsgrenzen |
 | `Ra2.Tests/IniDirectiveTests.cs` | `rules/ini_directives_tests.rs`, plus VERA VFS, typisierte Verarbeitung, Zuordnung, Hash und Wiederherstellung von Regressionen |
 

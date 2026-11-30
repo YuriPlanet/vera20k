@@ -47,16 +47,16 @@ Place 钩子（`0x445F80` / `100100B0`，在 `Simulation::grand_opening` 的入�
 
 ## 钩子和残差 <a id="hooks-and-residuals"></a>
 
-|钩| Ares.dll |名称 |处置 |
+| 钩 | Ares.dll | 名称 |处置 |
 |---|---|---|---|
-| `0x5198AD` | `100498D0` | InfantryClass_UpdatePosition_EnteredGrinder | 步兵类别_UpdatePosition_EnteredGrinder |移植：`reverse_engineering` |
-| `0x73A1BC` | `1004C460` | UnitClass_UpdatePosition_EnteredGrinder | UnitClass_UpdatePosition_EnteredGrinder |移植：`reverse_engineering` |
-| `0x4D9EBD` | `10048FD0` | FootClass_CanBeSold_SellUnit |移植：`production::foot_can_be_sold` |
-| `0x4D9EE1` | `1005CA30` | FootClass_CanBeSold_Dock | 脚类_CanBeSold_Dock |移植：`production::foot_can_be_sold` |
-| `0x6929FC` | `10057E70` | DisplayClass_ChooseAction_CanSell | DisplayClass_ChooseAction_CanSell |移植：单位/飞机臂；建筑手臂就是标准答案|
-| `0x43FD2C` | `100146E0` | BuildingClass_Update_ProduceCash |移植：`credit_income::produce_cash_step` |
-| `0x4482BD` | `10013D40` | BuildingClass_ChangeOwnership_ProduceCash | 建筑类别_更改所有权_ProduceCash |移植：`credit_income::produce_cash_on_owner_change` |
-| `0x445F80` | `100100B0` | BuildingClass_Place (UpdateSecretLab `10013700`) |移植：`secret_lab::ares_update_secret_lab` |
+| `0x5198AD` | `100498D0` | InfantryClass_UpdatePosition_EnteredGrinder | 移植：`reverse_engineering` |
+| `0x73A1BC` | `1004C460` | UnitClass_UpdatePosition_EnteredGrinder | 移植：`reverse_engineering` |
+| `0x4D9EBD` | `10048FD0` | FootClass_CanBeSold_SellUnit | ported: `production::foot_can_be_sold` |
+| `0x4D9EE1` | `1005CA30` | FootClass_CanBeSold_Dock | ported: `production::foot_can_be_sold` |
+| `0x6929FC` | `10057E70` | DisplayClass_ChooseAction_CanSell | 移植：单位/飞机臂；建筑手臂就是标准答案 |
+| `0x43FD2C` | `100146E0` | BuildingClass_Update_ProduceCash | ported: `credit_income::produce_cash_step` |
+| `0x4482BD` | `10013D40` | BuildingClass_ChangeOwnership_ProduceCash | ported: `credit_income::produce_cash_on_owner_change` |
+| `0x445F80` | `100100B0` | BuildingClass_Place (UpdateSecretLab `10013700`) | ported: `secret_lab::ares_update_secret_lab` |
 
 残差：
 

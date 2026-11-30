@@ -38,29 +38,29 @@ Vehicles=TRUCKA,TRUCKB,COP,EUROC,SUVW,SUVB,FTRK,AMBU
 
 ## 挂钩 <a id="hooks"></a>
 
-|钩| Ares.dll |名称 |处置 |
+| 钩 | Ares.dll | 名称 |处置 |
 |---|---|---|---|
-| `0x545904` | `1006A920` | IsometricTileTypeClass_CreateFromINIList_MediansFix | IsometricTileTypeClass_CreateFromINIList_MediansFix | IsometricTileTypeClass_CreateFromINIList_MediansFix移植：`map/theater.rs` `medians_ordinal` |
-| `0x58FA51` | `1006ADB0` | RMG_PlaceWEBridge |移植：`rmg/phases/bridge_deck.rs` `unvalidated_axis` |
-| `0x58FE7B` | `1006AD90` | RMG_PlaceNSBridge | RMG_PlaceNSBridge |移植：相同 |
-| `0x58FBDD` | `1006AD50` | RMG_FixPavedRoadEnd_Bridges_East | RMG_FixPavedRoadEnd_Bridges_East | RMG_FixPavedRoadEnd_Bridges_East移植：`bridge_deck.rs` `stamp_end` |
-| `0x58FCC6` | `1006AD80` | RMG_FixPavedRoadEnd_Bridges_West | RMG_FixPavedRoadEnd_Bridges_West |移植：相同 |
-| `0x59000E` | `1006AD60` | RMG_FixPavedRoadEnd_Bridges_North | RMG_FixPavedRoadEnd_Bridges_North |移植：相同 |
-| `0x5900F7` | `1006AD70` | RMG_FixPavedRoadEnd_Bridges_South | RMG_FixPavedRoadEnd_Bridges_South |移植：相同 |
-| `0x596786` | `1006A9C0` | MapSeedClass_DialogFunc_SurpriseMe | MapSeedClass_DialogFunc_SurpriseMe |移植：`rmg/randomize.rs` `randomize_from_combos` |
-| `0x596C81` | `1006A940` | MapSeedClass_DialogFunc_GetData | MapSeedClass_DialogFunc_GetData |移植：盒子是`RmgOptions::urban_areas`本身（`toggle_urban_areas`）|
-| `0x5971EA` | `1006A980` | MapSeedClass_DialogFunc_SetData | MapSeedClass_DialogFunc_SetData |移植：相同；对话框绘制字段 |
-| `0x596FFE` | `1006ACF0` | RMG_EnableArchipelago |移植：`ui/skirmish_shell/state/random_map_setup.rs` 列表 |
-| `0x5970EA` | `1006AD10` | RMG_EnableDesert | RMG_EnableDesert |移植：相同 |
-| `0x5982D5` | `1006ABF0` | MapSeedClass_LoadFromINI | MapSeedClass_LoadFromINI | MapSeedClass_LoadFromINI移植：`rmg/settings.rs`，锁存于`app/frontend/skirmish_session.rs` |
+| `0x545904` | `1006A920` | IsometricTileTypeClass_CreateFromINIList_MediansFix | IsometricTileTypeClass_CreateFromINIList_MediansFix移植：`map/theater.rs` `medians_ordinal` |
+| `0x58FA51` | `1006ADB0` | RMG_PlaceWEBridge | 移植：`rmg/phases/bridge_deck.rs` `unvalidated_axis` |
+| `0x58FE7B` | `1006AD90` | RMG_PlaceNSBridge | 移植：相同 |
+| `0x58FBDD` | `1006AD50` | RMG_FixPavedRoadEnd_Bridges_East | RMG_FixPavedRoadEnd_Bridges_East移植：`bridge_deck.rs` `stamp_end` |
+| `0x58FCC6` | `1006AD80` | RMG_FixPavedRoadEnd_Bridges_West | 移植：相同 |
+| `0x59000E` | `1006AD60` | RMG_FixPavedRoadEnd_Bridges_North | 移植：相同 |
+| `0x5900F7` | `1006AD70` | RMG_FixPavedRoadEnd_Bridges_South | 移植：相同 |
+| `0x596786` | `1006A9C0` | MapSeedClass_DialogFunc_SurpriseMe | 移植：`rmg/randomize.rs` `randomize_from_combos` |
+| `0x596C81` | `1006A940` | MapSeedClass_DialogFunc_GetData | Ported: the box is `RmgOptions::urban_areas` itself (`toggle_urban_areas`) |
+| `0x5971EA` | `1006A980` | MapSeedClass_DialogFunc_SetData | 移植：相同；对话框绘制字段 |
+| `0x596FFE` | `1006ACF0` | RMG_EnableArchipelago | 移植：`ui/skirmish_shell/state/random_map_setup.rs` 列表 |
+| `0x5970EA` | `1006AD10` | RMG_EnableDesert | 移植：相同 |
+| `0x5982D5` | `1006ABF0` | MapSeedClass_LoadFromINI | MapSeedClass_LoadFromINI移植：`rmg/settings.rs`，锁存于`app/frontend/skirmish_session.rs` |
 | `0x598FB8` | `1006ABD0` | MapSeedClass_Generate_UrbanAreas | MapSeedClass_Generate_UrbanAreas移植：`rmg/pipeline.rs` 阶段`UrbanAreas`、`rmg/phases/urban_areas.rs` `run` |
-| `0x5A5C6A` | `1006AA90` | MapSeedClass_Generate_PlacePavedRoads_RoadEndNE | MapSeedClass_Generate_PlacePavedRoads_RoadEndNE |移植：`urban_areas.rs` `place_paved_roads` |
-| `0x5A5D6F` | `1006AAC0` | MapSeedClass_Generate_PlacePavedRoads_RoadEndSW | MapSeedClass_Generate_PlacePavedRoads_RoadEndSW |移植：相同 |
-| `0x5A5F6A` | `1006AAA0` | MapSeedClass_Generate_PlacePavedRoads_RoadEndNW | MapSeedClass_Generate_PlacePavedRoads_RoadEndNW |移植：`urban_areas.rs` `place_north_south_road` |
-| `0x5A6464` | `1006AAB0` | MapSeedClass_Generate_PlacePavedRoads_RoadEndSE |移植：相同 |
-| `0x5A65CA` | `1006ABA0` | MapSeedClass_Generate_PlaceUrbanStructures_Start | MapSeedClass_Generate_PlaceUrbanStructures_Start |移植：`urban_areas.rs` `place_structures` |
-| `0x5A6619` | `1006AB70` | MapSeedClass_Generate_PlaceUrbanStructures_Loop | MapSeedClass_Generate_PlaceUrbanStructures_Loop |移植：相同 |
-| `0x5A66B0` | `1006AB90` | MapSeedClass_Generate_PlaceUrbanStructures_SanityCheck | MapSeedClass_Generate_PlaceUrbanStructures_SanityCheck |移植：相同 |
+| `0x5A5C6A` | `1006AA90` | MapSeedClass_Generate_PlacePavedRoads_RoadEndNE | 移植：`urban_areas.rs` `place_paved_roads` |
+| `0x5A5D6F` | `1006AAC0` | MapSeedClass_Generate_PlacePavedRoads_RoadEndSW | 移植：相同 |
+| `0x5A5F6A` | `1006AAA0` | MapSeedClass_Generate_PlacePavedRoads_RoadEndNW | 移植：`urban_areas.rs` `place_north_south_road` |
+| `0x5A6464` | `1006AAB0` | MapSeedClass_Generate_PlacePavedRoads_RoadEndSE | 移植：相同 |
+| `0x5A65CA` | `1006ABA0` | MapSeedClass_Generate_PlaceUrbanStructures_Start | 移植：`urban_areas.rs` `place_structures` |
+| `0x5A6619` | `1006AB70` | MapSeedClass_Generate_PlaceUrbanStructures_Loop | 移植：相同 |
+| `0x5A66B0` | `1006AB90` | MapSeedClass_Generate_PlaceUrbanStructures_SanityCheck | 移植：相同 |
 | `0x5A6998` | `1006AAD0` | MapSeedClass_Generate_PlaceUrbanFoots | MapSeedClass_Generate_PlaceUrbanFoots移植：`urban_areas.rs` `place_foots` |
 
 `0x5FED00` (OverlayTypeClass_GetRadarColor, `1006ACC0`) 不是该链的一部分；参见[remaining work](ares-remaining.md)。

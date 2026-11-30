@@ -22,16 +22,16 @@ Locomotor=Drive                ; instead of {4A58CF27-E899-11EC-B909-0800200C9A6
 
 |别名 |运动类|
 | --- | --- |
-| `Drive` |标准地面车辆（地面移动基线）|
-| `Mech` |地面运动逐渐转向和单元中心台阶|
-| `Walk` |步兵地面运动|
-| `Hover` |悬停车辆（机器人坦克、悬停多管火箭炮）|
-| `Rocket` |衍生导弹（V3、无畏舰）|
-| `Fly` |真正的飞机（鹞式）|
-| `Teleport` |计时机芯（即时搬迁）|
-| `Jumpjet` |跳跃式喷气机悬停飞行（Rocketeer，基洛夫），而不是`Fly` |
-| `Ship` |海军舰艇 |
-| `Tunnel` |地下运动 (`TunnelLocomotionClass`, [ares-subterranean.md](ares-subterranean.md)) |
+| `Drive` | 标准地面车辆（地面移动基线） |
+| `Mech` | 地面运动逐渐转向和单元中心台阶 |
+| `Walk` | 步兵地面运动 |
+| `Hover` | 悬停车辆（机器人坦克、悬停多管火箭炮） |
+| `Rocket` | 衍生导弹（V3、无畏舰） |
+| `Fly` | 真正的飞机（鹞式） |
+| `Teleport` | 计时机芯（即时搬迁） |
+| `Jumpjet` | 跳跃式喷气机悬停飞行（Rocketeer，基洛夫），而不是`Fly` |
+| `Ship` | 海军舰艇 |
+| `Tunnel` | 地下运动 (`TunnelLocomotionClass`, [ares-subterranean.md](ares-subterranean.md)) |
 
 带括号的 CLSID 保持不变，并且带括号的值永远不会被视为别名。 DropPod 没有 VERA 移动类型，因此它的别名和 CLSID 都解析为空。 `Chrono` 不是别名；它保留 Teleport 构造函数种子。
 

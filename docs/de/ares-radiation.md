@@ -21,6 +21,6 @@ Ein Spiel, das Ares spielt, behält also die Einzelhandelsstrahlungsbesitzer (`s
 
 | gamemd-Hook | Ares.dll | Name | Disposition |
 | --- | --- | --- | --- |
-| `0x65B5FB` | `10056DB0` | RadSiteClass_Radiate_UnhardcodeSnow | portiert: `RadSite::activate_light` überspringt den Snow-Theater-Rot/Blau-128-Austausch, wenn das Spiel Ares | spielt
+| `0x65B5FB` | `10056DB0` | RadSiteClass_Radiate_UnhardcodeSnow | ported: `RadSite::activate_light` skips the snow-theater red/blue -128 substitution when the game plays Ares |
 
 Rückstände: keine im Umfang. Die aufgeführten Schlüssel haben in Ares 3.0 keine Wirkung.

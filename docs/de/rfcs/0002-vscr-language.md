@@ -47,7 +47,7 @@ Die Karte kann auch ein Segment mit demselben Namen schreiben, `File=` ist relat
 | Geben Sie | ein Darstellung | Semantik |
 |---|---|---|
 | `int` | i64 | Zweierkomplement, Umbruch bei Überlauf (OK, keine Panik) |
-| `Fixed` | `SimFixed` (I16F16, siehe `util::fixed_math`) | Simulation Fixpunkt; Multiplikation und Division verwenden die vorhandene Verpackung und Rundung dieses Moduls, Überlaufsättigung |
+| `Fixed` | `SimFixed`（I16F16，见 `util::fixed_math`） | Simulation Fixpunkt; Multiplikation und Division verwenden die vorhandene Verpackung und Rundung dieses Moduls, Überlaufsättigung |
 | `bool` | 1 Bit | `true` / `false` |
 | `Unit` `House` `Cell` `Type` `Weapon` | i64-Handle mit Generation | Kann `null` sein; Vergleich verwendet nur `==`/`!=` |
 | `string` | Index der Symboltabelle | Nur Name und Aufforderungstext, nicht an Berechnung oder Zusammenfügung beteiligt |
@@ -103,16 +103,16 @@ Der Name und die Unterschrift jedes Handlers sind festgelegt; Schreiben nicht im
 
 | Handler | Parameter | Website aufrufen | Bemerkungen |
 |---|---|---|---|
-| `OnScenarioStart` | — | Nach dem Laden der Szene und vor dem ersten Bild | Global/Flag | initialisieren
+| `OnScenarioStart` | — | Nach dem Laden der Szene und vor dem ersten Bild | initialisieren |
 | `OnFrame` | — | Ende der Modulphase, jeder `Stride` Frame | Standard 15 (1 Sekunde); Führen Sie nur Dinge aus, die sich auf „Objekte beziehen, die sich auf diesen Frame beziehen“ |
 | `OnWeaponFire` | `Unit firer, Unit target, Type weapon` | Nach dem Brennen und Absenden | Das Ergebnis ist wirksam |
 | `OnDamage` | `Unit victim, int amount, Unit attacker` | Nach Verletzungseinreichung | Schreibgeschützte Benachrichtigung |
 | `decide int OnTakeDamage` | `Unit victim, int amount, Unit attacker, Type warhead` | Vor Schadensmeldung synchronisieren | Zurück zum endgültigen Blutabzug, eingeklemmt in `0..2*amount` |
-| `OnObjectDied` | `Unit victim, Unit killer` | Unterwerfung nach dem Tod | `killer` kann `null` | sein
-| `OnBuilt` | `Unit building, House owner` | Nachdem der Bau abgeschlossen und eingereicht wurde | |
-| `OnUnitComplete` | `Unit unit, House owner` | Nach Auslieferung des Geräts ab Werk | |
-| `decide bool OnProductionAllowed` | `House house, Type type` | Ermittlung der Produktionslizenz, Synchronisierung | `false` bedeutet Ablehnung, die Engine wird sie wie gewohnt ablehnen und das Konto | aufzeichnen
-| `OnSuperWeaponReady` | `House house, Type sw` | Nachdem Chaowu fertig und eingereicht ist | |
+| `OnObjectDied` | `Unit victim, Unit killer` | Unterwerfung nach dem Tod | `killer` 可为 `null` |
+| `OnBuilt` | `Unit building, House owner` | 建筑完成提交后 |  |
+| `OnUnitComplete` | `Unit unit, House owner` | 单位出厂提交后 |  |
+| `decide bool OnProductionAllowed` | `House house, Type type` | Ermittlung der Produktionslizenz, Synchronisierung | aufzeichnen |
+| `OnSuperWeaponReady` | `House house, Type sw` | 超武就绪提交后 |  |
 
 Timing-Regeln (im Einklang mit dem Wasm-Modul, um zukünftige Konflikte zwischen den beiden Semantiksätzen zu vermeiden):
 

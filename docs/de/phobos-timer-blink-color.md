@@ -24,7 +24,7 @@ Der Wert ist ein `[Colors]`-Eintragsname, der wie `ColorScheme::FindIndex` ohne 
 | --- | --- |
 | ein Name in `[Colors]` | die blinkende Zeit wird in der Farbe dieses Eintrags gedruckt |
 | abwesend, leer oder ein Name, über den kein Eintrag | verfügt die Wahl der vorherigen Ebene, sonst der dritte Eintrag |
-| `none` oder `<none>` | Schema -1 (siehe Residuen) |
+| `none` or `<none>` | Schema -1 (siehe Residuen) |
 
 Jede Regelebene löst den Namen beim Lesen anhand der bisher geladenen `[Colors]`-Einträge auf, einschließlich der eigenen dieser Ebene. Eine spätere Ebene, die keinen Eintrag benennt, behält die frühere Auswahl bei.
 

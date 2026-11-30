@@ -39,7 +39,7 @@ DontScore=yes              ; ... as does any DontScore/Insignificant type
 
 | Haken | Ares.dll | Name | Disposition |
 |---|---|---|---|
-| (Helfer) | `10076660` | Helfer::Alex::getCellSpreadItems | portiert: der In-Air-FootClass-Pass und die Halbdistanz |
+| (Helfer) | `10076660` | Helpers::Alex::getCellSpreadItems | portiert: der In-Air-FootClass-Pass und die Halbdistanz |
 | (Helfer) | `10062980` | EMPulse::EnableEMPEffect2 | portiert: Team-, Neuauswahl-, Spawn- und Slave-Updates |
 | (Helfer) | `10062650` | EMPulse::DisableEMPEffect2 | portiert: Spawn- und Slave-Updates; Seine Fußwiederherstellung ist der Besitzer des EMP-Schwanzes |
 | (Helfer) | `10063070` | EMPulse::updateSpawnManager | portiert |
@@ -48,10 +48,10 @@ DontScore=yes              ; ... as does any DontScore/Insignificant type
 | `4D98C0` | `10049080` | FootClass_Destroyed | portiert |
 | `44D760` | `10013F10` | BuildingClass_Destroyed_UnitLost | portiert |
 | `44266B` | `10014520` | BuildingClass_ReceiveDamage_Destroyed | portiert |
-| `51E748` | `10049710` | InfantryClass_GetActionOnObject_NoSelfGuardArea | portiert: `Simulation::infantry_healer_guards_itself` |
+| `51E748` | `10049710` | InfantryClass_GetActionOnObject_NoSelfGuardArea | ported: `Simulation::infantry_healer_guards_itself` |
 | `687C16` | `100677B0` | CanMakeStuffUps Regeln für die Randomisierung | portiert: Werte zeichnen und speichern; Verbraucher Rest, unten |
 | `55AFB3` | `100680F0` | LogicClass_Update_1000 | portiert |
-| `6FFEC0` | `10056D30` | TechnoClass_GetActionOnObject_IvanBombsA | portiert: `Simulation::bomb_detonate_action`, vor den Berserker- und Warp-Ausgängen gefragt ([ares-ivan-bomb-abductor.md](ares-ivan-bomb-abductor.md)) |
+| `6FFEC0` | `10056D30` | TechnoClass_GetActionOnObject_IvanBombsA | ported: `Simulation::bomb_detonate_action`, asked ahead of the berserk and warp exits ([ares-ivan-bomb-abductor.md](ares-ivan-bomb-abductor.md)) |
 
 ## Reste <a id="residuals"></a>
 

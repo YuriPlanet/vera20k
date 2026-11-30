@@ -69,9 +69,9 @@ JSON 报告根和依赖项身份、诊断、物理和唯一部分计数、新提
 |原生来源 | VERA改编|
 | --- | --- |
 | Ares.dll `CCINIClass_ReadCCFile1`/`2` 钩子 (gamemd `0x474200`/`0x474314`, `ReadCCFile` `0x4741F0`) | `rules/ini_directives.rs` 中的 Ares 方言：遍历共享存储顺序列表、跳过每个根加载一次、跳过丢失文件、加载后合并 |
-|Ares `INIClass::GetKeyCount` `0x526960`、`GetKeyName` `0x526CC0`、`ReadString` `0x528A10` | `IniSection::physical_entries`步行加上`read_name`与本机`0x80`缓冲能力|
-|Phobos `src/Misc/Hooks.INIInheritance.cpp` (`CCINIClass_Load_Inheritance` `0x474230`) | Phobos 方言：`$Include`、`SavedIncludes` 每个文件一次、致命丢失文件、加载后合并 |
-|Phobos `src/Phobos.cpp` `-Include` (`0x474200`/`0x474314` 已恢复) |文档的`$Include` 接管其`[#include]`；由`DirectiveOptions::production`选择 |
+| Ares `INIClass::GetKeyCount` `0x526960`, `GetKeyName` `0x526CC0`, `ReadString` `0x528A10` | `IniSection::physical_entries` walk plus `read_name` with the native `0x80` buffer capacity |
+| Phobos `src/Misc/Hooks.INIInheritance.cpp` (`CCINIClass_Load_Inheritance` `0x474230`) | Phobos 方言：`$Include`、`SavedIncludes` 每个文件一次、致命丢失文件、加载后合并 |
+| Phobos `src/Phobos.cpp` `-Include` (`0x474200`/`0x474314` 已恢复) | A document's `$Include` takes over from its `[#include]`; selected by `DirectiveOptions::production` |
 | ra2-单声道 `IniFile.cs` (`InheritFromParent`, `DirectiveTraversal`), `IniDirectiveProcessingOptions.cs` | `$Inherits` 策略、结构化诊断、严格模式和 VERA 深度/工作限制 |
 | `Ra2.Tests/IniDirectiveTests.cs` | `rules/ini_directives_tests.rs`，加上 VERA VFS、类型化处理、映射、散列和恢复回归 |
 

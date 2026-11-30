@@ -73,18 +73,18 @@ Message.SilosNeeded=MSG:Silos  ; read; its print is a client residual
 
 ## 钩子配置 <a id="hook-dispositions"></a>
 
-|钩| Ares.dll |名称 |处置 |
+| 钩 | Ares.dll | 名称 |处置 |
 |---|---|---|---|
-| `489270` | `10050DD0` | CellChainReact |移植 (`ares_cell_chain_react`) |
-| `48964F` | `10051000` | DamageArea_ChainReaction |移植 (`ares_area_damage_chain_reaction`) |
-| `739F21` | `1004C530` | UnitClass_UpdatePosition_Visceroid | UnitClass_UpdatePosition_Visceroid |残差：需要库存内脏AI |
-| `4F9610` | `10024290` | HouseClass_GiveTiberium_Storage | 住宅类_GiveTiberium_Storage |移植（`give_tiberium`，`tiberium_gift`）|
-| `73E4A2` | `10024BC0` | UnitClass_Mi_Unload_Storage | UnitClass_Mi_Unload_Storage |移植 (`ares_deposit_tiberium`) |
-| `522D75` | `10024B60` | InfantryClass_Slave_UnloadAt_Storage | 步兵类_Slave_UnloadAt_Storage |移植 (`ares_deposit_tiberium`) |
+| `489270` | `10050DD0` | CellChainReact | 移植 (`ares_cell_chain_react`) |
+| `48964F` | `10051000` | DamageArea_ChainReaction | 移植 (`ares_area_damage_chain_reaction`) |
+| `739F21` | `1004C530` | UnitClass_UpdatePosition_Visceroid | 残差：需要库存内脏AI |
+| `4F9610` | `10024290` | HouseClass_GiveTiberium_Storage | 移植（`give_tiberium`，`tiberium_gift`） |
+| `73E4A2` | `10024BC0` | UnitClass_Mi_Unload_Storage | 移植 (`ares_deposit_tiberium`) |
+| `522D75` | `10024B60` | InfantryClass_Slave_UnloadAt_Storage | 移植 (`ares_deposit_tiberium`) |
 | `441B30` | `10023DA0` | BuildingClass_Destroy_Refinery | 建筑类_销毁_炼油厂移植 (`ares_destroy_refinery_storage`) |
-| `4F8C23` | `10024AE0` | HouseClass_Update_SilosNeededEVA |插口EVA线；消息打印剩余（客户端）|
-| `44D755` | `10013FD0` | BuildingClass_GetPipFillLevel_Tiberium | BuildingClass_GetPipFillLevel_Tiberium | BuildingClass_GetPipFillLevel_Tiberium剩余：存储点数（客户端）|
-| `709B4E` | `100148B0` | TechnoClass_DrawPipscale_SkipSkipTiberium | TechnoClass_DrawPipscale_SkipSkipTiberium |剩余：存储点数（客户端）|
+| `4F8C23` | `10024AE0` | HouseClass_Update_SilosNeededEVA | 插口EVA线；消息打印剩余（客户端） |
+| `44D755` | `10013FD0` | BuildingClass_GetPipFillLevel_Tiberium | BuildingClass_GetPipFillLevel_Tiberium剩余：存储点数（客户端） |
+| `709B4E` | `100148B0` | TechnoClass_DrawPipscale_SkipSkipTiberium | 剩余：存储点数（客户端） |
 
 ## 未涵盖 <a id="not-covered"></a>
 

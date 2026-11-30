@@ -83,24 +83,24 @@ Ares 是否参加比赛由相同的数据决定：规则、模式和地图、所
 
 |责任|权威业主|
 |---|---|
-|待定和计划的模拟命令、本机事件调度 | `sim::command_queue`、`sim::world::network_commands` |
-|事件压缩/解压缩和持久缓存 | `net::event_packet` |
-|数据包构建、累积计数和对等帧进度 | `net::command_exchange` |
-|共享可靠的发送队列、重传和响应时间历史记录`net::reliable` |
-|全球申请信息准入、致谢和退出 | `net::global` |
-| UDP 套接字、数据报校验和、保留的原始发送尝试和客户端中继路由（会话、续订、离开、缺勤释放、排序收件箱）| `net::udp` |
-|启动协议、本机发送节奏和命令等待；在线，接力时间线的集合、出发记录以及比赛结束的检查| `net::live_commands` |
-|经过认证的在线时钟、不可变的命令历史记录和有限的推送/回放交付 | `vera20k-relay-protocol` |
-|本地自适应播放和有界追赶演示 | `app::match_runtime::frame_pacer` |
+| 待定和计划的模拟命令、本机事件调度 | `sim::command_queue`, `sim::world::network_commands` |
+| 事件压缩/解压缩和持久缓存 | `net::event_packet` |
+| 数据包构建、累积计数和对等帧进度 | `net::command_exchange` |
+| Shared reliable send queue, retransmission and response-time history | `net::reliable` |
+| 全球申请信息准入、致谢和退出 | `net::global` |
+| UDP 套接字、数据报校验和、保留的原始发送尝试和客户端中继路由（会话、续订、离开、缺勤释放、排序收件箱） | `net::udp` |
+| 启动协议、本机发送节奏和命令等待；在线，接力时间线的集合、出发记录以及比赛结束的检查 | `net::live_commands` |
+| 经过认证的在线时钟、不可变的命令历史记录和有限的推送/回放交付 | `vera20k-relay-protocol` |
+| 本地自适应播放和有界追赶演示 | `app::match_runtime::frame_pacer` |
 | LAN 数据包布局和设置有效负载帧 | `net::lan_messages` |
-|参与者成员资格、承认的端点和启动状态 | `app::match_runtime::session::MatchSession` |
-|多人游戏帧校验和历史记录（`B04474`）及其比较门 | `sim::command_queue::FrameChecksumState`，由`app::match_runtime::sim_host::SimHost`持有|
-|发现投影、物理 LAN 大厅/设置服务和主机选项 | `app::lan_service` |
-|在线会议、大厅和中继准入适配器 | `app::shell_wol::live_service` |
-|共享地图源、生成分段并验证传输入场 | `map::source`、`app::shell_network_setup::maps` |
-|设置 UI、地图准入和待处理的交接 | `app::shell_network_setup` |
-|生产帧边界和后逻辑延续| `app::match_runtime::sim_tick` 和 `sim::world` |
-|连接对话框、投票和参与者清理 | `app::match_runtime::network_match` |
+| 参与者成员资格、承认的端点和启动状态 | `app::match_runtime::session::MatchSession` |
+| 多人游戏帧校验和历史记录（`B04474`）及其比较门 | `sim::command_queue::FrameChecksumState`, held by `app::match_runtime::sim_host::SimHost` |
+| 发现投影、物理 LAN 大厅/设置服务和主机选项 | `app::lan_service` |
+| 在线会议、大厅和中继准入适配器 | `app::shell_wol::live_service` |
+| 共享地图源、生成分段并验证传输入场 | `map::source`, `app::shell_network_setup::maps` |
+| 设置 UI、地图准入和待处理的交接 | `app::shell_network_setup` |
+| 生产帧边界和后逻辑延续 | `app::match_runtime::sim_tick` and `sim::world` |
+| 连接对话框、投票和参与者清理 | `app::match_runtime::network_match` |
 
 模拟从不读取套接字。该应用程序将传输支持的命令边界借给已建立的多人游戏队列阶段的模拟。待处理的网络等待保存后逻辑继续；恢复它不会重复逻辑或输入入场。呈现和本地输入状态不选择共享模拟更新顺序。
 
@@ -195,11 +195,11 @@ LAN 在现有房间范围下发送`ExtendedOptions { agreement, current_speed, g
 
 |领域 |意义|
 | --- | --- |
-| `current_speed` |主机已应用的值。客人在接受选项时应用它。 |
-| `game_speed` |设置轨迹栏值。比赛在启动时采用该值。 |
-| `admissions` |现有 LAN 对等准入身份。 |
-| `body.kind="stock"` |库存`room` 和可选`random_map` 记录。 |
-| `body.kind="campaign"` |作者`room` 并主持`seed`。 |
+| `current_speed` | 主机已应用的值。客人在接受选项时应用它。 |
+| `game_speed` | 设置轨迹栏值。比赛在启动时采用该值。 |
+| `admissions` | 现有 LAN 对等准入身份。 |
+| `body.kind="stock"` | 库存`room` 和可选`random_map` 记录。 |
+| `body.kind="campaign"` | 作者`room` 并主持`seed`。 |
 
 竞选室有`series`、`stage`、`manifest_sha256`、`map_sha256`、`effective_map_digest`、`attempt`、`player_limit`、`difficulty`、`playing_sources` 和`carry_over`。播放行包含`player` 和`role`。玩家和观看者根据已安装的内容进行重建。清单摘要涵盖确切的`campaign.ini`字节，映射摘要涵盖确切的映射文件，有效映射摘要涵盖INI包含后解析的映射。启动器在承认启动之前会比较这些证据。
 

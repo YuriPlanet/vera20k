@@ -28,14 +28,14 @@ lang: zh-CN
 
 |机制|缺少什么|哪里 |
 |---|---|---|
-| `CanMakeStuffUp` |规则绘制和 90 帧步兵恐慌被移植，写入的值保存在 `AresMadeUpRules` 中，但还没有读取它们：28 个规则字段，大约 110 个读取站点，其中许多是没有模拟的免费功能 | [ares-warhead-residuals.md](ares-warhead-residuals.md) |
-|电磁脉冲 | LaserFencePost 的栅栏重新计算（0x4533A0，VERA 不构建栅栏部分）| [ares-emp.md](ares-emp.md) |
-|炼油厂储存| Weeder 商店、Removed_From_Game 的 keepTiberium 臂、第五个泰矿槽、存储点（0x44D755、0x709B4E）和 `Message.SilosNeeded` 文本（需要 sim-to-client 消息事件）| [ares-tiberium.md](ares-tiberium.md) |
-|壕沟穿越 |只有仅选择建筑物才能获得光标并单击； Ctrl+Alt 在友方战壕上保持其默认答案； `GarrisonedIn` 未保留 | [ares-building-hooks.md](ares-building-hooks.md) |
-|风暴区 |除了切换（覆盖更改，触发操作 40）之外的重新计算写入器以及在风暴期间放置一个部分时，请保留旧的区域类 | [ares-firestorm.md](ares-firestorm.md) |
-| DropPod|负计数（本机循环约 2^32 次尝试）、SetDestination 的序言和传送器臂、脚自身的运动机在吊舱飞行时进行应答、着陆超过 `DropPod=` | 的末端[ares-superweapon-types.md](ares-superweapon-types.md) |
-|猎人探索者 |隧道内目标的管坐标；面向转换可能会相差一个二进制角度单位 | [ares-hunter-seeker.md](ares-hunter-seeker.md) |
-|地形火灾| Finish_Fire_Death 的零生命值树崩溃（致命一击首先移除树），在动画步骤之后运行传播 | [ares-combat-sim-hooks.md](ares-combat-sim-hooks.md) |
+| `CanMakeStuffUp` | 规则绘制和 90 帧步兵恐慌被移植，写入的值保存在 `AresMadeUpRules` 中，但还没有读取它们：28 个规则字段，大约 110 个读取站点，其中许多是没有模拟的免费功能 | [ares-warhead-residuals.md](ares-warhead-residuals.md) |
+| 电磁脉冲 | LaserFencePost 的栅栏重新计算（0x4533A0，VERA 不构建栅栏部分） | [ares-emp.md](ares-emp.md) |
+| 炼油厂储存 | Weeder 商店、Removed_From_Game 的 keepTiberium 臂、第五个泰矿槽、存储点（0x44D755、0x709B4E）和 `Message.SilosNeeded` 文本（需要 sim-to-client 消息事件） | [ares-tiberium.md](ares-tiberium.md) |
+| 壕沟穿越 | 只有仅选择建筑物才能获得光标并单击； Ctrl+Alt 在友方战壕上保持其默认答案； `GarrisonedIn` 未保留 | [ares-building-hooks.md](ares-building-hooks.md) |
+| 风暴区 | 除了切换（覆盖更改，触发操作 40）之外的重新计算写入器以及在风暴期间放置一个部分时，请保留旧的区域类 | [ares-firestorm.md](ares-firestorm.md) |
+| DropPod | 负计数（本机循环约 2^32 次尝试）、SetDestination 的序言和传送器臂、脚自身的运动机在吊舱飞行时进行应答、着陆超过 `DropPod=` | 的末端[ares-superweapon-types.md](ares-superweapon-types.md) |
+| 猎人探索者 | 隧道内目标的管坐标；面向转换可能会相差一个二进制角度单位 | [ares-hunter-seeker.md](ares-hunter-seeker.md) |
+| 地形火灾 | Finish_Fire_Death 的零生命值树崩溃（致命一击首先移除树），在动画步骤之后运行传播 | [ares-combat-sim-hooks.md](ares-combat-sim-hooks.md) |
 
 ## 较小的游戏残差 <a id="smaller-gameplay-residuals"></a>
 
@@ -43,21 +43,21 @@ lang: zh-CN
 
 |剩余 |挂钩|哪里 |
 |---|---|---|
-|飞行航母：生成的飞机保持其发射 Z 轴，生成管理器将它们瞄准其单元格 | `0x414338`、`0x6B783B` | [ares-techno-hooks.md](ares-techno-hooks.md) |
-|使用寄生虫槽挂钩捕获任何武器槽 (TechnoClass Init_1) 上的管理器和寄生虫 | `0x6F407D`、`0x629804`、`0x62A020`、`0x62A7B1` | [ares-techno-hooks.md](ares-techno-hooks.md) |
-|炮手时间交换 | `0x74642C`、`0x74653C` | [ares-techno-hooks.md](ares-techno-hooks.md) |
-|悬停`DeployToLand`着陆| `0x513EAA`、`0x514A21`、`0x514DFE` | [ares-techno-hooks.md](ares-techno-hooks.md) |
-|占用者 + VehicleThief 目的地到期 | `0x4D9A83` | [ares-techno-hooks.md](ares-techno-hooks.md) |
-| `InfantryClass::ClearDisguise` 的 PermaDisguise 分支没有 Rust 调用者 | `0x5227A3` | [ares-combat-sim-hooks.md](ares-combat-sim-hooks.md) |
-| `GarrisonedIn` 未保留：一名驻防步兵跳过死亡动画，在 Limbo 和 Unlimbo 上释放 | `0x518434`、`0x51DF38`、`0x51DFFD` | [ares-building-house-hooks.md](ares-building-house-hooks.md) |
-|仍未放置的重新包装的 MCV 会跳过转换尾部 | `0x449FF8` | [ares-bugfixes.md](ares-bugfixes.md) |
+| 飞行航母：生成的飞机保持其发射 Z 轴，生成管理器将它们瞄准其单元格 | `0x414338`, `0x6B783B` | [ares-techno-hooks.md](ares-techno-hooks.md) |
+| 使用寄生虫槽挂钩捕获任何武器槽 (TechnoClass Init_1) 上的管理器和寄生虫 | `0x6F407D`, `0x629804`, `0x62A020`, `0x62A7B1` | [ares-techno-hooks.md](ares-techno-hooks.md) |
+| 炮手时间交换 | `0x74642C`, `0x74653C` | [ares-techno-hooks.md](ares-techno-hooks.md) |
+| 悬停`DeployToLand`着陆 | `0x513EAA`, `0x514A21`, `0x514DFE` | [ares-techno-hooks.md](ares-techno-hooks.md) |
+| 占用者 + VehicleThief 目的地到期 | `0x4D9A83` | [ares-techno-hooks.md](ares-techno-hooks.md) |
+| The PermaDisguise arm of `InfantryClass::ClearDisguise` has no Rust caller | `0x5227A3` | [ares-combat-sim-hooks.md](ares-combat-sim-hooks.md) |
+| `GarrisonedIn` 未保留：一名驻防步兵跳过死亡动画，在 Limbo 和 Unlimbo 上释放 | `0x518434`, `0x51DF38`, `0x51DFFD` | [ares-building-house-hooks.md](ares-building-house-hooks.md) |
+| 仍未放置的重新包装的 MCV 会跳过转换尾部 | `0x449FF8` | [ares-bugfixes.md](ares-bugfixes.md) |
 | UnInit仅在Limbo失败时才宣布到期； VERA 保留广播及其顺序 | `0x5F6612` | [ares-bugfixes.md](ares-bugfixes.md) |
-|过期的 Flamer/Scorch 动画不会产生 SmallFire/LargeFire 动画（需要 `MapClass::GetRandomCoordsNear`）；零售业既不是关键又不是关键`0x4250C9`、`0x42511B`、`0x42513F` | [ares-anim-particles.md](ares-anim-particles.md) |
-|零售数据中处于休眠状态：`DeathAnims=` 所有者 Doggie、Mission_Guard 的超级武器大门、ICBM 箱的 Ares Nuke 型、Phobos外的子弹伤害动画的 MakeInfantryOwner | `0x51F628`、`0x518CB3`、`0x51ABD7`、`0x5200C1`、`0x51849A`、`0x449716`、`0x6CEEB0`、`0x469C4E` | [ares-building-house-hooks.md](ares-building-house-hooks.md) |
-|超级武器钱：用`Money.Amount`激活电荷消耗|无 | [ares-superweapon-money.md](ares-superweapon-money.md) |
-| AttachEffect：`TemporalHidesAnim`和空降半程集合 |无 | [ares-attach-effect.md](ares-attach-effect.md) |
-|乡村电厂：没有候选人的房子本身就是致命错误（`0x1001DEF6`）； VERA 不拼接任何东西 |无 | [ares-country-powerplants.md](ares-country-powerplants.md) |
-| Phobos 也是如此：Phobos `SuperWeaponSidebar.*Houses` 保留 0x80 缓冲区 | `0x4750EC`、`0x475107` | [ares-bugfixes.md](ares-bugfixes.md) |
+| Expired Flamer/Scorch anims make no SmallFire/LargeFire anims (needs `MapClass::GetRandomCoordsNear`); retail sets neither key | `0x4250C9`, `0x42511B`, `0x42513F` | [ares-anim-particles.md](ares-anim-particles.md) |
+| 零售数据中处于休眠状态：`DeathAnims=` 所有者 Doggie、Mission_Guard 的超级武器大门、ICBM 箱的 Ares Nuke 型、Phobos外的子弹伤害动画的 MakeInfantryOwner | `0x51F628`, `0x518CB3`, `0x51ABD7`, `0x5200C1`, `0x51849A`, `0x449716`, `0x6CEEB0`, `0x469C4E` | [ares-building-house-hooks.md](ares-building-house-hooks.md) |
+| 超级武器钱：用`Money.Amount`激活电荷消耗 | 无 | [ares-superweapon-money.md](ares-superweapon-money.md) |
+| AttachEffect：`TemporalHidesAnim`和空降半程集合 | 无 | [ares-attach-effect.md](ares-attach-effect.md) |
+| 乡村电厂：没有候选人的房子本身就是致命错误（`0x1001DEF6`）； VERA 不拼接任何东西 | 无 | [ares-country-powerplants.md](ares-country-powerplants.md) |
+| Phobos 也是如此：Phobos `SuperWeaponSidebar.*Houses` 保留 0x80 缓冲区 | `0x4750EC`, `0x475107` | [ares-bugfixes.md](ares-bugfixes.md) |
 
 不需要在其链文档中保留端口的等效注释：INI `+` 编号和部分缓存 ([ares-ini-syntax.md](ares-ini-syntax.md))、随机地图的城市接收器和主要绘图 ([ares-rmg.md](ares-rmg.md))、国家选择和旗帜 ([ares-country-presentation.md](ares-country-presentation.md)) 以及侧面主题和对话缓存 ([ares-side-defaults.md](ares-side-defaults.md))。
 
@@ -137,9 +137,9 @@ gamemd 反编译器：在存储库外部的带注释数据库上的无头 Ghidra
 
 这 4 个 Ares 3.0 钩子在引擎或其他链文档中没有引用（上面的钩子脚本跳过此页面）。
 
-|钩| Ares.dll |名称 |来源 |
+| 钩 | Ares.dll | 名称 |来源 |
 |---|---|---|---|
-| `0x69801A` | `1006AF40` | Game_GetGameTypePrefs_MultiEngineer | Game_GetGameTypePrefs_MultiEngineer | `Misc/Skirmish.cpp` |
-| `0x699043` | `1006AF00` | GameMode_SaveGameSettings_MultiEngineer | GameMode_SaveGameSettings_MultiEngineer | `Misc/Skirmish.cpp` |
-| `0x6AEE6A` | `1006B070` | Skirmish_InitializeDialog_MultiEngineer | 冲突初始化对话框`Misc/Skirmish.cpp` |
-| `0x5FACDF` | `10006030` |选项_LoadFromINI | `Ares.UISettings.cpp` |
+| `0x69801A` | `1006AF40` | Game_GetGameTypePrefs_MultiEngineer | `Misc/Skirmish.cpp` |
+| `0x699043` | `1006AF00` | GameMode_SaveGameSettings_MultiEngineer | `Misc/Skirmish.cpp` |
+| `0x6AEE6A` | `1006B070` | Skirmish_InitializeDialog_MultiEngineer | `Misc/Skirmish.cpp` |
+| `0x5FACDF` | `10006030` | Options_LoadFromINI | `Ares.UISettings.cpp` |

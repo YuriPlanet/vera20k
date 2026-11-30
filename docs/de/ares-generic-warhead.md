@@ -62,7 +62,7 @@ Die ursprüngliche Implementierung und der gemeldete ra2-mono-Port stammen von *
 
 | ra2-mono-Quelle | Rostanpassung |
 | --- | --- |
-| `TryParseTargetMask`, `TryParseHouseMask` | Ersetzt durch Ares' eigene Leser (`0x10034430`, `0x100341D0`): `TargetMask::read_ares`, `HouseMask::read_ares` |
+| `TryParseTargetMask`, `TryParseHouseMask` | Replaced by Ares's own readers (`0x10034430`, `0x100341D0`): `TargetMask::read_ares`, `HouseMask::read_ares` |
 | `Evaluate` und seine Eingabe-/Ergebnistypen | `evaluate_target`; gleiches geordnetes Gelände/Inhalt/Haus/Leichenwand/Reichstore, eingegebene Ablehnungsgründe |
 | `ResolveSuperweaponLaunchSites` | VERAs gespeicherte Hausbauliste und gemeinsame Betriebszustandsabfrage; keine OOP/ECS-Brücke kopiert |
 | `EvaluateSuperweaponTargetPreflight` | Nur-Lese-Belegungs-, Allianz- und Nebelbeobachtungen; das gleiche Tor dient Cursor, Befehl und KI |

@@ -51,13 +51,13 @@ Entry1.Timeout=9999999
 
 |关键|价值|默认 |它有什么作用 |
 |---|---|---|---|
-| `Country=` | `[Countries]` 键，逗号或空格分隔，任意大小写；每个国家/地区`*` 或`All` |缺席=每个国家|哪些国家/地区可以以`rules.ini` 的`Owner=` 粒度提供此个性。精确的键匹配：没有侧面扩展，没有`ParentCountry=`继承，所以mod以自己的名字添加的国家就可以了。不支持`Side=`：它重申了`[Countries]`键已经说过的内容，并且仍然写入它的部分将被忽略并发出警告，而不是默默地重新解释。 |
-| `DisplayName=` | CSF 密钥或纯文本 (256) |无 |对于选择器。模拟从不读取它。 |
-| `DisplayDesc=` | CSF 密钥或纯文本 (1024) |无 |选择器的一行描述。切勿通过模拟来读取。 |
-| `TriggerDeny=` | `[AITriggerTypes]` 键，逗号或空格分隔 |空 |这些触发因素为这座房子留下了吸引力：从未建成，从未被计算在内。 |
-| `TriggerWeight.<id>=` |百分比，`0..65535` | `100` |该触发器的重量为`native * percent / 100`。 |
-| `TriggerRatio=` | `0..100` | `100` |房子的`+0x565C`起始值：团队创建通行证选择触发的频率。低=耐心。地图的 `RatioAITriggerTeam=` 和触发器操作 76 仍然会覆盖它。 |
-| `TeamDelayPercent=` | `1..1000` | `100` |为这所房子缩放`[General] TeamDelays=`。低于 100 次冲刺，高于 100 次则累积。 `175 * HouseIndex` 相位交错未缩放，因此房屋仍然不会在一帧上全部重新启动。 |
+| `Country=` | `[Countries]` 键，逗号或空格分隔，任意大小写；每个国家/地区`*` 或`All` | 缺席=每个国家 | 哪些国家/地区可以以`rules.ini` 的`Owner=` 粒度提供此个性。精确的键匹配：没有侧面扩展，没有`ParentCountry=`继承，所以mod以自己的名字添加的国家就可以了。不支持`Side=`：它重申了`[Countries]`键已经说过的内容，并且仍然写入它的部分将被忽略并发出警告，而不是默默地重新解释。 |
+| `DisplayName=` | CSF 密钥或纯文本 (256) | 无 | 对于选择器。模拟从不读取它。 |
+| `DisplayDesc=` | CSF 密钥或纯文本 (1024) | 无 | 选择器的一行描述。切勿通过模拟来读取。 |
+| `TriggerDeny=` | `[AITriggerTypes]` 键，逗号或空格分隔 | 空 | 这些触发因素为这座房子留下了吸引力：从未建成，从未被计算在内。 |
+| `TriggerWeight.<id>=` | 百分比，`0..65535` | `100` | 该触发器的重量为`native * percent / 100`。 |
+| `TriggerRatio=` | `0..100` | `100` | 房子的`+0x565C`起始值：团队创建通行证选择触发的频率。低=耐心。地图的 `RatioAITriggerTeam=` 和触发器操作 76 仍然会覆盖它。 |
+| `TeamDelayPercent=` | `1..1000` | `100` | 为这所房子缩放`[General] TeamDelays=`。低于 100 次冲刺，高于 100 次则累积。 `175 * HouseIndex` 相位交错未缩放，因此房屋仍然不会在一帧上全部重新启动。 |
 
 超出范围的值会发出一次警告并回退到默认值，而不是默默地被限制。 `TeamDelayPercent` 永远不会产生低于一帧的延迟，因为零帧重新启动会让一个房子在每次通过时创建一个团队。
 
@@ -76,10 +76,10 @@ Entry1.Timeout=9999999
 
 |关键|价值|默认 |
 |---|---|---|
-| `EntryN.Key=` |以下六个事件之一 |必需 — 没有它的条目无法触发 |
-| `EntryN.Video=` | `[Videos]` 密钥，例如`AWAGR1` |无（该条目不能播放任何内容）|
+| `EntryN.Key=` | 以下六个事件之一 | 必需 — 没有它的条目无法触发 |
+| `EntryN.Video=` | `[Videos]` 密钥，例如`AWAGR1` | 无（该条目不能播放任何内容） |
 | `EntryN.To=` | `ALLIES`、`ENEMIES`、`NEUTRAL`，与逗号或空格组合 | `ALL` |
-| `EntryN.Timeout=` |同一条目可能再次触发之前的秒数；负值或不存在表示没有限制 |没有限制|
+| `EntryN.Timeout=` | 同一条目可能再次触发之前的秒数；负值或不存在表示没有限制 | 没有限制 |
 
 `EntryN.Text=` 尚未读取：剪辑的行来自电影字幕表（`subtitlemd.txt`、`BeginMovie <clip>` ... `EndMovie`），与战役传输完全相同。
 
@@ -87,12 +87,12 @@ Entry1.Timeout=9999999
 
 |活动 |何时触发 |发言者 |
 |---|---|---|
-| `StartGame` |比赛开始|一个朋友 |
-| `InTrouble` | `TroubleBuildingsLost=` 房屋的建筑数量低于其最高水平 |一个朋友 |
-| `FirstSeen` |房屋的一个单元、结构或飞机首先位于本地玩家可以看到的单元格中 |对手|
-| `DefeatedLocalPlayer` |这所房子击败了当地玩家|对手|
-| `DefeatedByLocalPlayer` |当地玩家摧毁了这座房子|谁输了|
-| `Lost` |这房子被别人淘汰了|谁输了|
+| `StartGame` | 比赛开始 | 一个朋友 |
+| `InTrouble` | `TroubleBuildingsLost=` 房屋的建筑数量低于其最高水平 | 一个朋友 |
+| `FirstSeen` | 房屋的一个单元、结构或飞机首先位于本地玩家可以看到的单元格中 | 对手 |
+| `DefeatedLocalPlayer` | 这所房子击败了当地玩家 | 对手 |
+| `DefeatedByLocalPlayer` | 当地玩家摧毁了这座房子 | 谁输了 |
+| `Lost` | 这房子被别人淘汰了 | 谁输了 |
 
 六个中的两个是朋友的——开场问候和呼救——还有两个是对手的。两条失败线属于谁输了，所以双方都可以说。
 
@@ -113,9 +113,9 @@ Assign.Computer1=Warren
 |---|---|---|
 | `Enabled=` | `yes` | `no` 不播放任何剪辑。每个计算机公司都保持其个性，因此其`TriggerDeny=` / `TriggerWeight.` / 节奏倾斜。 |
 | `Personalities=` | `yes` | `no` 根本没有赋予房子任何个性：零售的人工智能，未受影响的重量，没有夹子。这就是带有预设AI（塔防、脚本任务）的地图想要的。 |
-| `TroubleBuildingsLost=` | `1` |在 `InTrouble` 火灾之前，房屋必须从其自身的高水位线中消失。至少 1。
-| `TroubleQuiet=` | `180` |在 `InTrouble` 片段后默哀数秒，其条目名称不为`Timeout=`。 |
-| `Assign.<house>=` |无 |为一个启动槽指定个性 — `Computer1`…`ComputerN`，与启动日志打印的名称相同。测试接缝直到选择器存在；插槽自己的 `commander` 字段的排名高于它。 |
+| `TroubleBuildingsLost=` | `1` | 在 `InTrouble` 火灾之前，房屋必须从其自身的高水位线中消失。至少 1。 |
+| `TroubleQuiet=` | `180` | 在 `InTrouble` 片段后默哀数秒，其条目名称不为`Timeout=`。 |
+| `Assign.<house>=` | 无 | 为一个启动槽指定个性 — `Computer1`…`ComputerN`，与启动日志打印的名称相同。测试接缝直到选择器存在；插槽自己的 `commander` 字段的排名高于它。 |
 
 玩家还在“选项”的“游戏”页面上有“指挥官剪辑”框（`[VERA] CommanderFeedback=`，默认打开），它可以在不触及数据的情况下使剪辑静音。这只是展示：个性及其策略倾斜仍然存在。它可以在小冲突期间发生变化（在线比赛的菜单将其遗漏，因为那里没有播放任何剪辑）：未勾选时，指挥官会继续观看并花费他们所看到的未说的内容，因此再次勾选它时不会回放从关闭时起的问候、嘲讽或失败。
 

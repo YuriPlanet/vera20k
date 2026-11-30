@@ -43,18 +43,18 @@ Ares=yes
 
 | `[Files]`键|默认 |阅读者 |
 | --- | --- | --- |
-| `Rules` | `rulesmd.ini` |有序场景规则加载 |
-| `Art` | `artmd.ini` |固定艺术定义|
+| `Rules` | `rulesmd.ini` | 有序场景规则加载 |
+| `Art` | `artmd.ini` | 固定艺术定义 |
 | `AI` | `aimd.ini` | AI 定义，由地图扩展 |
-| `Sound` | `soundmd.ini` |无层次的声音定义|
-| `Eva` | `evamd.ini` |无层EVA定义|
-| `TheaterSuffix` | `md` |剧院控制 INI，例如 `snowmd.ini` |
-| `Theme` | `thememd.ini` |主题目录|
-| `Battle` | `BATTLEMD.INI` |活动目录|
-| `Mission` | `MISSIONMD.INI` |任务元数据|
-| `MapSelect` | `MAPSELMD.INI` |战役地图选择阶段|
-| `Modes` | `MPModesMD.ini` |遭遇战和网络模式名册|
-| `MapCatalog` | `missionsmd.pkt` |最初的多人游戏地图目录|
+| `Sound` | `soundmd.ini` | 无层次的声音定义 |
+| `Eva` | `evamd.ini` | 无层EVA定义 |
+| `TheaterSuffix` | `md` | 剧院控制 INI，例如 `snowmd.ini` |
+| `Theme` | `thememd.ini` | 主题目录 |
+| `Battle` | `BATTLEMD.INI` | 活动目录 |
+| `Mission` | `MISSIONMD.INI` | 任务元数据 |
+| `MapSelect` | `MAPSELMD.INI` | 战役地图选择阶段 |
+| `Modes` | `MPModesMD.ini` | 遭遇战和网络模式名册 |
+| `MapCatalog` | `missionsmd.pkt` | 最初的多人游戏地图目录 |
 
 这些是普通的基本名称：没有目录路径或通配符。 `MapCatalog` 需要 `.pkt` 名称；其他文件条目需要`.ini`。 `TheaterSuffix` 仅接受字母和数字。它取代了剧院控制 INI 名称中的 `MD`，而不是剧院的 MIX 名称。如果所选的剧院 INI 不存在，则现有加载程序将尝试库存名称。
 
@@ -74,11 +74,11 @@ Ares=yes
 
 |关键|默认 |已选择的文件|
 | --- | --- | --- |
-| `ExpansionPrefix` | `expandmd` |前缀加上 `99.mix` 直至 `00.mix` |
-| `MapPrefix` | `mapsmd` |编号地图媒体，或 CD 模式下前缀的 `*.mix` 文件 |
-| `Multiplayer` | `multimd.mix` |多人游戏存档 |
-| `Theme` | `thememd.mix` |扩展主题存档 |
-| `MoviePrefix` | `movmd` |编号的电影媒体，或 CD 模式下前缀的 `*.mix` 文件 |
+| `ExpansionPrefix` | `expandmd` | 前缀加上 `99.mix` 直至 `00.mix` |
+| `MapPrefix` | `mapsmd` | 编号地图媒体，或 CD 模式下前缀的 `*.mix` 文件 |
+| `Multiplayer` | `multimd.mix` | 多人游戏存档 |
+| `Theme` | `thememd.mix` | 扩展主题存档 |
+| `MoviePrefix` | `movmd` | 编号的电影媒体，或 CD 模式下前缀的 `*.mix` 文件 |
 
 前缀接受 ASCII 字母、数字、`_` 和 `-`。这两个文件名使用相同的字符，后跟 `.mix`，并且无法命名 Windows 设备。路径、空名称和通配符将被拒绝。
 

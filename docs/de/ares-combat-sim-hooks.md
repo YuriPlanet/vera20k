@@ -73,21 +73,21 @@ Dies sind die Ares 3.0-Kampf-, Simulations- und INI-Hooks des Hook-Passes 2026-1
 
 | Haken | Ares.dll | Name | Grund |
 |---|---|---|---|
-| `0x70CEA0` | `10054310` | TechnoClass_EvalThreatRating_Verses1 | Die Bedrohungsbewertung lautet `WarheadType::interaction`, die Ares-Verse-Tabelle (`sim::combat::greatest_threat`) |
+| `0x70CEA0` | `10054310` | TechnoClass_EvalThreatRating_Verses1 | the threat score reads `WarheadType::interaction`, the Ares verses table (`sim::combat::greatest_threat`) |
 | `0x70CF45` | `100542E0` | TechnoClass_EvalThreatRating | gleich |
-| `0x76110B` | `10057180` | WaveClass_RecalculateAffectedCells_Clear | Ares setzt die Zählung auf Null, anstatt sie freizugeben; `Vec::clear` (`sim::wave`) |
-| `0x483226` | `1005F970` | CellClass_CrateBeingCollected_Firepower2 | portiert mit den Crate-Multiplikatoren (`sim::crates::effects`); Das Speichern der Größe in einem 1,0-Slot ist das Lagerprodukt |
+| `0x76110B` | `10057180` | WaveClass_RecalculateAffectedCells_Clear | Ares zeroes the count instead of freeing; `Vec::clear` (`sim::wave`) |
+| `0x483226` | `1005F970` | CellClass_CrateBeingCollected_Firepower2 | ported with the crate multipliers (`sim::crates::effects`); storing the magnitude into a 1.0 slot is the stock product |
 | `0x523932` | `10041890` | InfantryTypeClass_CTOR_Initialize | setzt die Klangfelder der Sequenz auf Null, die der Standardkonstruktor nicht gesetzt hat; Rust-Sequenzen beginnen auf Null |
-| `0x72FA1A` | `1002FA50` | Sides_MixFileYuriFiles1 | `Sidebar.YuriFileNames` wählt RADARY/BKGD*Y in `render::sidebar_chrome` (`SidebarArtNames::for_yuri`, mit Geschwistern `1002FA60`/`1002FA70`) |
-| `0x6FFF9E` | `10056D70` | TechnoClass_GetActionOnObject_IvanBombsB | überspringt die Selbstdetonationssprosse des Stocks; `Simulation::bomb_detonate_action` beantwortet stattdessen das Ares-Prädikat |
-| `0x643BB9` | `1002F890` | ProgressScreenClass_UpdateSingleProgressBar | Die Kampagnenzählerzeile zeigt kein Farbschema: DrawFill `0x643400` zeichnet durch die SPLDBR-Konvertierung bei `+0x74`, `+0x71` zeichnet keinen Umriss im Modus 0 und die Beschriftung ist leer (`app::loading::pump::render`) |
-| `0x55403D` | `1002F850` | LoadProgressMgr_Draw_SkipShadowOnNullString3 | Die Ladetextzeichnung fügt ihren Hintergrund in jedem Build nur hinter angelegten Glyphen hinzu (`app::loading::pump::render`); stock mischt eine Box unter einem leeren `GUI:LoadingEx` |
+| `0x72FA1A` | `1002FA50` | Sides_MixFileYuriFiles1 | `Sidebar.YuriFileNames` picks RADARY/BKGD*Y in `render::sidebar_chrome` (`SidebarArtNames::for_yuri`, with siblings `1002FA60`/`1002FA70`) |
+| `0x6FFF9E` | `10056D70` | TechnoClass_GetActionOnObject_IvanBombsB | skips stock's self-detonate rung; `Simulation::bomb_detonate_action` answers the Ares predicate in its place |
+| `0x643BB9` | `1002F890` | ProgressScreenClass_UpdateSingleProgressBar | the campaign meter row shows no colour scheme: DrawFill `0x643400` draws through the SPLDBR convert at `+0x74`, `+0x71` draws no outline in mode 0, and the label is empty (`app::loading::pump::render`) |
+| `0x55403D` | `1002F850` | LoadProgressMgr_Draw_SkipShadowOnNullString3 | the loading text draw adds its backing only behind laid-out glyphs, in every build (`app::loading::pump::render`); stock blends a box under an empty `GUI:LoadingEx` |
 
 ## Nicht zutreffend <a id="not-applicable"></a>
 
 | Haken | Ares.dll | Name | Grund |
 |---|---|---|---|
-| `0x5BE974` | `100079D0` | MouseClass_GetCursorFirstFrame | die Tabellenleser bedienen nur `Tactical::DrawWaypointPaths`, dessen YR-Pfade immer leer sind (`render::cursor_atlas`) |
+| `0x5BE974` | `100079D0` | MouseClass_GetCursorFirstFrame | the table readers serve only `Tactical::DrawWaypointPaths`, whose YR paths are always empty (`render::cursor_atlas`) |
 | `0x5BE994` | `10007A50` | MouseClass_GetCursorFrameCount | gleich |
 | `0x4F8F54` | `1002F610` | HouseClass_Update_SlaveMinerCheck | in 3.0 nicht erreichbar: HasBeenDefeated (`10024990`, Hook `0x4F8EBD`) kehrt immer zu `0x4F8F87` zurück, daran vorbei |
 | `0x474DEE` | `10067700` | INIClass_GetFoundation | Debug-Protokoll nur eines ungültigen Werts |
@@ -98,7 +98,7 @@ Dies sind die Ares 3.0-Kampf-, Simulations- und INI-Hooks des Hook-Passes 2026-1
 
 | Haken | Ares.dll | Name | Grund |
 |---|---|---|---|
-| `0x5227A3` | `1002F9C0` | Seiten_Verkleidung | der PermaDisguise-Arm von `InfantryClass::ClearDisguise` (`0x522780`) hat keinen Rust-Anrufer (die Schadensanzeige lässt nur Nicht-PermaDisguise-Typen zu); der Konstruktionsarm `0x6F422F` der gleichen Funktion wird portiert |
+| `0x5227A3` | `1002F9C0` | Sides_Disguise | the PermaDisguise arm of `InfantryClass::ClearDisguise` (`0x522780`) has no Rust caller (the damage reveal admits only non-PermaDisguise types); the construction arm `0x6F422F` of the same function is ported |
 | `0x4016F0` | `1005AF20` | IDXContainer_LoadSample | Ares lose WAV-Samples und zusätzliche Audio-Taschen (`Misc/Audio.cpp`); Das Client-Audio hat weder |
 
 Hinweise zu den im Folgepass 2026-11-08 portierten Mechanismen:

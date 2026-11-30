@@ -18,7 +18,7 @@ lang: zh-CN
 |关键|分辨率|
 | --- | --- |
 | `ParaDrop.Types=` | `GetParadropContent @ 0x1001BC20`：虽然该国的列表非空，但它会替换该方的列表。 `remove_non_paradroppables` (`0x100768C0`) 保留 InfantryType 和 UnitType 身份并删除未注册的名称。 |
-| `ParaDrop.Num=` |与类型列表一起考虑。除非两个列表同样长，否则发送者 `0x100741A0` 不会发送任何内容，因此没有计数或计数太少的国家/地区类型列表不会发送任何内容，并且永远不会退回到一边。 |
+| `ParaDrop.Num=` | 与类型列表一起考虑。除非两个列表同样长，否则发送者 `0x100741A0` 不会发送任何内容，因此没有计数或计数太少的国家/地区类型列表不会发送任何内容，并且永远不会退回到一边。 |
 | `ParaDrop.Aircraft=` | `GetParadropPlane @ 0x1001BCB0`（字段`+0x154`）：国家索引，除非它是`-1`（从未设置，或`none`），然后是该方的`+0x74`，然后是`PDPLANE`。 |
 | `Parachute.Anim=` | `GetParachuteAnim @ 0x1001BBC0`（字段`+0x158`）：国家动画，否则一方的吸气剂位于`0x1002E0F0`，否则文字`PARACH`。仅当该类型没有自己的降落伞时，顶篷钩才会到达它。 |
 
@@ -30,10 +30,10 @@ SW_ParaDrop::LoadFromINI (`0x10073F70`) 在超级武器部分读取默认飞机 
 
 |关键|分辨率|
 | --- | --- |
-| `<base>.Count=` |读取整数；默认列表的当前大小，或者对于新列表 1（默认），默认的大小 (Side) 或国家/地区的大小 (Country)。负计数不会保留任何飞机。 |
-| `<base>[.PlaneN].Aircraft=` |平面 N（N > 1；平面 1 没有`.PlaneN`）：`Valueable<AircraftTypeClass*>`，查找； `none` 清除它。 |
+| `<base>.Count=` | 读取整数；默认列表的当前大小，或者对于新列表 1（默认），默认的大小 (Side) 或国家/地区的大小 (Country)。负计数不会保留任何飞机。 |
+| `<base>[.PlaneN].Aircraft=` | 平面 N（N > 1；平面 1 没有`.PlaneN`）：`Valueable<AircraftTypeClass*>`，查找； `none` 清除它。 |
 | `<base>[.PlaneN].Types=` | `ValueableVector<TechnoTypeClass*>`，查找，然后`remove_non_paradroppables`。 |
-| `<base>[.PlaneN].Num=` |仅当 `.Types` 具有值时才读取；缺失的 `.Num` 或其他长度的一个会清空该平面的两个列表。 |
+| `<base>[.PlaneN].Num=` | 仅当 `.Types` 具有值时才读取；缺失的 `.Num` 或其他长度的一个会清空该平面的两个列表。 |
 
 每次传递都会解析存储的平面，因此未设置的键会保留较早的值。初始化（`0x10073DC0`）为`AmerParaDrop`提供`[General] AmerParaDropInf=`/`AmerParaDropNum=`的默认平面，因为规则在第一次读取时保存它们。 SendParadrop (`0x10074350`) 飞行的飞机数量与国家、地区和默认列表中最具体的飞机数量相同；飞机 i 从房子的后备（上面的国家/地区键）开始，然后从飞机 1 开始，然后按默认的飞机 i 的顺序列出侧面和国家/地区列表，以及具有这两者的任何飞机的列表以及命名其中之一的任何飞机的列表。每架飞机 (SendPDPlane `0x100741A0`) 都携带每个列出的 InfantryType 和 UnitType 计数次数。这些飞机位于超级武器的 `AresSuperWeaponLaunch` 中，超级武器元数据对其进行哈希处理。
 

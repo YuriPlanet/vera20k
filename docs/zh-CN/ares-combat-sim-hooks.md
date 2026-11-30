@@ -73,21 +73,21 @@ lang: zh-CN
 
 | 挂钩 | Ares.dll | 名称 | 原因 |
 |---|---|---|---|
-| `0x70CEA0` | `10054310` | TechnoClass_EvalThreatRating_Verses1 | 威胁分数为`WarheadType::interaction`，Ares诗句表(`sim::combat::greatest_threat`) |
+| `0x70CEA0` | `10054310` | TechnoClass_EvalThreatRating_Verses1 | the threat score reads `WarheadType::interaction`, the Ares verses table (`sim::combat::greatest_threat`) |
 | `0x70CF45` | `100542E0` | TechnoClass_EvalThreatRating | 相同 |
-| `0x76110B` | `10057180` | WaveClass_RecalculateAffectedCells_Clear | WaveClass_RecalculateAffectedCells_ClearAres将计数清零而不是释放； `Vec::clear` (`sim::wave`) |
-| `0x483226` | `1005F970` | CellClass_CrateBeingCollected_Firepower2 | 与板条箱乘法器（`sim::crates::effects`）一起移植；将震级存储到 1.0 槽中是库存产品 |
+| `0x76110B` | `10057180` | WaveClass_RecalculateAffectedCells_Clear | Ares zeroes the count instead of freeing; `Vec::clear` (`sim::wave`) |
+| `0x483226` | `1005F970` | CellClass_CrateBeingCollected_Firepower2 | ported with the crate multipliers (`sim::crates::effects`); storing the magnitude into a 1.0 slot is the stock product |
 | `0x523932` | `10041890` | InfantryTypeClass_CTOR_Initialize | 步兵类型类_CTOR_初始化将库存构造函数未设置的序列声场归零； Rust 序列开始归零 |
-| `0x72FA1A` | `1002FA50` | Sides_MixFileYuriFiles1 | `Sidebar.YuriFileNames` 在 `render::sidebar_chrome` 中选择 RADARY/BKGD*Y（`SidebarArtNames::for_yuri`，以及兄弟姐妹 `1002FA60`/`1002FA70`） |
-| `0x6FFF9E` | `10056D70` | TechnoClass_GetActionOnObject_IvanBombsB | 跳过枪托的自爆梯级； `Simulation::bomb_detonate_action` 在其位置回答 Ares 谓词 |
-| `0x643BB9` | `1002F890` | ProgressScreenClass_UpdateSingleProgressBar | 活动仪表行不显示配色方案：DrawFill `0x643400` 通过 `+0x74` 处的 SPLDBR 转换进行绘制，`+0x71` 在模式 0 下不绘制轮廓，并且标签为空 (`app::loading::pump::render`) |
-| `0x55403D` | `1002F850` | LoadProgressMgr_Draw_SkipShadowOnNullString3 | 在每个构建中，加载文本绘制仅在布局字形后面添加其支持（`app::loading::pump::render`）；库存混合了一个空`GUI:LoadingEx`下的盒子 |
+| `0x72FA1A` | `1002FA50` | Sides_MixFileYuriFiles1 | `Sidebar.YuriFileNames` picks RADARY/BKGD*Y in `render::sidebar_chrome` (`SidebarArtNames::for_yuri`, with siblings `1002FA60`/`1002FA70`) |
+| `0x6FFF9E` | `10056D70` | TechnoClass_GetActionOnObject_IvanBombsB | skips stock's self-detonate rung; `Simulation::bomb_detonate_action` answers the Ares predicate in its place |
+| `0x643BB9` | `1002F890` | ProgressScreenClass_UpdateSingleProgressBar | the campaign meter row shows no colour scheme: DrawFill `0x643400` draws through the SPLDBR convert at `+0x74`, `+0x71` draws no outline in mode 0, and the label is empty (`app::loading::pump::render`) |
+| `0x55403D` | `1002F850` | LoadProgressMgr_Draw_SkipShadowOnNullString3 | the loading text draw adds its backing only behind laid-out glyphs, in every build (`app::loading::pump::render`); stock blends a box under an empty `GUI:LoadingEx` |
 
 ## 不适用 <a id="not-applicable"></a>
 
 | 挂钩 | Ares.dll | 名称 | 原因 |
 |---|---|---|---|
-| `0x5BE974` | `100079D0` | MouseClass_GetCursorFirstFrame | 表读取器仅服务 `Tactical::DrawWaypointPaths`，其 YR 路径始终为空 (`render::cursor_atlas`) |
+| `0x5BE974` | `100079D0` | MouseClass_GetCursorFirstFrame | the table readers serve only `Tactical::DrawWaypointPaths`, whose YR paths are always empty (`render::cursor_atlas`) |
 | `0x5BE994` | `10007A50` | MouseClass_GetCursorFrameCount | 相同 |
 | `0x4F8F54` | `1002F610` | HouseClass_Update_SlaveMinerCheck | 在 3.0 中无法访问：HasBeenDefeated (`10024990`, hook `0x4F8EBD`) 总是返回到 `0x4F8F87`，超过它 |
 | `0x474DEE` | `10067700` | INIClass_GetFoundation | 仅包含无效值的调试日志 |
@@ -98,7 +98,7 @@ lang: zh-CN
 
 | 挂钩 | Ares.dll | 名称 | 原因 |
 |---|---|---|---|
-| `0x5227A3` | `1002F9C0` | Sides_Disguise | `InfantryClass::ClearDisguise` (`0x522780`) 的 PermaDisguise 分支没有 Rust 调用者（损坏显示仅允许非 PermaDisguise 类型）；移植相同功能的构造臂`0x6F422F` |
+| `0x5227A3` | `1002F9C0` | Sides_Disguise | the PermaDisguise arm of `InfantryClass::ClearDisguise` (`0x522780`) has no Rust caller (the damage reveal admits only non-PermaDisguise types); the construction arm `0x6F422F` of the same function is ported |
 | `0x4016F0` | `1005AF20` | IDXContainer_LoadSample | Ares 松散 WAV 样本和额外音频包 (`Misc/Audio.cpp`)；客户端音频两者都没有 |
 
 2026-11-08后续通道移植机制说明：

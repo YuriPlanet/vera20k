@@ -37,7 +37,7 @@ Die Analyse ist deterministisch. Karten- und INI-Digests, Multiplayer-Inhalts-Ha
 | gamemd | Ares.dll | Name | VERA |
 |---|---|---|---|
 | `0x5260A2` | `10065280` | INIClass_Parse_IteratorChar1 | `ares_syntax::load_fresh` (`iterator_key`) |
-| `0x525D23` | `100652F0` | INIClass_Parse_IteratorChar2 | `ares_syntax::load_into` (`iterator_key`, Wert in den Puffer geschnitten) |
+| `0x525D23` | `100652F0` | INIClass_Parse_IteratorChar2 | `ares_syntax::load_into` (`iterator_key`, value cut to the buffer) |
 | `0x525DDB` | `100655E0` | INIClass_Parse_IniSectionIncludes_PreProcess2 | `load_fresh` → `pre_process` (`10065470`) |
 | `0x525E44` | `10065580` | INIClass_Parse_IniSectionIncludes_CopySection2 | `load_fresh` → `copy_section` (`10065380`) |
 | `0x525CA5` | `100655B0` | INIClass_Parse_IniSectionIncludes_PreProcess1 | `load_into` → `pre_process` |

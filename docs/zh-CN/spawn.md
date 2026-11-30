@@ -79,13 +79,13 @@ vera20k --generate-map (--code <VR1-…> | --sed <file>) --output <map-file> [--
 
 |关键|价值观 |
 | --- | --- |
-| `Width`、`Height` |相同的值：0 到 3 表示小到非常大，4 到 7 表示 160、250、350 和 500 个单元 |
+| `Width`, `Height` | 相同的值：0 到 3 表示小到非常大，4 到 7 表示 160、250、350 和 500 个单元 |
 | `NumPlayers` | 2至120；可供离线玩超过 30 次的地图 |
-| `Seed` | 0 至 65535；必填|
+| `Seed` | 0 至 65535；必填 |
 | `MapType` | 0 群岛、1 大陆、2 团队大陆、3 内陆、4 山区 |
 | `Theater` | 0 温带, 1 雪 |
 | `VeraFair` | `yes` 公平开始 |
-| `Ruggedness`、`WaterAmount`、`Tiberium`、`TiberiumLayout`、`Vegetation`、`Resources`、`Time`、`Accessibility`、`RegionSize` |可选，作为对话框的滑块 |
+| `Ruggedness`, `WaterAmount`, `Tiberium`, `TiberiumLayout`, `Vegetation`, `Resources`, `Time`, `Accessibility`, `RegionSize` | 可选，作为对话框的滑块 |
 
 当对话框限制超出范围的数字时，它们也会被限制。另一个剧院，Urban Presence (`VeraUrban`) 和[Extras](random-map-extras.md) 目前被拒绝，一张无法放置所有玩家的地图也是如此。生成使用与探测相同的默认模式及其规则。如果该模式不允许随机映射，则生成报告模式 ID 并拒绝请求。
 

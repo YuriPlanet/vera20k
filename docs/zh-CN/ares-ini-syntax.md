@@ -34,15 +34,15 @@ Sight=10         ; the later Sight wins
 
 ## 挂钩 <a id="hooks"></a>
 
-|游戏MD | Ares.dll |名称 |维拉 |
+|游戏MD | Ares.dll | 名称 |维拉 |
 |---|---|---|---|
-| `0x5260A2` | `10065280` | INIClass_Parse_IteratorChar1 | INIClass_Parse_IteratorChar1 | `ares_syntax::load_fresh` (`iterator_key`) |
-| `0x525D23` | `100652F0` | INIClass_Parse_IteratorChar2 | INIClass_Parse_IteratorChar2 | `ares_syntax::load_into`（`iterator_key`，值切入缓冲区）|
-| `0x525DDB` | `100655E0` | INIClass_Parse_IniSectionInincludes_PreProcess2 | INIClass_Parse_IniSectionInincludes_PreProcess2 | `load_fresh` → `pre_process` (`10065470`) |
-| `0x525E44` | `10065580` | INIClass_Parse_IniSectionInincludes_CopySection2 | INIClass_Parse_IniSectionInincludes_CopySection2 `load_fresh` → `copy_section` (`10065380`) |
-| `0x525CA5` | `100655B0` | INIClass_Parse_IniSectionInincludes_PreProcess1 | INIClass_Parse_IniSectionInincludes_PreProcess1 | `load_into` → `pre_process` |
-| `0x525C28` | `10065550` | INIClass_Parse_IniSectionInincludes_CopySection1 | INIClass_Parse_IniSectionInincludes_CopySection1 | `load_into` → `copy_section` |
-| `0x5260D9` | `10065610` | INIClass_Parse_Override | INIClass_Parse_Override | `load_fresh` → `replace_entry` |
+| `0x5260A2` | `10065280` | INIClass_Parse_IteratorChar1 | `ares_syntax::load_fresh` (`iterator_key`) |
+| `0x525D23` | `100652F0` | INIClass_Parse_IteratorChar2 | `ares_syntax::load_into` (`iterator_key`, value cut to the buffer) |
+| `0x525DDB` | `100655E0` | INIClass_Parse_IniSectionIncludes_PreProcess2 | `load_fresh` → `pre_process` (`10065470`) |
+| `0x525E44` | `10065580` | INIClass_Parse_IniSectionIncludes_CopySection2 | INIClass_Parse_IniSectionInincludes_CopySection2 `load_fresh` → `copy_section` (`10065380`) |
+| `0x525CA5` | `100655B0` | INIClass_Parse_IniSectionIncludes_PreProcess1 | `load_into` → `pre_process` |
+| `0x525C28` | `10065550` | INIClass_Parse_IniSectionIncludes_CopySection1 | `load_into` → `copy_section` |
+| `0x5260D9` | `10065610` | INIClass_Parse_Override | `load_fresh` → `replace_entry` |
 
 `put_string` 端口`INIClass::PutString`。按名称进行查找遵循 `INIClass::GetSection` (`0x526810`)，包括在索引排序之前应答的缓存对。这些查找决定稍后的基本查找找到哪个同名部分。
 

@@ -18,27 +18,27 @@ lang: zh-CN
 |关键|第四面默认（Ares3.0） |消费者 |
 | --- | --- | --- |
 | `Crew` | `[General] AlliedCrew` | `sim::crew_survival` |
-| `Engineer` | `[General] Engineer` |建筑幸存者工程师|
-| `Technician` | `[General] Technician` |武装幸存者技术员卷|
-| `DefaultDisguise` | `[General] AlliedDisguise` |间谍/永久伪装结构，GetDisguise |
-| `SurvivorDivisor` | `[General] AlliedSurvivorDivisor` |建筑幸存者计数|
-| `AI.BaseDefenses` | `[AI] AlliedBaseDefenses` |人工智能基地防御候选人|
-| `AI.BaseDefenseCounts` | `[General] AlliedBaseDefenseCounts` |基本计划重新计算/预检 |
-| `ParaDrop.Types` + `ParaDrop.Num` | `[General] AllyParaDropInf/Num`（需要两把钥匙）|通用paradrop，位于[country layer](ares-country-paradrop.md) | 后面
-| `ParaDrop.Aircraft` | `PDPLANE` 在 SideExt 初始化时解析； `none` 回落至 `PDPLANE` |伞降飞机|
-| `Parachute.Anim` |取消设置：现有`[General] Parachute=` / NPSE `VehicleParachute=` 所有者； `none`：`PARACH` |附顶篷 |
-| `ToolTipColor` | `164,210,255` |游戏内工具提示文本/边框 |
-| `GraphicalText.Image` + `GraphicalText.Palette` |未设置：InitGame 的文字 `GRFXTXT.SHP` / `.PAL` |胜利/失败横幅(`app::presentation::outcome_banner`) |
-| `CampaignScore.Background` / `.Transition` / `.Animation` / `.Palette` | `SideExt::initialize`（盟军`ASCRBKMD/ASCRTMD/ASCRAMD` + `ASCORE.PAL`、苏联`SSCRBKMD…` + `SSCORE.PAL`、尤里和后来的`SYCRBKMD…` + `YSCORE.PAL`）活动独立评分艺术 (`render::main_menu_shell_chrome::build_campaign_score_art`) |
-| `MultiplayerScore.Background` / `.Palette` | `MPASCRNL.SHP` + `MPASCRN.PAL`、`MPSSCRNL.SHP` + `MPSSCRN.PAL`、`MPYSCRNL.SHP` + `MPYSCRN.PAL` |小冲突得分屏幕艺术 (`build_score_art`) |
-| `MultiplayerScore.Bars` | `mpascrnlbar~~.pcx` / `mpsscrnlbar~~.pcx` / `mpyscrnlbar~~.pcx` |十个分数段；第一个 `~~` 采用两位数的乐队编号 |
-| `CampaignScore.UnderParTheme` / `.OverParTheme` | `SCORE` |活动对话框`0x103` 主题从`WM_INIT` 开始，通过与排名字符串相同的`0x6C9231` 比较来选择|
-| `DialogBackground.Image` + `.Palette` |未设置：股票`PUDLGBGN/A/S/Y.SHP`与`DIALOG(N/Y).PAL`并排| shell 对话框 chrome 的三个侧面插槽 |
-| `MultiplayerScore.WinTheme` / `.LoseTheme` | `SCORE` |主题小冲突对话框`0x108`开始，选择本地玩家的`HouseClass+0x1F5`击败旗帜|
-| `MessageTextColor` |运行时 ColorScheme 21（`[Colors]` 条目 10）|地图操作 11 消息 |
-| `Sidebar.MixFileIndex` | 1 |侧边栏 MIX |
-| `Sidebar.YuriFileNames` |没有|侧边栏文件名 |
-| `EVA.Tag` |索引 0（盟军）| EVA队列|
+| `Engineer` | `[General] Engineer` | 建筑幸存者工程师 |
+| `Technician` | `[General] Technician` | 武装幸存者技术员卷 |
+| `DefaultDisguise` | `[General] AlliedDisguise` | 间谍/永久伪装结构，GetDisguise |
+| `SurvivorDivisor` | `[General] AlliedSurvivorDivisor` | 建筑幸存者计数 |
+| `AI.BaseDefenses` | `[AI] AlliedBaseDefenses` | 人工智能基地防御候选人 |
+| `AI.BaseDefenseCounts` | `[General] AlliedBaseDefenseCounts` | 基本计划重新计算/预检 |
+| `ParaDrop.Types` + `ParaDrop.Num` | `[General] AllyParaDropInf/Num`（需要两把钥匙） | 后面 |
+| `ParaDrop.Aircraft` | `PDPLANE` resolved at SideExt initialization; `none` falls back to `PDPLANE` | 伞降飞机 |
+| `Parachute.Anim` | 取消设置：现有`[General] Parachute=` / NPSE `VehicleParachute=` 所有者； `none`：`PARACH` | 附顶篷 |
+| `ToolTipColor` | `164,210,255` | 游戏内工具提示文本/边框 |
+| `GraphicalText.Image` + `GraphicalText.Palette` | 未设置：InitGame 的文字 `GRFXTXT.SHP` / `.PAL` | victory/defeat banner (`app::presentation::outcome_banner`) |
+| `CampaignScore.Background` / `.Transition` / `.Animation` / `.Palette` | the side's row of `SideExt::initialize` (Allied `ASCRBKMD/ASCRTMD/ASCRAMD` + `ASCORE.PAL`, Soviet `SSCRBKMD…` + `SSCORE.PAL`, Yuri and later sides `SYCRBKMD…` + `YSCORE.PAL`) | Campaign StandaloneScore art (`render::main_menu_shell_chrome::build_campaign_score_art`) |
+| `MultiplayerScore.Background` / `.Palette` | `MPASCRNL.SHP` + `MPASCRN.PAL`, `MPSSCRNL.SHP` + `MPSSCRN.PAL`, `MPYSCRNL.SHP` + `MPYSCRN.PAL` | 小冲突得分屏幕艺术 (`build_score_art`) |
+| `MultiplayerScore.Bars` | `mpascrnlbar~~.pcx` / `mpsscrnlbar~~.pcx` / `mpyscrnlbar~~.pcx` | 十个分数段；第一个 `~~` 采用两位数的乐队编号 |
+| `CampaignScore.UnderParTheme` / `.OverParTheme` | `SCORE` | 活动对话框`0x103` 主题从`WM_INIT` 开始，通过与排名字符串相同的`0x6C9231` 比较来选择 |
+| `DialogBackground.Image` + `.Palette` | 未设置：股票`PUDLGBGN/A/S/Y.SHP`与`DIALOG(N/Y).PAL`并排 | shell 对话框 chrome 的三个侧面插槽 |
+| `MultiplayerScore.WinTheme` / `.LoseTheme` | `SCORE` | 主题小冲突对话框`0x108`开始，选择本地玩家的`HouseClass+0x1F5`击败旗帜 |
+| `MessageTextColor` | 运行时 ColorScheme 21（`[Colors]` 条目 10） | 地图操作 11 消息 |
+| `Sidebar.MixFileIndex` | 1 | 侧边栏 MIX |
+| `Sidebar.YuriFileNames` | 没有 | 侧边栏文件名 |
+| `EVA.Tag` | 索引 0（盟军） | EVA队列 |
 
 每个乐谱名称都会自行替换，就像 `0x1002F270` 将每个 SideExt 字段复制到 gamemd 缓冲区上一样，因此 Ares 游戏永远不会选择 640 宽的 `*SM.SHP` 形状：`SideExt::initialize` 始终保留中等名称。 SideExt 读取器还保留 `HunterSeeker`，Hunter Seeker 启动时读取的内容是 ([ares-hunter-seeker.md](ares-hunter-seeker.md))。 `DialogBackground.*` 为 shell 对话框 chrome 提供信息：`0x622223` (body `0x1002FB50`) 处的钩子将侧面的图像和调色板替换为三个侧面选择的背景，同时两个加载的插槽均非空，并在 `0x62226A` 处恢复； `0x62225F` 处的无会话分支仍保留为 `PUDLGBGN.SHP`，因为挂钩不会对其进行修补。游戏加载编写器 `0x1002ECC0` 仅在设置其名称且加载文件时才填充每个槽，因此丢失或不可加载的文件会保留库存选择。 `GraphicalText.*`被胜利/失败横幅消耗：`Game_LoadUI_LoadSideData`（`0x1002F4A0`）通过`0x1002ECC0`处的写入器将本地侧的两个文件加载到覆盖槽中，并且绘制钩子`0x1002FAD0`（补丁站点`0x6D4E79`）通过`0x1002DF00` / `0x1002DF10`读取每个槽，这回落到InitGame的文字`GRFXTXT` 每个槽的表面。
 

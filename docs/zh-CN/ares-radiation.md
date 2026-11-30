@@ -19,8 +19,8 @@ lang: zh-CN
 
 因此，玩 Ares 的游戏保留零售辐射所有者（`sim::radiation`，规则 `Rad*` 键），并且既不读取 `[RadiationTypes]` 也不读取武器 `RadType=`。 `phobos` 构建将Phobos所有者（`rules::phobos_radiation`、`docs/phobos-custom-radiation.md`）保留在其中，就像在任何其他游戏中一样；没有第二个要合并的目录。
 
-| gamemd 钩子 | Ares.dll |名称 |处置|
+| gamemd 钩子 | Ares.dll | 名称 |处置|
 | --- | --- | --- | --- |
-| `0x65B5FB` | `10056DB0` | RadSiteClass_Radiate_UnhardcodeSnow | RadSiteClass_Radiate_UnhardcodeSnow |移植：`RadSite::activate_light` 在游戏玩 Ares 时跳过雪剧院红/蓝 -128 替换 |
+| `0x65B5FB` | `10056DB0` | RadSiteClass_Radiate_UnhardcodeSnow | ported: `RadSite::activate_light` skips the snow-theater red/blue -128 substitution when the game plays Ares |
 
 残差：范围内无残差。列出的键在 Ares 3.0 中无效。

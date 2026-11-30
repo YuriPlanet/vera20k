@@ -37,21 +37,21 @@ DontScore=yes              ; ... as does any DontScore/Insignificant type
 
 ## 挂钩 <a id="hooks"></a>
 
-|钩| Ares.dll |名称 |处置 |
+| 钩 | Ares.dll | 名称 |处置 |
 |---|---|---|---|
-| （助手）| `10076660` |助手::亚历克斯::getCellSpreadItems |移植：空中 FootClass 传球和半距离 |
-| （助手）| `10062980` | EMPulse::启用EMPEffect2 |移植：团队、重选、重生和奴隶更新 |
-| （助手）| `10062650` | EMPulse::禁用EMPEffect2 |移植：生成和从属更新；它的脚恢复是EMP尾部的主人|
-| （助手）| `10063070` | EMPulse::updateSpawnManager |移植|
-| `6EB432` | `1003A180` | TeamClass_AttackedBy_Retaliate |移植|
-| `506306` | `10023860` | HouseClass_FindPlaceToBuild_Evaluate | HouseClass_FindPlaceToBuild_Evaluate |移植（没有 Ares 的游戏保留 `CloakGenerator=` 的普通密钥） |
-| `4D98C0` | `10049080` | FootClass_Destroyed | 脚类_毁坏移植|
-| `44D760` | `10013F10` | BuildingClass_Destroyed_UnitLost |移植|
-| `44266B` | `10014520` | BuildingClass_ReceiveDamage_Destroyed | BuildingClass_ReceiveDamage_Destroyed | BuildingClass_ReceiveDamage_Destroyed移植|
-| `51E748` | `10049710` | InfantryClass_GetActionOnObject_NoSelfGuardArea | 步兵类_GetActionOnObject_NoSelfGuardArea |移植：`Simulation::infantry_healer_guards_itself` |
-| `687C16` | `100677B0` | CanMakeStuffUp 的规则随机化 |移植：绘制并保存值；消费者剩余，如下|
-| `55AFB3` | `100680F0` | LogicClass_Update_1000 | 逻辑类移植|
-| `6FFEC0` | `10056D30` | TechnoClass_GetActionOnObject_IvanBombsA | TechnoClass_GetActionOnObject_IvanBombsA |移植：`Simulation::bomb_detonate_action`，在狂暴和扭曲出口之前询问（[ares-ivan-bomb-abductor.md](ares-ivan-bomb-abductor.md)）|
+| （助手） | `10076660` | Helpers::Alex::getCellSpreadItems | 移植：空中 FootClass 传球和半距离 |
+| （助手） | `10062980` | EMPulse::EnableEMPEffect2 | 移植：团队、重选、重生和奴隶更新 |
+| （助手） | `10062650` | EMPulse::DisableEMPEffect2 | 移植：生成和从属更新；它的脚恢复是EMP尾部的主人 |
+| （助手） | `10063070` | EMPulse::updateSpawnManager | 移植 |
+| `6EB432` | `1003A180` | TeamClass_AttackedBy_Retaliate | 移植 |
+| `506306` | `10023860` | HouseClass_FindPlaceToBuild_Evaluate | 移植（没有 Ares 的游戏保留 `CloakGenerator=` 的普通密钥） |
+| `4D98C0` | `10049080` | FootClass_Destroyed | 脚类_毁坏移植 |
+| `44D760` | `10013F10` | BuildingClass_Destroyed_UnitLost | 移植 |
+| `44266B` | `10014520` | BuildingClass_ReceiveDamage_Destroyed | BuildingClass_ReceiveDamage_Destroyed移植 |
+| `51E748` | `10049710` | InfantryClass_GetActionOnObject_NoSelfGuardArea | ported: `Simulation::infantry_healer_guards_itself` |
+| `687C16` | `100677B0` | CanMakeStuffUp 的规则随机化 | 移植：绘制并保存值；消费者剩余，如下 |
+| `55AFB3` | `100680F0` | LogicClass_Update_1000 | 逻辑类移植 |
+| `6FFEC0` | `10056D30` | TechnoClass_GetActionOnObject_IvanBombsA | ported: `Simulation::bomb_detonate_action`, asked ahead of the berserk and warp exits ([ares-ivan-bomb-abductor.md](ares-ivan-bomb-abductor.md)) |
 
 ## 残差 <a id="residuals"></a>
 

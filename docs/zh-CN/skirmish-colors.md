@@ -51,17 +51,17 @@ MyTeal=123,255,145
 
 |名称 | H、S、V |名称 | H、S、V |
 | --- | --- | --- | --- |
-| `VeraBurgundy` | 250,255,120 | 250,255,120 `VeraMint` | 107,120,255 | 107,120,255
-| `VeraRose` | 249,135,252 | 249,135,252 `VeraSeaGreen` | 113,210,200 | 113,210,200
-| `VeraHotPink` | 227,255,255 | 227,255,255 `VeraTeal` | 123,255,145 | 123,255,145
-| `VeraPlum` | 229,255,170 | 229,255,170 `VeraAzure` | 138,255,215 | 138,255,215
-| `VeraBrown` | 23,255,144 | 23,255,144 `VeraRoyalBlue` | 168,255,215 | 168,255,215
-| `VeraTan` | 18,150,195 | 18,150,195 `VeraNavy` | 165,210,125 | 165,210,125
-| `VeraBronze` | 41,240,190 | 41,240,190 `VeraSteelBlue` | 139,240,125 | 139,240,125
-| `VeraLime` | 54,255,235 | 54,255,235 `VeraPeriwinkle` | 166,120,255 | 166,120,255
-| `VeraOlive` | 49,159,140 | 49,159,140 `VeraViolet` | 188,255,255 | 188,255,255
-| `VeraNeonGreen` | 84,255,255 | 84,255,255 `VeraLavender` | 185,120,175 | 185,120,175
-| `VeraForest` | 86,251,120 | 86,251,120 `VeraOrchid` | 204,165,255 | 204,165,255
+| `VeraBurgundy` | 250,255,120 | `VeraMint` | 107,120,255 |
+| `VeraRose` | 249,135,252 | `VeraSeaGreen` | 113,210,200 |
+| `VeraHotPink` | 227,255,255 | `VeraTeal` | 123,255,145 |
+| `VeraPlum` | 229,255,170 | `VeraAzure` | 138,255,215 |
+| `VeraBrown` | 23,255,144 | `VeraRoyalBlue` | 168,255,215 |
+| `VeraTan` | 18,150,195 | `VeraNavy` | 165,210,125 |
+| `VeraBronze` | 41,240,190 | `VeraSteelBlue` | 139,240,125 |
+| `VeraLime` | 54,255,235 | `VeraPeriwinkle` | 166,120,255 |
+| `VeraOlive` | 49,159,140 | `VeraViolet` | 188,255,255 |
+| `VeraNeonGreen` | 84,255,255 | `VeraLavender` | 185,120,175 |
+| `VeraForest` | 86,251,120 | `VeraOrchid` | 204,165,255 |
 
 要更改一个，请在 `[Colors]` 中定义相同的名称：
 

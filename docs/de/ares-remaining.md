@@ -48,11 +48,11 @@ Die anderen Gameplay-Reste der Kette dokumentieren. Sie benötigen einen Mod-Key
 | Gunner zeitlicher Tausch | `0x74642C`, `0x74653C` | [ares-techno-hooks.md](ares-techno-hooks.md) |
 | Schwebe `DeployToLand` Landung | `0x513EAA`, `0x514A21`, `0x514DFE` | [ares-techno-hooks.md](ares-techno-hooks.md) |
 | Ablauf des Ziels „Occupier + VehicleThief“ | `0x4D9A83` | [ares-techno-hooks.md](ares-techno-hooks.md) |
-| Der PermaDisguise-Arm von `InfantryClass::ClearDisguise` hat keinen Rust-Aufrufer | `0x5227A3` | [ares-combat-sim-hooks.md](ares-combat-sim-hooks.md) |
+| The PermaDisguise arm of `InfantryClass::ClearDisguise` has no Rust caller | `0x5227A3` | [ares-combat-sim-hooks.md](ares-combat-sim-hooks.md) |
 | `GarrisonedIn` wird nicht aufbewahrt: Die übersprungene Todesanimation eines in Garnison stationierten Infanteristen, seine Veröffentlichung auf Limbo und Unlimbo | `0x518434`, `0x51DF38`, `0x51DFFD` | [ares-building-house-hooks.md](ares-building-house-hooks.md) |
 | Ein neu gepackter MCV, der noch nicht platziert ist, überspringt das Konvertierungsende | `0x449FF8` | [ares-bugfixes.md](ares-bugfixes.md) |
 | UnInit kündigt den Ablauf nur an, wenn Limbo fehlschlägt; VERA behält beide Sendungen und deren Befehl | `0x5F6612` | [ares-bugfixes.md](ares-bugfixes.md) |
-| Abgelaufene Flamer/Scorch-Animationen erzeugen keine SmallFire/LargeFire-Animationen (benötigt `MapClass::GetRandomCoordsNear`); Einzelhandel setzt weder Schlüssel | `0x4250C9`, `0x42511B`, `0x42513F` | [ares-anim-particles.md](ares-anim-particles.md) |
+| Expired Flamer/Scorch anims make no SmallFire/LargeFire anims (needs `MapClass::GetRandomCoordsNear`); retail sets neither key | `0x4250C9`, `0x42511B`, `0x42513F` | [ares-anim-particles.md](ares-anim-particles.md) |
 | In den Einzelhandelsdaten ruhend: Doggie, der `DeathAnims=`-Besitzer, das Superwaffentor von Mission_Guard, der Ares-Nuke-Typ der Interkontinentalraketenkiste, der MakeInfantryOwner einer Kugelschadensanimation außerhalb von Phobos | `0x51F628`, `0x518CB3`, `0x51ABD7`, `0x5200C1`, `0x51849A`, `0x449716`, `0x6CEEB0`, `0x469C4E` | [ares-building-house-hooks.md](ares-building-house-hooks.md) |
 | Superwaffengeld: Charge-Drain-Aktivierung mit `Money.Amount` | keine | [ares-superweapon-money.md](ares-superweapon-money.md) |
 | AttachEffect: `TemporalHidesAnim` und die Airborne-Halbstreckenkollektion | keine | [ares-attach-effect.md](ares-attach-effect.md) |

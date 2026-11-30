@@ -19,12 +19,12 @@ Android 特定的所有内容都位于 `android/` 中：它既是 `vera20k-andro
 
 |路径|它是什么 |
 |---|---|
-| `android/Cargo.toml`、`android/src/lib.rs` | `vera20k-android` cdylib：`android_main`，工作目录修复，以及移交给`vera20k::entry::run_with_loop`。主体是`#![cfg(target_os = "android")]`，因此桌面版本将其编译为空。 |
-| `android/app/` |唯一的 Gradle 模块：`VeraActivity`、`hasCode="true"`。 |
-| `android/app/src/main/java/org/vera20k/VeraActivity.kt` |启动系统文件夹选择器并通过Android的`ContentResolver`读取选定的树。 |
-| `android/app/src/main/java/org/vera20k/AssetImportJob.kt` |拥有进口准入、取消、安全目的地路径和完整副本的原子发布。其文件系统测试在 JVM 上运行。 |
-| `android/app/src/main/jniLibs/` |其中`cargo ndk -o` 写为`libvera20k_android.so`。已生成，git 忽略。 |
-| `src/entry.rs` |启动与桌面二进制文件共享：日志记录、恐慌挂钩、横幅、事件循环、退出状态。 `main.rs` 现在只是 CLI 开关加上对其的调用。 |
+| `android/Cargo.toml`, `android/src/lib.rs` | The `vera20k-android` cdylib: `android_main`, the working-directory fix, and the hand-off to `vera20k::entry::run_with_loop`. Body is `#![cfg(target_os = "android")]`, so desktop builds compile it empty. |
+| `android/app/` | 唯一的 Gradle 模块：`VeraActivity`、`hasCode="true"`。 |
+| `android/app/src/main/java/org/vera20k/VeraActivity.kt` | 启动系统文件夹选择器并通过Android的`ContentResolver`读取选定的树。 |
+| `android/app/src/main/java/org/vera20k/AssetImportJob.kt` | 拥有进口准入、取消、安全目的地路径和完整副本的原子发布。其文件系统测试在 JVM 上运行。 |
+| `android/app/src/main/jniLibs/` | 其中`cargo ndk -o` 写为`libvera20k_android.so`。已生成，git 忽略。 |
+| `src/entry.rs` | 启动与桌面二进制文件共享：日志记录、恐慌挂钩、横幅、事件循环、退出状态。 `main.rs` 现在只是 CLI 开关加上对其的调用。 |
 
 库名称必须保持同步：板条箱是`vera20k-android`，因此工件是`libvera20k_android.so`，清单的`android.app.lib_name` 是`vera20k_android`。
 

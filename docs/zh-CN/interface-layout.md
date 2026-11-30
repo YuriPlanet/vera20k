@@ -52,13 +52,13 @@ X=33
 
 |在旧文件中 |现在该写什么|
 | --- | --- |
-| `[Mine] Version=1` |删除`Version`。如果您的 mod 需要游戏版本，请在 `mod.ini` 中使用 `Needs=`。 |
-| `[Mine] Parts=Field,Side` |将`Parts=Field,Side` 移至`[Mine.Screen]` 以隐藏命令栏。 |
-| `[Mine.Radar] MapX`、`MapY`、`MapWidth`、`MapHeight` |将这些值移至`[Mine.Minimap]` 中的`X`、`Y`、`Width`、`Height`。将雷达框自身的`X`和`Y`保留在`[Mine.Radar]`中。 |
-| `[Mine.Tabs] Step` |保留选项卡组的`X` 和`Y`。将`Mine.Buildings`、`Mine.Defenses`、`Mine.Infantry`、`Mine.Vehicles`中的`X`设置为0、一步、两步、三步。对于`Step=-29`，这些值为`0`、`-29`、`-58` 和`-87`。 |
-| `[Mine.Cameos] ScrollX`、`ScrollY`、`ScrollStep` |在`[Mine.ScrollDown]`中将`X`设置为`ScrollX`。在`[Mine.ScrollUp]`中将`X`设置为`ScrollX + ScrollStep`。将两个按钮的`Y` 设置为`ScrollY`。旧的默认值是`ScrollX=39`、`ScrollY=7`，盟军阵地的步长为 46，苏联和尤里阵地的步长为 45。 |
-| `[Mine.Field] Parts` |将 `Tooltip` 包含在显式列表中。对于以前的`Parts=None`，请使用`Parts=Tooltip`。 |
-|添加了带有 `Label=Stop` 的按钮 |使用`Label=GUI:Stop` 显示翻译后的单词。没有匹配字符串表条目的文字`Stop` 显示为`MISSING:'Stop'`。 |
+| `[Mine] Version=1` | 删除`Version`。如果您的 mod 需要游戏版本，请在 `mod.ini` 中使用 `Needs=`。 |
+| `[Mine] Parts=Field,Side` | 将`Parts=Field,Side` 移至`[Mine.Screen]` 以隐藏命令栏。 |
+| `[Mine.Radar] MapX`, `MapY`, `MapWidth`, `MapHeight` | 将这些值移至`[Mine.Minimap]` 中的`X`、`Y`、`Width`、`Height`。将雷达框自身的`X`和`Y`保留在`[Mine.Radar]`中。 |
+| `[Mine.Tabs] Step` | 保留选项卡组的`X` 和`Y`。将`Mine.Buildings`、`Mine.Defenses`、`Mine.Infantry`、`Mine.Vehicles`中的`X`设置为0、一步、两步、三步。对于`Step=-29`，这些值为`0`、`-29`、`-58` 和`-87`。 |
+| `[Mine.Cameos] ScrollX`, `ScrollY`, `ScrollStep` | 在`[Mine.ScrollDown]`中将`X`设置为`ScrollX`。在`[Mine.ScrollUp]`中将`X`设置为`ScrollX + ScrollStep`。将两个按钮的`Y` 设置为`ScrollY`。旧的默认值是`ScrollX=39`、`ScrollY=7`，盟军阵地的步长为 46，苏联和尤里阵地的步长为 45。 |
+| `[Mine.Field] Parts` | 将 `Tooltip` 包含在显式列表中。对于以前的`Parts=None`，请使用`Parts=Tooltip`。 |
+| 添加了带有 `Label=Stop` 的按钮 | 使用`Label=GUI:Stop` 显示翻译后的单词。没有匹配字符串表条目的文字`Stop` 显示为`MISSING:'Stop'`。 |
 
 如果你在原来的部分写了`Type`，你可以省略它并继承它们的类型。如果您添加的部件与新的内置部件同名，例如 `Minimap` 或 `Vehicles`，请在其部分及其父部件的 `Parts` 列表中对其进行重命名。
 
@@ -86,10 +86,10 @@ Default=Plain
 
 |关键|意义|
 | --- | --- |
-| `Type` |那种部分。它决定该部件还有哪些其他键 |
-| `Parts` |里面的零件，按照绘制的顺序|
-| `X`、`Y` |它位于其内部部件的什么位置 |
-| `Art`、`Frames`、`Palette`、`Color` |它的图片和颜色。请参阅[Pictures and colours](#pictures-and-colours) |
+| `Type` | 那种部分。它决定该部件还有哪些其他键 |
+| `Parts` | 里面的零件，按照绘制的顺序 |
+| `X`, `Y` | 它位于其内部部件的什么位置 |
+| `Art`, `Frames`, `Palette`, `Color` | 它的图片和颜色。请参阅[Pictures and colours](#pictures-and-colours) |
 
 布局从使用它的一侧的原始界面开始。您只需编写更改的内容：您编写的键会替换该部分的一个键，而其他所有键都会保留。
 
@@ -161,8 +161,8 @@ SideText@Yuri=255,255,0
 
 |部分|关键|它是什么颜色的 |
 | --- | --- | --- |
-| `Money` | `Color` |战场上空添加的金钱、地图图片的边框和文字|
-| `Cameos` | `LabelColor` |构建图片的标签和鼠标下的框架，以及添加到侧边栏的按钮和文本 |
+| `Money` | `Color` | 战场上空添加的金钱、地图图片的边框和文字 |
+| `Cameos` | `LabelColor` | 构建图片的标签和鼠标下的框架，以及添加到侧边栏的按钮和文本 |
 
 两者在内置文件中都是 `SideText`，因此更改 `SideText` 会同时更改两者：
 
@@ -187,8 +187,8 @@ Command=StopObject
 
 |关键|意义|原创|
 | --- | --- | --- |
-| `Value` |它显示的内容：[Values](#values) | 之一`Credits`。观察员显示比赛进行了多长时间 |
-| `Align` |板上`Left`、`Center` 或`Right` | `Center` |
+| `Value` | 它显示的内容：[Values](#values) | 之一`Credits`。观察员显示比赛进行了多长时间 |
+| `Align` | 板上`Left`、`Center` 或`Right` | `Center` |
 
 两个钥匙都带有 `@` 和一侧，如图所示。游戏中没有的命令或值将保留原始内容。
 
@@ -198,19 +198,19 @@ Command=StopObject
 
 |部分|它是什么 |
 | --- | --- |
-| `Field` |战场|
-| `Side` |侧边栏|
-| `Bar` |命令栏：原始屏幕底部的一排按钮 |
+| `Field` | 战场 |
+| `Side` | 侧边栏 |
+| `Bar` | 命令栏：原始屏幕底部的一排按钮 |
 
 侧边栏首先占据屏幕边缘。命令栏占据剩下的顶部或底部，而战场则占据剩下的部分。
 
 |部分|关键|意义|原创|
 | --- | --- | --- | --- |
-| `Side` | `Hold` |侧边栏所在的边缘：`Left`、`Right`、`Top` 或 `Bottom` | `Right` |
-| `Side` | `Width` |左侧或右侧侧边栏的宽度。 16 或更多 | 168 | 168
-| `Side` | `Height` |顶部或底部侧边栏的高度。 16 或更多 | 168 | 168
+| `Side` | `Hold` | 侧边栏所在的边缘：`Left`、`Right`、`Top` 或 `Bottom` | `Right` |
+| `Side` | `Width` | 左侧或右侧侧边栏的宽度。 16 或更多 | 168 |
+| `Side` | `Height` | 顶部或底部侧边栏的高度。 16 或更多 | 168 |
 | `Side` | `Float` | `yes` 将侧边栏放在战场上：战场和命令栏然后使用其下方的整个屏幕 | `no` |
-| `Bar` | `Hold` |命令栏所在的边缘：`Top` 或 `Bottom` | `Bottom` |
+| `Bar` | `Hold` | 命令栏所在的边缘：`Top` 或 `Bottom` | `Bottom` |
 
 这会将侧边栏放在左侧，将命令栏放在顶部：
 
@@ -265,21 +265,21 @@ Y=0
 
 |部分|它是什么 |内部|原`X`、`Y`（联盟）|原版`X`、`Y`（苏联，尤里）|
 | --- | --- | --- | --- | --- |
-| `Credits` |钱背后的盘子(`credits.shp`)| `Side` | 0, 0 | 0, 0 |
-| `Money` |钱数。它的`X`是从板的中间开始测量的| `Credits` | 0, 2 | 0, 2 |
-| `Top` |两个顶部按钮后面的条带 (`top.shp`) | `Side` | 0, 16 | 0, 16 |
-| `Diplomacy` |外交按钮(`diplobtn.shp`) | `Top` | 11, 4 | 14, 5 |
-| `Options` |选项按钮 (`optbtn.shp`) | `Top` | 83, 4 | 86, 5 |
-| `Radar` |雷达框架(`radar.shp`) | `Side` | 0, 48 | 0, 48 |
-| `Minimap` |框架内的地图图片 | `Radar` | 16, 1 | 16, 1 |
-| `Middle` |维修、销售和选项卡后面的面板 (`side1.shp`) | `Side` | 0, 158 | 0, 158 |
-| `Repair` |修复按钮(`repair.shp`) | `Middle` | 20, 8 | 33, 7 |
-| `Sell` |卖出按钮 (`sell.shp`) | `Middle` | 84, 8 | 85, 7 |
-| `Tabs` |四个选项卡按钮| `Middle` | 26、39 | 20、39 |
-| `Buildings`、`Defenses`、`Infantry`、`Vehicles` |每个选项卡按钮（`tab00.shp` 至`tab03.shp`）| `Tabs` | 0, 29, 58, 87 横向，0 向下 | 0, 32, 64, 96 横向，0 向下 |
-| `Cameos` |构建图片、它们后面的行 (`side2.shp`) 以及它们下面的部分 (`side3.shp`) | `Side` | 0, 227 | 0, 227 |
-| `ScrollDown`、`ScrollUp` |两个滚动按钮（`r-dn.shp`、`r-up.shp`），从最后一行底部开始测量 | `Cameos` | 39、7 和 85、7 | 39、7 和 84、7 |
-| `Power` |电源条。它和一排排建筑图片一样高 | `Side` | 5, 227 | 5, 227 0, 227 |
+| `Credits` | The plate behind the money (`credits.shp`) | `Side` | 0, 0 | 0, 0 |
+| `Money` | The money number. Its `X` is measured from the middle of the plate | `Credits` | 0, 2 | 0, 2 |
+| `Top` | The strip behind the two top buttons (`top.shp`) | `Side` | 0, 16 | 0, 16 |
+| `Diplomacy` | 外交按钮(`diplobtn.shp`) | `Top` | 11, 4 | 14, 5 |
+| `Options` | 选项按钮 (`optbtn.shp`) | `Top` | 83, 4 | 86, 5 |
+| `Radar` | The radar's frame (`radar.shp`) | `Side` | 0, 48 | 0, 48 |
+| `Minimap` | The map picture inside the frame | `Radar` | 16, 1 | 16, 1 |
+| `Middle` | The panel behind Repair, Sell and the tabs (`side1.shp`) | `Side` | 0, 158 | 0, 158 |
+| `Repair` | 修复按钮(`repair.shp`) | `Middle` | 20, 8 | 33, 7 |
+| `Sell` | 卖出按钮 (`sell.shp`) | `Middle` | 84, 8 | 85, 7 |
+| `Tabs` | 四个选项卡按钮 | `Middle` | 26、39 | 20、39 |
+| `Buildings`, `Defenses`, `Infantry`, `Vehicles` | 每个选项卡按钮（`tab00.shp` 至`tab03.shp`） | `Tabs` | 0, 29, 58, 87 横向，0 向下 | 0, 32, 64, 96 横向，0 向下 |
+| `Cameos` | The build pictures, the rows behind them (`side2.shp`) and the piece under them (`side3.shp`) | `Side` | 0, 227 | 0, 227 |
+| `ScrollDown`, `ScrollUp` | 两个滚动按钮（`r-dn.shp`、`r-up.shp`），从最后一行底部开始测量 | `Cameos` | 39、7 和 85、7 | 39、7 和 84、7 |
+| `Power` | 电源条。它和一排排建筑图片一样高 | `Side` | 5, 227 | 5, 227 0, 227 |
 
 `Side` 是侧边栏本身。
 
@@ -287,14 +287,14 @@ Y=0
 
 |部分|关键|意义|盟军|苏联，尤里 |
 | --- | --- | --- | --- | --- |
-| `Minimap` | `Width`、`Height` |地图图片尺寸| 140, 108 | 140, 108 |
-| `Cameos` | `Columns` |有多少张构建图片连续。 1 至 8 | 2 | 2 |
-| `Cameos` | `CellWidth`、`CellHeight` |一张建筑图的尺寸| 60, 48 | 60, 48 |
-| `Cameos` | `CellX`、`CellY` |第一个构建图片所在的位置（从零件的左上角开始测量）| 22, 1 | 22, 1 |
-| `Cameos` | `ColumnWidth` |从一列的左边缘到下一列的左边缘 | 63 | 63 64 | 64
-| `Cameos` | `RowHeight` |从一行的顶部到下一行的顶部。它还决定侧边栏中适合多少行。 16 或更多 | 50 | 50 50 | 50
-| `Cameos` | `Footer` |最后一行下方的高度保持自由，用于滚动按钮 | 33 | 33 25 | 25
-| `Power` | `Step` |一根棒材的高度| 3 | 3 |
+| `Minimap` | `Width`, `Height` | The size of the map picture | 140, 108 | 140, 108 |
+| `Cameos` | `Columns` | How many build pictures are in a row. 1 to 8 | 2 | 2 |
+| `Cameos` | `CellWidth`, `CellHeight` | The size of one build picture | 60, 48 | 60, 48 |
+| `Cameos` | `CellX`, `CellY` | Where the first build picture sits, measured from the part's top-left corner | 22, 1 | 22, 1 |
+| `Cameos` | `ColumnWidth` | 从一列的左边缘到下一列的左边缘 | 63 | 64 |
+| `Cameos` | `RowHeight` | From the top of one row to the top of the next. It also decides how many rows fit in the sidebar. 16 or more | 50 | 50 |
+| `Cameos` | `Footer` | 最后一行下方的高度保持自由，用于滚动按钮 | 33 | 25 |
+| `Power` | `Step` | The height of one piece of the bar | 3 | 3 |
 
 每个选项卡和每个滚动按钮都位于其自己的 `X` 和 `Y` 所在位置。这将从右到左运行选项卡：
 
@@ -357,18 +357,18 @@ Parts=Repair,Tabs
 
 |部分|它是什么 |它坐落在哪里|
 | --- | --- | --- |
-| `Messages` |左上角的文本行：聊天、EVA 和任务文本 |从其框的左上角开始。线条与盒子一样宽 |
-| `Timers` |超级武器和任务计时器|从盒子的右下角堆叠起来 |
-| `Banner` |表明你赢或输的图片或文字 |在盒子的中间|
-| `Powers` | [Phobos](phobos.md)' 超级武器按钮列，当 mod 打开它时 |在战场的左边缘|
+| `Messages` | 左上角的文本行：聊天、EVA 和任务文本 | 从其框的左上角开始。线条与盒子一样宽 |
+| `Timers` | 超级武器和任务计时器 | 从盒子的右下角堆叠起来 |
+| `Banner` | 表明你赢或输的图片或文字 | 在盒子的中间 |
+| `Powers` | [Phobos](phobos.md)' 超级武器按钮列，当 mod 打开它时 | 在战场的左边缘 |
 
 `Messages`、`Timers`和`Banner`在战场内各有一个盒子。在原作中，盒子就是整个战场。这些键可移动并调整其大小：
 
 |关键|意义|原创|
 | --- | --- | --- |
-| `Hold` |战场的角落或边缘从以下位置测量：`TopLeft`、`Top`、`TopRight`、`Left`、`Middle`、`Right`、`BottomLeft`、`Bottom` 或 `BottomRight` | `TopLeft` |
-| `X`、`Y` |盒子从距离那里多远开始| 0, 0 |
-| `Width`、`Height` |盒子的大小。 `Rest`是战场剩下的东西| `Rest` |
+| `Hold` | 战场的角落或边缘从以下位置测量：`TopLeft`、`Top`、`TopRight`、`Left`、`Middle`、`Right`、`BottomLeft`、`Bottom` 或 `BottomRight` | `TopLeft` |
+| `X`, `Y` | 盒子从距离那里多远开始 | 0, 0 |
+| `Width`, `Height` | 盒子的大小。 `Rest`是战场剩下的东西 | `Rest` |
 
 这些数字是屏幕像素。侧边栏大小选项不会缩放这些部分。
 
@@ -408,7 +408,7 @@ Parts=Messages,Timers,Banner,Powers,Tooltip
 |关键|意义|原创|
 | --- | --- | --- |
 | `Hold` | `Cursor`，或屏幕的角落或边缘，以保留每个工具提示：与上面相同的九个单词 | `Cursor` |
-| `X`、`Y` |使用`Cursor`：距光标向右和向下多远。有一个角：距它有多远 | 12、16 |
+| `X`, `Y` | 使用`Cursor`：距光标向右和向下多远。有一个角：距它有多远 | 12、16 |
 
 ```ini
 [Mine.Tooltip]
@@ -450,13 +450,13 @@ Y=6
 |关键|意义|
 | --- | --- |
 | `Type` | `Button`或`Text`。 `Row`、`Column` 和 `CameoGrid` 如下 |
-| `Command` |对于按钮：单击会执行什么操作。请参阅[Commands](#commands) |
-| `Label` |对于没有图片的按钮：上面的文字。它是游戏字符串表中一行的名称，如`GUI:Stop`，并显示该行的文本；表中没有的名称显示为`MISSING:'name'`，就像游戏中其他地方一样（以及未加载表时的名称本身）。如果没有`Label`，按钮的标签就是它的命令的名称，以同样的方式查找 |
-| `Art` |对于按钮：其图片、SHP 文件，例如`mybutton.shp`。第 0 帧是按钮，第 1 帧是按住的按钮。它使用侧边栏的调色板 (`sidebar.pal`)，就像命令栏的按钮一样 |
-| `Value` |对于文本：它显示什么。请参阅[Values](#values) |
+| `Command` | 对于按钮：单击会执行什么操作。请参阅[Commands](#commands) |
+| `Label` | 对于没有图片的按钮：上面的文字。它是游戏字符串表中一行的名称，如`GUI:Stop`，并显示该行的文本；表中没有的名称显示为`MISSING:'name'`，就像游戏中其他地方一样（以及未加载表时的名称本身）。如果没有`Label`，按钮的标签就是它的命令的名称，以同样的方式查找 |
+| `Art` | 对于按钮：其图片、SHP 文件，例如`mybutton.shp`。第 0 帧是按钮，第 1 帧是按住的按钮。它使用侧边栏的调色板 (`sidebar.pal`)，就像命令栏的按钮一样 |
+| `Value` | 对于文本：它显示什么。请参阅[Values](#values) |
 | `Hold` | `Side` 或`Field` 部件的角或边缘是从[On the battlefield](#on-the-battlefield) 的九个字测量的。 `TopLeft` 如果你忽略它 |
-| `X`、`Y` |该部件距离那里有多远？
-| `Width`、`Height` |零件的尺寸。如果不考虑的话，它就和它的文字或图片一样大。图片永远不会被拉伸 |
+| `X`, `Y` | 该部件距离那里有多远？ |
+| `Width`, `Height` | 零件的尺寸。如果不考虑的话，它就和它的文字或图片一样大。图片永远不会被拉伸 |
 
 - 在`Side` 中，数字是侧边栏像素，并且部分随侧边栏大小选项进行缩放。在`Field` 中，它们是屏幕像素。
 - 添加的部分将绘制在原始部分之上。文字的颜色与侧面文字的颜色相同。没有图片的按钮是一个带有标签的框框，战场上的文字是黑色的，就像计时器一样。
@@ -499,11 +499,11 @@ Label=TXT_SCATTER
 
 |关键|意义|
 | --- | --- |
-| `Type` | `Row`从左到右放置其部件，`Column`从上到下|
-| `Parts` |它包含的按钮和文本，按顺序 |
-| `Gap` |一个部分与下一个部分之间的像素。 0 如果你忽略它 |
-| `Hold`、`X`、`Y` |行或列位于 `Side` 或 `Field` 中的位置，对于按钮 |
-| `Width` 位于行，`Height` 位于列 |当下一部分将通过时开始一个新行 |
+| `Type` | `Row`从左到右放置其部件，`Column`从上到下 |
+| `Parts` | 它包含的按钮和文本，按顺序 |
+| `Gap` | 一个部分与下一个部分之间的像素。 0 如果你忽略它 |
+| `Hold`, `X`, `Y` | 行或列位于 `Side` 或 `Field` 中的位置，对于按钮 |
+| `Width` 位于行，`Height` 位于列 | 当下一部分将通过时开始一个新行 |
 
 - 零件仅出现在一个列表中：行或列，而不是`Side` 或`Field`。
 - 在行或列内，不使用部件自己的`Hold`、`X` 和`Y`。 `Width` 和`Height` 仍然调整它的大小。
@@ -530,10 +530,10 @@ Y=1
 
 |关键|意义|
 | --- | --- |
-| `Tab` |显示其构建图片：`Building`、`Defense`、`Infantry` 或 `Vehicle` |
-| `Columns` |连续有多少张图片，1到8。如果省略的话侧边栏自己的编号 |
-| `Rows` |它显示多少行，1 到 60。2 如果省略 |
-| `Hold`、`X`、`Y` |它的第一张图片位于`Side`，至于按钮|
+| `Tab` | 显示其构建图片：`Building`、`Defense`、`Infantry` 或 `Vehicle` |
+| `Columns` | 连续有多少张图片，1到8。如果省略的话侧边栏自己的编号 |
+| `Rows` | 它显示多少行，1 到 60。2 如果省略 |
+| `Hold`, `X`, `Y` | 它的第一张图片位于`Side`，至于按钮 |
 
 - 它的工作方式类似于侧边栏自己的网格：单击以构建，右键单击以保持或取消，以及相同的工具提示、时钟和就绪标签。
 - 鼠标滚轮在网格上滚动它，一行一个档次。它没有滚动按钮​​。
@@ -554,13 +554,13 @@ Y=1
 
 |价值|它显示了什么 |
 | --- | --- |
-| `Credits` |你的钱，按照侧边栏的数字来计算 |
-| `Power` |你的基地所产生的力量 |
-| `Drain` |你的基地使用的力量 |
-| `Name` |您的玩家姓名 |
-| `Time` |比赛进行了多长时间 |
-| `Kills` |你摧毁了多少单位和建筑物|
-| `Losses` |你失去了多少 |
+| `Credits` | 你的钱，按照侧边栏的数字来计算 |
+| `Power` | 你的基地所产生的力量 |
+| `Drain` | 你的基地使用的力量 |
+| `Name` | 您的玩家姓名 |
+| `Time` | 比赛进行了多长时间 |
+| `Kills` | 你摧毁了多少单位和建筑物 |
+| `Losses` | 你失去了多少 |
 
 ## 玩家自己的布局 <a id="a-players-own-layout"></a>
 
@@ -589,12 +589,12 @@ Y=1
 
 |关键|它的用途是什么 |
 | --- | --- |
-| `Type` 原件 |零件种类：`Screen`、`Battlefield`、`Box`、`Tooltip`、`Panel`、`Image`、`Text`、`Button`、`Tab`、`Radar`、`Minimap`、`CameoGrid`、 `PowerBar`或`CommandBar`。布局只能添加`Button`、`Text`、`Row`、`Column` 或`CameoGrid` |
-| `Parts` `Radar`、`Tabs`、`Cameos`、`Power` 和`Bar` | `Parts`其中的部分：地图图片、四个选项卡和两个滚动按钮保持在原来的位置 |
-| `Hold`、`Width`、`Height` |零件的边缘和尺寸，用于侧边栏自己的零件和`Field`。 `Rest` 意味着剩下的 |
-|添加文本上的 `Font` 和 `Align` |绘制文本所用的字体，以及文本在框中的位置 |
-| `Frames`、`Palette`、`Color` 添加部分 |添加的按钮的图片始终占据侧边栏调色板中的第 0 帧和第 1 帧；添加的部分的颜色设置为[Pictures and colours](#pictures-and-colours) |
-| `Tab` 在原始选项卡上 |另一个选项卡按钮条 |
+| `Type` 原件 | 零件种类：`Screen`、`Battlefield`、`Box`、`Tooltip`、`Panel`、`Image`、`Text`、`Button`、`Tab`、`Radar`、`Minimap`、`CameoGrid`、 `PowerBar`或`CommandBar`。布局只能添加`Button`、`Text`、`Row`、`Column` 或`CameoGrid` |
+| `Parts` on `Radar`, `Tabs`, `Cameos`, `Power` and `Bar` | `Parts`其中的部分：地图图片、四个选项卡和两个滚动按钮保持在原来的位置 |
+| `Hold`, `Width`, `Height` | 零件的边缘和尺寸，用于侧边栏自己的零件和`Field`。 `Rest` 意味着剩下的 |
+| 添加文本上的 `Font` 和 `Align` | 绘制文本所用的字体，以及文本在框中的位置 |
+| `Frames`、`Palette`、`Color` 添加部分 | 添加的按钮的图片始终占据侧边栏调色板中的第 0 帧和第 1 帧；添加的部分的颜色设置为[Pictures and colours](#pictures-and-colours) |
+| `Tab` 在原始选项卡上 | 另一个选项卡按钮条 |
 
 三个大部件保留了它们的边缘：它们没有`X`或`Y`。命令栏不能位于左侧或右侧，并且其按钮也无法在此处更改。布局可以添加[buttons, text, rows, columns and grids of build pictures](#adding-buttons-and-text)，但还不能添加其他类型的部分，并且既不是原始部分也不是其中之一的部分将被跳过。
 
@@ -604,14 +604,14 @@ Y=1
 
 |在文件中 |游戏有什么作用 |
 | --- | --- |
-|它不知道的钥匙或零件 |跳过它 |
-|非整数的值 |跳过它并保留原来的 |
-|太大或太小的数字 |使用允许的最接近的数字 |
-|一个 `Parts=` 列表，其名称不是任何部分，或者是在其他地方保存的部分 |跳过该名称并保留列表的其余部分 |
-|带有 `Command=` 的按钮游戏中没有，或者带有 `Value=` 的文本不显示 |留下那部分 |
-|文件中没有`[Layouts]` 中命名的布局 |保留该侧原有接口|
-|一个没有命名的 `Base=`，或者 `Base=` 循环的行 |改为从侧面原有界面入手|
-| `@` 以及不是 `Allied`、`Soviet` 或 `Yuri` 的单词 |跳过该键 |
+| 它不知道的钥匙或零件 | 跳过它 |
+| 非整数的值 | 跳过它并保留原来的 |
+| 太大或太小的数字 | 使用允许的最接近的数字 |
+| 一个 `Parts=` 列表，其名称不是任何部分，或者是在其他地方保存的部分 | 跳过该名称并保留列表的其余部分 |
+| 带有 `Command=` 的按钮游戏中没有，或者带有 `Value=` 的文本不显示 | 留下那部分 |
+| 文件中没有`[Layouts]` 中命名的布局 | 保留该侧原有接口 |
+| 一个没有命名的 `Base=`，或者 `Base=` 循环的行 | 改为从侧面原有界面入手 |
+| `@` and a word that is not `Allied`, `Soviet` or `Yuri` | 跳过该键 |
 
 当比赛开始时，会出现一条消息，指出被跳过的第一行。它们全部位于[VERA20k folder](modding.md#the-vera20k-folder) 中的`logs/ra2.log` 中：搜索`VERAUI.INI`。
 

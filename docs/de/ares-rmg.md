@@ -40,7 +40,7 @@ Die Listen werden nur durch Kommas getrennt (`VectorNames::Tokenize`): Leere Ein
 
 | Haken | Ares.dll | Name | Disposition |
 |---|---|---|---|
-| `0x545904` | `1006A920` | IsometrischeTileTypeClass_CreateFromINIList_MediansFix | Portiert: `map/theater.rs` `medians_ordinal` |
+| `0x545904` | `1006A920` | IsometricTileTypeClass_CreateFromINIList_MediansFix | Portiert: `map/theater.rs` `medians_ordinal` |
 | `0x58FA51` | `1006ADB0` | RMG_PlaceWEBridge | Portiert: `rmg/phases/bridge_deck.rs` `unvalidated_axis` |
 | `0x58FE7B` | `1006AD90` | RMG_PlaceNSBridge | Portiert: gleich |
 | `0x58FBDD` | `1006AD50` | RMG_FixPavedRoadEnd_Bridges_East | Portiert: `bridge_deck.rs` `stamp_end` |
@@ -48,7 +48,7 @@ Die Listen werden nur durch Kommas getrennt (`VectorNames::Tokenize`): Leere Ein
 | `0x59000E` | `1006AD60` | RMG_FixPavedRoadEnd_Bridges_North | Portiert: gleich |
 | `0x5900F7` | `1006AD70` | RMG_FixPavedRoadEnd_Bridges_South | Portiert: gleich |
 | `0x596786` | `1006A9C0` | MapSeedClass_DialogFunc_SurpriseMe | Portiert: `rmg/randomize.rs` `randomize_from_combos` |
-| `0x596C81` | `1006A940` | MapSeedClass_DialogFunc_GetData | Portiert: Die Box ist `RmgOptions::urban_areas` selbst (`toggle_urban_areas`) |
+| `0x596C81` | `1006A940` | MapSeedClass_DialogFunc_GetData | Ported: the box is `RmgOptions::urban_areas` itself (`toggle_urban_areas`) |
 | `0x5971EA` | `1006A980` | MapSeedClass_DialogFunc_SetData | Portiert: gleich; Der Dialog zeichnet das Feld |
 | `0x596FFE` | `1006ACF0` | RMG_EnableArchipelago | Portiert: `ui/skirmish_shell/state/random_map_setup.rs` Liste |
 | `0x5970EA` | `1006AD10` | RMG_EnableDesert | Portiert: gleich |

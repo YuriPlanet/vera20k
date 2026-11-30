@@ -29,7 +29,7 @@ Retail lädt die Ganzzahl `[General] Gravity=` (`Rules+0x16B8`) überall dort, w
 | `BulletClass_AI_ApplyGravity` | `0x004671B9`, der Flugschritt | `sim/projectile.rs` |
 | `TechnoClass_Targeting_ApplyGravity` | `0x006F7481`, InRanges Lichtbogenreichweite | `sim/combat/in_range.rs` |
 | `TechnoClass_FireAt_ApplyGravity` | `0x006FECB2`, der Start | `sim/combat/world_fire.rs` |
-| `WeaponTypeClass_SetSpeed_ApplyGravity` | `0x00772A0A`, die Regelzeit `Speed` | `rules/native_processing.rs` |
+| `WeaponTypeClass_SetSpeed_ApplyGravity` | `0x00772A0A`, the rules-time `Speed` | `rules/native_processing.rs` |
 | `WeaponTypeClass_GetSpeed_ApplyGravity` | `0x00773087`, die Feuerzeitgeschwindigkeit | `sim/projectile/launch.rs` |
 
 Schrapnellkinder tragen den Wert ihres eigenen Projektils. Der Flight-Step-Hook ersetzt nur die Last bei `0x004671B9`: Eine Floater-Shell verwirft immer noch diesen Wert bei `0x004671C3` und ruft `0x0048ACF0` auf, sodass ein Floater im Flug mit der halben Schwerkraft der Regeln fällt, was auch immer sein `Gravity=` sagt. Die anderen Hooks ersetzen die gesamte Floater-Auswahl und verwenden die Hälfte des Typwerts.

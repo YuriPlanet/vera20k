@@ -98,7 +98,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `413FFA` | AircraftClass_Init_TurretROT | `10048AC0` | portiert: Flugzeug sekundär ausgerichtet TurretROT |
 | `414338` | AircraftClass_Put_SpawnHigh | `10048C10` | Rest: Gespawnte Flugzeuge behalten ihren Start Z (fliegende Träger) |
 | `415544` | AircraftClass_Mi_Unload_Blocked | `10048B30` | portiert: [ares-transports.md](ares-transports.md) |
-| `415CA6` | AircraftClass_Paradrop_Units | `10048BA0` | portiert: `sim::aircraft::drop_payload` ([ares-country-paradrop.md](ares-country-paradrop.md)) |
+| `415CA6` | AircraftClass_Paradrop_Units | `10048BA0` | ported: `sim::aircraft::drop_payload` ([ares-country-paradrop.md](ares-country-paradrop.md)) |
 | `415DF6` | AircraftClass_Paradrop_Carryall | `10048B80` | portiert: [ares-transports.md](ares-transports.md) |
 | `41668B` | AircraftClass_ReceiveDamage | `10048C50` | früher portiert |
 | `416C3A` | AircraftClass_Carryall_Unload_Facing | `10048920` | portiert: [ares-transports.md](ares-transports.md) |
@@ -110,12 +110,12 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `417DD2` | AircraftClass_GetActionOnObject_NoManualUnload | `10048A90` | früher portiert |
 | `41946B` | AircraftClass_ReceivedRadioCommand_QueryEnterAsPassenger_KillDriver | `10048CF0` | portiert: [ares-transports.md](ares-transports.md) |
 | `41949F` | AircraftClass_ReceivedRadioCommand_SpecificPassengers | `10048D10` | portiert: [ares-transports.md](ares-transports.md) |
-| `41BE80` | ObjectClass_DrawRadialIndicator | `10049A70` | portiert: `app::presentation::radial_indicators` mit `ObjectType::ares_techno_radial_radius`, für die ausgewählten Nicht-Gebäude |
-| `41D5AE` | AirstrikeClass_PointerGotInvalid_AirstrikeAbortSound | `10048DE0` | portiert: `sim::airstrike` |
-| `41D940` | AirstrikeClass_Fire_AirstrikeAttackVoice | `10048D60` | portiert: `sim::airstrike` |
+| `41BE80` | ObjectClass_DrawRadialIndicator | `10049A70` | ported: `app::presentation::radial_indicators` with `ObjectType::ares_techno_radial_radius`, for the selected non-Buildings |
+| `41D5AE` | AirstrikeClass_PointerGotInvalid_AirstrikeAbortSound | `10048DE0` | ported: `sim::airstrike` |
+| `41D940` | AirstrikeClass_Fire_AirstrikeAttackVoice | `10048D60` | ported: `sim::airstrike` |
 | `446EE2` | BuildingClass_Place_InitialPayload | `10048EB0` | portiert: [ares-transports.md](ares-transports.md) |
 | `44A03C` | BuildingClass_Mi_Selling_Transfer | `10048E90` | früher portiert |
-| `4566B0` | BuildingClass_GetRangeOfRadial_Radius | `10048E60` | portiert: der Gebäuderadius (`rules::object_type`); Die Indikatoren anderer Technos sind 0x41BE80, portiert |
+| `4566B0` | BuildingClass_GetRangeOfRadial_Radius | `10048E60` | ported: the building radius (`rules::object_type`); other technos' indicators are 0x41BE80, ported |
 | `471C96` | CaptureManagerClass_CanCapture | `10048ED0` | früher portiert |
 | `4D718C` | FootClass_Put_InitialPayload | `100491B0` | portiert: [ares-transports.md](ares-transports.md) |
 | `4D85E4` | FootClass_UpdatePosition_TiberiumDamage | `10049280` | früher portiert |
@@ -132,16 +132,16 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `514A21` | HoverLocomotionClass_ILocomotion_Process_DeployToLand | `10049550` | Rest: Hover DeployToLand Landung |
 | `514DFE` | HoverLocomotionClass_ILocomotion_MoveTo_DeployToLand | `10049510` | Rest: Hover DeployToLand Landung |
 | `519675` | InfantryClass_UpdatePosition_BeforeInfantrySpecific | `10049820` | früher portiert |
-| `5198AD` | InfantryClass_UpdatePosition_EnteredGrinder | `100498D0` | portiert: `sim::reverse_engineering` (ares-reverse-engineering.md) |
+| `5198AD` | InfantryClass_UpdatePosition_EnteredGrinder | `100498D0` | ported: `sim::reverse_engineering` (ares-reverse-engineering.md) |
 | `51CE9A` | InfantryClass_Idle | `10049740` | früher portiert |
-| `51E748` | InfantryClass_GetActionOnObject_NoSelfGuardArea | `10049710` | portiert: `Simulation::infantry_healer_guards_itself` |
+| `51E748` | InfantryClass_GetActionOnObject_NoSelfGuardArea | `10049710` | ported: `Simulation::infantry_healer_guards_itself` |
 | `51E7BF` | InfantryClass_GetActionOnObject_CanCapture | `10049690` | früher portiert |
 | `51F76D` | InfantryClass_Unload | `10049790` | früher portiert |
 | `5202F9` | InfantryClass_UpdateVehicleThief_Check | `10049970` | Äquivalent: VehicleThief oder CanDrive gibt Folgendes zu |
 | `5203F7` | InfantryClass_UpdateVehicleThief_Hijack | `100499A0` | früher portiert |
 | `52138C` | InfantryClass_UpdateDeployment_Deso2 | `100497F0` | früher portiert |
 | `5215F9` | InfantryClass_UpdateDeployment_Deso1 | `100497C0` | früher portiert |
-| `5240BD` | InfantryTypeClass_LoadFromINI_DamageSparks | `100499E0` | portiert: Das Pro-Pass-Freimachen der Infanterie-Spark-Flagge wird übersprungen (`RulesPassProcessor::process_techno_family`) |
+| `5240BD` | InfantryTypeClass_LoadFromINI_DamageSparks | `100499E0` | ported: the per-pass clear of the infantry spark flag is skipped (`RulesPassProcessor::process_techno_family`) |
 | `53C450` | TechnoClass_CanBePermaMC | `10049DA0` | früher portiert |
 | `54C767` | JumpjetLocomotionClass_State4_54C550_DeployDir | `100499F0` | portiert: Jumpjet DeployDir nur mit einem DeployingAnim |
 | `5F3FB2` | ObjectClass_Update_MaxFallRate | `10049BA0` | früher portiert |
@@ -182,7 +182,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `702E64` | TechnoClass_RegisterDestruction_Bounty | `1004B100` | früher portiert |
 | `707B19` | TechnoClass_PointerGotInvalid_SpawnCloakOwner | `1004A910` | portiert: Tarnträger behält seine Spawns |
 | `7087EB` | TechnoClass_ShouldRetaliate_KillDriver | `1004B2D0` | früher portiert |
-| `7090A8` | TechnoClass_SelectFiringVoice | `1004B1D0` | portiert: `sim::world::selection_voice` |
+| `7090A8` | TechnoClass_SelectFiringVoice | `1004B1D0` | ported: `sim::world::selection_voice` |
 | `7091D6` | TechnoClass_CanPassiveAquire_KillDriver | `10049F70` | früher portiert |
 | `709D38` | TechnoClass_DrawPipscale_Passengers | `1004A280` | portiert: `scale_pip_draws` mit GetPassengerPips `10044C90` (`app/presentation/ui_overlays.rs`) |
 | `70BE80` | TechnoClass_ShouldSelfHealOneStep | `1004B2F0` | früher portiert |
@@ -197,7 +197,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `735584` | UnitClass_CTOR_TurretROT | `1004BC40` | portiert: Einheit sekundär gegenüber TurretROT |
 | `73758A` | UnitClass_ReceivedRadioCommand_QueryEnterAsPassenger_KillDriver | `1004C250` | früher portiert |
 | `73762B` | UnitClass_ReceivedRadioCommand_BySize1 | `1004C150` | portiert: Passengers.BySize=no zählt Köpfe |
-| `73769E` | UnitClass_ReceivedRadioCommand_SpecificPassengers | `1004C270` | portiert: `sim::radio::receive::unit_can_enter_radio` (Passengers.Allowed/Disallowed, [ares-building-hooks.md](ares-building-hooks.md)) |
+| `73769E` | UnitClass_ReceivedRadioCommand_SpecificPassengers | `1004C270` | ported: `sim::radio::receive::unit_can_enter_radio` (Passengers.Allowed/Disallowed, [ares-building-hooks.md](ares-building-hooks.md)) |
 | `73778F` | UnitClass_ReceivedRadioCommand_BySize2 | `1004C190` | nicht anwendbar: Unit DockNow (0x15) Arm ist nicht vertreten |
 | `73782F` | UnitClass_ReceivedRadioCommand_BySize3 | `1004C1D0` | portiert: Passengers.BySize=no zählt Köpfe |
 | `737994` | UnitClass_ReceivedRadioCommand_BySize4 | `1004C210` | portiert: Passengers.BySize=no zählt Köpfe |
@@ -206,16 +206,16 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `739956` | UnitClass_Deploy_Transfer | `10048E90` | früher portiert |
 | `739ADA` | UnitClass_SimpleDeploy_Height | `1004C380` | portiert: einfacher Einsatz in der Luft; InAir nur für DeployToLand |
 | `739B8A` | UnitClass_SimpleDeploy_Facing | `1004C2D0` | portiert: Der einfache Deployer wendet sich zuerst an DeployDir |
-| `739F21` | UnitClass_UpdatePosition_Visceroid | `1004C530` | portiert: `Simulation::ares_visceroid_merge`, ein Rohtypspeicher in `[General] LargeVisceroid` ([ares-tiberium.md](ares-tiberium.md)) |
-| `73A1BC` | UnitClass_UpdatePosition_EnteredGrinder | `1004C460` | portiert: `sim::reverse_engineering`, mit der Entführer-Rückerstattung (ares-reverse-engineering.md) |
+| `739F21` | UnitClass_UpdatePosition_Visceroid | `1004C530` | ported: `Simulation::ares_visceroid_merge`, a raw Type store into `[General] LargeVisceroid` ([ares-tiberium.md](ares-tiberium.md)) |
+| `73A1BC` | UnitClass_UpdatePosition_EnteredGrinder | `1004C460` | ported: `sim::reverse_engineering`, with the hijacker refund (ares-reverse-engineering.md) |
 | `73DE90` | UnitClass_Mi_Unload_SimpleDeployer | `1004C070` | portiert: [ares-transports.md](ares-transports.md) |
 | `740031` | UnitClass_GetActionOnObject_NoManualUnload | `1004BEF0` | früher portiert |
 | `74031A` | UnitClass_GetActionOnObject_NoManualEnter | `1004BEA0` | früher portiert |
 | `741206` | UnitClass_CanFire | `1004BC80` | portiert: Sich bewegendes Schützenpanzer feuert, es sei denn, seine Schützenwaffe ist Temporal |
 | `741613` | UnitClass_ApproachTarget_OmniCrusher | `1004BC10` | früher portiert |
 | `7418AA` | UnitClass_CrushCell_CrushDamage | `1004BCE0` | früher portiert |
-| `7441B6` | UnitClass_MarkOccupationBits | `1004BFF0` | portiert: `track_host::track_raw_mark_at` zeichnet die markierte Ebene auf (`GameEntity::ares_alt_occupation`) |
-| `744216` | UnitClass_UnmarkOccupationBits | `1004C3E0` | portiert: `track_host::track_raw_mark_at` löscht auch die aufgezeichnete Ebene; VERAs Einzelhandelsbrückenüberquerungen und -einbrüche markieren und räumen eine Ebene, sodass sie nur für eine deckhohe Einheit über einer Zelle ohne Brückenbit von Bedeutung sind |
+| `7441B6` | UnitClass_MarkOccupationBits | `1004BFF0` | ported: `track_host::track_raw_mark_at` records the marked plane (`GameEntity::ares_alt_occupation`) |
+| `744216` | UnitClass_UnmarkOccupationBits | `1004C3E0` | ported: `track_host::track_raw_mark_at` also clears the recorded plane; VERA's retail bridge crossings and collapses mark and clear one plane, so it matters only for a deck-high Unit over a Cell without the bridge bit |
 | `74642C` | UnitClass_ReceiveGunner | `1004C110` | Rest: zeitlicher Wechsel des Schützen |
 | `74653C` | UnitClass_RemoveGunner | `1004C2A0` | Rest: zeitlicher Wechsel des Schützen |
 | `746B89` | UnitClass_GetUIName | `1004BF20` | früher portiert |
@@ -237,8 +237,8 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `51E440` | InfantryClass_GetActionOnObject_Deactivated | `1004CC30` | portiert: deaktivierte Sprossen (siehe Reste) |
 | `51F808` | InfantryClass_GetActionOnCell_Deactivated | `1004CC10` | portiert: deaktivierte Sprossen (siehe Reste) |
 | `5200B3` | InfantryClass_UpdatePanic | `1004CC80` | früher portiert |
-| `70FBE0` | TechnoClass_Activate | `1004CCB0` | portiert: `Simulation::techno_reactivate`, mit der werkseitigen Warteschlangenaktualisierung und dem Sound-Mutex |
-| `70FC90` | TechnoClass_Deactivate | `1004CDC0` | portiert: `Simulation::techno_deactivate`, mit der werkseitigen Warteschlangenaktualisierung und dem Sound-Mutex |
+| `70FBE0` | TechnoClass_Activate | `1004CCB0` | ported: `Simulation::techno_reactivate`, with the factory queue refresh and the sound mutex |
+| `70FC90` | TechnoClass_Deactivate | `1004CDC0` | ported: `Simulation::techno_deactivate`, with the factory queue refresh and the sound mutex |
 | `736135` | UnitClass_Update_Deactivated | `1004CFD0` | früher portiert |
 | `73C143` | UnitClass_DrawVXL_Deactivated | `1004CEA0` | früher portiert |
 | `73DBF9` | UnitClass_Mi_Unload_Decactivated | `1004CF80` | früher portiert |
@@ -268,21 +268,21 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
 | `51C913` | InfantryClass_CanFire_Heal | `1004E270` | portiert: Sanitäter feuert auf jeden beschädigten Techno |
-| `51E710` | InfantryClass_GetActionOnObject_Heal | `1004E2E0` | portiert: `Simulation::infantry_heal_action` (siehe Reste) |
+| `51E710` | InfantryClass_GetActionOnObject_Heal | `1004E2E0` | ported: `Simulation::infantry_heal_action` (see Residuals) |
 | `520731` | InfantryClass_UpdateFiringState_Heal | `1004E420` | portiert: Sanitäter behält jedes beschädigte Techno-Ziel |
 | `6F7FC5` | TechnoClass_CanAutoTargetObject_Heal | `1004E490` | portiert: Heilfahrzeug nimmt jeden beschädigten Verbündeten auf |
 | `6F8EE3` | TechnoClass_FindTargetType_Heal | `1004E4A0` | portiert: Heiler-Zielklassen 0x403C |
 | `6F8F1F` | TechnoClass_FindTargetType_Heal | `1004E4A0` | portiert: Heiler-Zielklassen 0x403C |
 | `6FA361` | TechnoClass_Update_LoseTarget | `1004E4C0` | portiert: Computerheiler behält Verbündete, lässt Feinde fallen |
 | `736E8E` | UnitClass_UpdateFiringState_Heal | `1004E6E0` | portiert: Heileinheit behält jedes beschädigte Techno-Ziel |
-| `73FDBD` | UnitClass_GetActionOnObject_Heal | `1004E5A0` | portiert: `Simulation::unit_repair_action` (Ares-Arm) |
+| `73FDBD` | UnitClass_GetActionOnObject_Heal | `1004E5A0` | ported: `Simulation::unit_repair_action` (Ares arm) |
 | `741113` | UnitClass_CanFire_Heal | `1004E540` | portiert: Heileinheit feuert auf jedes beschädigte Techno |
 
 ### Hooks.Spotlights.cpp <a id="hooksspotlightscpp"></a>
 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
-| `435820` | BuildingLightClass_CTOR | `1004EA20` | Äquivalent: TechnoExt::Spotlight ist der eigene Zeiger |
+| `435820` | BuildingLightClass_CTOR | `1004EA20` | equivalent: TechnoExt::Spotlight is the owned pointer |
 | `435BFA` | BuildingLightClass_Draw_Start | `1004EB30` | früher portiert |
 | `435CD3` | BuildingLightClass_Draw_Spotlight | `1004EAC0` | früher portiert |
 | `436072` | BuildingLightClass_Draw_430 | `1004EAA0` | Äquivalent: StartHeight-basierte Balkenhöhen |
@@ -300,10 +300,10 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | Haken | Name | Ares.dll | Disposition |
 |---|---|---|---|
 | `5F8084` | ObjectTypeClass_UnloadTurretArt | `100423B0` | Äquivalent: kein 18-Slot-Voxel an freies gebunden |
-| `5F8277` | ObjectTypeClass_Load3DArt_NoSpawnAlt1 | `10041280` | portiert: Das NoSpawnAlt `<Image>WO`-Paar einer Einheit ist erforderlich, unabhängig von ihrem `Turret=` (`rules::voxel_model_plan`) |
-| `5F848C` | ObjectTypeClass_Load3DArt_NoSpawnAlt2 | `100413A0` | portiert: Überspringt die Standard-WO-Ladung in den Turmschlitz (`rules::voxel_model_plan`) |
-| `73B6E3` | UnitClass_DrawVXL_NoSpawnAlt | `10041460` | Äquivalent: Der Unit Draw liest das `{type}WO` Paar namentlich in jedem Build (`voxel_frame_catalog::unit_atlas_variants`); Rest: Eine `Turret=yes` NoSpawnAlt-Einheit zeichnet diesen Körper ohne seinen Turm, während Ares den Turm darüber zieht (Einzelhandel und Brute Force haben keinen solchen Typ) |
-| `5F9634` | ObjectTypeClass_LoadFromINI | `100413B0` | portiert: Ein TechnoType, der nach Ares-Art gelesen wird, lautet `AlternateTheaterArt` (`ObjectImageState::read_ares_alternate_theater_art`); sein Konsument Load2DArt (`10041040`, Hook `0x5F9070`) wird in `ObjectImageState::load_unowned_shp` portiert: Bild plus Theaterbuchstabe, einmal, wenn die Kunst-INI diesen Abschnitt hat, anstelle von AlternateArcticArt |
+| `5F8277` | ObjectTypeClass_Load3DArt_NoSpawnAlt1 | `10041280` | ported: a unit's NoSpawnAlt `<Image>WO` pair is required, whatever its `Turret=` (`rules::voxel_model_plan`) |
+| `5F848C` | ObjectTypeClass_Load3DArt_NoSpawnAlt2 | `100413A0` | ported: skips the stock WO load into the turret slot (`rules::voxel_model_plan`) |
+| `73B6E3` | UnitClass_DrawVXL_NoSpawnAlt | `10041460` | equivalent: the unit draw reads the `{type}WO` pair by name in every build (`voxel_frame_catalog::unit_atlas_variants`); residual: a `Turret=yes` NoSpawnAlt unit draws that body without its turret, where Ares draws the turret over it (retail and Brute Force have no such type) |
+| `5F9634` | ObjectTypeClass_LoadFromINI | `100413B0` | ported: a TechnoType read the Ares way reads `AlternateTheaterArt` (`ObjectImageState::read_ares_alternate_theater_art`); its consumer Load2DArt (`10041040`, hook `0x5F9070`) is ported in `ObjectImageState::load_unowned_shp`: Image plus the theater letter, once, when the art INI has that section, in place of AlternateArcticArt |
 | `5F865F` | ObjectTypeClass_Load3DArt_Turrets | `10042220` | Äquivalent: Die Revolver-Voxel-Aufzählung hat keine 18-Grenze |
 | `5F887B` | ObjectTypeClass_Load3DArt_Barrels | `10042090` | Äquivalent: Barrel-Voxel-Aufzählung hat keine 18-Grenze |
 | `70DC70` | TechnoClass_SwitchGunner | `10042480` | früher portiert |

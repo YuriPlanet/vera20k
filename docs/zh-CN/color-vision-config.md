@@ -27,11 +27,11 @@ lang: zh-CN
 
 |行| `ini_value` |矩阵|意义|
 |---|---|---|---|
-| `Off` | 0 |身份|零售图像（默认）|
-| `Not sure? (red-green)` | 1 |绿色盲 |常见红绿校正，推荐|
-| `Red-green, green type` | 2 |绿色盲 |绿色盲 / 绿色弱视 |
-| `Red-green, red type` | 3 |红色盲 |红色盲 / 红色弱视 |
-| `Blue-yellow` | 4 |蓝色盲 | Tritan 缺陷 |
+| `Off` | 0 | 身份 | 零售图像（默认） |
+| `Not sure? (red-green)` | 1 | 绿色盲 | 常见红绿校正，推荐 |
+| `Red-green, green type` | 2 | 绿色盲 | 绿色盲 / 绿色弱视 |
+| `Red-green, red type` | 3 | 红色盲 | 红色盲 / 红色弱视 |
+| `Blue-yellow` | 4 | 蓝色盲 | Tritan 缺陷 |
 
 `Not sure? (red-green)` 和`Red-green, green type` 是**相同的矩阵**。第一个是为那些无法指出自己缺陷的玩家提供的标签快捷方式，而不是第五个过滤器；它自己的行表明它使用哪种校正。未知或超出范围的 INI 值会回退到`Off`，因此手动编辑的配置文件永远不会启用构建不知道的过滤器。
 
@@ -47,8 +47,8 @@ lang: zh-CN
 
 |需要|服务由 |
 |---|---|
-|在战斗中区分八支队伍（颜色弱）|乐队增强（#3453，已发货）|
-|阅读屏幕上的*所有*颜色编码信息（色盲）|最终帧过滤器（本规范）|
+| 在战斗中区分八支队伍（颜色弱） | 乐队增强（#3453，已发货） |
+| 阅读屏幕上的*所有*颜色编码信息（色盲） | 最终帧过滤器（本规范） |
 
 频段增强仅涉及 16 色 `[Colors]` 斜坡及其消费者（精灵图集、体素斜坡纹理、雷达点、目标线、侧边栏行）。该过滤器触及每个像素，包括生命条、选择括号、矿石、超级武器指示器、激光、菜单口音和选项屏幕本身。只需要球队身份的弱色球员根本不需要启用过滤器。
 
@@ -98,18 +98,18 @@ CORRECT.tritanopia   = [ 1.000000, -0.332500,  0.332500;
 
 |关注|位置/模板|
 |---|---|
-|枚举形状（`ALL`、`label()`、`choices()`、`ini_value()`、`from_ini_value()`）| `src/ui/main_menu_dialogs/options.rs:318-377` (`HealthBarMode`) |
-|下拉 ID | `options.rs:454-464` (`LauncherComboId`) |
-|页面布局 | `options.rs:1484-1498` (`Category::Display`) |
-|事件 + 值字段 + `select_*()` | `options.rs:683-725`、`:745-835`、`:1350-1404` |
-|标签/帮助常量 | `options.rs:59-141` |
-|标题 + 状态帮助 + 弹出点击 + 所选行 + 面部访问器 | `src/ui/main_menu_dialogs/options/shell.rs:1072-1080`、`:935-948`、`:981-986`、`:784-790`、`:697-700` |
-|组合面部文本 + 开放列表行 | `src/app/frontend/skirmish_shell_render/launcher_options.rs:247-257`、`:315-332` |
-|配置文件字段/默认/读/写| `src/app/persistence/options_profile.rs:173-177`、`:336`、`:582-586`、`:717-796` |
+| 枚举形状（`ALL`、`label()`、`choices()`、`ini_value()`、`from_ini_value()`） | `src/ui/main_menu_dialogs/options.rs:318-377` (`HealthBarMode`) |
+| 下拉 ID | `options.rs:454-464` (`LauncherComboId`) |
+| 页面布局 | `options.rs:1484-1498` (`Category::Display`) |
+| 事件 + 值字段 + `select_*()` | `options.rs:683-725`, `:745-835`, `:1350-1404` |
+| 标签/帮助常量 | `options.rs:59-141` |
+| 标题 + 状态帮助 + 弹出点击 + 所选行 + 面部访问器 | `src/ui/main_menu_dialogs/options/shell.rs:1072-1080`, `:935-948`, `:981-986`, `:784-790`, `:697-700` |
+| 组合面部文本 + 开放列表行 | `src/app/frontend/skirmish_shell_render/launcher_options.rs:247-257`, `:315-332` |
+| 配置文件字段/默认/读/写 | `src/app/persistence/options_profile.rs:173-177`, `:336`, `:582-586`, `:717-796` |
 | **固定大小数组** | `options_profile.rs:363-371`：`vera: [...; 31]`，最后附加密钥 |
-|事件链| `src/app/persistence/options/launcher.rs:24-66`、`:101-148`、`:157-234`； `src/app/shell_main_menu.rs:86-242` |
-|每帧访问器 | `src/app/state.rs:62-66`（`health_bar_mode()` 是模板）|
-|国际化 | `src/i18n/vera20k.*.ini`（10 个文件）； 7 个新按键（标签、帮助、5 行）； `VERA:` 前缀；如果一种语言缺少一种语言，`src/i18n/mod.rs:1426-1432` 就会失败 |
+| 事件链 | `src/app/persistence/options/launcher.rs:24-66`, `:101-148`, `:157-234`; `src/app/shell_main_menu.rs:86-242` |
+| 每帧访问器 | `src/app/state.rs:62-66`（`health_bar_mode()` 是模板） |
+| 国际化 | `src/i18n/vera20k.*.ini`（10 个文件）； 7 个新按键（标签、帮助、5 行）； `VERA:` 前缀；如果一种语言缺少一种语言，`src/i18n/mod.rs:1426-1432` 就会失败 |
 
 检查代码时发现两个不明显的约束：
 
@@ -122,13 +122,13 @@ CORRECT.tritanopia   = [ 1.000000, -0.332500,  0.332500;
 
 |关注|位置/模板|
 |---|---|
-|新文件 | `src/render/color_vision.rs`、`src/render/color_vision.wgsl` |
-|模块声明 | `src/render/mod.rs:22-111` |
-|通行证所有者/建筑| `src/render/gpu.rs`：`GpuContext`拥有`ColorVisionFilter`；没有 `RendererState` 字段，没有调整大小连线 — 当帧范围或格式更改时，通道会重新创建其快照 |
-|插入点 | `src/app/frame.rs` `timer.end_frame` 之后，`queue.submit` / `output.present` 之前，加上所有其他直接存在的路径（见下文）|
-|全屏通行证模板| `src/render/chrono_screen.rs`（shader_source + 编码视图）、`src/render/depth_shift.rs`（最小）、`src/render/scaled_copy.rs:404-475`（管道 + 双着色器测试）|
-|同纹理读/写 | `src/render/screen_presentation.rs:12-60` |
-| sRGB 助手 | `src/render/webgl.rs`：`srgb_wgsl()`（从`palette_light.wgsl`共享`srgb_encode` / `srgb_decode`）|
+| 新文件 | `src/render/color_vision.rs`, `src/render/color_vision.wgsl` |
+| 模块声明 | `src/render/mod.rs:22-111` |
+| 通行证所有者/建筑 | `src/render/gpu.rs`：`GpuContext`拥有`ColorVisionFilter`；没有 `RendererState` 字段，没有调整大小连线 — 当帧范围或格式更改时，通道会重新创建其快照 |
+| 插入点 | `src/app/frame.rs` `timer.end_frame` 之后，`queue.submit` / `output.present` 之前，加上所有其他直接存在的路径（见下文） |
+| 全屏通行证模板 | `src/render/chrono_screen.rs`（shader_source + 编码视图）、`src/render/depth_shift.rs`（最小）、`src/render/scaled_copy.rs:404-475`（管道 + 双着色器测试） |
+| 同纹理读/写 | `src/render/screen_presentation.rs:12-60` |
+| sRGB 助手 | `src/render/webgl.rs`：`srgb_wgsl()`（从`palette_light.wgsl`共享`srgb_encode` / `srgb_decode`） |
 
 通行证要求：
 

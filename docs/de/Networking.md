@@ -94,12 +94,12 @@ Bei neuen LAN- und Online-Spielen wird auch der Bridge-Reparatur-MapGen-RNG aus 
 | Lokales adaptives Playout und begrenzte Catch-up-Präsentation | `app::match_runtime::frame_pacer` |
 | LAN-Paketlayouts und Einrichtung des Payload-Framings | `net::lan_messages` |
 | Teilnehmermitgliedschaft, zugelassene Endpunkte und Startstatus | `app::match_runtime::session::MatchSession` |
-| Multiplayer-Frame-Prüfsummenverlauf (`B04474`) und sein Vergleichstor | `sim::command_queue::FrameChecksumState`, gehalten von `app::match_runtime::sim_host::SimHost` |
+| Multiplayer-Frame-Prüfsummenverlauf (`B04474`) und sein Vergleichstor | `sim::command_queue::FrameChecksumState`, held by `app::match_runtime::sim_host::SimHost` |
 | Discovery-Projektion, physische LAN-Lobby/Setup-Service und die Optionen des Hosts | `app::lan_service` |
 | Adapter für Online-Sitzung, Lobby und Staffelzulassung | `app::shell_wol::live_service` |
 | Gemeinsame Kartenquelle, generierte Staging- und verifizierte Transferzulassung | `map::source`, `app::shell_network_setup::maps` |
 | Benutzeroberfläche einrichten, Kartenzugang und ausstehende Übergabe | `app::shell_network_setup` |
-| Produktionsrahmengrenze und Post-Logic-Fortsetzung | `app::match_runtime::sim_tick` und `sim::world` |
+| Produktionsrahmengrenze und Post-Logic-Fortsetzung | `app::match_runtime::sim_tick` and `sim::world` |
 | Verbindungsdialoge, Abstimmungen und Teilnehmerbereinigung | `app::match_runtime::network_match` |
 
 Die Simulation liest niemals einen Socket. Die App verleiht der Simulation in der etablierten Multiplayer-Warteschlangenphase die transportgestützte Befehlsgrenze. Eine ausstehende Netzwerkwartezeit speichert die Post-Logic-Fortsetzung; Beim Fortsetzen wird die Logik- oder Eingabezulassung nicht wiederholt. Präsentation und lokaler Eingabestatus wählen nicht die Aktualisierungsreihenfolge der gemeinsamen Simulation aus.

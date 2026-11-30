@@ -36,7 +36,7 @@ Diese Implementierung basiert auf der früheren Arbeit des Autors in ra2-mono un
 | `AIScriptActionWiring.DispatchFollowFriendlies` | Aktionsabwicklung, Zentrums-/Fokusaktualisierung, gewöhnliche Mitgliederbewegung und Angriffsreihenfolge-Adapter |
 | `TryFindClosestFollowFriendly` | Kandidatenauswahl in zwei Klassen, ohne das aktuelle Team, volle XYZ-Distanz und deterministische Gleichstandsreihenfolge |
 | `ResolveFollowFriendlyDestination` | Vorhandenen aktiven Röhrenstatus und karteneigene Ausgangszelle lesen; keine doppelte Tunnelimplementierung |
-| `TryResolveFollowFriendlyAttackTarget`, `CanMirrorFollowFriendlyAttack` | Lesen Sie das dargestellte TarCom und verwenden Sie Bewegungs-, Waffen- und Missionsabfragen anstelle von C#-Aufgaben-/Komponententypen wieder
+| `TryResolveFollowFriendlyAttackTarget`, `CanMirrorFollowFriendlyAttack` | Lesen Sie das dargestellte TarCom und verwenden Sie Bewegungs-, Waffen- und Missionsabfragen anstelle von C#-Aufgaben-/Komponententypen wieder |
 | `AIDecisionTraceTests` Szenen mit dem nächsten Freund, der Zielaktualisierung und dem Tube-Exit | Asset-unabhängige Rust-Regressionsszenen durch die Produktions-VM und Klassensetzer |
 
 Die folgenden Vergleiche beziehen sich auf den Spender-Snapshot, der zuerst für diesen Port überprüft wurde. Der Mitwirkende hat anschließend den permanenten Warterückruf des Spenders als separate lokale Änderung korrigiert; Diese spätere Korrektur ist nicht Teil dieser Rust-PR.

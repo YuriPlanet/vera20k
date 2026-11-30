@@ -51,12 +51,12 @@ Die Stock-Startup-Ziehung (`68C050`, Post_Map_Init) ist nicht gebunden und über
 |---|---|---|---|
 | `0x5198AD` | `100498D0` | InfantryClass_UpdatePosition_EnteredGrinder | portiert: `reverse_engineering` |
 | `0x73A1BC` | `1004C460` | UnitClass_UpdatePosition_EnteredGrinder | portiert: `reverse_engineering` |
-| `0x4D9EBD` | `10048FD0` | FootClass_CanBeSold_SellUnit | portiert: `production::foot_can_be_sold` |
-| `0x4D9EE1` | `1005CA30` | FootClass_CanBeSold_Dock | portiert: `production::foot_can_be_sold` |
+| `0x4D9EBD` | `10048FD0` | FootClass_CanBeSold_SellUnit | ported: `production::foot_can_be_sold` |
+| `0x4D9EE1` | `1005CA30` | FootClass_CanBeSold_Dock | ported: `production::foot_can_be_sold` |
 | `0x6929FC` | `10057E70` | DisplayClass_ChooseAction_CanSell | portiert: Einheits-/Flugzeugarm; Der Bauarm ist die Standardlösung |
-| `0x43FD2C` | `100146E0` | BuildingClass_Update_ProduceCash | portiert: `credit_income::produce_cash_step` |
-| `0x4482BD` | `10013D40` | BuildingClass_ChangeOwnership_ProduceCash | portiert: `credit_income::produce_cash_on_owner_change` |
-| `0x445F80` | `100100B0` | BuildingClass_Place (UpdateSecretLab `10013700`) | portiert: `secret_lab::ares_update_secret_lab` |
+| `0x43FD2C` | `100146E0` | BuildingClass_Update_ProduceCash | ported: `credit_income::produce_cash_step` |
+| `0x4482BD` | `10013D40` | BuildingClass_ChangeOwnership_ProduceCash | ported: `credit_income::produce_cash_on_owner_change` |
+| `0x445F80` | `100100B0` | BuildingClass_Place (UpdateSecretLab `10013700`) | ported: `secret_lab::ares_update_secret_lab` |
 
 Restbestände:
 

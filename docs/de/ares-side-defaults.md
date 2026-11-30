@@ -25,11 +25,11 @@ Ein Spiel, das `ares.mix` ausliefert, liest diese Schlüssel in jedem Build ([Ar
 | `AI.BaseDefenses` | `[AI] AlliedBaseDefenses` | KI-Basisverteidigungskandidaten |
 | `AI.BaseDefenseCounts` | `[General] AlliedBaseDefenseCounts` | BasePlan Neuberechnung/Preflight |
 | `ParaDrop.Types` + `ParaDrop.Num` | `[General] AllyParaDropInf/Num` (beide Schlüssel erforderlich) | generischer Paradrop, hinter dem [country layer](ares-country-paradrop.md) |
-| `ParaDrop.Aircraft` | `PDPLANE` wurde bei der SideExt-Initialisierung behoben; `none` fällt auf `PDPLANE` | zurück Paradrop-Flugzeug |
+| `ParaDrop.Aircraft` | `PDPLANE` resolved at SideExt initialization; `none` falls back to `PDPLANE` | zurück Paradrop-Flugzeug |
 | `Parachute.Anim` | nicht gesetzt: der vorhandene `[General] Parachute=` / NPSE `VehicleParachute=` Besitzer; `none`: `PARACH` | angebrachtes Vordach |
 | `ToolTipColor` | `164,210,255` | Tooltip-Text/Rahmen im Spiel |
-| `GraphicalText.Image` + `GraphicalText.Palette` | nicht gesetzt: InitGames Literal `GRFXTXT.SHP` / `.PAL` | Sieg/Niederlage-Banner (`app::presentation::outcome_banner`) |
-| `CampaignScore.Background` / `.Transition` / `.Animation` / `.Palette` | die Seitenreihe von `SideExt::initialize` (Alliierte `ASCRBKMD/ASCRTMD/ASCRAMD` + `ASCORE.PAL`, sowjetische `SSCRBKMD…` + `SSCORE.PAL`, Juri und spätere Seiten `SYCRBKMD…` + `YSCORE.PAL`) | Kampagne StandaloneScore-Kunst (`render::main_menu_shell_chrome::build_campaign_score_art`) |
+| `GraphicalText.Image` + `GraphicalText.Palette` | nicht gesetzt: InitGames Literal `GRFXTXT.SHP` / `.PAL` | victory/defeat banner (`app::presentation::outcome_banner`) |
+| `CampaignScore.Background` / `.Transition` / `.Animation` / `.Palette` | the side's row of `SideExt::initialize` (Allied `ASCRBKMD/ASCRTMD/ASCRAMD` + `ASCORE.PAL`, Soviet `SSCRBKMD…` + `SSCORE.PAL`, Yuri and later sides `SYCRBKMD…` + `YSCORE.PAL`) | Campaign StandaloneScore art (`render::main_menu_shell_chrome::build_campaign_score_art`) |
 | `MultiplayerScore.Background` / `.Palette` | `MPASCRNL.SHP` + `MPASCRN.PAL`, `MPSSCRNL.SHP` + `MPSSCRN.PAL`, `MPYSCRNL.SHP` + `MPYSCRN.PAL` | Bildschirmkunst für die Skirmish-Partitur (`build_score_art`) |
 | `MultiplayerScore.Bars` | `mpascrnlbar~~.pcx` / `mpsscrnlbar~~.pcx` / `mpyscrnlbar~~.pcx` | die zehn Partiturbänder; das erste `~~` erhält die zweistellige Bandnummer |
 | `CampaignScore.UnderParTheme` / `.OverParTheme` | `SCORE` | Thema: Der Kampagnendialog `0x103` beginnt bei `WM_INIT`, ausgewählt durch denselben `0x6C9231` Vergleich wie die Rangfolgen |

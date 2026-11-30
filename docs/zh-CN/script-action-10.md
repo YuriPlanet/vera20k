@@ -33,11 +33,11 @@ lang: zh-CN
 
 |早期 ra2-mono 实施 | VERA改编|
 | --- | --- |
-| `AIScriptActionWiring.DispatchFollowFriendlies` |行动调度、中心/焦点更新、普通成员移动和攻击顺序适配器|
-| `TryFindClosestFollowFriendly` |两类候选人选择，不包括当前团队、完整 XYZ 距离和确定性平局顺序 |
-| `ResolveFollowFriendlyDestination` |读取现有的活动管状态和地图拥有的出口单元；没有重复的隧道实施|
-| `TryResolveFollowFriendlyAttackTarget`、`CanMirrorFollowFriendlyAttack` |读取代表的 TarCom 并重用运动、武器和任务查询，而不是 C# 任务/组件类型 |
-| `AIDecisionTraceTests` 最近的朋友，目标刷新和管出口场景 |通过生产 VM 和类设置器实现与资产无关的 Rust 回归场景 |
+| `AIScriptActionWiring.DispatchFollowFriendlies` | 行动调度、中心/焦点更新、普通成员移动和攻击顺序适配器 |
+| `TryFindClosestFollowFriendly` | 两类候选人选择，不包括当前团队、完整 XYZ 距离和确定性平局顺序 |
+| `ResolveFollowFriendlyDestination` | 读取现有的活动管状态和地图拥有的出口单元；没有重复的隧道实施 |
+| `TryResolveFollowFriendlyAttackTarget`, `CanMirrorFollowFriendlyAttack` | 读取代表的 TarCom 并重用运动、武器和任务查询，而不是 C# 任务/组件类型 |
+| `AIDecisionTraceTests` 最近的朋友，目标刷新和管出口场景 | 通过生产 VM 和类设置器实现与资产无关的 Rust 回归场景 |
 
 以下比较涉及首先检查该端口的捐赠者快照。贡献者随后将捐赠者的永久等待回调更正为单独的本地更改；稍后的更正不是此 Rust PR 的一部分。
 

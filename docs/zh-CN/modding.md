@@ -17,13 +17,13 @@ VERA20k 是一个新的游戏引擎，可以读取与《红色警戒 2：尤里�
 
 | |原创游戏| VERA20k |
 | --- | --- | --- |
-|节目| `gamemd.exe`，适用于 Windows |适用于 Windows、macOS 和 Linux 的新引擎 |
-|游戏文件| MIX、INI、SHP、VXL、CSF 和地图 |相同的文件，以相同的顺序搜索 |
-| DLL mods 和 exe 补丁 |游戏内奔跑 |无法运行 |
-|地图尺寸|宽加高最大为 512 |高达 1024 |
-|玩家| 8 |离线遭遇战中最多可容纳 120 个玩家位置，局域网或在线比赛中最多可容纳 30 个玩家位置，且地图上有足够的起始位置 |
-|球员颜色 | 8 | 30，mod 可以[list its own](skirmish-colors.md) |
-|在线玩 |与原版游戏|仅限其他 VERA20k 玩家 |
+| 节目 | `gamemd.exe`，适用于 Windows | 适用于 Windows、macOS 和 Linux 的新引擎 |
+| 游戏文件 | MIX、INI、SHP、VXL、CSF 和地图 | 相同的文件，以相同的顺序搜索 |
+| DLL mods 和 exe 补丁 | 游戏内奔跑 | 无法运行 |
+| 地图尺寸 | 宽加高最大为 512 | 高达 1024 |
+| 玩家 | 8 | 离线遭遇战中最多可容纳 120 个玩家位置，局域网或在线比赛中最多可容纳 30 个玩家位置，且地图上有足够的起始位置 |
+| 球员颜色 | 8 | 30，mod 可以[list its own](skirmish-colors.md) |
+| 在线玩 | 与原版游戏 | 仅限其他 VERA20k 玩家 |
 
 武器和守卫的范围可以覆盖整个地图。 VERA20k 限制单个规则条目可以一次创建的对象数量。 `Cluster`、`ShrapnelCount`（数量级）和碎片数量限制为 256，`SpawnsNumber` 限制为 128。游戏将 `CrateMinimum` 和 `CrateMaximum` 限制为 512，`[AI] AIBaseSpacing` 限制为 −16 到 16 个单元。
 
@@ -59,15 +59,15 @@ VERA20k 使用两个文件夹：它自己的文件夹和游戏文件夹。你的
 
 |系统|它在哪里|
 | --- | --- |
-|窗户|您安装 VERA20k 的文件夹，位于 `vera20k.exe` 旁边。 **开始菜单中的 **VERA20K Mods** 打开其 `Mods` 文件夹。 |
+| 窗户 | 您安装 VERA20k 的文件夹，位于 `vera20k.exe` 旁边。 **开始菜单中的 **VERA20K Mods** 打开其 `Mods` 文件夹。 |
 | macOS | `~/Library/Application Support/VERA20k/` |
 | Linux | `~/.local/share/VERA20k/` |
 
 |您可以在这里放置什么 |它有什么作用 |
 | --- | --- |
-| `Mods` 内的 mod 文件夹 |保存 mod 的文件。请参阅[The Mods folder](#the-mods-folder)。 |
-| `.yrm`、`.map` 或 `.mpr` 文件的 `Maps` 文件夹 |将您的地图添加到小冲突中。拥有自己的客户端目录的 Mod 使用该目录。如果该文件夹不存在，请创建该文件夹。您在线下载的地图也可以转到此处。 |
-| `vera20k.<language>.ini` |添加语言，或更改游戏文本。请参阅[translating](../src/i18n/README.md)。 |
+| `Mods` 内的 mod 文件夹 | 保存 mod 的文件。请参阅[The Mods folder](#the-mods-folder)。 |
+| `.yrm`、`.map` 或 `.mpr` 文件的 `Maps` 文件夹 | 将您的地图添加到小冲突中。拥有自己的客户端目录的 Mod 使用该目录。如果该文件夹不存在，请创建该文件夹。您在线下载的地图也可以转到此处。 |
+| `vera20k.<language>.ini` | 添加语言，或更改游戏文本。请参阅[translating](../src/i18n/README.md)。 |
 
 `config.toml`也在这里。它说明了游戏文件夹的位置以及要玩的模组； Mods 菜单会为您编写 Mod。游戏会自行编写其他所有内容，例如`VERA.INI`（您的选项和热键）、`saves`、`replays` 和`logs`。
 
@@ -101,15 +101,15 @@ mod 是一个外部数据包。 VERA20k 读取其文件，但从不运行其可�
 
 | mod 文件夹中可以放入哪些内容 |它有什么作用 |
 | --- | --- |
-|与游戏文件同名的文件，例如 `rulesmd.ini` 或 `.shp` |替换游戏的副本。它必须直接位于 mod 的文件夹中，而不是位于子文件夹中。 |
-|名为`expandmd50.mix` 的档案 |替换游戏中文件的副本，`langmd.mix` 和 `language.mix` 中的文件除外，原始游戏首先读取这些文件。Ares游戏也会在这两个游戏之前读取扩展档案。数字可以是 00 到 99，数字越大越好。 `[Archives]`可以选择另一个扩展前缀。与游戏文件夹中的存档同名的存档将取代该存档。 |
-| `ares.mix` |将 Ares 设置为“自动”时，安装此文件的选定 mod 将成为 [Ares](ares.md) 游戏。它安装在扩展档案之后、游戏本身之前。它的 `ares.csf` 和 `ares_<language>.csf` 添加文本，`stringtable00.csf` 到 `stringtable99.csf` 在 mod 中也是如此，后面的文件会替换标签之前的文本。游戏需要标签的文本`NOSTR:text`（例如`UIName=NOSTR:Heavy Tank`）会按书写方式显示。 mod 还可以声明 Ares 需求，而无需发送此存档。 |
-|名称以`ecache` 或`elocal` 开头的档案，例如`ecachemd01.mix` |将文件添加到其中，就像原始游戏一样。所有`ecache` 存档都在所有`elocal` 存档之前加载，每个组按名称排列。它们在`expandmd`存档和游戏的主存档、缓存存档和本地存档之后加载，这些存档保留它们共享的文件名，并且在游戏的艺术、客串和剧院存档之前加载，它们会替换它们的副本。 |
-|地图 |在使用 mod 时将它们添加到地图列表中。 |
-|只有游戏无法读取的 INI 文件，例如另一位作者制作的 AI |将它们添加到每场冲突和在线比赛的地图中。请参阅[Add to every map](#add-to-every-map)。 |
-| `veraui.ini` |布置比赛屏幕：侧边栏和命令栏位于哪个边缘，侧边栏的部件位于何处，它有哪些以及它有多大。请参阅[interface layout](interface-layout.md)。 |
-| `mod.ini` |提供显示信息、资源文件名和扩展要求。选修的。 |
-| `mod-files.txt` |列出模组的文件，以便玩家可以检查其副本。游戏会为您编写：请参阅[Check a mod's files](#check-a-mods-files)。选修的。 |
+| 与游戏文件同名的文件，例如 `rulesmd.ini` 或 `.shp` | 替换游戏的副本。它必须直接位于 mod 的文件夹中，而不是位于子文件夹中。 |
+| 名为`expandmd50.mix` 的档案 | 替换游戏中文件的副本，`langmd.mix` 和 `language.mix` 中的文件除外，原始游戏首先读取这些文件。Ares游戏也会在这两个游戏之前读取扩展档案。数字可以是 00 到 99，数字越大越好。 `[Archives]`可以选择另一个扩展前缀。与游戏文件夹中的存档同名的存档将取代该存档。 |
+| `ares.mix` | 将 Ares 设置为“自动”时，安装此文件的选定 mod 将成为 [Ares](ares.md) 游戏。它安装在扩展档案之后、游戏本身之前。它的 `ares.csf` 和 `ares_<language>.csf` 添加文本，`stringtable00.csf` 到 `stringtable99.csf` 在 mod 中也是如此，后面的文件会替换标签之前的文本。游戏需要标签的文本`NOSTR:text`（例如`UIName=NOSTR:Heavy Tank`）会按书写方式显示。 mod 还可以声明 Ares 需求，而无需发送此存档。 |
+| 名称以`ecache` 或`elocal` 开头的档案，例如`ecachemd01.mix` | 将文件添加到其中，就像原始游戏一样。所有`ecache` 存档都在所有`elocal` 存档之前加载，每个组按名称排列。它们在`expandmd`存档和游戏的主存档、缓存存档和本地存档之后加载，这些存档保留它们共享的文件名，并且在游戏的艺术、客串和剧院存档之前加载，它们会替换它们的副本。 |
+| 地图 | 在使用 mod 时将它们添加到地图列表中。 |
+| 只有游戏无法读取的 INI 文件，例如另一位作者制作的 AI | 将它们添加到每场冲突和在线比赛的地图中。请参阅[Add to every map](#add-to-every-map)。 |
+| `veraui.ini` | 布置比赛屏幕：侧边栏和命令栏位于哪个边缘，侧边栏的部件位于何处，它有哪些以及它有多大。请参阅[interface layout](interface-layout.md)。 |
+| `mod.ini` | 提供显示信息、资源文件名和扩展要求。选修的。 |
+| `mod-files.txt` | 列出模组的文件，以便玩家可以检查其副本。游戏会为您编写：请参阅[Check a mod's files](#check-a-mods-files)。选修的。 |
 
 #### 模组分布在各个部分 <a id="mods-distributed-in-parts"></a>
 
@@ -191,8 +191,8 @@ mod = "MyMod"
 
 |开关|它有什么作用 |
 | --- | --- |
-| `--mod MyMod` |可以使用 `Mods/MyMod` 中的模组。 |
-| `--no-mod` |玩原版游戏。 |
+| `--mod MyMod` | 可以使用 `Mods/MyMod` 中的模组。 |
+| `--no-mod` | 玩原版游戏。 |
 
 #### 开始一个新的模组 <a id="start-a-new-mod"></a>
 

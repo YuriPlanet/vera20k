@@ -265,19 +265,19 @@ Wo kein Teil gezeichnet wird, ist die Seitenleiste schwarz. Größere Bilder von
 
 | Teil | Was es ist | Innen | Original `X`, `Y` (Alliierte) | Original `X`, `Y` (Sowjetisch, Juri) |
 | --- | --- | --- | --- | --- |
-| `Credits` | Das Schild hinter dem Geld (`credits.shp`) | `Side` | 0, 0 | 0, 0 |
-| `Money` | Die Geldzahl. Sein `X` wird von der Mitte der Platte aus gemessen | `Credits` | 0, 2 | 0, 2 |
-| `Top` | Der Streifen hinter den beiden oberen Knöpfen (`top.shp`) | `Side` | 0, 16 | 0, 16 |
+| `Credits` | The plate behind the money (`credits.shp`) | `Side` | 0, 0 | 0, 0 |
+| `Money` | The money number. Its `X` is measured from the middle of the plate | `Credits` | 0, 2 | 0, 2 |
+| `Top` | The strip behind the two top buttons (`top.shp`) | `Side` | 0, 16 | 0, 16 |
 | `Diplomacy` | Der Diplomatie-Button (`diplobtn.shp`) | `Top` | 11, 4 | 14, 5 |
 | `Options` | Die Optionsschaltfläche (`optbtn.shp`) | `Top` | 83, 4 | 86, 5 |
-| `Radar` | Der Rahmen des Radars (`radar.shp`) | `Side` | 0, 48 | 0, 48 |
-| `Minimap` | Das Kartenbild im Rahmen | `Radar` | 16, 1 | 16, 1 |
-| `Middle` | Das Panel hinter „Reparieren“, „Verkaufen“ und den Registerkarten (`side1.shp`) | `Side` | 0, 158 | 0, 158 |
+| `Radar` | The radar's frame (`radar.shp`) | `Side` | 0, 48 | 0, 48 |
+| `Minimap` | The map picture inside the frame | `Radar` | 16, 1 | 16, 1 |
+| `Middle` | The panel behind Repair, Sell and the tabs (`side1.shp`) | `Side` | 0, 158 | 0, 158 |
 | `Repair` | Der Reparaturknopf (`repair.shp`) | `Middle` | 20, 8 | 33, 7 |
 | `Sell` | Der Verkauf-Button (`sell.shp`) | `Middle` | 84, 8 | 85, 7 |
 | `Tabs` | Die vier Tabulatorschaltflächen | `Middle` | 26, 39 | 20, 39 |
 | `Buildings`, `Defenses`, `Infantry`, `Vehicles` | Jeweils eine Tab-Schaltfläche (`tab00.shp` bis `tab03.shp`) | `Tabs` | 0, 29, 58, 87 quer, 0 runter | 0, 32, 64, 96 quer, 0 unten |
-| `Cameos` | Die Baubilder, die Reihen dahinter (`side2.shp`) und das Teil darunter (`side3.shp`) | `Side` | 0, 227 | 0, 227 |
+| `Cameos` | The build pictures, the rows behind them (`side2.shp`) and the piece under them (`side3.shp`) | `Side` | 0, 227 | 0, 227 |
 | `ScrollDown`, `ScrollUp` | Die beiden Bildlaufschaltflächen (`r-dn.shp`, `r-up.shp`), gemessen vom unteren Ende der letzten Zeile | `Cameos` | 39, 7 und 85, 7 | 39, 7 und 84, 7 |
 | `Power` | Der Powerriegel. Es ist so hoch wie die Reihen der Baubilder | `Side` | 5, 227 | 0, 227 |
 
@@ -287,14 +287,14 @@ Einige Teile haben mehr Tasten:
 
 | Teil | Schlüssel | Bedeutung | Alliierte | Sowjet, Juri |
 | --- | --- | --- | --- | --- |
-| `Minimap` | `Width`, `Height` | Die Größe des Kartenbildes | 140, 108 | 140, 108 |
-| `Cameos` | `Columns` | Wie viele Build-Bilder befinden sich in einer Reihe? 1 bis 8 | 2 | 2 |
-| `Cameos` | `CellWidth`, `CellHeight` | Die Größe eines Build-Bildes | 60, 48 | 60, 48 |
-| `Cameos` | `CellX`, `CellY` | Wo sich das erste Baubild befindet, gemessen von der oberen linken Ecke des Teils | 22, 1 | 22, 1 |
+| `Minimap` | `Width`, `Height` | The size of the map picture | 140, 108 | 140, 108 |
+| `Cameos` | `Columns` | How many build pictures are in a row. 1 to 8 | 2 | 2 |
+| `Cameos` | `CellWidth`, `CellHeight` | The size of one build picture | 60, 48 | 60, 48 |
+| `Cameos` | `CellX`, `CellY` | Where the first build picture sits, measured from the part's top-left corner | 22, 1 | 22, 1 |
 | `Cameos` | `ColumnWidth` | Vom linken Rand einer Spalte zum linken Rand der nächsten | 63 | 64 |
-| `Cameos` | `RowHeight` | Vom oberen Ende einer Reihe zum oberen Ende der nächsten. Es entscheidet auch, wie viele Zeilen in die Seitenleiste passen. 16 oder mehr | 50 | 50 |
+| `Cameos` | `RowHeight` | From the top of one row to the top of the next. It also decides how many rows fit in the sidebar. 16 or more | 50 | 50 |
 | `Cameos` | `Footer` | Die unter der letzten Zeile freigehaltene Höhe für die Scroll-Buttons | 33 | 25 |
-| `Power` | `Step` | Die Höhe eines Stücks der Stange | 3 | 3 |
+| `Power` | `Step` | The height of one piece of the bar | 3 | 3 |
 
 Jede Registerkarte und jede Bildlaufschaltfläche befindet sich dort, wo ihr eigenes `X` und `Y` steht. Dadurch werden die Tabs von rechts nach links durchlaufen:
 
@@ -589,11 +589,11 @@ Die integrierte Datei schreibt diese Schlüssel für jedes Originalteil, diese V
 
 | Schlüssel | Wofür es ist |
 | --- | --- |
-| `Type` auf einem Originalteil | Die Art des Teils: `Screen`, `Battlefield`, `Box`, `Tooltip`, `Panel`, `Image`, `Text`, `Button`, `Tab`, `Radar`, `Minimap`, `CameoGrid`, `PowerBar` oder `CommandBar`. Ein Layout kann nur ein `Button`, ein `Text`, ein `Row`, ein `Column` oder ein `CameoGrid` | hinzufügen
-| `Parts` auf `Radar`, `Tabs`, `Cameos`, `Power` und `Bar` | Die darin enthaltenen Teile: das Kartenbild, die vier Registerkarten und die beiden Bildlaufschaltflächen bleiben dort, wo sie sind |
+| `Type` auf einem Originalteil | hinzufügen |
+| `Parts` on `Radar`, `Tabs`, `Cameos`, `Power` and `Bar` | Die darin enthaltenen Teile: das Kartenbild, die vier Registerkarten und die beiden Bildlaufschaltflächen bleiben dort, wo sie sind |
 | `Hold`, `Width`, `Height` | Rand und Größe eines Teils für die eigenen Teile der Seitenleiste und `Field`. `Rest` bedeutet, was übrig bleibt |
 | `Font` und `Align` auf einem hinzugefügten Text | Die Schriftart, in der ein Text gezeichnet wird, und die Position seiner Wörter in seinem Feld |
-| `Frames`, `Palette`, `Color` auf einem hinzugefügten Teil | Das Bild einer hinzugefügten Schaltfläche nimmt immer die Frames 0 und 1 in der Palette der Seitenleiste ein; Die Farben der hinzugefügten Teile werden wie in [Pictures and colours](#pictures-and-colours) | festgelegt
+| `Frames`, `Palette`, `Color` auf einem hinzugefügten Teil | festgelegt |
 | `Tab` auf einer Originalregisterkarte | Ein weiterer Streifen für eine Tabulatortaste |
 
 Die drei großen Teile halten an ihren Rändern fest: Sie haben kein `X` oder `Y`. Der Befehlsleiste kann weder links noch rechts stehen und ihre Schaltflächen können hier noch nicht geändert werden. Ein Layout kann [buttons, text, rows, columns and grids of build pictures](#adding-buttons-and-text) hinzufügen, aber noch keinen anderen Teiltyp, und ein Abschnitt, der weder ein Originalteil noch einer dieser Teile ist, wird übersprungen.
@@ -605,13 +605,13 @@ Ein Fehler in der Datei stoppt das Spiel nie.
 | In der Datei | Was das Spiel macht |
 | --- | --- |
 | Ein Schlüssel oder ein Teil, den es nicht kennt | Überspringt es |
-| Ein Wert, der keine ganze Zahl ist | Überspringt es und behält das Original | bei
+| Ein Wert, der keine ganze Zahl ist | bei |
 | Eine Zahl, die viel zu groß oder zu klein ist | Verwendet die nächste zulässige Zahl |
 | Eine `Parts=` Liste mit einem Namen, der kein Teil ist oder an einem anderen Ort gespeichert ist | Überspringt diesen Namen und behält den Rest der Liste |
 | Eine Schaltfläche mit einem `Command=`, die das Spiel nicht hat, oder ein Text mit einem `Value=`, der nicht angezeigt wird | Lässt diesen Teil weg |
 | Ein in `[Layouts]` benanntes Layout, das die Datei nicht hat | Behält die ursprüngliche Schnittstelle für diese Seite |
 | Ein `Base=`, das nichts benennt, oder `Base=` Zeilen, die in einer Schleife durchlaufen | Startet stattdessen von der ursprünglichen Schnittstelle der Seite |
-| `@` und ein Wort, das nicht `Allied`, `Soviet` oder `Yuri` | ist Überspringt diesen Schlüssel |
+| `@` and a word that is not `Allied`, `Soviet` or `Yuri` | ist Überspringt diesen Schlüssel |
 
 Wenn ein Spiel beginnt, wird in einer Meldung die erste Zeile genannt, die übersprungen wurde. Alle sind in `logs/ra2.log` im [VERA20k folder](modding.md#the-vera20k-folder): Suchen Sie nach `VERAUI.INI`.
 
