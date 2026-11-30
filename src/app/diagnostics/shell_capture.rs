@@ -156,7 +156,7 @@ const OPTIONS_0XD5_HOVER_CHECKPOINTS: [(&str, Category, (i32, i32)); 3] = [
         Category::Interface,
         (160, 250),
     ),
-    ("options-0xd5-hover-music", Category::Audio, (200, 97)),
+    ("options-0xd5-hover-music", Category::Audio, (200, 141)),
 ];
 /// `skirmish-0x102-hover-<control>`: once `0x102` settles the pointer rests
 /// on a control, as in the retail stills `sk-hover-start.png` and
