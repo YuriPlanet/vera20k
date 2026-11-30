@@ -1402,7 +1402,7 @@ impl SfxPlayer {
     /// Create a new SfxPlayer. Returns None if audio output cannot be opened.
     pub fn new() -> Option<Self> {
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        let health = crate::audio::output_health::OutputHealth::default();
+        let health = crate::audio::output_health::OutputHealth::for_default_device();
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         let opened = open_sfx_sink(&health);
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
@@ -2402,21 +2402,22 @@ impl SfxPlayer {
         self.tick_stream_volumes(now_ms);
     }
 
-    /// VERA-only: when the device went away, open the default device again.
-    /// Sounds on the dead stream would never finish, so they are stopped the
-    /// way a world change stops them; sounds asked for from here on are heard.
+    /// VERA-only: when the device went away or the system default is now
+    /// another device, open the default device again. Sounds on the old
+    /// stream would never finish, so they are stopped the way a world change
+    /// stops them; sounds asked for from here on are heard.
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     fn reopen_lost_output(&mut self, now_ms: u64) {
         if !self.health.reopen_due(now_ms) {
             return;
         }
-        let health = crate::audio::output_health::OutputHealth::default();
+        let health = crate::audio::output_health::OutputHealth::for_default_device();
         let Ok(device) = open_sfx_sink(&health) else {
             return;
         };
         log::info!("SFX output reopened on the default device");
         self.clear_sound_pool();
-        // The lost device took the stream with it, held or not.
+        // The old device's stream goes with it, held or not.
         self.drop_eva_stream();
         if let Some(output) = self.taunt_player.take() {
             output.player.stop();

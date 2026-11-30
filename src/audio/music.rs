@@ -5,6 +5,7 @@
 //! through (decoding it as it plays), and independent gain projections.
 
 use std::num::NonZero;
+use std::sync::mpsc::{Receiver, SyncSender};
 use std::time::Duration;
 
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -86,6 +87,24 @@ impl MusicOutput {
 struct MusicStream {
     track: PreparedTrack,
     sample_rate: NonZero<u32>,
+    /// Gives the rest of the song back when the stream is dropped before its
+    /// end, so a device move carries it over ([`MusicPlayer::move_to`]). A
+    /// stopped or replaced song's receiver is already gone and the send fails.
+    handback: SyncSender<PreparedTrack>,
+}
+
+impl Drop for MusicStream {
+    fn drop(&mut self) {
+        if self.track.exhausted() {
+            return;
+        }
+        // An empty stand-in allocates nothing.
+        let rest = std::mem::replace(
+            &mut self.track,
+            PreparedTrack::decoded(String::new(), Vec::new(), self.sample_rate.get()),
+        );
+        let _ = self.handback.try_send(rest);
+    }
 }
 
 impl Iterator for MusicStream {
@@ -123,14 +142,21 @@ impl Source for MusicStream {
 }
 
 pub struct MusicPlayer {
-    /// rodio mixer device sink — must be kept alive or all audio stops.
+    /// rodio mixer device sink â€” must be kept alive or all audio stops.
     _device: MusicOutput,
     /// Set by the stream's error callback when the device goes away.
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     health: crate::audio::output_health::OutputHealth,
-    /// The track was playing on a device that went away: it reads as finished.
+    /// The track was playing on a device that went away and could not be
+    /// carried over: it reads as finished.
     track_cut: bool,
     current_player: Option<Player>,
+    /// Where the playing song's stream hands back what it has not played.
+    #[cfg_attr(
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+        allow(dead_code, reason = "the browser output never moves")
+    )]
+    carried: Option<Receiver<PreparedTrack>>,
     volume: f64,
     /// The Theme stream's own `+0x10` interp (`stream+0x14 -> +0x10`), built
     /// by the stream constructor at rate `0x10624D` (1000 ms from full to
@@ -167,24 +193,56 @@ fn open_music_sink(
 }
 
 impl MusicPlayer {
-    /// VERA-only: when the device went away, open the default device again.
-    /// The track on the dead stream reads as finished, so Theme plays on with
-    /// its next one.
+    /// VERA-only: when the device went away or the system default is now
+    /// another device, open the default device again and carry the song over.
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     fn reopen_lost_output(&mut self, now_ms: u64) {
         if !self.health.reopen_due(now_ms) {
             return;
         }
-        let health = crate::audio::output_health::OutputHealth::default();
+        let health = crate::audio::output_health::OutputHealth::for_default_device();
         let Ok(device) = open_music_sink(&health) else {
             return;
         };
         log::info!("Music output reopened on the default device");
-        self.cut_track();
         #[cfg(test)]
         let device = MusicOutput::Device(device);
-        self._device = device;
+        self.move_to(device);
         self.health = health;
+    }
+
+    /// Swap in `device` and go on with the song where it was, paused under a
+    /// movie hold as before. Dropping the old stream drops the song's source,
+    /// which hands back what it has not played (a few milliseconds the old
+    /// device had buffered are skipped). A song that does not come back reads
+    /// as finished, so Theme plays on with its next one.
+    #[cfg_attr(
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+        expect(dead_code, reason = "the browser output never moves")
+    )]
+    fn move_to(&mut self, device: MusicOutput) {
+        let old_player = self.current_player.take();
+        drop(std::mem::replace(&mut self._device, device));
+        // A song the old device had not started pulling waits in this queue.
+        let had_song = old_player.is_some();
+        drop(old_player);
+        if !had_song {
+            return;
+        }
+        match self.carried.take().and_then(|rest| rest.try_recv().ok()) {
+            Some(rest) => {
+                self.start(rest);
+                if self.held
+                    && let Some(player) = self.current_player.as_ref()
+                {
+                    player.pause();
+                }
+            }
+            None => {
+                self.current_player = Some(Player::connect_new(self._device.mixer()));
+                self.cut_track();
+            }
+        }
     }
 
     fn cut_track(&mut self) {
@@ -198,7 +256,7 @@ impl MusicPlayer {
     /// this succeeding.
     pub fn new() -> Option<Self> {
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        let health = crate::audio::output_health::OutputHealth::default();
+        let health = crate::audio::output_health::OutputHealth::for_default_device();
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         let device = open_music_sink(&health)
             .map_err(|error| log::error!("Failed to initialize music audio: {error}"))
@@ -228,6 +286,7 @@ impl MusicPlayer {
             health: Default::default(),
             track_cut: false,
             current_player: None,
+            carried: None,
             volume: DEFAULT_SCORE_VOLUME,
             own: VolumeInterp::new(VOLUME_SCALE, 0),
             focus_output_scale: 1.0,
@@ -259,25 +318,36 @@ impl MusicPlayer {
         if self.held {
             return false;
         }
-        let Some(sample_rate) = NonZero::new(prepared.sample_rate) else {
+        if NonZero::new(prepared.sample_rate).is_none() {
             return false;
-        };
+        }
         if let Some(player) = self.current_player.take() {
             player.stop();
         }
-        self.track_cut = false;
         // `StreamPlayer__PlayFile`: `SetTargetImmediate(+0x10, 0x4000)`.
         self.own.set_target_immediate(VOLUME_SCALE);
         self.own.tick(0);
         log::info!("Playing prepared music track: {}", prepared.stem);
+        self.start(prepared);
+        true
+    }
+
+    /// Play `track` from where it stands on a fresh player of this output.
+    fn start(&mut self, track: PreparedTrack) {
+        let Some(sample_rate) = NonZero::new(track.sample_rate) else {
+            return;
+        };
+        self.track_cut = false;
+        let (handback, carried) = std::sync::mpsc::sync_channel(1);
         let player = Player::connect_new(self._device.mixer());
         player.set_volume(self.effective_volume());
         player.append(MusicStream {
-            track: prepared,
+            track,
             sample_rate,
+            handback,
         });
         self.current_player = Some(player);
-        true
+        self.carried = Some(carried);
     }
 
     /// `StreamPlayer__Stop @ 0x00407F40`, a no-op while the stream is held
@@ -289,6 +359,7 @@ impl MusicPlayer {
         if let Some(player) = self.current_player.take() {
             player.stop();
         }
+        self.carried = None;
     }
 
     /// Every movie takes the hold (`0x005BF580`, full-screen `0x005BEE0D`)
@@ -314,6 +385,7 @@ impl MusicPlayer {
     pub(crate) fn discard_finished(&mut self) {
         if self.state() == MusicOutputState::Finished {
             self.current_player = None;
+            self.carried = None;
         }
     }
 
@@ -414,6 +486,39 @@ mod tests {
         assert_eq!(player.state(), MusicOutputState::Playing);
     }
 
+    /// A device move (another Windows default, or a lost device) carries the
+    /// song over from the sample the old device stopped at, instead of
+    /// cutting it and starting Theme's next one.
+    #[test]
+    fn a_moved_output_goes_on_with_the_song_where_it_was() {
+        let (mut player, mut old_output) = MusicPlayer::offline_for_test();
+        player.set_volume(1.0);
+        let song: Vec<f32> = (1..=4_000).map(|i| i as f32 / 8_192.0).collect();
+        assert!(player.submit(PreparedTrack::decoded("Song".into(), song.clone(), 22_050)));
+        let heard = old_output
+            .by_ref()
+            .take(1_000)
+            .filter(|sample| *sample != 0.0)
+            .count();
+        assert!(heard > 0);
+        drop(old_output);
+        let (mixer, mut new_output) = rodio::mixer::mixer(STEREO, NonZero::new(22_050).unwrap());
+        player.move_to(MusicOutput::Offline(mixer));
+        assert_eq!(player.state(), MusicOutputState::Playing);
+        let resumed = new_output
+            .by_ref()
+            .take(1_000)
+            .find(|sample| *sample != 0.0)
+            .expect("the song plays on");
+        // rodio's player pulls a few samples ahead of what reaches the mixer
+        // output, so the song resumes just past what was heard, not at it.
+        let at = song.iter().position(|sample| *sample == resumed);
+        assert!(
+            at.is_some_and(|at| (heard..heard + 64).contains(&at)),
+            "resumed at {at:?}, heard {heard}"
+        );
+    }
+
     /// A dead stream never pulls the track's last sample, so the cut itself
     /// must read as the end for Theme to play its next track.
     #[test]
@@ -460,6 +565,7 @@ mod tests {
         player.append(MusicStream {
             track,
             sample_rate: NonZero::new(22_050).unwrap(),
+            handback: std::sync::mpsc::sync_channel(1).0,
         });
         for _ in 0..pcm.len() / 2 {
             assert!(!player.empty());
