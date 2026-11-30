@@ -245,10 +245,16 @@ impl App {
     ) -> crate::ui::main_menu_dialogs::options::ZoomGeometry {
         use crate::ui::main_menu_dialogs::options::{FrameShape, ZoomGeometry};
         let (width, height) = (gpu.config.width, gpu.config.height);
+        // The browser's touch HUD lays its overlay over the whole window, so
+        // its battlefield fills the window too: never the 4:3 frame's bars.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let original_shape = profile.original_shape && !crate::app::mobile_hud::active();
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        let original_shape = profile.original_shape;
         let (percent, shape) = if platform.capture_client_size.is_some() {
             let zoom = platform.capture_presentation.zoom;
             (zoom.percent(width, height), FrameShape::Window)
-        } else if profile.original_shape {
+        } else if original_shape {
             (profile.zoom.percent(width, height), FrameShape::Original)
         } else {
             (profile.zoom.percent(width, height), FrameShape::Window)
