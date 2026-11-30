@@ -75,6 +75,7 @@ impl Simulation {
     ) {
         let Some(requested) = requested else {
             self.foot_null_destination(id, rules, frame_effects);
+            self.apply_stop_follow_ups(rules, frame_effects);
             return;
         };
         let high = requested.object_id().is_some_and(|target| {
@@ -88,6 +89,7 @@ impl Simulation {
         });
         if high {
             self.foot_null_destination(id, rules, frame_effects);
+            self.apply_stop_follow_ups(rules, frame_effects);
             return;
         }
         let entering = self.substrate.entities.get(id).is_some_and(|entity| {
@@ -125,6 +127,7 @@ impl Simulation {
         );
         let Some(destination) = destination else {
             self.foot_null_destination(id, rules, frame_effects);
+            self.apply_stop_follow_ups(rules, frame_effects);
             return;
         };
         if !self.begin_foot_destination(
@@ -779,13 +782,10 @@ impl Simulation {
     /// `RandomRanged(0, 99)` is below 50, then stops
     /// ([`Self::fly_stop_moving`]) and clears its fall counter. Process's
     /// spin step turns it ([`Self::fly_spin_step`]). Nothing while it is
-    /// still, or for another locomotor.
-    pub(crate) fn fly_power_off(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
+    /// still, or for another locomotor. Answers whether its stop left the
+    /// world a follow-up: the fall counter and the base flag write then
+    /// follow it ([`StopFollowUp::PowerOffTail`](super::StopFollowUp::PowerOffTail)).
+    pub(crate) fn fly_power_off(&mut self, id: u64, rules: &RuleSet) -> bool {
         let moving = self
             .substrate
             .entities
@@ -799,17 +799,25 @@ impl Simulation {
             .and_then(crate::sim::movement::motion_query::is_moving)
             .unwrap_or(false);
         if !moving {
-            return;
+            return false;
         }
         let rate = self.scenario_rng.next_range_i32_inclusive(20, 30);
         let negate = self.scenario_rng.next_range_i32_inclusive(0, 99) < 50;
         fly_state_mut(&mut self.substrate.entities, id)
             .expect("moving Fly")
             .start_spin(if negate { rate.wrapping_neg() } else { rate });
-        self.fly_stop_moving(id, rules, frame_effects);
+        let left = self.substrate.stop_follow_ups.len();
+        self.fly_stop_moving(id, rules);
+        if self.substrate.stop_follow_ups.len() > left {
+            self.substrate
+                .stop_follow_ups
+                .push(super::StopFollowUp::PowerOffTail { id });
+            return true;
+        }
         if let Some(state) = fly_state_mut(&mut self.substrate.entities, id) {
             state.clear_fall();
         }
+        false
     }
 }
 
@@ -823,17 +831,13 @@ fn fly_state_mut(
 impl Simulation {
     /// `FlyLocomotionClass::Stop_Moving @ 0x004CCFD0` (ILocomotion `+0x48`),
     /// [`Self::locomotor_stop_moving`]'s Fly arm: [`Self::fly_stop_order`],
-    /// then its effect. A self-destruct is `ReceiveDamage` of the owner's own
-    /// Health with `C4Warhead=` ([`Self::receive_own_health_c4`]), after which
-    /// the Fly loses its destination (`0x004CD273`); a destination goes
+    /// then its effect, which it leaves for the world
+    /// ([`StopFollowUp`](super::StopFollowUp)): a self-destruct is
+    /// `ReceiveDamage` of the owner's own Health with `C4Warhead=`, after
+    /// which the Fly loses its destination (`0x004CD273`); a destination goes
     /// through the owner's class setter (vt+0x480,
     /// [`Self::assign_aircraft_destination`]). It always answers true.
-    pub(crate) fn fly_stop_moving(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    pub(crate) fn fly_stop_moving(&mut self, id: u64, rules: &RuleSet) -> bool {
         let order = fly_stop_order(
             self.playfield_bounds(),
             self.playfield_size_height(),
@@ -865,18 +869,17 @@ impl Simulation {
         match order {
             None => {}
             Some(FlyStopOrder::SelfDestruct) => {
-                self.receive_own_health_c4(
-                    id,
-                    rules,
-                    Some(rules.overlay_registry()),
-                    frame_effects,
-                );
-                if let Some(state) = fly_state_mut(&mut self.substrate.entities, id) {
-                    state.clear_destination();
-                }
+                self.substrate
+                    .stop_follow_ups
+                    .push(super::StopFollowUp::SelfDestruct {
+                        id,
+                        then: super::SelfDestructTail::FlyDestination,
+                    });
             }
             Some(FlyStopOrder::Destination(target)) => {
-                self.assign_aircraft_destination(id, target, rules, frame_effects);
+                self.substrate
+                    .stop_follow_ups
+                    .push(super::StopFollowUp::AircraftDestination { id, target });
             }
         }
         true

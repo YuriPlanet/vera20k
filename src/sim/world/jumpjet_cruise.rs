@@ -72,13 +72,16 @@ impl CruiseHost<'_> {
     /// DoAction(AirDeathStart) on the owner, for an infantry whose crash
     /// latched.
     fn start_air_death(&mut self) -> Result<bool, String> {
-        self.sim.infantry_do_action(
+        let answer = self.sim.infantry_do_action(
             self.stable_id,
             crate::sim::movement::infantry_action::DO_AIR_DEATH_START,
             false,
             self.rules,
             &mut self.frame_effects,
-        )
+        );
+        self.sim
+            .apply_stop_follow_ups(self.rules, &mut self.frame_effects);
+        answer
     }
 
     fn owner(&self) -> &crate::sim::game_entity::GameEntity {
@@ -554,7 +557,8 @@ impl JumpjetFlightHost for CruiseHost<'_> {
         let rules = self.rules;
         let frame_effects = &mut self.frame_effects;
         with_owner_call(runtime, self.sim, id, |sim| {
-            sim.jumpjet_stop_moving(id, rules, frame_effects);
+            sim.jumpjet_stop_moving(id, rules);
+            sim.apply_stop_follow_ups(rules, frame_effects);
         });
         runtime.phase()
     }

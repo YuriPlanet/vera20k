@@ -549,8 +549,9 @@ impl Simulation {
         }
         let mut bridge_state_changed =
             self.c4_cell_blast(Some(id), location, rules, registry, effects);
-        self.foot_stop_driver(id, rules, effects)
-            .map_err(|cause| frame_error(self, cause))?;
+        let answer = self.foot_stop_driver(id, rules, effects);
+        self.apply_stop_follow_ups(rules, effects);
+        answer.map_err(|cause| frame_error(self, cause))?;
         // Native re-reads Location (+0x9C) and the facing (+0x388) after the
         // first blast and Stop_Driver (`0x0051A6D0..0x0051A71D`), and again
         // before each sourceless blast (`0x0051A76C`, `0x0051A7A3`).

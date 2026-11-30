@@ -75,7 +75,6 @@
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
 use crate::rules::ruleset::RuleSet;
-use crate::sim::world::FrameEffects;
 
 impl crate::sim::world::Simulation {
     /// ILocomotion+0x5C, `Power_Off`, on `id`'s active locomotor: Hover's
@@ -85,13 +84,9 @@ impl crate::sim::world::Simulation {
     /// reaches it only for a mod's Fly Unit at its dock arrival (the depot
     /// powers off only a still one), and that owner spins without the stop
     /// (`fly_stop_order`'s residual); Ares EMP's Deactivate reaches it for
-    /// an aircraft at height 0.
-    pub(crate) fn locomotor_power_off(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
+    /// an aircraft at height 0. A Fly whose stop left the world a follow-up
+    /// leaves the flag write behind it.
+    pub(crate) fn locomotor_power_off(&mut self, id: u64, rules: &RuleSet) {
         if Self::hover_power_off(
             &mut self.scenario_rng,
             &mut self.substrate,
@@ -100,7 +95,9 @@ impl crate::sim::world::Simulation {
         ) {
             return;
         }
-        self.fly_power_off(id, rules, frame_effects);
+        if self.fly_power_off(id, rules) {
+            return;
+        }
         if let Some(locomotor) = self
             .substrate
             .entities

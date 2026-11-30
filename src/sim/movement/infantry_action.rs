@@ -184,7 +184,9 @@ impl Simulation {
             return;
         }
         let action = if variant == 1 { DO_IDLE2 } else { DO_IDLE1 };
-        if let Err(cause) = self.infantry_do_action(id, action, false, rules, effects) {
+        let answer = self.infantry_do_action(id, action, false, rules, effects);
+        self.apply_stop_follow_ups(rules, effects);
+        if let Err(cause) = answer {
             log::debug!("infantry {id} PlayIdleAnim: {cause}");
         }
     }
@@ -546,7 +548,9 @@ impl Simulation {
                 .expect("retained action receiver")
                 .mission_leaf
                 .set_foot_firing_sequence(0);
-            self.infantry_do_action(id, requested, false, rules, effects)?;
+            let answer = self.infantry_do_action(id, requested, false, rules, effects);
+            self.apply_stop_follow_ups(rules, effects);
+            answer?;
         }
         // InfantryClass::AI @0x0051BAB0, retail gamemd.exe instructions:
         //51BE3E..51BE52 latches Team+82 from the retained playfield byte+3D5.
@@ -668,16 +672,18 @@ impl Simulation {
                 DO_STRUGGLE => {
                     // `0x004D8A92`: the web is over; the man ends it lying in
                     // the Prone sequence. The prone byte is not written.
-                    if let Err(cause) = self.infantry_do_action(id, DO_PRONE, true, rules, effects)
-                    {
+                    let answer = self.infantry_do_action(id, DO_PRONE, true, rules, effects);
+                    self.apply_stop_follow_ups(rules, effects);
+                    if let Err(cause) = answer {
                         log::debug!("infantry {id} Struggle completion: {cause}");
                     }
                     false
                 }
                 DO_AIR_DEATH_START => {
-                    if let Err(cause) =
-                        self.infantry_do_action(id, DO_AIR_DEATH_FALLING, true, rules, effects)
-                    {
+                    let answer =
+                        self.infantry_do_action(id, DO_AIR_DEATH_FALLING, true, rules, effects);
+                    self.apply_stop_follow_ups(rules, effects);
+                    if let Err(cause) = answer {
                         log::debug!("infantry {id} AirDeathFalling: {cause}");
                     }
                     false
@@ -713,6 +719,7 @@ impl Simulation {
                         );
                     }
                     self.infantry_default_action(id, action, rules, effects);
+                    self.apply_stop_follow_ups(rules, effects);
                     false
                 }
                 DO_DEPLOY | 31 => {
@@ -765,8 +772,9 @@ impl Simulation {
                     } else {
                         DO_READY
                     };
-                    if let Err(cause) = self.infantry_do_action(id, requested, true, rules, effects)
-                    {
+                    let answer = self.infantry_do_action(id, requested, true, rules, effects);
+                    self.apply_stop_follow_ups(rules, effects);
+                    if let Err(cause) = answer {
                         log::debug!("infantry {id} Shovel completion: {cause}");
                     }
                     false
@@ -783,9 +791,12 @@ impl Simulation {
                 .as_infantry()
                 .is_some_and(|leaf| leaf.doing() == DO_PARADROP)
                 && !actor.is_falling_down()
-        }) && let Err(cause) = self.infantry_do_action(id, DO_READY, true, rules, effects)
-        {
-            log::debug!("infantry {id} Paradrop completion: {cause}");
+        }) {
+            let answer = self.infantry_do_action(id, DO_READY, true, rules, effects);
+            self.apply_stop_follow_ups(rules, effects);
+            if let Err(cause) = answer {
+                log::debug!("infantry {id} Paradrop completion: {cause}");
+            }
         }
         infantry_sequence_sounds(
             &self.substrate.entities,
@@ -912,7 +923,9 @@ impl Simulation {
             };
             self.set_object_height(id, height, rules, effects);
         }
-        if let Err(cause) = self.infantry_do_action(id, DO_AIR_DEATH_FINISH, true, rules, effects) {
+        let answer = self.infantry_do_action(id, DO_AIR_DEATH_FINISH, true, rules, effects);
+        self.apply_stop_follow_ups(rules, effects);
+        if let Err(cause) = answer {
             log::debug!("infantry {id} AirDeathFinish: {cause}");
         }
     }
@@ -1161,7 +1174,9 @@ impl Simulation {
                 _ => return,
             }
         };
-        if let Err(cause) = self.infantry_do_action(id, requested, false, rules, effects) {
+        let answer = self.infantry_do_action(id, requested, false, rules, effects);
+        self.apply_stop_follow_ups(rules, effects);
+        if let Err(cause) = answer {
             log::debug!("infantry {id} locomotion action: {cause}");
         }
     }
@@ -1199,13 +1214,10 @@ impl Simulation {
             .set_foot_firing_sequence(0);
         // This target receiver admits only positive Health above, so the
         // health-zero Stop_Driver callback cannot run here.
-        if let Err(cause) = self.infantry_do_action(
-            id,
-            requested,
-            false,
-            rules,
-            &mut crate::sim::world::FrameEffects::default(),
-        ) {
+        let mut effects = crate::sim::world::FrameEffects::default();
+        let answer = self.infantry_do_action(id, requested, false, rules, &mut effects);
+        self.apply_stop_follow_ups(rules, &mut effects);
+        if let Err(cause) = answer {
             log::debug!("infantry {id} target change action: {cause}");
         }
     }

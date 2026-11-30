@@ -307,7 +307,9 @@ impl Simulation {
         actor
             .foot_speed
             .set_speed_fraction(crate::util::fixed_math::SIM_ZERO);
-        self.walk_stop_moving(id, rules, frame_effects)
+        let answer = self.walk_stop_moving(id, rules, frame_effects);
+        self.apply_stop_follow_ups(rules, frame_effects);
+        answer
     }
 
     ///75B085..75B2BA, reached only with a preexisting zero retry count.

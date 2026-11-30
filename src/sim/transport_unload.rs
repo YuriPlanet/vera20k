@@ -713,7 +713,8 @@ fn eject_head_passenger(
                     .get(pax_id)
                     .is_some_and(|passenger| passenger.deactivated.is_offline())
                 {
-                    sim.locomotor_power_off(pax_id, rules, effects);
+                    sim.locomotor_power_off(pax_id, rules);
+                    sim.apply_stop_follow_ups(rules, effects);
                 }
                 let powered = sim.substrate.entities.get(pax_id).and_then(|passenger| {
                     let cells = sim

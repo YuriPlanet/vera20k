@@ -221,7 +221,9 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<bool, String> {
-        if !self.infantry_scatter_admitted(id, flags, rules, frame_effects)? {
+        let admitted = self.infantry_scatter_admitted(id, flags, rules, frame_effects);
+        self.apply_stop_follow_ups(rules, frame_effects);
+        if !admitted? {
             return Ok(false);
         }
         let infantry = self
@@ -311,7 +313,9 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), String> {
-        if !self.infantry_scatter_admitted(id, flags, rules, frame_effects)? {
+        let admitted = self.infantry_scatter_admitted(id, flags, rules, frame_effects);
+        self.apply_stop_follow_ups(rules, frame_effects);
+        if !admitted? {
             return Ok(());
         }
         let Some(destination) = select_infantry_scatter_away_from(
@@ -751,7 +755,9 @@ impl Simulation {
                 // Infantry51ABC4 compares the retained NavCom pointer.
                 || !actor.navigation.nav_com().is_some_and(|nav| nav.same_pointer(requested, self.resolved_terrain.as_ref()))
             {
-                self.infantry_stop_driver(id, rules, frame_effects)?;
+                let answer = self.infantry_stop_driver(id, rules, frame_effects);
+                self.apply_stop_follow_ups(rules, frame_effects);
+                answer?;
             }
         }
         // 51ABD7..51AC1F: the human same-reference prone request is an
@@ -771,7 +777,9 @@ impl Simulation {
                 .as_ref()
                 .is_some_and(|state| state.is_prone())
         {
-            self.infantry_do_action(id, 7, false, rules, frame_effects)?;
+            let answer = self.infantry_do_action(id, 7, false, rules, frame_effects);
+            self.apply_stop_follow_ups(rules, frame_effects);
+            answer?;
         }
         // 51AC25..51AC4B decides on the state before the arm's HELLO.
         let actor = self
@@ -793,6 +801,7 @@ impl Simulation {
                 // 51ACB1..51ACC5: Foot's setter takes NULL (51B1D2).
                 EnterRadioArm::Queued => {
                     self.foot_null_destination(id, rules, frame_effects);
+                    self.apply_stop_follow_ups(rules, frame_effects);
                     return Ok(true);
                 }
                 // 51ACF7: no Foot setter at all.
@@ -820,6 +829,7 @@ impl Simulation {
             )?
             else {
                 self.foot_null_destination(id, rules, frame_effects);
+                self.apply_stop_follow_ups(rules, frame_effects);
                 return Ok(true);
             };
             target

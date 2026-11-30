@@ -763,7 +763,9 @@ impl Simulation {
             .get(id)
             .is_some_and(crate::sim::movement::infantry_action::uses_jumpjet_locomotor)
         {
-            if let Err(cause) = self.infantry_stop_driver(id, rules, effects) {
+            let answer = self.infantry_stop_driver(id, rules, effects);
+            self.apply_stop_follow_ups(rules, effects);
+            if let Err(cause) = answer {
                 log::debug!("infantry {id} death Stop_Driver: {cause}");
             }
             self.stun(id, super::UninitContext::new(rules).with_effects(effects));
@@ -861,6 +863,7 @@ impl Simulation {
             }
             InfantryDeathArm::NotHuman => {
                 self.begin_infantry_death_sequence(id, InfantryDeathSequence::Die1, rules, effects);
+                self.apply_stop_follow_ups(rules, effects);
                 if inf_death == VIRUS_INF_DEATH {
                     emit_inline_virus_particle(
                         self.object_placement_scope_depth(),
@@ -914,12 +917,14 @@ impl Simulation {
                         rules,
                         effects,
                     );
+                    self.apply_stop_follow_ups(rules, effects);
                     ReceiverDeathRecipe::Sequence
                 }
             }
             InfantryDeathArm::Table(inf_death) => {
                 if let Some(sequence) = InfantryDeathSequence::for_inf_death(inf_death) {
                     self.begin_infantry_death_sequence(id, sequence, rules, effects);
+                    self.apply_stop_follow_ups(rules, effects);
                     ReceiverDeathRecipe::Sequence
                 } else if inf_death_spawns_anim(inf_death) {
                     ReceiverDeathRecipe::ExternalAnim(inf_death)

@@ -605,7 +605,9 @@ impl Simulation {
             31 => 0,
             other => return Err(format!("deployment completion received Doing{other}")),
         };
-        self.infantry_do_action(id, next, true, rules, effects)?;
+        let answer = self.infantry_do_action(id, next, true, rules, effects);
+        self.apply_stop_follow_ups(rules, effects);
+        answer?;
         //520B3B/520B9A re-read the type AFTER the concrete action receiver.
         let actor = self
             .substrate

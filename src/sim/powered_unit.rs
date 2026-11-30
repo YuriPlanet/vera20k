@@ -355,7 +355,8 @@ impl Simulation {
             id,
         );
         if foot {
-            self.locomotor_power_off(id, rules, effects);
+            self.locomotor_power_off(id, rules);
+            self.apply_stop_follow_ups(rules, effects);
         }
         let quiet = ares_activation_sound_mutex(self.object_placement_scope_depth(), rules);
         Self::latch_deactivated(
@@ -508,7 +509,9 @@ impl Simulation {
         if let Err(cause) = self.assign_destination_represented(id, None, rules, effects) {
             log::warn!("Deactivated unit {id} destination: {cause}");
         }
-        if let Err(cause) = self.foot_stop_driver(id, rules, effects) {
+        let answer = self.foot_stop_driver(id, rules, effects);
+        self.apply_stop_follow_ups(rules, effects);
+        if let Err(cause) = answer {
             log::warn!("Deactivated unit {id} driver: {cause}");
         }
     }

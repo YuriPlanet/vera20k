@@ -595,7 +595,9 @@ pub(crate) use expiry_listeners::ExpiryListeners;
 pub(crate) use fly_orders::aircraft_edge_cell;
 pub(crate) use fly_orders::aircraft_house_waypoint_edge;
 pub(crate) use follow_ups::has_world_follow_ups;
-pub(crate) use follow_ups::{DiscoveryFollowUp, DiscoveryFollowUps};
+pub(crate) use follow_ups::{
+    DiscoveryFollowUp, DiscoveryFollowUps, SelfDestructTail, StopFollowUp, StopFollowUps,
+};
 pub(crate) use gap_generator::building_operational_state;
 pub(crate) use gap_generator::building_power_outage;
 #[cfg(any(test, feature = "test-support"))]

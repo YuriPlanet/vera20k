@@ -596,9 +596,12 @@ impl Simulation {
                 .is_some_and(|entity| {
                     entity.category() != EntityCategory::Structure && !entity.lifecycle.in_limbo
                 })
-            && let Err(cause) = self.foot_stop_driver(stable_id, rules, context.effects())
         {
-            log::debug!("Foot {stable_id} Limbo Stop_Driver: {cause}");
+            let answer = self.foot_stop_driver(stable_id, rules, context.effects());
+            self.apply_stop_follow_ups(rules, context.effects());
+            if let Err(cause) = answer {
+                log::debug!("Foot {stable_id} Limbo Stop_Driver: {cause}");
+            }
         }
         // 0x004DB324: only the admitted Foot prelude calls +9C(0). Keep
         // the entry admission across Stop_Driver's synchronous callbacks.

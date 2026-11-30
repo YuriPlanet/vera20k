@@ -213,7 +213,8 @@ impl Simulation {
                 effects,
             );
             // `0x0073A52B`: ILoco+0x5C, Hover's override included.
-            self.locomotor_power_off(id, rules, effects);
+            self.locomotor_power_off(id, rules);
+            self.apply_stop_follow_ups(rules, effects);
             return true;
         }
         let Some(entity) = self.substrate.entities.get(id) else {
@@ -2366,6 +2367,7 @@ impl Simulation {
                 // With no head and no destination left, the next Walk
                 // Process takes its idle tail.
                 self.set_infantry_null_destination(id, rules, effects);
+                self.apply_stop_follow_ups(rules, effects);
             }
             _ => {}
         }

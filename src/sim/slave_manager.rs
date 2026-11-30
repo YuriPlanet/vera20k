@@ -1803,6 +1803,7 @@ impl Simulation {
         {
             if doing != Some(DO_SHOVEL) {
                 self.slave_do_action(slave, DO_SHOVEL, rules, frame_effects);
+                self.apply_stop_follow_ups(rules, frame_effects);
             }
             // ftol(min(1.0, Storage - total)): one level while not full.
             if let Some(bale) = crate::sim::miner::extract_bale(
@@ -1825,6 +1826,7 @@ impl Simulation {
             return Ok((harvest_rate, false));
         }
         self.slave_do_action(slave, DO_READY, rules, frame_effects);
+        self.apply_stop_follow_ups(rules, frame_effects);
         Ok((1, true))
     }
 
@@ -2017,6 +2019,7 @@ impl Simulation {
             self.change_owner_with_rules(slave, new_house, rules, registry, frame_effects);
             self.reset_orders_to_guard(slave, rules, frame_effects);
             self.infantry_cheer(slave, true, rules, frame_effects);
+            self.apply_stop_follow_ups(rules, frame_effects);
             first_freed.get_or_insert(slave);
         }
         if let (Some(slave), Some(sound)) =

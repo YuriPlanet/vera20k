@@ -1101,7 +1101,10 @@ impl crate::sim::world::Simulation {
     ///   the locomotor Stop (`0x004D9672..0x004D969C`): its Fly flies on.
     /// - Otherwise the active locomotor's `Stop_Moving` runs (`0x004D96B9`,
     ///   [`Self::locomotor_stop_moving`]) and NavCom is cleared again
-    ///   (`0x004D96BC`), so a re-target's NavCom does not survive.
+    ///   (`0x004D96BC`), so a re-target's NavCom does not survive. A stop
+    ///   that left the world a follow-up leaves this clear and the timer
+    ///   tail behind it
+    ///   ([`StopFollowUp::FootNullTail`](crate::sim::world::StopFollowUp::FootNullTail)).
     /// - The timer tail (`0x004D96C2..0x004D9707`) follows either way.
     ///
     /// The caller's class prelude runs first.
@@ -1126,8 +1129,15 @@ impl crate::sim::world::Simulation {
             && (entity.mission.current() == attack || entity.mission.queued() == attack)
             && entity.attack_target.target().is_some();
         if !attacking_aircraft {
+            let left = self.substrate.stop_follow_ups.len();
             self.locomotor_stop_moving(id, rules, frame_effects)
                 .unwrap_or_else(|cause| panic!("Foot null destination {id}: {cause}"));
+            if self.substrate.stop_follow_ups.len() > left {
+                self.substrate
+                    .stop_follow_ups
+                    .push(crate::sim::world::StopFollowUp::FootNullTail { id });
+                return;
+            }
             if let Some(entity) = self.substrate.entities.get_mut(id) {
                 let note = entity.note_names();
                 entity.navigation.store_nav_com(None, note);
@@ -1156,9 +1166,11 @@ impl crate::sim::world::Simulation {
     /// - Tunnel `0x00728C00` (`Simulation::tunnel_stop_moving`), which
     ///   re-targets an owner travelling underground far from its destination.
     ///
-    /// The Jumpjet's needs the map and, for a failed search, the rules; the
-    /// Fly's needs the rules. A world without them leaves the owner as it
-    /// was.
+    /// The Jumpjet's needs the map and the Fly's the rules; a world without
+    /// them leaves the owner as it was. What the Fly, Jumpjet and Tunnel
+    /// stops do to damage or the aircraft setter they leave for the world
+    /// ([`StopFollowUp`](crate::sim::world::StopFollowUp)): the caller holding
+    /// the world applies it as its call returns.
     pub(crate) fn locomotor_stop_moving(
         &mut self,
         id: u64,
@@ -1235,18 +1247,18 @@ impl crate::sim::world::Simulation {
                 self.walk_stop_moving(id, rules, frame_effects)?
             }
             LocomotorKind::Jumpjet => {
-                if !self.jumpjet_stop_moving(id, rules, frame_effects) {
+                if !self.jumpjet_stop_moving(id, rules) {
                     log::debug!("Jumpjet {id} Stop_Moving lacks the map or rules");
                 }
             }
             LocomotorKind::Teleport => super::teleport_movement::teleport_stop_moving(entity),
             LocomotorKind::Fly => {
-                if !self.fly_stop_moving(id, rules, frame_effects) {
+                if !self.fly_stop_moving(id, rules) {
                     log::debug!("Fly {id} Stop_Moving lacks the rules");
                 }
             }
             LocomotorKind::Rocket => {}
-            LocomotorKind::Tunnel => self.tunnel_stop_moving(id, rules, frame_effects),
+            LocomotorKind::Tunnel => self.tunnel_stop_moving(id),
         }
         Ok(())
     }

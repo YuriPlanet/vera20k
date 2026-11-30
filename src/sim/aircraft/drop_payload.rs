@@ -371,7 +371,9 @@ pub(crate) fn spawn_parachuted(
     }
     #[cfg(any(test, feature = "test-support"))]
     observe(Observed::DoAction(passenger, DO_PARADROP, true));
-    if let Err(cause) = sim.infantry_do_action(passenger, DO_PARADROP, true, rules, effects) {
+    let answer = sim.infantry_do_action(passenger, DO_PARADROP, true, rules, effects);
+    sim.apply_stop_follow_ups(rules, effects);
+    if let Err(cause) = answer {
         log::debug!("paradrop passenger {passenger} Do_Action: {cause}");
     }
     Ok(())

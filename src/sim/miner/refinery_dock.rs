@@ -130,6 +130,7 @@ pub(crate) fn mission_unload(
         sim.unit_enter_idle_mode(id, rules, false, effects);
         set_unload_latch(&mut sim.interner, &mut sim.substrate, rules, id, false);
         stop_if_moving(sim, rules, id, effects);
+        sim.apply_stop_follow_ups(rules, effects);
         commence_if_ready(
             &sim.substrate.occupancy,
             &mut sim.substrate.entities,
@@ -425,6 +426,7 @@ fn unload_finishing(
     set_unload_latch(&mut sim.interner, &mut sim.substrate, rules, id, false);
     if new_order_pending(&sim.substrate.entities, id) {
         stop_if_moving(sim, rules, id, effects);
+        sim.apply_stop_follow_ups(rules, effects);
         commence_if_ready(
             &sim.substrate.occupancy,
             &mut sim.substrate.entities,

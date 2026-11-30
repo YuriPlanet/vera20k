@@ -239,6 +239,7 @@ pub(crate) fn dispatch_foot_mission(
                 }) =>
         {
             sim.set_infantry_null_destination(id, rules, &mut ctx.effects);
+            sim.apply_stop_follow_ups(rules, &mut ctx.effects);
             MissionHandlerEvaluation::cadence(1)
         }
         // AI51F6A4: UndeployDelay<=-1 requests unforced Undeploy31. Read
@@ -268,6 +269,7 @@ pub(crate) fn dispatch_foot_mission(
                 rules,
                 &mut ctx.effects,
             );
+            sim.apply_stop_follow_ups(rules, &mut ctx.effects);
             let count = sim
                 .substrate
                 .entities
@@ -509,13 +511,9 @@ pub(crate) fn dispatch_foot_mission(
             Some(mission @ (MissionType::Guard | MissionType::Sticky | MissionType::AreaGuard)),
         ) if !input.infantry_deployed_do_type => {
             infantry_guard_handled = true;
-            MissionHandlerEvaluation::cadence(infantry_automatic_guard_delay(
-                sim,
-                id,
-                rules,
-                mission,
-                &mut ctx.effects,
-            ))
+            let delay = infantry_automatic_guard_delay(sim, id, rules, mission, &mut ctx.effects);
+            sim.apply_stop_follow_ups(rules, &mut ctx.effects);
+            MissionHandlerEvaluation::cadence(delay)
         }
         // Guard/Sticky51F620 and AreaGuard51F640 first call521320.
         // Its deployed special arms return signed sequence COUNT, without
@@ -556,6 +554,7 @@ pub(crate) fn dispatch_foot_mission(
             if object.undeploy_delay >= 0 {
                 //521355..52137D: unforced Undeploy31, then raw Count31.
                 let _ = sim.infantry_do_action(id, 31, false, rules, &mut ctx.effects);
+                sim.apply_stop_follow_ups(rules, &mut ctx.effects);
                 let count = rules
                     .animation_sequence_in_category(
                         crate::rules::object_type::ObjectCategory::Infantry,
@@ -640,6 +639,7 @@ pub(crate) fn dispatch_foot_mission(
                 }
                 if fired {
                     let _ = sim.infantry_do_action(id, 29, false, rules, &mut ctx.effects);
+                    sim.apply_stop_follow_ups(rules, &mut ctx.effects);
                     let count = rules
                         .animation_sequence_in_category(
                             crate::rules::object_type::ObjectCategory::Infantry,
@@ -682,7 +682,9 @@ pub(crate) fn dispatch_foot_mission(
         // existing class owner performs action/weapon/AssignGuard/NULLNav
         // effects synchronously; its signed return reaches this epilogue.
         (EntityCategory::Infantry, Some(MissionType::Unload)) => {
-            let Ok(delay) = sim.infantry_mission_unload(id, rules, &mut ctx.effects) else {
+            let unload = sim.infantry_mission_unload(id, rules, &mut ctx.effects);
+            sim.apply_stop_follow_ups(rules, &mut ctx.effects);
+            let Ok(delay) = unload else {
                 return Ok(bridge_changed);
             };
             MissionHandlerEvaluation::cadence(delay)
@@ -909,13 +911,15 @@ pub(crate) fn dispatch_foot_mission(
                         )
                 }) =>
         {
-            if let Err(cause) = sim.infantry_do_action(
+            let answer = sim.infantry_do_action(
                 id,
                 crate::sim::movement::infantry_action::DO_UNDEPLOY,
                 false,
                 rules,
                 &mut ctx.effects,
-            ) {
+            );
+            sim.apply_stop_follow_ups(rules, &mut ctx.effects);
+            if let Err(cause) = answer {
                 log::debug!("infantry {id} Hunt undeploy: {cause}");
             }
             MissionHandlerEvaluation {

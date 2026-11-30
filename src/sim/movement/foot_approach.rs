@@ -549,16 +549,18 @@ impl Simulation {
             return;
         }
         if actor.infantry_deploy_doing() {
-            if !in_reach
-                && let Err(cause) = self.infantry_do_action(
+            if !in_reach {
+                let answer = self.infantry_do_action(
                     id,
                     super::infantry_action::DO_UNDEPLOY,
                     false,
                     rules,
                     frame_effects,
-                )
-            {
-                log::debug!("infantry {id} Approach undeploy: {cause}");
+                );
+                self.apply_stop_follow_ups(rules, frame_effects);
+                if let Err(cause) = answer {
+                    log::debug!("infantry {id} Approach undeploy: {cause}");
+                }
             }
             return;
         }
@@ -568,12 +570,16 @@ impl Simulation {
         if !crate::sim::movement::motion_query::is_moving(actor).unwrap_or(false) {
             // A deploy the Wasm module `DeployAllowed` refuses leaves him
             // standing; the next Approach asks again.
-            if let Err(cause) = self.infantry_request_deploy(id, false, rules, frame_effects) {
+            let answer = self.infantry_request_deploy(id, false, rules, frame_effects);
+            self.apply_stop_follow_ups(rules, frame_effects);
+            if let Err(cause) = answer {
                 log::debug!("infantry {id} Approach deploy: {cause}");
             }
             return;
         }
-        if let Err(cause) = self.locomotor_stop_moving(id, rules, frame_effects) {
+        let answer = self.locomotor_stop_moving(id, rules, frame_effects);
+        self.apply_stop_follow_ups(rules, frame_effects);
+        if let Err(cause) = answer {
             log::debug!("infantry {id} Approach deploy stop: {cause}");
         }
         // 0x005224A1 writes the pending-deploy byte after Stop_Moving

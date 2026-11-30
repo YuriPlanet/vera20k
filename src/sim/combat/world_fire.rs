@@ -530,6 +530,7 @@ fn admit_attacker_fire<'r>(
                         .mission_leaf
                         .set_foot_firing_sequence(0);
                     world.infantry_fire_refused_action(snap.stable_id, rules, effects);
+                    world.apply_stop_follow_ups(rules, effects);
                 }
             } else {
                 match code {
@@ -616,10 +617,12 @@ fn admit_attacker_fire<'r>(
                 .get_mut(snap.stable_id)
                 .unwrap()
                 .set_native_stage_value(0);
-        } else if let Err(cause) =
-            world.infantry_do_action(snap.stable_id, requested, false, rules, effects)
-        {
-            log::debug!("infantry {} firing Do_Action: {cause}", snap.stable_id);
+        } else {
+            let answer = world.infantry_do_action(snap.stable_id, requested, false, rules, effects);
+            world.apply_stop_follow_ups(rules, effects);
+            if let Err(cause) = answer {
+                log::debug!("infantry {} firing Do_Action: {cause}", snap.stable_id);
+            }
         }
         let actor = world.substrate.entities.get_mut(snap.stable_id)?;
         actor.mission_leaf.set_foot_firing_sequence(1);
@@ -629,7 +632,9 @@ fn admit_attacker_fire<'r>(
             //52093C/520946: shared FootStop4DF0D0 then the concrete+500
             // receiver. That receiver owns any DoAction/Walk Stop callback.
             actor.navigation.stop_moving();
-            if let Err(cause) = world.foot_stop_driver(snap.stable_id, rules, effects) {
+            let answer = world.foot_stop_driver(snap.stable_id, rules, effects);
+            world.apply_stop_follow_ups(rules, effects);
+            if let Err(cause) = answer {
                 log::debug!("infantry {} firing Stop_Driver: {cause}", snap.stable_id);
             }
         }
@@ -692,6 +697,7 @@ fn admit_attacker_fire<'r>(
                 .mission_leaf
                 .set_foot_firing_sequence(0);
             world.infantry_fire_refused_action(snap.stable_id, rules, effects);
+            world.apply_stop_follow_ups(rules, effects);
             return None;
         }
     }

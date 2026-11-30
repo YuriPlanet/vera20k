@@ -1436,6 +1436,7 @@ impl Simulation {
                     return Err(CommandRefusal::Other);
                 }
                 self.house_cheer(owner, rules, frame_effects);
+                self.apply_stop_follow_ups(rules, frame_effects);
                 Ok(())
             }
             // VERA extension: a Wasm client module's message, queued for

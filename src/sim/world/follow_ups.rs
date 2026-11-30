@@ -1,18 +1,21 @@
 //! What the world's producers leave for the world, and the world's
 //! application of it: the anims' follow-ups
-//! ([`crate::sim::anim_class::AnimFollowUp`], held by the `AnimStore`) and
-//! the discoveries' ([`DiscoveryFollowUp`], held by
-//! [`DiscoveryFollowUps`]).
+//! ([`crate::sim::anim_class::AnimFollowUp`], held by the `AnimStore`), the
+//! discoveries' ([`DiscoveryFollowUp`], held by [`DiscoveryFollowUps`]) and
+//! the locomotor stops' ([`StopFollowUp`], held by [`StopFollowUps`]).
 
 use std::collections::VecDeque;
 
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimFollowUp;
+use crate::sim::components::NavTargetRef;
 use crate::sim::intern::InternedId;
 
 use super::{FrameEffects, Simulation};
 use crate::sim::anim_class::AnimStore;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::movement::DestinationTiming;
+use crate::sim::movement::locomotor::LocomotorState;
 
 /// What a new discovery leaves for the world when its caller is the sight
 /// walk's cell notification, a Foot's cell entry or a Foot's Place_Down
@@ -152,6 +155,191 @@ impl Simulation {
             .into_iter()
             .rev()
             {
+                pending.push_front(nested);
+            }
+        }
+    }
+}
+
+/// What a locomotor's `Stop_Moving` (ILocomotion `+0x48`) leaves for the
+/// world ([`StopFollowUps`]) where gamemd's stop reaches damage or the
+/// aircraft setter: the Fly, Jumpjet and Tunnel stops' self-destruct and
+/// Fly's re-target, and the tails that follow a stop in Foot's null
+/// destination and Fly's Power_Off. Every function holding the world applies
+/// them right after its call into a stop's chain returns
+/// ([`Simulation::apply_stop_follow_ups`]), before it reads the owner again:
+/// a unit its stop destroys is dead when the caller looks.
+/// Sim-scale deviation: gamemd runs each inside its stop; here what the
+/// chain does after the stop on its way out runs first. Foot's null
+/// destination and Fly's Power_Off leave their own tails behind the stop's
+/// follow-ups, so they keep their order; the other callers do nothing after
+/// the stop, but on owners no retail type gives these:
+/// - RESIDUAL: a Tunnel infantryman whose accepted action at Health 0
+///   re-enters Stop_Driver (`0x0051DAF0`) finishes Do_Action before his
+///   stop's self-destruct.
+/// - RESIDUAL: a teleporting Unit (`Teleporter=`) with a Jumpjet or Tunnel
+///   locomotor active at its pad takes its arm's reassign, mission and
+///   Enter before its stop's follow-up.
+/// - RESIDUAL: a train car with a Jumpjet or Tunnel locomotor active lets
+///   the cars after it stop before its stop's follow-up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StopFollowUp {
+    /// `ReceiveDamage` of the owner's own Health with `C4Warhead=`, ignoring
+    /// defenses ([`Simulation::receive_own_health_c4`]), then the stop's
+    /// write on the owner's locomotor, if it still has one.
+    SelfDestruct { id: u64, then: SelfDestructTail },
+    /// Fly's re-target (`0x004CD0F7`, `0x004CD124`) through the aircraft's
+    /// class setter (vt+0x480, [`Simulation::assign_aircraft_destination`]),
+    /// for an owner still stored.
+    AircraftDestination {
+        id: u64,
+        target: Option<NavTargetRef>,
+    },
+    /// The rest of Foot's null destination after its stop
+    /// ([`Simulation::foot_null_destination`]): NavCom cleared again
+    /// (`0x004D96BC`), so a re-target's NavCom does not survive, and the
+    /// timer tail (`0x004D96C2..0x004D9707`).
+    FootNullTail { id: u64 },
+    /// The rest of Fly's Power_Off after its stop
+    /// ([`Simulation::fly_power_off`]): the fall counter cleared and the
+    /// base flag write (`0x0055A910`), after the re-target's Move_To, which
+    /// refuses an unpowered owner.
+    PowerOffTail { id: u64 },
+}
+
+/// What a stop's self-destruct writes on the owner's locomotor after the
+/// damage ([`StopFollowUp::SelfDestruct`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SelfDestructTail {
+    /// Fly loses its destination (`0x004CD273`).
+    FlyDestination,
+    /// Jumpjet loses its destination (`0x0054B6BC`).
+    JumpjetDestination,
+    /// Tunnel's Destination is nulled (`0x00728C00`).
+    TunnelDestination,
+}
+
+impl SelfDestructTail {
+    fn apply(self, locomotor: &mut LocomotorState) {
+        match self {
+            Self::FlyDestination => {
+                if let Some(fly) = locomotor.fly_runtime_mut() {
+                    fly.clear_destination();
+                }
+            }
+            Self::JumpjetDestination => {
+                if let Some(jumpjet) = locomotor.jumpjet_runtime_mut() {
+                    jumpjet.clear_failed_stop_destination();
+                }
+            }
+            Self::TunnelDestination => {
+                if let Some(tunnel) = locomotor.tunnel_runtime_mut() {
+                    tunnel.set_destination(crate::sim::movement::tunnel_movement::NULL_COORD);
+                }
+            }
+        }
+    }
+}
+
+/// What the locomotor stops left for the world ([`StopFollowUp`]), in the
+/// order they were left. Never saved, compared or hashed: the caller that
+/// called into a stop's chain applies them before it goes on.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct StopFollowUps(Vec<StopFollowUp>);
+
+impl StopFollowUps {
+    /// Leave `follow_up` for the world.
+    pub(crate) fn push(&mut self, follow_up: StopFollowUp) {
+        self.0.push(follow_up);
+    }
+
+    /// How many wait: compared around a stop, whether it left any.
+    #[inline]
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether any waits.
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn take(&mut self) -> Vec<StopFollowUp> {
+        std::mem::take(&mut self.0)
+    }
+}
+
+impl Simulation {
+    /// Apply what the locomotor stops left for the world ([`StopFollowUp`]),
+    /// in order: every function holding the world calls this right after
+    /// each call into a stop's chain. What applying one leaves applies right
+    /// after it and before the next, as gamemd nests it in that one's call.
+    #[inline]
+    pub(crate) fn apply_stop_follow_ups(
+        &mut self,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    ) {
+        if !self.substrate.stop_follow_ups.is_empty() {
+            self.apply_left_stop_follow_ups(rules, frame_effects);
+        }
+    }
+
+    #[cold]
+    fn apply_left_stop_follow_ups(
+        &mut self,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    ) {
+        let mut pending = VecDeque::from(self.substrate.stop_follow_ups.take());
+        while let Some(follow_up) = pending.pop_front() {
+            match follow_up {
+                StopFollowUp::SelfDestruct { id, then } => {
+                    self.receive_own_health_c4(
+                        id,
+                        rules,
+                        Some(rules.overlay_registry()),
+                        frame_effects,
+                    );
+                    // The owner as the damage left it.
+                    if let Some(locomotor) = self
+                        .substrate
+                        .entities
+                        .get_mut(id)
+                        .and_then(|entity| entity.locomotor.as_mut())
+                    {
+                        then.apply(locomotor);
+                    }
+                }
+                StopFollowUp::AircraftDestination { id, target } => {
+                    if self.substrate.entities.contains(id) {
+                        self.assign_aircraft_destination(id, target, rules, frame_effects);
+                    }
+                }
+                StopFollowUp::FootNullTail { id } => {
+                    let timing = DestinationTiming::from_rules(self.session.binary_frame(), rules);
+                    if let Some(entity) = self.substrate.entities.get_mut(id) {
+                        let note = entity.note_names();
+                        entity.navigation.store_nav_com(None, note);
+                        timing.accept(entity);
+                    }
+                }
+                StopFollowUp::PowerOffTail { id } => {
+                    if let Some(locomotor) = self
+                        .substrate
+                        .entities
+                        .get_mut(id)
+                        .and_then(|entity| entity.locomotor.as_mut())
+                    {
+                        if let Some(fly) = locomotor.fly_runtime_mut() {
+                            fly.clear_fall();
+                        }
+                        locomotor.power_off();
+                    }
+                }
+            }
+            for nested in self.substrate.stop_follow_ups.take().into_iter().rev() {
                 pending.push_front(nested);
             }
         }

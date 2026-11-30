@@ -514,7 +514,9 @@ impl crate::sim::world::Simulation {
             if !matches!(doing, 27..=30) {
                 if prone && fear < PRONE_THRESHOLD {
                     //520150..158: neither NavCom nor motion gates Up.
-                    let _accepted = self.infantry_do_action(id, 7, false, rules, effects)?;
+                    let answer = self.infantry_do_action(id, 7, false, rules, effects);
+                    self.apply_stop_follow_ups(rules, effects);
+                    answer?;
                 } else if !prone && fear >= PRONE_THRESHOLD {
                     let human = self
                         .houses
@@ -547,7 +549,9 @@ impl crate::sim::world::Simulation {
                     if !under_way && !fraidycat && !wet {
                         //5201CE..1D6: Crawls and accepted/refused prone/clock
                         // writes belong solely to Infantry51D6F0.
-                        let _accepted = self.infantry_do_action(id, 5, false, rules, effects)?;
+                        let answer = self.infantry_do_action(id, 5, false, rules, effects);
+                        self.apply_stop_follow_ups(rules, effects);
+                        answer?;
                     }
                 }
             }
@@ -792,7 +796,9 @@ impl crate::sim::world::Simulation {
             IdleTurn::Fidget(action) => {
                 //51CEEA/51CF4C pass action9/10, force0, random-stage0 for
                 // every Infantry class, including ordinary ground E1.
-                let _accepted = self.infantry_do_action(id, action, false, rules, effects)?;
+                let answer = self.infantry_do_action(id, action, false, rules, effects);
+                self.apply_stop_follow_ups(rules, effects);
+                answer?;
                 if action == crate::sim::movement::infantry_action::DO_IDLE2 {
                     self.infantry_idle_comment(id, rules, effects);
                 }

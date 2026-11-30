@@ -366,13 +366,9 @@ pub(crate) fn tunnel_move_to(
 impl Simulation {
     /// `ILocomotion::Stop_Moving` (`0x00728C00`): [`tunnel_stop_retarget`],
     /// and with no cell the owner takes its own Health as C4Warhead damage
-    /// and Destination is nulled.
-    pub(crate) fn tunnel_stop_moving(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
+    /// and Destination is nulled, which it leaves for the world
+    /// ([`StopFollowUp::SelfDestruct`](crate::sim::world::StopFollowUp::SelfDestruct)).
+    pub(crate) fn tunnel_stop_moving(&mut self, id: u64) {
         if tunnel_stop_retarget(
             self.playfield_bounds(),
             self.playfield_size_height(),
@@ -387,10 +383,12 @@ impl Simulation {
             self.session.binary_frame(),
             id,
         ) {
-            self.receive_own_health_c4(id, rules, Some(rules.overlay_registry()), effects);
-            if let Some(runtime) = tunnel_runtime_mut(&mut self.substrate.entities, id) {
-                runtime.set_destination(NULL_COORD);
-            }
+            self.substrate
+                .stop_follow_ups
+                .push(crate::sim::world::StopFollowUp::SelfDestruct {
+                    id,
+                    then: crate::sim::world::SelfDestructTail::TunnelDestination,
+                });
         }
     }
 }
@@ -668,7 +666,8 @@ impl Simulation {
                             && !entity.is_falling_down()
                     });
                     if on_map {
-                        self.tunnel_stop_moving(id, rules, effects);
+                        self.tunnel_stop_moving(id);
+                        self.apply_stop_follow_ups(rules, effects);
                         tunnel_end_move(&mut self.substrate.entities, id);
                     }
                 }

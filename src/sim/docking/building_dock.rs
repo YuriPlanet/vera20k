@@ -2013,7 +2013,8 @@ pub(crate) fn mission_repair(
             if powered {
                 // `0x0044C243`: ILoco+0x5C, Hover's override included.
                 if crate::sim::movement::motion_query::is_moving(contact) == Some(false) {
-                    sim.locomotor_power_off(unit, rules, frame_effects);
+                    sim.locomotor_power_off(unit, rules);
+                    sim.apply_stop_follow_ups(rules, frame_effects);
                 }
                 return Some(1);
             }

@@ -277,7 +277,9 @@ impl Simulation {
                 locomotor.set_step_head(None);
             }
         }
-        self.walk_stop_moving(id, rules, effects)?;
+        let answer = self.walk_stop_moving(id, rules, effects);
+        self.apply_stop_follow_ups(rules, effects);
+        answer?;
         self.assign_null_destination(id, rules, registry, effects);
         Ok(true)
     }

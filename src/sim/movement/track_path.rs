@@ -882,8 +882,12 @@ impl Simulation {
             }
             EntityCategory::Infantry => {
                 self.set_infantry_null_destination(id, rules, frame_effects);
+                self.apply_stop_follow_ups(rules, frame_effects);
             }
-            EntityCategory::Aircraft => self.foot_null_destination(id, rules, frame_effects),
+            EntityCategory::Aircraft => {
+                self.foot_null_destination(id, rules, frame_effects);
+                self.apply_stop_follow_ups(rules, frame_effects);
+            }
             EntityCategory::Structure => {
                 Self::set_building_destination(&self.interner, &mut self.substrate, id, None, rules)
             }
@@ -1408,6 +1412,7 @@ impl Simulation {
         let Some(requested) = destination else {
             if teleporter {
                 let _ = self.unit_teleporter_arm(id, None, rules, frame_effects);
+                self.apply_stop_follow_ups(rules, frame_effects);
             }
             if !dock_fast_return
                 && self.unit_factory_exit_arm(
@@ -1430,6 +1435,7 @@ impl Simulation {
                 rules,
             );
             self.foot_null_destination(id, rules, frame_effects);
+            self.apply_stop_follow_ups(rules, frame_effects);
             return true;
         };
         // 7424B1..7424F0 casts the requested receiver to CellClass. A Foot
@@ -1440,6 +1446,7 @@ impl Simulation {
         };
         let skip_move_to =
             teleporter && self.unit_teleporter_arm(id, requested_cell, rules, frame_effects);
+        self.apply_stop_follow_ups(rules, frame_effects);
         unit_tunnel_arm(
             self.playfield_bounds(),
             self.playfield_size_height(),
@@ -1509,6 +1516,7 @@ impl Simulation {
                             rules,
                         );
                         self.foot_null_destination(id, rules, frame_effects);
+                        self.apply_stop_follow_ups(rules, frame_effects);
                         return true;
                     }
                 }
@@ -2052,6 +2060,7 @@ impl Simulation {
         }
         if teleporter {
             let _ = self.unit_teleporter_arm(id, None, rules, frame_effects);
+            self.apply_stop_follow_ups(rules, frame_effects);
         }
         let Some(actor) = self.substrate.entities.get_mut(id) else {
             return false;
@@ -2073,6 +2082,7 @@ impl Simulation {
             rules,
         );
         self.foot_null_destination(id, rules, frame_effects);
+        self.apply_stop_follow_ups(rules, frame_effects);
         true
     }
 

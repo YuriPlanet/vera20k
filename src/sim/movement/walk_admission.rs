@@ -299,7 +299,9 @@ impl Simulation {
                     .get_mut(id)
                     .ok_or("retired Walk stop owner")?;
                 actor.foot_speed.set_speed_fraction(SIM_ZERO);
-                self.walk_stop_moving(id, rules, frame_effects)?;
+                let answer = self.walk_stop_moving(id, rules, frame_effects);
+                self.apply_stop_follow_ups(rules, frame_effects);
+                answer?;
                 let actor = self
                     .substrate
                     .entities
@@ -518,7 +520,9 @@ impl Simulation {
             if let Some(loco) = actor.locomotor.as_mut() {
                 loco.set_step_head(None);
             }
-            self.walk_stop_moving(id, rules, frame_effects)?;
+            let answer = self.walk_stop_moving(id, rules, frame_effects);
+            self.apply_stop_follow_ups(rules, frame_effects);
+            answer?;
             self.substrate
                 .entities
                 .get_mut(id)

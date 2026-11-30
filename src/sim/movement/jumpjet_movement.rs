@@ -15,7 +15,6 @@
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
 use super::foot_path::coord_cell;
-use crate::sim::world::FrameEffects;
 #[path = "jumpjet_flight.rs"]
 pub mod jumpjet_flight;
 
@@ -677,10 +676,11 @@ impl Simulation {
         });
     }
 
-    /// Run one Jumpjet order on a live owner over the world's grids. The
-    /// private runtime retains reentrant writes; callbacks and NavCom writes
-    /// execute over the live world in order. `None` for an owner
-    /// without a Jumpjet runtime, or a world without a map to search.
+    /// Run one Jumpjet order on a live owner over the world's grids, on a
+    /// copy of its installed runtime put back when the order returns; the
+    /// order's landing withdrawal and NavCom writes reach the live world in
+    /// order. `None` for an owner without a Jumpjet runtime, or a world
+    /// without a map to search.
     fn run_jumpjet_order<R>(
         &mut self,
         id: u64,
@@ -689,24 +689,40 @@ impl Simulation {
     ) -> Option<R> {
         map_size_diamond(self.playfield_bounds(), self.playfield_size_height())?;
         self.resolved_terrain.as_ref()?;
-        self.with_jumpjet_process(id, |runtime, sim| {
-            let mut host = WorldOrderHost {
-                playfield_bounds: sim.playfield_bounds(),
-                playfield_size_height: sim.playfield_size_height(),
-                substrate: &mut sim.substrate,
-                interner: &sim.interner,
-                terrain_objects: &sim.terrain_objects,
-                rng: &mut sim.scenario_rng,
-                zone_grid: sim.zone_grid.as_ref(),
-                path_grid_slot: &sim.path_grid,
-                resolved_terrain: &sim.resolved_terrain,
-                overlays: sim.overlay_grid.as_ref(),
-                binary_frame: sim.session.binary_frame(),
-                id,
-                rules,
-            };
-            order(runtime, &mut host)
-        })
+        let mut runtime = self
+            .substrate
+            .entities
+            .get(id)?
+            .locomotor
+            .as_ref()?
+            .jumpjet_runtime()?
+            .clone();
+        let mut host = WorldOrderHost {
+            playfield_bounds: self.playfield_bounds(),
+            playfield_size_height: self.playfield_size_height(),
+            substrate: &mut self.substrate,
+            interner: &self.interner,
+            terrain_objects: &self.terrain_objects,
+            rng: &mut self.scenario_rng,
+            zone_grid: self.zone_grid.as_ref(),
+            path_grid_slot: &self.path_grid,
+            resolved_terrain: &self.resolved_terrain,
+            overlays: self.overlay_grid.as_ref(),
+            binary_frame: self.session.binary_frame(),
+            id,
+            rules,
+        };
+        let result = order(&mut runtime, &mut host);
+        if let Some(installed) = self
+            .substrate
+            .entities
+            .get_mut(id)
+            .and_then(|entity| entity.locomotor.as_mut())
+            .and_then(|locomotor| locomotor.jumpjet_runtime_mut())
+        {
+            *installed = runtime;
+        }
+        Some(result)
     }
 
     /// [`JumpjetRuntime::move_to`] on a Jumpjet owner, then the lift's mission
@@ -776,15 +792,15 @@ fn jumpjet_lift_ends_unload(
 
 impl Simulation {
     /// [`JumpjetRuntime::stop_moving`] on a Jumpjet owner, with what follows it
-    /// on the owner: a lift ends an Unload, and a failed search kills a live
-    /// owner with the C4 warhead before its destination is cleared. Answers
-    /// false only when the world has no map to search; an owner without a
-    /// Jumpjet locomotor answers true untouched.
+    /// on the owner: a lift ends an Unload, and a failed search leaves the
+    /// world the C4 kill of a live owner, after which its destination is
+    /// cleared ([`Self::jumpjet_failed_stop`]). Answers false only when the
+    /// world has no map to search; an owner without a Jumpjet locomotor
+    /// answers true untouched.
     pub(crate) fn jumpjet_stop_moving(
         &mut self,
         id: u64,
         rules: &crate::rules::ruleset::RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
         if self.object_placement_scope_active() {
             return true;
@@ -821,7 +837,7 @@ impl Simulation {
                 true
             }
             Some(StopOutcome::SearchFailed) => {
-                self.jumpjet_failed_stop(id, rules, frame_effects);
+                self.jumpjet_failed_stop(id);
                 true
             }
         }
@@ -830,30 +846,21 @@ impl Simulation {
     /// `Stop_Moving`'s failed search (`0x0054B68F..0x0054B6D3`): a dead owner
     /// is left as it is (`0x0054B698`); a live one takes `ReceiveDamage` of
     /// its own Health with `C4Warhead=`, ignoring defenses, and then loses its
-    /// destination (`0x0054B6BC`).
-    fn jumpjet_failed_stop(
-        &mut self,
-        id: u64,
-        rules: &crate::rules::ruleset::RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
+    /// destination (`0x0054B6BC`), which it leaves for the world
+    /// ([`StopFollowUp::SelfDestruct`](crate::sim::world::StopFollowUp::SelfDestruct)).
+    fn jumpjet_failed_stop(&mut self, id: u64) {
         let Some(health) = self.substrate.entities.get(id).map(|e| e.health.current()) else {
             return;
         };
         if health <= 0 {
             return;
         }
-        self.receive_own_health_c4(id, rules, Some(rules.overlay_registry()), frame_effects);
-        // Read the retained live owner only AFTER synchronous damage/lifecycle.
-        if let Some(state) = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .and_then(|e| e.locomotor.as_mut())
-            .and_then(|l| l.jumpjet_runtime_mut())
-        {
-            state.clear_failed_stop_destination();
-        }
+        self.substrate
+            .stop_follow_ups
+            .push(crate::sim::world::StopFollowUp::SelfDestruct {
+                id,
+                then: crate::sim::world::SelfDestructTail::JumpjetDestination,
+            });
     }
 
     /// Foot's setter (`0x004D94B0`) after the Infantry setter's prelude, for a

@@ -76,7 +76,9 @@ impl Simulation {
                     loco.set_step_head(None);
                 }
             }
-            self.walk_stop_moving(id, rules, effects)?;
+            let answer = self.walk_stop_moving(id, rules, effects);
+            self.apply_stop_follow_ups(rules, effects);
+            answer?;
         }
         Ok(())
     }
