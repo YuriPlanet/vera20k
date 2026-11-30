@@ -969,7 +969,7 @@ pub struct Seldom {
     /// Techno+294 owned manager or borrowed plane/building link; Airstrike
     /// owns both the relationship and its cancellation/removal lifecycle.
     #[serde(default)]
-    pub airstrike: crate::sim::airstrike::AirstrikeState,
+    pub airstrike: Sparse<crate::sim::airstrike::AirstrikeState>,
     /// The victim side of mind control (`TechnoClass+0x2C0` MindControlledBy,
     /// `+0x2C8` the ring anim), written only by `capture_manager`.
     #[serde(default)]
@@ -2663,7 +2663,7 @@ impl GameEntity {
                 mega_mission: Default::default(),
                 disguise: Some(DisguiseRuntime::new(construction_frame)),
                 spawn_owner_id: Default::default(),
-                airstrike: Default::default(),
+                airstrike: Sparse::default(),
                 mind_control: Default::default(),
                 building_entry: Default::default(),
                 ammo: None,
