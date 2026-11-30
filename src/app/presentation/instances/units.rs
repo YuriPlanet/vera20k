@@ -28,7 +28,8 @@ use crate::render::unit_atlas::{
 };
 use crate::rules::house_colors::{self, HouseColorIndex};
 use crate::rules::voxel_frame_catalog::{
-    NO_SPAWN_ALT_SUFFIX, object_draws_turret_parts, object_voxel_turret_index,
+    NO_SPAWN_ALT_SUFFIX, no_spawn_alt_atlas_id, object_draws_turret_parts,
+    object_voxel_turret_index,
 };
 #[cfg(test)]
 use crate::sim::movement::slope_transition::SLOPE_TRANSITION_FRAMES;
@@ -75,7 +76,7 @@ fn vxl_body_tint(
 ///
 /// `UnitClass` reads `NoSpawnAlt`, calls
 /// `SpawnManagerClass::CountDockedSpawns` (`0x006B7D50`), and selects the
-/// preloaded `%sWO` auxiliary voxel only when that count is zero. This is a
+/// preloaded, independent `%sWO` body only when that count is zero. This is a
 /// presentation-time query: live but non-docked children still select the
 /// alternate model, and no spawn-manager AI cadence participates.
 ///
@@ -625,7 +626,7 @@ pub(crate) fn unit_visitor<'a>(
                 // Common visibility, passenger, limbo, and DrawState admission is shared below.
                 let pos = &entity.position;
                 let mut observer = entity.seen.observer;
-                let Some((type_name, mut body)) = unit_body_draw(
+                let Some((type_name, gun_type, mut body)) = unit_body_draw(
                     entity,
                     sim.interner(),
                     state.rules(),
@@ -641,7 +642,17 @@ pub(crate) fn unit_visitor<'a>(
                     .rules()
                     .and_then(|rules| sim.interner().object_type(entity.type_ref(), rules));
                 let tilt_crash = object_type.is_some_and(|object| object.tilt_crash_jumpjet);
-                if let Some(tilt) = body_pose_with_angles(
+                // P1 0x73B6E3 substitutes the body after Draw_Matrix. Jumpjet
+                // 0x54DD3E..0x54DD63 and Drive/Ship/Hover 0x4B0008,
+                // 0x69F718 and 0x5140C2 read the actual type's ordinary
+                // main-voxel dimensions, not the alternate body's dimensions.
+                let type_half_sizes = (type_name.as_ref() != gun_type).then(|| {
+                    state
+                        .rules()
+                        .and_then(|rules| rules.object_voxel_half_sizes(sim.interner().resolve(entity.type_ref())))
+                        .unwrap_or_default()
+                });
+                if let Some(mut tilt) = body_pose_with_angles(
                     entity,
                     band,
                     tilt_crash,
@@ -650,6 +661,9 @@ pub(crate) fn unit_visitor<'a>(
                     object_type,
                     render_pose.fly_bank_direction,
                 ) {
+                    if let crate::render::unit_atlas::PoseTilt::Jumpjet { half_sizes, .. } = &mut tilt {
+                        *half_sizes = type_half_sizes;
+                    }
                     body = BodyDraw::Pose(tilt);
                 } else if matches!(body, BodyDraw::Pose(_)) {
                     body = BodyDraw::Composite;
@@ -665,10 +679,13 @@ pub(crate) fn unit_visitor<'a>(
                         .and_then(|rules| sim.interner().object_type(entity.type_ref(), rules))
                         .is_some_and(|object| object.no_shadow);
                 let type_str = type_name.as_ref();
+                // Unit 0x73C5AB..0x73C5C4 still reads the selected type's
+                // ordinary +0xB0 voxel and shadow cache, after the WO draw.
+                let shadow_type = gun_type;
                 // The drawn model's record, once for its turret index and
                 // gun parts below.
                 let model_object =
-                    drawn_model_object(entity, type_str, sim.interner(), state.rules());
+                    drawn_model_object(entity, gun_type, sim.interner(), state.rules());
                 observer.drawn_voxel = Some(true);
                 let remap_owner = entity
                     .disguise
@@ -805,16 +822,18 @@ pub(crate) fn unit_visitor<'a>(
                 let turret_index =
                     object_voxel_turret_index(model_object, entity.current_turret_index());
                 let model = *models
-                    .entry(smol_str::SmolStr::new(type_str))
+                    .entry(smol_str::SmolStr::new(gun_type))
                     .or_insert_with(|| ModelFacts {
-                        body_frames: body_frame_count(type_str, &atlas.frame_counts),
+                        // 0x73B4DA..0x73B50E computes this remainder before
+                        // the NoSpawnAlt hook substitutes the body pair.
+                        body_frames: body_frame_count(gun_type, &atlas.frame_counts),
                         turret_offset: art_reg
-                            .and_then(|art| art.get(type_str))
+                            .and_then(|art| art.get(gun_type))
                             .map_or(0, |entry| entry.turret_offset),
                     });
                 let (anim_frame, turret_frame) = animation_frames_of(
                     entity,
-                    type_str,
+                    gun_type,
                     model.body_frames,
                     turret_index,
                     &atlas.frame_counts,
@@ -849,6 +868,7 @@ pub(crate) fn unit_visitor<'a>(
                     render_pose.angles,
                 );
                 if let Some(ground_pose) = ground_pose.as_mut() {
+                    ground_pose.type_half_sizes = type_half_sizes;
                     ground_pose.body_facing =
                         crate::render::vxl_raster::voxel_facing_step_u16(render_pose.body) * 8;
                 }
@@ -857,7 +877,7 @@ pub(crate) fn unit_visitor<'a>(
                         type_id: type_str.into(),
                         turret_index,
                         facing: canonical_unit_facing(body_facing),
-                        layer: VxlLayer::Composite,
+                        layer: if type_str == gun_type { VxlLayer::Composite } else { VxlLayer::Body },
                         frame: anim_frame,
                         slope_type: stable_slope_for_key(slope_state),
                         barrel_pitch: 0,
@@ -918,6 +938,7 @@ pub(crate) fn unit_visitor<'a>(
                         model.turret_offset,
                         entity,
                         type_str,
+                        gun_type,
                         body_facing,
                         turret_facing,
                         turret_index,
@@ -947,7 +968,7 @@ pub(crate) fn unit_visitor<'a>(
                         type_id: type_str.into(),
                         turret_index: 0,
                         facing: canonical_unit_facing(body_facing),
-                        layer: if object_draws_turret_parts(model_object, 0) {
+                        layer: if type_str != gun_type || object_draws_turret_parts(model_object, 0) {
                             VxlLayer::Body
                         } else {
                             VxlLayer::Composite
@@ -973,7 +994,7 @@ pub(crate) fn unit_visitor<'a>(
                                 state,
                                 atlas,
                                 entity,
-                                type_str,
+                                shadow_type,
                                 body_facing,
                                 no_shadow,
                                 slope_state,
@@ -990,7 +1011,7 @@ pub(crate) fn unit_visitor<'a>(
                                 voxel_adjust,
                                 atlas,
                                 entity,
-                                type_str,
+                                shadow_type,
                                 body_facing,
                                 center_x,
                                 center_y,
@@ -1051,7 +1072,7 @@ pub(crate) fn unit_visitor<'a>(
                                 voxel_adjust,
                                 atlas,
                                 entity,
-                                type_str,
+                                shadow_type,
                                 body_facing,
                                 center_x,
                                 center_y,
@@ -1070,7 +1091,7 @@ pub(crate) fn unit_visitor<'a>(
                     atlas,
                     drawer,
                     entity,
-                    type_str,
+                    shadow_type,
                     [center_x, center_y],
                     no_shadow,
                     draw_state,
@@ -1348,13 +1369,38 @@ pub(crate) fn drawn_model_id<'a>(
     binary_frame: u32,
     observer: crate::render::draw_state::ObserverDrawContext,
 ) -> Cow<'a, str> {
+    let selected = drawn_voxel_type(entity, interner, rules, binary_frame, observer);
+    let base_type = interner.resolve(entity.type_ref());
+    if selected == base_type {
+        let object = rules.and_then(|rules| interner.object_type(entity.type_ref(), rules));
+        if let Some(alternate) = no_spawn_alt_type_id(
+            base_type,
+            object,
+            entity.spawn_manager.map(|manager| manager.count_docked_spawns()),
+        ) {
+            return alternate;
+        }
+    }
+    Cow::Borrowed(selected)
+}
+
+/// UnitClass_DrawVXL_WaterType 0x73B4A0 -> 0x10048E30 (resumes 0x73B4DA
+/// after subtype selection). Prior to that hook, choose the unload or
+/// disguise type and keep the miner's temporary display override.
+fn drawn_voxel_type<'a>(
+    entity: &'a crate::app::presentation::frame::ObjectRecord,
+    interner: &'a crate::sim::intern::StringInterner,
+    rules: Option<&'a crate::rules::ruleset::RuleSet>,
+    binary_frame: u32,
+    observer: crate::render::draw_state::ObserverDrawContext,
+) -> &'a str {
     let base_type = interner.resolve(entity.type_ref());
     let object = rules.and_then(|rules| interner.object_type(entity.type_ref(), rules));
     if entity.category() == EntityCategory::Unit
         && entity.is_fully_deployed()
         && let Some(unloading_type) = object.and_then(|object| object.unloading_class.as_deref())
     {
-        return Cow::Borrowed(unloading_type);
+        return unloading_type;
     }
     let no_spawn_alt = object.is_some_and(crate::rules::object_type::ObjectType::no_spawn_alt);
     if let Some(disguise_type) = entity
@@ -1363,22 +1409,14 @@ pub(crate) fn drawn_model_id<'a>(
         .filter(|_| DrawState::draws_disguise(entity, binary_frame, observer))
         .and_then(|disguise| disguise.type_id())
     {
-        Cow::Borrowed(interner.resolve(disguise_type))
-    } else if let Some(no_spawn_alt_type) = no_spawn_alt_type_id(
-        base_type,
-        object,
-        entity
-            .spawn_manager
-            .map(|manager| manager.count_docked_spawns()),
-    ) {
-        no_spawn_alt_type
+        interner.resolve(disguise_type)
     } else if let Some(display_override) = (!no_spawn_alt)
         .then_some(entity.display_type_override.image())
         .flatten()
     {
-        Cow::Borrowed(interner.resolve(display_override))
+        interner.resolve(display_override)
     } else {
-        Cow::Borrowed(base_type)
+        base_type
     }
 }
 
@@ -1395,17 +1433,17 @@ fn unit_body_draw<'a>(
     binary_frame: u32,
     observer: crate::render::draw_state::ObserverDrawContext,
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
-) -> Option<(Cow<'a, str>, BodyDraw)> {
+) -> Option<(Cow<'a, str>, &'a str, BodyDraw)> {
     if entity.category() == EntityCategory::Unit && entity.unit_deploying() {
         return None;
     }
-    let model = drawn_model_id(entity, interner, rules, binary_frame, observer);
-    if !super::helpers::drawn_type_uses_voxel(entity, &model, interner, rules) {
+    let model = drawn_voxel_type(entity, interner, rules, binary_frame, observer);
+    if !super::helpers::drawn_type_uses_voxel(entity, model, interner, rules) {
         return None;
     }
     // DrawIt73D317 dispatches before Ares' WaterType hook73B4A0.
-    let model = water_image_type(entity, interner, rules, cells).map_or(model, Cow::Borrowed);
-    let model_object = drawn_model_object(entity, &model, interner, rules);
+    let model = water_image_type(entity, interner, rules, cells).unwrap_or(model);
+    let model_object = drawn_model_object(entity, model, interner, rules);
     let tilt_crash_jumpjet = model_object.is_some_and(|object| object.tilt_crash_jumpjet);
     // A RESIDUAL remains when actual and drawn types have different
     // TurretCount or IsGattling modes. The helper selects the drawn type's
@@ -1415,10 +1453,27 @@ fn unit_body_draw<'a>(
     // base pair serves the zero-count ROBO/MTNK water path.
     let turret_parts = object_draws_turret_parts(model_object, entity.current_turret_index());
     let body = body_draw(entity, band, tilt_crash_jumpjet, turret_parts);
-    Some((model, body))
+    // Ares 3.0p1 UnitClass_DrawVXL_NoSpawnAlt (0x73B6E3 -> 0x10042110,
+    // resumes 0x73B6E9) replaces the selected subtype's body pair. The
+    // actual UnitType enables the substitution (0x73B66C). Turret admission
+    // at 0x73B7A3 still reads the selected subtype and its original slots.
+    let alternate = entity.category() == EntityCategory::Unit
+        && entity.spawn_manager.is_some_and(|manager| manager.count_docked_spawns() == 0)
+        && rules
+            .and_then(|rules| interner.object_type(entity.type_ref(), rules))
+            .is_some_and(crate::rules::object_type::ObjectType::no_spawn_alt);
+    let body_model = if alternate {
+        model_object
+            .filter(|object| object.id == model)
+            .and_then(crate::rules::object_type::ObjectType::no_spawn_alt_atlas_id)
+            .map_or_else(|| Cow::Owned(no_spawn_alt_atlas_id(model)), Cow::Borrowed)
+    } else {
+        Cow::Borrowed(model)
+    };
+    Some((body_model, model, body))
 }
 
-/// Ares UnitClass_DrawVXL_WaterType100481E0 in Ext/Techno/Hooks.Art.cpp
+/// Ares 3.0p1 UnitClass_DrawVXL_WaterType 0x10048E30 in Ext/Techno/Hooks.Art.cpp
 /// calls GetUnitType10045340. Its hook73B4A0 replaces the original type
 /// selection and resumes73B4DA.
 /// WaterImage wins over deployed UnloadingClass and observer disguise. The
@@ -1590,7 +1645,10 @@ fn body_pose_with_angles(
         LocomotorKind::Jumpjet
             if tilt_crash_jumpjet && crate::map::voxel_pose::voxel_tilt_applies(angles) =>
         {
-            Some(PoseTilt::Jumpjet(angles))
+            Some(PoseTilt::Jumpjet {
+                angles,
+                half_sizes: None,
+            })
         }
         _ => None,
     }
@@ -1652,6 +1710,7 @@ fn ground_pose_with_angles(
         || matches!(slope, UnitRenderSlopeState::Transition { .. })
         || crate::map::voxel_pose::voxel_tilt_applies(angles))
     .then_some(crate::render::vxl_raster::GroundPose {
+        type_half_sizes: None,
         angles,
         tunnel_tilt,
         body_facing: crate::render::vxl_raster::voxel_facing_step_u16(
@@ -2651,7 +2710,8 @@ fn emit_turret_unit_sprites(
     drawer: VoxelDrawer,
     art_offset: i32,
     entity: &crate::app::presentation::frame::ObjectRecord,
-    type_id: &str,
+    body_type: &str,
+    gun_type: &str,
     body_facing: u8,
     turret_facing: u16,
     turret_index: i32,
@@ -2677,7 +2737,7 @@ fn emit_turret_unit_sprites(
     let slope_type = stable_slope_for_key(slope_state);
     let voxel_adjust = super::foot_depth::unit_z_adjust(state, entity, true, None) as f32;
     let body_key = UnitSpriteKey {
-        type_id: type_id.into(),
+        type_id: body_type.into(),
         turret_index: 0,
         facing: canonical_unit_facing(body_facing),
         layer: VxlLayer::Body,
@@ -2686,7 +2746,7 @@ fn emit_turret_unit_sprites(
         barrel_pitch: 0,
     };
     let turret_key = UnitSpriteKey {
-        type_id: type_id.into(),
+        type_id: gun_type.into(),
         turret_index,
         facing: canonical_turret_facing(turret_facing),
         layer: VxlLayer::Turret,
@@ -2695,7 +2755,7 @@ fn emit_turret_unit_sprites(
         barrel_pitch: 0,
     };
     let mut barrel_key = UnitSpriteKey {
-        type_id: type_id.into(),
+        type_id: gun_type.into(),
         turret_index,
         facing: canonical_turret_facing(turret_facing),
         layer: VxlLayer::Barrel,
@@ -2799,7 +2859,7 @@ fn emit_turret_unit_sprites(
             state,
             atlas,
             entity,
-            type_id,
+            gun_type,
             body_facing,
             no_shadow,
             slope_state,
@@ -2819,7 +2879,7 @@ fn emit_turret_unit_sprites(
             voxel_adjust,
             atlas,
             entity,
-            type_id,
+            gun_type,
             body_facing,
             center_x,
             center_y,
@@ -2891,7 +2951,7 @@ fn emit_turret_unit_sprites(
             voxel_adjust,
             atlas,
             entity,
-            type_id,
+            gun_type,
             body_facing,
             center_x,
             center_y,
@@ -3499,7 +3559,10 @@ mod tests {
                 true,
                 true
             ),
-            BodyDraw::Pose(PoseTilt::Jumpjet([0.5, -0.25]))
+            BodyDraw::Pose(PoseTilt::Jumpjet {
+                angles: [0.5, -0.25],
+                half_sizes: None,
+            })
         );
         // Under 0.005 on both axes the Jumpjet draws its plain facing matrix.
         entity.rocking = Some({

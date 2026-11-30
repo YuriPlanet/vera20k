@@ -428,6 +428,10 @@ impl ObjectType {
     /// The `<TYPE>WO` art a `NoSpawnAlt=yes` type draws while no spawn is
     /// docked, named after the section.
     pub fn no_spawn_alt_model(&self) -> Option<&str> {
+        self.no_spawn_alt_model.as_deref()?.strip_prefix('\0')
+    }
+
+    pub fn no_spawn_alt_atlas_id(&self) -> Option<&str> {
         self.no_spawn_alt_model.as_deref()
     }
 

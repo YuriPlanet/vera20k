@@ -1589,7 +1589,7 @@ fn missile_flight_speed_uses_the_ra2_conversion() {
 }
 
 #[test]
-fn gsi_13_07_count_docked_spawns_accepts_only_states_zero_and_six() {
+fn ordinary_timers_keep_docked_count_to_ready_and_reloading_states() {
     let rules = make_spawner_rules();
     let mut sim = Simulation::new();
     let v3 = sim
@@ -1613,8 +1613,22 @@ fn gsi_13_07_count_docked_spawns_accepts_only_states_zero_and_six() {
         (SpawnSlotState::Regenerating, 0),
     ] {
         manager.slots[0].state = state;
+        manager.slots[0].timer = CdTimer::started(0, 30);
         assert_eq!(manager.count_docked_spawns(), expected, "state {state:?}");
     }
+}
+
+#[test]
+fn live_spawner_kill_counts_empty_zero_timer_slot_as_docked() {
+    let rules = make_spawner_rules();
+    let mut sim = flat_sim();
+    let owner = sim.spawn_object("V3", "Soviet", 10, 10, 0, &rules).unwrap();
+    // The same production KillNodes owner invoked by Temporal initiation.
+    super::kill_all_spawns_with_context(&mut sim, owner, crate::sim::world::UninitContext::new(&rules));
+    let manager = sim.substrate.entities.get(owner).unwrap().spawn_manager.as_ref().unwrap();
+    assert_eq!(manager.count_alive_spawns(), 0);
+    assert_eq!(manager.count_docked_spawns(), 1);
+    assert_eq!(manager.count_launching_spawns(), 0);
 }
 
 #[test]

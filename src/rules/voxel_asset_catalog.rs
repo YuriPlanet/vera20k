@@ -47,6 +47,7 @@ impl VoxelPart {
 #[derive(Debug, Clone, Default)]
 pub struct LoadedVoxelModel {
     main: Option<VoxelPart>,
+    no_spawn_alt: Option<VoxelPart>,
     auxiliary: Option<VoxelPart>,
     barrel: Option<VoxelPart>,
     indexed: Vec<(Option<VoxelPart>, Option<VoxelPart>)>,
@@ -55,7 +56,10 @@ impl LoadedVoxelModel {
     pub fn main(&self) -> Option<&VoxelPart> {
         self.main.as_ref()
     }
-    /// Native B8: turret OR APC-W/NoSpawnAlt-WO, with actual fallback history.
+    pub(crate) fn no_spawn_alt(&self) -> Option<&VoxelPart> {
+        self.no_spawn_alt.as_ref()
+    }
+    /// Native B8: a turret or APC-W, with actual fallback history.
     pub fn auxiliary(&self) -> Option<&VoxelPart> {
         self.auxiliary.as_ref()
     }
@@ -89,6 +93,11 @@ pub fn load_voxel_model(
     type_id: &str,
     rules: Option<&RuleSet>,
 ) -> Option<LoadedVoxelModel> {
+    if let Some(base) = super::voxel_frame_catalog::no_spawn_alt_atlas_type(type_id) {
+        let mut model = load_voxel_model(assets, base, rules)?;
+        model.main = Some(model.no_spawn_alt.take()?);
+        return Some(model);
+    }
     if let Some(rules) = rules
         && let Some(object) = rules.object(type_id)
     {
@@ -147,6 +156,7 @@ fn model(
 ) -> LoadedVoxelModel {
     LoadedVoxelModel {
         main: part(slots.main, plan, libraries),
+        no_spawn_alt: part(slots.no_spawn_alt, plan, libraries),
         auxiliary: part(slots.auxiliary, plan, libraries),
         barrel: part(slots.barrel, plan, libraries),
         indexed: slots
@@ -197,6 +207,9 @@ impl VoxelAssetCatalog {
                 for i in 0..model.indexed_count() {
                     let (t, b) = model.indexed_parts(i);
                     parts.extend([part(t), part(b)]);
+                }
+                if let Some(alternate) = part(model.no_spawn_alt()) {
+                    parts.push(Some(alternate));
                 }
                 (format!("{category:?}:{name}"), parts)
             })
@@ -402,9 +415,8 @@ mod tests {
         assert_eq!(twice.simulation_config_hash(), hash);
     }
 
-    /// Ares ObjectTypeClass_Load3DArt_NoSpawnAlt1 (10041280, hook 0x5F8277):
-    /// a NoSpawnAlt unit whose <Image>WO pair is missing fails its whole
-    /// voxel load, where the stock loader treats the WO pair as optional.
+    /// Ares 3.0p1 ObjectTypeClass_Load3DArt_NoSpawnAlt1 (0x10041F30,
+    /// hook 0x5F8277) fails the voxel load when the <Image>WO pair is missing.
     #[test]
     fn ares_no_spawn_alt_unit_needs_its_wo_pair() {
         let _ares = crate::rules::ares_switch::read_ares_way(true);
@@ -443,6 +455,47 @@ mod tests {
     }
 
     #[test]
+    fn builtin_no_spawn_alt_requires_wo_without_replacing_a_turret() {
+        use crate::rules::native_processing::RulesLayerStack;
+
+        let Some((_, retail)) = crate::rules::retail_ini_fixture::retail_assets() else {
+            return;
+        };
+        let directory = crate::map::source::test_support::TestDirectory::new("builtin-wo-parts");
+        for stem in ["MTNK", "MTNKTUR"] {
+            for ext in ["VXL", "HVA"] {
+                let file = format!("{stem}.{ext}");
+                std::fs::write(directory.path().join(&file), retail.get_ref(&file).unwrap())
+                    .unwrap();
+            }
+        }
+        let processed = RulesLayerStack::new(IniFile::from_str(
+            "[VehicleTypes]\n0=SOURCE\n[SOURCE]\nImage=MTNK\nNoSpawnAlt=yes\nTurret=yes\n",
+        ))
+        .with_ares_keys_off(true)
+        .process_with_fixed_art(&IniFile::from_str("[MTNK]\nVoxel=yes\n"))
+        .unwrap();
+        let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
+        assert!(!rules.ares());
+        let assets = AssetManager::from_loose_root_for_test(directory.path());
+        rules.bind_effect_assets(&assets, "TEM", "TEMPERATE");
+        assert!(rules.loaded_voxel_model("SOURCE").unwrap().main().is_none());
+        for ext in ["VXL", "HVA"] {
+            std::fs::write(
+                directory.path().join(format!("MTNKWO.{ext}")),
+                retail.get_ref(&format!("MTNK.{ext}")).unwrap(),
+            )
+            .unwrap();
+        }
+        let assets = AssetManager::from_loose_root_for_test(directory.path());
+        rules.bind_effect_assets(&assets, "TEM", "TEMPERATE");
+        let model = rules.loaded_voxel_model("SOURCE").unwrap();
+        assert_eq!(model.main().unwrap().identity(), ("MTNK", Some("MTNK")));
+        assert_eq!(model.auxiliary().unwrap().identity(), ("MTNKTUR", Some("MTNKTUR")));
+        assert_eq!(model.no_spawn_alt().unwrap().identity(), ("MTNKWO", Some("MTNKWO")));
+    }
+
+    #[test]
     fn shared_voxel_slots_keep_missing_guns_but_never_follow_retired_generations() {
         use crate::rules::native_processing::{NativeRulesRegistryState, RulesLayerStack};
         let Some((_, retail)) = crate::rules::retail_ini_fixture::retail_assets() else {
@@ -465,17 +518,13 @@ mod tests {
                 retail.get_ref(&format!("MTNK.{extension}")).unwrap(),
             )
             .unwrap();
-            // Ares ObjectTypeClass_Load3DArt_NoSpawnAlt1 (10041280, hook
-            // 0x5F8277): SOURCE's NoSpawnAlt=yes needs its <Image>WO pair
-            // when the Rules are read the Ares way.
-            if crate::rules::ares_switch::ares_way() {
-                for image in ["MTNK", "ALT"] {
-                    std::fs::write(
-                        directory.path().join(format!("{image}WO.{extension}")),
-                        retail.get_ref(&format!("MTNK.{extension}")).unwrap(),
-                    )
-                    .unwrap();
-                }
+            // NoSpawnAlt requires the independent pair on both Rules paths.
+            for image in ["MTNK", "ALT"] {
+                std::fs::write(
+                    directory.path().join(format!("{image}WO.{extension}")),
+                    retail.get_ref(&format!("MTNK.{extension}")).unwrap(),
+                )
+                .unwrap();
             }
         }
         let assets = AssetManager::from_loose_root_for_test(directory.path());

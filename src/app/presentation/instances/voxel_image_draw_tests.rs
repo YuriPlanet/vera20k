@@ -60,7 +60,7 @@ fn alternate_voxel_models_keep_the_first_drawers_raster_style() {
         .zip([("BUFFERED", false), ("PLAIN", true)])
     {
         let record = crate::app::presentation::frame::ObjectRecord::of_test_sim(&sim, &rules, id);
-        let (model, _) = unit_body_draw(
+        let (model, _, _) = unit_body_draw(
             &record,
             sim.interner(),
             Some(&rules),
@@ -146,6 +146,7 @@ fn posed_voxel_models_honor_the_explicit_draw_style() {
         barrel_pitch: 0,
     };
     let tilt = crate::render::unit_atlas::PoseTilt::Ground(crate::render::vxl_raster::GroundPose {
+        type_half_sizes: None,
         angles: [0.08, -0.04],
         tunnel_tilt: None,
         body_facing: 8,

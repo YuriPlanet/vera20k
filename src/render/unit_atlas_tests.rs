@@ -214,7 +214,7 @@ fn gsi_13_07_atlas_variants_share_base_unloading_and_no_spawn_alt_derivation() {
     let rules = gsi_13_07_variant_rules();
     assert_eq!(
         unit_atlas_variants("V3", Some(&rules)),
-        ["V3", "HORV", "V3WO"]
+        ["V3", "HORV", "\0V3WO"]
     );
     // Each model splits on its own `Turret=`, not on the type that draws it.
     for (model, parts) in [("V3", false), ("HORV", true), ("V3WO", false)] {
@@ -222,7 +222,7 @@ fn gsi_13_07_atlas_variants_share_base_unloading_and_no_spawn_alt_derivation() {
     }
     assert_eq!(
         unit_atlas_variants("VLAD", Some(&rules)),
-        ["VLAD", "VLADWO"],
+        ["VLAD", "\0VLADWO"],
         "the suffix is derived from the actual type id, not VLAD's stale DREDWO INI comment"
     );
 }

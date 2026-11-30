@@ -75,7 +75,7 @@ fn water_voxel_draw_switches_live_cell_model_and_preserves_bridge_dispatch() {
             crate::render::draw_state::ObserverDrawContext::default(),
             Some(&cells),
         )
-        .map(|(model, body)| (model.into_owned(), body))
+        .map(|(model, _, body)| (model.into_owned(), body))
         .unwrap()
     };
     let (model, body) = draw(&sim);
@@ -121,7 +121,7 @@ fn normal_fly_pose_uses_strict_pitch_speed_gate_and_secondary_turn_sign() {
     let production_pose = |sim: &Simulation| {
         let entity = sim.entities().get(id).unwrap();
         let record = ObjectRecord::of_test_sim(sim, &retail.rules, id);
-        let (model, body) = unit_body_draw(
+        let (model, _, body) = unit_body_draw(
             &record,
             sim.interner(),
             Some(&retail.rules),
@@ -213,7 +213,7 @@ fn body_draw_against_seed(
     let entity = sim.entities().get(id).expect("the object was just built");
     let base_type = sim.interner().resolve(entity.type_ref());
     let record = ObjectRecord::of_test_sim(sim, rules, id);
-    let Some((model, body)) = unit_body_draw(
+    let Some((model, gun_model, body)) = unit_body_draw(
         &record,
         sim.interner(),
         Some(rules),
@@ -233,7 +233,7 @@ fn body_draw_against_seed(
     let (asked, parts) = match body {
         BodyDraw::Turret { .. } => (VxlLayer::Body, true),
         BodyDraw::Composite => (
-            if draws_turret_parts(&model, Some(rules), 0) {
+            if model != gun_model || draws_turret_parts(gun_model, Some(rules), 0) {
                 VxlLayer::Body
             } else {
                 VxlLayer::Composite
@@ -344,7 +344,7 @@ Turret=yes
     let frame = sim.session().binary_frame();
     let ground = EntityDrawBand::Ground;
     let record = ObjectRecord::of_test_sim(&sim, &rules, plain);
-    let (_, body) = unit_body_draw(
+    let (_, _, body) = unit_body_draw(
         &record,
         sim.interner(),
         Some(&rules),
@@ -730,7 +730,7 @@ fn retail_spy_plane_flight_counter_reaches_both_physical_hva_frames_on_gpu() {
         batch.bind_shroud(&gpu.device, Some(&fog));
         let mut outputs = Vec::new();
         for (plane, band, parent, binary_frame, record) in &samples {
-            let (model, body) = unit_body_draw(
+            let (model, _, body) = unit_body_draw(
                 record,
                 sim.interner(),
                 Some(rules),
@@ -1335,7 +1335,7 @@ fn a_tanks_body_draw_looks_no_type_up_by_name() {
         .expect("construct stock Grizzly");
     let entity = ObjectRecord::of_test_sim(&sim, &retail.rules, tank);
     let before = RuleSet::type_name_lookups();
-    let (model, _) = unit_body_draw(
+    let (model, _, _) = unit_body_draw(
         &entity,
         sim.interner(),
         Some(&retail.rules),
@@ -1347,6 +1347,39 @@ fn a_tanks_body_draw_looks_no_type_up_by_name() {
     .expect("a Grizzly draws a voxel body");
     assert_eq!(model, "MTNK");
     assert_eq!(RuleSet::type_name_lookups() - before, 0);
+}
+
+#[test]
+fn builtin_no_spawn_alt_keeps_the_actual_turret_draw() {
+    use crate::rules::native_processing::RulesLayerStack;
+
+    let processed = RulesLayerStack::new(IniFile::from_str(
+        "[VehicleTypes]\n0=SOURCE\n[AircraftTypes]\n0=JET\n[SOURCE]\nTurret=yes\nNoSpawnAlt=yes\nSpawns=JET\nSpawnsNumber=1\n[JET]\n",
+    ))
+    .with_ares_keys_off(true)
+    .process_with_fixed_art(&IniFile::from_str("[SOURCE]\nVoxel=yes\n"))
+    .unwrap();
+    let rules = RuleSet::from_processed_rules(&processed).unwrap();
+    assert!(!rules.ares());
+    let mut sim = Simulation::new();
+    let id = sim.spawn_object_limbo_at_height("SOURCE", "Americans", 10, 10, 0, 0, &rules).unwrap();
+    let unit = sim.entity_mut_for_test(id).unwrap();
+    unit.set_is_voxel_for_test(true);
+    unit.spawn_manager.as_mut().unwrap().slots_mut_for_test().clear();
+    let record = ObjectRecord::of_test_sim(&sim, &rules, id);
+    let (hull, gun, body) = unit_body_draw(
+        &record,
+        sim.interner(),
+        Some(&rules),
+        EntityDrawBand::Ground,
+        sim.session().binary_frame(),
+        crate::render::draw_state::ObserverDrawContext::default(),
+        None,
+    )
+    .expect("alt body remains in the voxel draw");
+    assert_eq!(hull, "\0SOURCEWO");
+    assert_eq!(gun, "SOURCE");
+    assert!(matches!(body, BodyDraw::Turret { .. }));
 }
 
 #[test]

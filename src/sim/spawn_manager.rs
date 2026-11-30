@@ -399,27 +399,31 @@ impl SpawnManagerState {
             .count()
     }
 
-    /// Slots physically docked on the parent. Native
-    /// `SpawnManagerClass::CountDockedSpawns` (`0x006B7D50`) counts only
-    /// states 0 (`ReadyDocked`) and 6 (`Reloading`). `NoSpawnAlt` queries this
-    /// at draw time; [`Self::count_alive_spawns`] belongs to the fire gate.
+    /// Ares 3.0p1 SpawnManagerClass_CountDockedSpawns (0x6B7D50 ->
+    /// 0x1005DE70). KillNodes 0x6B71F7..0x6B7214 leaves a live owner's
+    /// emptied slot at state 7 with a started, zero-duration timer. This
+    /// still counts as docked for NoSpawnAlt, including during Temporal warp.
     pub fn count_docked_spawns(&self) -> usize {
         self.slots
             .iter()
-            .filter(|slot| {
-                matches!(
-                    slot.state,
-                    SpawnSlotState::ReadyDocked | SpawnSlotState::Reloading
-                )
+            .filter(|slot| match slot.state {
+                SpawnSlotState::ReadyDocked | SpawnSlotState::Reloading => true,
+                SpawnSlotState::Regenerating => {
+                    slot.timer.start_frame() >= 0 && slot.timer.duration() == 0
+                }
+                _ => false,
             })
             .count()
     }
 
-    /// Phobos `SpawnManagerClass::CountLaunchingSpawns`: children that are
-    /// alive but not docked, i.e. the complement of
-    /// [`Self::count_docked_spawns`] inside [`Self::count_alive_spawns`].
+    /// Phobos CountLaunchingSpawns partitions the alive children; the
+    /// zero-duration Ares state-7 exception has no alive child to launch.
     pub fn count_launching_spawns(&self) -> usize {
-        self.count_alive_spawns() - self.count_docked_spawns()
+        use SpawnSlotState::*;
+        self.slots
+            .iter()
+            .filter(|slot| matches!(slot.state, KamikazeWait | InFlight | Attacking | ComingHome))
+            .count()
     }
 
     /// Native `0x006B7D80`, read by the Drive/Ship Process_Movement gate
