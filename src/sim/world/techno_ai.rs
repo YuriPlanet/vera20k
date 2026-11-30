@@ -1029,7 +1029,22 @@ impl Simulation {
                         rules,
                     );
                 }
-                self.object_ai_sounds(id, rules, &mut ctx.effects);
+                object_ai_sounds(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.sound_events,
+                    &self.object_custom_sounds,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    &self.super_weapons,
+                    id,
+                    rules,
+                    &mut ctx.effects,
+                );
                 if let Err(error) = crate::sim::terrain_spawn::tick_terrain_object_ai(
                     self,
                     id,
@@ -1922,6 +1937,7 @@ use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::ActiveWaveLinks;
 use crate::sim::world::alpha_shape::update_alpha_shape;
 use crate::sim::world::lifecycle::classify_object;
+use crate::sim::world::object_sound::object_ai_sounds;
 use crate::sim::world::sim_combat_commit::wave_cell_target_position;
 use crate::sim::world::sim_map_services::map_size_diamond;
 use crate::sim::world::sim_state_access::effective_shared_cell_dummy;

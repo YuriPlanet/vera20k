@@ -131,6 +131,8 @@ use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::building_art::set_building_anim_slot;
 use crate::sim::building_upgrades::BuildingUpgradeArtNames;
 use crate::sim::cell_kernel::nearest_cell_object;
+use crate::sim::combat::gattling::gattling_increase;
+use crate::sim::combat::gattling::gattling_update;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -145,6 +147,7 @@ use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::superweapon::SuperWeapons;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
@@ -957,7 +960,22 @@ fn rate_delay(scenario_rng: &mut SimRng, frames: i32, multiplier: i32) -> i32 {
 fn mission_guard(sim: &mut Simulation, id: u64, rules: &RuleSet, ctx: &mut ObjectAiCtx<'_>) -> i32 {
     // The head (`0x004496C1..0x004496DF`), armed or not, before anything else
     // the handler reads or draws.
-    gattling_step(sim, id, rules, StageCall::Update, &mut ctx.effects);
+    gattling_step(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.main_rng,
+        &sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &sim.super_weapons,
+        id,
+        rules,
+        StageCall::Update,
+        &mut ctx.effects,
+    );
     let Some(entity) = sim.substrate.entities.get(id) else {
         return 0;
     };
@@ -1298,7 +1316,22 @@ fn attack_arm(
         FireError::Ok => {
             fire_arm(sim, id, rules, target, weapon, ctx, bridge_state_changed);
             // The tail every OK arm reaches (`0x0044B6D6..0x0044B724`).
-            if !gattling_step(sim, id, rules, StageCall::Increase, &mut ctx.effects) {
+            if !gattling_step(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.session,
+                &mut sim.main_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.sound_events,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.super_weapons,
+                id,
+                rules,
+                StageCall::Increase,
+                &mut ctx.effects,
+            ) {
                 advance_turret_anim(&mut sim.substrate, id);
             }
             1
@@ -1324,7 +1357,22 @@ fn attack_arm(
                 return 1;
             }
             // `0x0044B113..0x0044B131`, before Commence zeroes the count.
-            gattling_step(sim, id, rules, StageCall::Update, &mut ctx.effects);
+            gattling_step(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.session,
+                &mut sim.main_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.sound_events,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.super_weapons,
+                id,
+                rules,
+                StageCall::Update,
+                &mut ctx.effects,
+            );
             queue_and_commence(
                 &mut sim.substrate,
                 &sim.interner,
@@ -1352,8 +1400,22 @@ fn attack_arm(
                 rules,
                 target,
             );
-            if !gattling_step(sim, id, rules, StageCall::Increase, &mut ctx.effects)
-                && code == FireError::Rearm
+            if !gattling_step(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.session,
+                &mut sim.main_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.sound_events,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.super_weapons,
+                id,
+                rules,
+                StageCall::Increase,
+                &mut ctx.effects,
+            ) && code == FireError::Rearm
             {
                 advance_turret_anim(&mut sim.substrate, id);
             }
@@ -1371,7 +1433,22 @@ fn attack_arm(
                 rules,
                 id,
             );
-            gattling_step(sim, id, rules, StageCall::Update, &mut ctx.effects);
+            gattling_step(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.session,
+                &mut sim.main_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.sound_events,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.super_weapons,
+                id,
+                rules,
+                StageCall::Update,
+                &mut ctx.effects,
+            );
             aim_turret(
                 &mut sim.substrate.entities,
                 &sim.interner,
@@ -1388,7 +1465,22 @@ fn attack_arm(
         // `0x0044B24F`: a Gattling type decays (`0x0044B26C`); any other
         // keeps the count.
         FireError::Busy => {
-            gattling_step(sim, id, rules, StageCall::Update, &mut ctx.effects);
+            gattling_step(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.session,
+                &mut sim.main_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.sound_events,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.super_weapons,
+                id,
+                rules,
+                StageCall::Update,
+                &mut ctx.effects,
+            );
             1
         }
         // Codes 4, 7 and above 10 (`0x0044B14E`).
@@ -1488,17 +1580,25 @@ fn is_gattling(
 /// `BuildingClass::Mission_Guard @ 0x004496B0`'s head (`0x004496C1..0x004496DF`) and
 /// `Mission_Attack @ 0x0044ACF0`'s Gattling calls (`0x0044B1C6`, `0x0044B26C`, ...).
 fn gattling_step(
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    main_rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    super_weapons: &SuperWeapons,
     id: u64,
     rules: &RuleSet,
     call: StageCall,
     effects: &mut crate::sim::world::FrameEffects<'_>,
 ) -> bool {
-    if !is_gattling(&sim.substrate.entities, &sim.interner, id, rules) {
+    if !is_gattling(&substrate.entities, interner, id, rules) {
         return false;
     }
-    let Some(ticks) = sim
-        .substrate
+    let Some(ticks) = substrate
         .entities
         .get(id)
         .map(|entity| entity.mission.ai_counter() as i32)
@@ -1506,10 +1606,39 @@ fn gattling_step(
         return false;
     };
     match call {
-        StageCall::Increase => sim.gattling_increase(id, rules, ticks, effects),
-        StageCall::Update => sim.gattling_update(id, rules, ticks, effects),
+        StageCall::Increase => gattling_increase(
+            &mut substrate.entities,
+            interner,
+            session,
+            main_rng,
+            fog,
+            alliances,
+            sounds,
+            houses,
+            terrain,
+            super_weapons,
+            id,
+            rules,
+            ticks,
+            effects,
+        ),
+        StageCall::Update => gattling_update(
+            &mut substrate.entities,
+            interner,
+            session,
+            fog,
+            alliances,
+            sounds,
+            houses,
+            terrain,
+            super_weapons,
+            id,
+            rules,
+            ticks,
+            effects,
+        ),
     }
-    clear_ai_counter(&mut sim.substrate, id);
+    clear_ai_counter(&mut *substrate, id);
     true
 }
 

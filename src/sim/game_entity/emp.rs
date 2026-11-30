@@ -925,7 +925,20 @@ mod receiver {
                 line,
             };
             if line == UnderAttackLine::OreMiner {
-                self.submit_under_attack_warning(event, rules, effects);
+                crate::sim::world::submit_under_attack_warning(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.session,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.sound_events,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    &self.super_weapons,
+                    event,
+                    rules,
+                    effects,
+                );
             } else {
                 self.notify_house_under_attack(event, rules, effects);
             }

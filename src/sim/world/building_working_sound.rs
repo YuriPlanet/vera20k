@@ -30,12 +30,19 @@
 
 use super::{FrameEffects, SimSoundEvent, Simulation};
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimWorldCoord;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::superweapon::SuperWeapons;
+use crate::sim::vision::FogState;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::client_world;
 
 /// The tag keeps this handle apart from the object's own sound handle (bare
 /// id) and from the other owner families (`1 << 58` to `1 << 62`).
@@ -55,68 +62,108 @@ pub const fn working_sound_building(owner: u64) -> Option<u64> {
     }
 }
 
-impl Simulation {
-    ///43FBF7..43FC34: only the unchanged operational branch updates +6B4.
-    /// Either resolved cue admits the call, even when the current state has
-    /// no cue or the handle contains a positional one-shot rather than a loop.
-    pub(super) fn update_building_working_sound(
-        &self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let Some(object) = self.object_type(entity.type_ref(), rules) else {
-            return;
-        };
-        if object.working_sound.is_some() || object.not_working_sound.is_some() {
-            effects.update_looping_sound(
-                self,
-                rules,
-                working_sound_owner(id),
-                Self::movement_sound_world(entity),
-            );
-        }
+///43FBF7..43FC34: only the unchanged operational branch updates +6B4.
+/// Either resolved cue admits the call, even when the current state has
+/// no cue or the handle contains a positional one-shot rather than a loop.
+pub(super) fn update_building_working_sound(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    sounds: &FrameChannel<crate::sim::world::SimSoundEvent>,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    super_weapons: &SuperWeapons,
+    id: u64,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) {
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    if object.working_sound.is_some() || object.not_working_sound.is_some() {
+        effects.update_looping_sound(
+            || {
+                client_world(
+                    session,
+                    interner,
+                    houses,
+                    alliances,
+                    fog,
+                    terrain,
+                    entities,
+                    sounds,
+                    super_weapons,
+                )
+            },
+            rules,
+            working_sound_owner(id),
+            crate::sim::world::Simulation::movement_sound_world(entity),
+        );
     }
+}
 
-    /// `0x0043FB6D..0x0043FBE3`: an operational edge's detach and PlayAt,
-    /// before the dispatcher.
-    pub(super) fn building_working_sound_edge(
-        &mut self,
-        id: u64,
-        operational: bool,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let Some(object) = self.object_type(entity.type_ref(), rules) else {
-            return;
-        };
-        if object.working_sound.is_none() && object.not_working_sound.is_none() {
-            return;
-        }
-        let sound = if operational {
-            &object.working_sound
-        } else {
-            &object.not_working_sound
-        };
-        let world = Self::movement_sound_world(entity);
-        let owner = working_sound_owner(id);
-        self.sound_events
-            .emit(SimSoundEvent::ObjectSoundDetached { owner });
-        if let Some(sound_id) = sound.as_deref().map(|sound| rules.sound_name(sound)) {
-            self.sound_events.emit(SimSoundEvent::AnimationStarted {
-                anim_id: owner,
-                sound_id,
-                world,
-            });
-        }
-        effects.flush_sound(self, rules);
+/// `0x0043FB6D..0x0043FBE3`: an operational edge's detach and PlayAt,
+/// before the dispatcher.
+pub(super) fn building_working_sound_edge(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    super_weapons: &SuperWeapons,
+    id: u64,
+    operational: bool,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) {
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    if object.working_sound.is_none() && object.not_working_sound.is_none() {
+        return;
     }
+    let sound = if operational {
+        &object.working_sound
+    } else {
+        &object.not_working_sound
+    };
+    let world = crate::sim::world::Simulation::movement_sound_world(entity);
+    let owner = working_sound_owner(id);
+    sounds.emit(SimSoundEvent::ObjectSoundDetached { owner });
+    if let Some(sound_id) = sound.as_deref().map(|sound| rules.sound_name(sound)) {
+        sounds.emit(SimSoundEvent::AnimationStarted {
+            anim_id: owner,
+            sound_id,
+            world,
+        });
+    }
+    effects.flush_sound(
+        || {
+            client_world(
+                session,
+                interner,
+                houses,
+                alliances,
+                fog,
+                terrain,
+                entities,
+                &*sounds,
+                super_weapons,
+            )
+        },
+        rules,
+    );
 }
 
 /// The `0x00750D40` re-drive coordinate of a `+0x6B4` owner: the

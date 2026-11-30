@@ -335,9 +335,8 @@ fn apply_native_stage_report(
             assert_eq!(index, 2, "original stage1 ground weapon slot");
             Some(reports.len() as i32)
         },
-        &mut (),
-        |_| {},
-        |_| {
+        || {},
+        || {
             assert_eq!(observer.main.native_state_hex(), request["state_before"]);
             let word = retained.next_u32();
             assert_eq!(u64::from(word), request["result"].as_u64().unwrap());
@@ -940,7 +939,6 @@ struct RecordingBoundary<'a> {
     source: std::cell::RefCell<HeadlessOutput>,
     owner: u64,
     entity: u64,
-    row: &'a Value,
     boundary: &'a Value,
     release: bool,
 }
@@ -953,7 +951,6 @@ impl crate::sim::world::SoundBoundary for RecordingBoundary<'_> {
         events: &[crate::sim::world::SimSoundEvent],
     ) {
         use crate::sim::world::SimSoundEvent;
-        let sim = sim.world_for_test();
         assert!(self.delivered.get() <= events.len());
         for event in &events[self.delivered.get()..] {
             let reached = match event {
@@ -973,10 +970,11 @@ impl crate::sim::world::SoundBoundary for RecordingBoundary<'_> {
                 continue;
             }
             self.calls.set(self.calls.get() + 1);
-            assert_main(
-                sim.main_rng().native_state_hex(),
-                self.row,
-                &self.boundary["before"],
+            // The call began at the boundary's `before` Main state (checked
+            // by its driver): no draw yet is that state.
+            assert_eq!(
+                crate::sim::rng::traced_draw_count(),
+                Some(0),
                 "native Stop/Release before later Main report",
             );
             let mut output = self.source.borrow_mut();
@@ -1006,10 +1004,9 @@ impl crate::sim::world::SoundBoundary for RecordingBoundary<'_> {
                     "old Stop cannot turn into decay"
                 );
             }
-            assert_main(
-                sim.main_rng().native_state_hex(),
-                self.row,
-                &self.boundary["before"],
+            assert_eq!(
+                crate::sim::rng::traced_draw_count(),
+                Some(0),
                 "control has no Main draw",
             );
         }
@@ -1122,10 +1119,15 @@ fn assert_gattling_stop_and_release_at_native_boundaries(ares_way: bool) {
         source: std::cell::RefCell::new(old),
         owner,
         entity: id,
-        row,
         boundary: transition,
         release: false,
     };
+    assert_main(
+        sim.main_rng().native_state_hex(),
+        row,
+        &transition["before"],
+        "production stage1 report entry",
+    );
     let (_, raw) = trace_draws(|| {
         sim.gattling_increase(
             id,
@@ -1216,10 +1218,15 @@ fn assert_gattling_stop_and_release_at_native_boundaries(ares_way: bool) {
         source: std::cell::RefCell::new(new),
         owner,
         entity: id,
-        row,
         boundary: release,
         release: true,
     };
+    assert_main(
+        sim.main_rng().native_state_hex(),
+        row,
+        &release["before"],
+        "production soft release entry",
+    );
     let (_, raw) =
         trace_draws(|| sim.gattling_update(id, rules, 1, &mut FrameEffects::for_sound(&mut soft)));
     assert_eq!(
@@ -1281,7 +1288,6 @@ fn production_limbo_preserves_frame_sound_scope_in_a_nested_context() {
         source: std::cell::RefCell::new(source),
         owner: gattling_sound_owner(id),
         entity: id,
-        row,
         boundary: release,
         release: true,
     };

@@ -340,41 +340,49 @@ fn frame_boundary_consumes_each_prefix_once_and_preserves_later_facts() {
     assert_eq!(sim.rng_views().main.native_state_hex(), before_main);
 }
 
-/// FireAt6FF38F submits Report to7509E0 before the muzzle constructor6FF3C2;
-/// the Inviso bullet's later AI can then submit Infantry7021FB's death cue.
+/// FireAt6FF38F submits Report to7509E0 at its own call, inside the frame
+/// and before the shot lands; the Inviso bullet's AI later in the frame
+/// submits Infantry7021FB's death cue.
 #[test]
-fn stock_pillbox_report_reaches_sound_boundary_before_muzzle_and_death() {
+fn stock_pillbox_report_reaches_sound_boundary_inline_before_death() {
     use crate::sim::combat::TargetKind;
     use crate::sim::world::{FrameEffects, TickLane};
     use std::cell::RefCell;
 
     struct Shots<'a> {
         client: FrameClientBoundary<'a>,
+        /// Each cue, and whether it was heard while the frame ran: at its
+        /// native call, not in the app's post-frame dispatch.
         heard: &'a RefCell<Vec<(String, bool)>>,
+        inline: bool,
+        /// The Conscript the pillbox shoots.
+        target: u64,
     }
     impl SoundBoundary for Shots<'_> {
         fn consume(&mut self, sim: ClientWorld<'_>, rules: &RuleSet, events: &[SimSoundEvent]) {
-            let sim = sim.world_for_test();
             for event in &events[self.delivered()..] {
                 let sound_id = match event {
                     SimSoundEvent::VocAt { sound_id, .. } => sound_id,
                     SimSoundEvent::EntityDied { die_sound_id, .. } => die_sound_id,
                     _ => continue,
                 };
-                if matches!(sound_id.name_in(rules), "PillboxAttack" | "ConscriptDie") {
-                    // A picture-only flash such as MGUN runs as a presentation
-                    // anim, outside `anims()`.
-                    let muzzle_exists = sim
-                        .anims()
-                        .map(|(_, anim)| anim)
-                        .chain(sim.presentation_anims().filter_map(|(id, _)| sim.anim(id)))
-                        .any(|anim| sim.interner().resolve(anim.type_id()).starts_with("MGUN"));
+                let name = sound_id.name_in(rules);
+                if name == "PillboxAttack" {
+                    assert_eq!(
+                        sim.entities()
+                            .get(self.target)
+                            .map(|conscript| conscript.health.current()),
+                        Some(5),
+                        "the Report plays before the shot lands"
+                    );
+                }
+                if matches!(name, "PillboxAttack" | "ConscriptDie") {
                     self.heard
                         .borrow_mut()
-                        .push((sound_id.name_in(rules).to_string(), muzzle_exists));
+                        .push((name.to_string(), self.inline));
                 }
             }
-            self.client.consume(sim.client_world(), rules, events);
+            self.client.consume(sim, rules, events);
         }
         fn delivered(&self) -> usize {
             self.client.delivered()
@@ -424,6 +432,8 @@ fn stock_pillbox_report_reaches_sound_boundary_before_muzzle_and_death() {
                 &mut admit_radar,
             ),
             heard: &heard,
+            inline: true,
+            target,
         };
         let frame = sim
             .advance_app_frame(
@@ -435,6 +445,7 @@ fn stock_pillbox_report_reaches_sound_boundary_before_muzzle_and_death() {
             )
             .unwrap();
         // The app dispatches the suffix that was not consumed inline.
+        boundary.inline = false;
         boundary.consume(sim.client_world(), &rules, &frame.sound_events);
         if heard
             .borrow()
@@ -444,13 +455,10 @@ fn stock_pillbox_report_reaches_sound_boundary_before_muzzle_and_death() {
             break;
         }
     }
-    assert_eq!(
-        *heard.borrow(),
-        [
-            ("PillboxAttack".into(), false),
-            ("ConscriptDie".into(), true)
-        ]
-    );
+    let heard = heard.into_inner();
+    assert_eq!(heard.len(), 2);
+    assert_eq!(heard[0], ("PillboxAttack".into(), true));
+    assert_eq!(heard[1].0, "ConscriptDie");
     assert!(
         output.is_empty(),
         "the production boundary consumes the cues inline"

@@ -75,6 +75,7 @@ mod voxel_anim_effects;
 pub(crate) use voxel_anim_effects::BounceContactDamage;
 mod unit_repair_seek;
 pub(crate) use frame_channel::FrameChannel;
+pub(crate) use frame_effects::client_world;
 pub use frame_effects::{
     ClientWorld, FrameClient, FrameEffects, LocalPlanningBoundary, NetworkCommandBoundary,
     NetworkCommandError, OutcomeWaitBoundary, SoundBoundary, TacticalRadarBoundary,
@@ -617,10 +618,13 @@ pub(crate) use house_base::house_return_cell;
 pub(crate) use house_defeat::civilian_side_house;
 #[cfg(test)]
 pub(crate) use house_defeat::flag_house_to_die;
+pub(crate) use house_defeat::flag_house_to_lose;
+pub(crate) use house_defeat::flag_house_to_win;
 pub(crate) use house_defeat::house_kind;
 pub(crate) use house_defeat::house_type_is_civilian;
 pub(crate) use house_defeat::local_player_defeated;
 pub(crate) use house_defeat::network_ai_alone;
+pub(crate) use house_defeat::request_player_outcome;
 #[cfg(test)]
 pub(crate) use house_defeat::techno_original_owner;
 pub(crate) use infantry_death::leave_dead_body;
@@ -647,6 +651,7 @@ pub(crate) use object_entry::foot_entry_receiver;
 pub(crate) use object_entry::infantry_can_enter;
 pub(crate) use object_entry::mover_can_enter;
 pub(crate) use object_sound::emit_trigger_sound;
+pub(crate) use object_sound::trigger_play_sound_at_random_waypoint;
 #[cfg(test)]
 pub(crate) use planning::encode_planning_order_record;
 pub(crate) use playfield_membership::promote_entity_playfield_membership_after_move;
@@ -687,6 +692,7 @@ pub(crate) use shroud_refresh::trigger_reveal_at_waypoint;
 pub(crate) use shroud_refresh::update_object_sight_in_view;
 pub(crate) use shroud_refresh::update_object_sight_with_context;
 pub(crate) use sim_combat_commit::dispatch_unit_lost_events;
+pub(crate) use sim_combat_commit::submit_under_attack_warning;
 pub(crate) use sim_combat_commit::terrain_cell_level;
 #[cfg(test)]
 pub(crate) use sim_construction::clone_scenario_rng;

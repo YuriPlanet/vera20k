@@ -11,6 +11,7 @@ use crate::sim::house_state::HouseState;
 use crate::sim::scenario_session::ScenarioGameMode;
 use crate::sim::world::command_schedule::take_departed_senders;
 use crate::sim::world::house_defeat::network_match_winners;
+use crate::sim::world::house_defeat::request_player_outcome;
 use crate::sim::world::lifecycle::discovery::follow_house;
 use crate::sim::world::master_frame::pending_network_wait;
 use crate::sim::world::sim_map_services::ready_outcome_for_owner;
@@ -386,7 +387,21 @@ fn a_watcher_admits_scripted_win_and_loss_while_hostile_houses_remain() {
                     skip_timer: true,
                 }
             };
-            assert!(sim.request_player_outcome(outcome, &rules, &mut FrameEffects::empty(),));
+            assert!(request_player_outcome(
+                &sim.substrate.entities,
+                &sim.interner,
+                &mut sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.trigger_effects,
+                &mut sim.sound_events,
+                &mut sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.super_weapons,
+                outcome,
+                &rules,
+                &mut FrameEffects::empty(),
+            ));
             assert!(
                 network_match_winners(
                     &sim.interner,

@@ -16,6 +16,8 @@ use crate::sim::vision::FogState;
 use crate::sim::vision::RevealViewers;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::building_working_sound::building_working_sound_edge;
+use crate::sim::world::building_working_sound::update_building_working_sound;
 use crate::sim::world::shroud_refresh::fog_viewers;
 use crate::sim::{intern::InternedId, power_system, vision};
 use serde::{Deserialize, Serialize};
@@ -284,11 +286,38 @@ impl Simulation {
             .is_operational()
             == operational
         {
-            self.update_building_working_sound(id, rules, frame_effects);
+            update_building_working_sound(
+                &self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &self.house_alliances,
+                &self.sound_events,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                &self.super_weapons,
+                id,
+                rules,
+                frame_effects,
+            );
             return;
         }
         // `0x0043FB6D..0x0043FBE3`: the working sound precedes the dispatcher.
-        self.building_working_sound_edge(id, operational, rules, frame_effects);
+        building_working_sound_edge(
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.sound_events,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            &self.super_weapons,
+            id,
+            operational,
+            rules,
+            frame_effects,
+        );
         self.dispatch_building_operational(id, rules, registry, frame_effects);
         //43FBEF stores the caller's sample, independently of the dispatcher's
         //fresh vt350 read. Action36 also calls4549B0 but does not store6C8.

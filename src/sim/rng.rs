@@ -77,6 +77,14 @@ pub fn trace_draws<T>(run: impl FnOnce() -> T) -> (T, Vec<serde_json::Value>) {
     (result, trace)
 }
 
+/// How many draws the running [`trace_draws`] has seen so far (`None` with
+/// no trace running): for an observer inside the traced call, such as a sound
+/// boundary checking which draws come before it.
+#[cfg(any(test, feature = "test-support"))]
+pub fn traced_draw_count() -> Option<usize> {
+    DRAW_TRACE.with_borrow(|trace| trace.as_ref().map(Vec::len))
+}
+
 /// Keeps this thread's draws out of a running [`trace_draws`] until it drops
 /// ([`untraced_draws`]).
 #[cfg(any(test, feature = "test-support"))]

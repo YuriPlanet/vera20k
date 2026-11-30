@@ -11,6 +11,7 @@ use crate::sim::combat::{KillCallback, KillSource};
 use crate::sim::world::UninitContext;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::assess_power_for_test;
+use crate::sim::world::trigger_play_sound_at_random_waypoint;
 
 /// One repeating Tag `TAG` holding the Triggers `ids` (owned by `owner`) in
 /// that order; `events[i]` is the i-th Trigger's event and it sets local `i`.
@@ -541,6 +542,20 @@ fn random_waypoint_sound_without_waypoints_draws_nothing() {
     sim.session
         .install_waypoints(&std::collections::HashMap::new());
     let before = sim.scenario_rng.logical_state();
-    assert!(sim.trigger_play_sound_at_random_waypoint(None, &rules, &mut FrameEffects::default()));
+    assert!(trigger_play_sound_at_random_waypoint(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &sim.super_weapons,
+        None,
+        &rules,
+        &mut FrameEffects::default()
+    ));
     assert_eq!(sim.scenario_rng.logical_state(), before);
 }

@@ -14,6 +14,8 @@ use crate::sim::ares_tiberium::ares_foot_tiberium_heal;
 use crate::sim::cloak_disguise::update_unit_disguise;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::module_motion_active;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::limpet::wrap_drone_stage;
 use crate::sim::movement::foot_mark::foot_mark_put;
@@ -24,6 +26,12 @@ use crate::sim::movement::run_walk_boundary;
 use crate::sim::movement::teleport_movement::teleport_warp_out;
 use crate::sim::movement::{self, teleport_movement};
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::superweapon::SuperWeapons;
+use crate::sim::vision::FogState;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::client_world;
 use crate::sim::world::crash::aircraft_crash_smoke;
 use crate::sim::world::follow_ups::has_world_follow_ups;
 use crate::sim::world::idle_sleep::sleep_after_turn;
@@ -1124,52 +1132,99 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut super::FrameEffects<'_>,
     ) {
-        let sim = self;
-        // Foot AI 4DAB3C..4DABB1: a DropAsBomb object starting to fall plays
-        // its type's VoiceFalling at its Location, before the sinking/crash
-        // edges and looping-sound position update (PlayAt7509E0, ungated).
-        // A quiet unit has no fall edge.
-        if !quiet
-            && let Some(entity) = sim.substrate.entities.get_mut_if(
-                stable_id,
-                crate::sim::game_entity::GameEntity::falling_edge_pending,
-            )
-            && entity.observe_falling_edge()
-            && let Some(voice) = sim
-                .interner
-                .object_type(entity.type_ref(), rules)
-                .and_then(|object| object.voice_falling.as_deref())
-        {
-            let event = super::SimSoundEvent::voc_at_location(
-                rules.sound_name(voice),
-                entity,
-                sim.resolved_terrain.as_ref(),
-            );
-            sim.sound_events.emit(event);
-        }
-        Self::sinking_edge_sounds(
-            &sim.interner,
-            &mut sim.substrate,
-            &mut sim.sound_events,
+        foot_edge_sounds(
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.sound_events,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            &self.super_weapons,
             stable_id,
+            quiet,
             rules,
-        );
-        Self::crash_edge_sounds(
-            &sim.interner,
-            &mut sim.substrate,
-            &mut sim.sound_events,
-            &sim.session,
-            &sim.houses,
-            stable_id,
-            rules,
-        );
-        // Foot4DADF0 ->750D40 uses the coordinate BEFORE those callbacks
-        // and Unit's subsequent hull lowering. Finish PlayAt/Release first.
-        if let Some(entity) = sim.substrate.entities.get(stable_id) {
-            effects.update_looping_sound(sim, rules, stable_id, Self::movement_sound_world(entity));
-        }
+            effects,
+        )
     }
+}
 
+/// FootClass::AI's sound steps after the move sound, in native order.
+/// `quiet`: the object is quiet now (`world::quiet_units`).
+fn foot_edge_sounds(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    super_weapons: &SuperWeapons,
+    stable_id: u64,
+    quiet: bool,
+    rules: &RuleSet,
+    effects: &mut super::FrameEffects<'_>,
+) {
+    // Foot AI 4DAB3C..4DABB1: a DropAsBomb object starting to fall plays
+    // its type's VoiceFalling at its Location, before the sinking/crash
+    // edges and looping-sound position update (PlayAt7509E0, ungated).
+    // A quiet unit has no fall edge.
+    if !quiet
+        && let Some(entity) = substrate.entities.get_mut_if(
+            stable_id,
+            crate::sim::game_entity::GameEntity::falling_edge_pending,
+        )
+        && entity.observe_falling_edge()
+        && let Some(voice) = interner
+            .object_type(entity.type_ref(), rules)
+            .and_then(|object| object.voice_falling.as_deref())
+    {
+        let event = super::SimSoundEvent::voc_at_location(rules.sound_name(voice), entity, terrain);
+        sounds.emit(event);
+    }
+    crate::sim::world::Simulation::sinking_edge_sounds(
+        interner,
+        &mut *substrate,
+        &mut *sounds,
+        stable_id,
+        rules,
+    );
+    crate::sim::world::Simulation::crash_edge_sounds(
+        interner,
+        &mut *substrate,
+        &mut *sounds,
+        session,
+        houses,
+        stable_id,
+        rules,
+    );
+    // Foot4DADF0 ->750D40 uses the coordinate BEFORE those callbacks
+    // and Unit's subsequent hull lowering. Finish PlayAt/Release first.
+    if let Some(entity) = substrate.entities.get(stable_id) {
+        effects.update_looping_sound(
+            || {
+                client_world(
+                    session,
+                    interner,
+                    houses,
+                    alliances,
+                    fog,
+                    terrain,
+                    &substrate.entities,
+                    &*sounds,
+                    super_weapons,
+                )
+            },
+            rules,
+            stable_id,
+            crate::sim::world::Simulation::movement_sound_world(entity),
+        );
+    }
+}
+
+impl Simulation {
     /// FootClass::AI's pending entry, then the eater's ParasiteClass AI.
     /// `quiet`: the object is quiet now (`world::quiet_units`), and has
     /// neither.
@@ -1555,7 +1610,21 @@ impl Simulation {
         if !foot && entity.locomotor.is_none() {
             if entity.lifecycle.object_alive() {
                 // Only Units go quiet.
-                sim.foot_edge_sounds(stable_id, false, rules, &mut object_ctx.effects);
+                foot_edge_sounds(
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &sim.session,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &mut sim.sound_events,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    &sim.super_weapons,
+                    stable_id,
+                    false,
+                    rules,
+                    &mut object_ctx.effects,
+                );
                 sim.foot_pending_entry_and_parasite(
                     stable_id,
                     false,

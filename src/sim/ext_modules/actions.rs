@@ -35,7 +35,7 @@
 //! | 1024 | `SetVar` | `Simulation::write_module_var`, the writer `var_set` uses: global scope ignores the target, house scope takes the `House` target (0 the trigger house), object scope the target object |
 //! | 1025 | `DetonateWeapon` | `Simulation::trigger_explosion_at_cell`, stock action 42's owner (DoExplosionAt `0x006E2390`) at a cell, with the optional source for credit |
 //! | 1026 | `DetonateWarhead` | `world_receiver::apply_area_damage` (Apply_area_damage `0x00489280`) at the cell center |
-//! | 1030 | `EndFor` | `Simulation::flag_house_to_win` / `flag_house_to_lose` (`0x004FC9E0` / `0x004FCBD0`) |
+//! | 1030 | `EndFor` | `crate::sim::world::house_defeat::flag_house_to_win` / `flag_house_to_lose` (`0x004FC9E0` / `0x004FCBD0`) |
 //! | 1031 | `SetScore` | `Economy::set_score` (`+0x54E8`) |
 //! | 1032 | `AddScore` | `Economy::add_score`, the kill and capture awards' writer |
 //! | 1033 | `Log` | the module log |
@@ -149,6 +149,8 @@ use crate::sim::trigger_runtime::{StockActionCall, StockReference, StockReferenc
 use crate::sim::world::chrono_warp_coord;
 use crate::sim::world::emit_trigger_sound;
 use crate::sim::world::entity_object_type;
+use crate::sim::world::flag_house_to_lose;
+use crate::sim::world::flag_house_to_win;
 use crate::sim::world::mover_can_enter;
 use crate::sim::world::{FrameEffects, PlacementEvidence, Simulation, UninitContext};
 
@@ -697,12 +699,38 @@ impl Run<'_, '_, '_, '_> {
                 let owner = self.house(target)?;
                 let rules = self.ctx.rules;
                 match self.params.arg {
-                    0 => self
-                        .sim
-                        .flag_house_to_win(owner, rules, false, self.ctx.frame_effects),
-                    1 => self
-                        .sim
-                        .flag_house_to_lose(owner, rules, false, self.ctx.frame_effects),
+                    0 => flag_house_to_win(
+                        &self.sim.substrate.entities,
+                        &self.sim.interner,
+                        &mut self.sim.session,
+                        &self.sim.fog,
+                        &self.sim.house_alliances,
+                        &mut self.sim.trigger_effects,
+                        &mut self.sim.sound_events,
+                        &mut self.sim.houses,
+                        self.sim.resolved_terrain.as_ref(),
+                        &self.sim.super_weapons,
+                        owner,
+                        rules,
+                        false,
+                        self.ctx.frame_effects,
+                    ),
+                    1 => flag_house_to_lose(
+                        &self.sim.substrate.entities,
+                        &self.sim.interner,
+                        &mut self.sim.session,
+                        &self.sim.fog,
+                        &self.sim.house_alliances,
+                        &mut self.sim.trigger_effects,
+                        &mut self.sim.sound_events,
+                        &mut self.sim.houses,
+                        self.sim.resolved_terrain.as_ref(),
+                        &self.sim.super_weapons,
+                        owner,
+                        rules,
+                        false,
+                        self.ctx.frame_effects,
+                    ),
                     arg => return invalid(format!("unknown Outcome {arg}")),
                 };
                 Ok(0)
@@ -1751,7 +1779,9 @@ impl Run<'_, '_, '_, '_> {
                     &reference,
                     crate::sim::world::TriggerSoundTarget::Eva,
                 );
-                self.ctx.frame_effects.flush_sound(self.sim, self.ctx.rules);
+                self.ctx
+                    .frame_effects
+                    .flush_sound(|| self.sim.client_world(), self.ctx.rules);
                 return Ok(0);
             }
             Operands::Trigger | Operands::Tag => {
