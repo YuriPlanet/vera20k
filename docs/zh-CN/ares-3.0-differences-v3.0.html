@@ -318,7 +318,7 @@
 <section class="category-card kind-difference" id="ares-index-difference" aria-labelledby="category-difference">
 <div class="category-card-heading">
 <h3 id="category-difference"><a href="#ares-differences">一、行为有差异</a></h3>
-<span class="category-count">19 项 · 19 项已核</span>
+<span class="category-count">16 项 · 16 项已核</span>
 </div>
 <p>功能可用，且在结果、默认值、限制或操作路径上与 Ares 有可说明的区别。</p>
 <details class="category-directory"><summary>浏览行为有差异条目</summary>
@@ -336,11 +336,8 @@
 <li><a class="entry-link kind-difference" href="#ares-entry-difference-162"><code>[BuildingType]</code>：观察者看到的建筑名称</a></li>
 <li><a class="entry-link kind-difference" href="#ares-entry-difference-169">遭遇战：单人开局</a></li>
 <li><a class="entry-link kind-difference" href="#ares-entry-difference-177"><code>[Projectile]</code> 与 <code>artmd.ini [Animation]</code>：<code>IsVeins</code> 图像的自定义色盘</a></li>
-<li><a class="entry-link kind-difference" href="#ares-entry-difference-181"><code>[Country]</code>：随机选择权重的总和</a></li>
 <li><a class="entry-link kind-difference" href="#ares-entry-difference-202"><code>[Weapon]</code>：<code>EBolt</code> 的默认颜色</a></li>
 <li><a class="entry-link kind-difference" href="#ares-entry-partially-supported-036"><code>[Weapon]</code>：轨道炮零环境伤害</a></li>
-<li><a class="entry-link kind-difference" href="#ares-entry-difference-005">粒子系统：<code>LineTrail</code> 与优化</a></li>
-<li><a class="entry-link kind-difference" href="#ares-entry-difference-017"><code>uimd.ini [#include]</code>：工具栏按钮列表</a></li>
 <li><a class="entry-link kind-difference" href="#ares-entry-difference-150"><code>[VehicleType]</code>：IFV 的维修语音</a></li>
 </ul>
 </details>
@@ -877,7 +874,7 @@
 <section class="category-card kind-not-needed" id="ares-index-not-needed" aria-labelledby="category-not-needed">
 <div class="category-card-heading">
 <h3 id="category-not-needed"><a href="#ares-not-needed">五、无需实现</a></h3>
-<span class="category-count">37 项 · 37 项已核</span>
+<span class="category-count">40 项 · 40 项已核</span>
 </div>
 <p>本目录记录保留的 VERA 专用上限及素材、随机地图、界面、诊断与存档兼容差异。上限条目只涉及超过 VERA 限值的输入。</p>
 <details class="category-directory"><summary>浏览无需实现条目</summary>
@@ -919,6 +916,9 @@
 <li><a class="entry-link kind-not-needed" href="#ares-entry-not-supported-025">Ares 启动参数</a></li>
 <li><a class="entry-link kind-not-needed" href="#ares-entry-not-supported-026"><code>ares.ini [Graphics.Advanced]</code>：DirectX 绘制模式</a></li>
 <li><a class="entry-link kind-not-needed" href="#ares-entry-not-supported-043">地图快照（抓取地图）</a></li>
+<li><a class="entry-link kind-not-needed" href="#ares-entry-difference-017"><code>uimd.ini [#include]</code>：工具栏按钮列表</a></li>
+<li><a class="entry-link kind-not-needed" href="#ares-entry-difference-005">粒子系统：<code>LineTrail</code> 与优化</a></li>
+<li><a class="entry-link kind-not-needed" href="#ares-entry-difference-181"><code>[Country]</code>：随机选择权重的总和</a></li>
 </ul>
 </details>
 </section>
@@ -2295,9 +2295,9 @@
 <li><code>[Country]►</code><a class="entry-link kind-supported" href="#ares-entry-already-supported-045"><code>LoadingTheme</code></a>（<span class="status-label kind-supported">已支持或等效</span>：侧栏、消息、EVA 和加载音乐）</li>
 <li><code>[Country]►</code><a class="entry-link kind-supported" href="#ares-entry-already-supported-048"><code>MenuText.Status</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[Country]：国家选择提示）</li>
 <li><code>[Country]►</code><a class="entry-link kind-supported" href="#ares-entry-partially-supported-023"><code>MenuText.Status</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[Country]：有父国时的界面设置）</li>
-<li><code>[Country]►</code><a class="entry-link kind-difference" href="#ares-entry-difference-181"><code>RandomSelectionWeight</code></a>（<span class="status-label kind-difference">行为有差异</span>：[Country]：随机选择权重的总和）</li>
+<li><code>[Country]►</code><a class="entry-link kind-not-needed" href="#ares-entry-difference-181"><code>RandomSelectionWeight</code></a>（<span class="status-label kind-not-needed">无需实现</span>：[Country]：随机选择权重的总和）</li>
 <li><code>[Country]►</code><a class="entry-link kind-supported" href="#ares-entry-already-supported-044"><code>RandomSelectionWeight</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[Country]：国家列表与随机选择）</li>
-<li><code>[Country]►</code><a class="entry-link kind-difference" href="#ares-entry-difference-181"><code>AIRandomSelectionWeight</code></a>（<span class="status-label kind-difference">行为有差异</span>：[Country]：随机选择权重的总和）</li>
+<li><code>[Country]►</code><a class="entry-link kind-not-needed" href="#ares-entry-difference-181"><code>AIRandomSelectionWeight</code></a>（<span class="status-label kind-not-needed">无需实现</span>：[Country]：随机选择权重的总和）</li>
 <li><code>[Country]►</code><a class="entry-link kind-supported" href="#ares-entry-already-supported-044"><code>AIRandomSelectionWeight</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[Country]：国家列表与随机选择）</li>
 <li><code>[Country]►</code><a class="entry-link kind-supported" href="#ares-entry-already-supported-044"><code>ListIndex</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[Country]：国家列表与随机选择）</li>
 <li class="index-reference"><code>[Country]►</code><a href="#ares-entry-partially-supported-023"><code>ListIndex</code></a>（<span class="reference-label">关联设置</span>：[Country]：有父国时的界面设置）</li>
@@ -3590,7 +3590,7 @@
 <li><code>[#include]►</code><a class="entry-link kind-supported" href="#ares-entry-already-supported-012"><code>&lt;序号&gt;=&lt;文件名&gt;</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[#include]：包含 INI 文件）</li>
 <li><code>[#include]►</code><a class="entry-link kind-supported" href="#ares-entry-difference-015"><code>&lt;序号&gt;=&lt;文件名&gt;</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[#include]：嵌套文件的读取顺序）</li>
 <li><code>[#include]►</code><a class="entry-link kind-supported" href="#ares-entry-difference-016"><code>&lt;序号&gt;=&lt;文件名&gt;</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[#include]：子目录中的 INI 文件）</li>
-<li><code>[#include]►</code><a class="entry-link kind-difference" href="#ares-entry-difference-017"><code>&lt;序号&gt;=&lt;文件名&gt;</code></a>（<span class="status-label kind-difference">行为有差异</span>：uimd.ini [#include]：工具栏按钮列表）</li>
+<li><code>[#include]►</code><a class="entry-link kind-not-needed" href="#ares-entry-difference-017"><code>&lt;序号&gt;=&lt;文件名&gt;</code></a>（<span class="status-label kind-not-needed">无需实现</span>：uimd.ini [#include]：工具栏按钮列表）</li>
 </ul>
 </details>
 <details>
@@ -4134,27 +4134,6 @@
 及<a href="../../src/render/sprite_atlas.rs">色盘读取</a>。</p>
 </details>
 <p><a href="#ares-index-difference">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
-<p><a id="ares-entry-difference-181"></a></p>
-<h3 id="country-1" class="entry-heading kind-difference"><span class="status-label kind-difference">行为有差异</span> <code>[Country]</code>：随机选择权重的总和</h3>
-<p><strong><code>[Country]►RandomSelectionWeight=</code>、<code>AIRandomSelectionWeight=</code></strong></p>
-<p class="dll-evidence" data-dll-kind="verified" data-audit-version="2.5"><strong>Ares 3.0p1 DLL 指令</strong> <code>0x69B670</code>、<code>0x69B774</code>→<code>0x1001E600</code>、<code>0x1001E620</code> 共用 <code>0x1001CF40</code>。经可多人过滤后，<code>0x1001CFC0</code> 直接用 32 位加法累计当前权重，<code>0x1001D004</code> 只查和是否为零，<code>0x1001D00E</code>–<code>0x1001D017</code> 用原生有符号随机范围，之后以无符号比较扫描累计区间。</p>
-<p><strong>VERA现状</strong> 生产服务器或房间的随机国家分支过滤非正权重后用 u64 累计，随机上限最多 u32::MAX。正常权重按同一顺序和角色配置生效，负权重、无合法国家及总和越界时有真实差别。</p>
-<p>对应源码 <a href="../../src/app/frontend/skirmish_session.rs" title="src/app/frontend/skirmish_session.rs">skirmish_session.rs 第 1900 行</a> · <a href="../../src/sim/rng.rs" title="src/sim/rng.rs">rng.rs</a></p>
-<details class="prior-description"><summary>V2.0 旧记录</summary>
-<p><strong><code>[Country]►RandomSelectionWeight=</code></strong>、<strong><code>AIRandomSelectionWeight=</code></strong>（整数，权重）</p>
-<details class="dll-evidence" data-prior-evidence><summary>Ares DLL 发现读取线索，行为待核</summary>
-<p>列出键文本的引用及后续通往读取器的短调用链。实际读取的节、默认值和生效条件待核。</p>
-<p><code>RandomSelectionWeight</code> 键址引用 <code>0x1001CC3C</code>，读取调用 <code>0x1001CC4D</code>，通向原版读取器 <code>0x00528A10</code>。</p>
-<p><code>AIRandomSelectionWeight</code> 键址引用 <code>0x1001CC52</code>，读取调用 <code>0x1001CC63</code>，通向原版读取器 <code>0x00528A10</code>。</p>
-</details>
-
-<p><strong>旧版对照：</strong> 随机选择国家时，可分别按玩家和电脑的权重调整各国被选中的机会。</p>
-
-<p><strong>VERA 旧记录：</strong> 普通随机选国时，所有 <code>Multiplay=yes</code> 且相应权重大于 0 的国家都会计入总和，包括房间禁选的国家；抽中禁选国家后会重抽，最多 64 次。权重总和为 <code>2147483648</code> 时，随机选择会出错；总和更大时，选择结果固定在按注册顺序排列、从 0 开始编号时序号为 <code>2147483648</code> 的权重位置，不再按权重随机。例如三个国家的权重均为 <code>1000000000</code>，且第三个国家未被房间禁选时，总会选中第三个国家；如果第三个国家被禁选，重复选择后会报错。</p>
-<p>见<a href="https://ares-developers.github.io/Ares-docs/new/sidescountries/uicountry.html#display-and-selection-chance">官方国家选择说明</a>、
-<a href="../../src/app/frontend/skirmish_session.rs">随机选择</a>和<a href="../../src/sim/rng.rs">随机数范围处理</a>。</p>
-</details>
-<p><a href="#ares-index-difference">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
 <p><a id="ares-entry-difference-202"></a></p>
 <h3 id="weaponebolt" class="entry-heading kind-difference"><span class="status-label kind-difference">行为有差异</span> <code>[Weapon]</code>：<code>EBolt</code> 的默认颜色</h3>
 <p><strong><code>[Weapon]►Bolt.Color1=</code>、<code>Bolt.Color2=</code>、<code>Bolt.Color3=</code></strong></p>
@@ -4198,47 +4177,6 @@
 <p>VERA 仍会对沿途对象执行受击处理；对于可受伤的目标，可能造成 1 点伤害并触发受击效果。
 见<a href="https://ares-developers.github.io/Ares-docs/bugfixes/type2/ambientdamage.html">官方零伤害修复说明</a>
 及<a href="../../src/sim/combat/railgun.rs">轨道炮伤害处理</a>。</p>
-</details>
-<p><a href="#ares-index-difference">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
-<p><a id="ares-entry-difference-005"></a></p>
-<h3 id="linetrail" class="entry-heading kind-difference"><span class="status-label kind-difference">行为有差异</span> 粒子系统：<code>LineTrail</code> 与优化</h3>
-<p><strong><code>[ParticleSystem]►BehavesLike=</code>、<code>HoldsWhat=</code></strong></p>
-<p><strong><code>artmd.ini [ParticleImage]►UseLineTrail=</code></strong></p>
-<p class="dll-evidence" data-dll-kind="verified" data-audit-version="2.5"><strong>Ares 3.0p1 DLL 指令</strong> 粒子系统构造 <code>0x62DF05</code>→<code>0x10029820</code> 调 <code>0x10027300</code>。<code>0x10027395</code>、<code>0x100273A2</code> 遇到 UseLineTrail 字节或 AlphaImage 指针时跳出优化，<code>0x100273C5</code> 还要求粒子行为匹配。匹配的三类走优化记录，再由更新 <code>0x10029BE0</code>→<code>0x10027790</code> 处理。</p>
-<p><strong>VERA现状</strong> Rust 有独立 Ares 优化记录及准入条件。在该模式跳过 LineTrail 后会回到常规粒子逻辑，而现有 LineTrail 图像绘制没有完整复现，属于效果差异。</p>
-<p>对应源码 <a href="../../src/sim/particles/ares_system.rs" title="src/sim/particles/ares_system.rs">ares_system.rs</a> · <a href="../../src/sim/particles/ares_system.rs" title="src/sim/particles/ares_system.rs">ares_system.rs 第 52 行</a> · <a href="../../src/app/presentation/instances/particles.rs" title="src/app/presentation/instances/particles.rs">particles.rs</a></p>
-<details class="prior-description"><summary>V2.0 旧记录</summary>
-<p><strong><code>[ParticleSystem]►BehavesLike=</code></strong>、<strong><code>HoldsWhat=</code></strong>（粒子系统类型和粒子类型）</p>
-<p><strong><code>artmd.ini [ParticleImage]►UseLineTrail=</code></strong>（布尔值）</p>
-<details class="dll-evidence" data-prior-evidence><summary>相关 DLL 钩子已定位，行为待核</summary>
-<p>下列钩子见条目所链的 VERA 模块，在 DLL 的挂钩表中有对应项。</p>
-<p><code>0x62E26B → 0x10029840</code> <code>ParticleSystemClass_DTOR</code>。见<a href="../../src/sim/particles/ares_system.rs">关联源码</a>。</p>
-</details>
-
-<p><strong>旧版对照：</strong> <code>Spark</code>、<code>Railgun</code> 和 <code>Smoke</code> 粒子系统在粒子类型一致、没有 <code>AlphaImage</code> 和 <code>LineTrail</code> 时可使用优化处理。粒子图像设置 <code>UseLineTrail=yes</code> 时不使用此优化。</p>
-
-<p><strong>VERA 旧记录：</strong> 不读取粒子图像的 <code>UseLineTrail</code>；符合其他条件时仍会使用优化处理。</p>
-<p>见<a href="https://ares-developers.github.io/Ares-docs/new/particles.html#optimizations">官方粒子说明</a>
-及<a href="../../src/sim/particles/ares_system.rs">粒子系统处理</a>。</p>
-</details>
-<p><a href="#ares-index-difference">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
-<p><a id="ares-entry-difference-017"></a></p>
-<h3 id="uimd.ini-include" class="entry-heading kind-difference"><span class="status-label kind-difference">行为有差异</span> <code>uimd.ini [#include]</code>：工具栏按钮列表</h3>
-<p><strong><code>[#include]►&lt;序号&gt;=&lt;文件名&gt;</code></strong></p>
-<p><strong><code>[AdvancedCommandBar / MultiplayerAdvancedCommandBar]►ButtonList=</code></strong></p>
-<p class="dll-evidence" data-dll-kind="verified" data-audit-version="2.5"><strong>Ares 3.0p1 DLL 指令</strong> <code>0x10006016</code> 打开 uimd.ini，经 <code>0x10003780</code> 在 <code>0x1000382D</code> 调常规 CCINI 加载。其钩 <code>0x00474200</code>、<code>0x00474314</code> 到 <code>0x10065540</code>、<code>0x100655E0</code>；后者在 <code>0x100655F4</code>、<code>0x10065611</code> 和 <code>0x10065633</code> 枚举 [#include]，<code>0x100656A1</code> 后沿文件存在条件读取和合并。</p>
-<p><strong>VERA现状</strong> 生产工具栏通过 AssetManager 直接取得 UIMD.INI 并从那一份解析 ButtonList，未连接通用 include 展开。仅放在被包含文件中的按钮表无法被工具栏使用。</p>
-<p>对应源码 <a href="../../src/render/sidebar_chrome_command_bar.rs" title="src/render/sidebar_chrome_command_bar.rs">sidebar_chrome_command_bar.rs 第 46 行</a> · <a href="../../src/map/source.rs" title="src/map/source.rs">source.rs</a></p>
-<details class="prior-description"><summary>V2.0 旧记录</summary>
-<p><strong><code>[#include]►&lt;序号&gt;=&lt;文件名&gt;</code></strong></p>
-<p><strong><code>[AdvancedCommandBar / MultiplayerAdvancedCommandBar]►ButtonList=</code></strong></p>
-<p class="dll-evidence" data-prior-evidence><strong>Ares DLL 待定位。</strong> 本条保留待核记录。</p>
-
-<p><strong>旧版对照：</strong> <code>uimd.ini</code> 可以使用 <code>[#include]</code> 包含其他 INI 文件。</p>
-
-<p><strong>VERA 旧记录：</strong> 工具栏直接读取 <code>uimd.ini</code> 中的按钮列表，不展开它的 <code>[#include]</code>。只写在被包含文件中的 <code>ButtonList</code> 不会被读取。</p>
-<p>见<a href="https://ares-developers.github.io/Ares-docs/new/misc/include.html">官方包含说明</a>
-及<a href="../../src/render/sidebar_chrome_command_bar.rs">工具栏读取</a>。</p>
 </details>
 <p><a href="#ares-index-difference">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
 <p><a id="ares-entry-difference-150"></a></p>
@@ -17052,6 +16990,71 @@ VERA 会在移动单位缺少操作者时将其停用。建筑的普通开火判
 <h2 id="section-95" class="section-heading kind-missing">四、未实现</h2>
 <p><a id="ares-not-needed"></a></p>
 <h2 id="section-not-needed" class="section-heading kind-not-needed">五、无需实现</h2>
+<p><a id="ares-entry-difference-181"></a></p>
+<h3 id="country-1" class="entry-heading kind-not-needed"><span class="status-label kind-not-needed">无需实现</span> <code>[Country]</code>：随机选择权重的总和</h3>
+<p><strong><code>[Country]►RandomSelectionWeight=</code>、<code>AIRandomSelectionWeight=</code></strong></p>
+<p class="dll-evidence" data-dll-kind="verified" data-audit-version="2.5"><strong>Ares 3.0p1 DLL 指令</strong> <code>0x69B670</code>、<code>0x69B774</code>→<code>0x1001E600</code>、<code>0x1001E620</code> 共用 <code>0x1001CF40</code>。经可多人过滤后，<code>0x1001CFC0</code> 直接用 32 位加法累计当前权重，<code>0x1001D004</code> 只查和是否为零，<code>0x1001D00E</code>–<code>0x1001D017</code> 用原生有符号随机范围，之后以无符号比较扫描累计区间。</p>
+<p><strong>VERA现状</strong> 生产服务器或房间的随机国家分支过滤非正权重后用 u64 累计，随机上限最多 u32::MAX。正常权重按同一顺序和角色配置生效，负权重、无合法国家及总和越界时有真实差别。</p>
+<p>对应源码 <a href="../../src/app/frontend/skirmish_session.rs" title="src/app/frontend/skirmish_session.rs">skirmish_session.rs 第 1900 行</a> · <a href="../../src/sim/rng.rs" title="src/sim/rng.rs">rng.rs</a></p>
+<p><strong>分类依据</strong> 本分支按维护决定将该项列为无需实现。</p>
+<details class="prior-description"><summary>V2.0 旧记录</summary>
+<p><strong><code>[Country]►RandomSelectionWeight=</code></strong>、<strong><code>AIRandomSelectionWeight=</code></strong>（整数，权重）</p>
+<details class="dll-evidence" data-prior-evidence><summary>Ares DLL 发现读取线索，行为待核</summary>
+<p>列出键文本的引用及后续通往读取器的短调用链。实际读取的节、默认值和生效条件待核。</p>
+<p><code>RandomSelectionWeight</code> 键址引用 <code>0x1001CC3C</code>，读取调用 <code>0x1001CC4D</code>，通向原版读取器 <code>0x00528A10</code>。</p>
+<p><code>AIRandomSelectionWeight</code> 键址引用 <code>0x1001CC52</code>，读取调用 <code>0x1001CC63</code>，通向原版读取器 <code>0x00528A10</code>。</p>
+</details>
+
+<p><strong>旧版对照：</strong> 随机选择国家时，可分别按玩家和电脑的权重调整各国被选中的机会。</p>
+
+<p><strong>VERA 旧记录：</strong> 普通随机选国时，所有 <code>Multiplay=yes</code> 且相应权重大于 0 的国家都会计入总和，包括房间禁选的国家；抽中禁选国家后会重抽，最多 64 次。权重总和为 <code>2147483648</code> 时，随机选择会出错；总和更大时，选择结果固定在按注册顺序排列、从 0 开始编号时序号为 <code>2147483648</code> 的权重位置，不再按权重随机。例如三个国家的权重均为 <code>1000000000</code>，且第三个国家未被房间禁选时，总会选中第三个国家；如果第三个国家被禁选，重复选择后会报错。</p>
+<p>见<a href="https://ares-developers.github.io/Ares-docs/new/sidescountries/uicountry.html#display-and-selection-chance">官方国家选择说明</a>、
+<a href="../../src/app/frontend/skirmish_session.rs">随机选择</a>和<a href="../../src/sim/rng.rs">随机数范围处理</a>。</p>
+</details>
+<p><a href="#ares-index-not-needed">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
+<p><a id="ares-entry-difference-005"></a></p>
+<h3 id="linetrail" class="entry-heading kind-not-needed"><span class="status-label kind-not-needed">无需实现</span> 粒子系统：<code>LineTrail</code> 与优化</h3>
+<p><strong><code>[ParticleSystem]►BehavesLike=</code>、<code>HoldsWhat=</code></strong></p>
+<p><strong><code>artmd.ini [ParticleImage]►UseLineTrail=</code></strong></p>
+<p class="dll-evidence" data-dll-kind="verified" data-audit-version="2.5"><strong>Ares 3.0p1 DLL 指令</strong> 粒子系统构造 <code>0x62DF05</code>→<code>0x10029820</code> 调 <code>0x10027300</code>。<code>0x10027395</code>、<code>0x100273A2</code> 遇到 UseLineTrail 字节或 AlphaImage 指针时跳出优化，<code>0x100273C5</code> 还要求粒子行为匹配。匹配的三类走优化记录，再由更新 <code>0x10029BE0</code>→<code>0x10027790</code> 处理。</p>
+<p><strong>VERA现状</strong> Rust 有独立 Ares 优化记录及准入条件。在该模式跳过 LineTrail 后会回到常规粒子逻辑，而现有 LineTrail 图像绘制没有完整复现，属于效果差异。</p>
+<p>对应源码 <a href="../../src/sim/particles/ares_system.rs" title="src/sim/particles/ares_system.rs">ares_system.rs</a> · <a href="../../src/sim/particles/ares_system.rs" title="src/sim/particles/ares_system.rs">ares_system.rs 第 52 行</a> · <a href="../../src/app/presentation/instances/particles.rs" title="src/app/presentation/instances/particles.rs">particles.rs</a></p>
+<p><strong>分类依据</strong> 本分支按维护决定将该项列为无需实现。</p>
+<details class="prior-description"><summary>V2.0 旧记录</summary>
+<p><strong><code>[ParticleSystem]►BehavesLike=</code></strong>、<strong><code>HoldsWhat=</code></strong>（粒子系统类型和粒子类型）</p>
+<p><strong><code>artmd.ini [ParticleImage]►UseLineTrail=</code></strong>（布尔值）</p>
+<details class="dll-evidence" data-prior-evidence><summary>相关 DLL 钩子已定位，行为待核</summary>
+<p>下列钩子见条目所链的 VERA 模块，在 DLL 的挂钩表中有对应项。</p>
+<p><code>0x62E26B → 0x10029840</code> <code>ParticleSystemClass_DTOR</code>。见<a href="../../src/sim/particles/ares_system.rs">关联源码</a>。</p>
+</details>
+
+<p><strong>旧版对照：</strong> <code>Spark</code>、<code>Railgun</code> 和 <code>Smoke</code> 粒子系统在粒子类型一致、没有 <code>AlphaImage</code> 和 <code>LineTrail</code> 时可使用优化处理。粒子图像设置 <code>UseLineTrail=yes</code> 时不使用此优化。</p>
+
+<p><strong>VERA 旧记录：</strong> 不读取粒子图像的 <code>UseLineTrail</code>；符合其他条件时仍会使用优化处理。</p>
+<p>见<a href="https://ares-developers.github.io/Ares-docs/new/particles.html#optimizations">官方粒子说明</a>
+及<a href="../../src/sim/particles/ares_system.rs">粒子系统处理</a>。</p>
+</details>
+<p><a href="#ares-index-not-needed">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
+<p><a id="ares-entry-difference-017"></a></p>
+<h3 id="uimd.ini-include" class="entry-heading kind-not-needed"><span class="status-label kind-not-needed">无需实现</span> <code>uimd.ini [#include]</code>：工具栏按钮列表</h3>
+<p><strong><code>[#include]►&lt;序号&gt;=&lt;文件名&gt;</code></strong></p>
+<p><strong><code>[AdvancedCommandBar / MultiplayerAdvancedCommandBar]►ButtonList=</code></strong></p>
+<p class="dll-evidence" data-dll-kind="verified" data-audit-version="2.5"><strong>Ares 3.0p1 DLL 指令</strong> <code>0x10006016</code> 打开 uimd.ini，经 <code>0x10003780</code> 在 <code>0x1000382D</code> 调常规 CCINI 加载。其钩 <code>0x00474200</code>、<code>0x00474314</code> 到 <code>0x10065540</code>、<code>0x100655E0</code>；后者在 <code>0x100655F4</code>、<code>0x10065611</code> 和 <code>0x10065633</code> 枚举 [#include]，<code>0x100656A1</code> 后沿文件存在条件读取和合并。</p>
+<p><strong>VERA现状</strong> 生产工具栏通过 AssetManager 直接取得 UIMD.INI 并从那一份解析 ButtonList，未连接通用 include 展开。仅放在被包含文件中的按钮表无法被工具栏使用。</p>
+<p>对应源码 <a href="../../src/render/sidebar_chrome_command_bar.rs" title="src/render/sidebar_chrome_command_bar.rs">sidebar_chrome_command_bar.rs 第 46 行</a> · <a href="../../src/map/source.rs" title="src/map/source.rs">source.rs</a></p>
+<p><strong>分类依据</strong> 本分支按维护决定将该项列为无需实现。</p>
+<details class="prior-description"><summary>V2.0 旧记录</summary>
+<p><strong><code>[#include]►&lt;序号&gt;=&lt;文件名&gt;</code></strong></p>
+<p><strong><code>[AdvancedCommandBar / MultiplayerAdvancedCommandBar]►ButtonList=</code></strong></p>
+<p class="dll-evidence" data-prior-evidence><strong>Ares DLL 待定位。</strong> 本条保留待核记录。</p>
+
+<p><strong>旧版对照：</strong> <code>uimd.ini</code> 可以使用 <code>[#include]</code> 包含其他 INI 文件。</p>
+
+<p><strong>VERA 旧记录：</strong> 工具栏直接读取 <code>uimd.ini</code> 中的按钮列表，不展开它的 <code>[#include]</code>。只写在被包含文件中的 <code>ButtonList</code> 不会被读取。</p>
+<p>见<a href="https://ares-developers.github.io/Ares-docs/new/misc/include.html">官方包含说明</a>
+及<a href="../../src/render/sidebar_chrome_command_bar.rs">工具栏读取</a>。</p>
+</details>
+<p><a href="#ares-index-not-needed">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
 <p><a id="ares-entry-not-supported-007"></a></p>
 <h3 id="general-8" class="entry-heading kind-not-needed"><span class="status-label kind-not-needed">无需实现</span> <code>[General]</code>：EnemyHealth 旧设置</h3>
 <p><strong><code>[General]►EnemyHealth=</code></strong></p>
