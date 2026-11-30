@@ -35,7 +35,7 @@ Nintendo Switch kullanıyorsanız chumenzuoguai'nin resmî olmayan [homebrew sü
 
 ## Durum
 
-Çatışma modu ile yerel ağ ve internet maçları çalışıyor. Kampanyalar henüz bitmedi. Sırada onları bitirmek, büyük savaşları eski bilgisayarlarda da akıcı hale getirmek ve yeni özellikler eklemek var.
+Çatışma modu ile yerel ağ ve internet maçları çalışıyor. Kampanyalar henüz bitmedi. Sırada onları bitirmek, büyük savaşları eski bilgisayarlarda da akıcı hale getirmek ve yeni oyun modları ve özellikler eklemek var. Ayrıca özellikle çok oyunculu oyun için yeni ve modern bir istemci planlıyoruz.
 
 ## Katkıda bulunma
 

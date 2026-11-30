@@ -35,7 +35,7 @@ Chơi trên Nintendo Switch? Hãy thử [bản homebrew không chính thức](ht
 
 ## Tình trạng
 
-Chế độ Skirmish và các trận qua LAN hoặc Internet đã chơi được. Các chiến dịch vẫn chưa xong. Tiếp theo, chúng tôi muốn làm xong chúng, giúp các trận lớn chạy tốt trên máy tính cũ và thêm tính năng mới.
+Chế độ Skirmish và các trận qua LAN hoặc Internet đã chơi được. Các chiến dịch vẫn chưa xong. Tiếp theo, chúng tôi muốn làm xong chúng, giúp các trận lớn chạy tốt trên máy tính cũ và thêm chế độ chơi và tính năng mới. Chúng tôi cũng dự định làm một client mới, hiện đại, nhất là cho phần chơi nhiều người.
 
 ## Đóng góp
 

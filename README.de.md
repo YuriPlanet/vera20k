@@ -36,7 +36,7 @@ Spielst du auf einer Nintendo Switch? Probier die inoffizielle [Homebrew-Portier
 
 ## Aktueller Stand
 
-Gefechte, LAN- und Online-Partien funktionieren. Die Kampagnen sind noch nicht fertig. Als Nächstes wollen wir sie fertigstellen, große Schlachten auch auf älteren PCs flüssig laufen lassen und neue Funktionen einbauen.
+Gefechte, LAN- und Online-Partien funktionieren. Die Kampagnen sind noch nicht fertig. Als Nächstes wollen wir sie fertigstellen, große Schlachten auch auf älteren PCs flüssig laufen lassen und neue Spielmodi und Funktionen einbauen. Außerdem planen wir einen neuen, modernen Client, vor allem für den Mehrspielermodus.
 
 ## Mitmachen
 

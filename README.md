@@ -35,7 +35,7 @@ On a Nintendo Switch? Try the unofficial [homebrew port](https://gitee.com/chume
 
 ## Status
 
-Skirmish, LAN and online matches work. The campaigns aren't finished yet. Next we want to finish them, make big battles run well on older PCs and add new features.
+Skirmish, LAN and online matches work. The campaigns aren't finished yet. Next we want to finish them, make big battles run well on older PCs and add new game modes and features. We're also planning a new, modern client, especially for multiplayer.
 
 ## Contributing
 

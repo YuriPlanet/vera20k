@@ -35,7 +35,7 @@ palabra sobre su rumbo.
 
 ## Estado
 
-Las escaramuzas y las partidas en red local y por internet funcionan. Las campañas aún no están terminadas. Ahora queremos terminarlas, hacer que las batallas grandes vayan bien en PC antiguos y añadir funciones nuevas.
+Las escaramuzas y las partidas en red local y por internet funcionan. Las campañas aún no están terminadas. Ahora queremos terminarlas, hacer que las batallas grandes vayan bien en PC antiguos y añadir nuevos modos de juego y funciones. También planeamos un cliente nuevo y moderno, sobre todo para el multijugador.
 
 ## Contribuir
 
