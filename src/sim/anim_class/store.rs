@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::follow_ups::AnimFollowUp;
 use super::{AnimId, AnimObject, AnimRemap};
 use crate::sim::intern::InternedId;
 use crate::sim::touch_log::{TouchLogs, Touched};
@@ -45,6 +46,10 @@ pub struct AnimStore {
     /// ([`Self::drain_local_deletes`]): the shared pending-delete queue is
     /// hashed, so they stay out of it.
     local_deletes: Vec<AnimId>,
+    /// What the anims' constructors and Starts left for the world, in the
+    /// order they left it ([`AnimFollowUp`]). Empty between frames: never
+    /// saved, compared or hashed.
+    follow_ups: Vec<AnimFollowUp>,
 }
 
 /// How a world makes the effect anims (muzzle flashes, impacts, trailers)
@@ -285,6 +290,7 @@ impl AnimStore {
             local: BTreeMap::new(),
             next_local: LOCAL_ANIM_ID_BASE,
             local_deletes: Vec::new(),
+            follow_ups: Vec::new(),
         }
     }
 
@@ -372,6 +378,22 @@ impl AnimStore {
         drained
     }
 
+    /// Leave `follow_up` for the world ([`AnimFollowUp`]).
+    pub(crate) fn push_follow_up(&mut self, follow_up: AnimFollowUp) {
+        self.follow_ups.push(follow_up);
+    }
+
+    /// Whether anything is left for the world.
+    #[inline]
+    pub(crate) fn has_follow_ups(&self) -> bool {
+        !self.follow_ups.is_empty()
+    }
+
+    /// What is left for the world, in order, leaving none.
+    pub(crate) fn take_follow_ups(&mut self) -> Vec<AnimFollowUp> {
+        std::mem::take(&mut self.follow_ups)
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = (&AnimId, &AnimObject)> {
         self.anims.iter()
     }
@@ -428,6 +450,7 @@ impl Clone for AnimStore {
             local: self.local.clone(),
             next_local: self.next_local,
             local_deletes: self.local_deletes.clone(),
+            follow_ups: self.follow_ups.clone(),
             ..Self::from_anims(self.anims.clone())
         }
     }

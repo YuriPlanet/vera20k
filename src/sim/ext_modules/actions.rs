@@ -1255,7 +1255,7 @@ impl Run<'_, '_, '_, '_> {
         };
         if self
             .sim
-            .trigger_play_anim_at_cell(rules, index, cell, house, self.ctx.frame_effects)
+            .trigger_play_anim_at_cell(rules, index, cell, house)
         {
             Ok(0)
         } else {

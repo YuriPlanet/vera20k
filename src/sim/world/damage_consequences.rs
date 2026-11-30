@@ -406,13 +406,9 @@ pub(crate) fn admit_muzzle_anim(world: &mut Simulation, rules: &RuleSet, event: 
     };
     let constructor =
         effect_anim_constructor(&world.interner, &world.effect_anims, rules, type_name);
-    if let Err(error) = world.spawn_anim_at_world_with_constructor(
-        rules,
-        descriptor,
-        coord,
-        constructor,
-        &mut FrameEffects::default(),
-    ) {
+    if let Err(error) =
+        world.spawn_anim_at_world_with_constructor(rules, descriptor, coord, constructor)
+    {
         log::debug!(
             "muzzle anim [{}] did not construct: {error}",
             world.interner.resolve(type_name)

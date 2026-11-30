@@ -272,9 +272,6 @@ impl Simulation {
                 },
             ) {
                 Ok(_) => receipt.spawned += 1,
-                Err(crate::sim::anim_class::AnimSpawnError::Tiberium(error)) => {
-                    return Err(error.into());
-                }
                 Err(error) => {
                     receipt.spawn_failures += 1;
                     log::error!(
@@ -282,6 +279,9 @@ impl Simulation {
                     );
                 }
             }
+            // What the constructor left for the world lands before the next
+            // cell's draw, where gamemd's constructor ran it.
+            self.apply_anim_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
         }
         Ok(receipt)
     }

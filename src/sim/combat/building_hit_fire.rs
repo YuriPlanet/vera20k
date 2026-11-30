@@ -9,7 +9,6 @@ use crate::sim::world::cell_grid;
 
 pub(super) fn spawn(
     world: &mut Simulation,
-    run: &mut ReceiverRun<'_>,
     rules: &RuleSet,
     building: u64,
     warhead: InternedId,
@@ -108,7 +107,6 @@ pub(super) fn spawn(
             descriptor,
             coordinate,
             AnimConstructorInput::Runtime,
-            run.effects(),
         );
     }
 }

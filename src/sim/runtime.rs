@@ -866,15 +866,12 @@ pub fn spawn_terrain_tile_animations(
         };
         // The loader binds every `Tile%02dAnim` name as a scheduler root, so
         // the type resolves; construction can still refuse a mod's own ART
-        // for it, such as a `Bouncer=` launch outside the modelled x87 domain
-        // or an invalid Tiberium image start. VERA then loads the map
-        // without this tile's producer write (VERA's choice: gamemd's
-        // constructor 0x00421EA0 has no refusal path). A refused launch
-        // removes the anim; a refused Tiberium start, which fails after the
-        // constructor registered and revealed the anim, leaves it registered
-        // without its ZAdjust (residual, in the anim constructor). The map
-        // plays on without a notice: only that tile's decoration is missing,
-        // and the log names the anim and cell for the modder.
+        // for it, such as a `Bouncer=` launch outside the modelled x87
+        // domain. VERA then loads the map without this tile's producer write
+        // (VERA's choice: gamemd's constructor 0x00421EA0 has no refusal
+        // path); the refused launch removes the anim. The map plays on
+        // without a notice: only that tile's decoration is missing, and the
+        // log names the anim and cell for the modder.
         let id = match sim.spawn_anim_at_world(rules, descriptor, world) {
             Ok(id) => id,
             Err(error) => {
@@ -887,6 +884,9 @@ pub fn spawn_terrain_tile_animations(
                 continue;
             }
         };
+        // What the constructor left for the world lands before the
+        // producer's write, where gamemd's constructor ran it.
+        sim.apply_anim_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
         assert!(
             sim.substrate
                 .set_terrain_anim_z_adjust_after_construction(id, tile.z_adjust),

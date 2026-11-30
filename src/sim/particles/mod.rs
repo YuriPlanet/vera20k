@@ -421,8 +421,8 @@ impl Particle {
         sim: &mut Simulation,
     ) -> Self {
         let pt = rules.particle_type(type_id);
-        let particle = Self::new_with_ground(type_id, coords, target, pt, sim, |sim, x, y| {
-            spark_world::constructor_ground_height(sim.resolved_terrain.as_ref(), x, y)
+        let particle = Self::new_with_ground(type_id, coords, target, pt, sim, |terrain, x, y| {
+            spark_world::constructor_ground_height(terrain, x, y)
         })
         .expect("particle construction requires supported ground facts");
         Simulation::reveal_particle(&mut sim.substrate, particle.stable_id);
@@ -442,7 +442,11 @@ impl Particle {
         mut ground: F,
     ) -> Result<Self, E>
     where
-        F: FnMut(&Simulation, i32, i32) -> Result<Option<i32>, E>,
+        F: FnMut(
+            Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+            i32,
+            i32,
+        ) -> Result<Option<i32>, E>,
     {
         let (native_unique_id, stable_id) =
             next_particle_identity(&mut sim.substrate, &mut sim.native_unique_ids);
@@ -478,7 +482,9 @@ impl Particle {
                 .next_raw_abs_modulo(divisor) as i16
         };
         let lifetime_remaining = (pt.max_ec as i16).wrapping_add(lifetime_extra);
-        let location = floor_constructor_coords_with(coords, |x, y| ground(sim, x, y))?;
+        let location = floor_constructor_coords_with(coords, |x, y| {
+            ground(sim.resolved_terrain.as_ref(), x, y)
+        })?;
         let direction = spawn::native_velocity(coords, target);
         let advance = spawn::spawn_state_ai_advance(pt, coords, target, direction, velocity);
         let start_rgb = spark_spawn::constructor_start_color(

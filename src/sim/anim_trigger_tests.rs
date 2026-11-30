@@ -279,7 +279,6 @@ fn retail_trigger_anim_and_retained_no_effects_next_match_original_until_cleanup
             row["read"]["value"].as_i64().unwrap() as i32,
             row["read"]["waypoint"].as_i64().unwrap() as i32,
             None,
-            &mut FrameEffects::default(),
         ));
         let id = *sim.anims().next().unwrap().0;
         let label = row["input"]["name"].as_str().unwrap();
@@ -409,6 +408,8 @@ fn a_network_drop_zone_flare_reveals_for_every_human_whoever_is_local() {
         sim.session
             .set_current_house_for_test(sim.interner.get(local));
         assert!(sim.trigger_drop_zone_flare(&rules, 1));
+        // The step's end reveals the flare's DropZone.
+        sim.apply_anim_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
         sim
     };
     let russian_client = flare("Russians");

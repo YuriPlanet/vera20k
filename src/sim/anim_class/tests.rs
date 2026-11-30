@@ -276,8 +276,7 @@ fn next_takes_the_new_start_as_its_value_and_keeps_the_step() {
         )
         .unwrap();
     assert_eq!(sim.anim(id).unwrap().runtime.frame_step, -1);
-    sim.switch_anim_type(id, "A_NEXT", &rules, None, &mut FrameEffects::default())
-        .unwrap();
+    sim.switch_anim_type(id, "A_NEXT", &rules, None);
     let runtime = &sim.anim(id).unwrap().runtime;
     assert_eq!((runtime.current_frame, runtime.frame_step), (3, -1));
 }
@@ -345,8 +344,7 @@ fn animation_display_owner_histories_match_native_and_survive_save() {
             .unwrap();
         // Native corpus deliberately has type+340=999 and a different
         // retained instance+104. Exercise the real Next type transition.
-        sim.switch_anim_type(id, "A_NEXT", &rules, None, &mut FrameEffects::default())
-            .unwrap();
+        sim.switch_anim_type(id, "A_NEXT", &rules, None);
         assert_eq!(
             sim.anim(id).unwrap().display.y_sort_adjust,
             input["adjust"].as_i64().unwrap() as i32
@@ -1876,7 +1874,6 @@ fn preconsumed_anim_constructor_retains_identity_without_redrawing_or_reassignin
             descriptor,
             coord,
             AnimConstructorInput::Preconsumed(draws),
-            &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
     assert_eq!(sim.anim(id).unwrap().native_unique_id, native_unique_id);
@@ -1911,7 +1908,6 @@ fn authored_load_anim_retains_native_id_and_final_scalar_delete_rechecks_compact
             first,
             world,
             AnimConstructorInput::AssignedIdentity(1_010_001),
-            &mut crate::sim::world::FrameEffects::default(),
         )
         .expect("first authored load Anim");
     let keep_id = sim
@@ -1926,7 +1922,6 @@ fn authored_load_anim_retains_native_id_and_final_scalar_delete_rechecks_compact
             second,
             world,
             AnimConstructorInput::AssignedIdentity(1_010_002),
-            &mut crate::sim::world::FrameEffects::default(),
         )
         .expect("second authored load Anim");
 
@@ -2425,7 +2420,6 @@ fn bouncer_launch_matches_the_original() {
                         z: at(2),
                     },
                     AnimConstructorInput::AssignedIdentity(native_id),
-                    &mut crate::sim::world::FrameEffects::default(),
                 )
                 .unwrap();
             assert_eq!(
@@ -2491,7 +2485,6 @@ fn bouncer_launch_int_min_axes_match_the_original() {
                     z: at(2),
                 },
                 AnimConstructorInput::AssignedIdentity(native_id),
-                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap()
         });
@@ -3823,6 +3816,8 @@ fn waypoint_cue_flare_scene() -> (Simulation, RuleSet, crate::sim::intern::Inter
 
 fn waypoint_cue_spring_flare(sim: &mut Simulation, rules: &RuleSet) -> AnimId {
     sim.advance_triggers(rules, None, &mut crate::sim::world::FrameEffects::default());
+    // The step's end reveals the flare's DropZone.
+    sim.apply_anim_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
     let anim = sim
         .substrate
         .anims

@@ -10,6 +10,7 @@ use super::{
 use crate::rules::art_data::AnimTypeRuntimeConfig;
 use crate::rules::overlay_types::TiberiumImageError;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::AnimFollowUp;
 use crate::sim::anim_class::lifecycle::anim_absolute_coord;
 use crate::sim::anim_class::spawn::anim_cell_overlay_fields;
 use crate::sim::anim_class::spawn::anim_cell_tiberium_value;
@@ -225,14 +226,8 @@ impl Simulation {
                 descriptor,
                 world_coord,
                 constructor,
-                &mut FrameEffects::default(),
             ) {
                 Ok(_) => {}
-                Err(AnimSpawnError::Tiberium(error)) => {
-                    log::warn!(
-                        "trailer animation refused an invalid Tiberium Image start: {error}"
-                    );
-                }
                 Err(error) => log::warn!("trailer animation not spawned: {error}"),
             }
             let Some(reread) = self.anim(id).map(AnimGates::of) else {
@@ -296,7 +291,7 @@ impl Simulation {
             };
             anim.runtime.delay_remaining = anim.runtime.delay_remaining.wrapping_sub(1);
             if anim.runtime.delay_remaining == 0 {
-                self.anim_start(id, &config, rules, overlay_registry, frame_effects)?;
+                self.anim_start(id, &config, rules, overlay_registry);
             }
             return Ok(false);
         }
@@ -446,7 +441,7 @@ impl Simulation {
                 }
             }
             VisitAction::Next(next) => {
-                self.switch_anim_type(id, next, rules, overlay_registry, frame_effects)?;
+                self.switch_anim_type(id, next, rules, overlay_registry);
             }
         }
         Ok(bridge_state_changed)
@@ -909,9 +904,7 @@ impl Simulation {
         config: &AnimTypeRuntimeConfig,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<(), AnimSpawnError> {
-        let ares = rules.ares_form();
+    ) {
         let sound_name = self.anim(id).and_then(|anim| {
             (!anim.no_effects())
                 .then(|| config.start_sound.as_deref())
@@ -968,23 +961,46 @@ impl Simulation {
             .filter(|anim| !anim.no_effects())
             .map(|anim| anim.type_id())
         else {
-            return Ok(());
+            return;
         };
         if !self
             .interner
             .anim_type_config(type_id, rules)
             .is_some_and(|config| config.tiberium_chain_reaction)
         {
-            return Ok(());
+            return;
         }
-        let Some(coord) = anim_absolute_coord(
-            &self.substrate.entities,
-            &self.substrate.anims,
-            self.resolved_terrain.as_ref(),
-            id,
+        let (Some(coord), Some(location)) = (
+            anim_absolute_coord(
+                &self.substrate.entities,
+                &self.substrate.anims,
+                self.resolved_terrain.as_ref(),
+                id,
+            ),
+            self.anim(id).map(|anim| anim.world_coord),
         ) else {
-            return Ok(());
+            return;
         };
+        // The tail's reads of the anim are these two: the world runs it after
+        // the turn ([`AnimFollowUp::ChainReaction`]).
+        self.substrate
+            .anims
+            .push_follow_up(AnimFollowUp::ChainReaction { coord, location });
+    }
+
+    /// `AnimClass::Start @ 0x00424D5F..0x00424EF3`'s mineral tail, which
+    /// Start leaves for the world ([`AnimFollowUp::ChainReaction`]): the
+    /// mineral in the cell under `coord` (GetCoords as Start read it) is
+    /// reduced, may throw a Debris anim, and a warhead strikes `location`
+    /// (the stored Location). A mod's invalid Tiberium Image stops it.
+    pub(super) fn apply_chain_reaction(
+        &mut self,
+        coord: AnimWorldCoord,
+        location: AnimWorldCoord,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> Result<(), AnimSpawnError> {
+        let ares = rules.ares_form();
         let registry = rules.overlay_registry();
         let cell = {
             let Some(terrain) = self.resolved_terrain.as_ref() else {
@@ -1069,47 +1085,39 @@ impl Simulation {
             !debris.is_empty() && self.scenario_rng.next_raw_abs_modulo(3) == 0
         };
         if throw_debris {
-            if let Some(mut child_coord) = anim_absolute_coord(
-                &self.substrate.entities,
-                &self.substrate.anims,
-                self.resolved_terrain.as_ref(),
-                id,
+            let mut child_coord = coord;
+            child_coord.z = child_coord.z.wrapping_add(10);
+            let selected = self
+                .scenario_rng
+                .next_range_u32_inclusive(0, (debris.len() - 1) as u32)
+                as usize;
+            let (rx, ry, sub_x, sub_y, level) = child_coord.to_cell_sub_z();
+            let type_name = self.interner.intern(&debris[selected]);
+            let descriptor = AnimClassSpawnDescriptor {
+                draw_flags: 0x600,
+                ..AnimClassSpawnDescriptor::new(type_name, rx, ry, sub_x, sub_y, level)
+            };
+            match self.spawn_anim_at_world_with_constructor(
+                rules,
+                descriptor,
+                child_coord,
+                AnimConstructorInput::Runtime,
             ) {
-                child_coord.z = child_coord.z.wrapping_add(10);
-                let selected = self
-                    .scenario_rng
-                    .next_range_u32_inclusive(0, (debris.len() - 1) as u32)
-                    as usize;
-                let (rx, ry, sub_x, sub_y, level) = child_coord.to_cell_sub_z();
-                let type_name = self.interner.intern(&debris[selected]);
-                let descriptor = AnimClassSpawnDescriptor {
-                    draw_flags: 0x600,
-                    ..AnimClassSpawnDescriptor::new(type_name, rx, ry, sub_x, sub_y, level)
-                };
-                match self.spawn_anim_at_world_with_constructor(
-                    rules,
-                    descriptor,
-                    child_coord,
-                    AnimConstructorInput::Runtime,
-                    frame_effects,
-                ) {
-                    Ok(child) => {
-                        // 424E72..424E95 assigns Convert and retained Cell
-                        // light AFTER all child constructor/Start callbacks.
-                        if let Ok(entry) = u8::try_from(mineral.color_scheme() / 2) {
-                            self.substrate.anims.set_anim_remap(
-                                child,
-                                AnimRemap::ColorScheme(
-                                    crate::rules::house_colors::HouseColorIndex(entry),
-                                ),
-                            );
-                        }
-                        retain_anim_cell_light(&mut self.lighting_sources, child, Some(cell));
+                Ok(child) => {
+                    // 424E72..424E95 assigns Convert and retained Cell
+                    // light AFTER all child constructor/Start callbacks.
+                    if let Ok(entry) = u8::try_from(mineral.color_scheme() / 2) {
+                        self.substrate.anims.set_anim_remap(
+                            child,
+                            AnimRemap::ColorScheme(crate::rules::house_colors::HouseColorIndex(
+                                entry,
+                            )),
+                        );
                     }
-                    Err(error @ AnimSpawnError::Tiberium(_)) => return Err(error),
-                    Err(error) => {
-                        log::warn!("Anim.Start mineral Debris failed to construct: {error}")
-                    }
+                    retain_anim_cell_light(&mut self.lighting_sources, child, Some(cell));
+                }
+                Err(error) => {
+                    log::warn!("Anim.Start mineral Debris failed to construct: {error}")
                 }
             }
         }
@@ -1135,8 +1143,8 @@ impl Simulation {
                 rules.combat_damage.tiberium_explosion_damage,
             )
         };
-        if let Some(raw) = self.anim(id).map(|anim| anim.world_coord)
-            && let Some(warhead_name) = warhead_name
+        let raw = location;
+        if let Some(warhead_name) = warhead_name
             && let Some(warhead) = rules.warhead(warhead_name)
         {
             let warhead_ref = self.interner.intern(warhead_name);
@@ -1242,11 +1250,17 @@ impl Simulation {
             y: coord.y,
             z: coord.z,
         };
-        self.commit_smudge_request_inline(
+        // The smudge object the marks construct is retired after the turn
+        // ([`AnimFollowUp::RetireSmudge`]).
+        if let Some(smudge) = self.place_smudge_request(
             rules,
             overlay_registry,
             crate::sim::combat::SmudgeSpawnRequest::AnimMiddle { coord, marks },
-        );
+        ) {
+            self.substrate
+                .anims
+                .push_follow_up(AnimFollowUp::RetireSmudge(smudge));
+        }
     }
 
     /// Ares 3.0 AnimClass_Expired_SpawnsParticle (1000AE40, hook 0x425002,
@@ -1320,18 +1334,17 @@ impl Simulation {
         next: &str,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<(), AnimSpawnError> {
+    ) {
         // `Next=` is held as a name and interned only once its config is
         // found: a switch can be the name's first use, and interned ids are
         // saved and hashed in the order of their first use.
         let Some(config) = rules.art().anim_runtime_config(next) else {
             self.destroy_anim(id, rules);
-            return Ok(());
+            return;
         };
         let Some((effective_end, effective_loop_end)) = effective_bounds(config) else {
             self.destroy_anim(id, rules);
-            return Ok(());
+            return;
         };
         let type_id = self.interner.intern(next);
         let rate_reload = Self::choose_anim_rate(&self.session, &mut self.scenario_rng, config);
@@ -1362,7 +1375,7 @@ impl Simulation {
             anim.runtime.first_ai_guard = false;
             anim.runtime.inactive = false;
         }
-        self.anim_start(id, config, rules, overlay_registry, frame_effects)
+        self.anim_start(id, config, rules, overlay_registry);
     }
 }
 

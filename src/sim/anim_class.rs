@@ -63,6 +63,7 @@ mod ai;
 mod bounce;
 mod damage_fire;
 mod flaming_guy;
+mod follow_ups;
 mod lifecycle;
 mod object;
 mod spawn;
@@ -72,6 +73,7 @@ mod store;
 pub(crate) use ai::ANIM_MIDDLE_MAX_HEIGHT;
 pub(crate) use bounce::bounce_landing_deck_z;
 pub(crate) use damage_fire::DamageFires;
+pub(crate) use follow_ups::AnimFollowUp;
 pub(crate) use lifecycle::anim_absolute_coord;
 #[cfg(test)]
 pub(crate) use lifecycle::anim_display_layer;

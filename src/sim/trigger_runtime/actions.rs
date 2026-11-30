@@ -1599,7 +1599,6 @@ impl Simulation {
                     index,
                     waypoint as i32,
                     context.incoming_house,
-                    frame_effects,
                 );
             }
             43 => {

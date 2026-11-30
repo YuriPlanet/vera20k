@@ -1,10 +1,7 @@
 //! A building's damage fires: the eight AnimClass ownership slots and the
 //! producer that lights and clears them as the building's health changes.
 
-use super::{
-    AnimDrawRuntime, AnimId, AnimSpawnError, AnimWorldCoord, DAMAGE_FIRE_SLOT_COUNT,
-    TRAILER_DRAW_FLAGS,
-};
+use super::{AnimDrawRuntime, AnimId, AnimWorldCoord, DAMAGE_FIRE_SLOT_COUNT, TRAILER_DRAW_FLAGS};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::AnimClassSpawnDescriptor;
 use crate::sim::world::Simulation;
@@ -152,12 +149,6 @@ impl Simulation {
                 };
                 let anim_id = match self.spawn_anim_at_world(rules, descriptor, world) {
                     Ok(id) => id,
-                    Err(AnimSpawnError::Tiberium(error)) => {
-                        log::warn!(
-                            "damage-fire animation refused an invalid Tiberium Image start: {error}"
-                        );
-                        break;
-                    }
                     // A map or mod can list a `DamageFireTypes=` entry with
                     // no bound art. Nothing is written for this slot before
                     // the spawn, so the building keeps its earlier fires and

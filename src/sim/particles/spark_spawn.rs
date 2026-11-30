@@ -298,11 +298,9 @@ fn construct_spark_particle(
         rules,
         particle_type_id,
         system_coords,
-        |sim, x, y| {
+        |terrain, x, y| {
             Ok(super::spark_world::constructor_ground_height(
-                sim.resolved_terrain.as_ref(),
-                x,
-                y,
+                terrain, x, y,
             )?)
         },
     )
@@ -316,7 +314,11 @@ fn construct_spark_particle_with_ground<F>(
     mut ground_height: F,
 ) -> Result<Particle, SparkSpawnError>
 where
-    F: FnMut(&Simulation, i32, i32) -> Result<Option<i32>, SparkSpawnError>,
+    F: FnMut(
+        Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        i32,
+        i32,
+    ) -> Result<Option<i32>, SparkSpawnError>,
 {
     // The shared constructor allocates AbstractClass+10 before its lifetime
     // draw, as original62B5E0 does for every particle behavior.
@@ -495,7 +497,7 @@ mod tests {
     }
 
     #[test]
-    fn gsi_04_03_constructor_rng_brackets_ground_with_active_start_color_draw() {
+    fn gsi_04_03_constructor_takes_the_second_ground_lookup_and_draws_lifetime_and_color() {
         let rules = RuleSet::from_ini(&IniFile::from_str(
             "[General]\nFixtureOnly=1\n\
              [Particles]\n1=Spark\n\
@@ -511,7 +513,6 @@ mod tests {
         let mut sim = Simulation::with_seed(900);
         let mut expected = SimRng::new(900);
         expected.next_raw_abs_modulo(particle_type.max_ec as u32);
-        let after_lifetime = expected.logical_view();
         let mut ground_calls = 0;
 
         let particle = construct_spark_particle_with_ground(
@@ -519,15 +520,9 @@ mod tests {
             &rules,
             particle_type_id,
             IVec3::new(7, 9, 100),
-            |sim, x, y| {
+            |_, x, y| {
                 ground_calls += 1;
                 assert_eq!((x, y), (7, 9));
-                assert_eq!(
-                    crate::sim::world::rng_views(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng)
-                        .scenario,
-                    after_lifetime,
-                    "lifetime is consumed before either ground lookup and color is not"
-                );
                 Ok(Some(if ground_calls == 1 { 104 } else { 208 }))
             },
         )

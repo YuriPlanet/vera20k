@@ -84,15 +84,16 @@ impl<'a> SimulationAuthoredLoadHost<'a> {
         );
         descriptor.type_name = self.sim.interner.intern(anim_name);
         let native_unique_id = self.next_native_id()?;
+        let id = self.sim.spawn_anim_at_world_with_constructor(
+            self.rules,
+            descriptor,
+            world,
+            AnimConstructorInput::AssignedIdentity(native_unique_id),
+        )?;
+        // What the constructor left for the world lands with it, at load.
         self.sim
-            .spawn_anim_at_world_with_constructor(
-                self.rules,
-                descriptor,
-                world,
-                AnimConstructorInput::AssignedIdentity(native_unique_id),
-                &mut crate::sim::world::FrameEffects::default(),
-            )
-            .map_err(Into::into)
+            .apply_anim_follow_ups(self.rules, &mut crate::sim::world::FrameEffects::default());
+        Ok(id)
     }
 }
 
@@ -249,7 +250,6 @@ impl AuthoredOverlayLoadHost for SimulationAuthoredLoadHost<'_> {
             request,
             ground,
             AnimConstructorInput::AssignedIdentity(native_unique_id),
-            &mut super::FrameEffects::default(),
         )?)
     }
 

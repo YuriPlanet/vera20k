@@ -3,19 +3,14 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::{AnimConstructorInput, AnimWorldCoord};
 use crate::sim::components::AnimClassSpawnDescriptor;
 use crate::sim::movement::ground_pose::position_world_coord;
-use crate::sim::world::{FrameEffects, Simulation};
+use crate::sim::world::Simulation;
 
 impl Simulation {
     /// AircraftClass::AI414ED0..414F42, after Foot/alive/sinking and before
     /// off-map removal: emit at raw Object.Location on the global frame's
     /// signed remainder. Anim421EA0 owns all constructor draws and lifecycle;
     /// this producer adds no timer, attachment, house or RNG draw.
-    pub(crate) fn emit_aircraft_trailer(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> Result<(), String> {
+    pub(crate) fn emit_aircraft_trailer(&mut self, id: u64, rules: &RuleSet) -> Result<(), String> {
         let Some(entity) = self.substrate.entities.get(id) else {
             return Ok(());
         };
@@ -53,7 +48,6 @@ impl Simulation {
             descriptor,
             coord,
             AnimConstructorInput::Runtime,
-            effects,
         )
         .map(|_| ())
         .map_err(|error| format!("AircraftClass::AI414F42 trailer: {error}"))

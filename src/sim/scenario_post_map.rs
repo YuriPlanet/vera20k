@@ -325,6 +325,16 @@ impl Simulation {
         // fresh-only owner and therefore retains, rather than recaptures, them.
         Self::retain_initial_house_technos(&self.substrate, &mut self.houses);
 
+        // What the scenario's load-time anims left for the world lands before
+        // its first frame ([`crate::sim::anim_class::AnimFollowUp`]); none is
+        // saved.
+        if self.substrate.anims.has_follow_ups() {
+            self.apply_anim_follow_ups(
+                input.rules,
+                &mut crate::sim::world::FrameEffects::default(),
+            );
+        }
+
         Ok(ScenarioPostMapOutput {
             navigation_published,
             crates,

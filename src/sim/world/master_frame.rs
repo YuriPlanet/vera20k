@@ -335,6 +335,11 @@ impl Simulation {
                 })?,
                 _ => self.run_logic_step(step, &mut inputs, request, &mut frame)?,
             }
+            // What the step's anims left for the world lands at the step's
+            // end ([`crate::sim::anim_class::AnimFollowUp`]).
+            if self.substrate.anims.has_follow_ups() {
+                self.apply_anim_follow_ups(inputs.rules, &mut inputs.effects);
+            }
             if let (Some(clock), Some(slot)) = (frame_clock.as_mut(), step.profile_slot()) {
                 clock.stamp(slot);
             }
@@ -776,6 +781,11 @@ impl Simulation {
             Ok(generated) => generated,
             Err(cursor) => return Ok(FrameTailResult::OutcomeWait(cursor)),
         };
+        // What the Houses' anims left for the world lands before the frame's
+        // sync checksum ([`crate::sim::anim_class::AnimFollowUp`]).
+        if self.substrate.anims.has_follow_ups() {
+            self.apply_anim_follow_ups(rules, effects);
+        }
         issue_generated_frame_commands(
             &self.substrate.entities,
             &self.session,
@@ -933,6 +943,11 @@ impl Simulation {
             // including earlier wait polls; never admit that journal twice.
             self.dispatch_owned_commands(&[], rules, frame.execute_tick, effects)
         };
+        // What the commands' anims left for the world lands after them
+        // ([`crate::sim::anim_class::AnimFollowUp`]).
+        if self.substrate.anims.has_follow_ups() {
+            self.apply_anim_follow_ups(rules, effects);
+        }
         let failure = match result {
             Ok((executed, spawned)) => {
                 frame.executed_commands += executed;
@@ -960,6 +975,9 @@ impl Simulation {
         // step (RFC 0001 section 6g). Without modules this does nothing.
         if failure.is_none() && pass != Some(NetworkQueuePass::SkipDispatch) {
             frame.spawned_entities |= self.run_ext_module_orders(rules, effects);
+            if self.substrate.anims.has_follow_ups() {
+                self.apply_anim_follow_ups(rules, effects);
+            }
         }
         frame
             .commands
@@ -1023,6 +1041,13 @@ impl Simulation {
         trace_lifecycle_for_test(
             &mut self.lifecycle_test_events,
             LifecycleTestEvent::BinaryFrameCommitted,
+        );
+
+        // Every producer above applied what its anims left for the world: none
+        // is saved, so none may wait for the next frame.
+        debug_assert!(
+            !self.substrate.anims.has_follow_ups(),
+            "an anim follow-up outlived its frame"
         );
 
         // The one ordinary ProcessPendingDelete drain follows the native frame

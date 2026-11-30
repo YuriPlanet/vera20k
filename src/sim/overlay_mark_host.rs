@@ -384,7 +384,6 @@ impl OverlayMarkHost for SimulationMarkHost<'_> {
             request,
             ground,
             AnimConstructorInput::Runtime,
-            &mut self.effects,
         )?)
     }
 
@@ -525,7 +524,6 @@ impl Simulation {
         request: OverlayCellAnim<'_>,
         ground: OverlayCellAnimGround,
         constructor: AnimConstructorInput,
-        effects: &mut crate::sim::world::FrameEffects<'_>,
     ) -> Result<OverlayCellAnimHandle, AnimSpawnError> {
         let [x, y] = request.anim_xy;
         let ground_z = ground.z;
@@ -548,7 +546,6 @@ impl Simulation {
             descriptor,
             AnimWorldCoord { x, y, z: ground_z },
             constructor,
-            effects,
         )?;
         Ok(OverlayCellAnimHandle {
             id: anim_id,

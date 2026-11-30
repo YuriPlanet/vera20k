@@ -14,6 +14,7 @@ use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::art_data::AnimTypeRuntimeConfig;
 use crate::rules::overlay_types::TiberiumImageError;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::AnimFollowUp;
 use crate::sim::anim_class::AnimStore;
 use crate::sim::anim_class::EffectAnims;
 use crate::sim::anim_class::lifecycle::anim_owner_coords;
@@ -42,7 +43,6 @@ use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::ExpiryListeners;
 use crate::sim::world::FrameChannel;
-use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
@@ -205,13 +205,7 @@ impl Simulation {
             rules,
             descriptor.type_name,
         );
-        self.spawn_anim_at_world_with_constructor(
-            rules,
-            descriptor,
-            world_coord,
-            constructor,
-            &mut FrameEffects::default(),
-        )
+        self.spawn_anim_at_world_with_constructor(rules, descriptor, world_coord, constructor)
     }
 
     /// Construct one combat explosion as a real `AnimClass` instance.
@@ -302,13 +296,8 @@ impl Simulation {
         } else {
             effect_anim_constructor(&self.interner, &self.effect_anims, rules, type_name)
         };
-        match self.spawn_anim_at_world_with_constructor(
-            rules,
-            descriptor,
-            world_coord,
-            constructor,
-            &mut FrameEffects::default(),
-        ) {
+        match self.spawn_anim_at_world_with_constructor(rules, descriptor, world_coord, constructor)
+        {
             Ok(id) => {
                 if let Some(house) = owner_house {
                     self.substrate.set_anim_owner_house(id, house);
@@ -337,10 +326,6 @@ impl Simulation {
                     }
                 }
                 Some(id)
-            }
-            Err(AnimSpawnError::Tiberium(error)) => {
-                log::warn!("combat explosion refused an invalid Tiberium Image start: {error}");
-                None
             }
             Err(error) => {
                 log::debug!(
@@ -389,7 +374,6 @@ impl Simulation {
             descriptor,
             world_coord,
             AnimConstructorInput::Runtime,
-            &mut FrameEffects::default(),
         )
     }
 
@@ -409,12 +393,11 @@ impl Simulation {
         anim_type_index: i32,
         waypoint: i32,
         house: Option<InternedId>,
-        frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
         let Some(cell) = self.session.waypoint_cell(waypoint) else {
             return false;
         };
-        self.trigger_play_anim_at_cell(rules, anim_type_index, cell, house, frame_effects)
+        self.trigger_play_anim_at_cell(rules, anim_type_index, cell, house)
     }
 
     /// [`Self::trigger_play_anim_at_waypoint`] after the waypoint's cell is
@@ -425,7 +408,6 @@ impl Simulation {
         anim_type_index: i32,
         cell: (i16, i16),
         house: Option<InternedId>,
-        frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
         let Some(type_name) = rules.anim_type_runtime_key_by_index(anim_type_index) else {
             return false;
@@ -445,13 +427,8 @@ impl Simulation {
             descriptor,
             world_coord,
             AnimConstructorInput::Runtime,
-            frame_effects,
         ) {
             Ok(id) => id,
-            Err(AnimSpawnError::Tiberium(error)) => {
-                log::warn!("waypoint animation refused an invalid Tiberium Image start: {error}");
-                return false;
-            }
             Err(_) => return false,
         };
         if rules.ares_form()
@@ -552,18 +529,9 @@ impl Simulation {
         } else {
             AnimConstructorInput::Runtime
         };
-        match self.spawn_anim_at_world_with_constructor(
-            rules,
-            descriptor,
-            world_coord,
-            constructor,
-            &mut FrameEffects::default(),
-        ) {
+        match self.spawn_anim_at_world_with_constructor(rules, descriptor, world_coord, constructor)
+        {
             Ok(_) => true,
-            Err(AnimSpawnError::Tiberium(error)) => {
-                log::warn!("MoveFlash refused an invalid Tiberium Image start: {error}");
-                false
-            }
             Err(error) => {
                 log::debug!("MoveFlash did not construct: {error}");
                 false
@@ -652,10 +620,6 @@ impl Simulation {
         };
         let id = match self.spawn_anim_at_world(rules, descriptor, world_coord) {
             Ok(id) => id,
-            Err(AnimSpawnError::Tiberium(error)) => {
-                log::warn!("DropZone flare refused an invalid Tiberium Image start: {error}");
-                return false;
-            }
             Err(_) => return false,
         };
         self.substrate.set_anim_no_effects(id, true);
@@ -667,7 +631,7 @@ impl Simulation {
     ///the existing Map5678E0 owner handles height, allies and notifications.
     /// Every native client reveals for its own PlayerPtr, so a network game
     /// reveals for each human House ([`Self::represented_player_maps`]).
-    fn reveal_drop_zone_from_anim(&mut self, rules: &RuleSet, world: AnimWorldCoord) {
+    pub(super) fn reveal_drop_zone_from_anim(&mut self, rules: &RuleSet, world: AnimWorldCoord) {
         let owners = represented_player_maps(&self.session, &self.houses);
         // Preserve large positive inputs through the narrower Rust parameter;
         // Map567A3E/the shared reveal owner still applies the native cap10.
@@ -723,7 +687,6 @@ impl Simulation {
         descriptor: AnimClassSpawnDescriptor,
         world_coord: AnimWorldCoord,
         constructor: AnimConstructorInput,
-        frame_effects: &mut FrameEffects<'_>,
     ) -> Result<AnimId, AnimSpawnError> {
         // Anim42203D assigns before registry insertion and RandomRate4221F5.
         // Death debris may already have constructed at its pick/draw boundary.
@@ -921,14 +884,14 @@ impl Simulation {
         // delay-zero constructor-time Start call. A producer's attach then
         // removes the Anim from Display and submits it to Ground again, so
         // Reveal's own submit is left out when nothing before the attach can
-        // read or change Display. Start's mineral tail can construct children
-        // and dispatch damage before the producer attaches its receiver.
+        // read or change Display. Start's Middle can mark the ground and make
+        // particles before the producer attaches its receiver; its mineral
+        // tail waits for the world ([`AnimFollowUp::ChainReaction`]).
         let start_reaches_display = descriptor.delay == 0
-            && (config.tiberium_chain_reaction
-                || (middle_frame(config).is_none()
-                    && (config.scorch
-                        || config.crater
-                        || (config.spawns_particle.is_some() && config.num_particles > 0))));
+            && middle_frame(config).is_none()
+            && (config.scorch
+                || config.crater
+                || (config.spawns_particle.is_some() && config.num_particles > 0));
         let attaches = descriptor.owner.is_some_and(|owner| {
             anim_owner_coords(
                 &self.substrate.entities,
@@ -939,25 +902,15 @@ impl Simulation {
             .is_some()
         });
         self.reveal_anim(stable_id, rules, !attaches || start_reaches_display);
-        //42264D..4226BF reveals DropZone before the constructor-time Start.
+        //42264D..4226BF reveals DropZone before the constructor-time Start;
+        // the world reveals it after the turn ([`AnimFollowUp`]).
         if self.interner.is_drop_zone_anim(config_handle, rules) {
-            self.reveal_drop_zone_from_anim(rules, initial_world_coord);
+            self.substrate
+                .anims
+                .push_follow_up(AnimFollowUp::RevealDropZone(initial_world_coord));
         }
-        // RESIDUAL (VERA-only refusal): Start can refuse a mod's invalid
-        // Tiberium Image start after the anim was registered, revealed and
-        // given its start sound and Middle. The refusal returns with the
-        // anim still stored, so a producer that writes after construction
-        // (a map tile anim's ZAdjust, `runtime::spawn_terrain_tile_animations`)
-        // leaves it without that write. Removing it here would not undo what
-        // Start already did.
         if descriptor.delay == 0 {
-            self.anim_start(
-                stable_id,
-                config,
-                rules,
-                Some(rules.overlay_registry()),
-                frame_effects,
-            )?;
+            self.anim_start(stable_id, config, rules, Some(rules.overlay_registry()));
         }
         if let Some(owner) = descriptor.owner {
             set_anim_owner_object(
@@ -1148,10 +1101,6 @@ impl Simulation {
         };
         let id = match self.spawn_anim_at_world(rules, descriptor, world) {
             Ok(id) => id,
-            Err(AnimSpawnError::Tiberium(error)) => {
-                log::warn!("bullet warning refused an invalid Tiberium Image start: {error}");
-                return None;
-            }
             Err(_) => return None,
         };
         self.substrate.set_anim_attached_bullet(id, Some(bullet));
@@ -1287,13 +1236,6 @@ impl Simulation {
         };
         match self.spawn_anim_at_world(rules, descriptor, coord) {
             Ok(_) => true,
-            Err(AnimSpawnError::Tiberium(error)) => {
-                log::warn!(
-                    "optional animation [{}] refused an invalid Tiberium Image start: {error}",
-                    self.interner.key_name(type_name)
-                );
-                false
-            }
             Err(error) => {
                 log::debug!(
                     "anim [{}] did not construct: {error}",

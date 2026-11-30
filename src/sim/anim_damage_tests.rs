@@ -384,14 +384,7 @@ fn no_effects_accumulates_and_next_clears_the_same_retained_owner() {
     // Exercise the existing Next owner: identity/NoEffects survive; +188 resets.
     scene
         .sim
-        .switch_anim_type(
-            scene.anim,
-            "FIRE3",
-            &scene.rules,
-            None,
-            &mut crate::sim::world::FrameEffects::default(),
-        )
-        .unwrap();
+        .switch_anim_type(scene.anim, "FIRE3", &scene.rules, None);
     let anim = scene.sim.anim(scene.anim).unwrap();
     assert_eq!(anim.damage_accumulator, NativeF64Bits::POSITIVE_ZERO);
     assert!(anim.no_effects());

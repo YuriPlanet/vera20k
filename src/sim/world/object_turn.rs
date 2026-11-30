@@ -1293,6 +1293,11 @@ fn visit_live_object(
         super::idle_sleep::SleepVisit::Check(check) => Some(check),
     };
     let turn = sim.advance_live_object_turn(stable_id, rules, object_ctx)?;
+    // What the turn's anims left for the world lands at the end of the turn,
+    // before its sleep is asked ([`crate::sim::anim_class::AnimFollowUp`]).
+    if sim.substrate.anims.has_follow_ups() {
+        sim.apply_anim_follow_ups(rules, &mut object_ctx.effects);
+    }
     if let Some(check) = check {
         sim.finish_sleep_check(stable_id, *check);
     }
@@ -1761,7 +1766,7 @@ impl Simulation {
         // Aircraft414ED0..414F42 emits after sinking, before the off-map
         // removal below. Its independent child survives that removal.
         if category == Some(EntityCategory::Aircraft) {
-            sim.emit_aircraft_trailer(stable_id, rules, &mut object_ctx.effects)
+            sim.emit_aircraft_trailer(stable_id, rules)
                 .map_err(|cause| super::FrameAdvanceError {
                     tick: sim.session.tick(),
                     binary_frame: sim.session.binary_frame(),

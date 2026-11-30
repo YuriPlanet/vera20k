@@ -1957,14 +1957,7 @@ fn commit_entity(
                 run.effects().flush_sound(world, rules);
             }
             if let Some(foundation) = building_foundation.as_ref() {
-                building_hit_fire::spawn(
-                    world,
-                    run,
-                    rules,
-                    target_id,
-                    event.warhead_ref,
-                    foundation,
-                );
+                building_hit_fire::spawn(world, rules, target_id, event.warhead_ref, foundation);
             }
         }
 

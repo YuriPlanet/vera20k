@@ -77,6 +77,21 @@ impl Simulation {
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         request: crate::sim::combat::SmudgeSpawnRequest,
     ) {
+        if let Some(id) = self.place_smudge_request(rules, overlay_registry, request) {
+            // Full SmudgeCtor6B4A50 retires after its Mark/Place, before the
+            // producer can make another RNG draw or construct the next object.
+            self.uninit_with_context(id, lifecycle::UninitContext::new(rules));
+        }
+    }
+
+    /// The Mark and Place of [`Self::commit_smudge_request_inline`], and the
+    /// smudge object it constructed, for its producer to retire.
+    pub(crate) fn place_smudge_request(
+        &mut self,
+        rules: &RuleSet,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        request: crate::sim::combat::SmudgeSpawnRequest,
+    ) -> Option<u64> {
         let binary_frame = self.session.binary_frame();
         let spread_enabled = self.ore_growth_config.spreads();
         let priority = object_placement_scope_active(*self.object_placement_scope_depth);
@@ -104,17 +119,14 @@ impl Simulation {
             &mut self.dirty_cells,
             &mut construction,
         );
-        if let Some(id) = construction.constructed_id() {
-            // Full SmudgeCtor6B4A50 retires after its Mark/Place, before the
-            // producer can make another RNG draw or construct the next object.
-            self.uninit_with_context(id, lifecycle::UninitContext::new(rules));
-        }
+        let constructed = construction.constructed_id();
         Self::flush_smudge_dirty(&mut self.smudge_grid, &mut self.dirty_cells);
         if let Err(error) = result {
             // Safe refusal of this optional mark on native-invalid input;
             // preserve its earlier constructor/scorch effects and stop it.
             log::error!("Smudge placement stopped: {error}");
         }
+        constructed
     }
 
     /// Execute59 at6DE313 uses +90 as a waypoint, not the +44 tail or an
