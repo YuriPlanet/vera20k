@@ -291,8 +291,6 @@ pub(crate) fn build_tile_atlas(
 
     let atlas: TileAtlas = tile_atlas::build_atlas(&gpu.device, &gpu.queue, batch, &images);
     log::info!("Atlas built: {} tiles", atlas.tile_count());
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    crate::util::memory_stage::log("the tile atlas");
     Some(atlas)
 }
 
@@ -396,30 +394,16 @@ pub(crate) fn bind_rules_asset_closure(
     // The asset closures follow the way the game's Rules were read.
     let _ares_way = crate::rules::ares_switch::read_ares_way(rules.reads_ares_way());
     rules.bind_scheduler_anim_assets(roots, assets, theater_ext, theater_name);
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    crate::util::memory_stage::log("binding scheduler anims");
     // The strict pass replaces the scheduler set; tolerant bindings must follow.
     let tolerant_roots = tolerant_anim_class_roots(rules);
     let unbound = rules.bind_anim_class_assets(&tolerant_roots, assets, theater_ext, theater_name);
     crate::rules::effect_asset_catalog::log_unbound_combat_explosion_roots(unbound);
     rules.bind_anim_class_assets(authored_anim_roots, assets, theater_ext, theater_name);
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    crate::util::memory_stage::log("binding authored anims");
     rules.bind_effect_assets(assets, theater_ext, theater_name);
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    crate::util::memory_stage::log("binding effects");
     rules.bind_building_buildup_assets(assets, theater_name);
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    crate::util::memory_stage::log("binding buildups");
     rules.bind_building_rubble_assets(assets, theater_ext, theater_name);
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    crate::util::memory_stage::log("binding rubble");
     rules.bind_terrain_assets(assets, theater_ext, terrain_phase);
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    crate::util::memory_stage::log("binding terrain assets");
     rules.bind_alpha_images(assets);
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    crate::util::memory_stage::log("binding alpha images");
     Ok(())
 }
 

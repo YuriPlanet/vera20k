@@ -881,7 +881,6 @@ fn pack_bridge_sprites(
         sprites.shared.len()
     );
     drop((rgba, source_indices));
-    crate::util::memory_stage::log("the bridge atlas");
     let shadow_extent = ArtExtent::of(entries.values().flat_map(|frames| {
         frames
             .iter()

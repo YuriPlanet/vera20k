@@ -1653,8 +1653,6 @@ fn pack_overlay_sprites(
         (atlas_width as u64 * atlas_height as u64 * 5) as f64 / (1024.0 * 1024.0),
         entries.len()
     );
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    crate::util::memory_stage::log("the overlay atlas");
 
     let texture: BatchTexture = batch.create_texture_on_device(
         device,

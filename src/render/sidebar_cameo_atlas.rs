@@ -140,8 +140,6 @@ pub fn build_sidebar_cameo_atlas(
         atlas.texture.width,
         atlas.texture.height
     );
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    crate::util::memory_stage::log("the sidebar cameo atlas");
     Some(atlas)
 }
 

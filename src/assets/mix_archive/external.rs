@@ -5,14 +5,8 @@
 //! each entry the first time it is asked for, then kept for the archive's
 //! life so borrowed `&[u8]` lookups stay valid. A nested archive is a range
 //! of the same file and opens the same way.
-//!
-//! Kept entries are what this design costs in wasm memory, which never
-//! shrinks, so [`read_stats`] counts them (and the entries read for one
-//! caller alone) for the memory stage log (`util::memory_stage`), and
-//! [`take_kept_since`] tells which ones each stage kept.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 
 use super::{
     FLAG_ENCRYPTED, INDEX_ENTRY_SIZE, INDEX_HEADER_SIZE, MixArchive, MixBytes, MixData, MixEntry,
@@ -28,157 +22,6 @@ pub(super) struct ExternalMix {
     /// Each index entry's bytes, in the index's sorted order. `None` once a
     /// read failed: logged once, it then reads as a missing entry.
     entries: Box<[OnceLock<Option<Arc<[u8]>>>]>,
-}
-
-/// Entries kept now by every open external archive, and their bytes.
-static KEPT_ENTRIES: AtomicUsize = AtomicUsize::new(0);
-static KEPT_BYTES: AtomicUsize = AtomicUsize::new(0);
-/// Entries read for one caller alone (shares not kept) so far, and their
-/// bytes: these leave memory with their caller.
-static SHARED_READS: AtomicUsize = AtomicUsize::new(0);
-static SHARED_BYTES: AtomicUsize = AtomicUsize::new(0);
-
-/// What the external archives have read, for the memory stage log.
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ReadStats {
-    /// Entries kept for borrowed lookups by the archives open now.
-    pub kept_entries: usize,
-    pub kept_bytes: usize,
-    /// Entries read for a share alone since the page opened.
-    pub shared_reads: usize,
-    pub shared_bytes: usize,
-}
-
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-pub(crate) fn read_stats() -> ReadStats {
-    ReadStats {
-        kept_entries: KEPT_ENTRIES.load(Ordering::Relaxed),
-        kept_bytes: KEPT_BYTES.load(Ordering::Relaxed),
-        shared_reads: SHARED_READS.load(Ordering::Relaxed),
-        shared_bytes: SHARED_BYTES.load(Ordering::Relaxed),
-    }
-}
-
-/// Each entry kept since the memory stage log last took them
-/// ([`take_kept_since`]): its name as [`note_lookup`] gave it (else its id
-/// and file) and its bytes.
-static KEPT_SINCE: Mutex<Vec<(String, usize)>> = Mutex::new(Vec::new());
-
-/// A kept entry this large is logged as it is read: one file that size kept
-/// for the page's life is worth naming on its own.
-const LARGE_KEPT_ENTRY: usize = 1 << 20;
-
-std::thread_local! {
-    /// The asset name this thread looked up last (`AssetManager`'s lookups),
-    /// to name the entry a borrowed read of it then keeps. An entry whose id
-    /// is not that name's hash was read some other way and goes by its id.
-    static LAST_LOOKUP: std::cell::RefCell<String> = const {
-        std::cell::RefCell::new(String::new())
-    };
-}
-
-/// Remember `name` as the asset this thread looks up now, for naming what
-/// the read that follows keeps. Reuses one buffer: lookups are many.
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-pub(crate) fn note_lookup(name: &str) {
-    LAST_LOOKUP.with_borrow_mut(|last| {
-        last.clear();
-        last.push_str(name);
-    });
-}
-
-/// The entries kept since the last call, for one memory stage.
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct KeptSince {
-    pub entries: usize,
-    pub bytes: usize,
-    /// The largest, largest first: name and bytes.
-    pub largest: Vec<(String, usize)>,
-    /// By file extension (lower case; `?` for an entry known by its id
-    /// alone), most bytes first: extension, entries and bytes.
-    pub by_extension: Vec<(String, usize, usize)>,
-}
-
-/// What the archives kept since the last call, its `largest` the `top`
-/// largest entries, and forget them.
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-pub(crate) fn take_kept_since(top: usize) -> KeptSince {
-    let mut kept = std::mem::take(&mut *KEPT_SINCE.lock().unwrap_or_else(|p| p.into_inner()));
-    let mut since = KeptSince {
-        entries: kept.len(),
-        bytes: kept.iter().map(|(_, bytes)| bytes).sum(),
-        ..KeptSince::default()
-    };
-    let mut by_extension = std::collections::HashMap::<String, (usize, usize)>::new();
-    for (name, bytes) in &kept {
-        let extension = match name.rsplit_once('.') {
-            Some((_, extension)) if !name.starts_with("entry ") => extension.to_ascii_lowercase(),
-            _ => "?".to_owned(),
-        };
-        let total = by_extension.entry(extension).or_default();
-        total.0 += 1;
-        total.1 += bytes;
-    }
-    since.by_extension = by_extension
-        .into_iter()
-        .map(|(extension, (entries, bytes))| (extension, entries, bytes))
-        .collect();
-    since
-        .by_extension
-        .sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
-    kept.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    kept.truncate(top);
-    since.largest = kept;
-    since
-}
-
-/// Note `bytes` of `entry` of `archive` as kept now, by the name the last
-/// lookup gave when it is that entry's, and log it when it is large.
-fn note_kept(archive: &MixArchive, entry: &MixEntry, bytes: usize) {
-    let name = LAST_LOOKUP
-        .with_borrow(|last| {
-            (!last.is_empty() && crate::assets::mix_hash::mix_hash(last) == entry.id)
-                .then(|| last.clone())
-        })
-        .unwrap_or_else(|| {
-            format!(
-                "entry {:08X} of {}",
-                entry.id as u32,
-                archive
-                    .container_path
-                    .as_deref()
-                    .and_then(|path| path.file_name())
-                    .map_or_else(|| "an archive".into(), |file| file.to_string_lossy())
-            )
-        });
-    if bytes >= LARGE_KEPT_ENTRY {
-        log::info!(
-            "Archive keeps {name} ({:.1} MiB) for borrowed lookups",
-            bytes as f64 / f64::from(1 << 20)
-        );
-    }
-    KEPT_SINCE
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .push((name, bytes));
-}
-
-impl Drop for ExternalMix {
-    /// The kept entries leave memory with the archive (a theater's archives
-    /// when the next match plays another theater).
-    fn drop(&mut self) {
-        let (count, bytes) = self
-            .entries
-            .iter()
-            .filter_map(|slot| slot.get()?.as_ref())
-            .fold((0, 0), |(count, bytes), kept| {
-                (count + 1, bytes + kept.len())
-            });
-        KEPT_ENTRIES.fetch_sub(count, Ordering::Relaxed);
-        KEPT_BYTES.fetch_sub(bytes, Ordering::Relaxed);
-    }
 }
 
 impl MixArchive {
@@ -210,16 +53,8 @@ impl MixArchive {
         entry: &MixEntry,
     ) -> Option<&'a [u8]> {
         let slot = external.entries.get(self.entries.element_offset(entry)?)?;
-        slot.get_or_init(|| {
-            let bytes = self.read_external_entry(external, entry);
-            if let Some(kept) = &bytes {
-                KEPT_ENTRIES.fetch_add(1, Ordering::Relaxed);
-                KEPT_BYTES.fetch_add(kept.len(), Ordering::Relaxed);
-                note_kept(self, entry, kept.len());
-            }
-            bytes
-        })
-        .as_deref()
+        slot.get_or_init(|| self.read_external_entry(external, entry))
+            .as_deref()
     }
 
     /// [`Self::get_shared_by_id`]'s bytes: the kept ones when read already,
@@ -235,15 +70,9 @@ impl MixArchive {
             return kept.clone();
         }
         let bytes = self.read_external_entry(external, entry);
-        match &bytes {
-            Some(read) => {
-                SHARED_READS.fetch_add(1, Ordering::Relaxed);
-                SHARED_BYTES.fetch_add(read.len(), Ordering::Relaxed);
-            }
-            // A failure is logged once, as for a borrowed lookup.
-            None => {
-                let _ = slot.set(None);
-            }
+        // A failure is logged once, as for a borrowed lookup.
+        if bytes.is_none() {
+            let _ = slot.set(None);
         }
         bytes
     }
@@ -300,11 +129,7 @@ impl Reread {
             return Some(SharedBytes(self.0.clone()));
         };
         match external.file.read_shared(self.0.start as u64, self.0.len) {
-            Ok(bytes) => {
-                SHARED_READS.fetch_add(1, Ordering::Relaxed);
-                SHARED_BYTES.fetch_add(bytes.len(), Ordering::Relaxed);
-                Some(SharedBytes::from(bytes))
-            }
+            Ok(bytes) => Some(SharedBytes::from(bytes)),
             Err(error) => {
                 log::warn!(
                     "Cannot read {} bytes at {} of an archive again: {error}",
@@ -339,11 +164,7 @@ impl Reread {
         };
         let at = self.0.start.checked_add(start)?;
         match external.file.read_shared(at as u64, len) {
-            Ok(bytes) => {
-                SHARED_READS.fetch_add(1, Ordering::Relaxed);
-                SHARED_BYTES.fetch_add(bytes.len(), Ordering::Relaxed);
-                Some(SharedBytes::from(bytes))
-            }
+            Ok(bytes) => Some(SharedBytes::from(bytes)),
             Err(error) => {
                 log::warn!("Cannot read {len} bytes at {at} of an archive: {error}");
                 None
@@ -567,75 +388,6 @@ mod tests {
         assert!(MixArchive::from_bytes(short.clone()).is_err());
         let file = fake::file(short);
         assert!(MixArchive::from_external(file, 0, 10).is_err());
-    }
-
-    #[test]
-    fn kept_entries_are_counted_until_their_archive_goes() {
-        // Other tests run beside this one and count their own few bytes, so
-        // a 1 MiB entry is told apart by a margin.
-        const BIG: usize = 1 << 20;
-        const MARGIN: usize = 64 << 10;
-        let near = |value: usize, expected: usize| value.abs_diff(expected) < MARGIN;
-        let before = read_stats();
-        let (_, external) = open(archive(&[(1, &vec![7u8; BIG]), (2, &vec![8u8; BIG])]));
-        assert_eq!(external.get_by_id(1).map(<[u8]>::len), Some(BIG));
-        let kept = read_stats();
-        assert!(near(kept.kept_bytes, before.kept_bytes + BIG));
-        // A share of an unread entry is counted as read, not kept.
-        assert_eq!(
-            external.get_shared_by_id(2).map(|bytes| bytes.len()),
-            Some(BIG)
-        );
-        let shared = read_stats();
-        assert!(near(shared.kept_bytes, before.kept_bytes + BIG));
-        assert!(shared.shared_bytes >= before.shared_bytes + BIG);
-        drop(external);
-        assert!(near(read_stats().kept_bytes, before.kept_bytes));
-    }
-
-    #[test]
-    fn kept_entries_are_named_by_the_lookup_that_read_them() {
-        // The only test that takes the list: others only add to it.
-        let named = crate::assets::mix_hash::mix_hash("KEPT_NAMED.SHP");
-        // The index is sorted by signed id, as the lookup searches it.
-        let mut files = [(named, &b"named"[..]), (7, &b"by its id"[..])];
-        files.sort_by_key(|&(id, _)| id);
-        let (_, external) = open(archive(&files));
-        note_lookup("KEPT_NAMED.SHP");
-        assert!(external.get_by_id(named).is_some());
-        // The last lookup named another file: this one goes by its id.
-        assert!(external.get_by_id(7).is_some());
-        // A share is not kept, so it is not listed.
-        note_lookup("KEPT_NAMED.SHP");
-        assert!(external.get_shared_by_id(named).is_some());
-        let since = take_kept_since(usize::MAX);
-        assert!(since.largest.contains(&("KEPT_NAMED.SHP".to_owned(), 5)));
-        assert!(
-            since
-                .largest
-                .contains(&("entry 00000007 of an archive".to_owned(), 9))
-        );
-        assert!(
-            since
-                .by_extension
-                .iter()
-                .any(|(extension, ..)| extension == "shp")
-        );
-        assert!(
-            since
-                .by_extension
-                .iter()
-                .any(|(extension, ..)| extension == "?")
-        );
-        assert!(since.entries >= 2 && since.bytes >= 14);
-        // Taken once: the next stage starts empty of these.
-        let next = take_kept_since(usize::MAX);
-        assert!(
-            !next
-                .largest
-                .iter()
-                .any(|(name, _)| name == "KEPT_NAMED.SHP")
-        );
     }
 
     #[test]

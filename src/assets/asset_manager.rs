@@ -2150,10 +2150,6 @@ impl AssetManager {
     }
 
     fn lookup_asset_entry(&self, name: &str) -> Option<(&NamedArchive, i32)> {
-        // The browser build names what a borrowed read of `name` keeps in
-        // wasm memory, for the memory stage log.
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        crate::assets::mix_archive::note_lookup(name);
         if let Some((pinned, id)) = self.pinned(name) {
             return Some((&pinned.archives[*pinned.found.get(&id)?], id));
         }
@@ -2161,8 +2157,6 @@ impl AssetManager {
     }
 
     fn lookup_registered_entry(&self, name: &str) -> Option<(&NamedArchive, i32)> {
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        crate::assets::mix_archive::note_lookup(name);
         let location = self.lookup_location_for_name(name)?;
         let archive = self.archives.get(location.archive_index)?;
         Some((archive, location.entry_id))

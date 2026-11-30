@@ -71,8 +71,6 @@ mod external;
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 ))]
 pub use external::Reread;
-#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-pub(crate) use external::{note_lookup, read_stats, take_kept_since};
 
 /// MIX flags bit: file index is Blowfish-encrypted (with RSA key block).
 const FLAG_ENCRYPTED: u16 = 0x0002;
