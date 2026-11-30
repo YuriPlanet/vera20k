@@ -1911,28 +1911,12 @@ fn reveal_allocated_map_cells(
     }
 }
 
-impl Simulation {
-    /// Starts a walk over the allocated cells: the shared Reset/Next cursor
-    /// (`0x00578350`), or the explicit synthetic-fixture fallback, which claims
-    /// no native map or shared cursor without Size fields. Each cell's work
-    /// runs between two [`Self::next_allocated_map_cell_of`] steps, so it may
-    /// move the shared cursor the next step reads.
-    pub(crate) fn allocated_map_cells(&mut self, context: &UninitContext<'_>) -> AllocatedMapCells {
-        allocated_map_cells(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            &self.fog,
-            self.resolved_terrain.as_ref(),
-            &mut self.native_allocated_cell_cursor,
-            context,
-        )
-    }
-}
+impl Simulation {}
 
 /// Starts a walk over the allocated cells: the shared Reset/Next cursor
 /// (`0x00578350`), or the explicit synthetic-fixture fallback, which claims
 /// no native map or shared cursor without Size fields. Each cell's work
-/// runs between two [`Self::next_allocated_map_cell_of`] steps, so it may
+/// runs between two [`next_allocated_map_cell_of`] steps, so it may
 /// move the shared cursor the next step reads.
 pub(crate) fn allocated_map_cells(
     playfield_bounds: Option<PlayfieldBounds>,
@@ -1958,25 +1942,9 @@ pub(crate) fn allocated_map_cells(
     AllocatedMapCells::Listed(cells.into_iter())
 }
 
-impl Simulation {
-    /// The next cell of a walk [`Self::allocated_map_cells`] started.
-    pub(crate) fn next_allocated_map_cell_of(
-        &mut self,
-        walk: &mut AllocatedMapCells,
-        context: &UninitContext<'_>,
-    ) -> Option<(u16, u16)> {
-        next_allocated_map_cell_of(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.resolved_terrain.as_ref(),
-            &mut self.native_allocated_cell_cursor,
-            walk,
-            context,
-        )
-    }
-}
+impl Simulation {}
 
-/// The next cell of a walk [`Self::allocated_map_cells`] started.
+/// The next cell of a walk [`allocated_map_cells`] started.
 pub(crate) fn next_allocated_map_cell_of(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
@@ -1999,7 +1967,7 @@ pub(crate) fn next_allocated_map_cell_of(
     }
 }
 
-/// A walk over the allocated cells ([`Simulation::allocated_map_cells`]).
+/// A walk over the allocated cells ([`allocated_map_cells`]).
 pub(crate) enum AllocatedMapCells {
     /// The shared native cursor, read again at each step.
     Native,
