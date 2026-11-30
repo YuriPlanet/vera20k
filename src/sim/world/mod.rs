@@ -1217,7 +1217,7 @@ pub struct Simulation {
     /// (`allocated_map_cells`) steps it, a cell's work may move it, and a
     /// nested walk overwrites it. Scratch, not saved or hashed.
     #[serde(skip)]
-    pub(crate) native_allocated_cell_cursor:
+    pub(in crate::sim) native_allocated_cell_cursor:
         Forked<Option<crate::map::resolved_terrain::NativeAllocatedCellCursor>>,
     /// Serialized value authority for allocated real CellClass bridge bits.
     /// The derived terrain grid is skipped; load installs its pristine map

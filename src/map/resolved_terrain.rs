@@ -85,11 +85,12 @@ pub(crate) use cell_recalc::{
 };
 use cliffs::DestroyableCliffCatalog;
 pub(crate) use ice::IceTiles;
+pub(crate) use native_cell::DetachedRun;
 pub(crate) use native_cell::SavedSharedCellDummy;
 pub(crate) use native_cell::{
     CellClassProjectionView, NativeAllocatedCellCursor, NativeLocalCellCursor,
 };
-pub use native_cell::{DetachedRun, NativeCellQuery, SharedCellDummy, SharedCellDummySnapshot};
+pub use native_cell::{NativeCellQuery, SharedCellDummy, SharedCellDummySnapshot};
 use recalc_catalog::BridgeRecalcCatalog;
 pub(crate) use recalc_catalog::BridgeRecalcCatalogError;
 pub use saved_terrain::{SavedCellLandValues, SavedTerrainError, SavedTerrainTemplate};

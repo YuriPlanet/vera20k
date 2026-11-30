@@ -1911,8 +1911,6 @@ fn reveal_allocated_map_cells(
     }
 }
 
-impl Simulation {}
-
 /// Starts a walk over the allocated cells: the shared Reset/Next cursor
 /// (`0x00578350`), or the explicit synthetic-fixture fallback, which claims
 /// no native map or shared cursor without Size fields. Each cell's work
@@ -1941,8 +1939,6 @@ pub(crate) fn allocated_map_cells(
     };
     AllocatedMapCells::Listed(cells.into_iter())
 }
-
-impl Simulation {}
 
 /// The next cell of a walk [`allocated_map_cells`] started.
 pub(crate) fn next_allocated_map_cell_of(

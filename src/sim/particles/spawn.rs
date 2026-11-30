@@ -756,7 +756,7 @@ pub(crate) fn end_presenting_particles(
 }
 
 /// An open [`begin_presenting_particles`].
-#[must_use = "end it with Simulation::end_presenting_particles"]
+#[must_use = "end it with end_presenting_particles"]
 pub(crate) struct ParticlePresentation {
     /// The store's presenting state before it began.
     outer: bool,

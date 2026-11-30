@@ -113,7 +113,7 @@ thread_local! {
 /// An open [`SharedCellDummy::detach`] run of this thread. Dropping it ends
 /// the run and resumes the enclosing one, if any.
 #[must_use = "dropping the run ends it at once"]
-pub struct DetachedRun {
+pub(crate) struct DetachedRun {
     enclosing: Option<DetachedWord>,
     /// The run is this thread's: it never moves to another.
     _thread: std::marker::PhantomData<*const ()>,
@@ -663,7 +663,7 @@ impl SharedCellDummy {
     /// A [`Self::detached`] run held open until the returned value drops,
     /// for work that is several steps rather than one closure. Runs end in
     /// the reverse of the order they began.
-    pub fn detach(&self) -> DetachedRun {
+    pub(crate) fn detach(&self) -> DetachedRun {
         let run = DetachedWord {
             address: self.address(),
             word: self.state.cell.load(Ordering::Relaxed),
