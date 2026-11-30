@@ -964,6 +964,22 @@ impl App {
             displays,
         );
         dialog.set_languages(crate::i18n::choices(), crate::i18n::selected_language());
+        // VERA's Output Device list reads the devices plugged in now.
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        {
+            use crate::ui::main_menu_dialogs::options::AudioOutputChoice;
+            let (outputs, default) = crate::audio::output_health::list_outputs();
+            let choice = |output: crate::audio::output_health::OutputDevice| AudioOutputChoice {
+                id: output.id,
+                name: output.name,
+                short: output.short,
+            };
+            dialog.set_audio_outputs(
+                outputs.into_iter().map(choice).collect(),
+                default.map(choice),
+                options_profile.audio_output.clone(),
+            );
+        }
         let launch = platform.launch_window_size;
         dialog.set_launch_window_size((launch.width, launch.height));
         dialog

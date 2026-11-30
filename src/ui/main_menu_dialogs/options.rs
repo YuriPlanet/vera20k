@@ -216,6 +216,27 @@ impl GraphicsApi {
 /// OpenGL compatibility mode. Metal and the browser have one renderer each.
 pub(crate) const HAS_GRAPHICS_API: bool = cfg!(target_os = "windows");
 
+/// The Output Device list: the desktop builds pick among the system's playback
+/// devices. The browser build plays through the browser's own output.
+pub(crate) const HAS_AUDIO_OUTPUT: bool = !cfg!(all(
+    feature = "wasm",
+    target_arch = "wasm32",
+    target_os = "unknown"
+));
+
+/// One playback device the Output Device list offers, as the audio layer
+/// listed it when the page opened (`audio::output_health::list_outputs`).
+/// VERA's own data: gamemd opens one DirectSound device and offers no choice.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AudioOutputChoice {
+    /// `[VERA] AudioOutput=`'s value.
+    pub(crate) id: String,
+    /// The name the system shows, in the list's rows.
+    pub(crate) name: String,
+    /// Its short form, on the list's face, which is too narrow for most full
+    /// names.
+    pub(crate) short: String,
+}
 /// A button of the dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LauncherButton {
@@ -816,6 +837,9 @@ pub(crate) enum LauncherComboId {
     /// The `[VERA] GraphicsAPI=` list: the renderer, from the next start;
     /// on the page where it chooses anything ([`HAS_GRAPHICS_API`]).
     GraphicsApi,
+    /// The `[VERA] AudioOutput=` list: the system default, or one playback
+    /// device; applied at once ([`HAS_AUDIO_OUTPUT`]).
+    AudioOutput,
 }
 
 /// The retail captions of [`LAUNCHER_LABEL_SPECS`], read from the string table
@@ -1061,6 +1085,7 @@ impl Setting {
                 LauncherCheckboxId::VSync | LauncherCheckboxId::HighRefreshRateInBattle,
             ) => HAS_VSYNC,
             Self::List(LauncherComboId::GraphicsApi) => HAS_GRAPHICS_API,
+            Self::List(LauncherComboId::AudioOutput) => HAS_AUDIO_OUTPUT,
             Self::Checkbox(LauncherCheckboxId::HdMapPreviews) => HAS_HD_MAP_PREVIEWS,
             _ => true,
         }
@@ -1191,6 +1216,7 @@ pub(crate) const ROWS: &[Row] = {
         ),
         row!(Interface, Checkbox(DetailedEvaText), "DetailedEvaText"),
         row!(Interface, Checkbox(ConvenienceHelp), "ConvenienceHelp"),
+        row!(Audio, List(AudioOutput), "AudioOutput"),
         row!(
             Audio,
             Slider(Score),
@@ -1223,7 +1249,11 @@ pub(crate) const ROWS: &[Row] = {
         // VERA's HD art switch; Display is full at 640x480.
         row!(General, List(HdLook), "HdLook"),
         row!(General, Checkbox(YrOriginalStyle), "YrOriginalStyle"),
-        row!(General, Checkbox(RenderInterpolation), "RenderInterpolation"),
+        row!(
+            General,
+            Checkbox(RenderInterpolation),
+            "RenderInterpolation"
+        ),
         row!(General, Checkbox(SmoothOnlineMenus), "SmoothOnlineMenus"),
         row!(General, Checkbox(HdMapPreviews), "HdMapPreviews"),
         row!(General, Checkbox(VeraIcon), "VeraIcon"),
@@ -1357,6 +1387,9 @@ pub(crate) enum LauncherOptionsEvent {
     /// The HD art list's pick, applied to the next frame.
     HdLookSelected(HdLook),
     DisplaySelected(DisplayTarget),
+    /// The Output Device list's pick: a device id, empty for the system
+    /// default. Both outputs move to it at once.
+    AudioOutputSelected(String),
     /// A language tag.
     LanguageSelected(String),
     /// A VERA box's new state ([`LauncherCheckboxId::publishes`]).
@@ -1531,6 +1564,12 @@ pub(crate) struct OptionsDialogState {
     /// use. Set by [`Self::set_languages`]; empty until then.
     languages: Vec<crate::i18n::LanguageChoice>,
     language: String,
+    /// The playback devices the Output Device list offers, the system
+    /// default's name, and the saved pick (empty: the default). Set by
+    /// [`Self::set_audio_outputs`]; empty until then.
+    audio_outputs: Vec<AudioOutputChoice>,
+    audio_output_default: Option<AudioOutputChoice>,
+    audio_output: String,
     /// The size this launch opened the window at, which the Esc menu's Set
     /// Window Size button names.
     launch_window_size: (u32, u32),
@@ -1605,6 +1644,9 @@ impl OptionsDialogState {
             display,
             languages: Vec::new(),
             language: String::new(),
+            audio_outputs: Vec::new(),
+            audio_output_default: None,
+            audio_output: String::new(),
             launch_window_size: (0, 0),
             game_speed_caption: String::new(),
             game_speed_names: Vec::new(),
@@ -1628,6 +1670,61 @@ impl OptionsDialogState {
     ) {
         self.languages = languages;
         self.language = language;
+    }
+
+    /// What the Output Device list offers: the playback devices, the name of
+    /// the one the system uses by default, and the saved pick.
+    pub(crate) fn set_audio_outputs(
+        &mut self,
+        outputs: Vec<AudioOutputChoice>,
+        default: Option<AudioOutputChoice>,
+        saved: String,
+    ) {
+        self.audio_outputs = outputs;
+        self.audio_output_default = default;
+        self.audio_output = saved;
+    }
+
+    /// The Output Device list's rows, top to bottom: the system default
+    /// (empty), every device listed, then a saved device that is not
+    /// plugged in now, so the pick still shows.
+    pub(crate) fn audio_output_choices(&self) -> Vec<String> {
+        let listed = self.audio_outputs.iter().map(|output| output.id.clone());
+        let missing = (!self.audio_output.is_empty()
+            && !self
+                .audio_outputs
+                .iter()
+                .any(|output| output.id == self.audio_output))
+        .then(|| self.audio_output.clone());
+        std::iter::once(String::new())
+            .chain(listed)
+            .chain(missing)
+            .collect()
+    }
+
+    /// A row's text: `Headphones (2- G333) (Default)` for the system default
+    /// (or `System Default` when the system names none), a device by its
+    /// name, and a saved device not plugged in now as such. `short` gives the
+    /// face's shorter names.
+    pub(crate) fn audio_output_label(&self, id: &str, short: bool) -> String {
+        let name =
+            |output: &AudioOutputChoice| if short { &output.short } else { &output.name }.clone();
+        if id.is_empty() {
+            return match &self.audio_output_default {
+                Some(output) => {
+                    crate::i18n::tr_fill("VERA:AudioOutputDefault", &[("name", &name(output))])
+                }
+                None => crate::i18n::tr("VERA:AudioOutputSystemDefault"),
+            };
+        }
+        self.audio_outputs
+            .iter()
+            .find(|output| output.id == id)
+            .map_or_else(|| crate::i18n::tr("VERA:AudioOutputMissing"), name)
+    }
+
+    pub(crate) fn audio_output(&self) -> &str {
+        &self.audio_output
     }
 
     /// The size this launch opened the window at, width then height.
@@ -1805,6 +1902,8 @@ impl OptionsDialogState {
             E::HdLookSelected(look) => v.hd_look = *look,
             E::DisplaySelected(display) if *display == self.display => return,
             E::DisplaySelected(display) => self.display = display.clone(),
+            E::AudioOutputSelected(id) if *id == self.audio_output => return,
+            E::AudioOutputSelected(id) => self.audio_output = id.clone(),
             E::LanguageSelected(tag) if *tag == self.language => return,
             E::LanguageSelected(tag) => self.language = tag.clone(),
             _ => {}
@@ -2074,10 +2173,7 @@ mod tests {
         let y = rect.y + rect.h - 1;
         state.shell_mouse_down(rect.x + left + 5, y, &layout);
         assert_eq!(state.trackbar_position(id), before);
-        assert_eq!(
-            state.shell_trackbar_hold(),
-            Some((id, true))
-        );
+        assert_eq!(state.shell_trackbar_hold(), Some((id, true)));
         state.shell_mouse_move(rect.x + rect.w - 1, y - 400, &layout);
         assert_eq!(state.trackbar_position(id), 2);
         state.shell_mouse_up(rect.x + rect.w - 1, y - 400, &layout);
@@ -2589,8 +2685,8 @@ mod tests {
         assert_eq!(count(|s| matches!(s, Setting::Checkbox(_))), boxes);
         // Every slider but Game Speed and Sidebar Columns, whose slider only
         // the launcher's Enhancements page shows (`shell::launcher_pages`);
-        // these pages keep its list. All eight lists, and Graphics API where
-        // the build has it.
+        // these pages keep its list. All eight lists, and Graphics API and
+        // Output Device where the build has them.
         assert_eq!(
             count(|s| matches!(s, Setting::Slider(_))),
             LauncherTrackbarId::COUNT - 2
@@ -2598,7 +2694,7 @@ mod tests {
         assert_eq!(
             count(|s| matches!(s, Setting::List(_))),
             // HD art's list included.
-            10 + usize::from(HAS_GRAPHICS_API)
+            10 + usize::from(HAS_GRAPHICS_API) + usize::from(HAS_AUDIO_OUTPUT)
         );
         for (index, setting) in placed.iter().enumerate() {
             assert!(!placed[index + 1..].contains(setting), "{setting:?}");
