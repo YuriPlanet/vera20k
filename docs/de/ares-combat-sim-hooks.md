@@ -28,16 +28,16 @@ Dies sind die Ares 3.0-Kampf-, Simulations- und INI-Hooks des Hook-Passes 2026-1
 | `0x4444E2` | `100415E0` | BuildingClass_KickOutUnit_FindAlternateKickout | `sim::production::production_queue` |
 | `0x65DBB3` | `1003A340` | TeamTypeClass_CreateInstance_Plane | `sim::team_script_vm::reinforcements` |
 | `0x469EBA` | `1001A090` | BulletClass_DetonateAt_Splits | `sim::combat::airburst` (`ares_emit`) |
-| `0x468EB9` | `1001A7E0` | BulletClass_Fire_SplitsA | `ProjectileType::airburst_arm` (Fallleiter) |
-| `0x468FFA` | `1001A810` | BulletClass_Fire_SplitsB | dasselbe (`world_receiver` Cluster-Gate) |
+| `0x468EB9` | `1001A7E0` | BulletClass_Fire_SplitsA | `ProjectileType::airburst_arm` (impact ladder) |
+| `0x468FFA` | `1001A810` | BulletClass_Fire_SplitsB | gleich (`world_receiver` cluster gate) |
 | `0x5D7163` | `1001F220` | MPGameMode_SpawnStartingUnits_Types | `sim::scenario_bootstrap::starting_unit_candidates_for_country` |
-| `0x5D7337` | `1001F200` | MPGameMode_SpawnStartingUnits_NoInfantry | `sim::scenario_bootstrap` (Starteinheitsschleife) |
+| `0x5D7337` | `1001F200` | MPGameMode_SpawnStartingUnits_NoInfantry | `sim::scenario_bootstrap` (starting-unit loop) |
 | `0x5D6D9A` | `1001EE10` | MPGameModeClass_CreateStartingUnits_UnitCost | `sim::scenario_bootstrap::starting_unit_budget` |
-| `0x417E16` | `1004C8B0` | AircraftClass_GetActionOnObject_Dock | `Simulation::entry_click_action` (Flugzeugarm) |
+| `0x417E16` | `1004C8B0` | AircraftClass_GetActionOnObject_Dock | `Simulation::entry_click_action` (Aircraft arm) |
 | `0x4CDE64` | `1004D930` | FlyLocomotionClass_sub_4CD600_HunterSeeker_Ascent | `sim::movement::fly_height::FlyRuntime::step_height` |
 | `0x4CDF54` | `1004DA20` | FlyLocomotionClass_sub_4CD600_HunterSeeker_Descent | gleich |
 | `0x4CE85A` | `1004D8A0` | FlyLocomotionClass_UpdateLanding | `sim::world::fly_landing` (`ares_hunter_seeker_reacquire`) |
-| `0x4CCB84` | `1004D7A0` | FlyLocomotionClass_ILocomotion_Process_HunterSeeker | `sim::hunter_seeker` (`ares_hunter_seeker_process`, von `fly_process`) |
+| `0x4CCB84` | `1004D7A0` | FlyLocomotionClass_ILocomotion_Process_HunterSeeker | `sim::hunter_seeker` (`ares_hunter_seeker_process`, from `fly_process`) |
 | `0x4CD9C8` | `1004DA90` | FlyLocomotionClass_sub_4CD600_HunterSeeker_UpdateTarget | `sim::hunter_seeker` (`ares_hunter_seeker_update_target`) |
 | `0x4CF3D0` | `1004DC30` | FlyLocomotionClass_sub_4CEFB0_HunterSeeker | `sim::hunter_seeker` (`ares_hunter_seeker_height`, `_detonate`) |
 | `0x4D8D95` | `1004E050` | FootClass_UpdatePosition_HunterSeeker | `sim::movement::per_cell` (`ares_hunter_seeker_parting_strike`) |
@@ -46,16 +46,16 @@ Dies sind die Ares 3.0-Kampf-, Simulations- und INI-Hooks des Hook-Passes 2026-1
 | `0x5F4FF9` | `1004F470` | ObjectClass_Put_IsFlammable | `TerrainObjectState::joins_logic_on_unlimbo` |
 | `0x71B99E` | `1004F4E0` | TerrainClass_ReceiveDamage_ForestFire | `sim::combat::world_receiver::commit_terrain` |
 | `0x71C5D2` | `1004F4B0` | TerrainClass_Ignite_IsFlammable | `sim::terrain_fire` (`terrain_catch_fire`) |
-| `0x71C7C2` | `1004F530` | TerrainClass_Update_ForestFire | `sim::terrain_fire` (`ares_spread_forest_fire`, von `terrain_spawn`) |
-| `0x6FF5F5` | `10056E60` | TechnoClass_Fire_OtherWaves (Laserarm) | `sim::combat::world_fire` (FireAt tail); die Wellentypen in `sim::wave` |
-| `0x75FA29` | `10057080` | WaveClass_Draw_Colors | `app::presentation::fire_effects::ares_wave_blend`, jetzt auch für Laser |
-| `0x760BC2` | `10057000` | WaveClass_Draw2 | `render::terrain_surface_lines` (ein Laserpixel im Modus 11) |
+| `0x71C7C2` | `1004F530` | TerrainClass_Update_ForestFire | `sim::terrain_fire` (`ares_spread_forest_fire`, from `terrain_spawn`) |
+| `0x6FF5F5` | `10056E60` | TechnoClass_Fire_OtherWaves (laser arm) | `sim::combat::world_fire` (FireAt tail); the wave types in `sim::wave` |
+| `0x75FA29` | `10057080` | WaveClass_Draw_Colors | `app::presentation::fire_effects::ares_wave_blend`, now for lasers too |
+| `0x760BC2` | `10057000` | WaveClass_Draw2 | `render::terrain_surface_lines` (a laser pixel in mode 11) |
 | `0x760DE2` | `10057040` | WaveClass_Draw3 | gleich |
-| `0x7609E3` | `10057120` | WaveClass_Draw_NodLaser_Details | `app::presentation::fire_effects::build_weapon_wave_draws` (jeder Laser ist gezeichnet) |
-| `0x686D7F` | `1002F680` | INIClass_ReadScenario_CacheSP | `CampaignLoadingMetadata::load_text_color` (MISSIONMD `LoadScreenText.Color`, standardmäßig mit dem Präfix `SOV`/`YUR`/`TUT` des Dateinamens); Ohne MISSIONMD behält die Statik die Farbe eines früheren Szenarios in Ares, die Standardfarbe in VERA |
-| `0x642B36` | `1002F870` | ProgressScreenClass_GetLoadTextColor | `app::loading::pump`: Der Kampagnentitel und das Briefing orientieren sich an diesem Schema, sofern es existiert |
-| `0x642B91` | `1002F870` | ProgressScreenClass_GetSideColor | `NativeLoadingScreenState::resolve_player_colors`: das `LoadScreenText.Color` des Landes (frühes Lesen von `0x6847B7`) nach dem Beobachter-LightGrey-Test |
-| `0x715320` | `10041DC0` | TechnoTypeClass_LoadFromINI_EarlyReader | `WaterImage=`, einlesen `rules::native_processing::pass_techno`; seine VXL- und SHP-Zeichnungen sind in `app::presentation::instances` (`0x73B4A0`, `0x73C5FC`) |
+| `0x7609E3` | `10057120` | WaveClass_Draw_NodLaser_Details | `app::presentation::fire_effects::build_weapon_wave_draws` (every laser is drawn) |
+| `0x686D7F` | `1002F680` | INIClass_ReadScenario_CacheSP | `CampaignLoadingMetadata::load_text_color` (MISSIONMD `LoadScreenText.Color`, default by the file name's `SOV`/`YUR`/`TUT` prefix); without a MISSIONMD the static keeps an earlier scenario's colour in Ares, the stock one in VERA |
+| `0x642B36` | `1002F870` | ProgressScreenClass_GetLoadTextColor | `app::loading::pump`: the campaign title and briefing take that scheme when it exists |
+| `0x642B91` | `1002F870` | ProgressScreenClass_GetSideColor | `NativeLoadingScreenState::resolve_player_colors`: the Country's `LoadScreenText.Color` (early `0x6847B7` read) after the observer LightGrey test |
+| `0x715320` | `10041DC0` | TechnoTypeClass_LoadFromINI_EarlyReader | `WaterImage=`, read in `rules::native_processing::pass_techno`; its VXL and SHP draws are in `app::presentation::instances` (`0x73B4A0`, `0x73C5FC`) |
 
 - Flächenschaden geht durch Ares' `CellSpreadEnumerator` über das Standardband `ftol(CellSpread + 0.99)`, begrenzt auf 0x100. Für die Bänder 1..10 sind die Zellen die Bestandstabellen mit `(-1,-1)`, die vor `(1,-1)` besucht wurden; Band 11 verliert das wiederholte `(-3,11)` der Aktientabelle; Eine negative Band bringt nichts.
 - `LaserThickness=` (WeaponTypeExt `+0x64`, -1) wird gelesen. SpawnLaser nimmt es über 1. Der Ares-Arm von FireAt (`100563D0`, Haken `0x6FF4DE`) legt jetzt jede Breite fest: Der Strahl eines Gebäudes hat die Dicke oder 3 (ein unterstützter Prisma-Turm fügt dann seine Intensität hinzu), jeder andere Feuerstrahl hat die Dicke (unterstützt über 3) oder 2, unabhängig von seiner Farbe. Der Prisma-Stützbalken (`10016490`) hat eine nicht negative Dicke.
