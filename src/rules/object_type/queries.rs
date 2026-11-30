@@ -1317,13 +1317,22 @@ impl ObjectType {
             "VoiceSecondaryEliteWeaponAttack",
         ]
         .map(|key| section.and_then(|section| sounds.read_rules_reference(section, key, None)));
+        // P1 100406E0 reads up to 2047 bytes, resolves VocClass first, then
+        // accepts none/<none>. Missing or unknown values retain the prior pass.
+        self.voice_ifv_repair = crate::rules::ares_switch::not_ares_read(|| {
+            section.and_then(|section| sounds.read_ares_reference(section, "VoiceIFVRepair"))
+        });
         if crate::rules::ares_switch::ares_way() {
             self.ares_voice_repair = section
                 .and_then(|section| sounds.read_rules_reference(section, "VoiceRepair", None));
         }
     }
 
-    /// Ares `VoiceRepair`, see [`Self::ares_voice_repair`]'s field.
+    pub(crate) fn voice_ifv_repair(&self) -> Option<Option<&str>> {
+        self.voice_ifv_repair.as_ref().map(|cue| cue.as_deref())
+    }
+
+    /// The previous spelling, for Ares games without `VoiceIFVRepair`.
     pub(crate) fn ares_voice_repair(&self) -> Option<&str> {
         self.ares_voice_repair.as_deref()
     }
@@ -1501,6 +1510,7 @@ impl ObjectType {
                     .chain(overrides)
                     .filter_map(|name| name.as_deref()),
             )
+            .chain(self.voice_ifv_repair().flatten())
             .chain(airstrike_voices)
             .chain(
                 self.sequence_sounds

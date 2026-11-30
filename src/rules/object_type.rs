@@ -1002,9 +1002,10 @@ pub struct ObjectType {
     /// The same retained reader stores at713109. Capture708DC0 falls to
     /// Enter709020 for -1; registered scalars queue without a Main draw.
     voice_capture: Option<String>,
-    /// Ares TechnoTypeExt `VoiceRepair` (ValueableIdx<VocClass>, unset -1):
-    /// the attack voice of a repairing weapon (TechnoClass_SelectFiringVoice
-    /// 1004B1D0, hook 0x7090A8).
+    /// P1 TechnoTypeExt +0x1B8, VoiceIFVRepair, read at 1003F34B..1003F35C.
+    /// An explicit none still opts into the P1 firing voice fallback.
+    voice_ifv_repair: Option<Option<String>>,
+    /// The older VERA spelling, read in Ares games when VoiceIFVRepair is absent.
     ares_voice_repair: Option<String>,
     /// `PreventAttackMove=` — the type refuses attack-move orders even when it
     /// carries a real `Primary=`.

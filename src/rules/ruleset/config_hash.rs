@@ -2094,6 +2094,13 @@ impl RuleSet {
                 promotion_sounds.hash(&mut hasher);
             }
         }
+        let repair_voices = self.object_list.iter().filter_map(|object| {
+            object.voice_ifv_repair().map(|cue| ((object.category, object.id.as_str()), cue))
+        }).collect::<BTreeMap<_, _>>();
+        if !repair_voices.is_empty() {
+            b"type-ifv-repair-voice-v1".hash(&mut hasher);
+            repair_voices.hash(&mut hasher);
+        }
         self.general.voice_ifv_repair().hash(&mut hasher);
         self.general.upgrade_veteran_sound.hash(&mut hasher);
         self.general.upgrade_elite_sound.hash(&mut hasher);

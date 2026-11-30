@@ -470,6 +470,7 @@ impl ObjectType {
             voice_deploy: None,
             voice_undeploy: None,
             voice_enter: None,
+            voice_ifv_repair: None,
             ares_voice_repair: None,
             voice_capture: None,
             prevent_attack_move: section.read_bool("PreventAttackMove", false),
