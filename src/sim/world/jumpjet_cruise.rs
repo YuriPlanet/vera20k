@@ -274,7 +274,8 @@ impl JumpjetFlightHost for CruiseHost<'_> {
         );
         // A Jumpjet runs PerCell only at touchdown, so in gamemd its
         // `SensorsSight=` circle stays where it last unlimboed or landed.
-        // VERA moves it as the unit crosses cells; no other PerCell work runs
+        // VERA moves a Jumpjet unit's as it crosses cells; an object a
+        // Magnetron lifts keeps gamemd's. No other PerCell work runs
         // here.
         if cell_changed {
             self.sim.refresh_airborne_sensor_at_cell_change(
