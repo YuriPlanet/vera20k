@@ -167,13 +167,24 @@ fn admission_owner_uses_actual_sparse_contact_slots() {
     );
     assert_eq!(
         crate::sim::miner::miner_system::find_docking_bay(
-            &mut s.sim,
+            s.sim.playfield_bounds(),
+            s.sim.playfield_size_height(),
+            &mut s.sim.substrate,
+            &s.sim.interner,
+            &s.sim.production,
+            &s.sim.terrain_objects,
+            &s.sim.session,
+            &s.sim.house_alliances,
+            &mut s.sim.lifecycle_test_events,
+            &s.sim.houses,
+            s.sim.zone_grid.as_ref(),
+            s.sim.resolved_terrain.as_ref(),
+            &s.sim.ares_tunnels,
             &s.rules,
             s.miner,
             &s.rules.object("HARV").unwrap().dock,
             false,
-            false,
-            &mut crate::sim::world::FrameEffects::default(),
+            false
         ),
         Some(s.refinery),
         "the narrow scan must share the same actual-slot predicate"

@@ -84,6 +84,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
 use crate::sim::intern::StringInterner;
+use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::teleport_movement::teleport_warp_out;
@@ -339,7 +340,20 @@ impl Simulation {
                     id,
                     rules,
                 );
-                self.foot_mark_remove(id, rules, registry, &mut ctx.effects);
+                foot_mark_remove(
+                    self.playfield_bounds(),
+                    &mut self.substrate,
+                    &self.interner,
+                    &mut self.lifecycle_test_events,
+                    &mut self.zone_grid,
+                    &mut self.path_grid,
+                    &self.structure_navigation_cells,
+                    &mut self.resolved_terrain,
+                    &mut self.overlay_grid,
+                    id,
+                    rules,
+                    registry,
+                );
                 Self::teleport_warp_sound(
                     &mut self.interner,
                     &self.substrate,
@@ -520,9 +534,9 @@ impl Simulation {
             .and_then(|locomotor| locomotor.teleport_runtime())
             .and_then(|runtime| runtime.resolved_destination())
             .unwrap_or(DriveCoord { x: 0, y: 0, z: 0 });
-        self.foot_set_location_marked(id, marked, rules, registry, effects);
+        self.foot_set_location_marked(id, marked, rules, registry);
         self.set_object_height(id, 0, rules, effects);
-        self.foot_mark_put(id, rules, registry, effects);
+        self.foot_mark_put(id, rules, registry);
         marked
     }
 }

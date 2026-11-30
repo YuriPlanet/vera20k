@@ -309,7 +309,6 @@ fn non_malicious_hits_raise_no_own_building_alert() {
             super::damage::DamageState::Damaged,
             malicious,
             &rules,
-            None,
             &mut crate::sim::world::FrameEffects::default(),
         );
         assert!(ping.is_some());

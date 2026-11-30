@@ -135,3 +135,61 @@ fn the_sell_event_sells_a_unit_standing_on_a_building() {
         assert_eq!(alive, !sold);
     }
 }
+
+/// Retail rules with Ares: the SELL event refuses a unit the SellUnit cursor
+/// never offers, though a building stands in its cell: a Slave Miner
+/// (`SMIN`, `Unsellable=yes`) on a Service Depot, and a War Miner on a
+/// refinery (`NAREFN` sets no `UnitRepair=`, so no `UnitSell`). A Grizzly
+/// on the depot is sold with no radio contact: the receiver asks the
+/// building in the unit's cell.
+#[test]
+fn retail_sell_events_refuse_units_the_sell_cursor_never_offers() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = retail.rules;
+    assert!(rules.ares());
+    for (building, unit, sold) in [
+        ("GADEPT", "MTNK", true),
+        ("GADEPT", "SMIN", false),
+        ("NAREFN", "HARV", false),
+    ] {
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
+        sim.resolve_type_handles(&rules);
+        let building_id = sim
+            .spawn_object(building, "Americans", 12, 12, 0, &rules)
+            .unwrap();
+        let unit_id = sim
+            .spawn_object(unit, "Americans", 20, 12, 0, &rules)
+            .unwrap();
+        let at = crate::sim::movement::ground_pose::object_get_coords(
+            sim.substrate.entities.get(building_id).unwrap(),
+            sim.resolved_terrain.as_ref(),
+        );
+        sim.substrate
+            .entities
+            .get_mut(unit_id)
+            .unwrap()
+            .position
+            .put_location(at);
+        let owner = sim.interner.get("Americans").unwrap();
+        let before = sim.houses[&owner].economy().credits();
+        assert_eq!(
+            sim.apply_command(
+                "Americans",
+                &Command::SellBuilding { entity_id: unit_id },
+                Some(&rules)
+            ),
+            sold,
+            "{unit} on {building}"
+        );
+        assert_eq!(sim.houses[&owner].economy().credits() > before, sold);
+        let alive = sim
+            .substrate
+            .entities
+            .get(unit_id)
+            .is_some_and(|entity| entity.lifecycle.object_alive());
+        assert_eq!(alive, !sold, "{unit} on {building}");
+    }
+}

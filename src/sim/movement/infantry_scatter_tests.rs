@@ -337,14 +337,7 @@ fn forced_no_kidding_gates_match_native_walk_and_jumpjet_rows() {
             let mut sim = sim_with(man);
             let rng = sim.scenario_rng.state();
             let flags = ScatterFlags::new(flag("first_bool"), flag("second_bool"));
-            let admitted = sim
-                .infantry_scatter_admitted(
-                    1,
-                    flags,
-                    &rules,
-                    &mut crate::sim::world::FrameEffects::default(),
-                )
-                .unwrap();
+            let admitted = sim.infantry_scatter_admitted(1, flags, &rules).unwrap();
             assert_eq!(admitted, flag("gate_admitted"), "{row}");
             assert_eq!(sim.scenario_rng.state(), rng, "{row}");
             assert_eq!(
@@ -438,7 +431,6 @@ fn damage_gates_match_original_execution() {
                 1,
                 ScatterFlags::new(flag("forced", false), flag("no_kidding", false)),
                 &rules,
-                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
         assert_eq!(admitted, row["admitted"].as_bool().unwrap(), "{input}");
@@ -477,14 +469,7 @@ fn deploy_doing_head_refuses_a_human_owner_without_both_flags() {
             sim.session.set_game_mode(
                 crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
             );
-            let admitted = sim
-                .infantry_scatter_admitted(
-                    1,
-                    flags,
-                    &rules,
-                    &mut crate::sim::world::FrameEffects::default(),
-                )
-                .unwrap();
+            let admitted = sim.infantry_scatter_admitted(1, flags, &rules).unwrap();
             assert_eq!(admitted, !human, "human={human} flags={flags:?}");
         }
     }

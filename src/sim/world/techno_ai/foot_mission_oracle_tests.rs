@@ -33,10 +33,12 @@ use crate::sim::infantry::InfantryRuntime;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionTimer};
 use crate::sim::movement::ground_pose::object_distance_to;
+use crate::sim::movement::infantry_action::infantry_do_action;
 use crate::sim::movement::locomotor::{LocomotorState, MovementLayer};
 use crate::sim::occupancy::CellListInsertion;
 use crate::sim::rng::SimRng;
 use crate::sim::world::display_layers::DisplayLayer;
+use crate::sim::world::infantry_death::begin_infantry_death_sequence;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::sim_frame_upkeep::install_fixture_path_grid;
 use crate::sim::world::sim_map_services::map_size_diamond;
@@ -2226,16 +2228,35 @@ fn original_ground_fireup_stage_uses_absolute_native_frames() {
         // This direct-owner regression excludes Mission cadence/firing/launch;
         // it does not substitute a whole native AI or shot comparison.
         assert!(
-            fixture
-                .sim
-                .infantry_do_action(
-                    fixture.actor,
-                    4,
-                    false,
-                    &rules,
-                    &mut crate::sim::world::FrameEffects::default()
-                )
-                .unwrap()
+            infantry_do_action(
+                fixture.sim.playfield_bounds(),
+                fixture.sim.playfield_size_height(),
+                fixture.sim.object_placement_scope_depth(),
+                &mut fixture.sim.substrate,
+                &mut fixture.sim.interner,
+                &fixture.sim.terrain_objects,
+                &fixture.sim.session,
+                &fixture.sim.debug_tools,
+                &mut fixture.sim.scenario_rng,
+                &fixture.sim.fog,
+                &fixture.sim.house_alliances,
+                &mut fixture.sim.lifecycle_test_events,
+                &mut fixture.sim.sound_events,
+                &fixture.sim.team_script_vm,
+                &fixture.sim.houses,
+                fixture.sim.zone_grid.as_ref(),
+                &fixture.sim.path_grid,
+                &fixture.sim.resolved_terrain,
+                &fixture.sim.shared_cell_dummy,
+                fixture.sim.overlay_grid.as_ref(),
+                &fixture.sim.ares_firestorm,
+                &fixture.sim.trigger_runtime,
+                fixture.actor,
+                4,
+                false,
+                &rules
+            )
+            .unwrap()
         );
         for (index, frame) in frames.iter().enumerate() {
             fixture
@@ -2389,11 +2410,32 @@ fn dying_infantry_visits_shared_native_clock() {
         .sim
         .session
         .set_binary_frame_for_test(signed(&frame["native_frame"]) as u32);
-    fixture.sim.begin_infantry_death_sequence(
+    begin_infantry_death_sequence(
+        fixture.sim.playfield_bounds(),
+        fixture.sim.playfield_size_height(),
+        fixture.sim.object_placement_scope_depth(),
+        &mut fixture.sim.substrate,
+        &mut fixture.sim.interner,
+        &fixture.sim.terrain_objects,
+        &fixture.sim.session,
+        &fixture.sim.debug_tools,
+        &mut fixture.sim.scenario_rng,
+        &fixture.sim.fog,
+        &fixture.sim.house_alliances,
+        &mut fixture.sim.lifecycle_test_events,
+        &mut fixture.sim.sound_events,
+        &fixture.sim.team_script_vm,
+        &fixture.sim.houses,
+        fixture.sim.zone_grid.as_ref(),
+        &fixture.sim.path_grid,
+        &fixture.sim.resolved_terrain,
+        &fixture.sim.shared_cell_dummy,
+        fixture.sim.overlay_grid.as_ref(),
+        &fixture.sim.ares_firestorm,
+        &fixture.sim.trigger_runtime,
         fixture.actor,
         crate::sim::world::InfantryDeathSequence::Die1,
         &rules,
-        &mut crate::sim::world::FrameEffects::default(),
     );
     let actor = fixture
         .sim
@@ -2514,16 +2556,35 @@ fn original_do_action_restart_preserves_independent_stage_fields() {
         );
         let args = &native["input"]["args"];
         assert_eq!(args[2], 0, "{name}: original random-first-stage argument");
-        let accepted = fixture
-            .sim
-            .infantry_do_action(
-                fixture.actor,
-                signed(&args[0]),
-                args[1] != 0,
-                &rules,
-                &mut crate::sim::world::FrameEffects::default(),
-            )
-            .unwrap();
+        let accepted = infantry_do_action(
+            fixture.sim.playfield_bounds(),
+            fixture.sim.playfield_size_height(),
+            fixture.sim.object_placement_scope_depth(),
+            &mut fixture.sim.substrate,
+            &mut fixture.sim.interner,
+            &fixture.sim.terrain_objects,
+            &fixture.sim.session,
+            &fixture.sim.debug_tools,
+            &mut fixture.sim.scenario_rng,
+            &fixture.sim.fog,
+            &fixture.sim.house_alliances,
+            &mut fixture.sim.lifecycle_test_events,
+            &mut fixture.sim.sound_events,
+            &fixture.sim.team_script_vm,
+            &fixture.sim.houses,
+            fixture.sim.zone_grid.as_ref(),
+            &fixture.sim.path_grid,
+            &fixture.sim.resolved_terrain,
+            &fixture.sim.shared_cell_dummy,
+            fixture.sim.overlay_grid.as_ref(),
+            &fixture.sim.ares_firestorm,
+            &fixture.sim.trigger_runtime,
+            fixture.actor,
+            signed(&args[0]),
+            args[1] != 0,
+            &rules,
+        )
+        .unwrap();
         assert_eq!(
             u8::from(accepted),
             native["returned_al"].as_u64().unwrap() as u8,

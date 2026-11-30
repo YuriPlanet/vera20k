@@ -160,7 +160,6 @@ fn a_unit_ordered_into_a_tunnel_enters_on_arrival() {
         },
         &rules,
         None,
-        &mut FrameEffects::default(),
     );
     sim.per_cell_process(
         tank,

@@ -671,7 +671,6 @@ impl Fixture {
             },
             &self.rules,
             Some(&self.registry),
-            &mut crate::sim::world::FrameEffects::default(),
         );
         let entity = self.sim.substrate.entities.get_mut(id).unwrap();
         install_mission(entity, &native["engineer"]);
@@ -1020,13 +1019,9 @@ fn original_engineer_receiver_terminal_branches_return_before_foot_tail() {
         for (index, arrival) in route["arrivals"].as_array().unwrap().iter().enumerate() {
             let head = fixture.prepare_paid_arrival(index, &arrival["before"]);
             let id = fixture.engineers[index];
-            fixture.sim.run_walk_boundary(
-                id,
-                head,
-                &fixture.rules,
-                Some(&fixture.registry),
-                &mut crate::sim::world::FrameEffects::default(),
-            );
+            fixture
+                .sim
+                .run_walk_boundary(id, head, &fixture.rules, Some(&fixture.registry));
             fixture
                 .sim
                 .substrate

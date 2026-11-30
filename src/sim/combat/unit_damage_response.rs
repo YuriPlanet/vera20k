@@ -274,7 +274,22 @@ impl Simulation {
         }
         let Some(dock) = object.dock.iter().find_map(|dock_type| {
             crate::sim::miner::miner_system::find_docking_bay_of_type(
-                self, rules, id, dock_type, effects,
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &mut self.substrate,
+                &self.interner,
+                &self.production,
+                &self.terrain_objects,
+                &self.session,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                self.resolved_terrain.as_ref(),
+                &self.ares_tunnels,
+                rules,
+                id,
+                dock_type,
             )
         }) else {
             return;

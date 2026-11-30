@@ -17,11 +17,13 @@
 //! establish their absence from externally fabricated saves or memory.
 
 use crate::rules::ruleset::RuleSet;
+use crate::sim::aircraft::airfield::aircraft_find_docking_bay;
 use crate::sim::combat::{ScanMission, TargetKind};
 use crate::sim::components::NavTargetRef;
 use crate::sim::mission::authority::OverridePacket;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::{motion_query, nav_target_coordinate};
+use crate::sim::world::aircraft_locomotor_move_to;
 use crate::sim::world::aircraft_nav_cell_free;
 use crate::sim::world::{ObjectAiCtx, Simulation};
 
@@ -207,8 +209,24 @@ impl PatrolHost for WorldPatrol<'_> {
             Some((self.rules, &self.sim.interner)),
         )
         .expect("live Patrol NavCom coordinate");
-        self.sim
-            .aircraft_locomotor_move_to(self.id, coord, self.rules);
+        aircraft_locomotor_move_to(
+            self.sim.playfield_bounds(),
+            self.sim.playfield_size_height(),
+            &mut self.sim.substrate,
+            &mut self.sim.interner,
+            &self.sim.terrain_objects,
+            &self.sim.session,
+            &mut self.sim.scenario_rng,
+            &mut self.sim.sound_events,
+            &self.sim.houses,
+            self.sim.zone_grid.as_ref(),
+            &self.sim.path_grid,
+            &self.sim.resolved_terrain,
+            self.sim.overlay_grid.as_ref(),
+            self.id,
+            coord,
+            self.rules,
+        );
     }
 
     fn ammo(&self) -> i32 {
@@ -222,8 +240,23 @@ impl PatrolHost for WorldPatrol<'_> {
     }
 
     fn find_dock(&mut self) -> Option<u64> {
-        self.sim
-            .aircraft_find_docking_bay(self.id, self.rules, &mut self.ctx.effects)
+        aircraft_find_docking_bay(
+            self.sim.playfield_bounds(),
+            self.sim.playfield_size_height(),
+            &mut self.sim.substrate,
+            &self.sim.interner,
+            &self.sim.production,
+            &self.sim.terrain_objects,
+            &self.sim.session,
+            &self.sim.house_alliances,
+            &mut self.sim.lifecycle_test_events,
+            &self.sim.houses,
+            self.sim.zone_grid.as_ref(),
+            self.sim.resolved_terrain.as_ref(),
+            &self.sim.ares_tunnels,
+            self.id,
+            self.rules,
+        )
     }
 
     fn greatest_threat(&mut self) -> Option<u64> {

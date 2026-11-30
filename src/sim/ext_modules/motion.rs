@@ -111,6 +111,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::ExtModules;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::foot_current_coordinate;
+use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
 use crate::sim::movement::track_process::TrackFamily;
 use crate::sim::trigger_runtime::TriggerRuntime;
@@ -399,7 +400,20 @@ impl Simulation {
             }
         }
         if marked {
-            self.foot_mark_remove(id, rules, registry, effects);
+            foot_mark_remove(
+                self.playfield_bounds(),
+                &mut self.substrate,
+                &self.interner,
+                &mut self.lifecycle_test_events,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                &mut self.overlay_grid,
+                id,
+                rules,
+                registry,
+            );
         }
         crate::sim::movement::ground_pose::foot_set_location(
             &mut self.substrate.entities,
@@ -410,7 +424,7 @@ impl Simulation {
         );
         Self::set_object_height_unmarked(&mut self.substrate, &self.resolved_terrain, id, height);
         if marked {
-            self.foot_mark_put(id, rules, registry, effects);
+            self.foot_mark_put(id, rules, registry);
         }
         let mut frame = ModuleFrame::default();
         if crossing {

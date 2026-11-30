@@ -1348,37 +1348,39 @@ fn sfx_buffer_frames(sample_rate: u32, supported: &rodio::cpal::SupportedBufferS
     }
 }
 
-/// Open the default output with [`sfx_buffer_frames`], falling back to
-/// rodio's own default sink when the device refuses that period.
+/// Open `device` (the output's target, `OutputHealth::for_choice`) with
+/// [`sfx_buffer_frames`], falling back to its own period when it refuses that
+/// one, and to rodio's opener when there is no device to name.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 fn open_sfx_sink(
     health: &crate::audio::output_health::OutputHealth,
+    device: Option<rodio::cpal::Device>,
 ) -> Result<SfxOutput, rodio::DeviceSinkError> {
-    use rodio::cpal::traits::{DeviceTrait, HostTrait};
+    use rodio::cpal::traits::DeviceTrait;
 
-    let low_latency = rodio::cpal::default_host()
-        .default_output_device()
-        .and_then(|device| {
-            let config = device.default_output_config().ok()?;
-            let frames = sfx_buffer_frames(config.sample_rate(), config.buffer_size());
-            DeviceSinkBuilder::from_device(device)
-                .ok()?
-                .with_buffer_size(rodio::cpal::BufferSize::Fixed(frames))
-                .with_error_callback(health.callback("SFX"))
-                .open_stream()
-                .inspect(|_| {
-                    log::info!(
-                        "SFX output buffer: {frames} frames at {} Hz",
-                        config.sample_rate()
-                    );
-                })
-                .map_err(|e| log::warn!("SFX low-latency output unavailable ({e}); using default"))
-                .ok()
-        });
+    let low_latency = device.clone().and_then(|device| {
+        let config = device.default_output_config().ok()?;
+        let frames = sfx_buffer_frames(config.sample_rate(), config.buffer_size());
+        DeviceSinkBuilder::from_device(device)
+            .ok()?
+            .with_buffer_size(rodio::cpal::BufferSize::Fixed(frames))
+            .with_error_callback(health.callback("SFX"))
+            .open_stream()
+            .inspect(|_| {
+                log::info!(
+                    "SFX output buffer: {frames} frames at {} Hz",
+                    config.sample_rate()
+                );
+            })
+            .map_err(|e| log::warn!("SFX low-latency output unavailable ({e}); using default"))
+            .ok()
+    });
     let mut sink = match low_latency {
         Some(sink) => Ok(sink),
-        // With no usable default device, rodio's own opener tries every other.
-        None => DeviceSinkBuilder::from_default_device()
+        // With no usable device, rodio's own opener tries every other.
+        None => device
+            .ok_or(rodio::DeviceSinkError::NoDevice)
+            .and_then(DeviceSinkBuilder::from_device)
             .and_then(|builder| {
                 builder
                     .with_error_callback(health.callback("SFX"))
@@ -1399,12 +1401,23 @@ fn open_sfx_sink() -> Result<SfxOutput, String> {
 }
 
 impl SfxPlayer {
-    /// Create a new SfxPlayer. Returns None if audio output cannot be opened.
+    /// Create a new SfxPlayer on the system default. Returns None if audio
+    /// output cannot be opened.
     pub fn new() -> Option<Self> {
+        Self::on_output("")
+    }
+
+    /// As [`Self::new`], on the device `saved` names (`[VERA] AudioOutput=`,
+    /// blank for the system default; the browser build always uses its own).
+    pub fn on_output(saved: &str) -> Option<Self> {
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        let health = crate::audio::output_health::OutputHealth::default();
+        let (health, target) = crate::audio::output_health::OutputHealth::for_choice(
+            crate::audio::output_health::parse_choice(saved),
+        );
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let _ = saved;
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        let opened = open_sfx_sink(&health);
+        let opened = open_sfx_sink(&health, target);
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         let opened = open_sfx_sink();
         let device = opened
@@ -2402,21 +2415,31 @@ impl SfxPlayer {
         self.tick_stream_volumes(now_ms);
     }
 
-    /// VERA-only: when the device went away, open the default device again.
-    /// Sounds on the dead stream would never finish, so they are stopped the
-    /// way a world change stops them; sounds asked for from here on are heard.
+    /// The Options pick (`[VERA] AudioOutput=`, blank for the system
+    /// default); the output moves at the next service pass.
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    pub(crate) fn set_output_choice(&mut self, choice: Option<rodio::cpal::DeviceId>) {
+        self.health.set_choice(choice);
+    }
+
+    /// VERA-only: when the device went away, the system default is now
+    /// another device or the player picked one, open the device the output
+    /// should be on. Sounds on the old stream would never finish, so they are
+    /// stopped the way a world change stops them; sounds asked for from here
+    /// on are heard.
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     fn reopen_lost_output(&mut self, now_ms: u64) {
         if !self.health.reopen_due(now_ms) {
             return;
         }
-        let health = crate::audio::output_health::OutputHealth::default();
-        let Ok(device) = open_sfx_sink(&health) else {
+        let (health, target) =
+            crate::audio::output_health::OutputHealth::for_choice(self.health.choice());
+        let Ok(device) = open_sfx_sink(&health, target) else {
             return;
         };
-        log::info!("SFX output reopened on the default device");
+        log::info!("SFX output reopened");
         self.clear_sound_pool();
-        // The lost device took the stream with it, held or not.
+        // The old device's stream goes with it, held or not.
         self.drop_eva_stream();
         if let Some(output) = self.taunt_player.take() {
             output.player.stop();

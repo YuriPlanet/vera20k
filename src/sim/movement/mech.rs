@@ -223,7 +223,7 @@ impl Simulation {
             crate::util::native_trig::facing_step_world_xy([current.x, current.y], facing, speed);
         let step = DriveCoord { x, y, z: current.z };
         if super::foot_path::coord_cell(current) != super::foot_path::coord_cell(step) {
-            self.run_walk_boundary(id, step, rules, registry, effects);
+            self.run_walk_boundary(id, step, rules, registry);
         } else {
             let marked = self.substrate.replace_foot_marked_byte(id, false);
             ground_pose::foot_set_location(

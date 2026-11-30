@@ -246,7 +246,6 @@ fn the_block_matches_the_original() {
             result(input["result"].as_i64().unwrap_or(1)),
             true,
             &rules,
-            None,
             &mut crate::sim::world::FrameEffects::default(),
         );
 
@@ -452,7 +451,6 @@ fn npatch_c4_demolition_alarm_reaches_the_owner() {
     sim.building_c4_alarm(
         building,
         &rules,
-        None,
         &mut crate::sim::world::FrameEffects::default(),
     );
     assert_eq!(

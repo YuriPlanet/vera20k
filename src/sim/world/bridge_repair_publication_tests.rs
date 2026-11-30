@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::sim::movement::foot_navigation_coordinate;
+use crate::sim::movement::jumpjet_movement::jumpjet_stop_moving;
 pub(super) use crate::sim::world::entry_test_fixture::{fixture, fixture_with_rules};
 use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
@@ -297,13 +298,7 @@ fn walk_boundary_relinks_current_xyz_and_leaves_the_raw_bit_on_the_head() {
         y: 15 * 256 + 64,
         z: 0,
     };
-    sim.run_walk_boundary(
-        id,
-        crossing,
-        &rules,
-        Some(&registry),
-        &mut crate::sim::world::FrameEffects::default(),
-    );
+    sim.run_walk_boundary(id, crossing, &rules, Some(&registry));
     let e = sim.substrate.entities.get(id).unwrap();
     assert_eq!(ground_pose::position_world_coord(&e.position), crossing);
     assert!(e.lifecycle.cell_marked() && e.foot_occupation_enabled());
@@ -491,13 +486,7 @@ pub(in crate::sim::world) fn ready_engineer(
         .as_mut()
         .unwrap()
         .set_walk_destination(Some(head));
-    sim.run_walk_boundary(
-        id,
-        head,
-        rules,
-        Some(registry),
-        &mut crate::sim::world::FrameEffects::default(),
-    );
+    sim.run_walk_boundary(id, head, rules, Some(registry));
     sim.substrate
         .entities
         .get_mut(id)
@@ -1695,7 +1684,7 @@ fn failed_jumpjet_stop_stock_fatal_receiver_precedes_cache_retirement() {
         "original alias/copied fatal core controls"
     );
     for row in [&rows[0], &rows[2], &rows[3], &rows[4]] {
-        let (mut sim, mut rules, registry) = fixture();
+        let (mut sim, mut rules, _) = fixture();
         rules.bridge_warheads.c4_name = "Super".into();
         let id = sim
             .spawn_object("JUMPJET", "Americans", 19, 15, 0, &rules)
@@ -1724,12 +1713,24 @@ fn failed_jumpjet_stop_stock_fatal_receiver_precedes_cache_retirement() {
             })
             .with_moving_for_test(true)
             .with_phase_for_test(1);
-        assert!(sim.jumpjet_stop_moving(
+        assert!(jumpjet_stop_moving(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.terrain_objects,
+            &mut sim.scenario_rng,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            sim.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
             id,
-            &rules,
-            Some(&registry),
-            &mut crate::sim::world::FrameEffects::default()
+            &rules
         ));
+        sim.apply_stop_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
         let e = sim.substrate.entities.get(id).unwrap();
         let state = e.locomotor.as_ref().unwrap().jumpjet_runtime().unwrap();
         assert_eq!(

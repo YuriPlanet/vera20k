@@ -276,13 +276,7 @@ fn mind_control_sound_keeps_pre_capture_house_and_original_raw_location() {
         y: 15 * 256 + 173,
         z: 47,
     };
-    sim.foot_set_location_marked(
-        victim,
-        raw,
-        &rules,
-        Some(&overlay),
-        &mut FrameEffects::default(),
-    );
+    sim.foot_set_location_marked(victim, raw, &rules, Some(&overlay));
     install_event_ingress_map(&mut sim, &rules, MIND_CONTROL_TAG_MAP);
     attach_object_trigger_tag(
         &sim.session,

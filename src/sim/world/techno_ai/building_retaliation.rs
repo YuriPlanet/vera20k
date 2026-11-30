@@ -59,7 +59,6 @@
 use super::building_missions::building_weapon0_aims;
 use super::target_scan::{can_fire_at, select_weapon};
 use crate::map::entities::EntityCategory;
-use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::combat_weapon::is_ally_by_object;
 use crate::sim::combat::damage::DamageState;
@@ -78,7 +77,6 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &RuleSet,
-        overlay_registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
         let Some(building) = self.substrate.entities.get(id) else {
@@ -106,7 +104,7 @@ impl Simulation {
             own_alert: true,
             line: crate::sim::combat::UnderAttackLine::House { allies: true },
         };
-        self.notify_house_under_attack(ping, rules, overlay_registry, effects);
+        self.notify_house_under_attack(ping, rules, effects);
     }
 
     /// The block for building `id`, alive after a hit whose ReceiveDamage
@@ -125,7 +123,6 @@ impl Simulation {
         result: DamageState,
         malicious: bool,
         rules: &RuleSet,
-        overlay_registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> Option<UnderAttackEvent> {
         // No source (`0x00442942`) or a result of 0 (`0x0044294A`).
@@ -154,7 +151,7 @@ impl Simulation {
         // NotifyUnderAttack (`0x0044297B`) ends with its House Tag raise
         // before `0x00442980` asks the source for its House.
         if let Some(ping) = ping {
-            self.notify_house_under_attack(ping, rules, overlay_registry, effects);
+            self.notify_house_under_attack(ping, rules, effects);
         }
         let Some(source_entity) = self.substrate.entities.get(source) else {
             return ping;

@@ -713,13 +713,7 @@ fn retail_unit_per_cell_removes_authored_fence_before_returning() {
         );
         crate::sim::movement::target_cell_coord(at.0, at.1, Some(&cells))
     };
-    sim.foot_set_location_marked(
-        id,
-        position,
-        rules,
-        Some(registry),
-        &mut FrameEffects::default(),
-    );
+    sim.foot_set_location_marked(id, position, rules, Some(registry));
     assert_eq!(
         sim.overlay_grid
             .as_ref()

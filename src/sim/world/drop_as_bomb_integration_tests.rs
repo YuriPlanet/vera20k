@@ -134,7 +134,7 @@ fn boarded_transport(sim: &mut Simulation, rules: &RuleSet, kind: &str) -> (u64,
 /// Supplied intact-deck scene; the ordinary Mark owner relayers the transport
 /// around its initial Location. Collapse below will use the real producer.
 fn put_on_deck(sim: &mut Simulation, rules: &RuleSet, id: u64, water: bool) {
-    sim.foot_mark_remove(id, rules, None, &mut FrameEffects::default());
+    sim.foot_mark_remove_for_test(id, rules, None);
     let terrain = sim.resolved_terrain.as_mut().unwrap();
     if water {
         // A Water tile under the deck: the Recalc(-1) the landing's
@@ -160,7 +160,7 @@ fn put_on_deck(sim: &mut Simulation, rules: &RuleSet, id: u64, water: bool) {
         z: BRIDGE_DECK_HEIGHT_LEPTONS,
         ..at
     });
-    assert!(sim.foot_mark_put(id, rules, None, &mut FrameEffects::default()));
+    assert!(sim.foot_mark_put(id, rules, None));
     assert_eq!(
         sim.substrate.occupancy.listed_layer(CELL.0, CELL.1, id),
         Some(MovementLayer::Bridge)

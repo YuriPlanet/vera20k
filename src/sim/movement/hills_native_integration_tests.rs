@@ -905,11 +905,10 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
         // Read the one marker owner between the same Mark0/Mark1 boundary
         // used by Find_Path. The subsequent live search must consume the
         // downgrade; with requested1 retained it would choose a detour.
-        assert!(sim.foot_mark_remove(
+        assert!(sim.foot_mark_remove_for_test(
             mover,
             &resources.rules,
-            Some(resources.rules.overlay_registry()),
-            &mut crate::sim::world::FrameEffects::default()
+            Some(resources.rules.overlay_registry())
         ));
         {
             let grid = path_grid_snapshot(&sim.path_grid).unwrap();
@@ -957,8 +956,7 @@ fn hills_same_type_marker_downgrade_reaches_live_foot_search_and_cleanup() {
         assert!(sim.foot_mark_put(
             mover,
             &resources.rules,
-            Some(resources.rules.overlay_registry()),
-            &mut crate::sim::world::FrameEffects::default()
+            Some(resources.rules.overlay_registry())
         ));
         let marker_flags: Vec<_> = sim
             .resolved_terrain

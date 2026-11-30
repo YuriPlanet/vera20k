@@ -172,12 +172,7 @@ fn place(sim: &mut Simulation, rules: &RuleSet, id: u64, (x, y): (i32, i32)) {
             rules.ares_form()
         ));
     }
-    assert!(sim.foot_mark_remove(
-        id,
-        rules,
-        None,
-        &mut crate::sim::world::FrameEffects::default()
-    ));
+    assert!(sim.foot_mark_remove_for_test(id, rules, None));
     let coord = crate::sim::components::DriveCoord { x, y, z: 0 };
     crate::sim::movement::ground_pose::foot_set_location(
         &mut sim.substrate.entities,
@@ -186,12 +181,7 @@ fn place(sim: &mut Simulation, rules: &RuleSet, id: u64, (x, y): (i32, i32)) {
         rules,
         &sim.interner,
     );
-    assert!(sim.foot_mark_put(
-        id,
-        rules,
-        None,
-        &mut crate::sim::world::FrameEffects::default()
-    ));
+    assert!(sim.foot_mark_put(id, rules, None));
     if infantry {
         assert!(crate::sim::world::Simulation::object_raw_receiver_at(
             &mut sim.substrate,

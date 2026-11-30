@@ -62,7 +62,6 @@ fn retail_guard_slower_center_falls_back_when_infantry_cannot_enter_water() {
     let Some(Fixture {
         sim,
         rules,
-        overlays: _,
         team,
         actors,
     }) = Fixture::new(true, true)
@@ -119,7 +118,6 @@ fn retail_guard_slower_center_weights_an_unarmed_fast_member_once() {
 struct Fixture {
     sim: Simulation,
     rules: RuleSet,
-    overlays: OverlayTypeRegistry,
     team: u64,
     actors: Vec<u64>,
 }
@@ -224,7 +222,6 @@ impl Fixture {
                 DriveCoord { x, y: 2688, z: 0 },
                 &rules,
                 Some(&overlays),
-                &mut FrameEffects::default(),
             );
         }
         let session = &mut *sim.session;
@@ -235,7 +232,6 @@ impl Fixture {
         Some(Self {
             sim,
             rules,
-            overlays,
             team,
             actors,
         })
