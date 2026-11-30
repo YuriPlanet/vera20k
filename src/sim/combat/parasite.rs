@@ -87,6 +87,7 @@ use crate::sim::rng::SimRng;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
 use crate::sim::world::house_is_human_player;
+use crate::sim::world::release_object_sight_with_context;
 use crate::sim::world::terrain_cell_level;
 use crate::sim::world::unlimbo_class_entry;
 use crate::sim::world::unregister_non_entity_object;
@@ -469,7 +470,27 @@ impl Simulation {
         // 0x0062AA51: ReReveal(0, 0, 0, 0) takes back the sight the Unlimbo
         // just opened (`0x006F6D27`): the owner stays blind until its next
         // reveal event.
-        self.release_object_sight_with_context(owner, context);
+        release_object_sight_with_context(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &mut self.substrate.discovery_follow_ups,
+            &self.interner,
+            &self.session,
+            &mut self.fog,
+            &self.house_alliances,
+            &mut self.houses,
+            &self.reveal_viewers,
+            &self.path_grid,
+            self.resolved_terrain.as_ref(),
+            &mut self.dirty_cells,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            owner,
+            context,
+        );
         self.parasite_released_owner_orders(owner, false, rules, effects);
     }
 

@@ -3,6 +3,7 @@ use super::*;
 use crate::map::entities::EntityCategory;
 use crate::sim::combat::Health;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::house_diplomacy::make_enemy;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::movement::locomotor::MovementLayer;
@@ -156,7 +157,19 @@ fn reveal_cell(sim: &mut Simulation, viewer: InternedId, cell: (u16, u16), final
         )
     };
     if let Some(notification) = notification {
-        sim.notify_cell_change(
+        notify_cell_change(
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &mut sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
             notification.cell,
             viewer,
             notification.fresh,
@@ -492,7 +505,24 @@ fn native_trigger_reveal_nearest_resident_and_diagonal_height_consumers_match_or
             put(&mut sim, id, (9, 10), input["upper"] == true);
             actors.insert(input["name"].as_str().unwrap(), id);
         }
-        sim.notify_cell_change((9, 10), player, true, UninitContext::default());
+        notify_cell_change(
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &mut sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            (9, 10),
+            player,
+            true,
+            UninitContext::default(),
+        );
         for expected in row["actors"].as_array().unwrap() {
             assert_eq!(
                 discovery(&sim, actors[expected["name"].as_str().unwrap()]),
@@ -523,7 +553,19 @@ fn native_trigger_reveal_nearest_resident_and_diagonal_height_consumers_match_or
             put(&mut sim, id, cell, false);
             actors.insert(name, id);
         }
-        sim.notify_cell_change(
+        notify_cell_change(
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &mut sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
             source,
             player,
             input["fresh"] != 0,
@@ -876,7 +918,22 @@ fn native_trigger_reveal_all_fifty_five_startup_actions_match_original_empty_res
     let ((_, calls), draws) = crate::sim::rng::trace_draws(|| {
         trace_reveal_calls(|| {
             for control in controls {
-                let returned = sim.trigger_reveal_at_waypoint(
+                let returned = trigger_reveal_at_waypoint(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.occupancy,
+                    &mut sim.substrate.entities,
+                    &mut sim.substrate.discovery_follow_ups,
+                    &sim.interner,
+                    &sim.session,
+                    &mut sim.fog,
+                    &mut sim.houses,
+                    &sim.path_grid,
+                    sim.resolved_terrain.as_ref(),
+                    &mut sim.dirty_cells,
+                    &mut sim.power_states,
+                    &sim.trigger_runtime,
                     control["value"].as_i64().unwrap() as i32,
                     UninitContext::new(&rules),
                 );
@@ -1333,7 +1390,24 @@ fn edge_updates_with_callbacks() -> Vec<Value> {
                     ])
                 };
                 log.push(seen(sim, false));
-                sim.notify_cell_change(change.cell, viewer, change.fresh, UninitContext::default());
+                notify_cell_change(
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.occupancy,
+                    &mut sim.substrate.entities,
+                    &mut sim.substrate.discovery_follow_ups,
+                    &sim.interner,
+                    &sim.session,
+                    &mut sim.fog,
+                    &mut sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    &mut sim.dirty_cells,
+                    &mut sim.power_states,
+                    &sim.trigger_runtime,
+                    change.cell,
+                    viewer,
+                    change.fresh,
+                    UninitContext::default(),
+                );
                 if count % 3 == 0 {
                     for step in 0..3 {
                         let cell = walk[(count * 37 + step * 61) % walk.len()];
@@ -1349,7 +1423,19 @@ fn edge_updates_with_callbacks() -> Vec<Value> {
                             UninitContext::default(),
                             &mut |sim, change, _| {
                                 log.push(json!([change.cell, change.fresh, true]));
-                                sim.notify_cell_change(
+                                notify_cell_change(
+                                    sim.object_placement_scope_depth(),
+                                    &sim.substrate.occupancy,
+                                    &mut sim.substrate.entities,
+                                    &mut sim.substrate.discovery_follow_ups,
+                                    &sim.interner,
+                                    &sim.session,
+                                    &mut sim.fog,
+                                    &mut sim.houses,
+                                    sim.resolved_terrain.as_ref(),
+                                    &mut sim.dirty_cells,
+                                    &mut sim.power_states,
+                                    &sim.trigger_runtime,
                                     change.cell,
                                     nested,
                                     change.fresh,
@@ -1714,7 +1800,29 @@ fn a_sight_discovery_runs_the_discovered_tags_create_crate_action() {
     // It arrives four cells from the enemy (E1 Sight=5).
     let entity = sim.substrate.entities.get_mut(scout).unwrap();
     entity.position.set_rx_for_test(16);
-    sim.refresh_object_sight(scout, &rules, 0, &mut FrameEffects::default());
+    refresh_object_sight(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        scout,
+        &rules,
+        0,
+        &mut FrameEffects::default(),
+    );
 
     assert!(techno_discovered_by_viewer(
         &sim.substrate.entities,
@@ -1915,7 +2023,26 @@ fn no_edge_make_enemy_matches_native_human_source_controls() {
             .unwrap()
             .set_multiplay_passive_for_test(input["passive"].as_bool().unwrap());
         let (_, calls) = trace_reveal_calls(|| {
-            sim.make_enemy(
+            make_enemy(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.session,
+                &mut sim.fog,
+                &mut sim.house_alliances,
+                &mut sim.sound_events,
+                &sim.projectiles,
+                &sim.team_script_vm,
+                &mut sim.houses,
+                &mut sim.reveal_viewers,
+                &sim.path_grid,
+                &sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.dirty_cells,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
                 computer,
                 player,
                 &rules,
@@ -1993,7 +2120,29 @@ fn initial_house_sight_matches_original_update_tail() {
         let id = sim
             .spawn_object("SCOUT", "Americans", 40, 40, 0, &rules)
             .unwrap_or_else(|| panic!("source placement refused: {input}"));
-        sim.refresh_object_sight(id, &rules, 6, &mut FrameEffects::default());
+        refresh_object_sight(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.houses,
+            &sim.reveal_viewers,
+            &sim.path_grid,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            id,
+            &rules,
+            6,
+            &mut FrameEffects::default(),
+        );
         if !input["latched"].as_bool().unwrap() {
             sim.fog.clear_sight_latch(id, player);
         }
@@ -2131,7 +2280,25 @@ fn initial_house_sight_pending_survives_snapshot_and_current_house_change() {
     *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     for consumed in [false, true] {
         if consumed {
-            sim.update_initial_house_sight(player, UninitContext::default());
+            update_initial_house_sight(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.session,
+                &mut sim.fog,
+                &sim.house_alliances,
+                &mut sim.houses,
+                &sim.reveal_viewers,
+                &sim.path_grid,
+                &sim.resolved_terrain,
+                &mut sim.dirty_cells,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
+                player,
+                UninitContext::default(),
+            );
         }
         let before = sim.state_hash();
         let bytes = GameSnapshot::save(&sim, 0, 0, "initial-house-sight", 0);
@@ -2142,21 +2309,93 @@ fn initial_house_sight_pending_survives_snapshot_and_current_house_change() {
             !consumed
         );
         assert!(restored.houses[&other].initial_sight_refresh_pending());
-        restored.update_initial_house_sight(other, UninitContext::default());
+        update_initial_house_sight(
+            restored.playfield_bounds(),
+            restored.playfield_size_height(),
+            restored.object_placement_scope_depth(),
+            &mut restored.substrate,
+            &restored.interner,
+            &restored.session,
+            &mut restored.fog,
+            &restored.house_alliances,
+            &mut restored.houses,
+            &restored.reveal_viewers,
+            &restored.path_grid,
+            &restored.resolved_terrain,
+            &mut restored.dirty_cells,
+            &mut restored.power_states,
+            &restored.trigger_runtime,
+            other,
+            UninitContext::default(),
+        );
         assert_eq!(
             restored.state_hash(),
             before,
             "nonlocal House cannot consume its flag"
         );
-        restored.update_initial_house_sight(player, UninitContext::default());
+        update_initial_house_sight(
+            restored.playfield_bounds(),
+            restored.playfield_size_height(),
+            restored.object_placement_scope_depth(),
+            &mut restored.substrate,
+            &restored.interner,
+            &restored.session,
+            &mut restored.fog,
+            &restored.house_alliances,
+            &mut restored.houses,
+            &restored.reveal_viewers,
+            &restored.path_grid,
+            &restored.resolved_terrain,
+            &mut restored.dirty_cells,
+            &mut restored.power_states,
+            &restored.trigger_runtime,
+            player,
+            UninitContext::default(),
+        );
         if !consumed {
             assert_ne!(restored.state_hash(), before, "pending flag is hashed");
         }
         restored.session.set_current_house_for_test(Some(other));
-        restored.update_initial_house_sight(other, UninitContext::default());
+        update_initial_house_sight(
+            restored.playfield_bounds(),
+            restored.playfield_size_height(),
+            restored.object_placement_scope_depth(),
+            &mut restored.substrate,
+            &restored.interner,
+            &restored.session,
+            &mut restored.fog,
+            &restored.house_alliances,
+            &mut restored.houses,
+            &restored.reveal_viewers,
+            &restored.path_grid,
+            &restored.resolved_terrain,
+            &mut restored.dirty_cells,
+            &mut restored.power_states,
+            &restored.trigger_runtime,
+            other,
+            UninitContext::default(),
+        );
         assert!(!restored.houses[&other].initial_sight_refresh_pending());
         let after = restored.state_hash();
-        restored.update_initial_house_sight(other, UninitContext::default());
+        update_initial_house_sight(
+            restored.playfield_bounds(),
+            restored.playfield_size_height(),
+            restored.object_placement_scope_depth(),
+            &mut restored.substrate,
+            &restored.interner,
+            &restored.session,
+            &mut restored.fog,
+            &restored.house_alliances,
+            &mut restored.houses,
+            &restored.reveal_viewers,
+            &restored.path_grid,
+            &restored.resolved_terrain,
+            &mut restored.dirty_cells,
+            &mut restored.power_states,
+            &restored.trigger_runtime,
+            other,
+            UninitContext::default(),
+        );
         assert_eq!(restored.state_hash(), after, "repeat is inert");
     }
 }
@@ -2187,7 +2426,30 @@ fn a_rejected_owner_still_enters_the_client_map_once() {
         .spawn_object("TANK", "Enemy", 8, 8, 0, &rules)
         .expect("the computer house's tank");
     let ((), trace) = trace_reveal_calls(|| {
-        sim.reveal_uncached_object_sight(id, false, false, None, UninitContext::new(&rules));
+        reveal_uncached_object_sight(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.houses,
+            &mut sim.reveal_viewers,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            id,
+            false,
+            false,
+            None,
+            UninitContext::new(&rules),
+        );
     });
     assert_eq!(trace.map_calls, 1, "the rejected call still happens");
     assert!(trace.notifications.is_empty(), "and writes no cell");
@@ -2238,7 +2500,29 @@ fn an_arrival_reads_the_reveal_settings_once() {
     let (mut sim, rules, _, theirs, ours) = arrival_scene();
     for id in [theirs, ours] {
         let ((), trace) = trace_reveal_calls(|| {
-            sim.refresh_object_sight(id, &rules, 0, &mut FrameEffects::default());
+            refresh_object_sight(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &mut sim.substrate.discovery_follow_ups,
+                &sim.interner,
+                &sim.session,
+                &mut sim.fog,
+                &sim.house_alliances,
+                &mut sim.houses,
+                &sim.reveal_viewers,
+                &sim.path_grid,
+                sim.resolved_terrain.as_ref(),
+                &mut sim.dirty_cells,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
+                id,
+                &rules,
+                0,
+                &mut FrameEffects::default(),
+            );
         });
         assert_eq!(trace.settings_reads, 1);
     }
@@ -2252,7 +2536,29 @@ fn an_arrival_derives_a_footprint_only_for_an_admitting_map() {
     let (mut sim, rules, player, theirs, ours) = arrival_scene();
     for (id, footprints) in [(theirs, 0), (ours, 1)] {
         let ((), trace) = trace_reveal_calls(|| {
-            sim.refresh_object_sight(id, &rules, 0, &mut FrameEffects::default());
+            refresh_object_sight(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &mut sim.substrate.discovery_follow_ups,
+                &sim.interner,
+                &sim.session,
+                &mut sim.fog,
+                &sim.house_alliances,
+                &mut sim.houses,
+                &sim.reveal_viewers,
+                &sim.path_grid,
+                sim.resolved_terrain.as_ref(),
+                &mut sim.dirty_cells,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
+                id,
+                &rules,
+                0,
+                &mut FrameEffects::default(),
+            );
         });
         assert_eq!(trace.footprints, footprints);
         let source = sim.fog.source_sight(id, player).expect("a published cache");

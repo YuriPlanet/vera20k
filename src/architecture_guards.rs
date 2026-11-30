@@ -631,13 +631,15 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/world/fog_objects.rs", 1),
                 ("sim/world/gap_generator.rs", 1),
                 ("sim/world/house_defeat.rs", 8),
+                ("sim/world/house_sight.rs", 3),
                 ("sim/world/jumpjet_cruise.rs", 1),
                 ("sim/world/lifecycle/discovery.rs", 5),
                 ("sim/world/lifecycle/limbo.rs", 1),
                 ("sim/world/lifecycle/reveal.rs", 1),
+                ("sim/world/object_sight.rs", 4),
                 ("sim/world/object_turn.rs", 1),
                 ("sim/world/planning.rs", 2),
-                ("sim/world/shroud_refresh.rs", 20),
+                ("sim/world/shroud_refresh.rs", 13),
                 ("sim/world/sim_combat_commit.rs", 1),
                 ("sim/world/sim_frame_upkeep.rs", 1),
                 ("sim/world/sim_house_ownership.rs", 3),
@@ -720,11 +722,12 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/world/fly_process.rs", 2),
                 // The client boundaries' view (`ClientWorld`).
                 ("sim/world/frame_effects.rs", 2),
+                ("sim/world/house_sight.rs", 1),
                 ("sim/world/lifecycle/detach.rs", 2),
                 // The re-export of the converted function.
                 ("sim/world/mod.rs", 1),
                 ("sim/world/planning.rs", 2),
-                ("sim/world/shroud_refresh.rs", 3),
+                ("sim/world/shroud_refresh.rs", 2),
                 ("sim/world/techno_ai/common_body.rs", 2),
                 // Native Techno control/active checks and the infiltrate cue.
                 ("sim/world/world_orders.rs", 5),
@@ -1535,7 +1538,7 @@ const MAX_PASS_OWNERS: usize = 24;
 /// data what it wants done to what it does not own, and that owner applies it
 /// afterwards), callback given its owners or pin narrowed takes functions off
 /// this count, which only falls.
-const KNOT_COUNT: usize = 1_326;
+const KNOT_COUNT: usize = 1_283;
 
 /// A function in the production sim sources that takes the world: `&self` or
 /// `&mut self` of `Simulation`, a `Simulation` parameter, or a method of a

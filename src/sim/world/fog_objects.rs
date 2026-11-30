@@ -403,18 +403,98 @@ mod tests {
         let (mut sim, mut rules, _) = world();
         sim.session.set_binary_frame_for_test(7);
         let initial = sim.session.shroud_growth_timer();
-        sim.tick_shroud_growth(UninitContext::new(&rules));
+        crate::sim::world::shroud_refresh::tick_shroud_growth(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.display,
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &mut sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.houses,
+            &mut sim.reveal_viewers,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            UninitContext::new(&rules),
+        );
         assert_eq!(sim.session.shroud_growth_timer(), initial);
         rules.general.shroud_grow = true;
         rules.general.shroud_rate = crate::util::native_x87::NativeF64Bits::POSITIVE_ZERO;
-        sim.tick_shroud_growth(UninitContext::new(&rules));
+        crate::sim::world::shroud_refresh::tick_shroud_growth(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.display,
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &mut sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.houses,
+            &mut sim.reveal_viewers,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            UninitContext::new(&rules),
+        );
         assert_eq!(sim.session.shroud_growth_timer(), initial);
         rules.general.shroud_rate =
             crate::util::native_x87::NativeF64Bits::from_bits(f64::NAN.to_bits());
-        sim.tick_shroud_growth(UninitContext::new(&rules));
+        crate::sim::world::shroud_refresh::tick_shroud_growth(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.display,
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &mut sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.houses,
+            &mut sim.reveal_viewers,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            UninitContext::new(&rules),
+        );
         assert_eq!(sim.session.shroud_growth_timer(), initial);
         rules.general.shroud_rate = crate::rules::ruleset::default_shroud_rate();
-        sim.tick_shroud_growth(UninitContext::new(&rules));
+        crate::sim::world::shroud_refresh::tick_shroud_growth(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.display,
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &mut sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.houses,
+            &mut sim.reveal_viewers,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            UninitContext::new(&rules),
+        );
         assert_eq!(
             sim.session.shroud_growth_timer(),
             crate::sim::timer::CdTimer::started(7, 3600)

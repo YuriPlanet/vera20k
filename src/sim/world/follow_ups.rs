@@ -11,12 +11,14 @@ use crate::sim::anim_class::AnimFollowUp;
 use crate::sim::intern::InternedId;
 
 use super::{FrameEffects, Simulation};
+use crate::sim::anim_class::AnimStore;
 
 /// What a new discovery leaves for the world when its caller is the sight
 /// walk's cell notification or a Foot's cell entry
-/// ([`Simulation::leave_techno_discovery`]); a caller holding the whole world
-/// runs it at once ([`Simulation::discover_techno`]). gamemd runs both inside
-/// DiscoveredBy (`TechnoClass 0x006F4960`, Building `0x0044D5D0`).
+/// ([`super::lifecycle::leave_techno_discovery`]); a caller holding the
+/// whole world runs it at once ([`Simulation::discover_techno`]). gamemd
+/// runs both inside DiscoveredBy (`TechnoClass 0x006F4960`, Building
+/// `0x0044D5D0`).
 /// Sim-scale deviation: left, it runs after the turn, frame step, House,
 /// command dispatch or load-time placement that made the discovery, in the
 /// same frame. What the discovery decides (its bits, Ambush's Hunt, the power
@@ -28,7 +30,7 @@ pub(crate) enum DiscoveryFollowUp {
     /// Tag event 4 (`0x006F4A03..0x006F4A18`), which the object's Tag or a
     /// listening module was due, then the rest of the discovery as gamemd
     /// reads it after the Tag's callbacks: Ares's recheck, House `+0x1F4` and
-    /// the Building tail (`Simulation::finish_techno_discovery`).
+    /// the Building tail.
     TagEvent { id: u64, viewer: InternedId },
     /// The Grand_Opening (`0x00445F80`) the Building tail admitted, with
     /// ScenarioInit as it stood at the discovery.
@@ -68,25 +70,31 @@ enum WorldFollowUp {
     Discovery(DiscoveryFollowUp),
 }
 
+/// Whether anything waits for [`Self::apply_world_follow_ups`].
+#[inline]
+pub(crate) fn has_world_follow_ups(
+    anims: &AnimStore,
+    discovery_follow_ups: &crate::sim::world::DiscoveryFollowUps,
+) -> bool {
+    anims.has_follow_ups() || !discovery_follow_ups.is_empty()
+}
+
+/// What the anims and discoveries left, the anims' first: one store does
+/// not see the other's order.
+fn take_world_follow_ups(
+    anim_store: &mut AnimStore,
+    discovery_follow_ups: &mut crate::sim::world::DiscoveryFollowUps,
+) -> Vec<WorldFollowUp> {
+    let anims = anim_store.take_follow_ups();
+    let discoveries = discovery_follow_ups.take();
+    anims
+        .into_iter()
+        .map(WorldFollowUp::Anim)
+        .chain(discoveries.into_iter().map(WorldFollowUp::Discovery))
+        .collect()
+}
+
 impl Simulation {
-    /// Whether anything waits for [`Self::apply_world_follow_ups`].
-    #[inline]
-    pub(crate) fn has_world_follow_ups(&self) -> bool {
-        self.substrate.anims.has_follow_ups() || !self.substrate.discovery_follow_ups.is_empty()
-    }
-
-    /// What the anims and discoveries left, the anims' first: one store does
-    /// not see the other's order.
-    fn take_world_follow_ups(&mut self) -> Vec<WorldFollowUp> {
-        let anims = self.substrate.anims.take_follow_ups();
-        let discoveries = self.substrate.discovery_follow_ups.take();
-        anims
-            .into_iter()
-            .map(WorldFollowUp::Anim)
-            .chain(discoveries.into_iter().map(WorldFollowUp::Discovery))
-            .collect()
-    }
-
     /// Apply what the anims and discoveries left for the world, the anims'
     /// first (sim-scale deviation: gamemd runs each where it was made, so a
     /// discovery's tail and an anim's can come in the other order). What
@@ -98,7 +106,10 @@ impl Simulation {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) {
-        let mut pending = VecDeque::from(self.take_world_follow_ups());
+        let mut pending = VecDeque::from(take_world_follow_ups(
+            &mut self.substrate.anims,
+            &mut self.substrate.discovery_follow_ups,
+        ));
         while let Some(follow_up) = pending.pop_front() {
             match follow_up {
                 WorldFollowUp::Anim(follow_up) => {
@@ -108,7 +119,13 @@ impl Simulation {
                     self.apply_discovery_follow_up(follow_up, rules, frame_effects)
                 }
             }
-            for nested in self.take_world_follow_ups().into_iter().rev() {
+            for nested in take_world_follow_ups(
+                &mut self.substrate.anims,
+                &mut self.substrate.discovery_follow_ups,
+            )
+            .into_iter()
+            .rev()
+            {
                 pending.push_front(nested);
             }
         }

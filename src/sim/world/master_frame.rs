@@ -36,6 +36,8 @@ use crate::sim::world::lifecycle::trace_lifecycle_for_test;
 use crate::sim::world::network_commands::network_command_queues;
 use crate::sim::world::planning::prune_invalid_planning_nodes;
 use crate::sim::world::planning::publish_planning_commands;
+use crate::sim::world::shroud_refresh::tick_shroud_growth;
+use crate::sim::world::sim_frame_upkeep::refresh_fog;
 use crate::sim::world::sim_frame_upkeep::spawn_wakes_for_frame;
 use crate::sim::world::sim_map_services::natural_outcome_exit_ready;
 use crate::sim::world::sim_map_services::termination_frame_requested;
@@ -294,7 +296,7 @@ impl Simulation {
         // producers applied theirs, and none runs in the pending-delete drain
         // or outside a frame ([`Self::apply_world_follow_ups`]).
         debug_assert!(
-            !self.has_world_follow_ups(),
+            !has_world_follow_ups(&self.substrate.anims, &self.substrate.discovery_follow_ups),
             "an anim or discovery follow-up was left between frames"
         );
         // The disabled path reads no clock and does not construct a ledger.
@@ -346,7 +348,7 @@ impl Simulation {
             }
             // What the step's anims and discoveries left for the world lands
             // at the step's end ([`Self::apply_world_follow_ups`]).
-            if self.has_world_follow_ups() {
+            if has_world_follow_ups(&self.substrate.anims, &self.substrate.discovery_follow_ups) {
                 self.apply_world_follow_ups(inputs.rules, &mut inputs.effects);
             }
             if let (Some(clock), Some(slot)) = (frame_clock.as_mut(), step.profile_slot()) {
@@ -424,7 +426,27 @@ impl Simulation {
                 }
             }
             FrameStep::Shroud => {
-                self.tick_shroud_growth(UninitContext::new(rules).with_effects(effects));
+                tick_shroud_growth(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &self.substrate.display,
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &mut self.substrate.discovery_follow_ups,
+                    &self.interner,
+                    &mut self.session,
+                    &mut self.fog,
+                    &self.house_alliances,
+                    &mut self.houses,
+                    &mut self.reveal_viewers,
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &mut self.dirty_cells,
+                    &mut self.power_states,
+                    &self.trigger_runtime,
+                    UninitContext::new(rules).with_effects(effects),
+                );
                 // Logic55B29A/55B2AD: consume prior pending conceal at the signed
                 // pre-increment native frame boundary, before ore, Teams and live objects.
                 self.tick_pending_shroud_conceal(UninitContext::new(rules).with_effects(effects));
@@ -586,7 +608,25 @@ impl Simulation {
                     &self.houses,
                     rules,
                 );
-                self.refresh_fog(&vision_config, rules);
+                refresh_fog(
+                    self.object_placement_scope_depth(),
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &mut self.substrate.discovery_follow_ups,
+                    &self.interner,
+                    &self.session,
+                    &mut self.fog,
+                    &self.house_alliances,
+                    &mut self.houses,
+                    &mut self.reveal_viewers,
+                    &self.path_grid,
+                    self.resolved_terrain.as_ref(),
+                    &mut self.dirty_cells,
+                    &mut self.power_states,
+                    &self.trigger_runtime,
+                    &vision_config,
+                    rules,
+                );
             }
             FrameStep::TerrainNavigation => {
                 // Every class fired in its own live Logic slot (an aircraft
@@ -994,7 +1034,7 @@ impl Simulation {
         };
         // What the commands' anims and discoveries left for the world lands
         // after them ([`Self::apply_world_follow_ups`]).
-        if self.has_world_follow_ups() {
+        if has_world_follow_ups(&self.substrate.anims, &self.substrate.discovery_follow_ups) {
             self.apply_world_follow_ups(rules, effects);
         }
         let failure = match result {
@@ -1024,7 +1064,7 @@ impl Simulation {
         // step (RFC 0001 section 6g). Without modules this does nothing.
         if failure.is_none() && pass != Some(NetworkQueuePass::SkipDispatch) {
             frame.spawned_entities |= self.run_ext_module_orders(rules, effects);
-            if self.has_world_follow_ups() {
+            if has_world_follow_ups(&self.substrate.anims, &self.substrate.discovery_follow_ups) {
                 self.apply_world_follow_ups(rules, effects);
             }
         }
@@ -1095,7 +1135,7 @@ impl Simulation {
         // Every producer above applied what its anims and discoveries left for
         // the world: none is saved, so none may wait for the next frame.
         debug_assert!(
-            !self.has_world_follow_ups(),
+            !has_world_follow_ups(&self.substrate.anims, &self.substrate.discovery_follow_ups),
             "an anim or discovery follow-up outlived its frame"
         );
 

@@ -18,10 +18,13 @@ use crate::sim::ares_tiberium_storage::tiberium_gift;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::crates::CratePlacement;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::install_house_alliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::world::has_world_follow_ups;
 use crate::sim::world::house_by_country_index;
+use crate::sim::world::initialize_scenario_sight;
 use crate::sim::world::install_bridge_runtime;
 use crate::sim::world::opening_view_on_player_technos;
 use crate::sim::world::{FrameEffects, Simulation};
@@ -167,14 +170,45 @@ impl Simulation {
                 skirmish_order[2] = Some(ScenarioPostMapStep::LaunchAlliances);
             }
             crate::sim::scenario_bootstrap::apply_skirmish_launch_alliances(
-                self,
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &self.interner,
+                &mut self.terrain_objects,
+                &self.session,
+                &mut self.fog,
+                &mut self.house_alliances,
+                &mut self.houses,
+                &mut self.reveal_viewers,
+                &self.path_grid,
+                &self.resolved_terrain,
+                &mut self.dirty_cells,
+                &mut self.power_states,
+                &self.trigger_runtime,
                 descriptor.session(),
                 input.rules,
             );
         } else {
             // A map House's Allies= is read only in GameMode0 (0x006877B9).
             if self.session.campaign_mission_counter().is_none() && !uses_launch_houses {
-                self.install_house_alliances(
+                install_house_alliances(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &self.interner,
+                    &mut self.terrain_objects,
+                    &self.session,
+                    &mut self.fog,
+                    &mut self.house_alliances,
+                    &mut self.houses,
+                    &mut self.reveal_viewers,
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &mut self.dirty_cells,
+                    &mut self.power_states,
+                    &self.trigger_runtime,
                     crate::sim::house_diplomacy::HouseAllianceAdmission::Admitted(
                         input.house_roster.alliance_map(),
                     ),
@@ -260,7 +294,24 @@ impl Simulation {
 
         // Fill_In_Data684F81..684F89: Map4ADCD0(1,0) visits mobile sources
         // before the later first-House full pass. This does not consume +24B.
-        self.initialize_scenario_sight(crate::sim::world::UninitContext::new(input.rules));
+        initialize_scenario_sight(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &mut self.fog,
+            &self.house_alliances,
+            &mut self.houses,
+            &self.reveal_viewers,
+            &self.path_grid,
+            &self.resolved_terrain,
+            &mut self.dirty_cells,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            crate::sim::world::UninitContext::new(input.rules),
+        );
 
         // Original684C30 performs586BF0 after the zone rebuilds and before its
         // particle/twinkle tail. This command is fresh-load-only: restore writes
@@ -327,7 +378,7 @@ impl Simulation {
         // What the scenario's load-time anims and discoveries left for the
         // world lands before its first frame
         // (`Simulation::apply_world_follow_ups`); none is saved.
-        if self.has_world_follow_ups() {
+        if has_world_follow_ups(&self.substrate.anims, &self.substrate.discovery_follow_ups) {
             self.apply_world_follow_ups(
                 input.rules,
                 &mut crate::sim::world::FrameEffects::default(),

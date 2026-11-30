@@ -14,9 +14,15 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::waypoints::Waypoint;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::ext_modules::seat_mod_ai_houses;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::house_diplomacy::install_house_alliances;
 use crate::sim::house_state::{HouseDifficulty, HouseState};
 use crate::sim::intern::StringInterner;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::power_system::PowerStates;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::scenario_bootstrap::assign_native_battle_starts;
 #[cfg(any(test, feature = "test-support"))]
@@ -24,6 +30,11 @@ use crate::sim::scenario_bootstrap::assign_native_cooperative_starts;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::scenario_bootstrap::gather_native_start_positions;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
+use crate::sim::vision::RevealViewers;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use crate::sim::world::install_network_timing;
 use crate::sim::world::install_wol_start;
@@ -388,13 +399,44 @@ fn install_shared_house_sources(
 /// launch (`0x004F9C1F..0x004F9C28`), so Paranoid gives each computer one
 /// anger point per human allying; VERA installs the graph without it.
 pub(crate) fn apply_skirmish_launch_alliances(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    scenario_session: &ScenarioSession,
+    fog: &mut FogState,
+    alliances: &mut HouseAlliances,
+    houses: &mut crate::sim::houses::Houses,
+    reveal_viewers: &mut RevealViewers,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
     session: &SkirmishLaunchSession,
     rules: &RuleSet,
 ) {
     let slots = normalized_launch_slots(session);
-    let rule_policy = sim.session.rule_policy();
-    sim.install_house_alliances(
+    let rule_policy = scenario_session.rule_policy();
+    install_house_alliances(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        scenario_session,
+        fog,
+        alliances,
+        houses,
+        reveal_viewers,
+        path_grid_slot,
+        resolved_terrain,
+        dirty_cells,
+        power_states,
+        triggers,
         crate::sim::house_diplomacy::HouseAllianceAdmission::Admitted(launch_alliance_map(
             &slots,
             rule_policy,

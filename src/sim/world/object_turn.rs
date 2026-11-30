@@ -21,12 +21,14 @@ use crate::sim::movement::teleport_movement::teleport_warp_out;
 use crate::sim::movement::{self, teleport_movement};
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::world::crash::aircraft_crash_smoke;
+use crate::sim::world::follow_ups::has_world_follow_ups;
 use crate::sim::world::idle_sleep::sleep_after_turn;
 use crate::sim::world::lifecycle::lose_projectile_targets;
 use crate::sim::world::playfield_membership::promote_balloon_playfield_membership_before_process;
 #[cfg(debug_assertions)]
 use crate::sim::world::quiet_units::check_quiet;
 use crate::sim::world::shroud_refresh::fog_viewers;
+use crate::sim::world::shroud_refresh::refresh_high_flying_sight_before_process;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::sim_frame_upkeep::install_fixture_path_grid;
 use crate::sim::world::sim_house_ownership::owner_is_human;
@@ -1343,7 +1345,7 @@ fn visit_live_object(
     // What the turn's anims and discoveries left for the world lands at the
     // end of the turn, before its sleep is asked
     // ([`Simulation::apply_world_follow_ups`]).
-    if sim.has_world_follow_ups() {
+    if has_world_follow_ups(&sim.substrate.anims, &sim.substrate.discovery_follow_ups) {
         sim.apply_world_follow_ups(rules, &mut object_ctx.effects);
     }
     if let Some(check) = check {
@@ -1592,7 +1594,28 @@ impl Simulation {
                 stable_id,
                 rules,
             );
-            sim.refresh_high_flying_sight_before_process(stable_id, rules, &mut object_ctx.effects);
+            refresh_high_flying_sight_before_process(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &mut sim.substrate.discovery_follow_ups,
+                &sim.interner,
+                &sim.session,
+                &mut sim.fog,
+                &sim.house_alliances,
+                &mut sim.houses,
+                &mut sim.reveal_viewers,
+                &sim.path_grid,
+                &sim.resolved_terrain,
+                &mut sim.dirty_cells,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
+                stable_id,
+                rules,
+                &mut object_ctx.effects,
+            );
             sim.dispatch_airborne_cell_tag_event(
                 stable_id,
                 super::UninitContext::new(rules).with_effects(&mut object_ctx.effects),

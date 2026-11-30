@@ -72,7 +72,31 @@ fn the_launch_matches_native() {
             .unwrap()
             .is_ready = charged;
         OBSERVED.set(Some(Vec::new()));
-        let launched = launch(&mut sim, &rules, owner, target.0, target.1, sw_type);
+        let launched = launch(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.sound_events,
+            &mut sim.houses,
+            &sim.reveal_viewers,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.super_weapons,
+            &sim.trigger_runtime,
+            &rules,
+            owner,
+            target.0,
+            target.1,
+            sw_type,
+        );
         let observed = OBSERVED.take().unwrap();
         assert_eq!(launched, charged, "{row}");
 

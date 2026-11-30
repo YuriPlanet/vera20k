@@ -24,6 +24,7 @@ use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::NavTargetRef;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_threat::spatial_threat_at_per_cell;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::lifecycle_request::{LifecycleRequest, UninitReason};
 use crate::sim::mission::authority::LiveReadyInputProvider;
@@ -32,12 +33,15 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::foot_range_stop::foot_per_cell_range_stop;
 use crate::sim::movement::track_host::track_survives;
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::power_system::PowerStates;
 use crate::sim::radio::{self, RadioMessage, RadioPayload};
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::team_script_vm::member_team_is_moving_outside_playfield;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::DiscoveryFollowUps;
 use crate::sim::world::apply_wall_damage;
 use crate::sim::world::cell_overlay;
 use crate::sim::world::deselect_over_player_shroud;
@@ -45,7 +49,9 @@ use crate::sim::world::each_represented_player_map;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::foot_can_enter;
 use crate::sim::world::house_return_cell;
+use crate::sim::world::lifecycle::leave_techno_discovery;
 use crate::sim::world::promote_entity_playfield_membership_after_move;
+use crate::sim::world::refresh_object_sight;
 use crate::sim::world::refresh_object_sight_border;
 use crate::sim::world::represented_player_maps;
 use crate::sim::world::techno_discovered_by_viewer;
@@ -501,7 +507,29 @@ impl Simulation {
         // that `MapClass::Resize` (`0x00565C10`) allocates cells over, so no
         // arrival in a real cell fails it.
         if reason == PerCellReason::Arrival && per_cell_owner_alive(&self.substrate.entities, id) {
-            self.refresh_object_sight(id, rules, 0, effects);
+            refresh_object_sight(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &mut self.substrate.discovery_follow_ups,
+                &self.interner,
+                &self.session,
+                &mut self.fog,
+                &self.house_alliances,
+                &mut self.houses,
+                &self.reveal_viewers,
+                &self.path_grid,
+                self.resolved_terrain.as_ref(),
+                &mut self.dirty_cells,
+                &mut self.power_states,
+                &self.trigger_runtime,
+                id,
+                rules,
+                0,
+                effects,
+            );
             refresh_object_sight_border(
                 &self.substrate.entities,
                 &self.session,
@@ -1322,7 +1350,29 @@ impl Simulation {
             if reason == PerCellReason::Arrival
                 && per_cell_owner_alive(&self.substrate.entities, id)
             {
-                self.refresh_object_sight(id, rules, 0, effects);
+                refresh_object_sight(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &mut self.substrate.discovery_follow_ups,
+                    &self.interner,
+                    &self.session,
+                    &mut self.fog,
+                    &self.house_alliances,
+                    &mut self.houses,
+                    &self.reveal_viewers,
+                    &self.path_grid,
+                    self.resolved_terrain.as_ref(),
+                    &mut self.dirty_cells,
+                    &mut self.power_states,
+                    &self.trigger_runtime,
+                    id,
+                    rules,
+                    0,
+                    effects,
+                );
                 refresh_object_sight_border(
                     &self.substrate.entities,
                     &self.session,
@@ -2007,7 +2057,7 @@ impl Simulation {
     /// Foot uses 0x004DC790; Aircraft retains its separate 0x0041B890 override.
     ///
     /// The Techno tail ends with the open-ground discovery
-    /// ([`Self::discover_on_open_ground_after_cell_entry`]) and the Cell's
+    /// ([`discover_on_open_ground_after_cell_entry`]) and the Cell's
     /// ActivateVeins (`0x00486920`), which acts only on the veins overlay
     /// (index 0x7E) that retail maps never place: dormant, not run.
     pub(super) fn foot_per_cell_process(
@@ -2182,50 +2232,81 @@ impl Simulation {
             id,
         );
         if let Some(cell) = cell {
-            self.discover_on_open_ground_after_cell_entry(
+            discover_on_open_ground_after_cell_entry(
+                self.object_placement_scope_depth(),
+                &mut self.substrate.entities,
+                &mut self.substrate.discovery_follow_ups,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &mut self.houses,
+                &mut self.power_states,
+                &self.trigger_runtime,
                 id,
                 cell,
                 UninitContext::new(rules).with_effects(effects),
             );
         }
     }
+}
 
-    /// The Techno tail's discovery (`0x006F5140..0x006F516C`): an object the
-    /// current house (`0x00A83D4C`) has not discovered (`+0x41B`) that enters
-    /// a Cell whose ground it has open (`CellClass+0x12C` bit `0x10`, the Cell
-    /// of its GetCoords) is DiscoveredBy that house (vt+0x198). VERA's
-    /// shroud-refresh discovery covers Cells being revealed; this covers an
-    /// object walking into ground already open.
-    fn discover_on_open_ground_after_cell_entry(
-        &mut self,
-        id: u64,
-        (rx, ry): (u16, u16),
-        context: UninitContext<'_>,
-    ) {
-        //6F5140..6F516C runs for PlayerPtr on every native client. Use
-        //each represented human's retained admission and own ground plane.
-        let due = |sim: &Self, viewer| {
-            !techno_discovered_by_viewer(
-                &sim.substrate.entities,
-                &sim.session,
-                &sim.houses,
+/// The Techno tail's discovery (`0x006F5140..0x006F516C`): an object the
+/// current house (`0x00A83D4C`) has not discovered (`+0x41B`) that enters
+/// a Cell whose ground it has open (`CellClass+0x12C` bit `0x10`, the Cell
+/// of its GetCoords) is DiscoveredBy that house (vt+0x198). VERA's
+/// shroud-refresh discovery covers Cells being revealed; this covers an
+/// object walking into ground already open.
+fn discover_on_open_ground_after_cell_entry(
+    object_placement_scope_depth: u32,
+    entities: &mut EntityStore,
+    discovery_follow_ups: &mut DiscoveryFollowUps,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &crate::sim::vision::FogState,
+    houses: &mut Houses,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    id: u64,
+    (rx, ry): (u16, u16),
+    context: UninitContext<'_>,
+) {
+    //6F5140..6F516C runs for PlayerPtr on every native client. Use
+    //each represented human's retained admission and own ground plane.
+    let due = |entities: &EntityStore,
+               session: &ScenarioSession,
+               fog: &crate::sim::vision::FogState,
+               houses: &Houses,
+               viewer| {
+        !techno_discovered_by_viewer(entities, session, houses, id, viewer)
+            && fog.is_ground_open(viewer, rx, ry)
+    };
+    // Usually no map is due; only a discovery can change the answer for
+    // a later map, so the lists the loop needs are taken only then.
+    if !each_represented_player_map(session, &*houses)
+        .any(|viewer| due(&*entities, session, fog, &*houses, viewer))
+    {
+        return;
+    }
+    for viewer in represented_player_maps(session, &*houses) {
+        if due(&*entities, session, fog, &*houses, viewer) {
+            leave_techno_discovery(
+                object_placement_scope_depth,
+                entities,
+                discovery_follow_ups,
+                interner,
+                session,
+                houses,
+                power_states,
+                triggers,
                 id,
                 viewer,
-            ) && sim.fog.is_ground_open(viewer, rx, ry)
-        };
-        // Usually no map is due; only a discovery can change the answer for
-        // a later map, so the lists the loop needs are taken only then.
-        if !each_represented_player_map(&self.session, &self.houses).any(|viewer| due(self, viewer))
-        {
-            return;
-        }
-        for viewer in represented_player_maps(&self.session, &self.houses) {
-            if due(self, viewer) {
-                self.leave_techno_discovery(id, viewer, context.rules());
-            }
+                context.rules(),
+            );
         }
     }
+}
 
+impl Simulation {
     /// The range stop (`0x004D882F..0x004D896E`): the class
     /// `Set_Destination(NULL, 1)` (vt `+0x480`), then `+0x5E0 = -1`, which
     /// runs even when the class refuses. See

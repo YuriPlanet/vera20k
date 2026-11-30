@@ -6,6 +6,7 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::house_state::HouseState;
 use crate::sim::production::ProductionCategory;
+use crate::sim::world::lifecycle::discovery::record_techno_discovery;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
 
@@ -100,7 +101,19 @@ fn reached_alternate_events_match_executed_hook_controls() {
                 // Use the common Techno body directly: Building's separate
                 //44D61A tail requests its own refresh after this body returns.
                 assert_ne!(
-                    sim.record_techno_discovery(id, other, &rules, 0),
+                    record_techno_discovery(
+                        sim.object_placement_scope_depth(),
+                        &mut sim.substrate.entities,
+                        &sim.interner,
+                        &sim.session,
+                        &mut sim.houses,
+                        &mut sim.power_states,
+                        &sim.trigger_runtime,
+                        id,
+                        other,
+                        &rules,
+                        0
+                    ),
                     super::discovery::DiscoveryOutcome::Known
                 );
             }
@@ -166,7 +179,19 @@ fn repeated_successful_discovery_does_not_repeat_the_hook() {
             .discovery
             .classify_owner(current == owner);
         assert_ne!(
-            sim.record_techno_discovery(id, viewer, &rules, 0),
+            record_techno_discovery(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &mut sim.houses,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
+                id,
+                viewer,
+                &rules,
+                0
+            ),
             super::discovery::DiscoveryOutcome::Known
         );
         assert_eq!(sim.houses[&owner].tech_recheck_pending(), rules.ares());
@@ -176,7 +201,19 @@ fn repeated_successful_discovery_does_not_repeat_the_hook() {
         );
         sim.houses.get_mut(&owner).unwrap().take_tech_recheck();
         assert_eq!(
-            sim.record_techno_discovery(id, viewer, &rules, 0),
+            record_techno_discovery(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &mut sim.houses,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
+                id,
+                viewer,
+                &rules,
+                0
+            ),
             super::discovery::DiscoveryOutcome::Known
         );
         assert!(!sim.houses[&owner].tech_recheck_pending());
@@ -224,7 +261,19 @@ fn alternate_membership_uses_actual_class_when_type_names_collide() {
         sim.substrate.entities.insert(entity);
         sim.houses.get_mut(&owner).unwrap().take_tech_recheck();
         assert_ne!(
-            sim.record_techno_discovery(id, viewer, &rules, 0),
+            record_techno_discovery(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &mut sim.houses,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
+                id,
+                viewer,
+                &rules,
+                0
+            ),
             super::discovery::DiscoveryOutcome::Known
         );
         assert_eq!(

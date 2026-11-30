@@ -48,6 +48,7 @@ use crate::sim::world::object_entry::mover_can_enter;
 use crate::sim::world::planning::planning_start_actor;
 use crate::sim::world::shroud_refresh::deselect_over_player_shroud;
 use crate::sim::world::shroud_refresh::each_represented_player_map;
+use crate::sim::world::shroud_refresh::refresh_object_sight;
 use crate::sim::world::sim_map_services::map_size_diamond;
 use crate::util::lepton::{ground_height_leptons, lepton_to_cell_packed};
 use crate::util::retail_trig::TrigTable;
@@ -659,8 +660,29 @@ impl JumpjetFlightHost for CruiseHost<'_> {
         }) {
             return false;
         }
-        self.sim
-            .refresh_object_sight(id, rules, 0, &mut self.frame_effects);
+        refresh_object_sight(
+            self.sim.playfield_bounds(),
+            self.sim.playfield_size_height(),
+            self.sim.object_placement_scope_depth(),
+            &self.sim.substrate.occupancy,
+            &mut self.sim.substrate.entities,
+            &mut self.sim.substrate.discovery_follow_ups,
+            &self.sim.interner,
+            &self.sim.session,
+            &mut self.sim.fog,
+            &self.sim.house_alliances,
+            &mut self.sim.houses,
+            &self.sim.reveal_viewers,
+            &self.sim.path_grid,
+            self.sim.resolved_terrain.as_ref(),
+            &mut self.sim.dirty_cells,
+            &mut self.sim.power_states,
+            &self.sim.trigger_runtime,
+            id,
+            rules,
+            0,
+            &mut self.frame_effects,
+        );
         let location = self.location();
         let here = self.cell_of([location[0], location[1]]);
         if self.holds_air_slot_at(here) {

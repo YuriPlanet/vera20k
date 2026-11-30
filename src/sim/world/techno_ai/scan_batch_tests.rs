@@ -4,6 +4,7 @@
 use super::*;
 use crate::sim::mission::MissionType;
 use crate::sim::scenario_session::ScenarioGameMode;
+use crate::sim::world::shroud_refresh::refresh_object_sight;
 use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
 use crate::sim::world::{FrameEffects, ObjectAiCtx};
 
@@ -34,7 +35,29 @@ fn hunting_tank_scene(rules: &RuleSet) -> (Simulation, u64) {
         &crate::sim::mission::authority::LiveReadyInputProvider { rules },
     )
     .unwrap();
-    sim.refresh_object_sight(hunter, rules, 0, &mut FrameEffects::default());
+    refresh_object_sight(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        hunter,
+        rules,
+        0,
+        &mut FrameEffects::default(),
+    );
     (sim, hunter)
 }
 
@@ -237,7 +260,29 @@ fn a_deployed_gi_rescans_live_beside_its_slots_answer() {
     let actor = sim.substrate.entities.get_mut(gi).unwrap();
     actor.mission_leaf = crate::sim::mission::leaf::MissionLeafState::infantry_raw_for_test(0, 28);
     actor.passive_scan.timer_mut_for_test().arm(100, 0);
-    sim.refresh_object_sight(gi, rules, 0, &mut FrameEffects::default());
+    refresh_object_sight(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        gi,
+        rules,
+        0,
+        &mut FrameEffects::default(),
+    );
     batch_target_scans(&mut sim.scan_batch);
     sim.answer_batched_work(rules, None);
     let slot_answer = |sim: &Simulation| {

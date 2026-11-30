@@ -347,6 +347,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::world::house_by_country_index;
+pub(crate) use actions::talk_bubble_set_object_and_frame;
 #[cfg(test)]
 use definitions::event_classification;
 #[cfg(any(test, feature = "test-support"))]

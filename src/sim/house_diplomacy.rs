@@ -62,25 +62,41 @@ use std::sync::{Arc, OnceLock};
 use crate::map::houses::{
     HouseAllianceMap, HouseRoster, is_allied_with, normalize_house_name, with_house_key,
 };
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::TargetKind;
 use crate::sim::combat::combat_weapon::is_ally_by_object;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_strategy::update_anger_nodes;
 use crate::sim::house_threat::rebuild_house_spatial_threat;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::touch_log::live_read_check_enabled;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
 use crate::sim::vision::RevealViewers;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::LogicVector;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::admit_alliance_sight;
+use crate::sim::world::close_alliance_walks;
 use crate::sim::world::house_type_is_civilian;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::local_player_defeated;
 use crate::sim::world::network_ai_alone;
+use crate::sim::world::open_alliance_walks;
+use crate::sim::world::release_alliance_sight;
 use crate::sim::world::{FrameEffects, ParanoidMaps, Simulation};
 
 /// The native ScenarioInit counter is nonzero during ReadScenarioINI's House
@@ -421,66 +437,148 @@ impl Simulation {
         admission: HouseAllianceAdmission<'_>,
         rules: &RuleSet,
     ) {
-        let alliances = match admission {
-            HouseAllianceAdmission::Admitted(alliances) => alliances,
-            HouseAllianceAdmission::ScenarioInitialization { roster } => {
-                assert!(
-                    self.entities().is_empty() && self.terrain_objects.objects().is_empty(),
-                    "ScenarioInit diplomacy precedes map objects"
-                );
-                assert!(
-                    self.session.uses_campaign_world(),
-                    "this ScenarioInit admission is the campaign map-read family"
-                );
-                assert_eq!(
-                    roster.houses.len(),
-                    self.houses.order().len(),
-                    "House ReadScenarioINI follows complete House construction"
-                );
-                roster.alliance_map()
-            }
-        };
-        let changed: Vec<_> = self
-            .houses
-            .order()
-            .iter()
-            .copied()
-            .filter(|owner| {
-                let key = normalize_house_name(self.interner.resolve(*owner));
-                self.house_alliances
-                    .as_map()
-                    .get(&key)
-                    .into_iter()
-                    .flatten()
-                    .ne(alliances.get(&key).into_iter().flatten())
-            })
-            .collect();
-        // A live install uses the same map visitor as individual writes.
-        // Campaign ScenarioInit reaches this before any Techno exists.
-        let sight_changed = !changed.is_empty();
-        let mut context = crate::sim::world::UninitContext::new(rules);
-        if sight_changed {
-            self.release_alliance_sight(context.reborrow());
-        }
-        self.house_alliances.replace(alliances);
-        self.reveal_viewers.forget();
-        for owner in changed {
-            rebuild_house_spatial_threat(
-                &self.substrate.entities,
-                &self.interner,
-                &self.session,
-                &self.house_alliances,
-                &mut self.houses,
-                self.resolved_terrain.as_ref(),
-                owner,
-                rules,
-            );
-        }
-        if sight_changed {
-            self.admit_alliance_sight(context);
-        }
+        install_house_alliances(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &self.interner,
+            &mut self.terrain_objects,
+            &self.session,
+            &mut self.fog,
+            &mut self.house_alliances,
+            &mut self.houses,
+            &mut self.reveal_viewers,
+            &self.path_grid,
+            &self.resolved_terrain,
+            &mut self.dirty_cells,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            admission,
+            rules,
+        )
     }
+}
 
+/// Existing launch diplomacy graph owner: commit its admitted graph, then
+/// rebuild only recipients whose ally bits changed, in House array order.
+/// This retains the threat dependency of4F9BB9/4FA062/4FA0D5. The fresh
+/// ScenarioInit arm precedes every Techno, so live target/anger/paranoid
+/// sight effects cannot run. Live CanAlly/EVA remain outside that bound.
+pub(crate) fn install_house_alliances(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &mut FogState,
+    house_alliances: &mut crate::sim::house_diplomacy::HouseAlliances,
+    houses: &mut Houses,
+    reveal_viewers: &mut RevealViewers,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    admission: HouseAllianceAdmission<'_>,
+    rules: &RuleSet,
+) {
+    let alliances = match admission {
+        HouseAllianceAdmission::Admitted(alliances) => alliances,
+        HouseAllianceAdmission::ScenarioInitialization { roster } => {
+            assert!(
+                substrate.entities.is_empty() && terrain_objects.objects().is_empty(),
+                "ScenarioInit diplomacy precedes map objects"
+            );
+            assert!(
+                session.uses_campaign_world(),
+                "this ScenarioInit admission is the campaign map-read family"
+            );
+            assert_eq!(
+                roster.houses.len(),
+                houses.order().len(),
+                "House ReadScenarioINI follows complete House construction"
+            );
+            roster.alliance_map()
+        }
+    };
+    let changed: Vec<_> = houses
+        .order()
+        .iter()
+        .copied()
+        .filter(|owner| {
+            let key = normalize_house_name(interner.resolve(*owner));
+            house_alliances
+                .as_map()
+                .get(&key)
+                .into_iter()
+                .flatten()
+                .ne(alliances.get(&key).into_iter().flatten())
+        })
+        .collect();
+    // A live install uses the same map visitor as individual writes.
+    // Campaign ScenarioInit reaches this before any Techno exists.
+    let sight_changed = !changed.is_empty();
+    let mut context = crate::sim::world::UninitContext::new(rules);
+    if sight_changed {
+        release_alliance_sight(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            session,
+            fog,
+            &*house_alliances,
+            houses,
+            &*reveal_viewers,
+            path_grid_slot,
+            resolved_terrain,
+            dirty_cells,
+            power_states,
+            triggers,
+            context.reborrow(),
+        );
+    }
+    house_alliances.replace(alliances);
+    reveal_viewers.forget();
+    for owner in changed {
+        rebuild_house_spatial_threat(
+            &substrate.entities,
+            interner,
+            session,
+            &*house_alliances,
+            &mut *houses,
+            resolved_terrain.as_ref(),
+            owner,
+            rules,
+        );
+    }
+    if sight_changed {
+        admit_alliance_sight(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            session,
+            fog,
+            &*house_alliances,
+            houses,
+            &*reveal_viewers,
+            path_grid_slot,
+            resolved_terrain,
+            dirty_cells,
+            power_states,
+            triggers,
+            context,
+        );
+    }
+}
+
+impl Simulation {
     /// `HouseClass::Computer_Paranoid @ 0x00501640`: each live computer house
     /// turns on every live human house and allies with every other live one.
     pub(crate) fn computer_paranoid(
@@ -536,7 +634,33 @@ impl Simulation {
                 // Itself too: CanAlly refuses it.
                 let maps = Some(&mut maps);
                 if peer.is_controlled_by_human(self.session.rule_policy()) {
-                    self.make_enemy_with(owner, other, rules, effects, false, maps);
+                    make_enemy_with(
+                        self.playfield_bounds(),
+                        self.playfield_size_height(),
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &self.interner,
+                        &self.session,
+                        &mut self.fog,
+                        &mut self.house_alliances,
+                        &mut self.sound_events,
+                        &self.projectiles,
+                        &self.team_script_vm,
+                        &mut self.houses,
+                        &mut self.reveal_viewers,
+                        &self.path_grid,
+                        &self.resolved_terrain,
+                        &self.shared_cell_dummy,
+                        &mut self.dirty_cells,
+                        &mut self.power_states,
+                        &self.trigger_runtime,
+                        owner,
+                        other,
+                        rules,
+                        effects,
+                        false,
+                        maps,
+                    );
                 } else {
                     self.make_ally_with(owner, other, rules, registry, effects, false, maps);
                 }
@@ -658,7 +782,22 @@ impl Simulation {
                 .is_some_and(|house| house.is_controlled_by_human(self.session.rule_policy()))
             && !may_drop_targets(&self.substrate.logic, &self.substrate.entities, owner);
         let edge_maps = maps_keyed_like(&self.interner, &self.houses, other);
-        let walks = self.open_alliance_walks(
+        let walks = open_alliance_walks(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &mut self.fog,
+            &self.house_alliances,
+            &mut self.houses,
+            &self.reveal_viewers,
+            &self.path_grid,
+            &self.resolved_terrain,
+            &mut self.dirty_cells,
+            &mut self.power_states,
+            &self.trigger_runtime,
             paranoid.as_deref_mut(),
             edge_maps,
             quiet,
@@ -771,7 +910,29 @@ impl Simulation {
             );
         }
         // 0x004F9F46..0x004F9F4F: both arms end in the re-admission bracket.
-        self.close_alliance_walks(walks, paranoid, context);
+        close_alliance_walks(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &mut self.fog,
+            &self.house_alliances,
+            &self.projectiles,
+            &self.team_script_vm,
+            &mut self.houses,
+            &self.reveal_viewers,
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
+            &mut self.dirty_cells,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            walks,
+            paranoid,
+            context,
+        );
     }
 }
 
@@ -806,138 +967,238 @@ fn maps_keyed_like(
         .collect()
 }
 
-impl Simulation {
-    /// `HouseClass::Make_Enemy @ 0x004F9F90`. Only the ALLY event passes
-    /// `announce` (`0x004C6E08`).
-    pub(crate) fn make_enemy(
-        &mut self,
-        owner: InternedId,
-        other: InternedId,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-        announce: bool,
-    ) {
-        self.make_enemy_with(owner, other, rules, effects, announce, None);
-    }
+/// `HouseClass::Make_Enemy @ 0x004F9F90`. Only the ALLY event passes
+/// `announce` (`0x004C6E08`).
+pub(crate) fn make_enemy(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &mut FogState,
+    alliances: &mut crate::sim::house_diplomacy::HouseAlliances,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &ProjectileStore,
+    teams: &TeamScriptVm,
+    houses: &mut Houses,
+    reveal_viewers: &mut RevealViewers,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    owner: InternedId,
+    other: InternedId,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+    announce: bool,
+) {
+    make_enemy_with(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        session,
+        fog,
+        alliances,
+        sounds,
+        projectiles,
+        teams,
+        houses,
+        reveal_viewers,
+        path_grid_slot,
+        resolved_terrain,
+        shared_cell_dummy,
+        dirty_cells,
+        power_states,
+        triggers,
+        owner,
+        other,
+        rules,
+        effects,
+        announce,
+        None,
+    );
+}
 
-    /// [`Self::make_enemy`], within a Paranoid call walking only `paranoid`'s
-    /// maps that may change.
-    fn make_enemy_with(
-        &mut self,
-        owner: InternedId,
-        other: InternedId,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-        announce: bool,
-        mut paranoid: Option<&mut ParanoidMaps>,
-    ) {
-        // The current graph/anger writes also run during initialization.
-        // Initial saved-mask stores 0x004FA03A/0x004FA0B0 share the map-INI export
-        // boundary documented by MakeAlly; they are not a second live graph.
-        let (Some(house), Some(other_house)) = (self.houses.get(&owner), self.houses.get(&other))
-        else {
-            return;
-        };
-        // 0x004F9FA9..0x004F9FC9.
-        if !self.session.rule_policy().uses_campaign_diplomacy()
-            && (other_house.multiplay_passive() || house.multiplay_passive())
-        {
-            return;
-        }
-        let mut context = crate::sim::world::UninitContext::new(rules).with_effects(effects);
-        // 0x004F9FD8. Breaking an alliance takes `other` from `owner`'s mask
-        // and may take `owner` from `other`'s.
-        let mut edge_maps = BTreeSet::new();
-        if is_ally_by_object(Some(&self.house_alliances), &self.interner, owner, other) {
-            edge_maps = maps_keyed_like(&self.interner, &self.houses, other);
-            edge_maps.extend(maps_keyed_like(&self.interner, &self.houses, owner));
-        }
-        let walks =
-            self.open_alliance_walks(paranoid.as_deref_mut(), edge_maps, true, context.reborrow());
-        // 0x004F9FDD..0x004F9FE2.
-        update_anger_nodes(
-            &mut self.houses,
-            &self.house_alliances,
-            &self.interner,
+/// [`make_enemy`], within a Paranoid call walking only `paranoid`'s
+/// maps that may change.
+fn make_enemy_with(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &mut FogState,
+    alliances: &mut crate::sim::house_diplomacy::HouseAlliances,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &ProjectileStore,
+    teams: &TeamScriptVm,
+    houses: &mut Houses,
+    reveal_viewers: &mut RevealViewers,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    owner: InternedId,
+    other: InternedId,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+    announce: bool,
+    mut paranoid: Option<&mut ParanoidMaps>,
+) {
+    // The current graph/anger writes also run during initialization.
+    // Initial saved-mask stores 0x004FA03A/0x004FA0B0 share the map-INI export
+    // boundary documented by MakeAlly; they are not a second live graph.
+    let (Some(house), Some(other_house)) = (houses.get(&owner), houses.get(&other)) else {
+        return;
+    };
+    // 0x004F9FA9..0x004F9FC9.
+    if !session.rule_policy().uses_campaign_diplomacy()
+        && (other_house.multiplay_passive() || house.multiplay_passive())
+    {
+        return;
+    }
+    let mut context = crate::sim::world::UninitContext::new(rules).with_effects(effects);
+    // 0x004F9FD8. Breaking an alliance takes `other` from `owner`'s mask
+    // and may take `owner` from `other`'s.
+    let mut edge_maps = BTreeSet::new();
+    if is_ally_by_object(Some(&*alliances), interner, owner, other) {
+        edge_maps = maps_keyed_like(interner, &*houses, other);
+        edge_maps.extend(maps_keyed_like(interner, &*houses, owner));
+    }
+    let walks = open_alliance_walks(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        session,
+        fog,
+        &*alliances,
+        houses,
+        &*reveal_viewers,
+        path_grid_slot,
+        resolved_terrain,
+        dirty_cells,
+        power_states,
+        triggers,
+        paranoid.as_deref_mut(),
+        edge_maps,
+        true,
+        context.reborrow(),
+    );
+    // 0x004F9FDD..0x004F9FE2.
+    update_anger_nodes(
+        &mut *houses,
+        &*alliances,
+        interner,
+        owner,
+        other,
+        1,
+        session.rule_policy(),
+        rules.ares_form(),
+        rules.general.ai_nearest_enemy,
+    );
+    // 0x004F9FE7..0x004FA01A: only an alliance is broken.
+    if is_ally_by_object(Some(&*alliances), interner, owner, other) {
+        Simulation::set_ally_bit(
+            interner,
+            &mut *alliances,
+            &mut *reveal_viewers,
             owner,
             other,
-            1,
-            self.session.rule_policy(),
-            rules.ares_form(),
-            rules.general.ai_nearest_enemy,
+            false,
         );
-        // 0x004F9FE7..0x004FA01A: only an alliance is broken.
-        if is_ally_by_object(Some(&self.house_alliances), &self.interner, owner, other) {
-            Self::set_ally_bit(
-                &self.interner,
-                &mut self.house_alliances,
-                &mut self.reveal_viewers,
-                owner,
+        rebuild_house_spatial_threat(
+            &substrate.entities,
+            interner,
+            session,
+            &*alliances,
+            &mut *houses,
+            resolved_terrain.as_ref(),
+            owner,
+            rules,
+        );
+        // 0x004FA067..0x004FA0DF: the other house breaks its side too, then
+        // rescans its enemy: native passes it as both house and peer, and a
+        // house holds no anger node of its own.
+        let both = is_ally_by_object(Some(&*alliances), interner, other, owner);
+        if both {
+            Simulation::set_ally_bit(
+                interner,
+                &mut *alliances,
+                &mut *reveal_viewers,
                 other,
+                owner,
                 false,
             );
             rebuild_house_spatial_threat(
-                &self.substrate.entities,
-                &self.interner,
-                &self.session,
-                &self.house_alliances,
-                &mut self.houses,
-                self.resolved_terrain.as_ref(),
-                owner,
+                &substrate.entities,
+                interner,
+                session,
+                &*alliances,
+                &mut *houses,
+                resolved_terrain.as_ref(),
+                other,
                 rules,
             );
-            // 0x004FA067..0x004FA0DF: the other house breaks its side too, then
-            // rescans its enemy: native passes it as both house and peer, and a
-            // house holds no anger node of its own.
-            let both = is_ally_by_object(Some(&self.house_alliances), &self.interner, other, owner);
-            if both {
-                Self::set_ally_bit(
-                    &self.interner,
-                    &mut self.house_alliances,
-                    &mut self.reveal_viewers,
-                    other,
-                    owner,
-                    false,
-                );
-                rebuild_house_spatial_threat(
-                    &self.substrate.entities,
-                    &self.interner,
-                    &self.session,
-                    &self.house_alliances,
-                    &mut self.houses,
-                    self.resolved_terrain.as_ref(),
-                    other,
-                    rules,
-                );
-                update_anger_nodes(
-                    &mut self.houses,
-                    &self.house_alliances,
-                    &self.interner,
-                    other,
-                    other,
-                    1,
-                    self.session.rule_policy(),
-                    rules.ares_form(),
-                    rules.general.ai_nearest_enemy,
-                );
-            }
-            if !self.object_placement_scope_active() {
-                announce_alliance(
-                    &self.interner,
-                    &self.session,
-                    &self.house_alliances,
-                    &mut self.sound_events,
-                    &self.houses,
-                    owner,
-                    other,
-                    false,
-                    announce && both,
-                );
-            }
+            update_anger_nodes(
+                &mut *houses,
+                &*alliances,
+                interner,
+                other,
+                other,
+                1,
+                session.rule_policy(),
+                rules.ares_form(),
+                rules.general.ai_nearest_enemy,
+            );
         }
-        //4FA1DA is shared by changed-edge and no-edge paths.
-        self.close_alliance_walks(walks, paranoid, context);
+        if !object_placement_scope_active(object_placement_scope_depth) {
+            announce_alliance(
+                interner,
+                session,
+                &*alliances,
+                &mut *sounds,
+                &*houses,
+                owner,
+                other,
+                false,
+                announce && both,
+            );
+        }
     }
+    //4FA1DA is shared by changed-edge and no-edge paths.
+    close_alliance_walks(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        session,
+        fog,
+        &*alliances,
+        projectiles,
+        teams,
+        houses,
+        &*reveal_viewers,
+        path_grid_slot,
+        resolved_terrain,
+        shared_cell_dummy,
+        dirty_cells,
+        power_states,
+        triggers,
+        walks,
+        paranoid,
+        context,
+    );
 }
 
 /// The human tail of MakeAlly (`0x004F9D4E..0x004F9F35`) and MakeEnemy

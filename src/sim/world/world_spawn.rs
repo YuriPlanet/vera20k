@@ -65,6 +65,7 @@ use crate::sim::vision::FogState;
 use crate::sim::vision::MAX_SIGHT_RANGE;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::cell_content::cell_objects;
+use crate::sim::world::follow_ups::has_world_follow_ups;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::object_entry::aircraft_can_enter_cell;
@@ -754,7 +755,7 @@ impl Simulation {
                     sim.unlimbo_authored_techno(ge, map_ent.health, rules, overlay_registry);
                 // What its Unlimbo's sight left for the world lands with it,
                 // before the next line's reader, as gamemd runs it inside.
-                if sim.has_world_follow_ups() {
+                if has_world_follow_ups(&sim.substrate.anims, &sim.substrate.discovery_follow_ups) {
                     sim.apply_world_follow_ups(rules, &mut FrameEffects::default());
                 }
                 if !matches!(outcome, RevealOutcome::Revealed { .. } | RevealOutcome::Consumed) {
@@ -825,7 +826,7 @@ impl Simulation {
                         {
                             count += 1;
                         }
-                        if sim.has_world_follow_ups() {
+                        if has_world_follow_ups(&sim.substrate.anims, &sim.substrate.discovery_follow_ups) {
                             sim.apply_world_follow_ups(rules, &mut FrameEffects::default());
                         }
                     }
@@ -1409,7 +1410,7 @@ impl Simulation {
             );
             // What the Unlimbo's sight left for the world lands with it: this
             // adapter's callers place objects between frames.
-            if sim.has_world_follow_ups() {
+            if has_world_follow_ups(&sim.substrate.anims, &sim.substrate.discovery_follow_ups) {
                 sim.apply_world_follow_ups(rules, &mut FrameEffects::default());
             }
             if matches!(outcome, RevealOutcome::Revealed { .. }) {

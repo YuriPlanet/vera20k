@@ -55,6 +55,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::apply_ares_attach_effect_detonation;
 use crate::sim::house_threat::refresh_spatial_threat;
 use crate::sim::houses::Houses;
+use crate::sim::limpet::clear_limpets;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::ore_growth::OreGrowthConfig;
@@ -1299,7 +1300,28 @@ fn commit_entity(
         // Firestorm 2.0 `TechnoClass::Take_Damage @ 0x006325A0` opens with a
         // heal taking every Tiberian Sun limpet off (`sim::limpet`).
         if event.damage < 0 {
-            world.clear_limpets(target_id, rules, run.effects());
+            clear_limpets(
+                world.playfield_bounds(),
+                world.playfield_size_height(),
+                world.object_placement_scope_depth(),
+                &world.substrate.occupancy,
+                &mut world.substrate.entities,
+                &mut world.substrate.discovery_follow_ups,
+                &world.interner,
+                &world.session,
+                &mut world.fog,
+                &world.house_alliances,
+                &mut world.houses,
+                &world.reveal_viewers,
+                &world.path_grid,
+                world.resolved_terrain.as_ref(),
+                &mut world.dirty_cells,
+                &mut world.power_states,
+                &world.trigger_runtime,
+                target_id,
+                rules,
+                run.effects(),
+            );
         }
         // Phobos `TechnoClass_ReceiveDamage @ 0x701900+0x6` runs the shield
         // before gamemd's receiver body and replaces `args->Damage` with the

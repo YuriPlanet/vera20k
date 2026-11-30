@@ -26,6 +26,8 @@ use crate::sim::world::lifecycle::placement::clear_building_base_reservation_and
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::lifecycle::reveal::trace_lifecycle_for_test;
 use crate::sim::world::object_sound::object_sound_conceal;
+use crate::sim::world::shroud_refresh::release_object_sight_with_context;
+use crate::sim::world::shroud_refresh::rereveal_sight_to_current_house;
 use crate::sim::world::sim_house_ownership::remove_house_self_heal;
 use crate::sim::world::world_commands::object_deselect;
 
@@ -693,9 +695,50 @@ impl Simulation {
                     .and_then(|entity| self.object_type(entity.type_ref(), rules))
                     .is_some_and(|object| object.reveal_to_all);
             if reveal_to_all {
-                self.rereveal_sight_to_current_house(stable_id, rules, false);
+                rereveal_sight_to_current_house(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &mut self.substrate.discovery_follow_ups,
+                    &self.interner,
+                    &self.session,
+                    &mut self.fog,
+                    &self.house_alliances,
+                    &mut self.houses,
+                    &self.reveal_viewers,
+                    &self.path_grid,
+                    self.resolved_terrain.as_ref(),
+                    &mut self.dirty_cells,
+                    &mut self.power_states,
+                    &self.trigger_runtime,
+                    stable_id,
+                    rules,
+                    false,
+                );
             } else {
-                self.release_object_sight_with_context(stable_id, context.reborrow());
+                release_object_sight_with_context(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &mut self.substrate.discovery_follow_ups,
+                    &self.interner,
+                    &self.session,
+                    &mut self.fog,
+                    &self.house_alliances,
+                    &mut self.houses,
+                    &self.reveal_viewers,
+                    &self.path_grid,
+                    self.resolved_terrain.as_ref(),
+                    &mut self.dirty_cells,
+                    &mut self.power_states,
+                    &self.trigger_runtime,
+                    stable_id,
+                    context.reborrow(),
+                );
             }
             Self::remove_building_gap(
                 &self.interner,

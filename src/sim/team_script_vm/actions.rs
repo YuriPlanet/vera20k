@@ -112,10 +112,13 @@ use crate::sim::team_script_vm::team_ai::team_target_cell_of_coord;
 use crate::sim::team_script_vm::team_ai::team_target_coord;
 use crate::sim::team_script_vm::team_ai::team_update_period;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::trigger_runtime::talk_bubble_set_object_and_frame;
 use crate::sim::vision::FogState;
 use crate::sim::wave::ActiveWaveLinks;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
+use crate::sim::world::DiscoveryFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::ScanBatch;
@@ -957,9 +960,30 @@ impl Simulation {
                 action.argument,
                 rules,
             ),
-            52 => {
-                self.team_action_talk_bubble(team_id, first, action.argument, rules, frame_effects)
-            }
+            52 => team_action_talk_bubble(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &mut self.substrate.discovery_follow_ups,
+                &self.interner,
+                &self.session,
+                &mut self.fog,
+                &mut self.trigger_effects,
+                &mut self.team_script_vm,
+                &mut self.houses,
+                &self.path_grid,
+                &self.resolved_terrain,
+                &mut self.dirty_cells,
+                &mut self.power_states,
+                &self.trigger_runtime,
+                team_id,
+                first,
+                action.argument,
+                rules,
+                frame_effects,
+            ),
             53 => self.team_action_gather_at_enemy_base(
                 team_id,
                 action.argument,
@@ -1362,38 +1386,67 @@ fn team_action_play_animation(
     }
 }
 
-impl Simulation {
-    /// Team script action 52: a talk bubble over the team's first member.
-    ///
-    /// gamemd `TeamClass::AI`'s action chain at `0x006E9D42..0x006E9D5B`: on
-    /// the step's first visit it calls `TalkBubble::SetObjectAndFrame @
-    /// 0x0070F120` with the team's first member (`+0x54`) and the argument as
-    /// the frame, then finishes the step (`+0x80 = 1`). A later visit returns
-    /// at `0x006E95AB` without finishing.
-    fn team_action_talk_bubble(
-        &mut self,
-        team_id: u64,
-        first: bool,
-        argument: i32,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        if !first {
-            return;
-        }
-        let actor = self
-            .team_script_vm
-            .teams
-            .get(&team_id)
-            .and_then(|team| team.members().next());
-        self.talk_bubble_set_object_and_frame(
-            actor,
-            argument,
-            crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),
-        );
-        if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
-            team.advance_pending = true;
-        }
+/// Team script action 52: a talk bubble over the team's first member.
+///
+/// gamemd `TeamClass::AI`'s action chain at `0x006E9D42..0x006E9D5B`: on
+/// the step's first visit it calls `TalkBubble::SetObjectAndFrame @
+/// 0x0070F120` with the team's first member (`+0x54`) and the argument as
+/// the frame, then finishes the step (`+0x80 = 1`). A later visit returns
+/// at `0x006E95AB` without finishing.
+fn team_action_talk_bubble(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    discovery_follow_ups: &mut DiscoveryFollowUps,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &mut FogState,
+    trigger_effects: &mut FrameChannel<crate::sim::trigger_runtime::TriggerEffect>,
+    teams: &mut TeamScriptVm,
+    houses: &mut Houses,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    team_id: u64,
+    first: bool,
+    argument: i32,
+    rules: &RuleSet,
+    frame_effects: &mut FrameEffects<'_>,
+) {
+    if !first {
+        return;
+    }
+    let actor = teams
+        .teams
+        .get(&team_id)
+        .and_then(|team| team.members().next());
+    talk_bubble_set_object_and_frame(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        occupancy,
+        entities,
+        discovery_follow_ups,
+        interner,
+        session,
+        fog,
+        trigger_effects,
+        houses,
+        path_grid_slot,
+        resolved_terrain,
+        dirty_cells,
+        power_states,
+        triggers,
+        actor,
+        argument,
+        crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),
+    );
+    if let Some(team) = teams.teams.get_mut(&team_id) {
+        team.advance_pending = true;
     }
 }
 

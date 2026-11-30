@@ -271,7 +271,25 @@ fn mapped_retained_objects_promote_silently_in_ordinary_ai_and_action40() {
     assert!(!clean_power.radar_recheck_for_test());
     assert!(!sim.houses[&remote].spy_sat_active());
     for waypoint in 0..3 {
-        assert!(sim.trigger_reveal_at_waypoint(waypoint, UninitContext::new(&rules),));
+        assert!(trigger_reveal_at_waypoint(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &mut sim.houses,
+            &sim.path_grid,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            waypoint,
+            UninitContext::new(&rules),
+        ));
     }
     // Supply a retained +41B=false history over genuinely mapped ground.
     // Keep the real prior House assessment, rather than inventing power or

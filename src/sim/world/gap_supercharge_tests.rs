@@ -11,6 +11,8 @@ use crate::sim::pathfinding::PathGrid;
 use crate::sim::world::command_schedule::take_due_commands;
 use crate::sim::world::gap_generator::gap_generator_self_action;
 use crate::sim::world::gap_generator::toggle_gap_supercharge;
+use crate::sim::world::shroud_refresh::reset_shroud_for_owner;
+use crate::sim::world::shroud_refresh::reveal_map_for_owner;
 use crate::sim::world::sim_construction::resolve_type_handles;
 
 fn arena(rules: &RuleSet) -> (Simulation, PathGrid, InternedId) {
@@ -447,8 +449,46 @@ fn an_allied_current_house_without_the_gap_keeps_the_charge_through_the_outage()
 
     // Native allied-Building branches4ADFB9/4ADE1C refresh sight only.
     // A later map reset/reveal must not activate that client's gap copy.
-    sim.reset_shroud_for_owner(player, rules);
-    sim.reveal_map_for_owner(player, rules);
+    reset_shroud_for_owner(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        player,
+        rules,
+    );
+    reveal_map_for_owner(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        player,
+        rules,
+    );
     assert!(!viewers(&sim)[&player].active());
     assert!(!sim.fog.is_cell_gap_fog(player, 16, 26));
 
