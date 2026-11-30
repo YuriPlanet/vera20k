@@ -1,27 +1,33 @@
 //! Original4545D0/4547C0/4549B0: retained Building slots and common Anim pause.
 //! Native comparisons: tools/spatial_oracle/building_slot_power*.json.
 use crate::rules::{art_data::BuildingAnimPowerFlags, ruleset::RuleSet};
+use crate::sim::building_art::building_anim_delayed_fire;
+use crate::sim::building_art::clear_building_anim_slot;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
+use crate::sim::world::building_power_outage;
 use crate::sim::{building_art::requested_damage_state, world::Simulation};
 
-impl Simulation {
-    pub(crate) fn building_anim_power_flags(
-        &self,
-        id: u64,
-        slot: u8,
-        rules: &RuleSet,
-    ) -> BuildingAnimPowerFlags {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return Default::default();
-        };
-        let name = self.interner.resolve(entity.type_ref());
-        rules
-            .object(name)
-            .and_then(|object| rules.art().resolve_metadata_entry(name, &object.image))
-            .map_or_else(Default::default, |entry| {
-                entry.building_anim_power[usize::from(slot)]
-            })
-    }
+pub(crate) fn building_anim_power_flags(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    slot: u8,
+    rules: &RuleSet,
+) -> BuildingAnimPowerFlags {
+    let Some(entity) = entities.get(id) else {
+        return Default::default();
+    };
+    let name = interner.resolve(entity.type_ref());
+    rules
+        .object(name)
+        .and_then(|object| rules.art().resolve_metadata_entry(name, &object.image))
+        .map_or_else(Default::default, |entry| {
+            entry.building_anim_power[usize::from(slot)]
+        })
+}
 
+impl Simulation {
     fn create_power_slot(&mut self, id: u64, slot: u8, rules: &RuleSet) {
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
@@ -41,10 +47,28 @@ impl Simulation {
     /// uses Powered/Light/Effect precedence and marks replay before scalar delete.
     pub(crate) fn apply_building_anim_power(&mut self, id: u64, restoring: bool, rules: &RuleSet) {
         if restoring {
-            self.clear_building_anim_slot(id, 20);
+            clear_building_anim_slot(
+                &mut self.substrate,
+                &mut self.terrain_objects,
+                &mut self.fog,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.expiry_listeners,
+                self.smudge_grid.as_ref(),
+                &mut self.alpha_shapes,
+                id,
+                20,
+            );
         }
         for slot in 0..21u8 {
-            let flags = self.building_anim_power_flags(id, slot, rules);
+            let flags = building_anim_power_flags(
+                &self.substrate.entities,
+                &self.interner,
+                id,
+                slot,
+                rules,
+            );
             let Some(entity) = self.substrate.entities.get(id) else {
                 return;
             };
@@ -63,15 +87,45 @@ impl Simulation {
                 if restoring {
                     if anim.is_none()
                         && placed
-                        && !(slot == 10 && self.building_anim_delayed_fire(id, rules))
+                        && !(slot == 10
+                            && building_anim_delayed_fire(
+                                &self.substrate.entities,
+                                &self.interner,
+                                id,
+                                rules,
+                            ))
                     {
                         self.create_power_slot(id, slot, rules);
                     }
                 } else if anim.is_some() {
-                    self.clear_building_anim_slot(id, slot);
+                    clear_building_anim_slot(
+                        &mut self.substrate,
+                        &mut self.terrain_objects,
+                        &mut self.fog,
+                        &mut self.sound_events,
+                        &mut self.projectiles,
+                        &mut self.waves,
+                        &mut self.expiry_listeners,
+                        self.smudge_grid.as_ref(),
+                        &mut self.alpha_shapes,
+                        id,
+                        slot,
+                    );
                     if slot == 10
-                        && self.building_anim_delayed_fire(id, rules)
-                        && self.building_anim_power_flags(id, 3, rules).powered
+                        && building_anim_delayed_fire(
+                            &self.substrate.entities,
+                            &self.interner,
+                            id,
+                            rules,
+                        )
+                        && building_anim_power_flags(
+                            &self.substrate.entities,
+                            &self.interner,
+                            id,
+                            3,
+                            rules,
+                        )
+                        .powered
                     {
                         self.create_power_slot(id, 3, rules);
                     }
@@ -92,7 +146,19 @@ impl Simulation {
                         .unwrap()
                         .building_art
                         .anim_effect_replay[usize::from(slot)] = true;
-                    self.clear_building_anim_slot(id, slot);
+                    clear_building_anim_slot(
+                        &mut self.substrate,
+                        &mut self.terrain_objects,
+                        &mut self.fog,
+                        &mut self.sound_events,
+                        &mut self.projectiles,
+                        &mut self.waves,
+                        &mut self.expiry_listeners,
+                        self.smudge_grid.as_ref(),
+                        &mut self.alpha_shapes,
+                        id,
+                        slot,
+                    );
                     if slot == 16 {
                         self.create_power_slot(id, 20, rules);
                     }
@@ -142,23 +208,62 @@ impl Simulation {
             return;
         }
         if operational {
-            self.clear_building_anim_slot(id, 19);
+            clear_building_anim_slot(
+                &mut self.substrate,
+                &mut self.terrain_objects,
+                &mut self.fog,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.expiry_listeners,
+                self.smudge_grid.as_ref(),
+                &mut self.alpha_shapes,
+                id,
+                19,
+            );
             for slot in 0..21u8 {
-                if self
-                    .building_anim_power_flags(id, slot, rules)
-                    .powered_special
+                if building_anim_power_flags(
+                    &self.substrate.entities,
+                    &self.interner,
+                    id,
+                    slot,
+                    rules,
+                )
+                .powered_special
                 {
                     self.create_power_slot(id, slot, rules);
                 }
             }
-        } else if self.building_power_outage(id) {
+        } else if building_power_outage(
+            &self.substrate.entities,
+            &self.power_states,
+            self.session.binary_frame(),
+            id,
+        ) {
             self.create_power_slot(id, 19, rules);
             for slot in 0..21u8 {
-                if self
-                    .building_anim_power_flags(id, slot, rules)
-                    .powered_special
+                if building_anim_power_flags(
+                    &self.substrate.entities,
+                    &self.interner,
+                    id,
+                    slot,
+                    rules,
+                )
+                .powered_special
                 {
-                    self.clear_building_anim_slot(id, slot);
+                    clear_building_anim_slot(
+                        &mut self.substrate,
+                        &mut self.terrain_objects,
+                        &mut self.fog,
+                        &mut self.sound_events,
+                        &mut self.projectiles,
+                        &mut self.waves,
+                        &mut self.expiry_listeners,
+                        self.smudge_grid.as_ref(),
+                        &mut self.alpha_shapes,
+                        id,
+                        slot,
+                    );
                 }
             }
         }
@@ -590,7 +695,7 @@ mod tests {
                 .register(crate::sim::house_state::HouseState::new(
                     owner, 0, None, true, 10_000, 10,
                 ));
-            sim.intern_rule_type_ids(&rules);
+            crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
             sim.resolve_type_handles(&rules);
             sim.resolve_rule_animation_lists(&rules);
             let plant = sim

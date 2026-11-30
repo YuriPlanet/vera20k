@@ -8,6 +8,7 @@
 use super::*;
 use crate::sim::house_state::HouseState;
 use crate::sim::world::Simulation;
+use crate::sim::world::greatest_threat_represented;
 
 /// `VehicleThief=` needs `GuardRange=` for Area Guard: the mask-2 radius is
 /// `Threat_Range` of GuardRange or the (zero) weapon range, so a thief with
@@ -55,8 +56,32 @@ fn pick(
     scanner: u64,
     mission: super::super::ScanMission,
 ) -> Option<u64> {
-    sim.greatest_threat_represented(rules, Some(registry), scanner, mission, None)
-        .and_then(crate::sim::combat::TargetKind::object_id)
+    greatest_threat_represented(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.path_grid.as_deref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.power_states,
+        rules,
+        Some(registry),
+        scanner,
+        mission,
+        None,
+    )
+    .and_then(crate::sim::combat::TargetKind::object_id)
 }
 
 #[test]

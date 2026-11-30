@@ -7,7 +7,17 @@ use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::CellListInsertion;
+use crate::sim::trigger_runtime::attach_object_trigger_tag;
+use crate::sim::trigger_runtime::classify_map_triggers;
+use crate::sim::trigger_runtime::initialize_trigger_definitions;
 use crate::sim::vision::{assert_native_cell_history, discovery_corpus, native_map_cell_fixture};
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::lifecycle::techno_discovered_by_viewer;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_frame_upkeep::install_fixture_path_grid;
+use crate::sim::world::sim_map_services::install_playfield_from_map_header;
+use crate::sim::world::sim_state_access::effective_shared_cell_dummy;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::sim::world::{FrameEffects, TechnoDiscoveryHistory};
 use crate::util::save_codec;
 use serde_json::{Value, json};
@@ -36,7 +46,17 @@ fn fixture(topology: &Value) -> (Simulation, InternedId, InternedId) {
         );
     }
     let (fog, terrain) = native_map_cell_fixture(topology, player);
-    sim.install_resolved_terrain_for_new_map(terrain);
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        terrain,
+    );
     *sim.fog = fog;
     (sim, player, other)
 }
@@ -209,17 +229,22 @@ fn native_trigger_conceal_circle_and_immediate_two_pass_sweep_match_original() {
         let topology = conceal_topology(&corpus, input);
         let (mut sim, player, _) = fixture(&topology);
         sim.session.set_binary_frame_for_test(119); // Action101 must not wait for the120 rung.
-        sim.install_playfield_from_map_header(&crate::map::map_file::MapHeader {
-            theater: "TEMPERATE".into(),
-            fill: "Clear".into(),
-            level: 0,
-            width: 4,
-            height: 4,
-            local_left: 0,
-            local_top: 0,
-            local_width: 4,
-            local_height: 4,
-        });
+        install_playfield_from_map_header(
+            &mut sim.playfield_bounds,
+            &mut sim.playfield_size_height,
+            &mut sim.playfield_revision,
+            &crate::map::map_file::MapHeader {
+                theater: "TEMPERATE".into(),
+                fill: "Clear".into(),
+                level: 0,
+                width: 4,
+                height: 4,
+                local_left: 0,
+                local_top: 0,
+                local_width: 4,
+                local_height: 4,
+            },
+        );
         sim.session.install_waypoints(
             &[(
                 7,
@@ -318,17 +343,22 @@ fn periodic_conceal_shares_the_full_sweep_and_preserves_viewer_planes() {
         .unwrap();
     let topology = conceal_topology(&corpus, &row["input"]);
     let (mut sim, player, other) = fixture(&topology);
-    sim.install_playfield_from_map_header(&crate::map::map_file::MapHeader {
-        theater: "TEMPERATE".into(),
-        fill: "Clear".into(),
-        level: 0,
-        width: 4,
-        height: 4,
-        local_left: 0,
-        local_top: 0,
-        local_width: 4,
-        local_height: 4,
-    });
+    install_playfield_from_map_header(
+        &mut sim.playfield_bounds,
+        &mut sim.playfield_size_height,
+        &mut sim.playfield_revision,
+        &crate::map::map_file::MapHeader {
+            theater: "TEMPERATE".into(),
+            fill: "Clear".into(),
+            level: 0,
+            width: 4,
+            height: 4,
+            local_left: 0,
+            local_top: 0,
+            local_width: 4,
+            local_height: 4,
+        },
+    );
     let clear = conceal_topology(&corpus, &json!({}));
     let (other_fog, _) = native_map_cell_fixture(&clear, other);
     sim.fog
@@ -804,21 +834,26 @@ fn native_trigger_reveal_all_fifty_five_startup_actions_match_original_empty_res
         .unwrap();
     assert_eq!(json!(rules.reveal_trigger_radius()), row["input"]["radius"]);
     let size = &row["input"]["size"];
-    sim.install_playfield_from_map_header(&crate::map::map_file::MapHeader {
-        theater: "TEMPERATE".into(),
-        fill: "Clear".into(),
-        level: 0,
-        width: size[0].as_u64().unwrap() as u32,
-        height: size[1].as_u64().unwrap() as u32,
-        local_left: 0,
-        local_top: 0,
-        local_width: size[0].as_u64().unwrap() as u32,
-        local_height: size[1].as_u64().unwrap() as u32,
-    });
+    install_playfield_from_map_header(
+        &mut sim.playfield_bounds,
+        &mut sim.playfield_size_height,
+        &mut sim.playfield_revision,
+        &crate::map::map_file::MapHeader {
+            theater: "TEMPERATE".into(),
+            fill: "Clear".into(),
+            level: 0,
+            width: size[0].as_u64().unwrap() as u32,
+            height: size[1].as_u64().unwrap() as u32,
+            local_left: 0,
+            local_top: 0,
+            local_width: size[0].as_u64().unwrap() as u32,
+            local_height: size[1].as_u64().unwrap() as u32,
+        },
+    );
     let path = crate::sim::pathfinding::PathGrid::from_resolved_terrain(
         sim.resolved_terrain.as_ref().unwrap(),
     );
-    sim.install_fixture_path_grid(Some(&path));
+    install_fixture_path_grid(&mut sim.path_grid, Some(&path));
     let controls = row["controls"].as_array().unwrap();
     assert_eq!(controls.len(), 55);
     let waypoints = controls
@@ -912,23 +947,38 @@ fn reveal_entire_map_walks_the_size_diamond_and_notifies_each_cell() {
     // at the first cell past it, as an allocated map does.
     let (width, height) = (6u32, 4u32);
     let side = (width + height) as u16;
-    sim.install_resolved_terrain_for_new_map(crate::map::resolved_terrain::test_grid(
-        side,
-        side,
-        crate::map::resolved_terrain::test_flat_cell,
-    ));
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        crate::map::resolved_terrain::test_grid(
+            side,
+            side,
+            crate::map::resolved_terrain::test_flat_cell,
+        ),
+    );
     *sim.fog = crate::sim::vision::FogState::new(side, side);
-    sim.install_playfield_from_map_header(&crate::map::map_file::MapHeader {
-        theater: "TEMPERATE".to_string(),
-        fill: "Clear".to_string(),
-        level: 0,
-        width,
-        height,
-        local_left: 0,
-        local_top: 0,
-        local_width: width,
-        local_height: height,
-    });
+    install_playfield_from_map_header(
+        &mut sim.playfield_bounds,
+        &mut sim.playfield_size_height,
+        &mut sim.playfield_revision,
+        &crate::map::map_file::MapHeader {
+            theater: "TEMPERATE".to_string(),
+            fill: "Clear".to_string(),
+            level: 0,
+            width,
+            height,
+            local_left: 0,
+            local_top: 0,
+            local_width: width,
+            local_height: height,
+        },
+    );
     let walk: Vec<(u16, u16)> = sim
         .resolved_terrain
         .as_ref()
@@ -1059,19 +1109,34 @@ impl EdgeScript {
                     })
             })
             .collect();
-        sim.install_resolved_terrain_for_new_map(terrain);
+        install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.resolved_terrain,
+            &mut sim.shared_cell_dummy,
+            &mut sim.real_cell_bridge_flags_0x1180,
+            &mut sim.dynamic_terrain_cells,
+            &mut sim.ice_cracks,
+            terrain,
+        );
         *sim.fog = crate::sim::vision::FogState::new(side, side);
-        sim.install_playfield_from_map_header(&crate::map::map_file::MapHeader {
-            theater: "TEMPERATE".to_string(),
-            fill: "Clear".to_string(),
-            level: 0,
-            width,
-            height,
-            local_left: 0,
-            local_top: 0,
-            local_width: width,
-            local_height: height,
-        });
+        install_playfield_from_map_header(
+            &mut sim.playfield_bounds,
+            &mut sim.playfield_size_height,
+            &mut sim.playfield_revision,
+            &crate::map::map_file::MapHeader {
+                theater: "TEMPERATE".to_string(),
+                fill: "Clear".to_string(),
+                level: 0,
+                width,
+                height,
+                local_left: 0,
+                local_top: 0,
+                local_width: width,
+                local_height: height,
+            },
+        );
         let residents = [walk[17], walk[60], walk[101], walk[140]]
             .into_iter()
             .enumerate()
@@ -1455,9 +1520,18 @@ fn a_network_shroud_deselect_probe_leaves_the_shared_dummy_alone() {
         entity.position.set_exact_z_leptons_for_test(Some(
             6 * crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS,
         ));
-        let dummy = sim.effective_shared_cell_dummy();
+        let dummy =
+            effective_shared_cell_dummy(sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy);
         dummy.stamp_coord(7, 9);
-        sim.deselect_over_player_shroud(enemy, |_, _| false);
+        deselect_over_player_shroud(
+            &mut sim.substrate.entities,
+            &sim.session,
+            &sim.fog,
+            &mut sim.lifecycle_outputs,
+            sim.resolved_terrain.as_ref(),
+            enemy,
+            |_, _, _, _, _, _| false,
+        );
         let expected = if network { (7, 9) } else { (-1, -1) };
         assert_eq!(dummy.snapshot().coord, expected, "network: {network}");
     }
@@ -1513,7 +1587,7 @@ fn a_campaign_enemy_jumpjet_is_discovered_flying_over_mapped_ground() {
     let mut flew_over_shroud = false;
     let mut discovered_in_flight = false;
     for _ in 0..600 {
-        let due = sim.take_due_commands();
+        let due = take_due_commands(&sim.session, &mut sim.pending_commands);
         sim.advance_tick(&due, Some(&rules), grid.as_deref(), Some(&registry), 67);
         if !discovered(&sim) {
             assert!(
@@ -1586,7 +1660,9 @@ fn a_sight_discovery_runs_the_discovered_tags_create_crate_action() {
             .as_bytes(),
     )
     .unwrap();
-    sim.initialize_trigger_definitions(
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
         &map,
         &crate::rules::team_ai_ini::TeamAiIniRegistry::from_sources(
             &crate::rules::ini_parser::IniFile::empty(),
@@ -1597,9 +1673,22 @@ fn a_sight_discovery_runs_the_discovered_tags_create_crate_action() {
         None,
         None,
     );
-    sim.classify_map_triggers(&rules);
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        &rules,
+    );
     sim.session.install_waypoints(&map.waypoints);
-    sim.attach_object_trigger_tag(enemy, Some("TAG"));
+    attach_object_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        enemy,
+        Some("TAG"),
+    );
     let crates = |sim: &Simulation| {
         let grid = sim.overlay_grid.as_ref().unwrap();
         (0..32u16)
@@ -1614,14 +1703,26 @@ fn a_sight_discovery_runs_the_discovered_tags_create_crate_action() {
             })
             .count()
     };
-    assert!(!sim.techno_discovered_by_viewer(enemy, player));
+    assert!(!techno_discovered_by_viewer(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        enemy,
+        player
+    ));
 
     // It arrives four cells from the enemy (E1 Sight=5).
     let entity = sim.substrate.entities.get_mut(scout).unwrap();
     entity.position.set_rx_for_test(16);
     sim.refresh_object_sight(scout, &rules, 0, &mut FrameEffects::default());
 
-    assert!(sim.techno_discovered_by_viewer(enemy, player));
+    assert!(techno_discovered_by_viewer(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        enemy,
+        player
+    ));
     assert_eq!(crates(&sim), 1, "the Discovered Tag's crate");
 }
 
@@ -1655,7 +1756,12 @@ fn shroud_selection_fixture(
     sim.fog.ensure_viewer(player);
     // MapClass::RevealArea's final0/final1 pair maps the cells with no
     // sustained sight source.
-    let config = sim.sight_reveal_config(&rules);
+    let config = sight_reveal_config(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.houses,
+        &rules,
+    );
     for final_pass in [false, true] {
         let _ = sim.reveal_area(
             &[player],
@@ -1740,7 +1846,7 @@ fn move_east_selected(
         if tracks.iter().all(|track| track.reached_shroud) {
             break;
         }
-        let due = sim.take_due_commands();
+        let due = take_due_commands(&sim.session, &mut sim.pending_commands);
         sim.advance_tick(&due, Some(rules), grid.as_deref(), Some(registry), 67);
         for (index, &(id, ..)) in flights.iter().enumerate() {
             let rx = sim.substrate.entities.get(id).unwrap().position.rx();

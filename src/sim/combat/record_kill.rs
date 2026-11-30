@@ -4,7 +4,7 @@
 
 use super::*;
 
-/// Pay one kill's veterancy award ([`record_the_kill`]'s `points`); the
+/// Pay one kill's veterancy award ([`record_kill_and_award`]'s `points`); the
 /// recipient's own cost divides it inside `VeterancyClass::Add @ 0x0074FF50`.
 ///
 /// Who receives it is the native redirection chain at
@@ -410,7 +410,7 @@ impl KillSource {
 ///
 /// An absorbed passenger that cannot leave its building reaches it in
 /// `Simulation::eject_absorbed_passengers`.
-fn record_the_kill(
+fn record_kill_and_award(
     entities: &mut EntityStore,
     houses: &mut crate::sim::houses::Houses,
     interner: &StringInterner,
@@ -665,7 +665,7 @@ impl crate::sim::world::Simulation {
             .trigger_runtime
             .module_listens(vera20k_wasm_ext::triggers::EVENT_EXPERIENCE_GAINED)
             .then(Vec::new);
-        let promote_now = record_the_kill(
+        let promote_now = record_kill_and_award(
             &mut self.substrate.entities,
             &mut self.houses,
             &self.interner,

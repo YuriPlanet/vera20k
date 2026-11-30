@@ -13,7 +13,11 @@ use vera20k_wasm_ext::triggers::{
 use super::trigger_tests::{hit, memory, received, scenario, sturdy_object};
 use super::{ModuleSource, house_ref};
 use crate::headless_scenario::HeadlessScenario;
+use crate::sim::ext_modules::write_module_var;
+use crate::sim::superweapon::super_weapon_target_check;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::entity_object_type;
+use crate::sim::world::intern_rule_type_ids;
 
 /// The module action's dispatch key.
 const KEY: i32 = 7;
@@ -203,9 +207,7 @@ fn nuclear_launch_callbacks_follow_the_effect_that_fired() {
             );
             scene.runtime.resources_mut().rules = retail.rules;
             let runtime = &mut scene.runtime;
-            runtime
-                .simulation
-                .intern_rule_type_ids(&runtime.resources.rules);
+            intern_rule_type_ids(&mut runtime.simulation.interner, &runtime.resources.rules);
             runtime
                 .simulation
                 .resolve_type_handles(&runtime.resources.rules);
@@ -251,10 +253,33 @@ fn nuclear_launch_callbacks_follow_the_effect_that_fired() {
                         && instance.charge_start_tick() != -1
                 );
                 assert!(crate::sim::superweapon::super_weapon_available(
-                    sim, rules, owner, name
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.session,
+                    &sim.houses,
+                    &sim.super_weapons,
+                    rules,
+                    owner,
+                    name
                 ));
                 assert_eq!(
-                    sim.super_weapon_target_check(rules, owner, sw, cell, false),
+                    super_weapon_target_check(
+                        &sim.substrate.occupancy,
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.session,
+                        &sim.fog,
+                        &sim.house_alliances,
+                        &sim.houses,
+                        sim.resolved_terrain.as_ref(),
+                        &sim.power_states,
+                        &sim.super_weapons,
+                        rules,
+                        owner,
+                        sw,
+                        cell,
+                        false
+                    ),
                     Ok(())
                 );
             }
@@ -350,8 +375,7 @@ fn a_property_poll_fires_on_the_transition_only() {
     assert_eq!(received(&scene), 0, "above half health");
     let sim = scene.sim();
     let entity = sim.entities().get(victim).expect("victim");
-    let strength = sim
-        .entity_object_type(entity, &scene.runtime.resources.rules)
+    let strength = entity_object_type(&sim.interner, entity, &scene.runtime.resources.rules)
         .expect("type")
         .strength;
     let damage = entity.health.current() - strength * 2 / 5;
@@ -436,7 +460,17 @@ fn a_variable_change_restarts_its_variable_poll() {
     let mut scene = installed(scene, &module(&def(0, 2, &[poll], &[]), 0, VARS));
     ticks(&mut scene, 10);
     assert_eq!(
-        scene.runtime.simulation.write_module_var(0, WAVE, 1),
+        write_module_var(
+            &scene.runtime.simulation.substrate.entities,
+            &scene.runtime.simulation.session,
+            &mut scene.runtime.simulation.scenario_rng,
+            &scene.runtime.simulation.houses,
+            &mut scene.runtime.simulation.trigger_runtime,
+            &mut scene.runtime.simulation.ext_modules,
+            0,
+            WAVE,
+            1
+        ),
         Ok(vera20k_wasm_ext::Status::Ok)
     );
     ticks(&mut scene, 10);

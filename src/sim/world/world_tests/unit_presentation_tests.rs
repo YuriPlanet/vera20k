@@ -3,6 +3,10 @@
 //! and its RNG draw, and voxel anims with their attached particle systems.
 
 use super::*;
+use crate::sim::native_identity::native_identity_cursor;
+use crate::sim::native_identity::next_native_runtime_id;
+use crate::sim::world::sim_object_admission::admit_death_debris;
+use crate::sim::world::sim_object_admission::debug_assert_logic_membership_consistent;
 
 /// Only Drive (`0x004B07CA`), Ship (`0x0069FE92`) and Hover (`0x00514A65`)
 /// read `Rules->Wake` for a moving locomotor. A Jumpjet cruising over water is
@@ -707,7 +711,18 @@ fn voxel_anim_builds_its_attached_system_and_smoke_follows_the_anim() {
     let mut kind = crate::rules::voxel_anim_type::VoxelAnimType::with_defaults("DEBRIS");
     kind.attached_system = Some("Sys".to_owned());
     let origin = IVec3::new(1280, 2560, 0);
-    sim.emit_debris_voxel(
+    emit_debris_voxel(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.resolved_terrain,
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
         crate::rules::voxel_anim_type::VoxelAnimTypeId(0),
         &kind,
         None,
@@ -754,7 +769,18 @@ fn voxel_anim_with_attached_smoke() -> (Simulation, RuleSet, u64, u64) {
     .unwrap();
     let mut sim = Simulation::with_seed(17);
     let kind = rules.voxel_anim_type_id_by_name("DEBRIS").unwrap();
-    sim.emit_debris_voxel(
+    emit_debris_voxel(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.resolved_terrain,
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
         kind,
         rules.voxel_anim_type(kind),
         None,
@@ -817,7 +843,18 @@ fn deferred_voxel_delivery_keeps_constructor_identity_without_spending_again() {
     let kind = crate::rules::voxel_anim_type::VoxelAnimType::with_defaults("DEBRIS");
     let type_id = crate::rules::voxel_anim_type::VoxelAnimTypeId(0);
     let mut packets = Vec::new();
-    sim.emit_debris_voxel(
+    emit_debris_voxel(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.resolved_terrain,
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
         type_id,
         &kind,
         None,
@@ -830,22 +867,52 @@ fn deferred_voxel_delivery_keeps_constructor_identity_without_spending_again() {
     assert_eq!(packets.len(), 1);
     let id = packets[0].object.stable_id();
     let native_id = packets[0].object.native_unique_id();
-    assert_eq!(sim.native_identity_cursor(), Some(native_id as u32));
+    assert_eq!(
+        native_identity_cursor(sim.native_unique_ids.as_ref()),
+        Some(native_id as u32)
+    );
     assert!(sim.voxel_anims().is_empty());
     assert!(sim.live_object_order_snapshot().is_empty());
-    let adjacent = sim.next_native_runtime_id();
+    let adjacent = next_native_runtime_id(&mut sim.native_unique_ids);
     assert_ne!(adjacent, native_id);
-    let cursor = sim.native_identity_cursor();
+    let cursor = native_identity_cursor(sim.native_unique_ids.as_ref());
     let rng = sim.scenario_rng.logical_state();
     let stable_cursor = sim.next_stable_object_id();
-    sim.admit_death_debris(packets, &RuleSet::empty_for_test());
+    admit_death_debris(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.resolved_terrain,
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        packets,
+        &RuleSet::empty_for_test(),
+    );
     assert_eq!(
         sim.voxel_anims().get(id).unwrap().native_unique_id(),
         native_id
     );
-    assert_eq!(sim.native_identity_cursor(), cursor);
+    assert_eq!(
+        native_identity_cursor(sim.native_unique_ids.as_ref()),
+        cursor
+    );
     assert_eq!(sim.scenario_rng.logical_state(), rng);
     assert_eq!(sim.next_stable_object_id(), stable_cursor);
     assert_eq!(sim.live_object_order_snapshot(), [id]);
-    sim.debug_assert_logic_membership_consistent();
+    debug_assert_logic_membership_consistent(
+        &sim.substrate.logic,
+        &sim.substrate.entities,
+        &sim.substrate.anims,
+        &sim.substrate.voxel_anims,
+        &sim.substrate.spotlights,
+        &sim.substrate.particle_systems,
+        &sim.terrain_objects,
+        &sim.projectiles,
+        &sim.waves,
+        sim.smudge_grid.as_ref(),
+    );
 }

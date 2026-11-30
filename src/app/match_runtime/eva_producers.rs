@@ -924,7 +924,7 @@ mod tests {
                 let mut output = SoundEventQueue::new();
                 dispatch_sim_sound_events(
                     frame.sound_events.iter().cloned(),
-                    &runtime.simulation,
+                    runtime.simulation.client_world(),
                     &runtime.resources.rules,
                     Some("YuriCountry"),
                     &mut |request| {

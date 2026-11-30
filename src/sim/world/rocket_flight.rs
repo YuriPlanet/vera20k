@@ -22,6 +22,8 @@ use crate::sim::projectile::ProjectileCoord;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::sim_map_services::map_cell_in_bounds;
+use crate::sim::world::sim_object_admission::construct_projectile;
 use crate::util::retail_trig::TrigTable;
 
 struct RocketProcessHost<'a> {
@@ -114,7 +116,11 @@ impl RocketHost for RocketProcessHost<'_> {
         owner.module_scaled_speed(speed)
     }
     fn in_bounds(&self, cell: (i16, i16)) -> bool {
-        self.sim.map_cell_in_bounds(cell)
+        map_cell_in_bounds(
+            self.sim.playfield_bounds(),
+            self.sim.playfield_size_height(),
+            cell,
+        )
     }
     fn mark(&mut self, put: bool) {
         if put {
@@ -217,9 +223,24 @@ impl RocketHost for RocketProcessHost<'_> {
             return;
         };
         let coordinate = ProjectileCoord::new(coord[0], coord[1], coord[2]);
-        let land = crate::sim::combat::detonation_anim::land_at(self.sim, coordinate);
-        if let Some(effect) = crate::sim::combat::detonation_anim::effect(
-            self.sim, self.rules, warhead, damage, land, coordinate, coordinate, false,
+        let land = crate::sim::combat::detonation_anim::land_at(
+            self.sim.resolved_terrain.as_ref(),
+            &self.sim.shared_cell_dummy,
+            coordinate,
+        );
+        if let Some(effect) = crate::sim::combat::detonation_anim::explosion_effect(
+            &mut self.sim.interner,
+            &mut self.sim.scenario_rng,
+            self.sim.resolved_terrain.as_ref(),
+            &self.sim.shared_cell_dummy,
+            &self.sim.lightning_storm,
+            self.rules,
+            warhead,
+            damage,
+            land,
+            coordinate,
+            coordinate,
+            false,
         ) {
             super::damage_consequences::admit_explosion_effect(self.sim, self.rules, effect);
         }
@@ -280,7 +301,14 @@ impl RocketHost for RocketProcessHost<'_> {
         // CreateBullet(owner, owner, ...) without Fire, then Remove: the
         // Bullet stays at its constructor coordinate and detonates once at
         // the impact, without the cluster loop.
-        let bullet_id = self.sim.construct_projectile(
+        let bullet_id = construct_projectile(
+            &mut self.sim.substrate,
+            &self.sim.interner,
+            &mut self.sim.native_unique_ids,
+            &mut self.sim.lifecycle_test_events,
+            &mut self.sim.projectiles,
+            &self.sim.houses,
+            self.sim.session.binary_frame(),
             self.id,
             ProjectileTarget::Entity(self.id),
             payload,
@@ -448,7 +476,13 @@ pub(super) mod retail_tests {
         let open = |x: u16, y: u16, level: u8| {
             [(-3, -3), (3, -3), (-3, 3), (3, 3)]
                 .iter()
-                .all(|&(dx, dy)| sim.map_cell_in_bounds((x as i16 + dx, y as i16 + dy)))
+                .all(|&(dx, dy)| {
+                    crate::sim::world::sim_map_services::map_cell_in_bounds(
+                        sim.playfield_bounds(),
+                        sim.playfield_size_height(),
+                        (x as i16 + dx, y as i16 + dy),
+                    )
+                })
                 && terrain.cell(x, y).is_some_and(|cell| {
                     cell.level == level
                         && cell.slope_type == 0
@@ -515,7 +549,11 @@ pub(super) mod retail_tests {
                     }
                 })
                 .expect("Hills admits a V3 and a tank on open level ground");
-            sim.resolve_type_handles(rules);
+            crate::sim::world::sim_construction::resolve_type_handles(
+                &mut sim.interner,
+                &mut sim.rule_handles,
+                rules,
+            );
             let strength = sim.substrate.entities.get(target).unwrap().health.current();
             let missile = sim
                 .substrate
@@ -733,12 +771,15 @@ pub(super) mod retail_tests {
         let terrain = sim.resolved_terrain.as_ref().unwrap();
         let navigation = sim.path_grid().unwrap();
         let in_playfield = |x: i32, y: i32| {
-            sim.map_cell_in_bounds((x as i16, y as i16))
-                && crate::sim::cell_rect::cell_is_in_playfield_height_aware(
-                    (x, y),
-                    *sim.playfield_bounds,
-                    Some(terrain),
-                )
+            crate::sim::world::sim_map_services::map_cell_in_bounds(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                (x as i16, y as i16),
+            ) && crate::sim::cell_rect::cell_is_in_playfield_height_aware(
+                (x, y),
+                *sim.playfield_bounds,
+                Some(terrain),
+            )
         };
         let open_water = |x: u16, y: u16| {
             (-2..=2).all(|dx| {
@@ -824,7 +865,11 @@ pub(super) mod retail_tests {
                 }
             })
             .expect("Lost Lake admits a Dreadnought on open water and an MCV ashore");
-        sim.resolve_type_handles(rules);
+        crate::sim::world::sim_construction::resolve_type_handles(
+            &mut sim.interner,
+            &mut sim.rule_handles,
+            rules,
+        );
         let strength = sim.substrate.entities.get(target).unwrap().health.current();
         let dred_start = position_world_coord(&sim.substrate.entities.get(dred).unwrap().position);
         // (launch frame, slot, missile), and each missile's detonation frame
@@ -985,7 +1030,11 @@ pub(super) mod retail_tests {
                 }
             })
             .expect("Lost Lake admits a Carrier on open water and an MCV ashore");
-        sim.resolve_type_handles(rules);
+        crate::sim::world::sim_construction::resolve_type_handles(
+            &mut sim.interner,
+            &mut sim.rule_handles,
+            rules,
+        );
         let strength = sim.substrate.entities.get(target).unwrap().health.current();
         // Each slot's states in order, and each bomb's Hornet and the speed
         // and heading it was first seen with.
@@ -1199,7 +1248,11 @@ pub(super) mod retail_tests {
                 }
             })
             .expect("Hills admits a V3, its target and two Flak Tracks");
-        sim.resolve_type_handles(rules);
+        crate::sim::world::sim_construction::resolve_type_handles(
+            &mut sim.interner,
+            &mut sim.rule_handles,
+            rules,
+        );
         // An Attack command from the computer House does not reach its V3
         // here, so it takes its target and Attack through their owners.
         sim.assign_target_represented(

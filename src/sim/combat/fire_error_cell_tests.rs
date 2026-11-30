@@ -138,7 +138,18 @@ fn original_object_cell_queries_keep_physical_aliases_and_dummy_fields() {
                 .set_cell_marked_for_test(row.input.marked != 0);
         }
         let subject = FireSubject {
-            world: &sim,
+            occupancy: &sim.substrate.occupancy,
+            entities: &sim.substrate.entities,
+            voxel_anims: &sim.substrate.voxel_anims,
+            interner: &sim.interner,
+            terrain_objects: &sim.terrain_objects,
+            session: &sim.session,
+            alliances: &sim.house_alliances,
+            active_wave_links: &sim.active_wave_links,
+            houses: &sim.houses,
+            terrain: sim.resolved_terrain.as_ref(),
+            overlays: sim.overlay_grid.as_ref(),
+            power_states: &sim.power_states,
             rules: &rules,
             fog: None,
             firer: sim.substrate.entities.get(1).unwrap(),
@@ -244,7 +255,18 @@ fn original_early_fire_error_retains_cell_between_temporal_and_lifted_gates() {
         let [x, y] = row.supplied.initial_dummy_xy;
         dummy.stamp_coord(i32::from(x), i32::from(y));
         let subject = FireSubject {
-            world: &sim,
+            occupancy: &sim.substrate.occupancy,
+            entities: &sim.substrate.entities,
+            voxel_anims: &sim.substrate.voxel_anims,
+            interner: &sim.interner,
+            terrain_objects: &sim.terrain_objects,
+            session: &sim.session,
+            alliances: &sim.house_alliances,
+            active_wave_links: &sim.active_wave_links,
+            houses: &sim.houses,
+            terrain: sim.resolved_terrain.as_ref(),
+            overlays: sim.overlay_grid.as_ref(),
+            power_states: &sim.power_states,
             rules: &rules,
             fog: Some(sim.fog.fire_view(&sim.house_alliances)),
             firer: sim.substrate.entities.get(1).unwrap(),
@@ -336,7 +358,18 @@ fn original_cell_center_query_reads_the_retained_receiver_coordinate() {
             row.name
         );
         let subject = FireSubject {
-            world: &sim,
+            occupancy: &sim.substrate.occupancy,
+            entities: &sim.substrate.entities,
+            voxel_anims: &sim.substrate.voxel_anims,
+            interner: &sim.interner,
+            terrain_objects: &sim.terrain_objects,
+            session: &sim.session,
+            alliances: &sim.house_alliances,
+            active_wave_links: &sim.active_wave_links,
+            houses: &sim.houses,
+            terrain: sim.resolved_terrain.as_ref(),
+            overlays: sim.overlay_grid.as_ref(),
+            power_states: &sim.power_states,
             rules: &rules,
             fog: None,
             firer: sim.substrate.entities.get(1).unwrap(),

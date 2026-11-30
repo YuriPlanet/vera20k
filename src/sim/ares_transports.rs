@@ -20,6 +20,8 @@ use crate::map::entities::EntityCategory;
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::house_threat::refresh_spatial_threat;
+use crate::sim::world::entity_object_type;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
 /// TechnoExt `PayloadCreated` (`+0x9E`, false from the constructor
@@ -96,7 +98,7 @@ impl Simulation {
             .substrate
             .entities
             .get(id)
-            .and_then(|entity| self.entity_object_type(entity, rules))
+            .and_then(|entity| entity_object_type(&self.interner, entity, rules))
         else {
             return;
         };
@@ -162,7 +164,16 @@ impl Simulation {
                 // Remove (vt+0xD4) finds the new object in limbo already.
                 if occupiable {
                     self.substrate.attach_garrison_occupant(id, payload);
-                    self.refresh_spatial_threat(id, rules, None);
+                    refresh_spatial_threat(
+                        &mut self.substrate,
+                        &self.interner,
+                        &self.house_alliances,
+                        &mut self.houses,
+                        self.resolved_terrain.as_ref(),
+                        id,
+                        rules,
+                        None,
+                    );
                 } else if building {
                     if infantry_absorb {
                         self.substrate.set_infantry_absorber_entry(payload, true);
@@ -225,7 +236,16 @@ impl Simulation {
                     .get(id)
                     .is_some_and(|holder| !holder.passenger_role().occupants().is_empty())
             {
-                self.refresh_spatial_threat(id, rules, None);
+                refresh_spatial_threat(
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.house_alliances,
+                    &mut self.houses,
+                    self.resolved_terrain.as_ref(),
+                    id,
+                    rules,
+                    None,
+                );
             }
         }
     }

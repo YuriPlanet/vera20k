@@ -16,15 +16,18 @@ use crate::rules::object_type::ObjectCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::veterancy;
 use crate::sim::components::DriveCoord;
+use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::superweapon::SuperWeapons;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
+use crate::sim::world::cell_grid;
 use crate::sim::world::display_layers::DisplayLayer;
 use crate::util::native_x87::{MaskedX87Chop53 as X87, NativeF64Bits, distance_3d_leptons};
 
@@ -371,7 +374,7 @@ pub(super) fn apply_gas_crate(
         let receiver = sim.resolved_terrain.as_ref().map(|terrain| {
             crate::map::resolved_terrain::NativeCellQuery::canonical(terrain).lookup(target)
         });
-        let centre = super::pickup::crate_center(sim, target, receiver);
+        let centre = super::pickup::crate_center(sim.resolved_terrain.as_ref(), target, receiver);
         // CellClass::PickupCrate481A00 passes affectsTiberium=false at
         // 481E19/481E71 (original gamemd.exe); ordinary receivers still run.
         crate::sim::combat::world_receiver::apply_area_damage(
@@ -406,7 +409,11 @@ pub(super) fn apply_tiberium_crate(
     // edi,edi` at `0x00481ECC..0x00481ED1`) — both paths fall into the same
     // `IncreaseTiberium(type, 1)` at `0x00481ED3..0x00481ED8`, so the arm
     // never abandons on the draw.
-    let cell_grid = sim.cell_grid();
+    let cell_grid = crate::sim::world::cell_grid(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.resolved_terrain.as_ref(),
+    );
     let tiberium_count = rules.tiberium_types.len();
     if tiberium_count == 0 {
         // Unpinned defensive edge: with no registered ore type native would
@@ -534,7 +541,11 @@ pub(super) fn apply_explosion_crate(
         // one raw direction draw, no cell snap.
         let distance = sim.scenario_rng.next_range_i32_inclusive(0, 0x200);
         let (x, y) = crate::sim::combat::inviso_scatter::random_direction_coord(
-            sim.cell_grid(),
+            cell_grid(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.resolved_terrain.as_ref(),
+            ),
             &mut sim.scenario_rng,
             center.x,
             center.y,
@@ -561,8 +572,12 @@ pub(super) fn apply_explosion_crate(
         // construction). The same owners serve TAction42's DoExplosionAt.
         // `0x0048267D` passes the constant LandType 0 (Clear), so the
         // water-splash branch never fires here.
-        if let Some(effect) = crate::sim::combat::detonation_anim::effect(
-            sim,
+        if let Some(effect) = crate::sim::combat::detonation_anim::explosion_effect(
+            &mut sim.interner,
+            &mut sim.scenario_rng,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            &sim.lightning_storm,
             rules,
             warhead,
             amount,
@@ -675,7 +690,15 @@ pub(super) fn apply_napalm_crate(
 /// (`0x00482CC9..0x00482D07`; the matched index is discarded), then
 /// `Grant(1, 0, 0)` runs on the found type's own Super (`+0x98`,
 /// `0x00482D0D..0x00482D20`). No RNG and no sound.
-pub(super) fn apply_icbm_crate(sim: &mut Simulation, rules: &RuleSet, owner: InternedId) {
+pub(super) fn apply_icbm_crate(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    super_weapons: &mut SuperWeapons,
+    rules: &RuleSet,
+    owner: InternedId,
+) {
     // The House constructor holds one Super per registered type, so a
     // registered MultiMissile type is the scan's admission.
     if crate::sim::superweapon::super_types_with_type(rules, 0)
@@ -689,15 +712,15 @@ pub(super) fn apply_icbm_crate(sim: &mut Simulation, rules: &RuleSet, owner: Int
         // Unpinned: native dereferences the null type here (`0x00482D0D`).
         return;
     };
-    let Some(type_id) = sim.interner.get(type_name) else {
+    let Some(type_id) = interner.get(type_name) else {
         return;
     };
     crate::sim::superweapon::trigger_grant_super(
-        &sim.interner,
-        &sim.session,
-        &mut sim.substrate,
-        &sim.houses,
-        &mut sim.super_weapons,
+        interner,
+        session,
+        &mut *substrate,
+        houses,
+        &mut *super_weapons,
         rules,
         owner,
         type_id,
@@ -884,7 +907,18 @@ pub(super) fn place_unit_crate(
             // `0x0048231E..0x00482366` push `(cell, Type+0x67C, -1, 0, 0, 1,
             // 1, 0, 0, 0, 1, &0, 0, 0)`: the type's SpeedType, zone -1 and
             // MovementZone Normal in the NearbyLocation shape.
-            sim.nearby_passable_cell(
+            nearby_passable_cell(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.terrain_objects,
+                sim.zone_grid.as_ref(),
+                sim.path_grid.as_deref(),
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                sim.session.binary_frame(),
                 (i32::from(rx), i32::from(ry)),
                 NearbyArgs::plain(
                     PassabilityArgs {

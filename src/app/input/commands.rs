@@ -285,7 +285,8 @@ fn own_repairable_building_id(
     let id = own_building_id(&match_state.sim_runtime, stable_id)?;
     let sim = &match_state.sim_runtime.runtime()?.simulation;
     crate::sim::production::can_repair_building(
-        sim,
+        sim.entities(),
+        sim.interner(),
         crate::app::state::active_rules(frontend, match_state)?,
         id,
     )
@@ -355,7 +356,13 @@ fn own_sellable_unit_id(
     let owner = control.local_command_house()?;
     let entity = sim.entities().get(stable_id)?;
     (control.can_manage_from(entity.owner(), owner)
-        && crate::sim::production::foot_can_be_sold(sim, rules, stable_id))
+        && crate::sim::production::foot_can_be_sold(
+            sim.entities(),
+            sim.interner(),
+            sim.resolved_terrain(),
+            rules,
+            stable_id,
+        ))
     .then_some(stable_id)
 }
 
@@ -598,9 +605,8 @@ pub(crate) fn place_ready_building_at_cell(
                 // RESIDUAL (dormant, no retail type sets `PowersUpBuilding=`): LeftUp
                 // `0x004ABA64..0x004ABA9D` also sets proximity when the clicked Building
                 // takes this upgrade (`0x00452670`); this recompute leaves that out.
-                let in_build_area = crate::sim::production::is_within_build_area(
-                    sim, rules, &owner, object, origin.0, origin.1,
-                );
+                let in_build_area =
+                    sim.is_within_build_area(rules, &owner, object, origin.0, origin.1);
                 (origin, in_build_area)
             })
         })

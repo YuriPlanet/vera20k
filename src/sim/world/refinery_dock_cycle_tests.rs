@@ -7,6 +7,11 @@ use super::refinery_dock_oracle_tests::{Scene, scene, scene_with};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::miner::{CargoBale, MinerState, ResourceType};
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::world::command_schedule::take_due_commands;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_frame_upkeep::install_fixture_path_grid;
+use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
+use crate::sim::world::world_orders::unit_building_click_action;
 
 /// One miner's observable state after a frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -66,8 +71,8 @@ fn frame_with_effects(
     effects: &mut crate::sim::world::FrameEffects<'_>,
 ) -> i32 {
     let overlay = crate::sim::tiberium::test_support::overlay_registry();
-    let grid = s.sim.path_grid_snapshot();
-    s.sim.install_fixture_path_grid(grid.as_deref());
+    let grid = path_grid_snapshot(&s.sim.path_grid);
+    install_fixture_path_grid(&mut s.sim.path_grid, grid.as_deref());
     s.sim
         .advance_master_frame(
             commands,
@@ -87,7 +92,7 @@ fn frame_with_effects(
 fn frame_with_production_strip(s: &mut Scene, owner: crate::sim::intern::InternedId) -> i32 {
     let previous_house = s.sim.session.current_house();
     s.sim.session.set_current_house_for_test(Some(owner));
-    let due = s.sim.take_due_commands();
+    let due = take_due_commands(&s.sim.session, &mut s.sim.pending_commands);
     let visits = s.sim.production.factories().strip_visits_for_test(owner);
     let mut effects = crate::sim::world::FrameEffects::default().with_production_strip(&visits);
     let balance = frame_with_effects(s, &due, &mut effects);
@@ -549,13 +554,33 @@ fn a_busy_refinery_leaves_a_second_miners_click_on_select() {
         .session
         .set_current_house_for_test(Some(s.sim.substrate.entities.get(s.miner).unwrap().owner()));
     assert_eq!(
-        s.sim
-            .unit_building_click_action(second, s.refinery, &s.rules),
+        unit_building_click_action(
+            &s.sim.substrate.occupancy,
+            &s.sim.substrate.entities,
+            &s.sim.interner,
+            &s.sim.session,
+            &s.sim.house_alliances,
+            &s.sim.houses,
+            &s.sim.ares_tunnels,
+            second,
+            s.refinery,
+            &s.rules
+        ),
         None
     );
     assert_eq!(
-        s.sim
-            .unit_building_click_action(s.miner, s.refinery, &s.rules),
+        unit_building_click_action(
+            &s.sim.substrate.occupancy,
+            &s.sim.substrate.entities,
+            &s.sim.interner,
+            &s.sim.session,
+            &s.sim.house_alliances,
+            &s.sim.houses,
+            &s.sim.ares_tunnels,
+            s.miner,
+            s.refinery,
+            &s.rules
+        ),
         Some(crate::sim::world::EntryClickAction::Enter)
     );
 }
@@ -678,7 +703,7 @@ fn selling_the_refinery_mid_unload_hands_the_miner_to_harvest() {
     // The order stands for this frame's event (`EventClass::Execute`); the
     // frame's own Selling mission does not visit yet.
     let overlay = crate::sim::tiberium::test_support::overlay_registry();
-    let grid = s.sim.path_grid_snapshot();
+    let grid = path_grid_snapshot(&s.sim.path_grid);
     let tick = s.sim.advance_tick(
         &[sale_order],
         Some(&s.rules),
@@ -788,7 +813,7 @@ fn a_refinery_destroyed_mid_unload_hands_the_miner_to_harvest() {
     let mut s = scene_with(&returning_input(), rules, &ini);
     run_until_unloading(&mut s);
     let refinery = s.refinery;
-    building_dock::set_pending_entry(&mut s.sim, s.miner, Some(s.other));
+    building_dock::set_pending_entry(&mut s.sim.substrate.entities, s.miner, Some(s.other));
     assert_eq!(
         s.sim
             .substrate

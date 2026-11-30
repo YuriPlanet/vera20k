@@ -2,6 +2,7 @@
 //! production search/landing/coordinate/Rate/RNG owners as the native fixture.
 use super::*;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::world::aircraft_nav_cell_free;
 use crate::sim::world::{FrameEffects, aircraft_search_fixture};
 use serde_json::{Value, json};
 
@@ -88,7 +89,9 @@ impl PatrolHost for Recorder<'_> {
         let coord = nav_target_coordinate(
             self.nav().unwrap(),
             Some(OWNER),
-            self.sim,
+            &self.sim.substrate.entities,
+            &self.sim.substrate.voxel_anims,
+            &self.sim.terrain_objects,
             self.sim.resolved_terrain.as_ref(),
             Some((self.rules, &self.sim.interner)),
         )
@@ -140,7 +143,17 @@ impl PatrolHost for Recorder<'_> {
         self.input["moving"].as_bool().unwrap()
     }
     fn nav_cell_free(&mut self) -> bool {
-        self.sim.aircraft_nav_cell_free(OWNER, self.rules)
+        aircraft_nav_cell_free(
+            self.sim.playfield_bounds(),
+            &self.sim.substrate.occupancy,
+            &self.sim.substrate.entities,
+            &self.sim.substrate.voxel_anims,
+            &self.sim.interner,
+            &self.sim.terrain_objects,
+            self.sim.resolved_terrain.as_ref(),
+            OWNER,
+            self.rules,
+        )
     }
     fn epilogue(&mut self) -> i32 {
         Simulation::mission_rate_epilogue_for(

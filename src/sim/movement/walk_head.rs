@@ -3,6 +3,10 @@
 //! reconstructs the history from the path or a changed terrain layer.
 use super::ground_pose;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::path_grid_snapshot;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::trace_lifecycle_for_test;
 use crate::sim::{
     components::DriveCoord,
     intern::InternedId,
@@ -10,7 +14,6 @@ use crate::sim::{
     pathfinding::PathGrid,
 };
 use crate::util::fixed_math::SimFixed;
-use crate::util::forked::Forked;
 
 pub(crate) fn selected_head(
     input: DriveCoord,
@@ -18,7 +21,11 @@ pub(crate) fn selected_head(
     input_ground_z: i32,
     bridge: bool,
 ) -> DriveCoord {
-    head_at_surface(input, slot, ground_pose::z_at_height(input_ground_z, 0, bridge))
+    head_at_surface(
+        input,
+        slot,
+        ground_pose::z_at_height(input_ground_z, 0, bridge),
+    )
 }
 
 fn head_at_surface(input: DriveCoord, slot: u8, z: i32) -> DriveCoord {
@@ -46,8 +53,9 @@ pub(crate) fn raw_at(
         .map_or(RawCellKey::Real(cell.0, cell.1), |(t, c)| {
             RawCellKey::from_native(t, c)
         });
-    let deck_surface = ground_pose::ground_surface_z_at([coord.x, coord.y], true, terrain, fallback)
-        .unwrap_or_else(|| ground_pose::z_at_height(coord.z, 0, true));
+    let deck_surface =
+        ground_pose::ground_surface_z_at([coord.x, coord.y], true, terrain, fallback)
+            .unwrap_or_else(|| ground_pose::z_at_height(coord.z, 0, true));
     let structural = terrain.zip(identity).map_or_else(
         || {
             fallback
@@ -112,41 +120,53 @@ pub(super) fn finish_fresh_head(
     true
 }
 
-impl crate::sim::world::Simulation {
-    /// Foot4DB260's first Limbo invokes ILocomotion+9C(0). Walk75CA30
-    /// queries the retained head (75AC00 falls back to current XYZ) and calls
-    /// Infantry+F4. It does not retire the stored head; the Lock (+0xB0,
-    /// `LocomotorState::walk_lock`) that follows it does. Repeated Limbo skips
-    /// this destructive raw clear, including when another walker reused it.
-    pub(crate) fn release_walk_occupation_before_foot_limbo(&mut self, id: u64) {
-        let Some((owner, coord)) = self.substrate.entities.get(id).and_then(|e| {
-            if e.lifecycle.in_limbo() {
-                return None;
-            }
-            let loco = e.locomotor.as_ref()?;
-            if loco.active_kind() != crate::rules::locomotor_type::LocomotorKind::Walk {
-                return None;
-            }
-            Some((
-                e.owner(),
-                loco.step_head()
-                    .unwrap_or_else(|| super::ground_pose::position_world_coord(&e.position)),
-            ))
-        }) else {
-            return;
-        };
-        raw_at(
-            &mut self.substrate.raw_cell_occupation,
-            owner,
-            coord,
-            false,
-            self.resolved_terrain.as_ref(),
-            self.path_grid.as_deref(),
-        );
-        #[cfg(any(test, feature = "test-support"))]
-        self.trace_lifecycle_for_test(crate::sim::world::LifecycleTestEvent::RawOccupationCleared);
-    }
+/// Foot4DB260's first Limbo invokes ILocomotion+9C(0). Walk75CA30
+/// queries the retained head (75AC00 falls back to current XYZ) and calls
+/// Infantry+F4. It does not retire the stored head; the Lock (+0xB0,
+/// `LocomotorState::walk_lock`) that follows it does. Repeated Limbo skips
+/// this destructive raw clear, including when another walker reused it.
+pub(crate) fn release_walk_occupation_before_foot_limbo(
+    raw_occupation: &mut crate::sim::occupancy::RawCellOccupationGrid,
+    entities: &crate::sim::entity_store::EntityStore,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    path_grid: Option<&crate::sim::pathfinding::PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+) {
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _ = lifecycle_test_events;
+    let Some((owner, coord)) = entities.get(id).and_then(|e| {
+        if e.lifecycle.in_limbo() {
+            return None;
+        }
+        let loco = e.locomotor.as_ref()?;
+        if loco.active_kind() != crate::rules::locomotor_type::LocomotorKind::Walk {
+            return None;
+        }
+        Some((
+            e.owner(),
+            loco.step_head()
+                .unwrap_or_else(|| super::ground_pose::position_world_coord(&e.position)),
+        ))
+    }) else {
+        return;
+    };
+    raw_at(
+        &mut *raw_occupation,
+        owner,
+        coord,
+        false,
+        terrain,
+        path_grid,
+    );
+    #[cfg(any(test, feature = "test-support"))]
+    trace_lifecycle_for_test(
+        &mut *lifecycle_test_events,
+        crate::sim::world::LifecycleTestEvent::RawOccupationCleared,
+    );
+}
 
+impl crate::sim::world::Simulation {
     /// Walk FindSubCellDest (`0x0075C240`), the one port for its three
     /// callers: ProcessMovement's fresh head (`0x0075BC1A`) and arrival
     /// (`0x0075BE18`, a null request) and Force_Immediate_Destination
@@ -171,7 +191,7 @@ impl crate::sim::world::Simulation {
         {
             return self.mech_set_head(id, request, rules, registry, frame_effects);
         }
-        let grid = self.path_grid_snapshot();
+        let grid = path_grid_snapshot(&self.path_grid);
         let selection = select_step_head_at(
             &mut self.substrate.entities,
             id,
@@ -408,7 +428,7 @@ mod tests {
         let mut raw = RawCellOccupationGrid::default();
         raw.mark_ground(4, 4, 0x40);
         raw_at(&mut raw, owner, current, true, Some(&terrain), None);
-        let mut rng = Forked::new(crate::sim::rng::SimRng::new(31));
+        let mut rng = crate::sim::rng::SimRng::new(31);
         let rng_before = rng.logical_state();
         assert!(!prepare_step_head(
             &mut entities,
@@ -504,7 +524,7 @@ mod tests {
             let mut raw = RawCellOccupationGrid::default();
             raw.mark_ground(10, 10, ground);
             raw.mark_deck(10, 10, deck);
-            let mut rng = Forked::new(crate::sim::rng::SimRng::new(i["seed"].as_u64().unwrap()));
+            let mut rng = crate::sim::rng::SimRng::new(i["seed"].as_u64().unwrap());
             let layer = if bridge {
                 super::super::locomotor::MovementLayer::Bridge
             } else {
@@ -721,9 +741,7 @@ mod tests {
             );
             let mut entities = EntityStore::new();
             entities.insert(entity);
-            let mut rng = Forked::new(crate::sim::rng::SimRng::new(
-                input["seed"].as_u64().unwrap_or(31),
-            ));
+            let mut rng = crate::sim::rng::SimRng::new(input["seed"].as_u64().unwrap_or(31));
             assert_native_rng(&rng, row["rng_before"].as_str().unwrap());
             assert!(prepare_step_head(
                 &mut entities,
@@ -898,7 +916,7 @@ pub(super) fn prepare_step_head(
     grid: Option<&PathGrid>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     interner: &crate::sim::intern::StringInterner,
-    rng: &mut Forked<crate::sim::rng::SimRng>,
+    rng: &mut crate::sim::rng::SimRng,
 ) -> bool {
     use crate::rules::locomotor_type::LocomotorKind;
     let Some(entity) = entities.get(id) else {
@@ -958,7 +976,7 @@ pub(super) fn select_step_head_at(
     grid: Option<&PathGrid>,
     rules: &crate::rules::ruleset::RuleSet,
     interner: &crate::sim::intern::StringInterner,
-    rng: &mut Forked<crate::sim::rng::SimRng>,
+    rng: &mut crate::sim::rng::SimRng,
     input: Option<DriveCoord>,
 ) -> StepHead {
     use super::locomotor::MovementLayer;
@@ -1150,7 +1168,7 @@ pub(super) fn prepare_step_head_at(
     grid: Option<&PathGrid>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     interner: &crate::sim::intern::StringInterner,
-    rng: &mut Forked<crate::sim::rng::SimRng>,
+    rng: &mut crate::sim::rng::SimRng,
     input: DriveCoord,
 ) -> bool {
     match select_step_head_at(

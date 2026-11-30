@@ -14,8 +14,12 @@ use crate::map::resolved_terrain::NativeCellQuery;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::DriveCoord;
+use crate::sim::movement::foot_path::foot_can_reach_navigation_cell;
+use crate::sim::movement::foot_path::foot_path_zone_precheck;
+use crate::sim::movement::walk_admission::walk_short_path_receiver;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
+use crate::sim::world::infantry_can_enter;
 
 /// Infantry 0x51DAF6..0x51DB44: the action the failed-path receiver requests
 /// from `Do_Action` before it tests the current cell.
@@ -87,7 +91,7 @@ impl Simulation {
                     .navigation
                     .path_runtime_mut()
                     .reload_retries();
-                self.walk_short_path_receiver(id, rules)?;
+                walk_short_path_receiver(&self.substrate.entities, &self.interner, id, rules)?;
                 Ok(true)
             }
             FindPathResult::Failed => {
@@ -169,7 +173,23 @@ impl Simulation {
         // A Can_Enter_Cell input VERA lacks (a terrain without the owner's
         // speed row) leaves the +6DC byte as it was; the Stop below still runs,
         // as the native call always reaches it.
-        let answer = self.infantry_can_enter(
+        let answer = infantry_can_enter(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.fog,
+            &self.house_alliances,
+            &self.team_script_vm,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
             id,
             cell,
             InfantryEntryArgs {
@@ -218,7 +238,19 @@ impl Simulation {
             .and_then(|e| e.locomotor.as_ref())
             .and_then(|l| l.walk_destination())
             .unwrap_or(DriveCoord { x: 0, y: 0, z: 0 });
-        if !self.foot_path_zone_precheck(id, destination, rules)? {
+        if !foot_path_zone_precheck(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.team_script_vm,
+            self.zone_grid.as_ref(),
+            self.resolved_terrain.as_ref(),
+            id,
+            destination,
+            rules,
+        )? {
             self.assign_null_destination(id, rules, Some(rules.overlay_registry()), frame_effects);
         } else {
             //75AFEE..75B083: +4F4 precedes a fresh read of physical+48 and
@@ -307,7 +339,21 @@ impl Simulation {
             .as_ref()
             .and_then(|loco| loco.walk_destination())
             .unwrap_or(DriveCoord { x: 0, y: 0, z: 0 });
-        if actor.in_playfield() && !self.foot_can_reach_navigation_cell(id, destination, rules)? {
+        if actor.in_playfield()
+            && !foot_can_reach_navigation_cell(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.team_script_vm,
+                self.zone_grid.as_ref(),
+                self.resolved_terrain.as_ref(),
+                id,
+                destination,
+                rules,
+            )?
+        {
             self.assign_null_destination(id, rules, Some(rules.overlay_registry()), frame_effects);
         }
         //75B18A asks a nonnull target's+4C even when3D5 will then be false.
@@ -320,7 +366,9 @@ impl Simulation {
             let coordinate = super::navcom::nav_target_coordinate(
                 target.into(),
                 Some(id),
-                self,
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.terrain_objects,
                 self.resolved_terrain.as_ref(),
                 Some((rules, &self.interner)),
             )?;
@@ -331,7 +379,19 @@ impl Simulation {
                 .ok_or("retired exhausted Walk actor")?;
             if actor.in_playfield()
                 && actor.attack_target.target().is_some()
-                && !self.foot_can_reach_navigation_cell(id, coordinate, rules)?
+                && !foot_can_reach_navigation_cell(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.session,
+                    &self.team_script_vm,
+                    self.zone_grid.as_ref(),
+                    self.resolved_terrain.as_ref(),
+                    id,
+                    coordinate,
+                    rules,
+                )?
             {
                 self.assign_target_represented(id, None, rules, frame_effects)
                     .map_err(|error| format!("{error:?}"))?;

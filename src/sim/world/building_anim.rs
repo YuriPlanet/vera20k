@@ -2,16 +2,34 @@
 //! belong to building_art and AnimStore; this finalizer owns no frame timer.
 
 use super::Simulation;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::building_art::clear_building_anim_slot;
+#[cfg(all(test, tests_sim_world_a_b))]
+use crate::sim::entity_store::EntityStore;
+#[cfg(all(test, tests_sim_world_a_b))]
+use crate::sim::intern::StringInterner;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::particles::spawn::spawn_particle_system;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::gated::LifecycleTestEvents;
 
 /// Drop the test observation packets after their synchronous producers have
 /// run. PLACE radio C owns the yard's Production8 animation at43CC4C;
 /// replaying it here would allocate another animation, IDs and RNG at the
 /// frame tail.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn finalize(sim: &mut Simulation) {
-    sim.bale_events.clear();
-    sim.bunker_wall_events.clear();
+pub(crate) fn finalize(
+    bale_events: &mut crate::sim::world::gated::BaleEvents,
+    bunker_wall_events: &mut crate::sim::world::gated::BunkerWallEvents,
+) {
+    bale_events.clear();
+    bunker_wall_events.clear();
 }
 
 fn at_or_below_condition_yellow(current: i32, strength: i32, yellow: f64) -> bool {
@@ -55,7 +73,20 @@ pub(crate) fn begin_refinery_unload_gate(sim: &mut Simulation, rules: &RuleSet, 
         object.strength,
         rules.general.condition_yellow,
     );
-    emit_refinery_smoke(sim, rules, building_id);
+    emit_refinery_smoke(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.resolved_terrain.as_ref(),
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        rules,
+        building_id,
+    );
     if sim
         .entities()
         .get(building_id)
@@ -69,11 +100,24 @@ pub(crate) fn begin_refinery_unload_gate(sim: &mut Simulation, rules: &RuleSet, 
 /// type's `RefinerySmokeParticleSystem=` at each set `RefinerySmokeOffset`,
 /// each living `RefinerySmokeFrames`. Reached from the unload gate and from
 /// a slave's deposit (`0x00522E55`).
-pub(crate) fn emit_refinery_smoke(sim: &mut Simulation, rules: &RuleSet, building_id: u64) {
-    let Some(building) = sim.entities().get(building_id) else {
+pub(crate) fn emit_refinery_smoke(
+    substrate: &mut ObjectSubstrate,
+    interner: &crate::sim::intern::StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    smudge_grid: Option<&SmudgeGrid>,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    building_id: u64,
+) {
+    let Some(building) = substrate.entities.get(building_id) else {
         return;
     };
-    let Some(object) = sim.interner.object_type(building.type_ref(), rules) else {
+    let Some(object) = interner.object_type(building.type_ref(), rules) else {
         return;
     };
     let raw = crate::sim::movement::ground_pose::position_world_coord(&building.position);
@@ -86,7 +130,17 @@ pub(crate) fn emit_refinery_smoke(sim: &mut Simulation, rules: &RuleSet, buildin
     let offsets = object.refinery_smoke_offsets;
     if let Some(particle_type) = particle_type {
         for coord in refinery_smoke_coords(origin, offsets) {
-            if let Some(system) = sim.spawn_particle_system(
+            if let Some(system) = spawn_particle_system(
+                substrate,
+                interner,
+                terrain_objects,
+                native_unique_ids_slot,
+                lifecycle_test_events,
+                projectiles,
+                waves,
+                terrain,
+                smudge_grid,
+                alpha_shapes,
                 particle_type,
                 coord,
                 None,
@@ -96,7 +150,7 @@ pub(crate) fn emit_refinery_smoke(sim: &mut Simulation, rules: &RuleSet, buildin
                 rules,
             ) {
                 // Original4599CD calls6301F0 after each constructor.
-                sim.substrate
+                substrate
                     .particle_systems
                     .get_mut(system)
                     .unwrap()
@@ -140,7 +194,19 @@ pub(crate) fn end_refinery_unload_empty(sim: &mut Simulation, rules: &RuleSet, b
     if object.refinery {
         sim.set_building_anim_slot(building_id, 8, damaged, false, 0, rules);
     }
-    sim.clear_building_anim_slot(building_id, 10);
+    clear_building_anim_slot(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.fog,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        building_id,
+        10,
+    );
 }
 
 /// Building459254..459665 executes these constructor/deletion calls inline.
@@ -153,8 +219,32 @@ pub(crate) fn set_bunker_wall_slots(
 ) {
     let slots: &[u8] = if up { &[10, 11] } else { &[12, 13] };
     if !up {
-        sim.clear_building_anim_slot(building_id, 10);
-        sim.clear_building_anim_slot(building_id, 11);
+        clear_building_anim_slot(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.fog,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            sim.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            building_id,
+            10,
+        );
+        clear_building_anim_slot(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.fog,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            sim.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            building_id,
+            11,
+        );
     }
     for &slot in slots {
         sim.set_building_anim_slot(building_id, slot, damaged, false, 0, rules);
@@ -261,7 +351,14 @@ mod tests {
         }
         assert_eq!(represented, 140);
     }
-    fn insert_building(sim: &mut Simulation, id: u64, name: &str, rx: u16, ry: u16) {
+    fn insert_building(
+        entities: &mut EntityStore,
+        interner: &mut StringInterner,
+        id: u64,
+        name: &str,
+        rx: u16,
+        ry: u16,
+    ) {
         let mut entity = GameEntity::test_default_of_category(
             id,
             name,
@@ -270,14 +367,21 @@ mod tests {
             ry,
             crate::map::entities::EntityCategory::Structure,
         );
-        entity.set_type_ref_for_test(sim.interner.intern(name));
-        entity.set_owner_for_test(sim.interner.intern("Americans"));
+        entity.set_type_ref_for_test(interner.intern(name));
+        entity.set_owner_for_test(interner.intern("Americans"));
         entity.health.set_for_test(100);
-        sim.substrate.entities.insert(entity);
+        entities.insert(entity);
     }
     fn refinery_sim_with_bale() -> Simulation {
         let mut sim = Simulation::new();
-        insert_building(&mut sim, 41, "GAREFN", 7, 9);
+        insert_building(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            41,
+            "GAREFN",
+            7,
+            9,
+        );
         sim.bale_events.push(BaleDepositEvent {
             building_id: 41,
             tick: 12,
@@ -365,17 +469,41 @@ mod tests {
         );
 
         assert_eq!(
-            sim.successful_non_wall_placement_owner(&refinery_command, false, &rules),
+            crate::sim::world::command_schedule::successful_non_wall_placement_owner(
+                &sim.interner,
+                &sim.production,
+                &sim.session,
+                &sim.houses,
+                &refinery_command,
+                false,
+                &rules
+            ),
             None,
             "a rejected placement cannot borrow an unrelated spawn signal"
         );
         assert_eq!(
-            sim.successful_non_wall_placement_owner(&wall_command, true, &rules),
+            crate::sim::world::command_schedule::successful_non_wall_placement_owner(
+                &sim.interner,
+                &sim.production,
+                &sim.session,
+                &sim.houses,
+                &wall_command,
+                true,
+                &rules
+            ),
             None,
             "wall overlays do not arm a producer crane"
         );
         assert_eq!(
-            sim.successful_non_wall_placement_owner(&refinery_command, true, &rules),
+            crate::sim::world::command_schedule::successful_non_wall_placement_owner(
+                &sim.interner,
+                &sim.production,
+                &sim.session,
+                &sim.houses,
+                &refinery_command,
+                true,
+                &rules
+            ),
             Some(owner)
         );
     }
@@ -385,8 +513,14 @@ mod tests {
         let rules = refinery_rules_and_art();
         let mut app_sim = refinery_sim_with_bale();
         let mut headless_sim = refinery_sim_with_bale();
-        app_sim.hash_state_every(std::num::NonZeroU64::MIN);
-        headless_sim.hash_state_every(std::num::NonZeroU64::MIN);
+        crate::sim::world::sim_frame_upkeep::hash_state_every(
+            &mut app_sim.state_hash_interval,
+            std::num::NonZeroU64::MIN,
+        );
+        crate::sim::world::sim_frame_upkeep::hash_state_every(
+            &mut headless_sim.state_hash_interval,
+            std::num::NonZeroU64::MIN,
+        );
         begin_refinery_unload_gate(&mut app_sim, &rules, 41);
         begin_refinery_unload_gate(&mut headless_sim, &rules, 41);
 
@@ -432,7 +566,7 @@ mod tests {
                 .health
                 .set_for_test(row.input.current);
             begin_refinery_unload_gate(&mut sim, &rules, 41);
-            finalize(&mut sim);
+            finalize(&mut sim.bale_events, &mut sim.bunker_wall_events);
             let id = sim.entities().get(41).unwrap().building_art.anim_slots()[10].unwrap();
             assert_eq!(
                 sim.interner.resolve(sim.anim(id).unwrap().type_id()),
@@ -468,7 +602,7 @@ mod tests {
             .health
             .set_for_test(50);
         begin_refinery_unload_gate(&mut sim, &rules, 41);
-        finalize(&mut sim);
+        finalize(&mut sim.bale_events, &mut sim.bunker_wall_events);
         assert!(sim.bale_events.is_empty());
         assert_eq!(sim.particle_systems().len(), 1);
         let building = sim.entities().get(41).unwrap();
@@ -486,7 +620,7 @@ mod tests {
         sim.bale_events[0].empty = true;
         begin_refinery_unload_gate(&mut sim, &rules, 41);
         end_refinery_unload_empty(&mut sim, &rules, 41);
-        finalize(&mut sim);
+        finalize(&mut sim.bale_events, &mut sim.bunker_wall_events);
         assert!(sim.bale_events.is_empty());
         assert_eq!(sim.particle_systems().len(), 1);
         assert_eq!(
@@ -495,7 +629,7 @@ mod tests {
         );
         assert_eq!(sim.anims().count(), 0);
         let hash = sim.state_hash();
-        finalize(&mut sim);
+        finalize(&mut sim.bale_events, &mut sim.bunker_wall_events);
         assert_eq!(hash, sim.state_hash());
     }
 }

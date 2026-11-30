@@ -136,18 +136,24 @@ use vera20k_wasm_ext::decide::{
     EVENT_DEFEAT, EVENT_PRODUCTION_ALLOWED, EVENT_PRODUCTION_QUEUED, ResultArea, result_area_bytes,
     result_len,
 };
+use vera20k_wasm_ext::triggers::EventDef;
 use vera20k_wasm_ext::{
     EventRecord, Export, Invalid, NAME_PROJECTILE, NAME_WARHEAD, NAME_WEAPON, Status, TriggerDef,
 };
-use vera20k_wasm_ext::triggers::EventDef;
 
 use super::{ModuleEvent, ModuleSource, techno_type};
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::Command;
+use crate::sim::ext_modules::disable_ext_module;
+use crate::sim::ext_modules::triggers::module_trigger_house;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::production::{CanBuild, can_build};
 use crate::sim::rng::SimRng;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::trigger_runtime::trigger_difficulty;
+use crate::sim::world::entity_object_type;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// The `random` substreams drawn from within one frame (module docs).
@@ -271,8 +277,10 @@ impl Simulation {
         accept: impl Fn(i64) -> Option<i64>,
     ) -> Option<i64> {
         let mut area = ResultArea::none();
-        self.decide_chain(rules, event, house, type_id, native, None, None, &mut area, accept)
-            .answer
+        self.decide_chain(
+            rules, event, house, type_id, native, None, None, &mut area, accept,
+        )
+        .answer
     }
 
     /// [`Self::decide_module_event`] whose records each link shapes with
@@ -287,8 +295,18 @@ impl Simulation {
         accept: impl Fn(i64) -> Option<i64>,
     ) -> Option<i64> {
         let mut area = ResultArea::none();
-        self.decide_chain(rules, event, None, None, native, None, Some(shape), &mut area, accept)
-            .answer
+        self.decide_chain(
+            rules,
+            event,
+            None,
+            None,
+            native,
+            None,
+            Some(shape),
+            &mut area,
+            accept,
+        )
+        .answer
     }
 
     /// The decision chain for a kind with a result area (`Fire`, `Launch`,
@@ -305,7 +323,17 @@ impl Simulation {
     ) -> Option<i64> {
         let mut result = ResultArea::of(event.kind, std::mem::take(area));
         let answer = self
-            .decide_chain(rules, event, None, None, native, None, None, &mut result, Some)
+            .decide_chain(
+                rules,
+                event,
+                None,
+                None,
+                native,
+                None,
+                None,
+                &mut result,
+                Some,
+            )
             .answer;
         *area = result.bytes;
         answer
@@ -342,7 +370,7 @@ impl Simulation {
         let type_id = type_id.or_else(|| {
             triggers.has_type_bindings().then_some(())?;
             let entity = self.entities().get(event.subject)?;
-            let object = self.entity_object_type(entity, rules)?;
+            let object = entity_object_type(&self.interner, entity, rules)?;
             rules.type_handle(&object.id).map(|handle| handle.0)
         });
         // A weapon, warhead or projectile type binding reaches the kinds
@@ -409,7 +437,7 @@ impl Simulation {
         shape: Option<&LinkShape<'_>>,
         area: &mut ResultArea,
     ) -> Option<Link> {
-        let difficulty = self.trigger_difficulty();
+        let difficulty = trigger_difficulty(&self.session, &self.trigger_runtime);
         let trigger = self.trigger_runtime.module_triggers().get(handle)?;
         if !trigger.enabled || !trigger.admits_difficulty(difficulty) {
             return None;
@@ -426,9 +454,15 @@ impl Simulation {
         if self.ext_modules.slots[index].disabled.is_some() {
             return None;
         }
-        let house = house
-            .or(fixed_house)
-            .or_else(|| self.module_trigger_house(rules, event.subject));
+        let house = house.or(fixed_house).or_else(|| {
+            module_trigger_house(
+                &self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                rules,
+                event.subject,
+            )
+        });
         if !self.module_clauses_hold(rules, source, &clauses, event, house) {
             return None;
         }
@@ -489,7 +523,14 @@ impl Simulation {
                 answer.map(Link::Answered)
             }
             Err(fault) => {
-                self.disable_ext_module(index, Export::Decide, fault);
+                disable_ext_module(
+                    &mut self.trigger_effects,
+                    &mut self.trigger_runtime,
+                    &mut self.ext_modules,
+                    index,
+                    Export::Decide,
+                    fault,
+                );
                 None
             }
         }
@@ -576,7 +617,22 @@ impl Simulation {
         let mut refusals = BTreeSet::new();
         for (house, owner) in houses {
             for &(type_id, object) in &objects {
-                let native = can_build(self, rules, owner, object, false, true) == CanBuild::Yes;
+                let native = can_build(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.type_tech_levels,
+                    &self.production,
+                    &self.session,
+                    &self.debug_tools,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    &self.ext_modules,
+                    rules,
+                    owner,
+                    object,
+                    false,
+                    true,
+                ) == CanBuild::Yes;
                 let event = ModuleEvent {
                     id: type_id as i32,
                     ..ModuleEvent::new(EVENT_PRODUCTION_ALLOWED, 0)
@@ -604,31 +660,34 @@ impl Simulation {
             .module_triggers_mut()
             .set_production_refusals(refusals);
     }
+}
 
-    /// Whether the latest `ProductionAllowed` step disallowed `object` to
-    /// `owner`: CanBuild's entry check (module docs). One branch without a
-    /// refusal kept.
-    pub(crate) fn module_refuses_production(
-        &self,
-        rules: &RuleSet,
-        owner: InternedId,
-        object: &ObjectType,
-    ) -> bool {
-        let triggers = self.trigger_runtime.module_triggers();
-        if !triggers.refuses_any_production() {
-            return false;
-        }
-        let (Some(house), Some(type_id)) = (
-            self.houses
-                .index_of(owner)
-                .and_then(|index| u32::try_from(index).ok()),
-            rules.type_handle(&object.id).map(|handle| handle.0),
-        ) else {
-            return false;
-        };
-        triggers.refuses_production(house, type_id)
+/// Whether the latest `ProductionAllowed` step disallowed `object` to
+/// `owner`: CanBuild's entry check (module docs). One branch without a
+/// refusal kept.
+pub(crate) fn module_refuses_production(
+    houses: &Houses,
+    trigger_runtime: &TriggerRuntime,
+    rules: &RuleSet,
+    owner: InternedId,
+    object: &ObjectType,
+) -> bool {
+    let triggers = trigger_runtime.module_triggers();
+    if !triggers.refuses_any_production() {
+        return false;
     }
+    let (Some(house), Some(type_id)) = (
+        houses
+            .index_of(owner)
+            .and_then(|index| u32::try_from(index).ok()),
+        rules.type_handle(&object.id).map(|handle| handle.0),
+    ) else {
+        return false;
+    };
+    triggers.refuses_production(house, type_id)
+}
 
+impl Simulation {
     /// `CommandAllowed` for `command` at the command receiver (module
     /// docs): one request per actor, each with `native` 1.
     pub(crate) fn module_admits_command(
@@ -639,7 +698,16 @@ impl Simulation {
         if !self.trigger_runtime.module_decides(EVENT_COMMAND_ALLOWED) {
             return CommandAdmission::Allowed;
         }
-        let Some(request) = super::orders::command_request(self, rules, command) else {
+        let Some(request) = super::orders::command_request(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.interner,
+            &self.session,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            rules,
+            command,
+        ) else {
             return CommandAdmission::Allowed;
         };
         let mut allowed = Vec::with_capacity(request.actors.len());

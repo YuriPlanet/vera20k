@@ -85,7 +85,10 @@ pub(super) fn infantry_attack_action_with(
         object,
         &combat_weapon::attacker_facts(actor, object),
         Some(&TargetKind::Entity(target_id)),
-        sim,
+        sim.entities(),
+        sim.terrain_objects(),
+        sim.overlay_grid(),
+        sim.session().binary_frame(),
         sim.interner(),
         cells.as_ref(),
         Some(sim.house_alliances()),
@@ -248,7 +251,7 @@ pub(super) fn infiltrator_capture_orders(
         );
         if !attacks
             || infantry_c4_action_with(sim, &control, rules, id, hover, attacks).is_some()
-            || crate::sim::passenger::can_enter_transport(sim, rules, id, hover.stable_id)
+            || sim.can_enter_transport(rules, id, hover.stable_id)
             || !sim.infiltrator_building_action_with(&control, id, hover.stable_id, rules)
         {
             return true;

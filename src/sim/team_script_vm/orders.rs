@@ -13,41 +13,97 @@ use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 
 use super::TeamTarget;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::mission::authority::mission_queue_exact;
+use crate::sim::mission::authority::mission_ready_to_commence;
+use crate::sim::occupancy::OccupancyGrid;
+
+/// `vt+0x1E8` `Queue_Mission(mission, 0)`: `MissionClass::Queue_Mission
+/// @ 0x005B35E0`, behind the Aircraft filter `0x0041BA90`.
+pub(super) fn team_member_queue_mission(
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    id: u64,
+    mission: MissionType,
+    rules: &RuleSet,
+) {
+    team_member_queue_mission_id(
+        occupancy,
+        entities,
+        interner,
+        houses,
+        terrain,
+        binary_frame,
+        id,
+        MissionId::from_known(mission),
+        rules,
+    );
+}
+
+/// [`Self::team_member_queue_mission`] with a raw mission (script
+/// action 11's argument).
+pub(super) fn team_member_queue_mission_id(
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    id: u64,
+    mission: MissionId,
+    rules: &RuleSet,
+) {
+    let now = binary_frame;
+    let readiness = LiveReadyInputProvider { rules };
+    let _ = mission_queue_exact(
+        occupancy,
+        entities,
+        interner,
+        houses,
+        terrain,
+        binary_frame,
+        id,
+        mission,
+        0,
+        now,
+        &readiness,
+    );
+}
+
+/// `vt+0x200` then `vt+0x1EC`: the queued mission commences at once when
+/// the member is ready for it.
+pub(super) fn team_member_commence(
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &StringInterner,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) {
+    if mission_ready_to_commence(
+        &substrate.occupancy,
+        &substrate.entities,
+        interner,
+        houses,
+        terrain,
+        binary_frame,
+        id,
+        rules,
+    ) {
+        let now = binary_frame;
+        let _ = substrate.mission_commence_exact(id, now);
+    }
+}
 
 impl Simulation {
-    /// `vt+0x1E8` `Queue_Mission(mission, 0)`: `MissionClass::Queue_Mission
-    /// @ 0x005B35E0`, behind the Aircraft filter `0x0041BA90`.
-    pub(super) fn team_member_queue_mission(
-        &mut self,
-        id: u64,
-        mission: MissionType,
-        rules: &RuleSet,
-    ) {
-        self.team_member_queue_mission_id(id, MissionId::from_known(mission), rules);
-    }
-
-    /// [`Self::team_member_queue_mission`] with a raw mission (script
-    /// action 11's argument).
-    pub(super) fn team_member_queue_mission_id(
-        &mut self,
-        id: u64,
-        mission: MissionId,
-        rules: &RuleSet,
-    ) {
-        let now = self.session.binary_frame();
-        let readiness = LiveReadyInputProvider { rules };
-        let _ = self.mission_queue_exact(id, mission, 0, now, &readiness);
-    }
-
-    /// `vt+0x200` then `vt+0x1EC`: the queued mission commences at once when
-    /// the member is ready for it.
-    pub(super) fn team_member_commence(&mut self, id: u64, rules: &RuleSet) {
-        if self.mission_ready_to_commence(id, rules) {
-            let now = self.session.binary_frame();
-            let _ = self.substrate.mission_commence_exact(id, now);
-        }
-    }
-
     /// `vt+0x3C8` `Assign_Target(NULL)`: `TechnoClass::Assign_Target @
     /// 0x006FCDB0`, Infantry's `0x0051B1F0`.
     pub(super) fn team_member_clear_target(&mut self, id: u64, rules: &RuleSet) {

@@ -4,6 +4,28 @@
 //! Evidence/transport bounds: tools/rules_oracle/ares_emp.{py,json,meta.json};
 //! full chain ownership and residuals: docs/ares-emp.md.
 use super::GameEntity;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::anim_class::AnimStore;
+use crate::sim::entity_store::EntityStore;
+#[cfg(test)]
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::occupancy::OccupancyGrid;
+#[cfg(test)]
+use crate::sim::overlay_grid::OverlayGrid;
+#[cfg(test)]
+use crate::sim::power_system::PowerStates;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
+#[cfg(test)]
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::voxel_anim::VoxelAnimStore;
+#[cfg(test)]
+use crate::sim::wave::ActiveWaveLinks;
+pub(crate) use receiver::ares_cell_spread_items;
+pub(crate) use receiver::ares_cell_spread_technos;
+pub(crate) use receiver::recover_ares_emp_foot_mission;
 use std::hash::{Hash, Hasher};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -264,150 +286,168 @@ mod receiver {
             if !warhead.ares_rules().is_some_and(|emp| emp.duration() != 0) {
                 return;
             }
-            for target in self.ares_cell_spread_items(impact, warhead.cell_spread_f64, rules) {
+            for target in ares_cell_spread_items(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                impact,
+                warhead.cell_spread_f64,
+                rules,
+            ) {
                 let result = self.deliver_ares_emp(target, source, warhead, rules, effects);
                 if result == EmpDelivery::Unsupported {
                     log::debug!("Ares EMP victim {target} requires a later dependency chain");
                 }
             }
         }
-        /// Helpers::Alex::getCellSpreadItems (Ares.dll 10076660) with
-        /// includeInAir, as all three callers (applyIronCurtain 10052890,
-        /// applyAttachedEffect 10052700, CreateEMPulse 10062240) pass it: the
-        /// Technos on the cells [`Self::ares_cell_spread_technos`] walks, then
-        /// every FootClass::Array object (`0x8B3DC4`) whose Location lies
-        /// within `spread * 256` of the impact and whose GetHeight (vt+0x1C8)
-        /// is above 0, as one set in UniqueID order. The final pass drops an
-        /// InvisibleInGame Building and any object whose GetCoords (vt+0x48)
-        /// lies beyond `spread * 256`; an Aircraft whose IsInAir (vt+0x54)
-        /// holds counts half its distance.
-        pub(crate) fn ares_cell_spread_items(
-            &self,
-            impact: crate::sim::projectile::ProjectileCoord,
-            spread: f64,
-            rules: &RuleSet,
-        ) -> Vec<u64> {
-            use crate::sim::movement::{air_movement, ground_pose};
-            let range = X87::fistp_i32_masked(X87::add(
-                X87::load_f64(NativeF64Bits::from_bits(spread.to_bits())),
-                X87::load_f64(NativeF64Bits::from_bits(0.99f64.to_bits())),
-            )) as u32;
-            let cells = self
-                .resolved_terrain
-                .as_ref()
-                .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-            let center = crate::sim::movement::coord_cell(crate::sim::components::DriveCoord {
-                x: impact.x,
-                y: impact.y,
-                z: impact.z,
-            });
-            let terrain = self.resolved_terrain.as_ref();
-            let keep = |occupant: u64| -> Option<(i32, u64)> {
-                let entity = self.substrate.entities.get(occupant)?;
-                if entity.category() == EntityCategory::Structure
-                    && self
-                        .interner
-                        .object_type(entity.type_ref(), rules)
-                        .is_some_and(|kind| kind.invisible_in_game)
-                {
-                    return None;
-                }
-                let coord = ground_pose::target_get_coords(
-                    crate::sim::combat::TargetKind::Entity(occupant),
-                    self,
-                    cells.as_ref(),
-                )?;
-                // `dist * 0.5 <= spread * 256` is `dist <= 2 * spread * 256`
-                // exactly: both scale by a power of two.
-                let reach = if entity.category() == EntityCategory::Aircraft
-                    && air_movement::is_high_flying(entity, terrain, Some((rules, &self.interner)))
-                {
-                    spread * 2.0
-                } else {
-                    spread
-                };
-                emp_ground_in_range(impact, [coord.x, coord.y, coord.z], reach)
-                    .then(|| (entity.native_unique_id(), occupant))
+    }
+
+    /// Helpers::Alex::getCellSpreadItems (Ares.dll 10076660) with
+    /// includeInAir, as all three callers (applyIronCurtain 10052890,
+    /// applyAttachedEffect 10052700, CreateEMPulse 10062240) pass it: the
+    /// Technos on the cells [`Self::ares_cell_spread_technos`] walks, then
+    /// every FootClass::Array object (`0x8B3DC4`) whose Location lies
+    /// within `spread * 256` of the impact and whose GetHeight (vt+0x1C8)
+    /// is above 0, as one set in UniqueID order. The final pass drops an
+    /// InvisibleInGame Building and any object whose GetCoords (vt+0x48)
+    /// lies beyond `spread * 256`; an Aircraft whose IsInAir (vt+0x54)
+    /// holds counts half its distance.
+    pub(crate) fn ares_cell_spread_items(
+        occupancy: &OccupancyGrid,
+        entity_store: &EntityStore,
+        voxel_anims: &VoxelAnimStore,
+        interner: &StringInterner,
+        terrain_objects: &TerrainObjectStore,
+        resolved_terrain: Option<&ResolvedTerrainGrid>,
+        impact: crate::sim::projectile::ProjectileCoord,
+        spread: f64,
+        rules: &RuleSet,
+    ) -> Vec<u64> {
+        use crate::sim::movement::{air_movement, ground_pose};
+        let range = X87::fistp_i32_masked(X87::add(
+            X87::load_f64(NativeF64Bits::from_bits(spread.to_bits())),
+            X87::load_f64(NativeF64Bits::from_bits(0.99f64.to_bits())),
+        )) as u32;
+        let cells = resolved_terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+        let center = crate::sim::movement::coord_cell(crate::sim::components::DriveCoord {
+            x: impact.x,
+            y: impact.y,
+            z: impact.z,
+        });
+        let terrain = resolved_terrain;
+        let keep = |occupant: u64| -> Option<(i32, u64)> {
+            let entity = entity_store.get(occupant)?;
+            if entity.category() == EntityCategory::Structure
+                && interner
+                    .object_type(entity.type_ref(), rules)
+                    .is_some_and(|kind| kind.invisible_in_game)
+            {
+                return None;
+            }
+            let coord = ground_pose::target_get_coords(
+                crate::sim::combat::TargetKind::Entity(occupant),
+                entity_store,
+                voxel_anims,
+                terrain_objects,
+                cells.as_ref(),
+            )?;
+            // `dist * 0.5 <= spread * 256` is `dist <= 2 * spread * 256`
+            // exactly: both scale by a power of two.
+            let reach = if entity.category() == EntityCategory::Aircraft
+                && air_movement::is_high_flying(entity, terrain, Some((rules, interner)))
+            {
+                spread * 2.0
+            } else {
+                spread
             };
-            let mut candidates = Vec::new();
-            self.ares_cell_spread_technos(center, range, |occupant| {
-                candidates.extend(keep(occupant));
-            });
-            // The includeInAir pass: the whole FootClass array, limbo and dead
-            // rows too (each caller rejects those itself).
-            let entities = &self.substrate.entities;
-            for index in 0..entities.foot_registry_len() {
-                let Some(foot) = entities.foot_registry_at(index) else {
-                    continue;
+            emp_ground_in_range(impact, [coord.x, coord.y, coord.z], reach)
+                .then(|| (entity.native_unique_id(), occupant))
+        };
+        let mut candidates = Vec::new();
+        ares_cell_spread_technos(occupancy, resolved_terrain, center, range, |occupant| {
+            candidates.extend(keep(occupant));
+        });
+        // The includeInAir pass: the whole FootClass array, limbo and dead
+        // rows too (each caller rejects those itself).
+        let entities = entity_store;
+        for index in 0..entities.foot_registry_len() {
+            let Some(foot) = entities.foot_registry_at(index) else {
+                continue;
+            };
+            let Some(entity) = entities.get(foot) else {
+                continue;
+            };
+            let location = ground_pose::object_location(entity, terrain);
+            if emp_ground_in_range(impact, [location.x, location.y, location.z], spread)
+                && air_movement::current_fly_height(entity, terrain) > 0
+            {
+                candidates.extend(keep(foot));
+            }
+        }
+        // Native set comparator10035BA8/100765BA uses signed Abstract+10,
+        // including equality: two references to the same UID deliver once.
+        candidates.sort_by_key(|(uid, _)| *uid);
+        candidates.dedup_by_key(|(uid, _)| *uid);
+        candidates.into_iter().map(|(_, id)| id).collect()
+    }
+
+    impl Simulation {}
+
+    /// Ares `CellSpreadIterator<TechnoClass>`, the walk getCellSpreadItems
+    /// (10035C26..10035D74) and the IvanBombs spread (10056550) share:
+    /// each object, in list order, on the ground list of every cell
+    /// within `range` rings of `center` (the range clamped to 256), or on
+    /// the bridge list of a bridge cell (`+0x100`).
+    pub(crate) fn ares_cell_spread_technos(
+        occupancy_grid: &OccupancyGrid,
+        terrain: Option<&ResolvedTerrainGrid>,
+        center: (i16, i16),
+        range: u32,
+        mut visit: impl FnMut(u64),
+    ) {
+        use crate::map::{cell_index::NativeCellIdentity, resolved_terrain::NativeCellQuery};
+        use crate::sim::movement::locomotor::MovementLayer;
+        let cells = terrain.map(NativeCellQuery::canonical);
+        visit_emp_cells(center, range.min(256) as i32, |requested| {
+            let (rx, ry, layer) = if let Some(cells) = cells.as_ref() {
+                //10035B2A..10035B48 indexes the fixed cell array and
+                // skips null, rather than stamping MapClass's Dummy.
+                let Some(index) = cells
+                    .terrain()
+                    .native_fixed_cell_index(requested.0, requested.1)
+                else {
+                    return;
                 };
-                let Some(entity) = entities.get(foot) else {
-                    continue;
-                };
-                let location = ground_pose::object_location(entity, terrain);
-                if emp_ground_in_range(impact, [location.x, location.y, location.z], spread)
-                    && air_movement::current_fly_height(entity, terrain) > 0
-                {
-                    candidates.extend(keep(foot));
+                let cell = NativeCellIdentity::Real(index);
+                let (x, y) = cells.coord(cell);
+                (
+                    x as u16,
+                    y as u16,
+                    if cells.flags(cell) & 0x100 != 0 {
+                        MovementLayer::Bridge
+                    } else {
+                        MovementLayer::Ground
+                    },
+                )
+            } else {
+                (
+                    requested.0 as u16,
+                    requested.1 as u16,
+                    MovementLayer::Ground,
+                )
+            };
+            if let Some(occupancy) = occupancy_grid.get(rx, ry) {
+                for occupant in occupancy.iter_layer(layer) {
+                    visit(occupant.entity_id);
                 }
             }
-            // Native set comparator10035BA8/100765BA uses signed Abstract+10,
-            // including equality: two references to the same UID deliver once.
-            candidates.sort_by_key(|(uid, _)| *uid);
-            candidates.dedup_by_key(|(uid, _)| *uid);
-            candidates.into_iter().map(|(_, id)| id).collect()
-        }
-        /// Ares `CellSpreadIterator<TechnoClass>`, the walk getCellSpreadItems
-        /// (10035C26..10035D74) and the IvanBombs spread (10056550) share:
-        /// each object, in list order, on the ground list of every cell
-        /// within `range` rings of `center` (the range clamped to 256), or on
-        /// the bridge list of a bridge cell (`+0x100`).
-        pub(crate) fn ares_cell_spread_technos(
-            &self,
-            center: (i16, i16),
-            range: u32,
-            mut visit: impl FnMut(u64),
-        ) {
-            use crate::map::{cell_index::NativeCellIdentity, resolved_terrain::NativeCellQuery};
-            use crate::sim::movement::locomotor::MovementLayer;
-            let cells = self
-                .resolved_terrain
-                .as_ref()
-                .map(NativeCellQuery::canonical);
-            visit_emp_cells(center, range.min(256) as i32, |requested| {
-                let (rx, ry, layer) = if let Some(cells) = cells.as_ref() {
-                    //10035B2A..10035B48 indexes the fixed cell array and
-                    // skips null, rather than stamping MapClass's Dummy.
-                    let Some(index) = cells
-                        .terrain()
-                        .native_fixed_cell_index(requested.0, requested.1)
-                    else {
-                        return;
-                    };
-                    let cell = NativeCellIdentity::Real(index);
-                    let (x, y) = cells.coord(cell);
-                    (
-                        x as u16,
-                        y as u16,
-                        if cells.flags(cell) & 0x100 != 0 {
-                            MovementLayer::Bridge
-                        } else {
-                            MovementLayer::Ground
-                        },
-                    )
-                } else {
-                    (
-                        requested.0 as u16,
-                        requested.1 as u16,
-                        MovementLayer::Ground,
-                    )
-                };
-                if let Some(occupancy) = self.substrate.occupancy.get(rx, ry) {
-                    for occupant in occupancy.iter_layer(layer) {
-                        visit(occupant.entity_id);
-                    }
-                }
-            });
-        }
+        });
+    }
+
+    impl Simulation {
         /// One actual10062320 delivery. Supported victims are the Foots of
         /// every mover, human or AI, in or out of a team, with or
         /// without spawn, slave or capture managers, harvesters, falling and
@@ -516,7 +556,13 @@ mod receiver {
             if victim.category() != EntityCategory::Structure && victim.locomotor.is_none() {
                 return EmpDelivery::Unsupported;
             }
-            if self.unit_in_contact_war_factory(target, rules) {
+            if crate::sim::production::unit_in_contact_war_factory(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.interner,
+                target,
+                rules,
+            ) {
                 return EmpDelivery::Rejected;
             }
             let delta = duration_delta(settings.duration(), kind.modifier());
@@ -610,7 +656,16 @@ mod receiver {
             } else if old == remaining {
                 return EmpDelivery::Applied;
             }
-            if remaining > 0 && self.ares_emp_threshold_exceeded(target, threshold, rules) {
+            if remaining > 0
+                && ares_emp_threshold_exceeded(
+                    &self.substrate.entities,
+                    &self.interner,
+                    self.resolved_terrain.as_ref(),
+                    target,
+                    threshold,
+                    rules,
+                )
+            {
                 self.ares_techno_destroy(
                     target,
                     source,
@@ -625,35 +680,41 @@ mod receiver {
             }
             EmpDelivery::Applied
         }
-        /// TechnoTypeExt+13C EMP.Threshold, inlined in10062320 after a
-        /// delivery leaves the counter positive: the live counter above
-        /// |Threshold| destroys a positive-Threshold victim, and a negative
-        /// one only while IsInAir (vt+0x54) without a Parachute (+0x88), not
-        /// crashing, and, for a Foot, neither held (+0x6AD) nor dropped
-        /// (+0x6AE) by a Magnetron.
-        fn ares_emp_threshold_exceeded(
-            &self,
-            target: u64,
-            threshold: i32,
-            rules: &RuleSet,
-        ) -> bool {
-            let Some(entity) = self.substrate.entities.get(target) else {
-                return false;
-            };
-            // Signed compare of the wrapped absolute value, as native.
-            if threshold == 0 || threshold.wrapping_abs() >= entity.emp.remaining {
-                return false;
-            }
-            threshold > 0
-                || (crate::sim::movement::air_movement::is_high_flying(
-                    entity,
-                    self.resolved_terrain.as_ref(),
-                    Some((rules, &self.interner)),
-                ) && entity.parachute_animation().is_none()
-                    && !entity.crash.is_crashing()
-                    && (!entity.category().is_foot()
-                        || (!entity.lift.may_end() && !entity.lift.swap_active())))
+    }
+
+    /// TechnoTypeExt+13C EMP.Threshold, inlined in10062320 after a
+    /// delivery leaves the counter positive: the live counter above
+    /// |Threshold| destroys a positive-Threshold victim, and a negative
+    /// one only while IsInAir (vt+0x54) without a Parachute (+0x88), not
+    /// crashing, and, for a Foot, neither held (+0x6AD) nor dropped
+    /// (+0x6AE) by a Magnetron.
+    fn ares_emp_threshold_exceeded(
+        entities: &EntityStore,
+        interner: &StringInterner,
+        terrain: Option<&ResolvedTerrainGrid>,
+        target: u64,
+        threshold: i32,
+        rules: &RuleSet,
+    ) -> bool {
+        let Some(entity) = entities.get(target) else {
+            return false;
+        };
+        // Signed compare of the wrapped absolute value, as native.
+        if threshold == 0 || threshold.wrapping_abs() >= entity.emp.remaining {
+            return false;
         }
+        threshold > 0
+            || (crate::sim::movement::air_movement::is_high_flying(
+                entity,
+                terrain,
+                Some((rules, interner)),
+            ) && entity.parachute_animation().is_none()
+                && !entity.crash.is_crashing()
+                && (!entity.category().is_foot()
+                    || (!entity.lift.may_end() && !entity.lift.swap_active())))
+    }
+
+    impl Simulation {
         /// Installed enableEMPEffect10062B40. True when a flying Aircraft
         /// must crash instead (its first branch, before any other write).
         fn enable_ares_emp(
@@ -691,7 +752,8 @@ mod receiver {
                 self.set_building_stuff_enabled(target, false, rules);
                 //10062B73..10062B91: a Radar (+16A4) or SpySat (+16A5) type
                 // dirties RecheckRadar (House+5779).
-                if self.ares_emp_radar_provider(target, rules) {
+                if ares_emp_radar_provider(&self.substrate.entities, &self.interner, target, rules)
+                {
                     self.power_states.house_mut(owner).recheck_radar();
                 }
             }
@@ -808,7 +870,9 @@ mod receiver {
             } else {
                 let Some((rx, ry, _, _)) = crate::sim::combat::resolve_target_coords(
                     &crate::sim::combat::TargetKind::Entity(target),
-                    self,
+                    &self.substrate.entities,
+                    &self.terrain_objects,
+                    self.resolved_terrain.as_ref(),
                 ) else {
                     return;
                 };
@@ -846,8 +910,15 @@ mod receiver {
                 .entities
                 .get(target)
                 .is_some_and(|entity| entity.category() == EntityCategory::Structure);
-            let operational =
-                !building || self.building_operational_state(target, rules) == Some(true);
+            let operational = !building
+                || crate::sim::world::building_operational_state(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.power_states,
+                    self.session.binary_frame(),
+                    target,
+                    rules,
+                ) == Some(true);
             if building {
                 //1006280F..67 samples4555D0 before dirties; low power must not
                 //enable Stuff or Reactivate, but Anim retirement still follows.
@@ -869,7 +940,8 @@ mod receiver {
                     self.set_building_stuff_enabled(target, true, rules);
                 }
                 //10062840..1006285E: RecheckRadar whatever the power.
-                if self.ares_emp_radar_provider(target, rules) {
+                if ares_emp_radar_provider(&self.substrate.entities, &self.interner, target, rules)
+                {
                     self.power_states.house_mut(owner).recheck_radar();
                 }
             }
@@ -908,8 +980,18 @@ mod receiver {
             {
                 manager.resume_work(frame);
             }
-            self.retire_ares_emp_sparkle(target);
-            self.recover_ares_emp_foot_mission(
+            retire_ares_emp_sparkle(
+                &mut self.substrate.entities,
+                &mut self.substrate.anims,
+                target,
+            );
+            recover_ares_emp_foot_mission(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
                 target,
                 rules
                     .ares_emp_ai_recover_mission()
@@ -917,13 +999,21 @@ mod receiver {
                 rules,
             );
         }
-        fn ares_emp_radar_provider(&self, target: u64, rules: &RuleSet) -> bool {
-            self.substrate
-                .entities
-                .get(target)
-                .and_then(|entity| self.interner.object_type(entity.type_ref(), rules))
-                .is_some_and(|object| object.radar || object.spy_sat)
-        }
+    }
+
+    fn ares_emp_radar_provider(
+        entities: &EntityStore,
+        interner: &StringInterner,
+        target: u64,
+        rules: &RuleSet,
+    ) -> bool {
+        entities
+            .get(target)
+            .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+            .is_some_and(|object| object.radar || object.spy_sat)
+    }
+
+    impl Simulation {
         /// Installed common TechnoUpdate1004B528..575, before original tint:
         /// an offline Building of any type recovers on its next reached head
         /// after power returns. This is not EnableStuff and does not restore
@@ -940,7 +1030,14 @@ mod receiver {
             if entity.category() != EntityCategory::Structure
                 || !entity.deactivated.is_offline()
                 || entity.emp_remaining() > 0
-                || self.building_operational_state(target, rules) != Some(true)
+                || crate::sim::world::building_operational_state(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.power_states,
+                    self.session.binary_frame(),
+                    target,
+                    rules,
+                ) != Some(true)
             {
                 return;
             }
@@ -950,58 +1047,72 @@ mod receiver {
                 house.request_tech_recheck();
             }
         }
-        /// The Foot tail of disable100627F0 (100628B2..10062972), after the
-        /// Reactivate/manager/Anim owners, which PoweredBy's DisableEMPEffect2
-        /// 10062650 repeats with Hunt for `ai_mission`. A driverless Foot
-        /// queues and starts Harmless; a Unit Harvester (+E0E) or gatherer
-        /// (+5EC) queues and starts its saved TechnoExt+14 LastMission, Enter
-        /// for a saved Guard; any other Foot of a house no human controls
-        /// (50B730, not merely LocalPlayer) queues `ai_mission` unstarted.
-        /// Keep QueueMission5B35E0's same-current and timer guards.
-        pub(crate) fn recover_ares_emp_foot_mission(
-            &mut self,
-            target: u64,
-            ai_mission: MissionType,
-            rules: &RuleSet,
-        ) {
-            use crate::sim::mission::MissionId;
-            let Some(entity) = self.substrate.entities.get(target) else {
-                return;
-            };
-            //100628B2 tests AbstractFlags bit4 before Foot recovery. Buildings
-            //never queue Hunt, even in a computer House.
-            if !entity.category().is_foot() {
-                return;
-            }
-            let (mission, commence) = if entity.driver_killed() {
-                (MissionId::from_known(MissionType::Harmless), 1)
-            } else if entity.category() == EntityCategory::Unit
-                && self
-                    .interner
-                    .object_type(entity.type_ref(), rules)
-                    .is_some_and(|object| object.harvester || object.resource_gatherer)
-            {
-                //100628DF..10062911: "prevent unloading harvesters from being
-                // irritated".
-                let saved = MissionId::from_raw(entity.emp_last_mission());
-                if saved.known() == Some(MissionType::Guard) {
-                    (MissionId::from_known(MissionType::Enter), 1)
-                } else {
-                    (saved, 1)
-                }
-            } else if !self.owner_is_human(entity.owner()) {
-                (MissionId::from_known(ai_mission), 0)
-            } else {
-                return;
-            };
-            let _ = self.mission_queue_exact(
-                target,
-                mission,
-                commence,
-                self.session.binary_frame(),
-                &crate::sim::mission::authority::LiveReadyInputProvider { rules },
-            );
+    }
+
+    /// The Foot tail of disable100627F0 (100628B2..10062972), after the
+    /// Reactivate/manager/Anim owners, which PoweredBy's DisableEMPEffect2
+    /// 10062650 repeats with Hunt for `ai_mission`. A driverless Foot
+    /// queues and starts Harmless; a Unit Harvester (+E0E) or gatherer
+    /// (+5EC) queues and starts its saved TechnoExt+14 LastMission, Enter
+    /// for a saved Guard; any other Foot of a house no human controls
+    /// (50B730, not merely LocalPlayer) queues `ai_mission` unstarted.
+    /// Keep QueueMission5B35E0's same-current and timer guards.
+    pub(crate) fn recover_ares_emp_foot_mission(
+        occupancy: &OccupancyGrid,
+        entities: &mut EntityStore,
+        interner: &StringInterner,
+        session: &ScenarioSession,
+        houses: &Houses,
+        terrain: Option<&ResolvedTerrainGrid>,
+        target: u64,
+        ai_mission: MissionType,
+        rules: &RuleSet,
+    ) {
+        use crate::sim::mission::MissionId;
+        let Some(entity) = entities.get(target) else {
+            return;
+        };
+        //100628B2 tests AbstractFlags bit4 before Foot recovery. Buildings
+        //never queue Hunt, even in a computer House.
+        if !entity.category().is_foot() {
+            return;
         }
+        let (mission, commence) = if entity.driver_killed() {
+            (MissionId::from_known(MissionType::Harmless), 1)
+        } else if entity.category() == EntityCategory::Unit
+            && interner
+                .object_type(entity.type_ref(), rules)
+                .is_some_and(|object| object.harvester || object.resource_gatherer)
+        {
+            //100628DF..10062911: "prevent unloading harvesters from being
+            // irritated".
+            let saved = MissionId::from_raw(entity.emp_last_mission());
+            if saved.known() == Some(MissionType::Guard) {
+                (MissionId::from_known(MissionType::Enter), 1)
+            } else {
+                (saved, 1)
+            }
+        } else if !crate::sim::world::owner_is_human(session, houses, entity.owner()) {
+            (MissionId::from_known(ai_mission), 0)
+        } else {
+            return;
+        };
+        let _ = crate::sim::mission::authority::mission_queue_exact(
+            occupancy,
+            entities,
+            interner,
+            houses,
+            terrain,
+            session.binary_frame(),
+            target,
+            mission,
+            commence,
+            session.binary_frame(),
+            &crate::sim::mission::authority::LiveReadyInputProvider { rules },
+        );
+    }
+
+    impl Simulation {
         /// Installed10053DF0 is reached once per actual Techno AI visit.
         pub(crate) fn tick_ares_emp(
             &mut self,
@@ -1035,7 +1146,11 @@ mod receiver {
             // UpdateSparkle10062FE0 reads the live counter after tag callbacks.
             // A nested effect can replace the state used by the outer delivery.
             if entity.emp.remaining <= 0 {
-                self.retire_ares_emp_sparkle(target);
+                retire_ares_emp_sparkle(
+                    &mut self.substrate.entities,
+                    &mut self.substrate.anims,
+                    target,
+                );
                 return;
             }
             if entity.emp.sparkle.is_some() {
@@ -1059,7 +1174,15 @@ mod receiver {
                 ..AnimClassSpawnDescriptor::new(name, rx, ry, sub_x, sub_y, z)
             };
             if let Ok(anim) = self.spawn_anim_at_world(rules, descriptor, world) {
-                self.set_anim_owner_object(anim, Some(target), rules);
+                crate::sim::anim_class::set_anim_owner_object(
+                    &mut self.substrate,
+                    &self.interner,
+                    &mut self.terrain_objects,
+                    self.resolved_terrain.as_ref(),
+                    anim,
+                    Some(target),
+                    rules,
+                );
                 // UpdateSparkleAnim10062FD0 then writes a Building's sparkle
                 // ZAdjust (Anim+0x100) to -1024.
                 if building {
@@ -1115,17 +1238,18 @@ mod receiver {
             });
             self.ares_emp_sparkle(unit, name.as_deref(), rules);
         }
-        fn retire_ares_emp_sparkle(&mut self, target: u64) {
-            let anim = self
-                .substrate
-                .entities
-                .get_mut(target)
-                .and_then(|entity| entity.emp.sparkle.take());
-            if let Some(anim) = anim.and_then(|id| self.substrate.anims.get_mut(id)) {
-                anim.end_loops();
-            }
+    }
+
+    fn retire_ares_emp_sparkle(entities: &mut EntityStore, anims: &mut AnimStore, target: u64) {
+        let anim = entities
+            .get_mut(target)
+            .and_then(|entity| entity.emp.sparkle.take());
+        if let Some(anim) = anim.and_then(|id| anims.get_mut(id)) {
+            anim.end_loops();
         }
     }
+
+    impl Simulation {}
     #[cfg(all(test, tests_sim_c_g))]
     mod tests {
         use super::*;
@@ -1165,7 +1289,12 @@ mod receiver {
             rules.install_art_data(registry);
             rules
         }
-        fn install_emp_trigger_chain(sim: &mut Simulation, source_house: i32, repeat: i32) {
+        fn install_emp_trigger_chain(
+            session: &ScenarioSession,
+            triggers: &mut TriggerRuntime,
+            source_house: i32,
+            repeat: i32,
+        ) {
             let map = crate::map::map_file::MapFile::from_bytes(
                 format!(
                     "[Map]\nTheater=TEMPERATE\nSize=0,0,2,1\nLocalSize=0,0,2,1\n\
@@ -1183,7 +1312,15 @@ mod receiver {
                 .as_bytes(),
             )
             .unwrap();
-            sim.initialize_trigger_definitions(&map, &Default::default(), None, None, None);
+            crate::sim::trigger_runtime::initialize_trigger_definitions(
+                session,
+                triggers,
+                &map,
+                &Default::default(),
+                None,
+                None,
+                None,
+            );
         }
         fn tagged_emp_scene(
             source_house_delta: i32,
@@ -1191,7 +1328,7 @@ mod receiver {
         ) -> (Simulation, RuleSet, u64, u64) {
             let rules = rules("");
             let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-            sim.intern_rule_type_ids(&rules);
+            crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
             sim.resolve_type_handles(&rules);
             let target = sim
                 .spawn_object_at_height("TANK", "Americans", 10, 10, 0, 0, &rules)
@@ -1199,15 +1336,28 @@ mod receiver {
             let source = sim
                 .spawn_object_at_height("TANK", "Russians", 12, 10, 0, 0, &rules)
                 .unwrap();
-            let source_house = sim
-                .base_reservation_house_index(sim.entities().get(source).unwrap().owner())
-                .unwrap();
-            install_emp_trigger_chain(&mut sim, source_house + source_house_delta, repeat);
-            sim.attach_object_trigger_tag(target, Some("EMP"));
+            let source_house = crate::sim::world::base_reservation_house_index(
+                &sim.houses,
+                sim.entities().get(source).unwrap().owner(),
+            )
+            .unwrap();
+            install_emp_trigger_chain(
+                &sim.session,
+                &mut sim.trigger_runtime,
+                source_house + source_house_delta,
+                repeat,
+            );
+            crate::sim::trigger_runtime::attach_object_trigger_tag(
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.trigger_runtime,
+                target,
+                Some("EMP"),
+            );
             (sim, rules, target, source)
         }
-        fn emp_event_kinds(sim: &Simulation) -> Vec<i32> {
-            sim.tag_dispatch_trace_for_test()
+        fn emp_event_kinds(triggers: &TriggerRuntime) -> Vec<i32> {
+            crate::sim::trigger_runtime::tag_dispatch_trace_for_test(triggers)
                 .iter()
                 .map(|(_, kind)| *kind)
                 .collect()
@@ -1241,7 +1391,7 @@ mod receiver {
                 );
                 let victim = sim.entities().get(target).unwrap();
                 assert!(victim.deactivated.is_offline() && victim.seldom.selection.is_selected());
-                assert_eq!(emp_event_kinds(&sim), expected);
+                assert_eq!(emp_event_kinds(&sim.trigger_runtime), expected);
             }
         }
 
@@ -1253,25 +1403,41 @@ mod receiver {
             let (mut sim, rules, target, source) = tagged_emp_scene(0, 2);
             let wh = rules.warhead("EMPWH").unwrap();
             sim.deliver_ares_emp(target, Some(source), wh, &rules, &mut FrameEffects::empty());
-            assert_eq!(emp_event_kinds(&sim), [63, 62]);
-            assert!(sim.trigger_local_is_set_for_test(0));
-            assert!(sim.trigger_local_is_set_for_test(1));
-            assert!(!sim.trigger_local_is_set_for_test(2));
-            assert!(!sim.trigger_local_is_set_for_test(3));
-            sim.clear_tag_dispatch_trace_for_test();
+            assert_eq!(emp_event_kinds(&sim.trigger_runtime), [63, 62]);
+            assert!(crate::sim::trigger_runtime::trigger_local_is_set_for_test(
+                &sim.trigger_runtime,
+                0
+            ));
+            assert!(crate::sim::trigger_runtime::trigger_local_is_set_for_test(
+                &sim.trigger_runtime,
+                1
+            ));
+            assert!(!crate::sim::trigger_runtime::trigger_local_is_set_for_test(
+                &sim.trigger_runtime,
+                2
+            ));
+            assert!(!crate::sim::trigger_runtime::trigger_local_is_set_for_test(
+                &sim.trigger_runtime,
+                3
+            ));
+            crate::sim::trigger_runtime::clear_tag_dispatch_trace_for_test(
+                &mut sim.trigger_runtime,
+            );
             sim.deliver_ares_emp(target, Some(source), wh, &rules, &mut FrameEffects::empty());
             assert!(
-                emp_event_kinds(&sim).is_empty(),
+                emp_event_kinds(&sim.trigger_runtime).is_empty(),
                 "capped repeat is not a transition"
             );
             sim.tick_ares_emp(target, &rules, &mut FrameEffects::empty());
             sim.tick_ares_emp(target, &rules, &mut FrameEffects::empty());
             assert!(
-                emp_event_kinds(&sim).is_empty(),
+                emp_event_kinds(&sim.trigger_runtime).is_empty(),
                 "timer expiry has no removal events"
             );
             sim.deliver_ares_emp(target, Some(source), wh, &rules, &mut FrameEffects::empty());
-            sim.clear_tag_dispatch_trace_for_test();
+            crate::sim::trigger_runtime::clear_tag_dispatch_trace_for_test(
+                &mut sim.trigger_runtime,
+            );
             let healing = self::rules("EMP.Duration=-3\nEMP.Cap=-1\n");
             sim.deliver_ares_emp(
                 target,
@@ -1280,9 +1446,15 @@ mod receiver {
                 &healing,
                 &mut FrameEffects::empty(),
             );
-            assert_eq!(emp_event_kinds(&sim), [65, 64]);
-            assert!(sim.trigger_local_is_set_for_test(2));
-            assert!(sim.trigger_local_is_set_for_test(3));
+            assert_eq!(emp_event_kinds(&sim.trigger_runtime), [65, 64]);
+            assert!(crate::sim::trigger_runtime::trigger_local_is_set_for_test(
+                &sim.trigger_runtime,
+                2
+            ));
+            assert!(crate::sim::trigger_runtime::trigger_local_is_set_for_test(
+                &sim.trigger_runtime,
+                3
+            ));
         }
 
         #[test]
@@ -1297,9 +1469,15 @@ mod receiver {
                     &rules,
                     &mut FrameEffects::empty(),
                 );
-                assert_eq!(emp_event_kinds(&sim), [63, 62]);
-                assert!(sim.trigger_local_is_set_for_test(0));
-                assert!(!sim.trigger_local_is_set_for_test(1));
+                assert_eq!(emp_event_kinds(&sim.trigger_runtime), [63, 62]);
+                assert!(crate::sim::trigger_runtime::trigger_local_is_set_for_test(
+                    &sim.trigger_runtime,
+                    0
+                ));
+                assert!(!crate::sim::trigger_runtime::trigger_local_is_set_for_test(
+                    &sim.trigger_runtime,
+                    1
+                ));
                 let healing = self::rules("EMP.Duration=-3\nEMP.Cap=-1\n");
                 sim.deliver_ares_emp(
                     target,
@@ -1308,8 +1486,14 @@ mod receiver {
                     &healing,
                     &mut FrameEffects::empty(),
                 );
-                assert!(sim.trigger_local_is_set_for_test(2));
-                assert!(!sim.trigger_local_is_set_for_test(3));
+                assert!(crate::sim::trigger_runtime::trigger_local_is_set_for_test(
+                    &sim.trigger_runtime,
+                    2
+                ));
+                assert!(!crate::sim::trigger_runtime::trigger_local_is_set_for_test(
+                    &sim.trigger_runtime,
+                    3
+                ));
             }
         }
 
@@ -1327,14 +1511,26 @@ mod receiver {
                     context.reborrow(),
                 );
             }
-            assert!(!sim.trigger_local_is_set_for_test(0));
-            assert!(!sim.trigger_local_is_set_for_test(1));
+            assert!(!crate::sim::trigger_runtime::trigger_local_is_set_for_test(
+                &sim.trigger_runtime,
+                0
+            ));
+            assert!(!crate::sim::trigger_runtime::trigger_local_is_set_for_test(
+                &sim.trigger_runtime,
+                1
+            ));
             // A source alone cannot replace the affected actor argument.
             for kind in [64, 65] {
                 sim.dispatch_object_tag_event(target, kind, None, Some(source), context.reborrow());
             }
-            assert!(!sim.trigger_local_is_set_for_test(2));
-            assert!(!sim.trigger_local_is_set_for_test(3));
+            assert!(!crate::sim::trigger_runtime::trigger_local_is_set_for_test(
+                &sim.trigger_runtime,
+                2
+            ));
+            assert!(!crate::sim::trigger_runtime::trigger_local_is_set_for_test(
+                &sim.trigger_runtime,
+                3
+            ));
             sim.deliver_ares_emp(
                 target,
                 Some(source),
@@ -1351,8 +1547,14 @@ mod receiver {
                     context.reborrow(),
                 );
             }
-            assert!(!sim.trigger_local_is_set_for_test(2));
-            assert!(!sim.trigger_local_is_set_for_test(3));
+            assert!(!crate::sim::trigger_runtime::trigger_local_is_set_for_test(
+                &sim.trigger_runtime,
+                2
+            ));
+            assert!(!crate::sim::trigger_runtime::trigger_local_is_set_for_test(
+                &sim.trigger_runtime,
+                3
+            ));
         }
 
         #[test]
@@ -1361,7 +1563,13 @@ mod receiver {
             for healing in [false, true] {
                 let (mut sim, rules, target, source) = tagged_emp_scene(0, 0);
                 if healing {
-                    sim.attach_object_trigger_tag(target, None);
+                    crate::sim::trigger_runtime::attach_object_trigger_tag(
+                        &sim.session,
+                        &mut sim.scenario_rng,
+                        &mut sim.trigger_runtime,
+                        target,
+                        None,
+                    );
                     sim.deliver_ares_emp(
                         target,
                         Some(source),
@@ -1369,7 +1577,13 @@ mod receiver {
                         &rules,
                         &mut FrameEffects::empty(),
                     );
-                    sim.attach_object_trigger_tag(target, Some("EMP"));
+                    crate::sim::trigger_runtime::attach_object_trigger_tag(
+                        &sim.session,
+                        &mut sim.scenario_rng,
+                        &mut sim.trigger_runtime,
+                        target,
+                        Some("EMP"),
+                    );
                 }
                 let rules = if healing {
                     self::rules("EMP.Duration=-3\nEMP.Cap=-1\n")
@@ -1385,10 +1599,19 @@ mod receiver {
                 );
                 let (specific, specific_flag, generic_flag) =
                     if healing { (65, 3, 2) } else { (63, 1, 0) };
-                assert_eq!(emp_event_kinds(&sim), [specific]);
-                assert!(sim.trigger_local_is_set_for_test(specific_flag));
-                assert!(!sim.trigger_local_is_set_for_test(generic_flag));
-                assert!(!sim.object_has_trigger_tag(target));
+                assert_eq!(emp_event_kinds(&sim.trigger_runtime), [specific]);
+                assert!(crate::sim::trigger_runtime::trigger_local_is_set_for_test(
+                    &sim.trigger_runtime,
+                    specific_flag
+                ));
+                assert!(!crate::sim::trigger_runtime::trigger_local_is_set_for_test(
+                    &sim.trigger_runtime,
+                    generic_flag
+                ));
+                assert!(!crate::sim::trigger_runtime::object_has_trigger_tag(
+                    &sim.trigger_runtime,
+                    target
+                ));
             }
         }
 
@@ -1397,7 +1620,13 @@ mod receiver {
             let _ares = crate::rules::ares_switch::read_ares_way(true);
             for healing in [false, true] {
                 let (mut sim, _, target, source) = tagged_emp_scene(0, 2);
-                sim.attach_object_trigger_tag(target, None);
+                crate::sim::trigger_runtime::attach_object_trigger_tag(
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.trigger_runtime,
+                    target,
+                    None,
+                );
                 if healing {
                     let initial = rules("");
                     sim.deliver_ares_emp(
@@ -1413,9 +1642,11 @@ mod receiver {
                     if healing { -3 } else { 2 }
                 ));
                 assert_eq!(rules.bridge_warheads.c4_name, "C4");
-                let source_house = sim
-                    .base_reservation_house_index(sim.entities().get(source).unwrap().owner())
-                    .unwrap();
+                let source_house = crate::sim::world::base_reservation_house_index(
+                    &sim.houses,
+                    sim.entities().get(source).unwrap().owner(),
+                )
+                .unwrap();
                 let (specific, generic) = if healing { (65, 64) } else { (63, 62) };
                 let map = crate::map::map_file::MapFile::from_bytes(
                     format!(
@@ -1431,8 +1662,22 @@ mod receiver {
                     .as_bytes(),
                 )
                 .unwrap();
-                sim.initialize_trigger_definitions(&map, &Default::default(), None, None, None);
-                sim.attach_object_trigger_tag(target, Some("EMP"));
+                crate::sim::trigger_runtime::initialize_trigger_definitions(
+                    &sim.session,
+                    &mut sim.trigger_runtime,
+                    &map,
+                    &Default::default(),
+                    None,
+                    None,
+                    None,
+                );
+                crate::sim::trigger_runtime::attach_object_trigger_tag(
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.trigger_runtime,
+                    target,
+                    Some("EMP"),
+                );
                 sim.deliver_ares_emp(
                     target,
                     Some(source),
@@ -1446,8 +1691,11 @@ mod receiver {
                         .is_none_or(|entity| !entity.lifecycle.object_alive()),
                     "the configured C4 callback must kill its actor, healing={healing}"
                 );
-                assert!(!sim.trigger_local_is_set_for_test(0));
-                assert!(!emp_event_kinds(&sim).contains(&generic));
+                assert!(!crate::sim::trigger_runtime::trigger_local_is_set_for_test(
+                    &sim.trigger_runtime,
+                    0
+                ));
+                assert!(!emp_event_kinds(&sim.trigger_runtime).contains(&generic));
             }
         }
         fn building_scene(extra: &str) -> (Simulation, RuleSet, u64, u64, u64) {
@@ -1473,7 +1721,7 @@ mod receiver {
             }
             rules.install_art_data(registry);
             let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-            sim.intern_rule_type_ids(&rules);
+            crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
             let target = sim
                 .spawn_object("TOWER", "Russians", 10, 10, 0, &rules)
                 .unwrap();
@@ -1506,14 +1754,36 @@ mod receiver {
         }
 
         fn tower_fire_error(
-            sim: &Simulation,
+            occupancy: &OccupancyGrid,
+            entities: &EntityStore,
+            voxel_anims: &VoxelAnimStore,
+            interner: &StringInterner,
+            terrain_objects: &TerrainObjectStore,
+            session: &ScenarioSession,
+            alliances: &HouseAlliances,
+            active_wave_links: &ActiveWaveLinks,
+            houses: &Houses,
+            terrain: Option<&ResolvedTerrainGrid>,
+            overlays: Option<&OverlayGrid>,
+            power_states: &PowerStates,
             rules: &RuleSet,
             tower: u64,
             target: u64,
         ) -> crate::sim::combat::fire_error::FireError {
-            let firer = sim.entities().get(tower).unwrap();
+            let firer = entities.get(tower).unwrap();
             crate::sim::combat::fire_error_world::FireSubject {
-                world: sim,
+                occupancy,
+                entities,
+                voxel_anims,
+                interner,
+                terrain_objects,
+                session,
+                alliances,
+                active_wave_links,
+                houses,
+                terrain,
+                overlays,
+                power_states,
                 rules,
                 fog: None,
                 firer,
@@ -1534,7 +1804,23 @@ mod receiver {
             let (mut sim, rules, target, source, slot) = building_scene("ImmuneToEMP=no\n");
             let owner = sim.entities().get(target).unwrap().owner();
             assert_eq!(
-                tower_fire_error(&sim, &rules, target, source),
+                tower_fire_error(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &sim.substrate.voxel_anims,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.house_alliances,
+                    &sim.active_wave_links,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    &sim.power_states,
+                    &rules,
+                    target,
+                    source
+                ),
                 FireError::Ok
             );
             let focus = Some(TargetKind::Entity(source));
@@ -1561,9 +1847,35 @@ mod receiver {
                 sim.object_ai_visit_one(bullet, Some(&rules), &mut ObjectAiCtx::default());
             }
             assert_eq!(sim.entities().get(target).unwrap().emp_remaining(), 5);
-            assert_eq!(sim.building_operational_state(target, &rules), Some(false));
             assert_eq!(
-                tower_fire_error(&sim, &rules, target, source),
+                crate::sim::world::building_operational_state(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.power_states,
+                    sim.session.binary_frame(),
+                    target,
+                    &rules
+                ),
+                Some(false)
+            );
+            assert_eq!(
+                tower_fire_error(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &sim.substrate.voxel_anims,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.house_alliances,
+                    &sim.active_wave_links,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    &sim.power_states,
+                    &rules,
+                    target,
+                    source
+                ),
                 FireError::Cant
             );
             assert!(sim.entities().get(target).unwrap().building_online());
@@ -1623,7 +1935,23 @@ mod receiver {
                 "delayed shared Guard clears Focus"
             );
             assert_eq!(
-                tower_fire_error(&sim, &rules, target, source),
+                tower_fire_error(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &sim.substrate.voxel_anims,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.house_alliances,
+                    &sim.active_wave_links,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    &sim.power_states,
+                    &rules,
+                    target,
+                    source
+                ),
                 FireError::Ok
             );
             // Re-enter the real tower attack handler after recovery and consume
@@ -1774,7 +2102,10 @@ mod receiver {
                         crate::sim::combat::object_distance_to(
                             bullet_id,
                             &crate::sim::combat::TargetKind::Entity(id),
-                            &sim,
+                            &sim.substrate.entities,
+                            &sim.terrain_objects,
+                            &sim.projectiles,
+                            sim.resolved_terrain.as_ref(),
                         )
                     }
                     _ => None,
@@ -1787,7 +2118,11 @@ mod receiver {
                 );
                 assert_eq!(
                     crate::sim::combat::world_receiver::ares_warhead_effect_coordinate(
-                        &sim,
+                        &sim.substrate.entities,
+                        &sim.substrate.voxel_anims,
+                        &sim.terrain_objects,
+                        &sim.projectiles,
+                        sim.resolved_terrain.as_ref(),
                         &detonation
                     ),
                     coordinate(&row["result"]["impact"]),
@@ -1851,11 +2186,20 @@ mod receiver {
                     y: int(&f["impact"][1]),
                     z: int(&f["impact"][2]),
                 };
-                let actual: Vec<_> = sim
-                    .ares_cell_spread_items(impact, f["spread"].as_f64().unwrap(), &rules)
-                    .iter()
-                    .map(|id| sim.entities().get(*id).unwrap().native_unique_id())
-                    .collect();
+                let actual: Vec<_> = ares_cell_spread_items(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &sim.substrate.voxel_anims,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    sim.resolved_terrain.as_ref(),
+                    impact,
+                    f["spread"].as_f64().unwrap(),
+                    &rules,
+                )
+                .iter()
+                .map(|id| sim.entities().get(*id).unwrap().native_unique_id())
+                .collect();
                 let expected: Vec<_> = row["result"]["ordered_uids"]
                     .as_array()
                     .unwrap()
@@ -1908,7 +2252,8 @@ mod receiver {
                 };
                 settle(&mut sim, output);
                 let timer = sim.anim(slot).unwrap().runtime().frame_timer;
-                let rng = sim.rng_state();
+                let rng =
+                    crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
                 for (index, step) in row["steps"].as_array().unwrap().iter().enumerate() {
                     match step["action"].as_str().unwrap() {
                         "prepared" => {}
@@ -2048,7 +2393,14 @@ mod receiver {
                         "{label}"
                     );
                     assert_eq!(
-                        sim.building_operational_state(target, &rules),
+                        crate::sim::world::building_operational_state(
+                            &sim.substrate.entities,
+                            &sim.interner,
+                            &sim.power_states,
+                            sim.session.binary_frame(),
+                            target,
+                            &rules
+                        ),
                         expected["operational"].as_bool(),
                         "{label}"
                     );
@@ -2065,7 +2417,7 @@ mod receiver {
                     assert_eq!(victim.building_art.anim_slots()[3], Some(slot), "{label}");
                 }
                 assert_eq!(
-                    sim.rng_state(),
+                    crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
                     rng,
                     "bounded state/art services draw no RNG: {}",
                     row["name"]
@@ -2140,7 +2492,7 @@ mod receiver {
                 });
                 let rules = rules(&extra);
                 let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-                sim.intern_rule_type_ids(&rules);
+                crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
                 let target = sim
                     .spawn_object_at_height("TANK", "Russians", 10, 10, 0, 0, &rules)
                     .unwrap();
@@ -2176,8 +2528,15 @@ mod receiver {
                         int(&before["mission_timer"][2]),
                     ),
                 });
-                let rng = sim.rng_state();
-                sim.recover_ares_emp_foot_mission(
+                let rng =
+                    crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
+                recover_ares_emp_foot_mission(
+                    &sim.substrate.occupancy,
+                    &mut sim.substrate.entities,
+                    &sim.interner,
+                    &sim.session,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
                     target,
                     rules
                         .ares_emp_ai_recover_mission()
@@ -2218,7 +2577,12 @@ mod receiver {
                     "{}",
                     row["name"]
                 );
-                assert_eq!(sim.rng_state(), rng, "{}", row["name"]);
+                assert_eq!(
+                    crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+                    rng,
+                    "{}",
+                    row["name"]
+                );
             }
         }
         #[test]
@@ -2227,7 +2591,7 @@ mod receiver {
             use crate::sim::{mission::MissionId, world::ObjectAiCtx};
             let rules = rules("[CombatDamage]\nEMPAIRecoverMission=Area Guard\n");
             let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-            sim.intern_rule_type_ids(&rules);
+            crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
             sim.resolve_type_handles(&rules);
             let target = sim
                 .spawn_object_at_height("TANK", "Russians", 10, 10, 0, 0, &rules)
@@ -2314,7 +2678,16 @@ mod receiver {
                 filled: true,
                 retry_count: 0,
             }]);
-            assert!(sim.can_deploy_slash_unload(target, &rules));
+            assert!(crate::sim::deploy::can_deploy_slash_unload(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                target,
+                &rules
+            ));
             assert_eq!(
                 sim.deliver_ares_emp(
                     target,
@@ -2333,7 +2706,16 @@ mod receiver {
                 .emp_sparkle()
                 .unwrap();
             for frame in 1..=3 {
-                assert!(!sim.can_deploy_slash_unload(target, &rules));
+                assert!(!crate::sim::deploy::can_deploy_slash_unload(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.session.binary_frame(),
+                    target,
+                    &rules
+                ));
                 sim.session.set_binary_frame_for_test(frame);
                 assert!(sim.object_ai_visit_one(target, Some(&rules), &mut ObjectAiCtx::default()));
                 assert!(
@@ -2368,7 +2750,16 @@ mod receiver {
                     .loop_remaining,
                 0
             );
-            assert!(sim.can_deploy_slash_unload(target, &rules));
+            assert!(crate::sim::deploy::can_deploy_slash_unload(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                target,
+                &rules
+            ));
             for frame in 4..=20 {
                 sim.session.set_binary_frame_for_test(frame);
                 sim.object_ai_visit_one(target, Some(&rules), &mut ObjectAiCtx::default());
@@ -2448,7 +2839,7 @@ mod receiver {
             let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
             sim.session
                 .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
-            sim.intern_rule_type_ids(&rules);
+            crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
             sim.resolve_type_handles(&rules);
             let target = sim
                 .spawn_object_at_height("MCV", "Americans", 20, 22, 128, 0, &rules)
@@ -2468,7 +2859,13 @@ mod receiver {
             let (mut sim, rules, target, source) = mcv_emp_scene();
             // A deploy already commenced before the hit. Unload defers EMP
             // Deactivate, so the shared CanDeploy owner must protect its AI.
-            sim.mission_queue_exact(
+            crate::sim::mission::authority::mission_queue_exact(
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
                 target,
                 MissionId::from_known(MissionType::Unload),
                 1,
@@ -2496,7 +2893,16 @@ mod receiver {
                 ),
                 EmpDelivery::Applied
             );
-            assert!(!sim.can_deploy_slash_unload(target, &rules));
+            assert!(!crate::sim::deploy::can_deploy_slash_unload(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                target,
+                &rules
+            ));
             sim.session.set_binary_frame_for_test(1);
             assert!(sim.object_ai_visit_one(target, Some(&rules), &mut ObjectAiCtx::default()));
             let mcv = sim
@@ -2527,7 +2933,7 @@ mod receiver {
                     }
                 ));
                 let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-                sim.intern_rule_type_ids(&rules);
+                crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
                 sim.resolve_type_handles(&rules);
                 let target = sim
                     .spawn_object_at_height("TANK", "Americans", 10, 10, 0, 0, &rules)
@@ -2548,7 +2954,8 @@ mod receiver {
                 victim
                     .mission
                     .set_current_for_test(crate::sim::mission::MissionId::from_raw(2), 7);
-                let rng = sim.rng_state();
+                let rng =
+                    crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
                 sim.techno_reactivate(target, &rules, &mut FrameEffects::empty());
                 let victim = sim.substrate.entities.get(target).unwrap();
                 let remains_offline = row["after"]["deactivated"].as_bool().unwrap();
@@ -2567,7 +2974,12 @@ mod receiver {
                     );
                     assert_eq!(victim.mission.handler_state(), 7, "{}", row["name"]);
                 }
-                assert_eq!(sim.rng_state(), rng, "{}", row["name"]);
+                assert_eq!(
+                    crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+                    rng,
+                    "{}",
+                    row["name"]
+                );
             }
         }
         #[test]
@@ -2577,7 +2989,7 @@ mod receiver {
                 "[TANK]\nPoweredUnit=yes\n[BuildingTypes]\n0=CENTER\n[CENTER]\nStrength=400\nPowersUnit=TANK\n[Clear]\nBuildable=yes\n",
             );
             let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-            sim.intern_rule_type_ids(&rules);
+            crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
             sim.resolve_type_handles(&rules);
             let target = sim
                 .spawn_object_at_height("TANK", "Americans", 10, 10, 0, 0, &rules)
@@ -2606,9 +3018,15 @@ mod receiver {
                 EmpDelivery::Applied
             );
             let owner = sim.substrate.entities.get(target).unwrap().owner();
-            assert!(!sim.has_powered_center(owner));
+            assert!(!crate::sim::powered_unit::has_powered_center(
+                &sim.houses,
+                owner
+            ));
             sim.powered_center_edge(center, true, &rules, &mut FrameEffects::empty());
-            assert!(sim.has_powered_center(owner));
+            assert!(crate::sim::powered_unit::has_powered_center(
+                &sim.houses,
+                owner
+            ));
             let victim = sim.substrate.entities.get(target).unwrap();
             assert!(
                 victim.deactivated.is_offline(),
@@ -2658,7 +3076,7 @@ mod receiver {
                 }
                 let rules = rules(&extra);
                 let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-                sim.intern_rule_type_ids(&rules);
+                crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
                 sim.resolve_type_handles(&rules);
                 let target = sim
                     .spawn_object_at_height("TANK", "Americans", 10, 10, 0, 0, &rules)
@@ -2698,7 +3116,8 @@ mod receiver {
                         .is_some(),
                     row["expired"]["sparkle_present"].as_bool().unwrap()
                 );
-                let rng = sim.rng_state();
+                let rng =
+                    crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
                 let anim_count = sim.substrate.anims.len();
                 assert_eq!(
                     sim.deliver_ares_emp(
@@ -2731,7 +3150,7 @@ mod receiver {
                     row["name"]
                 );
                 assert_eq!(
-                    sim.rng_state(),
+                    crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
                     rng,
                     "synthetic fixed-rate Anim: {}",
                     row["name"]
@@ -2750,7 +3169,7 @@ mod receiver {
                     z: int(&f["impact"][2]),
                 };
                 let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-                sim.intern_rule_type_ids(&rules);
+                crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
                 let bridge = f["bridge"].as_bool().unwrap();
                 if bridge {
                     use crate::map::{
@@ -2802,7 +3221,17 @@ mod receiver {
                         );
                     }
                 }
-                let ids = sim.ares_cell_spread_items(impact, f["spread"].as_f64().unwrap(), &rules);
+                let ids = ares_cell_spread_items(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &sim.substrate.voxel_anims,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    sim.resolved_terrain.as_ref(),
+                    impact,
+                    f["spread"].as_f64().unwrap(),
+                    &rules,
+                );
                 let uids: Vec<_> = ids
                     .iter()
                     .map(|id| sim.substrate.entities.get(*id).unwrap().native_unique_id())
@@ -2877,7 +3306,7 @@ mod receiver {
                     },
                 ));
                 let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-                sim.intern_rule_type_ids(&rules);
+                crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
                 let target = sim
                     .spawn_object_at_height("TANK", "Americans", 10, 10, 0, 0, &rules)
                     .unwrap();
@@ -2962,7 +3391,7 @@ mod receiver {
             let rules = rules("EMP.Sparkles=none\n");
             for row in corpus()["ticks"].as_array().unwrap() {
                 let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-                sim.intern_rule_type_ids(&rules);
+                crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
                 let target = sim
                     .spawn_object_at_height("TANK", "Americans", 10, 10, 0, 0, &rules)
                     .unwrap();
@@ -3022,7 +3451,7 @@ mod receiver {
             let _ares = crate::rules::ares_switch::read_ares_way(true);
             let rules = rules("");
             let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-            sim.intern_rule_type_ids(&rules);
+            crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
             sim.resolve_type_handles(&rules);
             sim.session
                 .set_current_house_for_test(sim.interner.get("Americans"));
@@ -3077,7 +3506,14 @@ mod receiver {
                 );
             };
             assert_state(&sim, 0);
-            assert!(!sim.techno_player_controllable(target, &rules));
+            assert!(!crate::sim::world::techno_player_controllable(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.houses,
+                target,
+                &rules
+            ));
             let held = sim
                 .substrate
                 .entities
@@ -3134,7 +3570,14 @@ mod receiver {
             assert_state(&sim, 1);
             sim.tick_ares_emp(target, &rules, &mut FrameEffects::empty());
             assert_state(&sim, 2);
-            assert!(sim.techno_player_controllable(target, &rules));
+            assert!(crate::sim::world::techno_player_controllable(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.houses,
+                target,
+                &rules
+            ));
             assert_eq!(
                 sim.substrate
                     .anims
@@ -3182,22 +3625,25 @@ mod receiver {
                 .unwrap();
             RuleSet::from_processed_rules(&processed).unwrap()
         }
-        fn raise(sim: &mut Simulation, id: u64, height: i32) {
+        fn raise(
+            entities: &mut EntityStore,
+            terrain: Option<&ResolvedTerrainGrid>,
+            id: u64,
+            height: i32,
+        ) {
             let ground = crate::sim::movement::ground_pose::object_location(
-                sim.substrate.entities.get(id).unwrap(),
-                sim.resolved_terrain.as_ref(),
+                entities.get(id).unwrap(),
+                terrain,
             )
             .z;
-            sim.substrate
-                .entities
+            entities
                 .get_mut(id)
                 .unwrap()
                 .position
                 .set_exact_z_leptons_for_test(Some(ground + height));
         }
-        fn destroyed(sim: &Simulation, id: u64) -> bool {
-            sim.substrate
-                .entities
+        fn destroyed(entities: &EntityStore, id: u64) -> bool {
+            entities
                 .get(id)
                 .is_none_or(|entity| entity.health.current() == 0)
         }
@@ -3214,7 +3660,7 @@ mod receiver {
             for (extra, jumpjet_dies) in [("", true), ("EMP.Threshold=0\n", false)] {
                 let rules = air_rules(extra);
                 let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-                sim.intern_rule_type_ids(&rules);
+                crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
                 sim.resolve_type_handles(&rules);
                 let jet = sim
                     .spawn_object_at_height("JET", "Americans", 10, 10, 0, 0, &rules)
@@ -3226,14 +3672,19 @@ mod receiver {
                     .spawn_object_at_height("TANK", "Russians", 20, 10, 0, 0, &rules)
                     .unwrap();
                 for id in [jet, jumpjet] {
-                    raise(&mut sim, id, 600);
+                    raise(
+                        &mut sim.substrate.entities,
+                        sim.resolved_terrain.as_ref(),
+                        id,
+                        600,
+                    );
                 }
                 let wh = rules.warhead("EMPWH").unwrap();
                 assert_eq!(
                     sim.deliver_ares_emp(jet, Some(source), wh, &rules, &mut FrameEffects::empty()),
                     EmpDelivery::Applied
                 );
-                assert!(destroyed(&sim, jet), "{extra}");
+                assert!(destroyed(&sim.substrate.entities, jet), "{extra}");
                 assert_eq!(
                     sim.deliver_ares_emp(
                         jumpjet,
@@ -3244,7 +3695,11 @@ mod receiver {
                     ),
                     EmpDelivery::Applied
                 );
-                assert_eq!(destroyed(&sim, jumpjet), jumpjet_dies, "{extra}");
+                assert_eq!(
+                    destroyed(&sim.substrate.entities, jumpjet),
+                    jumpjet_dies,
+                    "{extra}"
+                );
                 if !jumpjet_dies {
                     let victim = sim.substrate.entities.get(jumpjet).unwrap();
                     assert_eq!(victim.emp_remaining(), 2);
@@ -3264,7 +3719,7 @@ mod receiver {
             use crate::sim::timer::CdTimer;
             let rules = air_rules("");
             let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-            sim.intern_rule_type_ids(&rules);
+            crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
             sim.resolve_type_handles(&rules);
             let spawner = sim
                 .spawn_object_at_height("TANK", "Americans", 10, 10, 0, 0, &rules)
@@ -3314,8 +3769,8 @@ mod receiver {
                 ),
                 EmpDelivery::Applied
             );
-            assert!(destroyed(&sim, rocket));
-            assert!(!destroyed(&sim, child));
+            assert!(destroyed(&sim.substrate.entities, rocket));
+            assert!(!destroyed(&sim.substrate.entities, child));
             let timer = |sim: &Simulation| {
                 let manager = sim
                     .substrate

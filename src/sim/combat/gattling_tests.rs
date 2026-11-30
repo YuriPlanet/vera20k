@@ -8,6 +8,7 @@ use serde_json::Value;
 use super::{GattlingState, UnitFireOutcome};
 use crate::rules::gattling_type::GattlingStages;
 use crate::sim::combat::fire_error::FireError;
+use crate::sim::combat::gattling::gattling_stop_sale_loop;
 use crate::sim::rng::SimRng;
 use crate::util::native_x87::NativeF32Bits;
 
@@ -854,7 +855,7 @@ fn npatch_sale_stops_a_looping_gattling_report() {
         .spawn_object("GTNK", "Americans", 10, 10, 0, &rules)
         .expect("spawn GTNK");
     sim.substrate.entities.get_mut(id).unwrap().gattling = GattlingState::from_fields(1, 600, true);
-    sim.gattling_stop_sale_loop(id);
+    gattling_stop_sale_loop(&mut sim.substrate.entities, &mut sim.sound_events, id);
     assert!(
         !sim.substrate
             .entities

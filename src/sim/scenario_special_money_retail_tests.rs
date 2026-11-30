@@ -6,6 +6,7 @@
 use crate::headless_scenario::{SIM_TICK_MS, battle_session, load_session};
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::spy_infiltration::InfiltrationEffect;
+use crate::sim::world::infiltrator_building_action;
 use crate::sim::world::{FrameEffects, SimSoundEvent, TickLane};
 use crate::skirmish_launch::{AiDifficulty, LaunchCountry, LaunchStartPosition};
 
@@ -81,7 +82,16 @@ fn neutral_refinery_spy_entry_cannot_steal_the_participants_starting_cash() {
     assert!(target_type.spyable && target_type.storage > 0);
     assert!(!target_type.radar && target_type.power <= 0);
     assert!(!rules.is_build_tech("NAREFN") && target_type.super_weapon.is_none());
-    assert!(sim.infiltrator_building_action(spy, refinery, rules));
+    assert!(infiltrator_building_action(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        spy,
+        refinery,
+        rules
+    ));
     assert!(sim.houses[&neutral].multiplay_passive() && sim.houses[&special].multiplay_passive());
     assert_eq!(sim.houses[&player].economy().credits(), 5000);
     assert_eq!(sim.houses[&computer].economy().credits(), 5000);

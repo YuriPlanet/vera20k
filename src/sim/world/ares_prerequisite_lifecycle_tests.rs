@@ -6,6 +6,8 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::house_state::HouseState;
 use crate::sim::production::ProductionCategory;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
 
 fn fixture(category: &str, declared: bool) -> (Simulation, RuleSet, InternedId, InternedId, u64) {
     let registry = match category {
@@ -28,8 +30,8 @@ fn fixture(category: &str, declared: bool) -> (Simulation, RuleSet, InternedId, 
     )
     .unwrap();
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     let country = sim.interner.intern("C0");
     let owner = sim.interner.intern("H0");
@@ -191,8 +193,8 @@ fn alternate_membership_uses_actual_class_when_type_names_collide() {
     );
     let rules = RuleSet::from_rules_layers(&layers).unwrap();
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let owner = sim.interner.intern("H0");
     let viewer = sim.interner.intern("H1");
     for id in [owner, viewer] {
@@ -239,8 +241,8 @@ fn captured_alternate_refreshes_cameos_then_retracts_queued_product_on_loss() {
     )
     .unwrap();
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     let owner = sim.interner.intern("H0");
     let other = sim.interner.intern("H1");

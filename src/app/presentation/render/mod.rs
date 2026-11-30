@@ -866,7 +866,15 @@ pub(crate) fn render_game(
             .match_presentation
             .electric_bolts
             .follow_owners(|owner| {
-                let point = crate::sim::combat::electric_bolt::owner_source(sim, rules, owner)?;
+                let point = crate::sim::combat::electric_bolt::owner_source(
+                    sim.entities(),
+                    sim.interner(),
+                    sim.terrain_objects(),
+                    sim.resolved_terrain(),
+                    sim.session().binary_frame(),
+                    rules,
+                    owner,
+                )?;
                 Some(crate::sim::projectile::ProjectileCoord::new(
                     point.x, point.y, point.z,
                 ))

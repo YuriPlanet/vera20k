@@ -6,6 +6,9 @@ use crate::sim::combat::Health;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern;
+use crate::sim::world::fog_viewers;
+use crate::sim::world::prepare_fog_view_for;
+use crate::sim::world::sight_height_grid;
 use crate::util::save_codec;
 
 /// Persistent production Simulation for source/frame regression fixtures.
@@ -85,7 +88,12 @@ fn fixture_frame_with_sight(
                 world.release_object_sight_with_context(id, context.reborrow())
             }
             FixtureSight::Unlimbo(id) => {
-                let heights = world.sight_height_grid(config);
+                let heights = sight_height_grid(
+                    &world.fog,
+                    &world.path_grid,
+                    world.resolved_terrain.as_ref(),
+                    config,
+                );
                 world.update_object_sight_in_view(
                     id,
                     0,
@@ -1479,8 +1487,16 @@ fn repeated_fog_view_builds_leave_state_hash_unchanged() {
 
     let before = sim.state_hash();
     for _ in 0..5 {
-        assert!(sim.prepare_fog_view_for("Americans"));
-        assert!(sim.prepare_fog_view_for("Russians"));
+        assert!(prepare_fog_view_for(
+            &sim.interner,
+            &mut sim.fog,
+            "Americans"
+        ));
+        assert!(prepare_fog_view_for(
+            &sim.interner,
+            &mut sim.fog,
+            "Russians"
+        ));
     }
     assert_eq!(
         sim.state_hash(),
@@ -2177,7 +2193,10 @@ fn a_release_clears_a_retained_map_that_is_no_client() {
     *world.substrate.entities = store;
     *world.interner = ti();
     seat_fixture_clients(&mut world, &HouseAllianceMap::new(), &[soviet]);
-    assert_eq!(*world.fog_viewers(), [americans]);
+    assert_eq!(
+        *fog_viewers(&world.session, &world.houses, &world.reveal_viewers),
+        [americans]
+    );
     let config = default_config();
     let mut context = crate::sim::world::UninitContext::default();
     world.update_object_sight_in_view(1, 0, None, &config, None, context.reborrow());

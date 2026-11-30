@@ -7,6 +7,8 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::intern::InternedId;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::retain_process_state_for_load;
 
 fn fixture(extra: &str) -> (Simulation, RuleSet, InternedId) {
     let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
@@ -21,7 +23,7 @@ fn fixture(extra: &str) -> (Simulation, RuleSet, InternedId) {
     )))
     .unwrap();
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let owner = sim.interner.intern("HUMAN");
     let country = sim.interner.intern("CHILD");
@@ -86,7 +88,7 @@ fn factory_qualification_matches_executed_ares_suffix_controls() {
         )))
         .unwrap();
         let mut sim = Simulation::new();
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let owner = sim.interner.intern("HUMAN");
         let country = sim.interner.intern("CountryA");
@@ -118,7 +120,8 @@ fn factory_qualification_matches_executed_ares_suffix_controls() {
         assert!(matches!(native_status, 2 | 3));
         assert_eq!(
             qualifies(
-                &sim,
+                &sim.substrate.entities,
+                &sim.interner,
                 &rules,
                 &sim.houses[&owner],
                 rules.object("TARGET").unwrap()
@@ -169,7 +172,7 @@ fn factory_country_is_initialized_from_direct_parent_and_survives_owner_transfer
         .get_mut(target)
         .unwrap()
         .initialize_factory_country(rules.country_index("BUYER"));
-    sim.transfer_factory_country(source, target);
+    transfer_factory_country(&mut sim.substrate.entities, source, target);
     assert_eq!(
         sim.entities()
             .get(target)
@@ -184,7 +187,7 @@ fn factory_country_is_initialized_from_direct_parent_and_survives_owner_transfer
         .get_mut(source)
         .unwrap()
         .initialize_factory_country(None);
-    sim.transfer_factory_country(source, target);
+    transfer_factory_country(&mut sim.substrate.entities, source, target);
     assert_eq!(
         sim.entities()
             .get(target)
@@ -199,29 +202,60 @@ fn factory_qualification_uses_one_candidate_for_both_lists_and_requires_a_matchi
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let (mut sim, rules, owner) = fixture("");
     let target = rules.object("TARGET").unwrap();
-    assert!(!qualifies(&sim, &rules, &sim.houses[&owner], target));
+    assert!(!qualifies(
+        &sim.substrate.entities,
+        &sim.interner,
+        &rules,
+        &sim.houses[&owner],
+        target
+    ));
     let yard = construct(&mut sim, &rules, "YARD");
     list(&mut sim, owner, vec![yard]);
     assert!(
-        qualifies(&sim, &rules, &sim.houses[&owner], target),
+        qualifies(
+            &sim.substrate.entities,
+            &sim.interner,
+            &rules,
+            &sim.houses[&owner],
+            target
+        ),
         "suffix does not impose limbo/power gates"
     );
     let pass = construct(&mut sim, &rules, "PASS");
     list(&mut sim, owner, vec![pass]);
     assert!(
-        qualifies(&sim, &rules, &sim.houses[&owner], target),
+        qualifies(
+            &sim.substrate.entities,
+            &sim.interner,
+            &rules,
+            &sim.houses[&owner],
+            target
+        ),
         "HasAllPlans admits the base type without Factory"
     );
     list(&mut sim, owner, vec![]);
-    assert!(!qualifies(&sim, &rules, &sim.houses[&owner], target));
+    assert!(!qualifies(
+        &sim.substrate.entities,
+        &sim.interner,
+        &rules,
+        &sim.houses[&owner],
+        target
+    ));
     sim.houses
         .get_mut(&owner)
         .unwrap()
         .acquire_factory_plan(rules.country_index("SOURCE").unwrap());
-    assert!(qualifies(&sim, &rules, &sim.houses[&owner], target));
+    assert!(qualifies(
+        &sim.substrate.entities,
+        &sim.interner,
+        &rules,
+        &sim.houses[&owner],
+        target
+    ));
     let (_, forbidden, _) = fixture("FactoryOwners.Forbidden=SOURCE\n");
     assert!(!qualifies(
-        &sim,
+        &sim.substrate.entities,
+        &sim.interner,
         &forbidden,
         &sim.houses[&owner],
         forbidden.object("TARGET").unwrap()
@@ -311,7 +345,8 @@ fn permanent_grant_scans_all_upgrade_slots_and_persists_without_the_building() {
     assert_eq!(sim.houses[&owner].permanent_factory_plans(), &[source]);
     list(&mut sim, owner, vec![]);
     assert!(qualifies(
-        &sim,
+        &sim.substrate.entities,
+        &sim.interner,
         &rules,
         &sim.houses[&owner],
         rules.object("TARGET").unwrap()
@@ -334,10 +369,17 @@ fn permanent_grant_scans_all_upgrade_slots_and_persists_without_the_building() {
     let before = sim.state_hash();
     let bytes = GameSnapshot::save_validated(&sim, 1, 2, "factory plans", 0);
     let mut restored = GameSnapshot::load_validated(&bytes, 1, 2, "").unwrap().sim;
-    restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
+    retain_process_state_for_load(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.session,
+        &mut restored.main_rng,
+        &mut restored.mapgen_rng,
+        &mut restored.resolved_terrain,
+        &mut restored.shared_cell_dummy,
+        crate::sim::world::SnapshotProcessState::Live(&sim),
+    );
     restored.restore_after_snapshot_load().unwrap();
-    restored
-        .validate_factory_country_references(&rules)
+    validate_factory_country_references(&restored.substrate.entities, &restored.houses, &rules)
         .unwrap();
     assert_eq!(restored.state_hash(), before);
     assert_eq!(

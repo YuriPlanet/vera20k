@@ -3,6 +3,9 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::process_owner::{NativeRulesProcessOwner, NativeScenarioRulesPrefix};
 use crate::rules::retail_ini_fixture::{retail_assets, retail_rules_owner};
+use crate::sim::anim_class::lifecycle::anim_absolute_coord;
+use crate::sim::anim_class::lifecycle::set_anim_owner_object;
+use crate::sim::world::intern_rule_type_ids;
 
 #[test]
 fn ordinary_anim_damage_uses_optional_ares_warhead_and_owner() {
@@ -23,7 +26,7 @@ fn ordinary_anim_damage_uses_optional_ares_warhead_and_owner() {
     registry.bind_anim_frame_count_for_test("PULSE", 4);
     rules.install_art_data(registry);
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let invoker = sim.interner.get("Americans").unwrap();
     let mut targets = Vec::new();
@@ -48,7 +51,15 @@ fn ordinary_anim_damage_uses_optional_ares_warhead_and_owner() {
                 world,
             )
             .unwrap();
-        sim.set_anim_owner_object(anim, Some(target), &rules);
+        set_anim_owner_object(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            anim,
+            Some(target),
+            &rules,
+        );
         if explicit_owner {
             sim.substrate.set_anim_owner_house(anim, invoker);
         }
@@ -156,7 +167,13 @@ fn retail_scene(extra: &str) -> Option<Scene> {
     assert!(sim.rebuild_dynamic_navigation(&rules));
     assert_eq!(sim.live_object_order_snapshot(), [anim]);
     assert_eq!(
-        sim.anim_absolute_coord(anim).unwrap(),
+        anim_absolute_coord(
+            &sim.substrate.entities,
+            &sim.substrate.anims,
+            sim.resolved_terrain.as_ref(),
+            anim
+        )
+        .unwrap(),
         AnimWorldCoord {
             x: 42 * 256,
             y: 88 * 256,
@@ -249,11 +266,15 @@ fn a_tree_owned_anim_adds_five_times_its_damage() {
             return;
         };
         if attach {
-            assert!(
-                scene
-                    .sim
-                    .set_anim_owner_object(scene.anim, Some(scene.tree), &scene.rules)
-            );
+            assert!(set_anim_owner_object(
+                &mut scene.sim.substrate,
+                &scene.sim.interner,
+                &mut scene.sim.terrain_objects,
+                scene.sim.resolved_terrain.as_ref(),
+                scene.anim,
+                Some(scene.tree),
+                &scene.rules
+            ));
         }
         scene.sim.substrate.set_anim_no_effects(scene.anim, true);
         let before = accumulator(&scene);
@@ -438,7 +459,7 @@ fn attached_heal_anim_weapon_never_damages_nearby_objects() {
         "only Ares reads the explicit WeaponTypes list"
     );
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let target = sim
         .spawn_object("TARGET", "Russians", 20, 20, 0, &rules)
@@ -460,7 +481,15 @@ fn attached_heal_anim_weapon_never_damages_nearby_objects() {
             world,
         )
         .unwrap();
-    sim.set_anim_owner_object(anim, Some(target), &rules);
+    set_anim_owner_object(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        anim,
+        Some(target),
+        &rules,
+    );
     let (_, visits) = crate::sim::combat::receiver_fixture::trace_area_visits(|| {
         for _ in 0..6 {
             sim.advance_tick(&[], Some(&rules), None, Some(rules.overlay_registry()), 22);

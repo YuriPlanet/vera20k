@@ -9,6 +9,9 @@ use crate::rules::rule_policy::RulePolicy;
 use crate::sim::combat::threat_range::ScanMission;
 use crate::sim::scenario_session::ScenarioGameMode;
 use crate::sim::world::Simulation;
+use crate::sim::world::greatest_threat_represented;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::update_techno_discovery_from_shroud;
 
 /// A guarding MTNK on the rival arena with one enemy candidate of
 /// `target_type` the player has discovered, through the production spawn and
@@ -23,7 +26,7 @@ fn guard_scene(rules: &RuleSet, target_type: &str) -> (Simulation, u64, u64) {
 /// (computer) `target_type` on the rival arena.
 fn rival_pair(rules: &RuleSet, scanner_type: &str, target_type: &str) -> (Simulation, u64, u64) {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 1);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let scanner = sim
         .spawn_object(scanner_type, "Americans", 16, 16, 64, rules)
@@ -35,8 +38,32 @@ fn rival_pair(rules: &RuleSet, scanner_type: &str, target_type: &str) -> (Simula
 }
 
 fn guard_pick(sim: &mut Simulation, rules: &RuleSet, scanner: u64) -> Option<u64> {
-    sim.greatest_threat_represented(rules, None, scanner, ScanMission::Guard, None)
-        .and_then(crate::sim::combat::TargetKind::object_id)
+    greatest_threat_represented(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.path_grid.as_deref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.power_states,
+        rules,
+        None,
+        scanner,
+        ScanMission::Guard,
+        None,
+    )
+    .and_then(crate::sim::combat::TargetKind::object_id)
 }
 
 /// The campaign discovery gate (`0x006F81BE..0x006F81F4`): with GameMode 0 a
@@ -137,12 +164,24 @@ fn campaign_discovery_prelude_admits_an_enemy_once_its_ground_is_revealed() {
             .discovery
             .discovered_by_current_house()
     };
-    sim.update_techno_discovery_from_shroud(enemy);
+    update_techno_discovery_from_shroud(
+        &mut sim.substrate.entities,
+        &sim.session,
+        &sim.fog,
+        sim.resolved_terrain.as_ref(),
+        enemy,
+    );
     assert!(!discovered(&sim), "the enemy's ground is shrouded");
     assert_eq!(guard_pick(&mut sim, rules, tank), None);
 
     crate::sim::vision::reveal_radius(&mut sim.fog, player, 18, 16, 1);
-    sim.update_techno_discovery_from_shroud(enemy);
+    update_techno_discovery_from_shroud(
+        &mut sim.substrate.entities,
+        &sim.session,
+        &sim.fog,
+        sim.resolved_terrain.as_ref(),
+        enemy,
+    );
     assert!(
         discovered(&sim),
         "the player has revealed the enemy's ground"
@@ -183,8 +222,32 @@ fn guard_scan_honors_the_maps_techno_legal_target_override() {
         .into_parts();
     let (mut sim, tank, _) = guard_scene(&rules, "HTNK");
     assert_eq!(
-        sim.greatest_threat_represented(&rules, None, tank, ScanMission::Guard, None)
-            .and_then(crate::sim::combat::TargetKind::object_id),
+        greatest_threat_represented(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.power_states,
+            &rules,
+            None,
+            tank,
+            ScanMission::Guard,
+            None
+        )
+        .and_then(crate::sim::combat::TargetKind::object_id),
         None,
         "the map's LegalTarget=no must exclude an otherwise valid enemy"
     );
@@ -198,8 +261,32 @@ fn guard_scan_honors_the_maps_techno_legal_target_override() {
         .into_parts();
     let (mut sim, tank, target) = guard_scene(&rules, "HTNK");
     assert_eq!(
-        sim.greatest_threat_represented(&rules, None, tank, ScanMission::Guard, None)
-            .and_then(crate::sim::combat::TargetKind::object_id),
+        greatest_threat_represented(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.power_states,
+            &rules,
+            None,
+            tank,
+            ScanMission::Guard,
+            None
+        )
+        .and_then(crate::sim::combat::TargetKind::object_id),
         Some(target),
         "an explicit yes retains the normal target admission"
     );
@@ -225,8 +312,32 @@ fn retail_guard_scan_skips_a_harvester_while_scenario_bit_800_is_set() {
 
     let (mut sim, tank, harv) = guard_scene(rules, "HARV");
     let pick = |sim: &mut Simulation| {
-        sim.greatest_threat_represented(rules, None, tank, ScanMission::Guard, None)
-            .and_then(crate::sim::combat::TargetKind::object_id)
+        greatest_threat_represented(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.power_states,
+            rules,
+            None,
+            tank,
+            ScanMission::Guard,
+            None,
+        )
+        .and_then(crate::sim::combat::TargetKind::object_id)
     };
     assert_eq!(
         pick(&mut sim),
@@ -244,8 +355,32 @@ fn retail_guard_scan_skips_a_harvester_while_scenario_bit_800_is_set() {
     let (mut sim, tank, rhino) = guard_scene(rules, "HTNK");
     sim.session.set_harvester_immune_for_test(true);
     assert_eq!(
-        sim.greatest_threat_represented(rules, None, tank, ScanMission::Guard, None)
-            .and_then(crate::sim::combat::TargetKind::object_id),
+        greatest_threat_represented(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.power_states,
+            rules,
+            None,
+            tank,
+            ScanMission::Guard,
+            None
+        )
+        .and_then(crate::sim::combat::TargetKind::object_id),
         Some(rhino),
         "bit set: a non-harvester tank is not refused"
     );
@@ -303,8 +438,32 @@ fn guard_scan_refuses_a_candidate_strictly_below_minus_twenty_leptons() {
     let rules = &retail.rules;
     let (mut sim, tank, target) = guard_scene(rules, "HTNK");
     let pick = |sim: &mut Simulation| {
-        sim.greatest_threat_represented(rules, None, tank, ScanMission::Guard, None)
-            .and_then(crate::sim::combat::TargetKind::object_id)
+        greatest_threat_represented(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.power_states,
+            rules,
+            None,
+            tank,
+            ScanMission::Guard,
+            None,
+        )
+        .and_then(crate::sim::combat::TargetKind::object_id)
     };
     let set_height = |sim: &mut Simulation, z: i32| {
         sim.substrate
@@ -355,7 +514,31 @@ fn npatch_passive_scan_refuses_an_invulnerable_candidate() {
     rules.set_npatch_for_test(true);
     let (mut sim, tank, target) = guard_scene(&rules, "TARGET");
     assert_eq!(
-        sim.greatest_threat_represented(&rules, None, tank, ScanMission::Guard, None),
+        greatest_threat_represented(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.power_states,
+            &rules,
+            None,
+            tank,
+            ScanMission::Guard,
+            None
+        ),
         Some(crate::sim::combat::TargetKind::Entity(target)),
         "the uncloaked, uncurtained enemy is a normal candidate"
     );
@@ -367,7 +550,31 @@ fn npatch_passive_scan_refuses_an_invulnerable_candidate() {
         crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain,
     );
     assert_eq!(
-        sim.greatest_threat_represented(&rules, None, tank, ScanMission::Guard, None),
+        greatest_threat_represented(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.power_states,
+            &rules,
+            None,
+            tank,
+            ScanMission::Guard,
+            None
+        ),
         None,
         "the curtained enemy is refused under npatch"
     );

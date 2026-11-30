@@ -49,15 +49,23 @@ use vera20k_wasm_ext::triggers::EVENT_FIRE;
 
 use super::projectile_delivery::classify_projectile_type;
 use super::{FiredBullet, TargetKind};
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::weapon_type::WeaponType;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::ModuleEvent;
+use crate::sim::ext_modules::projectiles::forget_module_projectile;
+use crate::sim::ext_modules::projectiles::module_projectile_data;
 use crate::sim::ext_modules::projectiles::{SpecTarget, spec_target};
+use crate::sim::intern::StringInterner;
+use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::projectile::launch::{
-    FireAtLaunch, LaunchSpeedProjectile, fireat_launch, fireat_launch_distance,
-    weapon_launch_speed,
+    FireAtLaunch, LaunchSpeedProjectile, fireat_launch, fireat_launch_distance, weapon_launch_speed,
 };
 use crate::sim::projectile::{ProjectileCoord, ProjectileTarget, ProjectileVelocity};
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::Simulation;
 
 /// The native shot a `Fire` decision is about.
@@ -145,8 +153,7 @@ pub(super) fn launch_fire_plan(
                 shot.bullet.payload.with_projectile_type(Some(type_id)),
             ),
             id => {
-                let Some(weapon) = u32::try_from(id).ok().and_then(|id| rules.weapon_at(id))
-                else {
+                let Some(weapon) = u32::try_from(id).ok().and_then(|id| rules.weapon_at(id)) else {
                     continue;
                 };
                 let Some(warhead) = rules.weapon_warhead(weapon) else {
@@ -191,17 +198,29 @@ pub(super) fn launch_fire_plan(
                 native.z.wrapping_add(spec.origin[2]),
             )
         };
-        let as_native = Some(type_id) == native_type
-            && spec.target == 0
-            && !absolute
-            && spec.origin == [0; 3];
+        let as_native =
+            Some(type_id) == native_type && spec.target == 0 && !absolute && spec.origin == [0; 3];
         let bullet = if as_native {
             FiredBullet {
                 payload,
                 ..shot.bullet
             }
         } else {
-            match planned_bullet(world, rules, shot, weapon, kind, target, payload, origin) {
+            match planned_bullet(
+                &world.substrate.entities,
+                &world.interner,
+                &world.terrain_objects,
+                &world.session,
+                world.resolved_terrain.as_ref(),
+                &world.shared_cell_dummy,
+                rules,
+                shot,
+                weapon,
+                kind,
+                target,
+                payload,
+                origin,
+            ) {
                 Some(bullet) => bullet,
                 None => continue,
             }
@@ -212,7 +231,7 @@ pub(super) fn launch_fire_plan(
             (shot.bullet_id, bullet)
         } else {
             let id = world.substrate.allocate_stable_id();
-            let native_unique_id = world.next_native_runtime_id();
+            let native_unique_id = next_native_runtime_id(&mut world.native_unique_ids);
             (
                 id,
                 FiredBullet {
@@ -221,11 +240,15 @@ pub(super) fn launch_fire_plan(
                 },
             )
         };
-        world.module_projectile_data(bullet_id, spec.data);
-        let admitted =
-            super::admit_techno_fired_bullet(world, rules, weapon, bullet_id, bullet);
+        module_projectile_data(
+            &mut world.ext_modules,
+            world.session.binary_frame(),
+            bullet_id,
+            spec.data,
+        );
+        let admitted = super::admit_techno_fired_bullet(world, rules, weapon, bullet_id, bullet);
         if !admitted || world.projectiles.get(bullet_id).is_none() {
-            world.forget_module_projectile(bullet_id);
+            forget_module_projectile(&mut world.ext_modules, bullet_id);
             if !admitted {
                 continue;
             }
@@ -244,7 +267,12 @@ pub(super) fn launch_fire_plan(
 /// or a ballistic solution.
 #[allow(clippy::too_many_arguments)]
 fn planned_bullet(
-    world: &mut Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
     rules: &RuleSet,
     shot: &NativeShot<'_>,
     weapon: &WeaponType,
@@ -255,7 +283,11 @@ fn planned_bullet(
 ) -> Option<FiredBullet> {
     // `launched` reads the target coordinate Fire keeps (vt+0x58).
     let aim = FiredBullet::launched(
-        world,
+        entities,
+        interner,
+        terrain_objects,
+        terrain,
+        shared_cell_dummy,
         rules,
         shot.bullet.native_unique_id,
         shot.shooter,
@@ -275,7 +307,7 @@ fn planned_bullet(
             gravity: kind.gravity(),
         }),
         rules.general.gravity,
-        fireat_launch_distance(origin, aim, world.session.map_exceeds_original_size()),
+        fireat_launch_distance(origin, aim, session.map_exceeds_original_size()),
     );
     let launch = fireat_launch(FireAtLaunch {
         delta: ProjectileCoord::new(
@@ -301,7 +333,11 @@ fn planned_bullet(
         building_pitch_height: None,
     })?;
     let mut bullet = FiredBullet::launched(
-        world,
+        entities,
+        interner,
+        terrain_objects,
+        terrain,
+        shared_cell_dummy,
         rules,
         shot.bullet.native_unique_id,
         shot.shooter,

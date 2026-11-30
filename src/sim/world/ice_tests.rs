@@ -159,12 +159,48 @@ fn cracked_ice_freezes_once_its_solidify_frame_has_passed() {
     assert_eq!(sim.ice_cracks.len(), 1);
 
     sim.session.set_binary_frame_for_test(510);
-    sim.solidify_ice(&rules, None);
+    solidify_ice(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.ice_zones_stale,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        sim.bridge_state.as_ref(),
+        &mut sim.overlay_grid,
+        &mut sim.dirty_cells,
+        &rules,
+        None,
+    );
     assert!(TILES.is_cracked(tile(&sim, (5, 5)).0));
     assert_eq!(sim.ice_cracks.len(), 1);
 
     sim.session.set_binary_frame_for_test(511);
-    sim.solidify_ice(&rules, None);
+    solidify_ice(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.ice_zones_stale,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        sim.bridge_state.as_ref(),
+        &mut sim.overlay_grid,
+        &mut sim.dirty_cells,
+        &rules,
+        None,
+    );
     let (frozen, land) = tile(&sim, (5, 5));
     assert!(TILES.is_crackable(frozen), "{frozen}");
     assert_eq!(land, LandType::Ice.as_index());
@@ -187,16 +223,70 @@ fn growth_refreezes_ice_water_each_time_its_timer_runs_out() {
     assert_eq!(tile(&sim, (5, 5)).1, LandType::Water.as_index());
 
     // The constructor's timer has run out: grow now, then every 900 frames.
-    sim.tick_ice_growth(&rules, None);
+    tick_ice_growth(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.ice_zones_stale,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.dynamic_terrain_cells,
+        sim.bridge_state.as_ref(),
+        &mut sim.overlay_grid,
+        &mut sim.dirty_cells,
+        &rules,
+        None,
+    );
     assert_eq!(tile(&sim, (5, 5)).1, LandType::Ice.as_index());
 
     thaw(&mut sim);
     sim.session.set_binary_frame_for_test(909);
-    sim.tick_ice_growth(&rules, None);
+    tick_ice_growth(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.ice_zones_stale,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.dynamic_terrain_cells,
+        sim.bridge_state.as_ref(),
+        &mut sim.overlay_grid,
+        &mut sim.dirty_cells,
+        &rules,
+        None,
+    );
     assert_eq!(tile(&sim, (5, 5)).0, open);
 
     sim.session.set_binary_frame_for_test(910);
-    sim.tick_ice_growth(&rules, None);
+    tick_ice_growth(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.ice_zones_stale,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.dynamic_terrain_cells,
+        sim.bridge_state.as_ref(),
+        &mut sim.overlay_grid,
+        &mut sim.dirty_cells,
+        &rules,
+        None,
+    );
     assert!(TILES.is_crackable(tile(&sim, (5, 5)).0));
 }
 
@@ -256,7 +346,11 @@ fn ice_lake_grizzly_cracks_the_crossing_and_rhino_sinks() {
     }
 
     let sim = scene.sim();
-    assert!(sim.ice_tiles().unwrap().is_cracked(tile(sim, crossing).0));
+    assert!(
+        ice_tiles(sim.resolved_terrain.as_ref())
+            .unwrap()
+            .is_cracked(tile(sim, crossing).0)
+    );
     assert!(!sim.entities().get(grizzly).unwrap().sinking.is_active());
     let rhino = sim.entities().get(rhino).expect("Rhino entering the water");
     assert!(rhino.sinking.is_ice());

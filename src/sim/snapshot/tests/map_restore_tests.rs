@@ -3,6 +3,15 @@
 //! the deterministic rebuild of zones and cell order after load.
 
 use super::*;
+use crate::sim::world::rebuild_logic_membership;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::rebuild_zone_grid;
+use crate::sim::world::rng_state;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_logic_order_for_test;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_next_stable_object_id_for_test;
+use crate::sim::world::unregister_non_entity_object;
 
 #[test]
 fn retail_static_tree_display_survives_load_without_logic_membership() {
@@ -90,8 +99,21 @@ fn retail_static_tree_display_survives_load_without_logic_membership() {
     assert!(loaded.terrain_objects.id_at((3, 4)).is_none());
     assert_eq!(loaded.substrate.pending_delete.object_ids(), [tree]);
 
-    loaded.set_logic_order_for_test(Vec::new());
-    loaded.rebuild_logic_membership();
+    set_logic_order_for_test(
+        &mut loaded.substrate,
+        &mut loaded.terrain_objects,
+        &mut loaded.projectiles,
+        &mut loaded.waves,
+        loaded.smudge_grid.as_ref(),
+        Vec::new(),
+    );
+    rebuild_logic_membership(
+        &mut loaded.substrate,
+        &mut loaded.terrain_objects,
+        &mut loaded.projectiles,
+        &mut loaded.waves,
+        loaded.smudge_grid.as_ref(),
+    );
     assert_eq!(
         loaded
             .restore_map_authority_after_snapshot_load(rules, &registry, None)
@@ -121,7 +143,13 @@ fn rebuild_load_caches(sim: &mut Simulation, terrain: ResolvedTerrainGrid) {
     // monotonic allocators. Rebuild their substrate caches directly; the
     // production path uses `restore_after_snapshot_load`.
     sim.substrate.entities.rebuild_class_registries();
-    sim.rebuild_logic_membership();
+    rebuild_logic_membership(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+    );
     sim.substrate
         .occupancy
         .restore_memberships(&sim.substrate.entities)
@@ -322,7 +350,7 @@ fn terrain_asset_restore_fixture() -> (
 #[test]
 fn snapshot_restore_prepares_live_terrain_assets_before_map_publication() {
     let (mut sim, rules, registry) = terrain_asset_restore_fixture();
-    let rng_before = sim.rng_state();
+    let rng_before = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     let mut expected_main = sim.main_rng.clone();
     let expected_word = expected_main.next_u32();
     let mut calls = 0;
@@ -345,8 +373,14 @@ fn snapshot_restore_prepares_live_terrain_assets_before_map_publication() {
 
     assert_eq!(calls, 1);
     assert_eq!(sim.main_rng.logical_state(), expected_main.logical_state());
-    assert_eq!(sim.rng_state().scenario, rng_before.scenario);
-    assert_eq!(sim.rng_state().mapgen, rng_before.mapgen);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng).scenario,
+        rng_before.scenario
+    );
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng).mapgen,
+        rng_before.mapgen
+    );
     let terrain = sim.resolved_terrain.as_ref().unwrap();
     assert_eq!(
         terrain.cell(1, 2).unwrap().bridge_facts.raw_flags,
@@ -551,7 +585,7 @@ fn gsi_04_10_destroyed_terrain_snapshot_rebuild_does_not_resurrect_cache() {
             terrain.occupation_bits(),
         );
     }
-    sim.set_next_stable_object_id_for_test(spawner_id + 1);
+    set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, spawner_id + 1);
     sim.terrain_objects.animations_mut_for_test().insert(
         spawner_id,
         TerrainAnimationState::new(
@@ -588,7 +622,14 @@ fn gsi_04_10_destroyed_terrain_snapshot_rebuild_does_not_resurrect_cache() {
         sim.resolved_terrain.as_mut(),
     );
     assert_eq!(result, TerrainDamageResult::Destroyed);
-    assert!(!sim.unregister_non_entity_object(destroyed_id));
+    assert!(!unregister_non_entity_object(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        destroyed_id
+    ));
     assert_eq!(sim.substrate.display.layer_of(destroyed_id), None);
     sim.substrate.pending_delete.queue_object(destroyed_id);
     // Native in-scenario load restarts Scenario RNG from Seed0; isolate
@@ -771,8 +812,24 @@ fn saveload_rebuild_is_deterministic() {
     );
     assert_eq!(path_a, path_b);
 
-    a.rebuild_zone_grid(&path_a);
-    b.rebuild_zone_grid(&path_b);
+    rebuild_zone_grid(
+        a.playfield_bounds(),
+        &mut a.zone_grid,
+        &mut a.path_grid,
+        a.resolved_terrain.as_ref(),
+        a.bridge_state.as_ref(),
+        a.overlay_grid.as_ref(),
+        &path_a,
+    );
+    rebuild_zone_grid(
+        b.playfield_bounds(),
+        &mut b.zone_grid,
+        &mut b.path_grid,
+        b.resolved_terrain.as_ref(),
+        b.bridge_state.as_ref(),
+        b.overlay_grid.as_ref(),
+        &path_b,
+    );
     assert_zone_grids_equivalent(
         a.zone_grid.as_ref().expect("zone grid rebuilt"),
         b.zone_grid.as_ref().expect("zone grid rebuilt"),

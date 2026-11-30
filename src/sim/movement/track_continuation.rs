@@ -23,8 +23,13 @@
 
 use super::track_process::TrackFamily;
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::NavTargetRef;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 
@@ -83,48 +88,63 @@ impl Simulation {
             return Ok(false);
         }
         if family == TrackFamily::Drive {
-            self.reaim_drive_infantry_navcom(id, rules)?;
+            reaim_drive_infantry_navcom(
+                &mut self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                id,
+                rules,
+            )?;
         }
         Ok(true)
     }
+}
 
-    /// Drive 0x4B05D0..0x4B063B (no Ship twin): a Unit whose NavCom is an
-    /// Infantry object (What_Am_I 0xF at 0x4B05F3)
-    /// asks it for its coordinate (vt+0x4C with the Foot as requester) and
-    /// calls the locomotor Move_To only when that differs from +34.
-    fn reaim_drive_infantry_navcom(&mut self, id: u64, rules: &RuleSet) -> Result<(), String> {
-        let entities = &self.substrate.entities;
-        let Some(entity) = entities.get(id) else {
-            return Ok(());
-        };
-        let target = entity.navigation.nav_com().filter(|target| {
-            entity.category() == EntityCategory::Unit
-                && match *target {
-                    NavTargetRef::Cell { .. } => false,
-                    NavTargetRef::Object { id } => entities
-                        .get(id)
-                        .is_some_and(|object| object.category() == EntityCategory::Infantry),
-                }
-        });
-        let Some(target) = target else {
-            return Ok(());
-        };
-        let coord = super::navcom::nav_target_coordinate(
-            target,
-            Some(id),
-            self,
-            self.resolved_terrain.as_ref(),
-            Some((rules, &self.interner)),
-        )?;
-        let terrain = self.resolved_terrain.as_ref();
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            super::navcom::refresh_drive_destination_coord(
-                entity,
-                coord,
-                terrain,
-                self.session.binary_frame(),
-            );
-        }
-        Ok(())
+/// Drive 0x4B05D0..0x4B063B (no Ship twin): a Unit whose NavCom is an
+/// Infantry object (What_Am_I 0xF at 0x4B05F3)
+/// asks it for its coordinate (vt+0x4C with the Foot as requester) and
+/// calls the locomotor Move_To only when that differs from +34.
+fn reaim_drive_infantry_navcom(
+    entity_store: &mut EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) -> Result<(), String> {
+    let entities = &*entity_store;
+    let Some(entity) = entities.get(id) else {
+        return Ok(());
+    };
+    let target = entity.navigation.nav_com().filter(|target| {
+        entity.category() == EntityCategory::Unit
+            && match *target {
+                NavTargetRef::Cell { .. } => false,
+                NavTargetRef::Object { id } => entities
+                    .get(id)
+                    .is_some_and(|object| object.category() == EntityCategory::Infantry),
+            }
+    });
+    let Some(target) = target else {
+        return Ok(());
+    };
+    let coord = super::navcom::nav_target_coordinate(
+        target,
+        Some(id),
+        &*entity_store,
+        voxel_anims,
+        terrain_objects,
+        resolved_terrain,
+        Some((rules, interner)),
+    )?;
+    let terrain = resolved_terrain;
+    if let Some(entity) = entity_store.get_mut(id) {
+        super::navcom::refresh_drive_destination_coord(entity, coord, terrain, binary_frame);
     }
+    Ok(())
 }

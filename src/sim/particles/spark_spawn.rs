@@ -17,8 +17,10 @@ use thiserror::Error;
 use super::{Particle, ParticleSystem};
 use crate::rules::particle_type::ParticleType;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::particles::ParticleSystemStore;
 use crate::sim::rng::SimRng;
 use crate::sim::world::Simulation;
+use crate::sim::world::particle_rng;
 use crate::util::native_random::RANDOM_RANGED_UNIT_SCALE;
 use crate::util::native_x87::{
     NativeF32Bits, NativeF64Bits, NativeX87Error, X87Chop53, X87Ordering, X87Value, sqrt_approx_f32,
@@ -88,7 +90,10 @@ pub(super) fn spark_spawn_pass(
     let bursts = if sys.spark_spawn_frames == 1 {
         true
     } else {
-        let scaled = scaled_unit_draw(sim.particle_rng())?;
+        let scaled = scaled_unit_draw(particle_rng(
+            &mut sim.substrate.particle_systems,
+            &mut sim.scenario_rng,
+        ))?;
         matches!(
             X87Chop53::compare(scaled, X87Chop53::load_f64(spawn_spark_percentage)?),
             X87Ordering::Less | X87Ordering::Equal
@@ -106,12 +111,15 @@ pub(super) fn spark_spawn_pass(
         let burst = if half == 0 {
             0
         } else if half < 0 {
-            sim.particle_rng().next_u32();
+            particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng).next_u32();
             0
         } else {
             // `0x0062E8C2..0x0062E8CC`: a raw i32::MIN keeps its sign through
             // the absolute value, so its remainder is negative.
-            crate::sim::rng::abs_before_modulo(sim.particle_rng().next_u32(), half) + half
+            crate::sim::rng::abs_before_modulo(
+                particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng).next_u32(),
+                half,
+            ) + half
         };
 
         // AI_Spark62E840 dispatches the held particle's own behavior; the
@@ -133,7 +141,7 @@ pub(super) fn spark_spawn_pass(
             // draws themselves are NOT dead: they advance the shared stream, so
             // they are taken here and their results deliberately discarded.
             for _ in 0..3 {
-                sim.particle_rng().next_u32();
+                particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng).next_u32();
             }
 
             for _ in 0..burst {
@@ -154,16 +162,19 @@ pub(super) fn spark_spawn_pass(
                 // remainder; Z takes the absolute value first and then adds
                 // `MinZVelocity` (`0x0062EA62`..`0x0062EA71`).
                 let velocity_x = signed_modulo(
-                    sim.particle_rng().next_u32() as i32,
+                    particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng)
+                        .next_u32() as i32,
                     particle_type.x_velocity,
                 );
                 let velocity_y = signed_modulo(
-                    sim.particle_rng().next_u32() as i32,
+                    particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng)
+                        .next_u32() as i32,
                     particle_type.y_velocity,
                 );
                 // `0x0062EA62..0x0062EA6B`: absolute value first, then IDIV.
                 let velocity_z = crate::sim::rng::abs_before_modulo(
-                    sim.particle_rng().next_u32(),
+                    particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng)
+                        .next_u32(),
                     particle_type.z_velocity_range,
                 )
                 .wrapping_add(particle_type.min_z_velocity);
@@ -245,7 +256,10 @@ pub(super) fn spark_spawn_pass(
         sys.done_spawning = true;
     }
 
-    let facing_sample = scaled_unit_draw(sim.particle_rng())?;
+    let facing_sample = scaled_unit_draw(particle_rng(
+        &mut sim.substrate.particle_systems,
+        &mut sim.scenario_rng,
+    ))?;
     let facing = i32::from(sys.facing);
     let stepped = if X87Chop53::compare(
         facing_sample,
@@ -329,7 +343,8 @@ where
 /// neither, so they take the no-draw arm; `[WeldingSpark]` authors both and
 /// draws.
 pub(super) fn constructor_start_color(
-    sim: &mut Simulation,
+    particle_systems: &mut ParticleSystemStore,
+    rng: &mut SimRng,
     particle_type: &ParticleType,
 ) -> Result<[u8; 3], NativeX87Error> {
     if particle_type.color_list.is_empty() {
@@ -338,9 +353,8 @@ pub(super) fn constructor_start_color(
     if particle_type.start_color_1 == [0, 0, 0] && particle_type.start_color_2 == [0, 0, 0] {
         return Ok(particle_type.color_list[0]);
     }
-    let sample = sim
-        .particle_rng()
-        .next_range_u32_inclusive(0, MAX_RANDOM_RANGED_SAMPLE);
+    let sample =
+        particle_rng(particle_systems, rng).next_range_u32_inclusive(0, MAX_RANDOM_RANGED_SAMPLE);
     // Original Particle62BADF..62BAEE narrows the scaled draw to float
     // before661020. The helper owns weighted RGB arithmetic, not RNG.
     let fraction = X87Chop53::store_f32(X87Chop53::mul(
@@ -509,7 +523,8 @@ mod tests {
                 ground_calls += 1;
                 assert_eq!((x, y), (7, 9));
                 assert_eq!(
-                    sim.rng_views().scenario,
+                    crate::sim::world::rng_views(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng)
+                        .scenario,
                     after_lifetime,
                     "lifetime is consumed before either ground lookup and color is not"
                 );
@@ -521,7 +536,11 @@ mod tests {
         expected.next_range_u32_inclusive(0, MAX_RANDOM_RANGED_SAMPLE);
         assert_eq!(ground_calls, 2);
         assert_eq!(particle.coords.z, 208);
-        assert_eq!(sim.rng_views().scenario, expected.logical_view());
+        assert_eq!(
+            crate::sim::world::rng_views(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng)
+                .scenario,
+            expected.logical_view()
+        );
     }
 
     #[test]
@@ -587,7 +606,11 @@ mod tests {
             }
         }
         expected.next_range_u32_inclusive(0, MAX_RANDOM_RANGED_SAMPLE);
-        assert_eq!(sim.rng_views().scenario, expected.logical_view());
+        assert_eq!(
+            crate::sim::world::rng_views(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng)
+                .scenario,
+            expected.logical_view()
+        );
 
         // The countdown reached zero, so the system is done spawning.
         assert_eq!(sys.spark_spawn_frames, 0);
@@ -614,7 +637,8 @@ mod tests {
         expected.next_range_u32_inclusive(0, MAX_RANDOM_RANGED_SAMPLE);
         expected.next_range_u32_inclusive(0, MAX_RANDOM_RANGED_SAMPLE);
         assert_eq!(
-            sim.rng_views().scenario,
+            crate::sim::world::rng_views(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng)
+                .scenario,
             expected.logical_view(),
             "one gate draw and one facing draw, and nothing else"
         );
@@ -661,7 +685,8 @@ mod tests {
         assert!(sys.particles.is_empty());
         assert_eq!(sys.facing, 0x1D, "no facing draw is taken");
         assert_eq!(
-            sim.rng_views().scenario,
+            crate::sim::world::rng_views(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng)
+                .scenario,
             SimRng::new(5).logical_view(),
             "a finished system consumes no RNG at all"
         );
@@ -684,7 +709,11 @@ mod tests {
             expected.next_u32();
         }
         expected.next_range_u32_inclusive(0, MAX_RANDOM_RANGED_SAMPLE);
-        assert_eq!(sim.rng_views().scenario, expected.logical_view());
+        assert_eq!(
+            crate::sim::world::rng_views(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng)
+                .scenario,
+            expected.logical_view()
+        );
     }
 
     /// `0x0062E8C2..0x0062E8CC` takes the absolute value before the IDIV: a

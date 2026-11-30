@@ -351,7 +351,18 @@ fn command_attack(fixture: &mut SuppliedFootFixture, case: &Value, rules: &RuleS
 fn recorded_fire_error(fixture: &SuppliedFootFixture, case: &Value, rules: &RuleSet) -> i32 {
     let actor = fixture.sim.substrate.entities.get(fixture.actor).unwrap();
     FireSubject {
-        world: &fixture.sim,
+        occupancy: &fixture.sim.substrate.occupancy,
+        entities: &fixture.sim.substrate.entities,
+        voxel_anims: &fixture.sim.substrate.voxel_anims,
+        interner: &fixture.sim.interner,
+        terrain_objects: &fixture.sim.terrain_objects,
+        session: &fixture.sim.session,
+        alliances: &fixture.sim.house_alliances,
+        active_wave_links: &fixture.sim.active_wave_links,
+        houses: &fixture.sim.houses,
+        terrain: fixture.sim.resolved_terrain.as_ref(),
+        overlays: fixture.sim.overlay_grid.as_ref(),
+        power_states: &fixture.sim.power_states,
         rules,
         fog: None,
         firer: actor,

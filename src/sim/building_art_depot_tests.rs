@@ -2,6 +2,7 @@
 use super::*;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
+use crate::sim::world::intern_rule_type_ids;
 
 /// A depot off its Repair mission that still holds SpecialAnimTwo (slot 11,
 /// GADEPT_B, the lowered arm) raises it on its next Building AI:
@@ -42,13 +43,25 @@ fn a_depot_off_its_repair_mission_raises_its_arm() {
         32,
         (0..10).flat_map(|y| (20..=27).map(move |x| (x, y))),
     );
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let mut lowered = |name, x, y, slot| {
         let id = sim
             .spawn_object(name, "Americans", x, y, 0, rules)
             .expect("building");
-        sim.clear_building_anim_slot(id, 12);
+        clear_building_anim_slot(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.fog,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            sim.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            id,
+            12,
+        );
         assert!(
             sim.set_building_anim_slot(id, slot, false, false, 0, rules)
                 .is_some()

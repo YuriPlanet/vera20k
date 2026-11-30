@@ -5,9 +5,11 @@
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::mission::authority::LiveReadyInputProvider;
+use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::passenger::{DepartureRoute, depart_cargo_head};
 use crate::sim::radio::{self, RadioMessage, RadioResponse};
+use crate::sim::world::house_is_human_player;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 use crate::util::native_x87::{
     MaskedX87Chop53 as X87, MaskedX87Ordering as Ordering, NativeF64Bits,
@@ -72,7 +74,7 @@ pub(super) fn mission_repair(
         ) {
             if response == RadioResponse::RepairComplete
                 && let Some(building) = sim.substrate.entities.get(hospital)
-                && sim.house_is_human_player(building.owner())
+                && house_is_human_player(&sim.session, &sim.houses, building.owner())
             {
                 //44B939/50B6F0: player-house gate covers radar/EVA AND HealCrateSound;
                 //EVA itself is further gated by the app's radar admission.
@@ -123,7 +125,13 @@ pub(super) fn mission_repair(
                 effects,
             );
             if response != RadioResponse::InsufficientFunds {
-                let _ = sim.mission_queue_exact(
+                let _ = mission_queue_exact(
+                    &sim.substrate.occupancy,
+                    &mut sim.substrate.entities,
+                    &sim.interner,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.session.binary_frame(),
                     hospital,
                     MissionId::from_known(MissionType::Guard),
                     0,

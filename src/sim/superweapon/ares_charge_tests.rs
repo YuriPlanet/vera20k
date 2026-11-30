@@ -5,6 +5,7 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::world::intern_rule_type_ids;
 
 fn scene(flags: &str) -> (RuleSet, Simulation, InternedId, InternedId) {
     let ini = crate::sim::arena_fixture::clear_ground_ini(&format!(
@@ -22,10 +23,18 @@ fn scene(flags: &str) -> (RuleSet, Simulation, InternedId, InternedId) {
     let processed = layers.process_with_fixed_art(&IniFile::empty()).unwrap();
     let rules = RuleSet::from_processed_rules(&processed).unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let owner = sim.interner.get("Americans").unwrap();
-    construct_house_supers(&mut sim, &rules, owner, false);
+    construct_house_supers(
+        &mut sim.interner,
+        &mut sim.native_unique_ids,
+        &mut sim.super_weapons,
+        sim.session.binary_frame(),
+        &rules,
+        owner,
+        false,
+    );
     let sw = sim.interner.get("Strike").unwrap();
     (rules, sim, owner, sw)
 }

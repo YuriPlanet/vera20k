@@ -10,6 +10,8 @@ use crate::sim::movement::at_coord::AtCoordQuery;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::{CellObjectMember, RawCellKey};
 use crate::sim::world::TickLane;
+use crate::sim::world::cell_content::cell_object_list_location;
+use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::skirmish_launch::{AiDifficulty, LaunchCountry};
 
 fn hills_battle() -> Option<crate::headless_scenario::HeadlessScenario> {
@@ -34,9 +36,11 @@ fn spawn_mtnk(scene: &mut crate::headless_scenario::HeadlessScenario, p: (u16, u
         .simulation
         .spawn_object("MTNK", &owner_name, p.0, p.1, 0, &runtime.resources.rules)
         .expect("ordinary retail MTNK Unlimbo on physical Hills terrain");
-    runtime
-        .simulation
-        .resolve_type_handles(&runtime.resources.rules);
+    resolve_type_handles(
+        &mut runtime.simulation.interner,
+        &mut runtime.simulation.rule_handles,
+        &runtime.resources.rules,
+    );
     id
 }
 
@@ -95,7 +99,15 @@ fn retail_hills_ordinary_move_reserves_a_collapsing_deck_cell() {
             .substrate
             .raw_cell_occupation
             .bits_at(RawCellKey::Real(target.0, target.1), MovementLayer::Bridge);
-        let list = sim.cell_object_list_location(CellObjectMember::Entity(id));
+        let list = cell_object_list_location(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            CellObjectMember::Entity(id),
+        );
         let matches = AtCoordQuery::from_entity(actor).is_some_and(|q| q.matches(probe));
         if step < 8 || raw != 0 {
             eprintln!(
@@ -158,8 +170,16 @@ fn retail_hills_ordinary_move_reserves_a_collapsing_deck_cell() {
                 "fatal receiver clears the committed deck reservation"
             );
             assert!(
-                sim.cell_object_list_location(CellObjectMember::Entity(id))
-                    .is_none()
+                cell_object_list_location(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &sim.terrain_objects,
+                    sim.resolved_terrain.as_ref(),
+                    CellObjectMember::Entity(id)
+                )
+                .is_none()
             );
             assert_eq!(
                 sim.pending_bridge_collapses.at(0),
@@ -310,7 +330,16 @@ fn retail_hills_empty_claim_nonmatching_head_and_stale_pending_controls() {
         .as_ref()
         .unwrap()
         .native_cell_identity(no_driver);
-    assert!(damage_dispatch::select_driver(&mut LiveCells::new(driver.sim), cell).is_none());
+    assert!(
+        damage_dispatch::select_driver(
+            &mut LiveCells::new(
+                driver.sim.resolved_terrain.as_ref(),
+                driver.sim.overlay_grid.as_ref()
+            ),
+            cell
+        )
+        .is_none()
+    );
     assert!(!driver.apply_damage_to_cell(no_driver));
     assert_eq!(runtime.simulation.pending_bridge_collapses.at(0), None);
     assert_eq!(
@@ -335,9 +364,11 @@ fn retail_hills_tanya_charge_collapses_under_an_ordinary_incoming_tank() {
         .simulation
         .spawn_object("TANY", &owner_name, 74, 75, 0, &runtime.resources.rules)
         .expect("ordinary TANY Unlimbo on the physical bank");
-    runtime
-        .simulation
-        .resolve_type_handles(&runtime.resources.rules);
+    resolve_type_handles(
+        &mut runtime.simulation.interner,
+        &mut runtime.simulation.rule_handles,
+        &runtime.resources.rules,
+    );
     let hut = runtime
         .simulation
         .entities()
@@ -348,9 +379,15 @@ fn retail_hills_tanya_charge_collapses_under_an_ordinary_incoming_tank() {
                 .then_some(id)
         })
         .expect("actual physical Hills CABHUT73,73");
-    let (anchor, _) = ramp_repair::hut_anchor(&mut LiveCells::new(&runtime.simulation), (73, 73))
-        .unwrap()
-        .expect("native hut starter admission");
+    let (anchor, _) = ramp_repair::hut_anchor(
+        &mut LiveCells::new(
+            runtime.simulation.resolved_terrain.as_ref(),
+            runtime.simulation.overlay_grid.as_ref(),
+        ),
+        (73, 73),
+    )
+    .unwrap()
+    .expect("native hut starter admission");
     assert_eq!(anchor, (76, 75));
     let health = runtime
         .simulation
@@ -453,7 +490,15 @@ fn retail_hills_tanya_charge_collapses_under_an_ordinary_incoming_tank() {
         let at = actor
             .and_then(AtCoordQuery::from_entity)
             .is_some_and(|q| q.matches(probe));
-        let list = sim.cell_object_list_location(CellObjectMember::Entity(victim));
+        let list = cell_object_list_location(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            CellObjectMember::Entity(victim),
+        );
         if raw != 0 && at && list.is_some_and(|(p, _)| p != (76, 75)) {
             observed_claim = Some(step + 1);
             eprintln!("C4chain claimstep{} raw{raw:x} list{list:?}", step + 1);

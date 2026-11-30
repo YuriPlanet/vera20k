@@ -136,14 +136,23 @@ fn paused_chrono_clock_finishes_without_a_world_frame_or_rng_draw() {
 fn counted_logic_tag_emits_pause_requests_in_authored_order() {
     let map = crate::map::map_file::MapFile::from_bytes(b"[Map]\nTheater=TEMPERATE\nSize=0,0,2,1\nLocalSize=0,0,2,1\n[IsoMapPack5]\n1=DwALABwBAAIA/////wAAABEAAA==\n[Basic]\nNewINIFormat=4\n[Triggers]\nP=Neutral,<none>,P,0,1,1,1,0\n[Events]\nP=1,13,0,0\n[Actions]\nP=3,85,0,256,0,0,0,0,Z,110,0,2,0,0,0,0,Z,110,0,-1,0,0,0,0,Z\n[Tags]\nPTAG=0,P,P\n").unwrap();
     let mut sim = Simulation::with_seed(0);
-    sim.initialize_trigger_definitions(
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
         &map,
         &crate::rules::team_ai_ini::TeamAiIniRegistry::default(),
         None,
         None,
         None,
     );
-    sim.classify_map_triggers(crate::rules::ruleset::RuleSet::empty_for_test());
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        crate::rules::ruleset::RuleSet::empty_for_test(),
+    );
     sim.session.publish_started();
     let effects = sim.advance_triggers(
         crate::rules::ruleset::RuleSet::empty_for_test(),
@@ -254,8 +263,23 @@ fn scenario_services_replay_between_production_frames() {
         let map = crate::map::map_file::MapFile::from_bytes(text.as_bytes()).unwrap();
         let runtime = || {
             let mut sim = Simulation::with_seed(0);
-            sim.initialize_trigger_definitions(&map, &Default::default(), None, None, None);
-            sim.classify_map_triggers(crate::rules::ruleset::RuleSet::empty_for_test());
+            initialize_trigger_definitions(
+                &sim.session,
+                &mut sim.trigger_runtime,
+                &map,
+                &Default::default(),
+                None,
+                None,
+                None,
+            );
+            classify_map_triggers(
+                &sim.interner,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.houses,
+                &mut sim.trigger_runtime,
+                crate::rules::ruleset::RuleSet::empty_for_test(),
+            );
             sim.session.publish_started();
             sim.hash_state_every(std::num::NonZeroU64::MIN);
             SimRuntime::from_simulation(sim)

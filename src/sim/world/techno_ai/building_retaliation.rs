@@ -65,6 +65,8 @@ use crate::sim::combat::combat_weapon::is_ally_by_object;
 use crate::sim::combat::damage::DamageState;
 use crate::sim::combat::{TargetKind, UnderAttackEvent, resolve_target_coords};
 use crate::sim::mission::MissionType;
+use crate::sim::world::gap_generator::building_operational_state;
+use crate::sim::world::sim_house_ownership::owner_is_human;
 use crate::sim::world::{FrameEffects, Simulation};
 
 impl Simulation {
@@ -88,7 +90,12 @@ impl Simulation {
         if obj.insignificant || obj.is_1x1_with_undeploy() {
             return;
         }
-        let Some((rx, ry, _, _)) = resolve_target_coords(&TargetKind::Entity(id), self) else {
+        let Some((rx, ry, _, _)) = resolve_target_coords(
+            &TargetKind::Entity(id),
+            &self.substrate.entities,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+        ) else {
             return;
         };
         let ping = UnderAttackEvent {
@@ -130,7 +137,12 @@ impl Simulation {
         let obj = self.object_type(building.type_ref(), rules)?;
         // The radar cell is the building's GetCoords (vt+0x48, `0x00447AC0`,
         // the foundation centre; `0x004F94AE`, `0x004F950E`, `0x004F956A`).
-        let (rx, ry, _, _) = resolve_target_coords(&TargetKind::Entity(id), self)?;
+        let (rx, ry, _, _) = resolve_target_coords(
+            &TargetKind::Entity(id),
+            &self.substrate.entities,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+        )?;
         let ping = (!obj.insignificant && !obj.is_1x1_with_undeploy()).then(|| UnderAttackEvent {
             rx,
             ry,
@@ -167,21 +179,59 @@ impl Simulation {
                 building.owner(),
                 source_owner,
             )
-            || !building_weapon0_aims(self, rules, id)
+            || !building_weapon0_aims(&self.substrate.entities, &self.interner, rules, id)
             || building.attack_target.target().is_some_and(|attack| {
-                let weapon = select_weapon(self, rules, id, Some(attack));
-                can_fire_at(self, rules, id, attack, weapon)
+                let weapon = select_weapon(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.house_alliances,
+                    self.resolved_terrain.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    self.session.binary_frame(),
+                    rules,
+                    id,
+                    Some(attack),
+                );
+                can_fire_at(
+                    &self.substrate.occupancy,
+                    &self.substrate.entities,
+                    &self.substrate.voxel_anims,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.fog,
+                    &self.house_alliances,
+                    &self.active_wave_links,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    &self.power_states,
+                    rules,
+                    id,
+                    attack,
+                    weapon,
+                )
             })
         {
             return ping;
         }
-        let human = self.owner_is_human(building.owner());
+        let human = owner_is_human(&self.session, &self.houses, building.owner());
         if source_category == EntityCategory::Aircraft
             || (human && !rules.general.player_return_fire)
         {
             let frame = self.session.binary_frame();
             let rotating = building.body_facing.is_rotating(frame);
-            if !rotating && self.building_operational_state(id, rules) == Some(true) {
+            if !rotating
+                && building_operational_state(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.power_states,
+                    self.session.binary_frame(),
+                    id,
+                    rules,
+                ) == Some(true)
+            {
                 let direction = ((self.scenario_rng.next_u32() & 0xFF) as u16) << 8;
                 if let Some(building) = self.substrate.entities.get_mut(id) {
                     building.body_facing.set(direction, frame);

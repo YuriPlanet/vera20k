@@ -40,15 +40,37 @@ use super::infantry_entry::InfantryEntryArgs;
 use super::movement_tick::FootPathRequest;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::mission_data::MissionType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::aircraft::carryall::is_carryall;
+use crate::sim::cell_kernel::nearest_cell_object;
+use crate::sim::combat::in_range::techno_can_fire_at_target;
 use crate::sim::components::{DriveCoord, NavTargetRef};
+use crate::sim::entity_store::EntityStore;
+use crate::sim::find_nearby_cell::nearby_wheel_cell;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::intern::StringInterner;
+use crate::sim::mission::authority::mission_queue_exact;
+use crate::sim::mission::concrete_effects::destination_setter_available;
+use crate::sim::movement::burrowing::burrowing_setter_destination;
+use crate::sim::movement::foot_path::foot_path_zone_precheck;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::movement::locomotor_owner::try_end_piggyback;
+use crate::sim::movement::track_fresh::track_stop_band;
+use crate::sim::movement::tunnel_process::unit_tunnel_arm;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
+use crate::sim::world::cell_objects;
+use crate::sim::world::entity_object_type;
+use crate::sim::world::foot_can_enter;
 use crate::util::direction::DIRECTION_DELTAS;
 use crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
 use crate::util::native_x87::distance_3d_leptons;
@@ -122,11 +144,9 @@ fn jumpjet_unit(entity: &GameEntity) -> bool {
 /// A `Teleporter=` Unit (TechnoType+0xCD4): Unit 0x741970 runs its
 /// Teleporter arm, which swaps a Drive in over the Teleport primary or ends
 /// it, before the Foot tail.
-fn teleporter_unit(sim: &Simulation, entity: &GameEntity, rules: &RuleSet) -> bool {
+fn teleporter_unit(interner: &StringInterner, entity: &GameEntity, rules: &RuleSet) -> bool {
     entity.category() == EntityCategory::Unit
-        && sim
-            .entity_object_type(entity, rules)
-            .is_some_and(|object| object.teleporter)
+        && entity_object_type(interner, entity, rules).is_some_and(|object| object.teleporter)
 }
 
 /// `0x00741A96..0x00741ACD`: Unit Set_Destination refuses while the Unit
@@ -310,7 +330,19 @@ impl Simulation {
         //4B28CD / 6A1F1D: the zone precheck on the LIVE destination, which the
         //class receiver may already have cleared (Cell(0,0) refuses).
         let probe = destination.unwrap_or(super::foot_coordinate::NULL_COORD);
-        if !self.foot_path_zone_precheck(id, probe, rules)? {
+        if !foot_path_zone_precheck(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.team_script_vm,
+            self.zone_grid.as_ref(),
+            self.resolved_terrain.as_ref(),
+            id,
+            probe,
+            rules,
+        )? {
             self.assign_null_destination(id, rules, Some(rules.overlay_registry()), frame_effects);
             return Ok(FootPathOutcome::Returned);
         }
@@ -339,7 +371,7 @@ impl Simulation {
                 return Ok(FootPathOutcome::Returned);
             }
             //4B2A06..4B2A11: a dead Foot returns before the tail.
-            if !self.track_owner_alive(id) {
+            if !track_owner_alive(&self.substrate.entities, id) {
                 return Ok(FootPathOutcome::Returned);
             }
             return self.finish_track_path_tail(id, rules, registry, frame_effects);
@@ -369,7 +401,7 @@ impl Simulation {
         }
         //4B2E36..4B2E70 / 6A2486..6A24C0: a dead Foot returns;
         //otherwise request the retained +68A sound, then clear the byte.
-        if !self.track_owner_alive(id) {
+        if !track_owner_alive(&self.substrate.entities, id) {
             return Ok(FootPathOutcome::Returned);
         }
         Self::play_foot_path_scold(&self.substrate, &mut self.sound_events, id, rules);
@@ -382,19 +414,41 @@ impl Simulation {
             .clear_scold_latch();
         self.finish_track_path_tail(id, rules, registry, frame_effects)
     }
+}
 
-    /// Whether the Foot can fire at its TarCom (vt+0x3AC, TechnoClass::
-    /// CanFireAtTarget 0x6F7780); None without one.
-    pub(super) fn foot_can_fire_at_target(
-        &self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-    ) -> Option<bool> {
-        let target = self.substrate.entities.get(id)?.attack_target.target()?;
-        Some(self.techno_can_fire_at_target(id, target, rules, registry))
-    }
+/// Whether the Foot can fire at its TarCom (vt+0x3AC, TechnoClass::
+/// CanFireAtTarget 0x6F7780); None without one.
+pub(super) fn foot_can_fire_at_target(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) -> Option<bool> {
+    let target = entities.get(id)?.attack_target.target()?;
+    Some(techno_can_fire_at_target(
+        occupancy,
+        entities,
+        interner,
+        terrain_objects,
+        alliances,
+        terrain,
+        overlays,
+        binary_frame,
+        id,
+        target,
+        rules,
+        registry,
+    ))
+}
 
+impl Simulation {
     /// A stopped Foot's failed-route tail (Drive 0x4B2E92, Ship 0x6A24C7,
     /// Hover 0x00516822): a TarCom it cannot fire at sets +688 before a team
     /// member's team drops its targets (TeamClass::Scan_Limit 0x6EC3A0, which
@@ -407,7 +461,20 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) {
-        if self.foot_can_fire_at_target(id, rules, registry) != Some(false) {
+        if foot_can_fire_at_target(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.house_alliances,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            self.session.binary_frame(),
+            id,
+            rules,
+            registry,
+        ) != Some(false)
+        {
             return;
         }
         if let Some(actor) = self.substrate.entities.get_mut(id) {
@@ -490,7 +557,23 @@ impl Simulation {
         let cells = NativeCellQuery::canonical(terrain);
         let height = ground_pose::query_object_cell_height(&cells, location, actor.on_bridge());
         let native_cell = terrain.native_cell_identity((cell.0 as i16, cell.1 as i16));
-        let code = self.foot_can_enter(
+        let code = foot_can_enter(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.fog,
+            &self.house_alliances,
+            &self.team_script_vm,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
             id,
             native_cell,
             InfantryEntryArgs {
@@ -504,7 +587,12 @@ impl Simulation {
             3 => {
                 //4B2B38 / 4B301A: the result of 0x578AD0 is discarded.
                 let _ = crate::sim::gate_runtime::request_gate_open_for_cell(
-                    self,
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.house_alliances,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
                     (cell.0 as u16, cell.1 as u16),
                     id,
                     rules,
@@ -555,7 +643,13 @@ impl Simulation {
             MovementLayer::Ground
         };
         let key = (cell.0 as u16, cell.1 as u16);
-        let Some(blocker) = self.nearest_cell_object(key, layer, None) else {
+        let Some(blocker) = nearest_cell_object(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            key,
+            layer,
+            None,
+        ) else {
             return Ok(false);
         };
         //4B2BDA..4B2BE4: the Foot's own House asks (Is_Ally_ByObject).
@@ -586,7 +680,7 @@ impl Simulation {
         ) < rules.general.close_enough;
         if close
             && actor.seldom.radio_contacts.is_empty()
-            && self.track_stop_band(location, destination)
+            && track_stop_band(self.resolved_terrain.as_ref(), location, destination)
         {
             //4B2CDD..4B2D65: clear the head, then stop or take the waypoint.
             self.stop_or_take_next_waypoint(id, rules, frame_effects);
@@ -668,15 +762,14 @@ impl Simulation {
     ) {
         self.stop_or_take_next_waypoint(id, rules, frame_effects);
     }
+}
 
-    /// Foot+90 as Drive re-reads it after a synchronous setter.
-    pub(super) fn track_owner_alive(&self, id: u64) -> bool {
-        self.substrate
-            .entities
-            .get(id)
-            .is_some_and(|e| e.lifecycle.object_alive())
-    }
+/// Foot+90 as Drive re-reads it after a synchronous setter.
+pub(super) fn track_owner_alive(entities: &EntityStore, id: u64) -> bool {
+    entities.get(id).is_some_and(|e| e.lifecycle.object_alive())
+}
 
+impl Simulation {
     /// The one completion of a class-setter call Rust deferred (the
     /// `pending_destination_setter` flag): a mission restore's
     /// `Assign_Destination(saved, 1)` (`FootClass::Restore_Mission`, call at
@@ -720,7 +813,19 @@ impl Simulation {
         let Some(requested) = actor.navigation.nav_com() else {
             return;
         };
-        if !self.destination_setter_available(id, requested, rules) {
+        if !destination_setter_available(
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            id,
+            requested,
+            rules,
+        ) {
             return;
         }
         if let Some(actor) = self.substrate.entities.get_mut(id) {
@@ -779,23 +884,30 @@ impl Simulation {
             }
         }
     }
+}
 
-    /// Whether the Unit setter (`0x741970`) is represented for `id` as the
-    /// team, harvest and undeploy callers use it: a Drive, Ship, Hover, Walk,
-    /// Jumpjet, Teleport or Tunnel receiver, or a `Teleporter=` Unit whatever
-    /// its locomotor.
-    pub(crate) fn unit_setter_receiver(&self, id: u64, rules: &RuleSet) -> bool {
-        self.substrate.entities.get(id).is_some_and(|actor| {
-            track_unit(actor)
-                || hover_unit(actor)
-                || walk_unit(actor)
-                || jumpjet_unit(actor)
-                || teleport_unit(actor)
-                || tunnel_unit(actor)
-                || teleporter_unit(self, actor, rules)
-        })
-    }
+/// Whether the Unit setter (`0x741970`) is represented for `id` as the
+/// team, harvest and undeploy callers use it: a Drive, Ship, Hover, Walk,
+/// Jumpjet, Teleport or Tunnel receiver, or a `Teleporter=` Unit whatever
+/// its locomotor.
+pub(crate) fn unit_setter_receiver(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    entities.get(id).is_some_and(|actor| {
+        track_unit(actor)
+            || hover_unit(actor)
+            || walk_unit(actor)
+            || jumpjet_unit(actor)
+            || teleport_unit(actor)
+            || tunnel_unit(actor)
+            || teleporter_unit(interner, actor, rules)
+    })
+}
 
+impl Simulation {
     /// Unit 0x741970(target, clear_queue). Calls whose receiver may be of any
     /// class reach it through the class-setter dispatcher
     /// ([`Self::assign_destination_represented`], mode 1, and
@@ -846,7 +958,7 @@ impl Simulation {
         let Some(actor) = self.substrate.entities.get(id) else {
             return false;
         };
-        let teleporter = teleporter_unit(self, actor, rules);
+        let teleporter = teleporter_unit(&self.interner, actor, rules);
         let hover = hover_unit(actor);
         let jumpjet = jumpjet_unit(actor);
         if !(track_unit(actor)
@@ -884,10 +996,12 @@ impl Simulation {
             .substrate
             .entities
             .get(id)
-            .and_then(|actor| self.entity_object_type(actor, rules))
+            .and_then(|actor| entity_object_type(&self.interner, actor, rules))
             .is_some_and(|object| object.harvester);
         let requested_techno = match requested {
-            NavTargetRef::Object { id } => crate::sim::radio::as_techno(self, id),
+            NavTargetRef::Object { id } => {
+                crate::sim::radio::as_techno(&self.substrate.entities, id)
+            }
             NavTargetRef::Cell { .. } => None,
         };
         // 741AD1..741B22: a transport (`Passengers=` above 0) whose first
@@ -897,8 +1011,7 @@ impl Simulation {
             && let Some(unit) = self.substrate.entities.get(id)
             && let Some(contact) = unit.seldom.radio_contacts.slot(0)
             && !unit.seldom.radio_contacts.contains(target)
-            && self
-                .entity_object_type(unit, rules)
+            && entity_object_type(&self.interner, unit, rules)
                 .is_some_and(|object| object.passengers > 0)
             && self
                 .substrate
@@ -922,7 +1035,7 @@ impl Simulation {
             && unit.mission.effective()
                 == crate::sim::mission::MissionId::from_known(MissionType::Sleep)
             && let Some(carryall) = unit.seldom.radio_contacts.slot(0)
-            && self.is_carryall(carryall, rules)
+            && is_carryall(&self.substrate.entities, &self.interner, carryall, rules)
         {
             self.assign_aircraft_destination(carryall, None, rules, frame_effects);
             for message in [
@@ -943,7 +1056,21 @@ impl Simulation {
             super::movement_commands::clear_destination_path_head(actor);
             enter_radio_arm
         };
-        crate::sim::miner::clear_unload_anim_for_destination(self, rules, id);
+        crate::sim::miner::clear_unload_anim_for_destination(
+            &mut self.substrate,
+            &self.interner,
+            &mut self.terrain_objects,
+            &mut self.fog,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.expiry_listeners,
+            self.resolved_terrain.as_ref(),
+            self.smudge_grid.as_ref(),
+            &mut self.alpha_shapes,
+            rules,
+            id,
+        );
         // Unit741C4F..741E8E and742C14..742D3F: the UnitRepair and Bunker
         // Building arms belong to this same class setter, including callers
         // that already HELLOed in Foot70D7E0. No caller repeats its handshake.
@@ -973,7 +1100,11 @@ impl Simulation {
             .filter(|(_, category)| *category == EntityCategory::Structure)
             .map(|(id, _)| id);
         let enter_building = original_building.and_then(|building| {
-            let object = self.entity_object_type(self.substrate.entities.get(building)?, rules)?;
+            let object = entity_object_type(
+                &self.interner,
+                self.substrate.entities.get(building)?,
+                rules,
+            )?;
             (object.unit_repair || object.dock_unload || object.bunker).then_some((
                 building,
                 object.unit_repair,
@@ -997,7 +1128,7 @@ impl Simulation {
             self.substrate
                 .entities
                 .get(building)
-                .and_then(|building| self.entity_object_type(building, rules))
+                .and_then(|building| entity_object_type(&self.interner, building, rules))
                 .is_some_and(|object| {
                     if rules.ares_form() && object.building_type_ext().tunnel.is_some() {
                         return true;
@@ -1056,7 +1187,7 @@ impl Simulation {
                             .entities
                             .get(id)
                             .and_then(|unit| {
-                                self.entity_object_type(unit, rules).map(|object| {
+                                entity_object_type(&self.interner, unit, rules).map(|object| {
                                     !unit.health.is_full(object.strength)
                                         || unit.foot_speed.limpeted()
                                 })
@@ -1128,9 +1259,28 @@ impl Simulation {
             }
         }
         let requested_clear = clear_queue;
-        let (burrowing_destination, clear_queue) = self
-            .burrowing_setter_destination(id, destination, clear_queue, rules)
-            .unwrap_or_else(|cause| panic!("Unit {id} burrowing destination: {cause}"));
+        let (burrowing_destination, clear_queue) = burrowing_setter_destination(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &mut self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            self.path_grid.as_deref(),
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            self.session.binary_frame(),
+            id,
+            destination,
+            clear_queue,
+            rules,
+        )
+        .unwrap_or_else(|cause| panic!("Unit {id} burrowing destination: {cause}"));
         destination = burrowing_destination;
         // Native7422F4/7423CA clears NavQueue after the Enter arm, before
         // the UnitRepair/Bunker tail. A false flag preserves non-NULL requests for
@@ -1270,7 +1420,15 @@ impl Simulation {
             {
                 return true;
             }
-            self.unit_destination_power_on(id, rules);
+            unit_destination_power_on(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                id,
+                rules,
+            );
             self.foot_null_destination(id, rules, Some(rules.overlay_registry()), frame_effects);
             return true;
         };
@@ -1288,7 +1446,23 @@ impl Simulation {
                 Some(rules.overlay_registry()),
                 frame_effects,
             );
-        self.unit_tunnel_arm(id, requested, rules);
+        unit_tunnel_arm(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            id,
+            requested,
+            rules,
+        );
         // UnitClass::Set_Destination 0x00741970: successful UnitRepair/Bunker
         // docking jumps from 0x00742C8E/0x00742D08 to Foot's setter at
         // 0x00742D09 and returns before the WeaponsFactory arm (0x00742D46).
@@ -1312,7 +1486,15 @@ impl Simulation {
                     UnitDockArm::Keep => requested,
                     UnitDockArm::Cell((rx, ry)) => NavTargetRef::Cell { rx, ry },
                     UnitDockArm::Null => {
-                        self.unit_destination_power_on(id, rules);
+                        unit_destination_power_on(
+                            &self.substrate.occupancy,
+                            &mut self.substrate.entities,
+                            &self.interner,
+                            &self.terrain_objects,
+                            self.resolved_terrain.as_ref(),
+                            id,
+                            rules,
+                        );
                         self.foot_null_destination(
                             id,
                             rules,
@@ -1326,7 +1508,15 @@ impl Simulation {
             None => requested,
         };
         if !dock_fast_return {
-            self.unit_destination_power_on(id, rules);
+            unit_destination_power_on(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                id,
+                rules,
+            );
         }
         if !self.begin_foot_destination(
             id,
@@ -1346,7 +1536,9 @@ impl Simulation {
             super::navcom::nav_target_coordinate(
                 requested,
                 Some(id),
-                self,
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.terrain_objects,
                 self.resolved_terrain.as_ref(),
                 Some((rules, &self.interner)),
             )
@@ -1470,7 +1662,7 @@ impl Simulation {
         let Some(building) = self.substrate.entities.get(dock) else {
             return UnitDockArm::Keep;
         };
-        let Some(object) = self.entity_object_type(actor, rules) else {
+        let Some(object) = entity_object_type(&self.interner, actor, rules) else {
             return UnitDockArm::Keep;
         };
         if actor.category() != EntityCategory::Unit
@@ -1509,7 +1701,13 @@ impl Simulation {
             || mission_is_enter_or_harvest(self);
         if !queue_near {
             let now = self.session.binary_frame();
-            let _ = self.mission_queue_exact(
+            let _ = mission_queue_exact(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
                 id,
                 crate::sim::mission::MissionId::from_known(MissionType::Enter),
                 0,
@@ -1539,7 +1737,18 @@ impl Simulation {
         {
             return UnitDockArm::Keep;
         }
-        match self.nearby_wheel_cell(
+        match nearby_wheel_cell(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.terrain_objects,
+            self.zone_grid.as_ref(),
+            self.path_grid.as_deref(),
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            self.session.binary_frame(),
             dock_cell,
             movement_zone,
             crate::sim::find_nearby_cell::NearbySearchOptions::default(),
@@ -1548,73 +1757,78 @@ impl Simulation {
             None => UnitDockArm::Null,
         }
     }
+}
 
-    /// Unit741970's shared tail742F48..74314C, before Foot4D94B0.
-    /// An unpowered locomotor powers on when the raw Object5F6960 current
-    /// cell has a UnitRepair/Bunker building on its ground list and lacks
-    /// the high-bridge flag0x100. House53A130 returns false in active YR.
-    /// This is independent of contacts and the requested destination; the
-    /// successful depot handshake742D24 and earlier setter guards skip it.
-    /// Original executable controls: building_repair.depot_service.{json,md}.
-    fn unit_destination_power_on(&mut self, id: u64, rules: &RuleSet) {
-        let Some(actor) = self.substrate.entities.get(id) else {
-            return;
-        };
-        if !actor
-            .locomotor
-            .as_ref()
-            .is_some_and(|loco| !loco.is_powered())
-        {
-            return;
-        }
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
-            return;
-        };
-        let cells = NativeCellQuery::canonical(terrain);
-        let cell = ground_pose::query_object_cell(
-            &cells,
-            ground_pose::position_world_coord(&actor.position),
-        );
-        if cells.flags(cell) & 0x100 != 0 {
-            return;
-        }
-        // The canonical dummy currently owns no ground object list. Do not
-        // select a real cell's members through its mutable fallback coordinate.
-        if cell == crate::map::cell_index::NativeCellIdentity::Dummy {
-            return;
-        }
-        let (rx, ry) = cells.coord(cell);
-        let service_building = self
-            .cell_objects((rx as u16, ry as u16), MovementLayer::Ground)
-            .any(|member| {
-                let crate::sim::occupancy::CellObjectMember::Entity(candidate) = member else {
-                    return false;
-                };
-                candidate != id
-                    && self
-                        .substrate
-                        .entities
-                        .get(candidate)
-                        .is_some_and(|building| {
-                            building.category() == EntityCategory::Structure
-                                && self
-                                    .entity_object_type(building, rules)
-                                    .is_some_and(|object| object.unit_repair || object.bunker)
-                        })
-            });
-        if service_building
-            && let Some(loco) = self
-                .substrate
-                .entities
-                .get_mut(id)
-                .and_then(|actor| actor.locomotor.as_mut())
-        {
-            // ILoco+58 -> PowerOn55A8F0 writes the same power flag as the
-            // explicit depot state1 release, then re-reads it via55A930.
-            loco.power_on();
-        }
+/// Unit741970's shared tail742F48..74314C, before Foot4D94B0.
+/// An unpowered locomotor powers on when the raw Object5F6960 current
+/// cell has a UnitRepair/Bunker building on its ground list and lacks
+/// the high-bridge flag0x100. House53A130 returns false in active YR.
+/// This is independent of contacts and the requested destination; the
+/// successful depot handshake742D24 and earlier setter guards skip it.
+/// Original executable controls: building_repair.depot_service.{json,md}.
+fn unit_destination_power_on(
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(actor) = entities.get(id) else {
+        return;
+    };
+    if !actor
+        .locomotor
+        .as_ref()
+        .is_some_and(|loco| !loco.is_powered())
+    {
+        return;
     }
+    let Some(terrain) = resolved_terrain else {
+        return;
+    };
+    let cells = NativeCellQuery::canonical(terrain);
+    let cell =
+        ground_pose::query_object_cell(&cells, ground_pose::position_world_coord(&actor.position));
+    if cells.flags(cell) & 0x100 != 0 {
+        return;
+    }
+    // The canonical dummy currently owns no ground object list. Do not
+    // select a real cell's members through its mutable fallback coordinate.
+    if cell == crate::map::cell_index::NativeCellIdentity::Dummy {
+        return;
+    }
+    let (rx, ry) = cells.coord(cell);
+    let service_building = cell_objects(
+        occupancy,
+        terrain_objects,
+        (rx as u16, ry as u16),
+        MovementLayer::Ground,
+    )
+    .any(|member| {
+        let crate::sim::occupancy::CellObjectMember::Entity(candidate) = member else {
+            return false;
+        };
+        candidate != id
+            && entities.get(candidate).is_some_and(|building| {
+                building.category() == EntityCategory::Structure
+                    && entity_object_type(interner, building, rules)
+                        .is_some_and(|object| object.unit_repair || object.bunker)
+            })
+    });
+    if service_building
+        && let Some(loco) = entities
+            .get_mut(id)
+            .and_then(|actor| actor.locomotor.as_mut())
+    {
+        // ILoco+58 -> PowerOn55A8F0 writes the same power flag as the
+        // explicit depot state1 release, then re-reads it via55A930.
+        loco.power_on();
+    }
+}
 
+impl Simulation {
     /// The Teleporter arm of Unit Assign_Destination
     /// (`0x007423CD..0x007427C0`) for a `Teleporter=` type; any other receiver
     /// is left alone. The Teleport
@@ -1661,7 +1875,7 @@ impl Simulation {
         let Some(actor) = self.substrate.entities.get(id) else {
             return false;
         };
-        if !teleporter_unit(self, actor, rules)
+        if !teleporter_unit(&self.interner, actor, rules)
             || actor.chrono_warp_latch()
             || actor.lift.source().is_some()
             || actor.lift.swap_active()
@@ -1677,7 +1891,7 @@ impl Simulation {
             .slot(0)
             .and_then(|contact| self.substrate.entities.get(contact))
             .filter(|contact| contact.category() == EntityCategory::Structure)
-            .and_then(|contact| self.entity_object_type(contact, rules))
+            .and_then(|contact| entity_object_type(&self.interner, contact, rules))
             .is_some_and(|object| object.dock_unload);
         // 0x007424D7: CellClass::Get_Unit(0) on the ground object list.
         let pad = dock_contact
@@ -1699,7 +1913,16 @@ impl Simulation {
                 return false;
             }
             // 0x0074250E..0x0074258A: a piggyback that may end ends instead.
-            if self.try_end_piggyback(id, rules) {
+            if try_end_piggyback(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                id,
+                rules,
+            ) {
                 return false;
             }
             if let Err(cause) = self.locomotor_stop_moving(id, rules, registry, frame_effects) {
@@ -1714,7 +1937,13 @@ impl Simulation {
                 crate::sim::mission::MissionId::NONE,
                 frame,
             );
-            let _ = self.mission_queue_exact(
+            let _ = mission_queue_exact(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
                 id,
                 crate::sim::mission::MissionId::from_known(MissionType::Enter),
                 0,
@@ -1762,7 +1991,15 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
-        if self.balloon_hover_keeps_nav_com(id, rules) {
+        if balloon_hover_keeps_nav_com(
+            &mut self.substrate,
+            &self.interner,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            id,
+            rules,
+        ) {
             return false;
         }
         let Some(actor) = self.substrate.entities.get(id) else {
@@ -1771,7 +2008,7 @@ impl Simulation {
         if actor.navigation.nav_com().is_none() && !actor.seldom.setter_force_reassign.raised {
             return false;
         }
-        let teleporter = teleporter_unit(self, actor, rules);
+        let teleporter = teleporter_unit(&self.interner, actor, rules);
         if let Some(actor) = self.substrate.entities.get_mut(id) {
             actor.seldom.setter_force_reassign.raised = false;
             //741A96..741ACD; same native owner as the non-null setter.
@@ -1793,7 +2030,15 @@ impl Simulation {
         if let Some(actor) = self.substrate.entities.get_mut(id) {
             actor.navigation.clear_nav_queue();
         }
-        self.unit_destination_power_on(id, rules);
+        unit_destination_power_on(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+            id,
+            rules,
+        );
         self.foot_null_destination(id, rules, registry, frame_effects);
         true
     }
@@ -1875,66 +2120,75 @@ impl Simulation {
         }
         true
     }
+}
 
-    /// Unit 0x741970's BalloonHover arm (0x741983..0x741A7D), the first test
-    /// of a NULL destination. A `BalloonHover=` type (+0xD6A) holding a
-    /// NavCom (+0x5A4) and a Target (+0x2B4) keeps the NavCom when it:
-    /// - is the Target;
-    /// - is a Cell whose first ground object (+0xE4) is the Target; or
-    /// - lies within a quarter turn of the body: Direction_To(Target)
-    ///   (0x5F3DB0) minus PrimaryFacing's Current (+0x388), as a signed word,
-    ///   is at most 0x4000 either way (0x4D03D0), so 0x8000 is outside.
-    ///
-    /// A kept NavCom puts the Unit on Attack (Assign_Mission, vt+0x1F0
-    /// 0x5B2FD0) unless Get_Mission (vt+0x184 0x5B3040, current else queued)
-    /// already answers Attack, and the setter returns with nothing else
-    /// written. Event STOP therefore calls the setter again for a balloon once
-    /// it has cleared the Target.
-    ///
-    /// Native comparison: tools/spatial_oracle/balloon_hover.json `null` rows.
-    pub(crate) fn balloon_hover_keeps_nav_com(&mut self, id: u64, rules: &RuleSet) -> bool {
-        let Some(actor) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        let (Some(nav_com), Some(target)) =
-            (actor.navigation.nav_com(), actor.attack_target.target())
-        else {
-            return false;
-        };
-        if !self
-            .entity_object_type(actor, rules)
-            .is_some_and(|object| object.balloon_hover)
-        {
-            return false;
-        }
-        let frame = self.session.binary_frame();
-        let leads_to_target = match (nav_com, target) {
-            (_, crate::sim::combat::TargetKind::Cell(rx, ry)) => {
-                nav_com == NavTargetRef::cell(rx, ry)
-            }
-            (NavTargetRef::Cell { rx, ry }, crate::sim::combat::TargetKind::Entity(target)) => {
-                self.substrate
-                    .occupancy
-                    .get(rx, ry)
-                    .and_then(|cell| cell.first_on_layer(MovementLayer::Ground))
-                    == Some(target)
-            }
-            (_, crate::sim::combat::TargetKind::Entity(target)) => {
-                nav_com == NavTargetRef::object(target)
-            }
-        };
-        let keeps = leads_to_target
-            || super::turret::facing_toward_target(actor, &target, self).is_some_and(|direction| {
-                let turn = direction.wrapping_sub(actor.body_facing_current(frame)) as i16;
-                i32::from(turn).abs() <= 0x4000
-            });
-        if !keeps {
-            return false;
-        }
-        let attack = crate::sim::mission::MissionId::from_known(MissionType::Attack);
-        if actor.mission.effective() != attack {
-            let _ = self.substrate.mission_assign_exact(id, attack, frame);
-        }
-        true
+/// Unit 0x741970's BalloonHover arm (0x741983..0x741A7D), the first test
+/// of a NULL destination. A `BalloonHover=` type (+0xD6A) holding a
+/// NavCom (+0x5A4) and a Target (+0x2B4) keeps the NavCom when it:
+/// - is the Target;
+/// - is a Cell whose first ground object (+0xE4) is the Target; or
+/// - lies within a quarter turn of the body: Direction_To(Target)
+///   (0x5F3DB0) minus PrimaryFacing's Current (+0x388), as a signed word,
+///   is at most 0x4000 either way (0x4D03D0), so 0x8000 is outside.
+///
+/// A kept NavCom puts the Unit on Attack (Assign_Mission, vt+0x1F0
+/// 0x5B2FD0) unless Get_Mission (vt+0x184 0x5B3040, current else queued)
+/// already answers Attack, and the setter returns with nothing else
+/// written. Event STOP therefore calls the setter again for a balloon once
+/// it has cleared the Target.
+///
+/// Native comparison: tools/spatial_oracle/balloon_hover.json `null` rows.
+pub(crate) fn balloon_hover_keeps_nav_com(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(actor) = substrate.entities.get(id) else {
+        return false;
+    };
+    let (Some(nav_com), Some(target)) = (actor.navigation.nav_com(), actor.attack_target.target())
+    else {
+        return false;
+    };
+    if !entity_object_type(interner, actor, rules).is_some_and(|object| object.balloon_hover) {
+        return false;
     }
+    let frame = binary_frame;
+    let leads_to_target = match (nav_com, target) {
+        (_, crate::sim::combat::TargetKind::Cell(rx, ry)) => nav_com == NavTargetRef::cell(rx, ry),
+        (NavTargetRef::Cell { rx, ry }, crate::sim::combat::TargetKind::Entity(target)) => {
+            substrate
+                .occupancy
+                .get(rx, ry)
+                .and_then(|cell| cell.first_on_layer(MovementLayer::Ground))
+                == Some(target)
+        }
+        (_, crate::sim::combat::TargetKind::Entity(target)) => {
+            nav_com == NavTargetRef::object(target)
+        }
+    };
+    let keeps = leads_to_target
+        || super::turret::facing_toward_target(
+            actor,
+            &target,
+            &substrate.entities,
+            terrain_objects,
+            terrain,
+        )
+        .is_some_and(|direction| {
+            let turn = direction.wrapping_sub(actor.body_facing_current(frame)) as i16;
+            i32::from(turn).abs() <= 0x4000
+        });
+    if !keeps {
+        return false;
+    }
+    let attack = crate::sim::mission::MissionId::from_known(MissionType::Attack);
+    if actor.mission.effective() != attack {
+        let _ = substrate.mission_assign_exact(id, attack, frame);
+    }
+    true
 }

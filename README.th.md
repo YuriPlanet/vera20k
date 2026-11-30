@@ -29,6 +29,8 @@ VERA20K สร้างโดยเกมเมอร์ เพื่อเก�
 
 ติดปัญหาอยู่ใช่ไหม ดูที่[หน้าช่วยเหลือ](https://vera20k.org/th/help)
 
+เล่นบน Nintendo Switch ใช่ไหม ลองเล่น[เวอร์ชัน homebrew ที่ไม่เป็นทางการ](https://gitee.com/chumenzuoguai/vera20k-switch/releases)ของ chumenzuoguai
+
 ## เป้าหมายของโครงการ
 
 1. คงรูปแบบการเล่น ภาพ และบรรยากาศของ Red Alert 2: Yuri's Revenge ต้นฉบับไว้
@@ -131,9 +133,21 @@ VERA20K ใช้กติกาของ Yuri's Revenge ภาคต้นฉ�
 ## เครื่องมือแก้ไขแผนที่
 
 <p>
-  <a href="https://github.com/996666925/ra2-map-editor"><img src="https://avatars.githubusercontent.com/u/52450772?s=128" width="64" height="64" align="left" alt="996666925"></a>
+  <a href="https://github.com/996666925/ra2-map-editor"><img src="https://ra2.diy/favicon.svg" width="64" height="64" align="left" alt="YR Map Editor"></a>
   <a href="https://github.com/996666925/ra2-map-editor">YR Map Editor</a><br>
   สร้างแผนที่สำหรับ Yuri’s Revenge แล้วทดลองเล่นใน VERA20K<br clear="all">
+</p>
+
+<p>
+  <a href="https://play.thaira2.com/fa2/"><img src="https://play.thaira2.com/fa2/assets/fa2/logo.png" width="64" height="64" align="left" alt="RA2:YR web map editor"></a>
+  <a href="https://play.thaira2.com/fa2/">RA2:YR web map editor</a> โดย THAI RA2 LOVERS<br>
+  สร้างแผนที่สำหรับ Yuri’s Revenge ในเบราว์เซอร์ด้วยไฟล์เกมของคุณเอง<br clear="all">
+</p>
+
+<p>
+  <a href="https://github.com/handama/FA2sp/releases"><img src="https://avatars.githubusercontent.com/u/55939089?s=128" width="64" height="64" align="left" alt="handama"></a>
+  <a href="https://github.com/handama/FA2sp/releases">FA2sp HDM Edition</a> โดย handama<br>
+  สร้างแผนที่สำหรับ Yuri’s Revenge บน Windows พร้อมเครื่องมือเสริมและการแก้ไขบั๊กมากมาย<br clear="all">
 </p>
 
 ## เครดิตและข้อกฎหมาย

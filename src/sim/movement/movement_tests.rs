@@ -832,12 +832,12 @@ fn walk_arrival_keeps_list_order_and_snapshot_continuation() {
             &terrain,
             true,
             rules.bridge_rules.strength,
-            sim.map_size_diamond().unwrap(),
+            map_size_diamond(sim.playfield_bounds(), sim.playfield_size_height()).unwrap(),
         ),
     );
     // Publish after supplying map geometry, matching the native load phase.
     assert!(sim.rebuild_dynamic_navigation(&rules));
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let walker = sim
         .spawn_object_at_height("E1", "Americans", 1, 1, 0, 0, &rules)
@@ -937,7 +937,13 @@ fn walk_arrival_keeps_list_order_and_snapshot_continuation() {
                         .native_zone_source_size(),
                     sim.bridge_state.as_ref().unwrap().native_zone_source_size(),
                 );
-                loaded.retain_process_state_for_load(
+                retain_process_state_for_load(
+                    &mut loaded.substrate.raw_cell_occupation,
+                    &mut loaded.session,
+                    &mut loaded.main_rng,
+                    &mut loaded.mapgen_rng,
+                    &mut loaded.resolved_terrain,
+                    &mut loaded.shared_cell_dummy,
                     crate::sim::world::SnapshotProcessState::Live(&sim),
                 );
                 loaded.restore_after_snapshot_load().unwrap();
@@ -1312,7 +1318,7 @@ fn walk_scene(
     ))
     .unwrap();
     let mut sim = Simulation::with_seed(seed);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let owner = sim.interner.intern("Americans");
     sim.houses
@@ -1332,22 +1338,25 @@ fn walk_move(
     id: u64,
     to: (u16, u16),
 ) {
-    assert!((sim.apply_command_with_overlays(
-        crate::sim::command::CommandSender::Player(None),
-        "Americans",
-        &crate::sim::command::Command::Move {
-            entity_id: id,
-            target_rx: to.0,
-            target_ry: to.1,
-        },
-        rules,
-        None,
-        &mut crate::sim::world::FrameEffects::default(),
-    )).is_ok());
+    assert!(
+        (sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Americans",
+            &crate::sim::command::Command::Move {
+                entity_id: id,
+                target_rx: to.0,
+                target_ry: to.1,
+            },
+            rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        ))
+        .is_ok()
+    );
 }
 
 fn walk_frame(sim: &mut Simulation, rules: &crate::rules::ruleset::RuleSet) {
-    let grid = sim.path_grid_snapshot();
+    let grid = path_grid_snapshot(&sim.path_grid);
     sim.advance_tick(&[], Some(rules), grid.as_deref(), None, 67);
 }
 
@@ -1529,6 +1538,10 @@ use crate::rules::locomotor_type::{LocomotorKind, MovementZone};
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::tick_movement_with_grid;
 use crate::sim::pathfinding::PathGrid;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::map_size_diamond;
+use crate::sim::world::path_grid_snapshot;
+use crate::sim::world::retain_process_state_for_load;
 
 // --- Sharp-turn substitute: path-node accounting ---
 

@@ -151,11 +151,9 @@ mod tests {
     use std::sync::Arc;
 
     fn edge_state(
-        sim: &Simulation,
+        zone_grid: Option<&ZoneGrid>,
     ) -> Vec<Vec<Vec<(crate::sim::pathfinding::zone_map::ZoneId, u8)>>> {
-        let hierarchy = sim
-            .zone_grid
-            .as_ref()
+        let hierarchy = zone_grid
             .unwrap()
             .hierarchy_for(MovementZone::Normal)
             .unwrap();
@@ -204,7 +202,17 @@ mod tests {
         let mut path = PathGrid::from_resolved_terrain_with_bridges(&terrain, None);
         path.set_blocked(7, 7, true); // Retained structure blocking.
         let mut sim = Simulation::with_seed(31);
-        sim.install_resolved_terrain_for_new_map(terrain);
+        crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.resolved_terrain,
+            &mut sim.shared_cell_dummy,
+            &mut sim.real_cell_bridge_flags_0x1180,
+            &mut sim.dynamic_terrain_cells,
+            &mut sim.ice_cracks,
+            terrain,
+        );
         *sim.playfield_bounds = Some(crate::sim::cell_rect::PlayfieldBounds {
             base: 8,
             off_fc: 0,
@@ -225,7 +233,7 @@ mod tests {
         );
         *sim.bridge_state = Some(bridges);
         *sim.path_grid = Some(Arc::new(path.clone()));
-        let before = edge_state(&sim);
+        let before = edge_state(sim.zone_grid.as_ref());
         let mut host = LivePublication {
             frame_effects: crate::sim::world::FrameEffects::default(),
             sim: &mut sim,
@@ -234,7 +242,7 @@ mod tests {
         };
         assert!(!host.validate_bridge_zones((5, 5)).unwrap());
         assert!(sim.bridge_state.as_ref().unwrap().endpoint_records()[0].active);
-        let after = edge_state(&sim);
+        let after = edge_state(sim.zone_grid.as_ref());
         let count = |state: &Vec<Vec<Vec<(crate::sim::pathfinding::zone_map::ZoneId, u8)>>>| {
             state.iter().flatten().map(Vec::len).sum::<usize>()
         };
@@ -246,10 +254,18 @@ mod tests {
             collapsed: false,
         };
         assert!(!host.validate_bridge_zones((5, 5)).unwrap());
-        assert_eq!(edge_state(&sim), after);
-        sim.rebuild_zone_grid(&path);
+        assert_eq!(edge_state(sim.zone_grid.as_ref()), after);
+        crate::sim::world::sim_navigation_rebuild::rebuild_zone_grid(
+            sim.playfield_bounds(),
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            sim.resolved_terrain.as_ref(),
+            sim.bridge_state.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &path,
+        );
         assert_eq!(
-            edge_state(&sim),
+            edge_state(sim.zone_grid.as_ref()),
             after,
             "navigation reuse erased native repair edge history"
         );
@@ -262,7 +278,7 @@ mod tests {
         };
         host.rebuild_bridge_connectivity().unwrap();
         assert_eq!(
-            edge_state(&sim),
+            edge_state(sim.zone_grid.as_ref()),
             after,
             "base connectivity replaced repair hierarchy edges"
         );

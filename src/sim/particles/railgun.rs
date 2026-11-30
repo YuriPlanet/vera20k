@@ -17,7 +17,11 @@ use super::{Particle, ParticleSystem};
 use crate::rules::particle_type::ParticleType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::LifecycleOutput;
 use crate::sim::world::Simulation;
+use crate::sim::world::particle_rng;
 use crate::util::native_random::RANDOM_RANGED_UNIT_SCALE;
 use crate::util::native_x87::{
     NativeF32Bits, NativeF64Bits, NativeX87Error, X87Chop53 as Fpu, X87Ordering, X87Value,
@@ -57,7 +61,13 @@ pub(super) fn tick_system(sys: &mut ParticleSystem, sim: &mut Simulation, rules:
         }
         let pst = rules.particle_system_type(sys.type_id);
         if pst.laser {
-            draw_laser(sim, pst, sys.coords, sys.target_coords);
+            draw_laser(
+                &sim.session,
+                &mut sim.lifecycle_outputs,
+                pst,
+                sys.coords,
+                sys.target_coords,
+            );
         }
         sys.mark_done_spawning();
     }
@@ -74,7 +84,8 @@ pub(super) fn tick_system(sys: &mut ParticleSystem, sim: &mut Simulation, rules:
 /// 0.5 over 10 frames. Ares' UpdateRailgun (`100277AC..10027851`) passes the
 /// same arguments.
 pub(super) fn draw_laser(
-    sim: &mut Simulation,
+    session: &ScenarioSession,
+    lifecycle_outputs: &mut FrameChannel<LifecycleOutput>,
     pst: &crate::rules::particle_system_type::ParticleSystemType,
     from: IVec3,
     to: IVec3,
@@ -82,8 +93,8 @@ pub(super) fn draw_laser(
     let point =
         |coord: IVec3| crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z);
     let birth = crate::sim::combat::laser::construct(
-        &sim.session,
-        &mut sim.lifecycle_outputs,
+        session,
+        &mut *lifecycle_outputs,
         point(from),
         point(to),
         0,
@@ -221,7 +232,7 @@ fn lay_spiral(
         ];
         // 62F4B3..62F5A4: three position draws; the third perturbs X on the
         // x87 stack, the second Y and the first Z through float stores.
-        let rng = sim.particle_rng();
+        let rng = particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng);
         let first = rng.next_range_u32_inclusive(0, MAX_SAMPLE);
         let second = rng.next_range_u32_inclusive(0, MAX_SAMPLE);
         let third = rng.next_range_u32_inclusive(0, MAX_SAMPLE);
@@ -266,7 +277,7 @@ fn lay_spiral(
 
         // 62F658..62F7AF: the drift direction is the ring vector plus three
         // movement draws (the third on X), normalized when non-zero.
-        let rng = sim.particle_rng();
+        let rng = particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng);
         let first = rng.next_range_u32_inclusive(0, MAX_SAMPLE);
         let second = rng.next_range_u32_inclusive(0, MAX_SAMPLE);
         let third = rng.next_range_u32_inclusive(0, MAX_SAMPLE);
@@ -298,7 +309,8 @@ fn lay_spiral(
         // 62F7B7..62F870: the speed draw, centred on the previous particle's,
         // capped at VelocityPerturbationCoefficient and floored at minus
         // MovementPerturbationCoefficient (native reads +0x2E8 for the floor).
-        let sample = sim.particle_rng().next_range_u32_inclusive(0, MAX_SAMPLE);
+        let sample = particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng)
+            .next_range_u32_inclusive(0, MAX_SAMPLE);
         let velocity_limit = Fpu::load_f64(pst.velocity_perturbation_coefficient)?;
         let wobble = Fpu::mul(
             Fpu::sub(

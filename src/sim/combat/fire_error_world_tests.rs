@@ -128,7 +128,18 @@ fn a_mapless_fire_gate_takes_the_shared_range_answer() {
     assert!(sim.resolved_terrain.is_none());
     let error = |firer: u64, kind: &str, target: u64| {
         crate::sim::combat::fire_error_world::FireSubject {
-            world: &sim,
+            occupancy: &sim.substrate.occupancy,
+            entities: &sim.substrate.entities,
+            voxel_anims: &sim.substrate.voxel_anims,
+            interner: &sim.interner,
+            terrain_objects: &sim.terrain_objects,
+            session: &sim.session,
+            alliances: &sim.house_alliances,
+            active_wave_links: &sim.active_wave_links,
+            houses: &sim.houses,
+            terrain: sim.resolved_terrain.as_ref(),
+            overlays: sim.overlay_grid.as_ref(),
+            power_states: &sim.power_states,
             rules: &rules,
             fog: None,
             firer: sim.substrate.entities.get(firer).unwrap(),
@@ -179,7 +190,18 @@ fn a_tethered_low_balloon_is_illegal_to_fire_at() {
     *sim.interner = test_interner();
     let error = |sim: &crate::sim::world::Simulation| {
         crate::sim::combat::fire_error_world::FireSubject {
-            world: sim,
+            occupancy: &sim.substrate.occupancy,
+            entities: &sim.substrate.entities,
+            voxel_anims: &sim.substrate.voxel_anims,
+            interner: &sim.interner,
+            terrain_objects: &sim.terrain_objects,
+            session: &sim.session,
+            alliances: &sim.house_alliances,
+            active_wave_links: &sim.active_wave_links,
+            houses: &sim.houses,
+            terrain: sim.resolved_terrain.as_ref(),
+            overlays: sim.overlay_grid.as_ref(),
+            power_states: &sim.power_states,
             rules: &rules,
             fog: None,
             firer: sim.substrate.entities.get(1).unwrap(),
@@ -240,7 +262,18 @@ fn a_cargo_rider_is_not_bound_to_its_carrier_as_transporter() {
     *sim.interner = test_interner();
     let error = |sim: &crate::sim::world::Simulation| {
         crate::sim::combat::fire_error_world::FireSubject {
-            world: sim,
+            occupancy: &sim.substrate.occupancy,
+            entities: &sim.substrate.entities,
+            voxel_anims: &sim.substrate.voxel_anims,
+            interner: &sim.interner,
+            terrain_objects: &sim.terrain_objects,
+            session: &sim.session,
+            alliances: &sim.house_alliances,
+            active_wave_links: &sim.active_wave_links,
+            houses: &sim.houses,
+            terrain: sim.resolved_terrain.as_ref(),
+            overlays: sim.overlay_grid.as_ref(),
+            power_states: &sim.power_states,
             rules: &rules,
             fog: None,
             firer: sim.substrate.entities.get(2).unwrap(),
@@ -276,7 +309,6 @@ fn a_cargo_rider_is_not_bound_to_its_carrier_as_transporter() {
         "a rider's Transporter is the target whatever +0x82 says"
     );
 }
-
 
 /// NPatch (NPExt bug-fix changelog item 72, issue #2961): a NavalTargeting=6
 /// firer refuses a force-attack on open water, which native T41
@@ -327,7 +359,18 @@ fn npatch_naval_targeting_six_refuses_the_water_surface() {
     *sim.interner = test_interner();
     let error = |firer: u64, kind: &str| {
         crate::sim::combat::fire_error_world::FireSubject {
-            world: &sim,
+            occupancy: &sim.substrate.occupancy,
+            entities: &sim.substrate.entities,
+            voxel_anims: &sim.substrate.voxel_anims,
+            interner: &sim.interner,
+            terrain_objects: &sim.terrain_objects,
+            session: &sim.session,
+            alliances: &sim.house_alliances,
+            active_wave_links: &sim.active_wave_links,
+            houses: &sim.houses,
+            terrain: sim.resolved_terrain.as_ref(),
+            overlays: sim.overlay_grid.as_ref(),
+            power_states: &sim.power_states,
             rules: &rules,
             fog: None,
             firer: sim.substrate.entities.get(firer).unwrap(),

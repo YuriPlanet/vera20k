@@ -13,7 +13,6 @@ use crate::sim::intern::InternedId;
 use crate::sim::particles::ParticleSystem;
 use crate::sim::rng::SimRng;
 use crate::sim::world::Simulation;
-use crate::util::forked::Forked;
 use thiserror::Error;
 
 use super::spark::{
@@ -21,6 +20,20 @@ use super::spark::{
     finish_particle_tick, gravity_as_stored_f32,
 };
 use super::spark_world::{SparkCollisionWorld, SparkWorldError};
+use crate::map::resolved_terrain::SharedCellDummy;
+#[cfg(all(test, tests_sim_p_s))]
+use crate::sim::projectile::ProjectileStore;
+#[cfg(all(test, tests_sim_p_s))]
+use crate::sim::smudge_grid::SmudgeGrid;
+#[cfg(all(test, tests_sim_p_s))]
+use crate::sim::terrain_object::TerrainObjectStore;
+#[cfg(all(test, tests_sim_p_s))]
+use crate::sim::wave::WaveStore;
+use crate::sim::world::ObjectSubstrate;
+#[cfg(all(test, tests_sim_p_s))]
+use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::particle_rng;
+use crate::sim::world::particle_stream;
 
 // Errors retained at the production Spark begin/query/finish boundary and
 // the Railgun particle body.
@@ -85,7 +98,15 @@ pub(super) fn tick_particle(
 ) {
     if let Err(error) =
         tick_particle_with_query(p, sim, rules, source_house, owner, |sim, rules, motion| {
-            SparkCollisionWorld::new(sim, rules)?.query(motion)
+            SparkCollisionWorld::new(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                rules,
+            )?
+            .query(motion)
         })
     {
         retire_refused(p, &error);
@@ -115,7 +136,12 @@ where
         ParticleBehavesLike::Smoke => {
             // Scenario's stream, or a presentation particle's own.
             let frame = sim.session.binary_frame();
-            tick_smoke_particle(p, pt, frame, sim.particle_stream());
+            tick_smoke_particle(
+                p,
+                pt,
+                frame,
+                particle_stream(&mut sim.substrate.particle_systems, &mut sim.scenario_rng),
+            );
             return Ok(()); // The Smoke arm's owner runs the lifetime tail.
         }
         // gamemd.exe ParticleClass::AI_Gas (0x0062BD50), 62C2C2..62C2DC:
@@ -149,13 +175,17 @@ where
                 collision,
                 pt.color_speed,
                 pt.color_list.len(),
-                sim.particle_rng(),
+                particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng),
             )?;
             return Ok(()); // Spark finish calls the same lifetime owner.
         }
         ParticleBehavesLike::Railgun => {
             // Dispatch62CE81 -> AI_Railgun62C3A0, then the shared tail.
-            super::railgun::tick_particle(p, pt, sim.particle_rng())?;
+            super::railgun::tick_particle(
+                p,
+                pt,
+                particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng),
+            )?;
         }
         // Firestorm 2.0 0x005A4400 (case 5) -> AI_Web 0x005A4310, then the
         // same tail (0x005A444C). A Gas or Web system runs its own Web
@@ -177,7 +207,7 @@ pub(super) fn tick_smoke_particle(
     p: &mut super::Particle,
     pt: &ParticleType,
     frame: u32,
-    rng: &mut Forked<SimRng>,
+    rng: &mut SimRng,
 ) {
     super::smoke::tick_particle(p, pt, frame, rng);
     finish_lifetime(p);
@@ -189,10 +219,16 @@ pub(super) fn tick_smoke_particle(
 /// Railgun particles do not move here. A refused move leaves the particle
 /// where it is and marks it; like a move's own bridge-deck mark, the next
 /// destroy walk removes it.
-pub(super) fn move_dispatch(p: &mut super::Particle, sim: &Simulation, rules: &RuleSet) {
-    let frame = sim.session.binary_frame();
-    if !move_in_place(p, rules, frame, sim.resolved_terrain.as_ref()) {
-        super::fire::move_fire(p, sim);
+pub(super) fn move_dispatch(
+    p: &mut super::Particle,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    binary_frame: u32,
+    rules: &RuleSet,
+) {
+    let frame = binary_frame;
+    if !move_in_place(p, rules, frame, terrain) {
+        super::fire::move_fire(p, terrain, shared_cell_dummy);
     }
 }
 
@@ -267,7 +303,13 @@ pub(super) fn move_or_destroy_children(
         if p.marked_for_deletion {
             destroy(sim, &p);
         } else {
-            move_dispatch(&mut p, sim, rules);
+            move_dispatch(
+                &mut p,
+                sim.resolved_terrain.as_ref(),
+                &sim.shared_cell_dummy,
+                sim.session.binary_frame(),
+                rules,
+            );
             sim.substrate
                 .particle_systems
                 .commit_particle_tick(system, index, p);
@@ -294,7 +336,7 @@ pub(crate) fn tick_particle_system(
     // AI_Railgun reads the done byte first (`0x0062F242`). Only a system
     // FireAt linked has a slot to lose; the others are not handed out.
     if sys.owner_fire_link {
-        apply_fire_link_release(sim, id);
+        apply_fire_link_release(&mut sim.substrate, id);
     }
     // Ares 3.0 ParticleSystemClass_Update (Ares.dll 100290D0, hook 0x62FD60
     // at the AI's entry, returning to its `ret` at 0x62FE43): ExtData::Update
@@ -302,7 +344,22 @@ pub(crate) fn tick_particle_system(
     // lifetime count and retirement as the stock tail, its records counted.
     if ares {
         let mut sys = sim.substrate.particle_systems.take_for_tick(id).unwrap();
-        super::ares_system::update(&mut sys, sim, rules);
+        super::ares_system::update(
+            &mut sys,
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &mut sim.substrate.particle_systems,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.lifecycle_outputs,
+            &mut sim.combat_light_requests,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            rules,
+        );
         sim.substrate.particle_systems.reinsert_after_tick(sys);
         finish_system_visit(sim, id, context);
         return true;
@@ -331,8 +388,8 @@ pub(crate) fn tick_particle_system(
 
 /// An owner's `+0x304` release, applied before a read of the system's done
 /// byte ([`super::ParticleSystem::apply_fire_link_release`]).
-pub(super) fn apply_fire_link_release(sim: &mut Simulation, id: u64) {
-    let substrate = &mut sim.substrate;
+pub(super) fn apply_fire_link_release(object_substrate: &mut ObjectSubstrate, id: u64) {
+    let substrate = &mut *object_substrate;
     if let Some(sys) = substrate.particle_systems.get_mut(id) {
         sys.apply_fire_link_release(&substrate.entities);
     }
@@ -429,7 +486,15 @@ pub(crate) fn tick_spark_system_compat(
     rules: &RuleSet,
 ) -> Result<(), SparkSystemTickError> {
     tick_spark_system_with_query(sys, sim, rules, |sim, rules, motion| {
-        SparkCollisionWorld::new(sim, rules)?.query(motion)
+        SparkCollisionWorld::new(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            rules,
+        )?
+        .query(motion)
     })
 }
 
@@ -497,17 +562,26 @@ mod tests {
         let rules = RuleSet::from_ini(&IniFile::from_str(root)).unwrap();
         let mut sim = Simulation::with_seed(29);
         let origin = IVec3::new(128, 128, 100);
-        let system = sim
-            .spawn_particle_system(
-                rules.ps_type_id_by_name("S").unwrap(),
-                origin,
-                None,
-                None,
-                origin,
-                None,
-                &rules,
-            )
-            .unwrap();
+        let system = crate::sim::particles::spawn::spawn_particle_system(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.resolved_terrain.as_ref(),
+            sim.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            rules.ps_type_id_by_name("S").unwrap(),
+            origin,
+            None,
+            None,
+            origin,
+            None,
+            &rules,
+        )
+        .unwrap();
         tick_particle_system(
             &mut sim,
             &rules,
@@ -591,17 +665,26 @@ mod tests {
         let target = sim
             .spawn_object("TARGET", "Russians", 20, 20, 0, &rules)
             .unwrap();
-        let host = sim
-            .spawn_particle_system(
-                rules.ps_type_id_by_name("HOST").unwrap(),
-                IVec3::new(4608, 4608, 0),
-                None,
-                None,
-                IVec3::ZERO,
-                None,
-                &rules,
-            )
-            .unwrap();
+        let host = crate::sim::particles::spawn::spawn_particle_system(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.resolved_terrain.as_ref(),
+            sim.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            rules.ps_type_id_by_name("HOST").unwrap(),
+            IVec3::new(4608, 4608, 0),
+            None,
+            None,
+            IVec3::ZERO,
+            None,
+            &rules,
+        )
+        .unwrap();
         let kind = rules.p_type_id_by_name("CLOUD").unwrap();
         let cloud = Particle::new(
             kind,
@@ -657,17 +740,26 @@ mod tests {
             .get(&tree)
             .unwrap()
             .world_coord();
-        let host = sim
-            .spawn_particle_system(
-                rules.ps_type_id_by_name("HOST").unwrap(),
-                IVec3::new(at.x, at.y, 0),
-                None,
-                None,
-                IVec3::ZERO,
-                None,
-                &rules,
-            )
-            .unwrap();
+        let host = crate::sim::particles::spawn::spawn_particle_system(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.resolved_terrain.as_ref(),
+            sim.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            rules.ps_type_id_by_name("HOST").unwrap(),
+            IVec3::new(at.x, at.y, 0),
+            None,
+            None,
+            IVec3::ZERO,
+            None,
+            &rules,
+        )
+        .unwrap();
         let kind = rules.p_type_id_by_name("CLOUD").unwrap();
         let cloud = Particle::new(
             kind,
@@ -724,17 +816,26 @@ mod tests {
                 let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
                 sim.session.set_binary_frame_for_test(1);
                 let owner = sim.interner.intern("Americans");
-                let host = sim
-                    .spawn_particle_system(
-                        rules.ps_type_id_by_name("HOST").unwrap(),
-                        IVec3::ZERO,
-                        None,
-                        None,
-                        IVec3::ZERO,
-                        Some(owner),
-                        &rules,
-                    )
-                    .unwrap();
+                let host = crate::sim::particles::spawn::spawn_particle_system(
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &mut sim.terrain_objects,
+                    &mut sim.native_unique_ids,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    sim.resolved_terrain.as_ref(),
+                    sim.smudge_grid.as_ref(),
+                    &mut sim.alpha_shapes,
+                    rules.ps_type_id_by_name("HOST").unwrap(),
+                    IVec3::ZERO,
+                    None,
+                    None,
+                    IVec3::ZERO,
+                    Some(owner),
+                    &rules,
+                )
+                .unwrap();
                 sim.substrate
                     .particle_systems
                     .get_mut(host)
@@ -797,11 +898,27 @@ mod tests {
         system
     }
 
-    fn insert_live_system(sim: &mut Simulation, mut system: ParticleSystem) -> u64 {
-        let stable_id = sim.substrate.allocate_stable_id();
+    fn insert_live_system(
+        substrate: &mut ObjectSubstrate,
+        terrain_objects: &mut TerrainObjectStore,
+        lifecycle_test_events: &mut LifecycleTestEvents,
+        projectiles: &mut ProjectileStore,
+        waves: &mut WaveStore,
+        smudge_grid: Option<&SmudgeGrid>,
+        mut system: ParticleSystem,
+    ) -> u64 {
+        let stable_id = substrate.allocate_stable_id();
         system.stable_id = stable_id;
-        sim.substrate.particle_systems.insert(system);
-        assert!(sim.reveal_particle_system(stable_id));
+        substrate.particle_systems.insert(system);
+        assert!(crate::sim::world::reveal_particle_system(
+            &mut *substrate,
+            &mut *terrain_objects,
+            &mut *lifecycle_test_events,
+            &mut *projectiles,
+            &mut *waves,
+            smudge_grid,
+            stable_id
+        ));
         stable_id
     }
 
@@ -836,7 +953,15 @@ mod tests {
     fn finite_lifetime_uses_common_deferred_finalizer() {
         let rules = build_rules("Smoke", 3);
         let mut sim = Simulation::new();
-        let id = insert_live_system(&mut sim, fake_system(ParticleSystemTypeId(0), 1));
+        let id = insert_live_system(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.smudge_grid.as_ref(),
+            fake_system(ParticleSystemTypeId(0), 1),
+        );
 
         tick_particle_systems(&mut sim, &rules);
 
@@ -853,8 +978,24 @@ mod tests {
     fn live_object_dispatch_ticks_particle_system_at_slot_and_preserves_compaction_skip() {
         let rules = build_rules("Smoke", 100);
         let mut sim = Simulation::new();
-        let retiring = insert_live_system(&mut sim, fake_system(ParticleSystemTypeId(0), 1));
-        let successor = insert_live_system(&mut sim, fake_system(ParticleSystemTypeId(0), 3));
+        let retiring = insert_live_system(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.smudge_grid.as_ref(),
+            fake_system(ParticleSystemTypeId(0), 1),
+        );
+        let successor = insert_live_system(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.smudge_grid.as_ref(),
+            fake_system(ParticleSystemTypeId(0), 3),
+        );
 
         sim.object_ai_stage(Some(&rules));
 
@@ -877,7 +1018,15 @@ mod tests {
     fn infinite_lifetime_survives_when_empty() {
         let rules = build_rules("Smoke", -1);
         let mut sim = Simulation::new();
-        insert_live_system(&mut sim, fake_system(ParticleSystemTypeId(0), -1));
+        insert_live_system(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.smudge_grid.as_ref(),
+            fake_system(ParticleSystemTypeId(0), -1),
+        );
         // -1 → -2, never == 0; marked stays false; survives.
         tick_particle_systems(&mut sim, &rules);
         assert_eq!(sim.particle_systems().len(), 1);
@@ -916,7 +1065,15 @@ SpawnSparkPercentage=1
         let mut sim = Simulation::with_seed(17);
         let mut system = fake_system(ParticleSystemTypeId(0), -1);
         system.spark_spawn_frames = 1;
-        let id = insert_live_system(&mut sim, system);
+        let id = insert_live_system(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.smudge_grid.as_ref(),
+            system,
+        );
 
         tick_particle_systems(&mut sim, &rules);
 
@@ -937,7 +1094,15 @@ SpawnSparkPercentage=1
         // governs.
         let rules = build_rules("Spark", 100);
         let mut sim = Simulation::new();
-        insert_live_system(&mut sim, fake_system(ParticleSystemTypeId(0), 100));
+        insert_live_system(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.smudge_grid.as_ref(),
+            fake_system(ParticleSystemTypeId(0), 100),
+        );
         tick_particle_systems(&mut sim, &rules);
         assert_eq!(sim.particle_systems().len(), 1, "Spark should survive");
     }
@@ -965,7 +1130,11 @@ SpawnSparkPercentage=1
         let mut expected_rng = SimRng::new(123);
         expected_rng.next_range_u32_inclusive(0, 0x7fff_fffe);
         expected_rng.next_range_u32_inclusive(0, 0x7fff_fffe);
-        assert_eq!(sim.rng_views().scenario, expected_rng.logical_view());
+        assert_eq!(
+            crate::sim::world::rng_views(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng)
+                .scenario,
+            expected_rng.logical_view()
+        );
     }
 
     /// A refused collision query (a `LaserFence=` building under the spark,
@@ -976,7 +1145,9 @@ SpawnSparkPercentage=1
     fn refused_spark_query_retires_the_particle_without_a_draw() {
         let rules = spark_rules(6);
         let mut sim = Simulation::with_seed(456);
-        let rng_before = sim.rng_state().scenario;
+        let rng_before =
+            crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng)
+                .scenario;
         let mut sys = fake_system(ParticleSystemTypeId(0), 100);
         sys.particles.push(spark_particle(11, 9));
 
@@ -986,7 +1157,11 @@ SpawnSparkPercentage=1
         .unwrap();
 
         assert!(sys.particles.is_empty());
-        assert_eq!(sim.rng_state().scenario, rng_before);
+        assert_eq!(
+            crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng)
+                .scenario,
+            rng_before
+        );
     }
 
     fn smoke_host_rules(particle: &str) -> RuleSet {
@@ -1005,7 +1180,15 @@ SpawnSparkPercentage=1
         let mut system = fake_system(ParticleSystemTypeId(0), -1);
         system.done_spawning = true;
         system.particles.push(particle);
-        let id = insert_live_system(&mut sim, system);
+        let id = insert_live_system(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.smudge_grid.as_ref(),
+            system,
+        );
         tick_particle_systems(&mut sim, rules);
         sim.substrate.pending_delete.contains_object(&id)
     }
@@ -1060,7 +1243,15 @@ SpawnSparkPercentage=1
         let mut system = fake_system(ParticleSystemTypeId(0), -1);
         system.done_spawning = true;
         system.particles = children(&mut sim);
-        let host = insert_live_system(&mut sim, system);
+        let host = insert_live_system(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.smudge_grid.as_ref(),
+            system,
+        );
         // Each child through the one-particle owners, on the same seed.
         let mut alone = Simulation::with_seed(31);
         let mut expected = children(&mut alone);
@@ -1077,7 +1268,13 @@ SpawnSparkPercentage=1
                 tick_particle(p, &mut alone, &rules, None, None);
             }
             for p in expected.iter_mut().rev() {
-                move_dispatch(p, &alone, &rules);
+                move_dispatch(
+                    p,
+                    alone.resolved_terrain.as_ref(),
+                    &alone.shared_cell_dummy,
+                    alone.session.binary_frame(),
+                    &rules,
+                );
             }
         }
         let held = sim.particle_systems().get(host).unwrap().particles();
@@ -1086,7 +1283,12 @@ SpawnSparkPercentage=1
             serde_json::to_value(held).unwrap(),
             serde_json::to_value(&expected).unwrap()
         );
-        assert_eq!(sim.rng_state().scenario, alone.rng_state().scenario);
+        assert_eq!(
+            crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng)
+                .scenario,
+            crate::sim::world::rng_state(&alone.scenario_rng, &alone.main_rng, &alone.mapgen_rng)
+                .scenario
+        );
     }
 
     #[test]
@@ -1124,10 +1326,17 @@ SpawnSparkPercentage=1
             persistent_velocity: [NativeF32Bits::POSITIVE_ZERO; 3],
             probe_velocity: [NativeF32Bits::POSITIVE_ZERO; 3],
         };
-        let (facts, transcript) = SparkCollisionWorld::new(&sim, &rules)
-            .unwrap()
-            .query_with_transcript(motion)
-            .unwrap();
+        let (facts, transcript) = SparkCollisionWorld::new(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &rules,
+        )
+        .unwrap()
+        .query_with_transcript(motion)
+        .unwrap();
         assert_eq!(
             transcript,
             vec![
@@ -1151,7 +1360,11 @@ SpawnSparkPercentage=1
         assert!(!sys.particles[0].marked_for_deletion);
         let mut expected_rng = SimRng::new(789);
         expected_rng.next_range_u32_inclusive(0, 0x7fff_fffe);
-        assert_eq!(sim.rng_views().scenario, expected_rng.logical_view());
+        assert_eq!(
+            crate::sim::world::rng_views(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng)
+                .scenario,
+            expected_rng.logical_view()
+        );
         assert_eq!(
             sim.resolved_terrain
                 .as_ref()
@@ -1176,10 +1389,17 @@ SpawnSparkPercentage=1
             gravity_as_stored_f32(rules.general.gravity).unwrap(),
         )
         .unwrap();
-        let facts = SparkCollisionWorld::new(&collision_sim, &rules)
-            .unwrap()
-            .query(motion)
-            .unwrap();
+        let facts = SparkCollisionWorld::new(
+            &collision_sim.substrate.occupancy,
+            &collision_sim.substrate.entities,
+            &collision_sim.interner,
+            collision_sim.resolved_terrain.as_ref(),
+            collision_sim.overlay_grid.as_ref(),
+            &rules,
+        )
+        .unwrap()
+        .query(motion)
+        .unwrap();
         assert!(
             facts.slope_matrix.is_some(),
             "a selected collision performs the final slope lookup"
@@ -1191,7 +1411,10 @@ SpawnSparkPercentage=1
             facts,
             particle_type.color_speed,
             particle_type.color_list.len(),
-            collision_sim.particle_rng(),
+            crate::sim::world::particle_rng(
+                &mut collision_sim.substrate.particle_systems,
+                &mut collision_sim.scenario_rng,
+            ),
         )
         .unwrap();
         assert!(collision_particle.marked_for_deletion);
@@ -1200,7 +1423,12 @@ SpawnSparkPercentage=1
         let mut expected_rng = SimRng::new(790);
         expected_rng.next_range_u32_inclusive(0, 0x7fff_fffe);
         assert_eq!(
-            collision_sim.rng_views().scenario,
+            crate::sim::world::rng_views(
+                &collision_sim.scenario_rng,
+                &collision_sim.main_rng,
+                &collision_sim.mapgen_rng
+            )
+            .scenario,
             expected_rng.logical_view()
         );
     }

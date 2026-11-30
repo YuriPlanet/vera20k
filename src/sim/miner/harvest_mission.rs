@@ -55,7 +55,7 @@ pub(crate) fn mission_harvest(
     if !entity.is_harvester() {
         return Ok(Some(450));
     }
-    let Some(mut snap) = build_miner_snapshot(sim, id) else {
+    let Some(mut snap) = build_miner_snapshot(&sim.substrate.entities, id) else {
         return Ok(None);
     };
     let result = harvest_mission_step(sim, rules, overlay_registry, &mut snap, frame_effects);

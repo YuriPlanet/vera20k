@@ -15,6 +15,13 @@
 
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
+#[cfg(all(test, tests_sim_a_b))]
+use crate::sim::anim_class::AnimStore;
+use crate::sim::building_art::clear_building_anim_slot;
+#[cfg(all(test, tests_sim_a_b))]
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
+use crate::sim::superweapon::SuperWeapons;
 use crate::sim::world::Simulation;
 use crate::util::native_x87::{NativeF32Bits, X87Chop53, X87Ordering};
 
@@ -70,16 +77,18 @@ fn super_weapon_index(object: &ObjectType, rules: &RuleSet) -> Option<i32> {
 /// house's charge). Each such building opens and closes its own anims on its
 /// own timer instead of all of them on the first building's.
 fn own_charge_remaining(
-    sim: &Simulation,
+    interner: &StringInterner,
+    super_weapons: &SuperWeapons,
+    binary_frame: u32,
     entity: &crate::sim::game_entity::GameEntity,
     object: &ObjectType,
 ) -> Option<i32> {
     if !object.super_weapon_per_building {
         return None;
     }
-    let id = sim.interner.get(object.super_weapon.as_deref()?)?;
-    let instance = sim.super_weapons.get(&entity.owner())?.get(&id)?;
-    instance.building_charge_remaining(entity.stable_id(), sim.session.binary_frame() as i32)
+    let id = interner.get(object.super_weapon.as_deref()?)?;
+    let instance = super_weapons.get(&entity.owner())?.get(&id)?;
+    instance.building_charge_remaining(entity.stable_id(), binary_frame as i32)
 }
 
 impl Simulation {
@@ -105,7 +114,13 @@ impl Simulation {
             // definition-index scan. No eligible Super still creates14 when
             // the primary definition exists (10034A91..10034ACD).
             let selected = crate::sim::superweapon::first_available_building_super(
-                self, rules, entity,
+                &self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.houses,
+                &self.super_weapons,
+                rules,
+                entity,
             )
             .map(|instance| {
                 let frame = self.session.binary_frame() as i32;
@@ -135,11 +150,22 @@ impl Simulation {
             let Some(index) = super_weapon_index(object, rules) else {
                 return;
             };
-            match own_charge_remaining(self, entity, object) {
+            match own_charge_remaining(
+                &self.interner,
+                &self.super_weapons,
+                self.session.binary_frame(),
+                entity,
+                object,
+            ) {
                 Some(remaining) => vec![remaining],
-                None => {
-                    crate::sim::superweapon::supers_of_kind_remaining(self, rules, owner, index)
-                }
+                None => crate::sim::superweapon::supers_of_kind_remaining(
+                    &self.interner,
+                    &self.super_weapons,
+                    self.session.binary_frame(),
+                    rules,
+                    owner,
+                    index,
+                ),
             }
         };
         for remaining in remaining {
@@ -195,9 +221,15 @@ impl Simulation {
         let remaining = if ares {
             // Ares450F9E ->10034AF0: unavailable returns451145; only an
             // actual selected instance reaches the shared retail timer body.
-            let Some(instance) =
-                crate::sim::superweapon::first_available_building_super(self, rules, entity)
-            else {
+            let Some(instance) = crate::sim::superweapon::first_available_building_super(
+                &self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.houses,
+                &self.super_weapons,
+                rules,
+                entity,
+            ) else {
                 return;
             };
             let frame = self.session.binary_frame() as i32;
@@ -212,11 +244,22 @@ impl Simulation {
             let Some(index) = index else {
                 return;
             };
-            match own_charge_remaining(self, entity, object) {
+            match own_charge_remaining(
+                &self.interner,
+                &self.super_weapons,
+                self.session.binary_frame(),
+                entity,
+                object,
+            ) {
                 Some(remaining) => vec![remaining],
-                None => {
-                    crate::sim::superweapon::supers_of_kind_remaining(self, rules, owner, index)
-                }
+                None => crate::sim::superweapon::supers_of_kind_remaining(
+                    &self.interner,
+                    &self.super_weapons,
+                    self.session.binary_frame(),
+                    rules,
+                    owner,
+                    index,
+                ),
             }
         };
         for remaining in remaining {
@@ -231,7 +274,19 @@ impl Simulation {
             if !present {
                 continue;
             }
-            self.clear_building_anim_slot(id, occupied);
+            clear_building_anim_slot(
+                &mut self.substrate,
+                &mut self.terrain_objects,
+                &mut self.fog,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.expiry_listeners,
+                self.smudge_grid.as_ref(),
+                &mut self.alpha_shapes,
+                id,
+                occupied,
+            );
             let damaged =
                 super::requested_damage_state(health, strength, rules.general.condition_yellow);
             self.set_building_anim_slot(id, replacement, damaged, false, 0, rules);
@@ -348,7 +403,7 @@ mod tests {
             );
         }
         let mut sim = Simulation::with_seed(9);
-        sim.intern_rule_type_ids(&rules);
+        crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let owner = sim.interner.intern("Russians");
         sim.houses
@@ -360,7 +415,19 @@ mod tests {
             .unwrap();
         // The spawn's own opening is not the row's: start from empty slots.
         for slot in SUPER_ANIM..=SUPER_ANIM_CLOSING {
-            sim.clear_building_anim_slot(id, slot);
+            crate::sim::building_art::clear_building_anim_slot(
+                &mut sim.substrate,
+                &mut sim.terrain_objects,
+                &mut sim.fog,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                sim.smudge_grid.as_ref(),
+                &mut sim.alpha_shapes,
+                id,
+                slot,
+            );
         }
         let weapons = sim
             .super_weapons
@@ -391,13 +458,18 @@ mod tests {
         (sim, rules, id)
     }
 
-    fn slot_names(sim: &Simulation, id: u64) -> BTreeMap<u8, String> {
-        let entity = sim.substrate.entities.get(id).unwrap();
+    fn slot_names(
+        entities: &EntityStore,
+        anims: &AnimStore,
+        interner: &StringInterner,
+        id: u64,
+    ) -> BTreeMap<u8, String> {
+        let entity = entities.get(id).unwrap();
         (SUPER_ANIM..=SUPER_ANIM_CLOSING)
             .filter_map(|slot| {
                 let anim = entity.building_art.anim_slots[usize::from(slot)]?;
-                let anim = sim.substrate.anims.get(anim)?;
-                Some((slot, sim.interner.resolve(anim.type_id()).to_string()))
+                let anim = anims.get(anim)?;
+                Some((slot, interner.resolve(anim.type_id()).to_string()))
             })
             .collect()
     }
@@ -475,10 +547,20 @@ mod tests {
                     "{row}"
                 );
             }
-            let before = slot_names(&sim, id);
+            let before = slot_names(
+                &sim.substrate.entities,
+                &sim.substrate.anims,
+                &sim.interner,
+                id,
+            );
             sim.update_super_weapon_anims(id, &rules);
             assert_eq!(
-                slot_names(&sim, id),
+                slot_names(
+                    &sim.substrate.entities,
+                    &sim.substrate.anims,
+                    &sim.interner,
+                    id
+                ),
                 native_slots(before, &row["events"]),
                 "{row}"
             );
@@ -505,7 +587,12 @@ mod tests {
             let garrisoned = int(&row["occupants"]) > 0;
             sim.open_super_weapon_anims(id, damaged, garrisoned, &rules);
             assert_eq!(
-                slot_names(&sim, id),
+                slot_names(
+                    &sim.substrate.entities,
+                    &sim.substrate.anims,
+                    &sim.interner,
+                    id
+                ),
                 native_slots(BTreeMap::new(), &row["events"]),
                 "{row}"
             );

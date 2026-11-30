@@ -408,7 +408,7 @@ pub(in crate::app::input) fn ready_tab_factory(
     rules: &crate::rules::ruleset::RuleSet,
     held: u64,
 ) -> Option<u64> {
-    crate::sim::production::object_find_factory(sim, rules, held, false, rules.ares_form())
+    sim.object_find_factory(rules, held, false, rules.ares_form())
 }
 
 /// Placement start centres the foundation on the Cell of `factory`, the
@@ -976,6 +976,8 @@ fn dispatch_retail_hotkey(
         }
         // VERA: the next left click names the drop spot.
         HotkeyCommand::Ferry => crate::app::input::ferry::hotkey_pressed(match_state),
+        // VERA: the next left click names the guard zone (ground defense / air patrol).
+        HotkeyCommand::GuardZone => crate::app::input::guard_zone::hotkey_pressed(match_state),
         // VERA: the selected factories take turns being primary.
         HotkeyCommand::RotatePrimary => {
             crate::app::input::primary_rotation::hotkey_pressed(

@@ -10,6 +10,7 @@ use crate::rules::particle_type::ParticleTypeId;
 use crate::sim::combat::Health;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::snapshot::GameSnapshot;
 use serde_json::Value;
 
@@ -252,17 +253,26 @@ fn install_system(
     let ty = rules
         .ps_type_id_by_name(input["system_type"].as_str().unwrap_or("SmallGreySSys"))
         .unwrap();
-    let id = sim
-        .spawn_particle_system(
-            ty,
-            coords(&before["coords"]),
-            None,
-            owner,
-            IVec3::ZERO,
-            None,
-            rules,
-        )
-        .unwrap();
+    let id = spawn_particle_system(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.resolved_terrain.as_ref(),
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        ty,
+        coords(&before["coords"]),
+        None,
+        owner,
+        IVec3::ZERO,
+        None,
+        rules,
+    )
+    .unwrap();
     let mut system = sim.substrate.particle_systems.take_for_tick(id).unwrap();
     system.native_unique_id = before["native_id"].as_i64().unwrap() as i32;
     system.spawn_timer = bits(&before["accumulator_bits"]);
@@ -451,17 +461,26 @@ fn original_stored_smoke_accumulator_preserves_long_run_rng_boundaries() {
         None
     );
     let mut sim = sim(false);
-    let id = sim
-        .spawn_particle_system(
-            ParticleSystemTypeId(0),
-            IVec3::new(11392, 12416, 0),
-            None,
-            None,
-            IVec3::ZERO,
-            None,
-            &rules,
-        )
-        .unwrap();
+    let id = spawn_particle_system(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.resolved_terrain.as_ref(),
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        ParticleSystemTypeId(0),
+        IVec3::new(11392, 12416, 0),
+        None,
+        None,
+        IVec3::ZERO,
+        None,
+        &rules,
+    )
+    .unwrap();
     adopt_rng(&mut sim, case);
     let points = case["checkpoints"].as_array().unwrap();
     for frame in 0..=points.last().unwrap()["frame"].as_u64().unwrap() as u32 {

@@ -36,6 +36,7 @@
 //! `sim-bench --shared-stream` reproduces a build without it.
 
 use super::Simulation;
+use crate::sim::rng::SimRng;
 
 impl Simulation {
     /// Draw each Logic slot's turn from its own stream from now on, or every
@@ -43,47 +44,57 @@ impl Simulation {
     /// matches, their loads and replays, and sim-bench turn it on; results
     /// depend on it.
     pub fn separate_turn_streams(&mut self, on: bool) {
-        *self.turn_streams = on;
+        separate_turn_streams(&mut self.turn_streams, on)
     }
+}
 
+/// Draw each Logic slot's turn from its own stream from now on, or every
+/// turn from the Scenario stream in Logic order as gamemd does. Real
+/// matches, their loads and replays, and sim-bench turn it on; results
+/// depend on it.
+pub fn separate_turn_streams(turn_streams: &mut bool, on: bool) {
+    *turn_streams = on;
+}
+
+impl Simulation {
     /// Whether turns draw from their own streams
     /// ([`Self::separate_turn_streams`]).
     pub fn turn_streams_separate(&self) -> bool {
         *self.turn_streams
     }
+}
 
-    /// The live object pass begins: with the switch on, its one draw from the
-    /// Scenario stream becomes its key, on every frame alike.
-    pub(super) fn begin_turn_streams(&mut self) {
-        if *self.turn_streams {
-            let frame = self.session.binary_frame();
-            self.scenario_rng.begin_turn_streams(frame);
-        }
+/// The live object pass begins: with the switch on, its one draw from the
+/// Scenario stream becomes its key, on every frame alike.
+pub(super) fn begin_turn_streams(rng: &mut SimRng, turn_streams: bool, binary_frame: u32) {
+    if turn_streams {
+        let frame = binary_frame;
+        rng.begin_turn_streams(frame);
     }
+}
 
-    /// The pass is over, or failed: every draw takes the Scenario stream.
-    pub(super) fn end_turn_streams(&mut self) {
-        if *self.turn_streams {
-            self.scenario_rng.end_turn_streams();
-        }
+/// The pass is over, or failed: every draw takes the Scenario stream.
+pub(super) fn end_turn_streams(rng: &mut SimRng, turn_streams: bool) {
+    if turn_streams {
+        rng.end_turn_streams();
     }
+}
 
-    /// `id`'s Logic slot begins: its draws come from its own stream.
-    pub(super) fn enter_turn_stream(&mut self, id: u64) {
-        if *self.turn_streams {
-            self.scenario_rng.enter_turn(id);
-        }
+/// `id`'s Logic slot begins: its draws come from its own stream.
+pub(super) fn enter_turn_stream(rng: &mut SimRng, turn_streams: bool, id: u64) {
+    if turn_streams {
+        rng.enter_turn(id);
     }
+}
 
-    /// `id`'s Logic slot is over. Debug builds panic when its turn changed
-    /// the Scenario stream beyond its own generator.
-    pub(super) fn leave_turn_stream(&mut self, id: u64) {
-        if *self.turn_streams {
-            debug_assert!(
-                self.scenario_rng.has_turn_key(),
-                "object {id}'s turn replaced the Scenario stream"
-            );
-            self.scenario_rng.leave_turn(id);
-        }
+/// `id`'s Logic slot is over. Debug builds panic when its turn changed
+/// the Scenario stream beyond its own generator.
+pub(super) fn leave_turn_stream(rng: &mut SimRng, turn_streams: bool, id: u64) {
+    if turn_streams {
+        debug_assert!(
+            rng.has_turn_key(),
+            "object {id}'s turn replaced the Scenario stream"
+        );
+        rng.leave_turn(id);
     }
 }

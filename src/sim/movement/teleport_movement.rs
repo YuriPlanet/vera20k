@@ -25,13 +25,37 @@
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::ruleset::GeneralRules;
+use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::AnimClassSpawnDescriptor;
 use crate::sim::components::DriveCoord;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::find_nearby_cell::nearby_passable_cell;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::mission::authority::mission_ready_to_commence;
+use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
+use crate::sim::movement::foot_coordinate::foot_should_be_on_bridge;
+use crate::sim::movement::infantry_scatter::infantry_destination_inputs_available;
+use crate::sim::movement::navcom::navigation_target_coordinate;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::gated::DebugTools;
+use crate::sim::world::infantry_can_enter;
+use crate::sim::world::mover_can_enter;
 use std::sync::Arc;
 
 const TELEPORT_WARP_DRAW_FLAGS: u32 = 0x600;
@@ -695,7 +719,15 @@ impl crate::sim::world::Simulation {
             return Ok(false);
         }
         if infantry
-            && !self.infantry_destination_inputs_available(
+            && !infantry_destination_inputs_available(
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
                 id,
                 actor.navigation.nav_com().unwrap_or_else(|| {
                     crate::sim::components::NavTargetRef::cell(target.0, target.1)
@@ -734,13 +766,45 @@ impl crate::sim::world::Simulation {
             // 0x00718C7A..0x00718C80: every class but Infantry takes the Unit
             // arm; the latched one returned above.
             if !infantry {
-                return self.teleport_unit_marked(id, requested, deck, marked, rules);
+                return teleport_unit_marked(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &self.fog,
+                    &self.house_alliances,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.zone_grid.as_ref(),
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    self.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    id,
+                    requested,
+                    deck,
+                    marked,
+                    rules,
+                );
             }
             // Original718C90 Ready ->718C9F Commence follows the release and
             // deck lookup, before effective-mission reads/Cell481180. Use the
             // existing Mission authority; a queued Attack can become current
             // here after51AA40's earlier current-mission Stop decision.
-            if self.mission_ready_to_commence(id, rules) {
+            if mission_ready_to_commence(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                id,
+                rules,
+            ) {
                 self.substrate
                     .mission_commence_exact(id, self.session.binary_frame())
                     .map_err(|error| format!("Teleport resolver Commence: {error}"))?;
@@ -786,7 +850,19 @@ impl crate::sim::world::Simulation {
                     EntityCategory::Infantry => false,
                 }
             });
-            let resolved = self.teleport_place_infantry(cell, requested, priority, deck, rules)?;
+            let resolved = teleport_place_infantry(
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &self.substrate.entities,
+                &self.interner,
+                &mut self.scenario_rng,
+                self.resolved_terrain.as_ref(),
+                cell,
+                requested,
+                priority,
+                deck,
+                rules,
+            )?;
             self.substrate
                 .entities
                 .get_mut(id)
@@ -800,7 +876,23 @@ impl crate::sim::world::Simulation {
             let point = resolved.unwrap_or(DriveCoord { x: 0, y: 0, z: 0 });
             let cell = NativeCellQuery::canonical(self.resolved_terrain.as_ref().unwrap())
                 .lookup_world(point.x, point.y);
-            let answer = self.infantry_can_enter(
+            let answer = infantry_can_enter(
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &self.fog,
+                &self.house_alliances,
+                &self.team_script_vm,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
                 id,
                 cell,
                 InfantryEntryArgs {
@@ -814,7 +906,26 @@ impl crate::sim::world::Simulation {
             if resolved.is_some() {
                 return Ok(resolved);
             }
-            self.teleport_infantry_object_fallback(id, priority, deck, rules)
+            teleport_infantry_object_fallback(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &mut self.scenario_rng,
+                self.zone_grid.as_ref(),
+                self.path_grid.as_deref(),
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                self.session.binary_frame(),
+                id,
+                priority,
+                deck,
+                rules,
+            )
         })();
         let resolved = resolution.unwrap_or_else(|error| {
             // A missing retained input is not a native admission code.
@@ -867,268 +978,404 @@ impl crate::sim::world::Simulation {
             is_harvester,
         ))
     }
-
-    /// `CellClass::PlaceInfantryInCell @ 0x00481180` as ResolveDestination
-    /// calls it (`0x00718E25`, `0x00719071`). The floor is sampled at the
-    /// input after the selection; a failed selection returns NULL without
-    /// that successful tail. The input's Z is not read.
-    fn teleport_place_infantry(
-        &mut self,
-        cell: crate::map::cell_index::NativeCellIdentity,
-        input: DriveCoord,
-        priority: bool,
-        deck: bool,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> Result<Option<DriveCoord>, String> {
-        use crate::sim::movement::locomotor::MovementLayer;
-
-        let terrain = self
-            .resolved_terrain
-            .as_ref()
-            .ok_or("Teleport placement requires map cells")?;
-        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-        let Some(slot) = super::bump_crush::place_infantry_in_native_cell(
-            &self.substrate.raw_cell_occupation,
-            crate::sim::occupancy::RawCellKey::from_native(terrain, cell),
-            if deck {
-                MovementLayer::Bridge
-            } else {
-                MovementLayer::Ground
-            },
-            input,
-            priority,
-            super::bump_crush::GroundGate::Live {
-                occupancy: &self.substrate.occupancy,
-                entities: &self.substrate.entities,
-                rules,
-                interner: &self.interner,
-            },
-            &mut self.scenario_rng,
-        ) else {
-            return Ok(None);
-        };
-        let floor = super::ground_pose::query_ground_height(&cells, input)?;
-        Ok(Some(super::walk_head::selected_head(
-            input, slot, floor, deck,
-        )))
-    }
-
-    /// ResolveDestination's Infantry fallback (`0x00718ECB..0x00719088`), run
-    /// with Marked null: the placement refused, or Can_Enter_Cell did
-    /// (`0x00718E95`). A NavCom that is an Object (`+0x14 & 2`) gets
-    /// Find_Nearby_Passable_Cell (`0x0071900D`) from the cell of its own
-    /// vt+0x4C, with a null requester; a Cell NavCom, or none, stays refused.
-    /// The search takes the type's raw SpeedType (`+0x67C`) and MovementZone
-    /// (`+0x5B4`), the `GetZoneID` of the Foot's own vt+0x4C cell on its
-    /// ShouldBeOnBridge (`0x00718FE7`), the seed Cell's bridge bit, one cell,
-    /// the height gate and no preferred cell. A cell other than (0, 0) places
-    /// the infantry at that Cell's centre (vt+0x48) with the first placement's
-    /// priority and deck byte (`0x00719071`); no Can_Enter_Cell judges it.
-    /// Reach: a Chrono Legionnaire following a friendly vehicle past
-    /// GuardModeStray (Mission_AreaGuard `0x004D6AA0`) or sent to an object
-    /// by a team script. No RNG draw of its own beyond the placement's.
-    fn teleport_infantry_object_fallback(
-        &mut self,
-        id: u64,
-        priority: bool,
-        deck: bool,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> Result<Option<DriveCoord>, String> {
-        use crate::map::resolved_terrain::NativeCellQuery;
-        use crate::sim::components::NavTargetRef;
-        use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
-
-        let actor = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("Teleport resolution lost its owner")?;
-        let Some(target @ NavTargetRef::Object { .. }) = actor.navigation.nav_com() else {
-            return Ok(None);
-        };
-        let object = self
-            .object_type(actor.type_ref(), rules)
-            .ok_or("Teleport resolution requires its type")?;
-        let (speed_type, movement_zone) = (object.speed_type, object.movement_zone);
-        let seed = self.navigation_target_coordinate(target, None, rules)?;
-        let seed = ((seed.x / 256) as i16, (seed.y / 256) as i16);
-        let source = self.foot_navigation_coordinate(id)?;
-        let on_bridge = self.foot_should_be_on_bridge(id)?;
-        let terrain = self
-            .resolved_terrain
-            .as_ref()
-            .ok_or("Teleport resolution requires map cells")?;
-        let bridge_aware_zone = {
-            let cells = NativeCellQuery::canonical(terrain);
-            cells.flags(cells.lookup(seed)) & 0x100 != 0
-        };
-        let required_zone_id = self
-            .zone_grid
-            .as_ref()
-            .ok_or("Teleport resolution requires zone topology")?
-            .get_zone_id_native(
-                terrain,
-                (((source.x / 256) as u16), ((source.y / 256) as u16)),
-                movement_zone,
-                on_bridge,
-            );
-        let Some(found) = self
-            .nearby_passable_cell(
-                (i32::from(seed.0), i32::from(seed.1)),
-                NearbyArgs {
-                    check_height: true,
-                    ..NearbyArgs::plain(
-                        PassabilityArgs {
-                            speed_type,
-                            required_zone_id,
-                            movement_zone,
-                            bridge_aware_zone,
-                        },
-                        NearbyFootprint::SINGLE,
-                    )
-                },
-            )
-            .filter(|cell| *cell != (0, 0))
-        else {
-            return Ok(None);
-        };
-        let terrain = self
-            .resolved_terrain
-            .as_ref()
-            .ok_or("Teleport resolution requires map cells")?;
-        let cells = NativeCellQuery::canonical(terrain);
-        let cell = cells.lookup((found.0 as i16, found.1 as i16));
-        let [x, y] = crate::sim::cell_kernel::native_cell_own_xy(cell, &cells);
-        self.teleport_place_infantry(cell, DriveCoord { x, y, z: 0 }, priority, deck, rules)
-    }
-
-    /// ResolveDestination's Unit arm (`0x007190A8..0x00719235`), after the
-    /// shared REMOVE and deck byte; `marked` is Marked (`+0x28`) as the
-    /// request found it. Unless the request lies in the null cell (0, 0)
-    /// (`0x007190B6..0x007190F7`), the Unit's own
-    /// `Can_Enter_Cell(cell, -1, -1, NULL, 1)` (`0x0071911D`) judges its cell;
-    /// a nonzero answer searches Find_Nearby_Passable_Cell (`0x00719185`)
-    /// from it in NearbyLocation's shape, but with the type's raw SpeedType
-    /// (`+0x67C`), its MovementZone (`+0x5B4`) and the cell's `GetZoneID` on
-    /// the deck byte (`0x00719137`). A cell other than (0, 0) becomes Marked
-    /// (`0x007191AF..0x0071922F`): REMOVE at Marked as it stands (the null
-    /// coordinate's cell without one), Marked = the cell's own centre with Z
-    /// on its ground (`0x00578080`), PUT. Otherwise Marked keeps what it
-    /// held, which the tail PUTs and Move_To arms (`0x00719249..0x0071927F`):
-    /// a mover that has one warps back to it. Without one, Move_To takes the
-    /// class NULL arm (`0x007181F9`) and the order is dropped; a `Teleporter=`
-    /// Unit's NULL arm also installs a stopped Drive. Aircraft take this arm
-    /// too (`0x00718C7D` tests only for Infantry). No RNG draw, timer write
-    /// or detach.
-    ///
-    /// Residual: without a Marked, the REMOVE at the null coordinate goes
-    /// `0x00744210` -> `0x00565730`, which on a retail map, where (0, 0) is
-    /// not allocated, clears the shared Dummy's occupation bit and sets the
-    /// Dummy's cell (`0x00ABDC74`) to (0, 0). VERA clears cell (0, 0)'s raw
-    /// entry and leaves the Dummy's cell as it was. Trigger: a mover's first
-    /// Teleport Move_To to a cell (each Chrono Miner's first warp, a chrono
-    /// reinforcement). Neither place holds the bit, so only the Dummy's cell
-    /// differs, which only the caller of a later off-map lookup could read.
-    fn teleport_unit_marked(
-        &mut self,
-        id: u64,
-        requested: DriveCoord,
-        deck: bool,
-        marked: Option<DriveCoord>,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> Result<Option<DriveCoord>, String> {
-        use crate::map::resolved_terrain::NativeCellQuery;
-        use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
-        use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
-
-        // 0x007190B6..0x007190E1: each axis toward zero, as CellStruct words.
-        let mut cell = ((requested.x / 256) as i16, (requested.y / 256) as i16);
-        if cell != (0, 0) {
-            let code = self.mover_can_enter(
-                id,
-                cell,
-                InfantryEntryArgs {
-                    direction: -1,
-                    height: -1,
-                    previous_cell: None,
-                },
-                EntryQueryMode::CheckLocomotor,
-                rules,
-            )?;
-            if code != 0 {
-                let object = self
-                    .substrate
-                    .entities
-                    .get(id)
-                    .and_then(|actor| self.object_type(actor.type_ref(), rules))
-                    .ok_or("Teleport Unit resolution requires its type")?;
-                let (speed_type, movement_zone) = (object.speed_type, object.movement_zone);
-                let zone = self
-                    .zone_grid
-                    .as_ref()
-                    .zip(self.resolved_terrain.as_ref())
-                    .and_then(|(zones, terrain)| {
-                        zones.get_zone_id_native(
-                            terrain,
-                            (cell.0 as u16, cell.1 as u16),
-                            movement_zone,
-                            deck,
-                        )
-                    });
-                cell = self
-                    .nearby_passable_cell(
-                        (i32::from(cell.0), i32::from(cell.1)),
-                        NearbyArgs::plain(
-                            PassabilityArgs {
-                                speed_type,
-                                required_zone_id: zone,
-                                movement_zone,
-                                bridge_aware_zone: deck,
-                            },
-                            NearbyFootprint::SINGLE,
-                        ),
-                    )
-                    .map_or((0, 0), |(x, y)| (x as i16, y as i16));
-            }
-        }
-        // 0x00719190..0x007191A9
-        if cell == (0, 0) {
-            return Ok(marked);
-        }
-        Self::object_raw_receiver_at(
-            &mut self.substrate,
-            &self.path_grid,
-            &self.resolved_terrain,
-            id,
-            marked.unwrap_or(super::foot_coordinate::NULL_COORD),
-            false,
-            rules.ares_form(),
-        );
-        let cells = NativeCellQuery::canonical(
-            self.resolved_terrain
-                .as_ref()
-                .ok_or("Teleport resolution requires map cells")?,
-        );
-        // 0x007191BB..0x0071921E: the cell's own coordinate (vt+0x48) back to
-        // its cell, toward zero, then that cell's centre.
-        let [x, y] = crate::sim::cell_kernel::native_cell_own_xy(cells.lookup(cell), &cells);
-        let own_cell = ((x / 256) as i16, (y / 256) as i16);
-        let mut resolved =
-            DriveCoord::from(crate::sim::cell_kernel::cell_center(own_cell.into(), 0));
-        resolved.z = super::ground_pose::query_ground_height(&cells, resolved)?;
-        Self::object_raw_receiver_at(
-            &mut self.substrate,
-            &self.path_grid,
-            &self.resolved_terrain,
-            id,
-            resolved,
-            true,
-            rules.ares_form(),
-        );
-        Ok(Some(resolved))
-    }
 }
 
+/// `CellClass::PlaceInfantryInCell @ 0x00481180` as ResolveDestination
+/// calls it (`0x00718E25`, `0x00719071`). The floor is sampled at the
+/// input after the selection; a failed selection returns NULL without
+/// that successful tail. The input's Z is not read.
+fn teleport_place_infantry(
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rng: &mut SimRng,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    cell: crate::map::cell_index::NativeCellIdentity,
+    input: DriveCoord,
+    priority: bool,
+    deck: bool,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> Result<Option<DriveCoord>, String> {
+    use crate::sim::movement::locomotor::MovementLayer;
+
+    let terrain = resolved_terrain.ok_or("Teleport placement requires map cells")?;
+    let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+    let Some(slot) = super::bump_crush::place_infantry_in_native_cell(
+        raw_occupation,
+        crate::sim::occupancy::RawCellKey::from_native(terrain, cell),
+        if deck {
+            MovementLayer::Bridge
+        } else {
+            MovementLayer::Ground
+        },
+        input,
+        priority,
+        super::bump_crush::GroundGate::Live {
+            occupancy,
+            entities,
+            rules,
+            interner,
+        },
+        &mut *rng,
+    ) else {
+        return Ok(None);
+    };
+    let floor = super::ground_pose::query_ground_height(&cells, input)?;
+    Ok(Some(super::walk_head::selected_head(
+        input, slot, floor, deck,
+    )))
+}
+
+/// `TeleportLocomotionClass::Move_To @ 0x00718100`, reached by the
+/// Unit/Infantry Foot tail, with its ResolveDestination (`0x00718B70`). Both
+/// arms REMOVE at Marked (`+0x28`, or at the Location without one) first and
+/// PUT at the new Marked last, on the canonical raw receiver; Marked survives
+/// Stop and is released before the next selection. An Infantry Cell request
+/// resolves through 718B70 -> 481180 -> 51BF90, a Unit's through its own
+/// Can_Enter_Cell and Find_Nearby_Passable_Cell
+/// ([`Self::teleport_unit_marked`]). Original controls live in
+/// infantry_scatter_destination --teleport-cell and
+/// tools/spatial_oracle/cmin_dock (`assign_destination`).
+///
+/// Not ported: the null-request arm (`0x00718BF3..0x00718C13`, `0x00719237`).
+/// Native makes a request at exactly the null coordinate Marked and refuses
+/// it; VERA resolves it like any other. No caller passes it: Cell requests
+/// are cell centres and no object stands at the map origin.
+///
+/// Object placement priority is executed separately against the original
+/// transport_rows. EMP/death admission and chrono timing are separate
+/// residuals; this entry does not certify them. A warped-out or warping-in
+/// owner (vt+0x1D4/+0x1D8, `0x0071812E..0x0071814E`) refuses the request and
+/// loses its NavCom (`0x0071820F`).
+/// ResolveDestination's Infantry fallback (`0x00718ECB..0x00719088`), run
+/// with Marked null: the placement refused, or Can_Enter_Cell did
+/// (`0x00718E95`). A NavCom that is an Object (`+0x14 & 2`) gets
+/// Find_Nearby_Passable_Cell (`0x0071900D`) from the cell of its own
+/// vt+0x4C, with a null requester; a Cell NavCom, or none, stays refused.
+/// The search takes the type's raw SpeedType (`+0x67C`) and MovementZone
+/// (`+0x5B4`), the `GetZoneID` of the Foot's own vt+0x4C cell on its
+/// ShouldBeOnBridge (`0x00718FE7`), the seed Cell's bridge bit, one cell,
+/// the height gate and no preferred cell. A cell other than (0, 0) places
+/// the infantry at that Cell's centre (vt+0x48) with the first placement's
+/// priority and deck byte (`0x00719071`); no Can_Enter_Cell judges it.
+/// Reach: a Chrono Legionnaire following a friendly vehicle past
+/// GuardModeStray (Mission_AreaGuard `0x004D6AA0`) or sent to an object
+/// by a team script. No RNG draw of its own beyond the placement's.
+fn teleport_infantry_object_fallback(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    rng: &mut SimRng,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    id: u64,
+    priority: bool,
+    deck: bool,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> Result<Option<DriveCoord>, String> {
+    use crate::map::resolved_terrain::NativeCellQuery;
+    use crate::sim::components::NavTargetRef;
+    use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
+
+    let actor = entities
+        .get(id)
+        .ok_or("Teleport resolution lost its owner")?;
+    let Some(target @ NavTargetRef::Object { .. }) = actor.navigation.nav_com() else {
+        return Ok(None);
+    };
+    let object = interner
+        .object_type(actor.type_ref(), rules)
+        .ok_or("Teleport resolution requires its type")?;
+    let (speed_type, movement_zone) = (object.speed_type, object.movement_zone);
+    let seed = navigation_target_coordinate(
+        entities,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        resolved_terrain,
+        target,
+        None,
+        rules,
+    )?;
+    let seed = ((seed.x / 256) as i16, (seed.y / 256) as i16);
+    let source = foot_navigation_coordinate(entities, resolved_terrain, id)?;
+    let on_bridge = foot_should_be_on_bridge(entities, resolved_terrain, id)?;
+    let terrain = resolved_terrain.ok_or("Teleport resolution requires map cells")?;
+    let bridge_aware_zone = {
+        let cells = NativeCellQuery::canonical(terrain);
+        cells.flags(cells.lookup(seed)) & 0x100 != 0
+    };
+    let required_zone_id = zone_grid
+        .ok_or("Teleport resolution requires zone topology")?
+        .get_zone_id_native(
+            terrain,
+            (((source.x / 256) as u16), ((source.y / 256) as u16)),
+            movement_zone,
+            on_bridge,
+        );
+    let Some(found) = nearby_passable_cell(
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        entities,
+        terrain_objects,
+        zone_grid,
+        path_grid,
+        resolved_terrain,
+        overlays,
+        binary_frame,
+        (i32::from(seed.0), i32::from(seed.1)),
+        NearbyArgs {
+            check_height: true,
+            ..NearbyArgs::plain(
+                PassabilityArgs {
+                    speed_type,
+                    required_zone_id,
+                    movement_zone,
+                    bridge_aware_zone,
+                },
+                NearbyFootprint::SINGLE,
+            )
+        },
+    )
+    .filter(|cell| *cell != (0, 0)) else {
+        return Ok(None);
+    };
+    let terrain = resolved_terrain.ok_or("Teleport resolution requires map cells")?;
+    let cells = NativeCellQuery::canonical(terrain);
+    let cell = cells.lookup((found.0 as i16, found.1 as i16));
+    let [x, y] = crate::sim::cell_kernel::native_cell_own_xy(cell, &cells);
+    teleport_place_infantry(
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        rng,
+        resolved_terrain,
+        cell,
+        DriveCoord { x, y, z: 0 },
+        priority,
+        deck,
+        rules,
+    )
+}
+
+/// `TeleportLocomotionClass::Move_To @ 0x00718100`, reached by the
+/// Unit/Infantry Foot tail, with its ResolveDestination (`0x00718B70`). Both
+/// arms REMOVE at Marked (`+0x28`, or at the Location without one) first and
+/// PUT at the new Marked last, on the canonical raw receiver; Marked survives
+/// Stop and is released before the next selection. An Infantry Cell request
+/// resolves through 718B70 -> 481180 -> 51BF90, a Unit's through its own
+/// Can_Enter_Cell and Find_Nearby_Passable_Cell
+/// ([`Self::teleport_unit_marked`]). Original controls live in
+/// infantry_scatter_destination --teleport-cell and
+/// tools/spatial_oracle/cmin_dock (`assign_destination`).
+///
+/// Not ported: the null-request arm (`0x00718BF3..0x00718C13`, `0x00719237`).
+/// Native makes a request at exactly the null coordinate Marked and refuses
+/// it; VERA resolves it like any other. No caller passes it: Cell requests
+/// are cell centres and no object stands at the map origin.
+///
+/// Object placement priority is executed separately against the original
+/// transport_rows. EMP/death admission and chrono timing are separate
+/// residuals; this entry does not certify them. A warped-out or warping-in
+/// owner (vt+0x1D4/+0x1D8, `0x0071812E..0x0071814E`) refuses the request and
+/// loses its NavCom (`0x0071820F`).
+/// ResolveDestination's Unit arm (`0x007190A8..0x00719235`), after the
+/// shared REMOVE and deck byte; `marked` is Marked (`+0x28`) as the
+/// request found it. Unless the request lies in the null cell (0, 0)
+/// (`0x007190B6..0x007190F7`), the Unit's own
+/// `Can_Enter_Cell(cell, -1, -1, NULL, 1)` (`0x0071911D`) judges its cell;
+/// a nonzero answer searches Find_Nearby_Passable_Cell (`0x00719185`)
+/// from it in NearbyLocation's shape, but with the type's raw SpeedType
+/// (`+0x67C`), its MovementZone (`+0x5B4`) and the cell's `GetZoneID` on
+/// the deck byte (`0x00719137`). A cell other than (0, 0) becomes Marked
+/// (`0x007191AF..0x0071922F`): REMOVE at Marked as it stands (the null
+/// coordinate's cell without one), Marked = the cell's own centre with Z
+/// on its ground (`0x00578080`), PUT. Otherwise Marked keeps what it
+/// held, which the tail PUTs and Move_To arms (`0x00719249..0x0071927F`):
+/// a mover that has one warps back to it. Without one, Move_To takes the
+/// class NULL arm (`0x007181F9`) and the order is dropped; a `Teleporter=`
+/// Unit's NULL arm also installs a stopped Drive. Aircraft take this arm
+/// too (`0x00718C7D` tests only for Infantry). No RNG draw, timer write
+/// or detach.
+///
+/// Residual: without a Marked, the REMOVE at the null coordinate goes
+/// `0x00744210` -> `0x00565730`, which on a retail map, where (0, 0) is
+/// not allocated, clears the shared Dummy's occupation bit and sets the
+/// Dummy's cell (`0x00ABDC74`) to (0, 0). VERA clears cell (0, 0)'s raw
+/// entry and leaves the Dummy's cell as it was. Trigger: a mover's first
+/// Teleport Move_To to a cell (each Chrono Miner's first warp, a chrono
+/// reinforcement). Neither place holds the bit, so only the Dummy's cell
+/// differs, which only the caller of a later off-map lookup could read.
+fn teleport_unit_marked(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    id: u64,
+    requested: DriveCoord,
+    deck: bool,
+    marked: Option<DriveCoord>,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> Result<Option<DriveCoord>, String> {
+    use crate::map::resolved_terrain::NativeCellQuery;
+    use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
+    use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
+
+    // 0x007190B6..0x007190E1: each axis toward zero, as CellStruct words.
+    let mut cell = ((requested.x / 256) as i16, (requested.y / 256) as i16);
+    if cell != (0, 0) {
+        let code = mover_can_enter(
+            playfield_bounds,
+            object_placement_scope_depth,
+            &substrate.occupancy,
+            &substrate.raw_cell_occupation,
+            &substrate.entities,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            fog,
+            alliances,
+            teams,
+            houses,
+            resolved_terrain.as_ref(),
+            overlays,
+            ares_firestorm,
+            id,
+            cell,
+            InfantryEntryArgs {
+                direction: -1,
+                height: -1,
+                previous_cell: None,
+            },
+            EntryQueryMode::CheckLocomotor,
+            rules,
+        )?;
+        if code != 0 {
+            let object = substrate
+                .entities
+                .get(id)
+                .and_then(|actor| interner.object_type(actor.type_ref(), rules))
+                .ok_or("Teleport Unit resolution requires its type")?;
+            let (speed_type, movement_zone) = (object.speed_type, object.movement_zone);
+            let zone = zone_grid
+                .zip(resolved_terrain.as_ref())
+                .and_then(|(zones, terrain)| {
+                    zones.get_zone_id_native(
+                        terrain,
+                        (cell.0 as u16, cell.1 as u16),
+                        movement_zone,
+                        deck,
+                    )
+                });
+            cell = nearby_passable_cell(
+                playfield_bounds,
+                playfield_size_height,
+                &substrate.occupancy,
+                &substrate.raw_cell_occupation,
+                &substrate.entities,
+                terrain_objects,
+                zone_grid,
+                path_grid_slot.as_deref(),
+                resolved_terrain.as_ref(),
+                overlays,
+                session.binary_frame(),
+                (i32::from(cell.0), i32::from(cell.1)),
+                NearbyArgs::plain(
+                    PassabilityArgs {
+                        speed_type,
+                        required_zone_id: zone,
+                        movement_zone,
+                        bridge_aware_zone: deck,
+                    },
+                    NearbyFootprint::SINGLE,
+                ),
+            )
+            .map_or((0, 0), |(x, y)| (x as i16, y as i16));
+        }
+    }
+    // 0x00719190..0x007191A9
+    if cell == (0, 0) {
+        return Ok(marked);
+    }
+    crate::sim::world::Simulation::object_raw_receiver_at(
+        &mut *substrate,
+        path_grid_slot,
+        resolved_terrain,
+        id,
+        marked.unwrap_or(super::foot_coordinate::NULL_COORD),
+        false,
+        rules.ares_form(),
+    );
+    let cells = NativeCellQuery::canonical(
+        resolved_terrain
+            .as_ref()
+            .ok_or("Teleport resolution requires map cells")?,
+    );
+    // 0x007191BB..0x0071921E: the cell's own coordinate (vt+0x48) back to
+    // its cell, toward zero, then that cell's centre.
+    let [x, y] = crate::sim::cell_kernel::native_cell_own_xy(cells.lookup(cell), &cells);
+    let own_cell = ((x / 256) as i16, (y / 256) as i16);
+    let mut resolved = DriveCoord::from(crate::sim::cell_kernel::cell_center(own_cell.into(), 0));
+    resolved.z = super::ground_pose::query_ground_height(&cells, resolved)?;
+    crate::sim::world::Simulation::object_raw_receiver_at(
+        &mut *substrate,
+        path_grid_slot,
+        resolved_terrain,
+        id,
+        resolved,
+        true,
+        rules.ares_form(),
+    );
+    Ok(Some(resolved))
+}
+
+/// `TeleportLocomotionClass::Move_To @ 0x00718100`, reached by the
+/// Unit/Infantry Foot tail, with its ResolveDestination (`0x00718B70`). Both
+/// arms REMOVE at Marked (`+0x28`, or at the Location without one) first and
+/// PUT at the new Marked last, on the canonical raw receiver; Marked survives
+/// Stop and is released before the next selection. An Infantry Cell request
+/// resolves through 718B70 -> 481180 -> 51BF90, a Unit's through its own
+/// Can_Enter_Cell and Find_Nearby_Passable_Cell
+/// ([`Self::teleport_unit_marked`]). Original controls live in
+/// infantry_scatter_destination --teleport-cell and
+/// tools/spatial_oracle/cmin_dock (`assign_destination`).
+///
+/// Not ported: the null-request arm (`0x00718BF3..0x00718C13`, `0x00719237`).
+/// Native makes a request at exactly the null coordinate Marked and refuses
+/// it; VERA resolves it like any other. No caller passes it: Cell requests
+/// are cell centres and no object stands at the map origin.
+///
+/// Object placement priority is executed separately against the original
+/// transport_rows. EMP/death admission and chrono timing are separate
+/// residuals; this entry does not certify them. A warped-out or warping-in
+/// owner (vt+0x1D4/+0x1D8, `0x0071812E..0x0071814E`) refuses the request and
+/// loses its NavCom (`0x0071820F`).
 /// `TeleportLocomotionClass::Stop_Moving @ 0x00718230` on the owner's active
 /// Teleport: it nulls the armed destination (+0x18..+0x20) and clears the
 /// +0x30/+0x32 request bytes. The post-warp delay is the owner's (+0x271),

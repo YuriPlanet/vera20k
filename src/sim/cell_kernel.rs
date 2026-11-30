@@ -7,6 +7,8 @@ use crate::map::cell_index::NativeCellIdentity;
 use crate::map::resolved_terrain::NativeCellQuery;
 
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::occupancy::OccupancyGrid;
 #[cfg(any(test, feature = "test-support"))]
 use crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS;
 use crate::util::lepton::{GROUND_LEVEL_HEIGHT_LEPTONS, ground_height_leptons};
@@ -201,51 +203,54 @@ impl crate::sim::world::Simulation {
         };
         Some((u16::try_from(rx).ok()?, u16::try_from(ry).ok()?))
     }
+}
 
-    /// `CellClass::Find_Nearest_Object 0x47C3D0` with the (0,0) sub-point over
-    /// `layer`'s list of `cell`: ranked by each object's vt+0x48 coordinate (a
-    /// building's centre), the first in list order on a tie.
-    pub(crate) fn nearest_cell_object(
-        &self,
-        cell: (u16, u16),
-        layer: crate::sim::movement::locomotor::MovementLayer,
-        exclude: Option<u64>,
-    ) -> Option<u64> {
-        self.nearest_cell_object_from(
-            cell,
-            crate::sim::cell_kernel::CellQueryPoint { x: 0, y: 0 },
-            layer,
-            exclude,
-        )
-    }
+/// `CellClass::Find_Nearest_Object 0x47C3D0` with the (0,0) sub-point over
+/// `layer`'s list of `cell`: ranked by each object's vt+0x48 coordinate (a
+/// building's centre), the first in list order on a tie.
+pub(crate) fn nearest_cell_object(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    cell: (u16, u16),
+    layer: crate::sim::movement::locomotor::MovementLayer,
+    exclude: Option<u64>,
+) -> Option<u64> {
+    nearest_cell_object_from(
+        occupancy,
+        entities,
+        cell,
+        crate::sim::cell_kernel::CellQueryPoint { x: 0, y: 0 },
+        layer,
+        exclude,
+    )
+}
 
-    /// [`Self::nearest_cell_object`] from the caller's sub-point `point`.
-    pub(crate) fn nearest_cell_object_from(
-        &self,
-        cell: (u16, u16),
-        point: crate::sim::cell_kernel::CellQueryPoint,
-        layer: crate::sim::movement::locomotor::MovementLayer,
-        exclude: Option<u64>,
-    ) -> Option<u64> {
-        crate::sim::cell_kernel::nearest_eligible_in_order(
-            point,
-            self.substrate
-                .occupancy
-                .get(cell.0, cell.1)
-                .into_iter()
-                .flat_map(|list| list.iter_layer(layer))
-                .filter_map(|entry| self.substrate.entities.get(entry.entity_id))
-                .filter(|entity| Some(entity.stable_id()) != exclude)
-                .map(|entity| {
-                    let [x, y] = crate::sim::movement::ground_pose::object_center_xy(entity);
-                    (
-                        entity.stable_id(),
-                        true,
-                        crate::sim::cell_kernel::CellQueryPoint { x, y },
-                    )
-                }),
-        )
-    }
+/// [`Self::nearest_cell_object`] from the caller's sub-point `point`.
+pub(crate) fn nearest_cell_object_from(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    cell: (u16, u16),
+    point: crate::sim::cell_kernel::CellQueryPoint,
+    layer: crate::sim::movement::locomotor::MovementLayer,
+    exclude: Option<u64>,
+) -> Option<u64> {
+    crate::sim::cell_kernel::nearest_eligible_in_order(
+        point,
+        occupancy
+            .get(cell.0, cell.1)
+            .into_iter()
+            .flat_map(|list| list.iter_layer(layer))
+            .filter_map(|entry| entities.get(entry.entity_id))
+            .filter(|entity| Some(entity.stable_id()) != exclude)
+            .map(|entity| {
+                let [x, y] = crate::sim::movement::ground_pose::object_center_xy(entity);
+                (
+                    entity.stable_id(),
+                    true,
+                    crate::sim::cell_kernel::CellQueryPoint { x, y },
+                )
+            }),
+    )
 }
 
 /// Shared cell-center arithmetic, including CellStruct-to-Coord642740.

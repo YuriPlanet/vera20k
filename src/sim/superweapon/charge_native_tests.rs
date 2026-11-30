@@ -179,7 +179,16 @@ fn grant_percentage_hold_release_and_ai_match_original_histories() {
             let stage = row["stage"].as_str().unwrap();
             match stage {
                 "concrete_constructor" => {}
-                "grant" => grant_provided_supers(&mut sim, &rules, owner),
+                "grant" => grant_provided_supers(
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &sim.session,
+                    &sim.houses,
+                    &sim.power_states,
+                    &mut sim.super_weapons,
+                    &rules,
+                    owner,
+                ),
                 "execute129" => {
                     let changed = sim
                         .super_weapons

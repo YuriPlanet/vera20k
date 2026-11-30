@@ -2551,7 +2551,7 @@ fn retail_nonprimary_war_factory_self_click_queues_its_primary_selection() {
         .spawn_object_limbo_at_height("MTNK", "Americans", 0, 0, 0, 0, rules)
         .expect("actual retail tank for the existing producer query");
     assert_eq!(
-        crate::sim::production::object_find_factory(&sim, rules, product, false, false),
+        sim.object_find_factory(rules, product, false, false),
         Some(first),
         "automatic initialization must preserve the first primary; without one FindFactory returns the last eligible building"
     );

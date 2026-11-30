@@ -9,6 +9,7 @@ use crate::sim::projectile::{
 };
 use crate::sim::snapshot::{GameSnapshot, SnapshotRestoreError};
 use crate::sim::world::ObjectAiCtx;
+use crate::sim::world::building_operational_state;
 
 struct Fixture {
     sim: Simulation,
@@ -186,7 +187,10 @@ fn retail_electric_assault_enables_the_coils_overpowered_weapon() {
         object,
         &combat_weapon::attacker_facts(coil, object),
         Some(&TargetKind::Entity(target)),
-        &f.sim,
+        &f.sim.substrate.entities,
+        &f.sim.terrain_objects,
+        f.sim.overlay_grid.as_ref(),
+        f.sim.session.binary_frame(),
         &f.sim.interner,
         f.sim.resolved_terrain.as_ref(),
         Some(&f.sim.house_alliances),
@@ -307,7 +311,14 @@ fn operational_power_and_overpowered_weapon_use_different_thresholds() {
             f.hit(f.troopers[i], f.coil);
         }
         assert_eq!(
-            f.sim.building_operational_state(f.coil, &f.rules),
+            building_operational_state(
+                &f.sim.substrate.entities,
+                &f.sim.interner,
+                &f.sim.power_states,
+                f.sim.session.binary_frame(),
+                f.coil,
+                &f.rules
+            ),
             Some(operational)
         );
         crate::sim::world::Simulation::update_tesla_charge(
@@ -349,12 +360,26 @@ fn two_retained_chargers_bypass_the_buildings_offline_latch() {
     );
     f.hit(f.troopers[0], f.coil);
     assert_eq!(
-        f.sim.building_operational_state(f.coil, &f.rules),
+        building_operational_state(
+            &f.sim.substrate.entities,
+            &f.sim.interner,
+            &f.sim.power_states,
+            f.sim.session.binary_frame(),
+            f.coil,
+            &f.rules
+        ),
         Some(false)
     );
     f.hit(f.troopers[1], f.coil);
     assert_eq!(
-        f.sim.building_operational_state(f.coil, &f.rules),
+        building_operational_state(
+            &f.sim.substrate.entities,
+            &f.sim.interner,
+            &f.sim.power_states,
+            f.sim.session.binary_frame(),
+            f.coil,
+            &f.rules
+        ),
         Some(true)
     );
 }
@@ -892,7 +917,14 @@ fn retail_fireat_charges_low_power_coil_and_pruning_disables_it_again() {
         "real SHK FireAt routes Inviso into ElectricAssault"
     );
     assert_eq!(
-        f.sim.building_operational_state(f.coil, &f.rules),
+        building_operational_state(
+            &f.sim.substrate.entities,
+            &f.sim.interner,
+            &f.sim.power_states,
+            f.sim.session.binary_frame(),
+            f.coil,
+            &f.rules
+        ),
         Some(true)
     );
     crate::sim::world::Simulation::update_tesla_charge(
@@ -908,7 +940,14 @@ fn retail_fireat_charges_low_power_coil_and_pruning_disables_it_again() {
     );
     f.assign(f.troopers[0], None);
     assert_eq!(
-        f.sim.building_operational_state(f.coil, &f.rules),
+        building_operational_state(
+            &f.sim.substrate.entities,
+            &f.sim.interner,
+            &f.sim.power_states,
+            f.sim.session.binary_frame(),
+            f.coil,
+            &f.rules
+        ),
         Some(true),
         "retained list is sampled before its later prune"
     );
@@ -920,7 +959,14 @@ fn retail_fireat_charges_low_power_coil_and_pruning_disables_it_again() {
         &f.rules,
     );
     assert_eq!(
-        f.sim.building_operational_state(f.coil, &f.rules),
+        building_operational_state(
+            &f.sim.substrate.entities,
+            &f.sim.interner,
+            &f.sim.power_states,
+            f.sim.session.binary_frame(),
+            f.coil,
+            &f.rules
+        ),
         Some(false)
     );
 }

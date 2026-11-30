@@ -109,7 +109,8 @@ fn fire_at_uses_house_firepower_before_the_existing_native_fold() {
         );
         snap.veterancy = 0;
         let actual = super::fireat_damage(
-            &sim,
+            &sim.substrate.entities,
+            &sim.houses,
             &rules,
             &snap,
             rules.object("MTNK").unwrap(),
@@ -139,7 +140,16 @@ fn threat_estimate_uses_the_attacking_house_firepower() {
     .unwrap();
     let (sim, rules) = scene(row["input"]["weapon_damage"].as_i64().unwrap() as i32, bits);
     assert_eq!(
-        super::super::estimated_damage_on(&sim, &rules, 1, 2, rules.weapon("Gun").unwrap()),
+        super::super::estimated_damage_on(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            &rules,
+            1,
+            2,
+            rules.weapon("Gun").unwrap()
+        ),
         row["result_i32"].as_i64().unwrap() as i32
     );
 }

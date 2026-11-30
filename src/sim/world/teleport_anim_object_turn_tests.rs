@@ -7,11 +7,20 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::art_data::ArtRegistry;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::locomotor_type::LocomotorKind;
+use crate::sim::cell_neighbors::foot_neighbors_after_unlimbo;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::house_threat::spatial_threat_after_unlimbo;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::teleport_movement::{TeleportPhase, TeleportState};
 use crate::sim::world::FrameEffects;
 use crate::sim::world::common_raw_test_terrain_cell;
+use crate::sim::world::lifecycle::lose_projectile_targets;
+use crate::sim::world::sim_object_admission::admit_projectile;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
+use crate::sim::world::sim_state_access::retain_process_state_for_load;
+use crate::sim::world::sim_state_access::rng_state;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_state_access::set_next_stable_object_id_for_test;
 use crate::util::save_codec;
 
 fn rules(bind_warp_art: bool) -> RuleSet {
@@ -45,27 +54,53 @@ fn install_destination_cells(sim: &mut Simulation, rules: &RuleSet) {
         .semantics_for_land_type(crate::rules::terrain_rules::LandType::Clear.as_index())
         .unwrap()
         .speed_costs;
-    sim.install_resolved_terrain_for_new_map(ResolvedTerrainGrid::from_cells(
-        32,
-        32,
-        (0..32)
-            .flat_map(|y| {
-                (0..32).map(move |x| crate::map::resolved_terrain::ResolvedTerrainCell {
-                    speed_costs,
-                    base_speed_costs: speed_costs,
-                    ..common_raw_test_terrain_cell(x, y, 2, false)
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        ResolvedTerrainGrid::from_cells(
+            32,
+            32,
+            (0..32)
+                .flat_map(|y| {
+                    (0..32).map(move |x| crate::map::resolved_terrain::ResolvedTerrainCell {
+                        speed_costs,
+                        base_speed_costs: speed_costs,
+                        ..common_raw_test_terrain_cell(x, y, 2, false)
+                    })
                 })
-            })
-            .collect(),
-    ));
+                .collect(),
+        ),
+    );
     *sim.playfield_bounds = Some(
         crate::map::playfield::PlayfieldBounds::from_normalized_local_size(32, -32, -32, 64, 64),
     );
     *sim.playfield_size_height = Some(32);
     // Reveal preceded map installation in relocating_owner. Finish the same
     // Techno threat/Foot neighbor producers as the existing object-turn fixture.
-    sim.spatial_threat_after_unlimbo(1, rules, None);
-    sim.foot_neighbors_after_unlimbo(1, rules);
+    spatial_threat_after_unlimbo(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.house_alliances,
+        &mut sim.houses,
+        sim.resolved_terrain.as_ref(),
+        1,
+        rules,
+        None,
+    );
+    foot_neighbors_after_unlimbo(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        1,
+        rules,
+    );
 }
 
 /// An infantryman on Teleport with a warp armed from cell 5,5.
@@ -119,7 +154,7 @@ fn relocating_owner(category: EntityCategory, type_name: &str, target: (u16, u16
         0,
     )));
     sim.substrate.entities.insert(entity);
-    sim.set_next_stable_object_id_for_test(2);
+    set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 2);
     assert!(matches!(
         sim.reveal(1),
         super::super::RevealOutcome::Revealed { .. }
@@ -247,7 +282,17 @@ fn teleport_target_loss_and_pointer_expiry_match_native_controls() {
                 .collect();
             allocated.extend([(0, 20), (511, 20)]);
             terrain.test_set_native_allocated_cells(&allocated);
-            sim.install_resolved_terrain_for_new_map(terrain);
+            install_resolved_terrain_for_new_map(
+                &mut sim.terrain_objects,
+                &mut sim.houses,
+                &mut sim.movement_pass_cache,
+                &mut sim.resolved_terrain,
+                &mut sim.shared_cell_dummy,
+                &mut sim.real_cell_bridge_flags_0x1180,
+                &mut sim.dynamic_terrain_cells,
+                &mut sim.ice_cracks,
+                terrain,
+            );
             let input = &row["input"];
             let xyz: [i32; 3] = serde_json::from_value(input["xyz"].clone()).unwrap();
             let entity = sim.substrate.entities.get_mut(1).unwrap();
@@ -261,7 +306,20 @@ fn teleport_target_loss_and_pointer_expiry_match_native_controls() {
                 .set_cell_marked_for_test(input["marked"].as_bool().unwrap());
             let mut shot = super::super::lifecycle_tests::gsi_05_02_projectile(1, None);
             shot.target = ProjectileTarget::Entity(1);
-            sim.admit_projectile(99, shot);
+            admit_projectile(
+                &mut sim.substrate,
+                &mut sim.terrain_objects,
+                &mut sim.lifecycle_outputs,
+                &mut sim.lifecycle_test_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                sim.resolved_terrain.as_ref(),
+                &sim.shared_cell_dummy,
+                sim.smudge_grid.as_ref(),
+                sim.session.binary_frame(),
+                99,
+                shot,
+            );
             let mut expected = sim.projectiles.get(99).unwrap().clone();
             expected.set_target_for_test(match row["target"]["kind"].as_str().unwrap() {
                 "none" => ProjectileTarget::None,
@@ -276,7 +334,19 @@ fn teleport_target_loss_and_pointer_expiry_match_native_controls() {
                 if expire {
                     sim.detach_all_pointer_expired(1, &rules, &mut FrameEffects::default());
                 } else {
-                    sim.lose_projectile_targets(1, &rules);
+                    lose_projectile_targets(
+                        &sim.substrate.entities,
+                        &sim.substrate.spotlights,
+                        &sim.substrate.particle_systems,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        *sim.object_placement_scope_depth,
+                        &mut sim.projectiles,
+                        sim.resolved_terrain.as_ref(),
+                        sim.smudge_grid.as_ref(),
+                        1,
+                        &rules,
+                    );
                 }
             };
             if input["scope"].as_bool().unwrap() {
@@ -343,7 +413,11 @@ fn retail_cmin_teleport_preserves_departure_cell_through_guidance_and_snapshot()
     )
     .with_installed_weapon(Some(sim.intern("MissileLauncher")));
     let bullet = FiredBullet::launched(
-        &sim,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
         &rules,
         100,
         RAD_NO_ATTACKER,
@@ -381,7 +455,15 @@ fn retail_cmin_teleport_preserves_departure_cell_through_guidance_and_snapshot()
     *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let saved = GameSnapshot::save(&sim, 0, 0, "teleport-target", 0);
     let mut restored = GameSnapshot::load(&saved).unwrap().sim;
-    restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
+    retain_process_state_for_load(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.session,
+        &mut restored.main_rng,
+        &mut restored.mapgen_rng,
+        &mut restored.resolved_terrain,
+        &mut restored.shared_cell_dummy,
+        crate::sim::world::SnapshotProcessState::Live(&sim),
+    );
     *restored.resolved_terrain = (*sim.resolved_terrain).clone();
     restored.restore_after_snapshot_load().unwrap();
     // Bullet Load46AE9C..46AEB0 deliberately restarts the arm timer at zero.
@@ -439,7 +521,16 @@ fn teleport_object_turn_moves_retained_foot_neighbor_counts() {
     // This component fixture's Reveal preceded map installation. Complete its
     // admitted Unlimbo's map-dependent producers in native order before the
     // object turn: Techno6F6EDE threat, then Foot4D72xx neighbor counters.
-    sim.spatial_threat_after_unlimbo(1, &rules, None);
+    spatial_threat_after_unlimbo(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.house_alliances,
+        &mut sim.houses,
+        sim.resolved_terrain.as_ref(),
+        1,
+        &rules,
+        None,
+    );
     assert!(
         sim.substrate
             .entities
@@ -448,7 +539,14 @@ fn teleport_object_turn_moves_retained_foot_neighbor_counts() {
             .cached_spatial_threat()
             .is_some()
     );
-    sim.foot_neighbors_after_unlimbo(1, &rules);
+    foot_neighbors_after_unlimbo(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        1,
+        &rules,
+    );
     sim.advance_live_object_turn(1, &rules, &mut techno_ai::ObjectAiCtx::default())
         .unwrap();
     let plane = sim
@@ -687,7 +785,7 @@ fn restoration_callbacks_forward_overlay_inputs_before_any_destination_write() {
     let before = (
         save_codec::serialize(sim.substrate.entities.get(1).unwrap()).unwrap(),
         save_codec::serialize(&sim.substrate.raw_cell_occupation).unwrap(),
-        sim.rng_state(),
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
     );
 
     let result =
@@ -700,7 +798,7 @@ fn restoration_callbacks_forward_overlay_inputs_before_any_destination_write() {
         (
             save_codec::serialize(sim.substrate.entities.get(1).unwrap()).unwrap(),
             save_codec::serialize(&sim.substrate.raw_cell_occupation).unwrap(),
-            sim.rng_state(),
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
         ),
         before,
         "unavailable inputs refuse before the Restore transaction"

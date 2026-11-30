@@ -8,6 +8,15 @@ use crate::sim::intern::InternedId;
 use crate::sim::world::Simulation;
 
 use super::UninitContext;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::vision::FogState;
+use crate::sim::world::FrameContinuation;
+use crate::sim::world::lifecycle::object_placement_scope_active;
+use crate::sim::world::master_frame::pending_network_wait;
+use crate::sim::world::shroud_refresh::network_player_maps;
 
 impl Simulation {
     /// Building440E5C..440E7C, after registration: owner50B730 alone
@@ -36,32 +45,34 @@ impl Simulation {
             self.discover_techno(id, owner, context);
         }
     }
+}
 
-    /// Each native network process compares one PlayerPtr. VERA represents
-    /// every admitted human's map, so use the same immutable human House order
-    /// for its compact discovery history. Human identity is fixed before map
-    /// objects are constructed; ownership changes never reclassify this order.
-    fn network_discovery_view_bit(&self, viewer: InternedId) -> Option<u32> {
-        if !self.session.execution_topology().is_lockstep()
-            || !self
-                .houses
-                .get(&viewer)
-                .is_some_and(|house| house.is_human())
-        {
-            return None;
-        }
-        let ordinal = self
-            .houses
-            .in_order()
-            .filter(|house| house.is_human())
-            .position(|house| house.name() == viewer)?;
-        Some(
-            1_u32
-                .checked_shl(ordinal as u32)
-                .expect("admitted network human count fits the30-player discovery mask"),
-        )
+/// Each native network process compares one PlayerPtr. VERA represents
+/// every admitted human's map, so use the same immutable human House order
+/// for its compact discovery history. Human identity is fixed before map
+/// objects are constructed; ownership changes never reclassify this order.
+fn network_discovery_view_bit(
+    session: &ScenarioSession,
+    houses: &Houses,
+    viewer: InternedId,
+) -> Option<u32> {
+    if !session.execution_topology().is_lockstep()
+        || !houses.get(&viewer).is_some_and(|house| house.is_human())
+    {
+        return None;
     }
+    let ordinal = houses
+        .in_order()
+        .filter(|house| house.is_human())
+        .position(|house| house.name() == viewer)?;
+    Some(
+        1_u32
+            .checked_shl(ordinal as u32)
+            .expect("admitted network human count fits the30-player discovery mask"),
+    )
+}
 
+impl Simulation {
     /// VERA watching (docs/Networking.md "Watching"): this world plays a
     /// match its game watches. It stands in the followed player's seat for
     /// that player's view, sidebar and sounds, or shows the observer's
@@ -69,9 +80,21 @@ impl Simulation {
     /// game's. The app installs it once the match's live session says this
     /// game watches, before the world's first frame.
     pub fn install_watcher(&mut self) {
-        self.session.install_watcher();
+        install_watcher(&mut self.session)
     }
+}
 
+/// VERA watching (docs/Networking.md "Watching"): this world plays a
+/// match its game watches. It stands in the followed player's seat for
+/// that player's view, sidebar and sounds, or shows the observer's
+/// sidebar there, but sends nothing, so every command record is another
+/// game's. The app installs it once the match's live session says this
+/// game watches, before the world's first frame.
+pub fn install_watcher(session: &mut ScenarioSession) {
+    session.install_watcher();
+}
+
+impl Simulation {
     /// VERA watching: a watcher's world follows another human, or the one it
     /// kept while it showed the observer's sidebar ([`Self::observe`]).
     /// Online, the current House selects only this process's view and
@@ -82,124 +105,180 @@ impl Simulation {
     /// peer keeps. Refused offline and for a House that is no human player's,
     /// and when the view may not change (`watcher_view_may_change`).
     pub fn follow_house(&mut self, owner: InternedId) -> bool {
-        let Some(view) = self.network_discovery_view_bit(owner) else {
-            return false;
-        };
-        let current = self.session.current_house();
-        if !self.watcher_view_may_change()
-            || (current == Some(owner) && !self.session.watcher_observes())
-        {
-            return false;
-        }
-        self.session.show_observer_sidebar(false);
-        if current == Some(owner) {
-            return true;
-        }
-        for (house, controlled) in [(current, false), (Some(owner), true)] {
-            if let Some(house) = house.and_then(|house| self.houses.get_mut(&house)) {
-                house.assign_player_control(controlled);
-            }
-        }
-        self.session.install_current_house(Some(owner));
-        for entity in self.substrate.entities.values_mut() {
-            let owned = entity.owner() == owner;
-            entity.seldom.discovery.follow_view(owned, view);
-        }
-        true
+        follow_house(
+            &mut self.substrate.entities,
+            &mut self.session,
+            &mut self.houses,
+            &self.frame_continuation,
+            owner,
+        )
     }
+}
 
+/// VERA watching: a watcher's world follows another human, or the one it
+/// kept while it showed the observer's sidebar ([`Self::observe`]).
+/// Online, the current House selects only this process's view and
+/// result, since every peer holds a different one (see
+/// `shared_owned_by_current_house`), and PlayerControl only its EVA and
+/// score lines (unhashed online), so following moves those and rebuilds
+/// just the objects' owner and discovery bytes, from the history every
+/// peer keeps. Refused offline and for a House that is no human player's,
+/// and when the view may not change (`watcher_view_may_change`).
+pub fn follow_house(
+    entities: &mut EntityStore,
+    session: &mut ScenarioSession,
+    houses: &mut Houses,
+    frame_continuation_slot: &Option<FrameContinuation>,
+    owner: InternedId,
+) -> bool {
+    let Some(view) = network_discovery_view_bit(&*session, &*houses, owner) else {
+        return false;
+    };
+    let current = session.current_house();
+    if !watcher_view_may_change(&*session, frame_continuation_slot)
+        || (current == Some(owner) && !session.watcher_observes())
+    {
+        return false;
+    }
+    session.show_observer_sidebar(false);
+    if current == Some(owner) {
+        return true;
+    }
+    for (house, controlled) in [(current, false), (Some(owner), true)] {
+        if let Some(house) = house.and_then(|house| houses.get_mut(&house)) {
+            house.assign_player_control(controlled);
+        }
+    }
+    session.install_current_house(Some(owner));
+    for entity in entities.values_mut() {
+        let owned = entity.owner() == owner;
+        entity.seldom.discovery.follow_view(owned, view);
+    }
+    true
+}
+
+impl Simulation {
     /// VERA watching: the watcher shows the observer's sidebar, Tab's stop
     /// after the last player (`ScenarioSession::watcher_observes`). Its world
     /// keeps the House it last followed, and with it that player's sounds,
     /// radar and result, so nothing else changes. Refused while it already
     /// shows it and when the view may not change.
     pub fn observe(&mut self) -> bool {
-        if !self.watcher_view_may_change() || self.session.watcher_observes() {
-            return false;
-        }
-        self.session.show_observer_sidebar(true);
-        true
+        observe(&mut self.session, &self.frame_continuation)
     }
+}
 
-    /// Whether a watcher's view may change now: never for a player, once this
-    /// process's result is on its way, or in a frame stopped by a failure. A
-    /// frame waiting on the stream has run its logic, and a watcher's command
-    /// tail reads no current House, so it changes then as between frames.
-    fn watcher_view_may_change(&self) -> bool {
-        self.session.watcher()
-            && self.session.outcome_request().is_none()
-            && (self.frame_continuation.is_none() || self.pending_network_wait())
+/// VERA watching: the watcher shows the observer's sidebar, Tab's stop
+/// after the last player (`ScenarioSession::watcher_observes`). Its world
+/// keeps the House it last followed, and with it that player's sounds,
+/// radar and result, so nothing else changes. Refused while it already
+/// shows it and when the view may not change.
+pub fn observe(
+    session: &mut ScenarioSession,
+    frame_continuation_slot: &Option<FrameContinuation>,
+) -> bool {
+    if !watcher_view_may_change(&*session, frame_continuation_slot) || session.watcher_observes() {
+        return false;
     }
+    session.show_observer_sidebar(true);
+    true
+}
 
-    /// `+0x41A` as a decision every peer shares reads it: VisualCharacter's
-    /// (`0x00703860`) answer for an `Invisible=` object in the cloak tick,
-    /// GetFireError and the Behind indicator. VERA network adaptation, as
-    /// HasOccurred53's: PlayerPtr differs per client, so in a network game no
-    /// shared decision sees the current house own the object. Drawing reads
-    /// the actual byte.
-    /// RESIDUAL: online, an invisible object's owner gets what other players
-    /// natively got. A player's hidden `InvisibleInGame=` lamp post takes no
-    /// BEHIND anim, and the owner's force-fire on it, unsensed, is Cant; only
-    /// maps that give a player a lamp post reach these. An owned `Invisible=`
-    /// cloaker (no retail type) finishes cloaking at once and never finishes
-    /// uncloaking.
-    pub(crate) fn shared_owned_by_current_house(&self, entity: &GameEntity) -> bool {
-        !self.session.execution_topology().is_lockstep()
-            && entity.seldom.discovery.owned_by_current_house()
+/// Whether a watcher's view may change now: never for a player, once this
+/// process's result is on its way, or in a frame stopped by a failure. A
+/// frame waiting on the stream has run its logic, and a watcher's command
+/// tail reads no current House, so it changes then as between frames.
+fn watcher_view_may_change(
+    session: &ScenarioSession,
+    frame_continuation_slot: &Option<FrameContinuation>,
+) -> bool {
+    session.watcher()
+        && session.outcome_request().is_none()
+        && (frame_continuation_slot.as_ref().is_none()
+            || pending_network_wait(frame_continuation_slot))
+}
+
+/// `+0x41A` as a decision every peer shares reads it: VisualCharacter's
+/// (`0x00703860`) answer for an `Invisible=` object in the cloak tick,
+/// GetFireError and the Behind indicator. VERA network adaptation, as
+/// HasOccurred53's: PlayerPtr differs per client, so in a network game no
+/// shared decision sees the current house own the object. Drawing reads
+/// the actual byte.
+/// RESIDUAL: online, an invisible object's owner gets what other players
+/// natively got. A player's hidden `InvisibleInGame=` lamp post takes no
+/// BEHIND anim, and the owner's force-fire on it, unsensed, is Cant; only
+/// maps that give a player a lamp post reach these. An owned `Invisible=`
+/// cloaker (no retail type) finishes cloaking at once and never finishes
+/// uncloaking.
+pub(crate) fn shared_owned_by_current_house(
+    session: &ScenarioSession,
+    entity: &GameEntity,
+) -> bool {
+    !session.execution_topology().is_lockstep() && entity.seldom.discovery.owned_by_current_house()
+}
+
+/// Retained discovery for a specified logical map, rather than this
+/// process's presentation cache. All shared sight/arrival consumers use it.
+pub(crate) fn techno_discovered_by_viewer(
+    entities: &EntityStore,
+    session: &ScenarioSession,
+    houses: &Houses,
+    id: u64,
+    viewer: InternedId,
+) -> bool {
+    let Some(entity) = entities.get(id) else {
+        return false;
+    };
+    if session.execution_topology().is_lockstep() {
+        network_discovery_view_bit(session, houses, viewer)
+            .map_or(entity.seldom.discovery.network_other_discovery, |bit| {
+                entity.seldom.discovery.network_human_discovery & bit != 0
+            })
+    } else if session.current_house() == Some(viewer) {
+        entity.seldom.discovery.discovered_by_current_house
+    } else {
+        entity.seldom.discovery.discovered_by_other_house
     }
+}
 
-    /// Retained discovery for a specified logical map, rather than this
-    /// process's presentation cache. All shared sight/arrival consumers use it.
-    pub(crate) fn techno_discovered_by_viewer(&self, id: u64, viewer: InternedId) -> bool {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        if self.session.execution_topology().is_lockstep() {
-            self.network_discovery_view_bit(viewer)
-                .map_or(entity.seldom.discovery.network_other_discovery, |bit| {
-                    entity.seldom.discovery.network_human_discovery & bit != 0
-                })
-        } else if self.session.current_house() == Some(viewer) {
-            entity.seldom.discovery.discovered_by_current_house
-        } else {
-            entity.seldom.discovery.discovered_by_other_house
-        }
+/// TechnoClass virtual+4A0 (`0x0070D990`), shared by all represented
+/// subclasses: its campaign-only prelude (`70D997..70D9C6`) promotes
+/// +41B when MapClass::IsShrouded586360 at GetCoords is false. Source:
+/// original gamemd instructions. Unlike DiscoveredBy6F4960 this stores
+/// only the history byte: no Tag, House dirty write, RNG, timer or detach.
+/// A mapless/current-player-less component fixture has no Map receiver.
+pub(crate) fn update_techno_discovery_from_shroud(
+    entities: &mut EntityStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+) {
+    if !session.uses_local_player_shroud() {
+        return;
     }
-
-    /// TechnoClass virtual+4A0 (`0x0070D990`), shared by all represented
-    /// subclasses: its campaign-only prelude (`70D997..70D9C6`) promotes
-    /// +41B when MapClass::IsShrouded586360 at GetCoords is false. Source:
-    /// original gamemd instructions. Unlike DiscoveredBy6F4960 this stores
-    /// only the history byte: no Tag, House dirty write, RNG, timer or detach.
-    /// A mapless/current-player-less component fixture has no Map receiver.
-    pub(crate) fn update_techno_discovery_from_shroud(&mut self, id: u64) {
-        if !self.session.uses_local_player_shroud() {
-            return;
-        }
-        let (Some(player), Some(terrain)) =
-            (self.session.current_house(), self.resolved_terrain.as_ref())
-        else {
-            return;
-        };
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        if entity.seldom.discovery.discovered_by_current_house {
-            return;
-        }
-        let coords = crate::sim::movement::ground_pose::object_get_coords(entity, Some(terrain));
-        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-        if !crate::sim::vision::point_is_shrouded(&self.fog, &cells, player, coords) {
-            self.substrate
-                .entities
-                .get_mut(id)
-                .expect("queried Techno remains stored")
-                .seldom
-                .discovery
-                .discovered_by_current_house = true;
-        }
+    let (Some(player), Some(terrain)) = (session.current_house(), resolved_terrain) else {
+        return;
+    };
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    if entity.seldom.discovery.discovered_by_current_house {
+        return;
     }
+    let coords = crate::sim::movement::ground_pose::object_get_coords(entity, Some(terrain));
+    let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+    if !crate::sim::vision::point_is_shrouded(fog, &cells, player, coords) {
+        entities
+            .get_mut(id)
+            .expect("queried Techno remains stored")
+            .seldom
+            .discovery
+            .discovered_by_current_house = true;
+    }
+}
 
+impl Simulation {
     /// Shared TechnoDiscovered6F4960, called by CellAddContent47E9DC with
     /// PlayerPtr and FootUnlimbo4D722F with the object's owner. The queried
     /// House50B730 is the VIEWER; dirty flags and the1F4 notification belong
@@ -224,7 +303,7 @@ impl Simulation {
         //takes the ordinary other-house arm when no local player is bound.
         let actual_current = Some(viewer) == self.session.current_house();
         let network = self.session.execution_topology().is_lockstep();
-        let network_view = self.network_discovery_view_bit(viewer);
+        let network_view = network_discovery_view_bit(&self.session, &self.houses, viewer);
         let current = if network {
             network_view.is_some()
         } else {
@@ -234,7 +313,7 @@ impl Simulation {
         let actual_view = self
             .session
             .current_house()
-            .and_then(|view| self.network_discovery_view_bit(view));
+            .and_then(|view| network_discovery_view_bit(&self.session, &self.houses, view));
         let seen = if admitted_network_views != 0 {
             history.network_human_discovery & admitted_network_views == admitted_network_views
         } else if network {
@@ -309,7 +388,7 @@ impl Simulation {
             //its next own health sample, through this independent writer.
             Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, true);
             if !owned {
-                if !self.object_placement_scope_active() {
+                if !object_placement_scope_active(*self.object_placement_scope_depth) {
                     //6F4A03..6F4A18: the attachment owner resolves the Tag,
                     // including an Event48-only chain's no-match traversal.
                     self.dispatch_object_tag_event(
@@ -393,7 +472,7 @@ impl Simulation {
         //discovery admits, outside ScenarioInit, before Grand_Opening.
         //This shares House's field owner with Record_Last_Built4FB6B0 and
         //does not score a produced object. Executed: --build-type-events.
-        if !self.object_placement_scope_active() {
+        if !object_placement_scope_active(*self.object_placement_scope_depth) {
             let type_id = self.interner.resolve(entity.type_ref());
             let type_index = context
                 .rules()
@@ -432,7 +511,7 @@ impl Simulation {
             self.grand_opening(
                 id,
                 false,
-                self.object_placement_scope_active(),
+                object_placement_scope_active(*self.object_placement_scope_depth),
                 context.rules(),
                 context.registry(),
                 context.effects(),
@@ -461,9 +540,16 @@ impl Simulation {
                 return;
             };
             // Usually empty, and then no list is allocated.
-            let fresh: Vec<_> = self
-                .network_player_maps()
-                .filter(|&viewer| !self.techno_discovered_by_viewer(id, viewer))
+            let fresh: Vec<_> = network_player_maps(&self.houses)
+                .filter(|&viewer| {
+                    !techno_discovered_by_viewer(
+                        &self.substrate.entities,
+                        &self.session,
+                        &self.houses,
+                        id,
+                        viewer,
+                    )
+                })
                 .collect();
             let Some(viewer) = fresh
                 .iter()
@@ -474,8 +560,7 @@ impl Simulation {
                 return;
             };
             let mask = fresh.into_iter().fold(0, |mask, viewer| {
-                mask | self
-                    .network_discovery_view_bit(viewer)
+                mask | network_discovery_view_bit(&self.session, &self.houses, viewer)
                     .expect("represented human")
             });
             // Each call has one shared gameplay receiver. Its represented

@@ -64,14 +64,23 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::DriveCoord;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::occupancy::{CellListInsertion, OBJECT_OCCUPATION_BIT};
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::world::FrameEffects;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::LifecycleTestEvent;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
+use crate::sim::world::StructureNavigationCells;
+use crate::sim::world::gated::LifecycleTestEvents;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::lifecycle::reveal::trace_lifecycle_for_test;
+use crate::sim::world::recalculate_track_cell;
 use std::sync::Arc;
 
 /// The spot an infantryman holds in its cell (0–4), which Mark puts into the
@@ -276,7 +285,20 @@ impl Simulation {
             return false;
         }
         self.techno_mark_after_object(id, rules, frame_effects);
-        self.foot_pick_up(id, rules, registry, recalc);
+        foot_pick_up(
+            self.playfield_bounds(),
+            &mut self.substrate,
+            &mut self.lifecycle_test_events,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            &mut self.overlay_grid,
+            id,
+            rules,
+            registry,
+            recalc,
+        );
         true
     }
 
@@ -310,43 +332,70 @@ impl Simulation {
         }
         answer
     }
+}
 
-    /// `MapClass::Pick_Up` (`0x005687F0`) of a Foot: at the Cell and on the
-    /// OnBridge list [`Self::foot_mark_cell`] picks, RemoveContent
-    /// (`0x0047EA90`) unlinks it and runs its raw receiver tail, then Recalc.
-    /// Mark(UP) runs it after clearing +0x74; the Aircraft Unload ejection
-    /// calls it directly (`0x0041552E`).
-    pub(crate) fn foot_pick_up(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        recalc: bool,
+/// `MapClass::Pick_Up` (`0x005687F0`) of a Foot: at the Cell and on the
+/// OnBridge list [`Self::foot_mark_cell`] picks, RemoveContent
+/// (`0x0047EA90`) unlinks it and runs its raw receiver tail, then Recalc.
+/// Mark(UP) runs it after clearing +0x74; the Aircraft Unload ejection
+/// calls it directly (`0x0041552E`).
+pub(crate) fn foot_pick_up(
+    playfield_bounds: Option<PlayfieldBounds>,
+    substrate: &mut ObjectSubstrate,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &StructureNavigationCells,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    overlay_grid: &mut Option<OverlayGrid>,
+    id: u64,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+    recalc: bool,
+) {
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _ = lifecycle_test_events;
+    let Some((cell, layer)) = foot_mark_cell(&substrate.entities, resolved_terrain.as_ref(), id)
+    else {
+        return;
+    };
+    substrate
+        .occupancy
+        .remove_on_layer(cell.0, cell.1, id, layer);
+    #[cfg(any(test, feature = "test-support"))]
+    trace_lifecycle_for_test(
+        &mut *lifecycle_test_events,
+        LifecycleTestEvent::RawOccupationListUnlinked,
+    );
+    if Simulation::foot_mark_raw(
+        &mut *substrate,
+        &*path_grid_slot,
+        &*resolved_terrain,
+        id,
+        false,
+        rules.ares_form(),
     ) {
-        let Some((cell, layer)) = self.foot_mark_cell(id) else {
-            return;
-        };
-        self.substrate
-            .occupancy
-            .remove_on_layer(cell.0, cell.1, id, layer);
         #[cfg(any(test, feature = "test-support"))]
-        self.trace_lifecycle_for_test(LifecycleTestEvent::RawOccupationListUnlinked);
-        if Self::foot_mark_raw(
-            &mut self.substrate,
-            &self.path_grid,
-            &self.resolved_terrain,
-            id,
-            false,
-            rules.ares_form(),
-        ) {
-            #[cfg(any(test, feature = "test-support"))]
-            self.trace_lifecycle_for_test(LifecycleTestEvent::RawOccupationCleared);
-        }
-        if recalc {
-            self.recalculate_track_cell(cell, registry);
-        }
+        trace_lifecycle_for_test(
+            &mut *lifecycle_test_events,
+            LifecycleTestEvent::RawOccupationCleared,
+        );
     }
+    if recalc {
+        recalculate_track_cell(
+            playfield_bounds,
+            &mut *zone_grid_slot,
+            &mut *path_grid_slot,
+            structure_navigation_cells,
+            &mut *resolved_terrain,
+            &mut *overlay_grid,
+            cell,
+            registry,
+        );
+    }
+}
 
+impl Simulation {
     pub(crate) fn foot_mark_put(
         &mut self,
         id: u64,
@@ -411,7 +460,9 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
         recalc: bool,
     ) {
-        let Some((cell, layer)) = self.foot_mark_cell(id) else {
+        let Some((cell, layer)) =
+            foot_mark_cell(&self.substrate.entities, self.resolved_terrain.as_ref(), id)
+        else {
             return;
         };
         let (sub_cell, insertion) = {
@@ -447,66 +498,74 @@ impl Simulation {
             self.recalculate_track_cell(cell, registry);
         }
     }
+}
 
-    /// The Cell Pick_Up/Place_Down address and the OnBridge list, or `None`
-    /// when the layer query (`0x004D37A6`) is not Ground or the Location's
-    /// Cell is not a real one (`0x00568471..0x0056848E`).
-    pub(crate) fn foot_mark_cell(&self, id: u64) -> Option<((u16, u16), MovementLayer)> {
-        let entity = self.substrate.entities.get(id)?;
-        let layer = crate::sim::occupancy::cell_list_layer_for_entity(
-            entity,
-            self.resolved_terrain.as_ref(),
-        )?;
-        let cell = (entity.position.rx(), entity.position.ry());
-        if self.resolved_terrain.as_ref().is_some_and(|terrain| {
-            terrain
-                .native_fixed_cell_index(cell.0 as i16, cell.1 as i16)
-                .is_none()
-        }) {
-            return None;
-        }
-        Some((cell, layer))
+/// The Cell Pick_Up/Place_Down address and the OnBridge list, or `None`
+/// when the layer query (`0x004D37A6`) is not Ground or the Location's
+/// Cell is not a real one (`0x00568471..0x0056848E`).
+pub(crate) fn foot_mark_cell(
+    entities: &EntityStore,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+) -> Option<((u16, u16), MovementLayer)> {
+    let entity = entities.get(id)?;
+    let layer = crate::sim::occupancy::cell_list_layer_for_entity(entity, resolved_terrain)?;
+    let cell = (entity.position.rx(), entity.position.ry());
+    if resolved_terrain.is_some_and(|terrain| {
+        terrain
+            .native_fixed_cell_index(cell.0 as i16, cell.1 as i16)
+            .is_none()
+    }) {
+        return None;
     }
+    Some((cell, layer))
+}
 
-    /// The raw (Cell, plane) pairs whose vehicle bit Mark(UP) clears for the
-    /// Unit `id` ([`Self::foot_mark_remove`]), read without clearing them:
-    /// once Mark(UP) admits it and [`Self::foot_pick_up`] finds its Cell,
-    /// [`Self::foot_mark_raw`] clears the plane its Location picks, and the
-    /// plane its last mark chose where Ares recorded one
-    /// ([`Self::track_raw_mark_at`]).
-    pub(crate) fn unit_mark_up_raw_cleared(&self, id: u64) -> Vec<((u16, u16), MovementLayer)> {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return Vec::new();
+/// The raw (Cell, plane) pairs whose vehicle bit Mark(UP) clears for the
+/// Unit `id` ([`Self::foot_mark_remove`]), read without clearing them:
+/// once Mark(UP) admits it and [`Self::foot_pick_up`] finds its Cell,
+/// [`Self::foot_mark_raw`] clears the plane its Location picks, and the
+/// plane its last mark chose where Ares recorded one
+/// ([`Self::track_raw_mark_at`]).
+pub(crate) fn unit_mark_up_raw_cleared(
+    entities: &EntityStore,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+) -> Vec<((u16, u16), MovementLayer)> {
+    let Some(entity) = entities.get(id) else {
+        return Vec::new();
+    };
+    if entity.category() != EntityCategory::Unit
+        || entity.lifecycle.in_limbo()
+        || !entity.lifecycle.cell_marked()
+        || !entity.foot_occupation_enabled()
+        || foot_mark_cell(entities, terrain, id).is_none()
+    {
+        return Vec::new();
+    }
+    let (at, layer) = raw_occupation_plane(
+        ground_pose::position_world_coord(&entity.position),
+        false,
+        terrain,
+        path_grid,
+    );
+    let mut cleared = vec![(at, layer)];
+    // Only Ares' raw mark records a plane; `None` leaves the stock list.
+    if let Some(deck) = entity.ares_alt_occupation() {
+        let last = if deck {
+            MovementLayer::Bridge
+        } else {
+            MovementLayer::Ground
         };
-        if entity.category() != EntityCategory::Unit
-            || entity.lifecycle.in_limbo()
-            || !entity.lifecycle.cell_marked()
-            || !entity.foot_occupation_enabled()
-            || self.foot_mark_cell(id).is_none()
-        {
-            return Vec::new();
+        if last != layer {
+            cleared.push((at, last));
         }
-        let (at, layer) = raw_occupation_plane(
-            ground_pose::position_world_coord(&entity.position),
-            false,
-            self.resolved_terrain.as_ref(),
-            self.path_grid.as_deref(),
-        );
-        let mut cleared = vec![(at, layer)];
-        // Only Ares' raw mark records a plane; `None` leaves the stock list.
-        if let Some(deck) = entity.ares_alt_occupation() {
-            let last = if deck {
-                MovementLayer::Bridge
-            } else {
-                MovementLayer::Ground
-            };
-            if last != layer {
-                cleared.push((at, last));
-            }
-        }
-        cleared
     }
+    cleared
+}
 
+impl Simulation {
     /// Remove/AddContent's receiver tail: Infantry returns first
     /// (`0x0047EAFE` / `0x0047E9EA`), then the Foot enable gates the object's
     /// vt+0xF4/+0xF0 on its stored Location. Whether a receiver ran.

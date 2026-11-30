@@ -1,8 +1,11 @@
 //! Builtin Ares WarheadExt+88 effects, with one TechnoExt+20 instance owner.
 //! Installed10058520/10058E00/100588E0/10042C30; see docs/ares-attach-effect.md.
 use super::GameEntity;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::InternedId;
+use crate::sim::world::DeferredDeleteQueue;
 use crate::util::native_x87::NativeF64Bits;
+pub(crate) use receiver::validate_attached_stats_after_restore;
 use std::hash::{Hash, Hasher};
 
 /// Native instance+0 holds the shared descriptor pointer, belonging either
@@ -323,7 +326,7 @@ mod tests {
         registry.bind_anim_frame_count_for_test("VISUAL", 4);
         rules.install_art_data(registry);
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-        sim.intern_rule_type_ids(&rules);
+        crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
         let target = sim
             .spawn_object("TOWER", "Russians", 10, 10, 0, &rules)
             .unwrap();
@@ -643,7 +646,17 @@ mod receiver {
                 );
                 return;
             }
-            let targets = self.ares_cell_spread_items(impact, warhead.cell_spread_f64, rules);
+            let targets = crate::sim::game_entity::emp::ares_cell_spread_items(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                impact,
+                warhead.cell_spread_f64,
+                rules,
+            );
             for target in targets {
                 let Some(victim) = self.substrate.entities.get(target) else {
                     continue;
@@ -828,7 +841,15 @@ mod receiver {
                 if let Some(old) = old {
                     self.destroy_anim_with_context(old, rules);
                 }
-                self.set_anim_owner_object(anim, Some(target), rules);
+                crate::sim::anim_class::set_anim_owner_object(
+                    &mut self.substrate,
+                    &self.interner,
+                    &mut self.terrain_objects,
+                    self.resolved_terrain.as_ref(),
+                    anim,
+                    Some(target),
+                    rules,
+                );
                 self.substrate.anims.get_mut(anim).unwrap().hold_loops();
                 if let Some(source) = source {
                     self.substrate.set_anim_owner_house(anim, source);
@@ -1095,45 +1116,49 @@ mod receiver {
                 victim.seldom.ares.attach_effects.entries.clear();
             }
         }
-
-        pub(crate) fn validate_attached_stats_after_restore(
-            &self,
-            rules: &RuleSet,
-        ) -> Result<(), (u64, &'static str)> {
-            for (id, victim) in self.substrate.entities.iter_sorted() {
-                // DTOR intentionally does not aggregate a retiring actor.
-                if self.substrate.pending_delete.contains_object(&id) {
-                    continue;
-                }
-                let expected = victim
-                    .attached_stats_from_entries(rules, &self.interner)
-                    .map_err(|reason| (id, reason))?;
-                if victim.firepower_multiplier() != expected.firepower {
-                    return Err((
-                        id,
-                        "saved attached firepower differs from its baseline and effects",
-                    ));
-                }
-                if victim.speed_multiplier() != expected.speed {
-                    return Err((
-                        id,
-                        "saved attached speed differs from its baseline and effects",
-                    ));
-                }
-                if victim.armor_multiplier() != expected.armor {
-                    return Err((
-                        id,
-                        "saved attached armor differs from its baseline and effects",
-                    ));
-                }
-                if victim.cloak_attached() != expected.cloak {
-                    return Err((id, "saved attached cloak ability differs from its effects"));
-                }
-                if victim.attached_rof_multiplier() != expected.rof {
-                    return Err((id, "saved attached ROF differs from its effects"));
-                }
-            }
-            Ok(())
-        }
     }
+
+    pub(crate) fn validate_attached_stats_after_restore(
+        entities: &EntityStore,
+        pending_delete: &DeferredDeleteQueue,
+        interner: &crate::sim::intern::StringInterner,
+        rules: &RuleSet,
+    ) -> Result<(), (u64, &'static str)> {
+        for (id, victim) in entities.iter_sorted() {
+            // DTOR intentionally does not aggregate a retiring actor.
+            if pending_delete.contains_object(&id) {
+                continue;
+            }
+            let expected = victim
+                .attached_stats_from_entries(rules, interner)
+                .map_err(|reason| (id, reason))?;
+            if victim.firepower_multiplier() != expected.firepower {
+                return Err((
+                    id,
+                    "saved attached firepower differs from its baseline and effects",
+                ));
+            }
+            if victim.speed_multiplier() != expected.speed {
+                return Err((
+                    id,
+                    "saved attached speed differs from its baseline and effects",
+                ));
+            }
+            if victim.armor_multiplier() != expected.armor {
+                return Err((
+                    id,
+                    "saved attached armor differs from its baseline and effects",
+                ));
+            }
+            if victim.cloak_attached() != expected.cloak {
+                return Err((id, "saved attached cloak ability differs from its effects"));
+            }
+            if victim.attached_rof_multiplier() != expected.rof {
+                return Err((id, "saved attached ROF differs from its effects"));
+            }
+        }
+        Ok(())
+    }
+
+    impl Simulation {}
 }

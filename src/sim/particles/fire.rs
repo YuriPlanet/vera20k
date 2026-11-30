@@ -22,14 +22,23 @@
 //! replayed in `fire_native_tests`.
 
 use super::Particle;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::particle_type::{ParticleBehavesLike, ParticleType, ParticleTypeId};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{
     EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags, TerrainDamageEvent,
 };
+use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::CellObjectMember;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::cell_objects;
+use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::particle_rng;
 use crate::sim::world::{Simulation, UninitContext};
 use crate::util::native_x87::{
     MaskedX87Chop53 as X87, MaskedX87Ordering, NativeF32Bits, NativeF64Bits, X87Chop53,
@@ -98,7 +107,12 @@ pub(super) struct FireHit {
 pub(super) trait FireWorld {
     fn owner(
         &mut self,
-        sim: &Simulation,
+        entities: &EntityStore,
+        voxel_anims: &VoxelAnimStore,
+        interner: &StringInterner,
+        terrain_objects: &TerrainObjectStore,
+        terrain: Option<&ResolvedTerrainGrid>,
+        binary_frame: u32,
         rules: &RuleSet,
         owner: Option<u64>,
     ) -> Option<OwnerFacts>;
@@ -110,7 +124,12 @@ pub(super) struct LiveFire<'a>(pub UninitContext<'a>);
 impl FireWorld for LiveFire<'_> {
     fn owner(
         &mut self,
-        sim: &Simulation,
+        entities: &EntityStore,
+        voxel_anims: &VoxelAnimStore,
+        interner: &StringInterner,
+        terrain_objects: &TerrainObjectStore,
+        resolved_terrain: Option<&ResolvedTerrainGrid>,
+        binary_frame: u32,
         rules: &RuleSet,
         owner: Option<u64>,
     ) -> Option<OwnerFacts> {
@@ -119,28 +138,38 @@ impl FireWorld for LiveFire<'_> {
         // 0x0062F9F8..0x0062FA0C: As_Techno on +0xE0. A VoxelAnim owner
         // (AttachedSystem=) is no Techno, so the caller ends spawning
         // (vt+0xF8, 0x0062FBC9) as for no owner.
-        let entity = sim.substrate.entities.get(owner?)?;
+        let entity = entities.get(owner?)?;
         let alive = entity.is_object_alive();
-        let frame = sim.session.binary_frame();
-        let terrain = sim.resolved_terrain.as_ref();
+        let frame = binary_frame;
+        let terrain = resolved_terrain;
         // 0x0062FA20 tests +0x2B4, which the killing hit already cleared.
         let sweep = entity
             .attack_target
             .target()
             .filter(|&target| {
                 alive
-                    && crate::sim::combat::target_present(Some(target), sim)
+                    && crate::sim::combat::target_present(Some(target), entities, terrain_objects)
                     && entity.body_facing.is_rotating(frame)
             })
             .and_then(|target| {
                 let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-                let target = target_get_coords(target, sim, cells.as_ref())?;
+                let target = target_get_coords(
+                    target,
+                    entities,
+                    voxel_anims,
+                    terrain_objects,
+                    cells.as_ref(),
+                )?;
                 let location = object_location(entity, terrain);
                 let flh = fire_coordinate(
-                    sim,
+                    entities,
+                    interner,
+                    terrain_objects,
+                    resolved_terrain,
+                    binary_frame,
                     rules,
                     &FireSource::of_entity(entity),
-                    sim.object_type(entity.type_ref(), rules)?,
+                    interner.object_type(entity.type_ref(), rules)?,
                     0,
                     (entity.seldom.weapon_burst.index() & 1) as u8,
                     crate::rules::flh::Flh::default(),
@@ -252,7 +281,13 @@ pub(super) fn tick_system_with(
         } else {
             super::system_ai::tick_particle(&mut p, sim, rules, owner_house, owner);
         }
-        super::system_ai::move_dispatch(&mut p, sim, rules);
+        super::system_ai::move_dispatch(
+            &mut p,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.session.binary_frame(),
+            rules,
+        );
         sim.substrate
             .particle_systems
             .commit_particle_tick(system, index, p);
@@ -280,7 +315,16 @@ pub(super) fn tick_system_with(
     sim.substrate.particle_systems.return_walk(marked);
 
     // 0x0062F9F8..0x0062FBC9: follow the owner, or end spawning without one.
-    let facts = world.owner(sim, rules, owner);
+    let facts = world.owner(
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        rules,
+        owner,
+    );
     let Some(sys) = sim.substrate.particle_systems.get_mut(system) else {
         return;
     };
@@ -425,8 +469,7 @@ fn spawn_with_insert(
         return;
     };
     let particle = Particle::new(kind, from, to, rules, sim);
-    let back = sim
-        .particle_rng()
+    let back = particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng)
         .next_raw_abs_modulo(INSERT_RANGE.min(count) as u32) as usize;
     if let Some(sys) = sim.substrate.particle_systems.get_mut(system) {
         sys.particles.insert(count - 1 - back, particle);
@@ -453,8 +496,7 @@ pub(super) fn tick_particle(
     // 0x0062CB36..0x0062CBC1: this frame's step, the direction scaled by
     // 1 + 0.02·(Random() % 10 − 5) and the speed. X and Y pass through
     // floats first; Z does not.
-    let raw = sim
-        .particle_rng()
+    let raw = particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng)
         .next_raw_modulo_signed(10)
         .wrapping_sub(5);
     let jitter = X87::add(
@@ -550,7 +592,8 @@ fn damage_cell(
     } else {
         MovementLayer::Ground
     };
-    let mut current = sim.cell_objects(cell, layer).next();
+    let mut current =
+        cell_objects(&sim.substrate.occupancy, &sim.terrain_objects, cell, layer).next();
     while let Some(member) = current {
         let terrain = sim.resolved_terrain.as_ref();
         let receiver = match member {
@@ -594,7 +637,8 @@ fn damage_cell(
         // 0x0062CE09: NextObject (+0x30), read after the call. An object the
         // call took out of the cell ends the walk.
         current = {
-            let mut members = sim.cell_objects(cell, layer);
+            let mut members =
+                cell_objects(&sim.substrate.occupancy, &sim.terrain_objects, cell, layer);
             members
                 .find(|candidate| *candidate == member)
                 .and_then(|_| members.next())
@@ -606,7 +650,11 @@ fn damage_cell(
 /// (`0x0062D609..0x0062D6C0`): while it has speed, the particle takes its
 /// step, and dies (`+0x131`) if the ground there (`0x00578080`) is higher.
 /// It also sets `+0x12D`, which nothing in gamemd reads.
-pub(super) fn move_fire(p: &mut Particle, sim: &Simulation) {
+pub(super) fn move_fire(
+    p: &mut Particle,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+) {
     if !has_speed(p.velocity) {
         return;
     }
@@ -616,10 +664,10 @@ pub(super) fn move_fire(p: &mut Particle, sim: &Simulation) {
         old.y.wrapping_add(p.prev_delta[1]),
         old.z.wrapping_add(p.prev_delta[2]),
     );
-    let dummy = sim.effective_shared_cell_dummy();
+    let dummy = effective_shared_cell_dummy(terrain, shared_cell_dummy);
     let ground = |at: IVec3| {
         crate::sim::projectile::projectile_ground_z(
-            sim.resolved_terrain.as_ref(),
+            terrain,
             &dummy,
             crate::sim::projectile::ProjectileCoord::new(at.x, at.y, at.z),
         )

@@ -3,6 +3,11 @@ use crate::map::bridge_facts::{BridgeFlagStamp, BridgeStampFamily};
 use crate::map::resolved_terrain::DynamicTerrainCellState;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::world::cell_content::cell_object_list_location;
+use crate::sim::world::cell_content::cell_overlay;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 
 #[path = "bridge_rim_publication_tests.rs"]
 mod rim;
@@ -50,9 +55,19 @@ fn family_world(
     grid.place_overlay(3, 4, 42, 9);
     let state = BridgeRuntimeState::from_resolved_terrain(&terrain, true, 1);
     let mut sim = Simulation::with_seed(31);
-    sim.intern_rule_type_ids(rules);
-    sim.resolve_type_handles(rules);
-    sim.install_resolved_terrain_for_new_map(terrain);
+    intern_rule_type_ids(&mut sim.interner, rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        terrain,
+    );
     *sim.bridge_state = Some(state);
     *sim.overlay_grid = Some(grid);
     sim
@@ -196,11 +211,27 @@ fn wooden_body_damage_collapses_through_the_live_publication_host() {
     let hit = event(&mut sim, (3, 4));
 
     assert!(!apply_bridge_damage_events(&mut sim, &rules, &[hit]));
-    assert_eq!(sim.cell_overlay(cell).overlay_data, 15);
+    assert_eq!(
+        cell_overlay(
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            cell
+        )
+        .overlay_data,
+        15
+    );
     assert_ne!(flags(&sim, cell) & 0x100, 0);
 
     assert!(apply_bridge_damage_events(&mut sim, &rules, &[hit]));
-    assert_eq!(sim.cell_overlay(cell).overlay_data, 0);
+    assert_eq!(
+        cell_overlay(
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            cell
+        )
+        .overlay_data,
+        0
+    );
     assert_eq!(flags(&sim, cell) & 0x100, 0);
     assert_eq!(flags(&sim, body) & 0x100, 0);
 }
@@ -256,9 +287,17 @@ fn collapse_hits_incoming_tank_on_depressed_side_lane() {
     assert!(at.matches(head));
     assert!(!at.matches(stock_probe));
     assert_eq!(
-        sim.cell_object_list_location(CellObjectMember::Entity(tank))
-            .unwrap()
-            .0,
+        cell_object_list_location(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            CellObjectMember::Entity(tank)
+        )
+        .unwrap()
+        .0,
         (3, 3)
     );
     sim.substrate

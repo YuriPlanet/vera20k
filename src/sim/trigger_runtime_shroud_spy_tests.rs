@@ -3,8 +3,15 @@
 use super::tests::{event_ingress_fixture_with_rules, install_event_ingress_map};
 use super::*;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cloak_disguise::disguise_as;
+use crate::sim::cloak_disguise::forced_disguise_type;
 use crate::sim::intern::InternedId;
+use crate::sim::trigger_runtime::events::has_occurred;
+use crate::sim::trigger_runtime::lifecycle::shared_trigger_tag;
 use crate::sim::world::UninitContext;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::reconstruct_cellclass_dummy_for_map_resize;
+use crate::sim::world::take_looks;
 
 fn fixture() -> (
     Simulation,
@@ -34,7 +41,12 @@ fn install(sim: &mut Simulation, rules: &RuleSet, event_record: &str) -> usize {
         ),
     );
     let typ = sim.trigger_runtime.definitions.tag_type("SPYTAG").unwrap();
-    let tag = sim.shared_trigger_tag(typ);
+    let tag = shared_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        typ,
+    );
     sim.trigger_runtime.tag(tag).unwrap().triggers[0]
 }
 
@@ -130,7 +142,23 @@ fn spy_house_event_reads_forced_display_owner_and_first_country_house() {
             .as_u64()
             .map(|index| houses[index as usize]);
         let mut call = |sim: &mut Simulation| {
-            sim.has_occurred(0, input, incoming_house, &mut persistence, &rules, live)
+            has_occurred(
+                sim.buildup_bypass_active(),
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.power_states,
+                &mut sim.trigger_runtime,
+                0,
+                input,
+                incoming_house,
+                &mut persistence,
+                &rules,
+                live,
+            )
         };
         let actual = if row["inputs"]["scenario_init"].as_bool().unwrap() {
             sim.with_buildup_bypass(call)
@@ -182,7 +210,23 @@ fn network_spy_house_event_has_no_current_player_fallback() {
             actor: Some(actor),
             ..Default::default()
         };
-        sim.has_occurred(0, input, None, &mut false, &rules, live)
+        has_occurred(
+            sim.buildup_bypass_active(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.power_states,
+            &mut sim.trigger_runtime,
+            0,
+            input,
+            None,
+            &mut false,
+            &rules,
+            live,
+        )
     };
     assert!(occurs(&mut sim));
     sim.session
@@ -242,7 +286,7 @@ fn agent_arrival_keeps_the_cached_tag_for_linked_house_then_type_events() {
         after54["pending_count"].as_u64().unwrap() as usize
     );
     assert_eq!(
-        sim.tag_dispatch_trace_for_test()
+        tag_dispatch_trace_for_test(&sim.trigger_runtime)
             .iter()
             .map(|(_, kind)| *kind)
             .collect::<Vec<_>>(),
@@ -274,7 +318,7 @@ fn retail_spy_house_entry_survives_restore_and_reaches_the_message_consumer() {
     let spy = rules.object("SPY").unwrap();
     assert!(spy.agent && spy.perma_disguise);
     let (mut sim, _, registry, houses) = fixture();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     // Execute_DoList64C4FB admits this player Move, including after load.
     // House0 sends it; displayed House1 stays separate for Spy identity.
@@ -316,7 +360,13 @@ fn retail_spy_house_entry_survives_restore_and_reaches_the_message_consumer() {
         .unwrap()
         .sim;
     loaded.bind_shared_cell_dummy(crate::map::resolved_terrain::SharedCellDummy::fresh());
-    loaded.reconstruct_cellclass_dummy_for_map_resize();
+    reconstruct_cellclass_dummy_for_map_resize(
+        &mut loaded.substrate.raw_cell_occupation,
+        &mut loaded.substrate.base_reservations,
+        loaded.resolved_terrain.as_ref(),
+        &loaded.shared_cell_dummy,
+        &mut loaded.trigger_runtime,
+    );
     loaded.restore_after_snapshot_load().unwrap();
     loaded.rebuild_caches_after_load(
         sim.resolved_terrain.as_ref().unwrap().clone(),
@@ -329,7 +379,10 @@ fn retail_spy_house_entry_survives_restore_and_reaches_the_message_consumer() {
     loaded.resolve_type_handles(&rules);
     let mut histories = Vec::new();
     for candidate in [&mut sim, &mut loaded] {
-        assert!(!candidate.trigger_local_is_set_for_test(7));
+        assert!(!trigger_local_is_set_for_test(
+            &candidate.trigger_runtime,
+            7
+        ));
         assert_eq!(
             candidate
                 .substrate
@@ -364,7 +417,9 @@ fn retail_spy_house_entry_survives_restore_and_reaches_the_message_consumer() {
                 .unwrap();
             assert!(output.tick.frame_committed);
             let spy = candidate.substrate.entities.get(actor).unwrap();
-            if candidate.trigger_local_is_set_for_test(7) && arrival_frame.is_none() {
+            if trigger_local_is_set_for_test(&candidate.trigger_runtime, 7)
+                && arrival_frame.is_none()
+            {
                 assert_eq!((spy.position.rx(), spy.position.ry()), (15, 15));
                 arrival_frame = Some(output.tick.tick);
             }
@@ -410,7 +465,14 @@ fn network_forced_disguise_type_has_no_current_player_fallback() {
             .unwrap()
             .set_side_index_for_test(side);
         sim.session.set_current_house_for_test(Some(local));
-        sim.forced_disguise_type(actor, &rules)
+        forced_disguise_type(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            actor,
+            &rules,
+        )
     });
     assert_eq!(answers, [None, None]);
 }
@@ -438,7 +500,14 @@ fn forced_defaults_and_makeup_kit_copy_use_the_same_retained_type_owner() {
             houses[2]
         }));
         assert_eq!(
-            sim.forced_disguise_type(actor, &rules),
+            forced_disguise_type(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.houses,
+                actor,
+                &rules
+            ),
             sim.interner.get(name)
         );
     }
@@ -455,7 +524,16 @@ fn forced_defaults_and_makeup_kit_copy_use_the_same_retained_type_owner() {
         .as_mut()
         .unwrap()
         .acquire(0, None, None);
-    sim.disguise_as(actor, Some(target), true, &rules);
+    disguise_as(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        actor,
+        Some(target),
+        true,
+        &rules,
+    );
     let disguise = sim
         .substrate
         .entities
@@ -481,7 +559,7 @@ fn a_disguise_put_on_is_a_new_look_and_a_hit_or_a_death_is_not() {
         .unwrap();
     let target = sim.spawn_object("E2", "House1", 16, 15, 0, &rules).unwrap();
     let bystander = sim.spawn_object("E1", "House0", 17, 15, 0, &rules).unwrap();
-    sim.take_looks();
+    take_looks(&mut sim.substrate.entities, &mut sim.substrate.anims);
     sim.substrate
         .entities
         .get_mut(target)
@@ -489,9 +567,24 @@ fn a_disguise_put_on_is_a_new_look_and_a_hit_or_a_death_is_not() {
         .health
         .set(50);
     sim.despawn_entity(bystander);
-    assert_eq!(sim.take_looks().entities, Touched::Ids(Vec::new()));
-    sim.disguise_as(actor, Some(target), true, &rules);
-    assert_eq!(sim.take_looks().entities, Touched::Ids(vec![actor]));
+    assert_eq!(
+        take_looks(&mut sim.substrate.entities, &mut sim.substrate.anims).entities,
+        Touched::Ids(Vec::new())
+    );
+    disguise_as(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        actor,
+        Some(target),
+        true,
+        &rules,
+    );
+    assert_eq!(
+        take_looks(&mut sim.substrate.entities, &mut sim.substrate.anims).entities,
+        Touched::Ids(vec![actor])
+    );
 }
 
 #[test]
@@ -512,7 +605,7 @@ fn non_agent_arrival_does_not_raise_the_spy_cell_event() {
     .unwrap();
     assert!(!sim.trigger_runtime.globals_set.contains(&7));
     assert_eq!(
-        sim.tag_dispatch_trace_for_test()
+        tag_dispatch_trace_for_test(&sim.trigger_runtime)
             .iter()
             .map(|(_, kind)| *kind)
             .collect::<Vec<_>>(),
@@ -564,7 +657,16 @@ fn spy_type_event_uses_forced_identity_side_fallback_and_native_persistence_gate
         let before = rng(&sim);
         let timer = sim.trigger_runtime.trigger(live).unwrap().timer;
         let mut call = |sim: &mut Simulation| {
-            sim.has_occurred(
+            has_occurred(
+                sim.buildup_bypass_active(),
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.power_states,
+                &mut sim.trigger_runtime,
                 0,
                 TagEventInput {
                     kind: raised,
@@ -590,7 +692,16 @@ fn spy_type_event_uses_forced_identity_side_fallback_and_native_persistence_gate
         assert_eq!(rng(&sim), before);
         assert_eq!(sim.trigger_runtime.trigger(live).unwrap().timer, timer);
         let mut persistence = false;
-        assert!(!sim.has_occurred(
+        assert!(!has_occurred(
+            sim.buildup_bypass_active(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.power_states,
+            &mut sim.trigger_runtime,
             0,
             TagEventInput {
                 kind: 54,
@@ -605,7 +716,16 @@ fn spy_type_event_uses_forced_identity_side_fallback_and_native_persistence_gate
         sim.trigger_runtime.definitions.trigger_types[typ].events[0]
             .condition
             .value = -1;
-        assert!(!sim.has_occurred(
+        assert!(!has_occurred(
+            sim.buildup_bypass_active(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.power_states,
+            &mut sim.trigger_runtime,
             0,
             TagEventInput {
                 kind: 54,
@@ -638,7 +758,13 @@ fn agent_arrival_delivers_cell_spy_event_after_snapshot_and_cleans_up_one_shot()
         .unwrap()
         .sim;
     loaded.bind_shared_cell_dummy(crate::map::resolved_terrain::SharedCellDummy::fresh());
-    loaded.reconstruct_cellclass_dummy_for_map_resize();
+    reconstruct_cellclass_dummy_for_map_resize(
+        &mut loaded.substrate.raw_cell_occupation,
+        &mut loaded.substrate.base_reservations,
+        loaded.resolved_terrain.as_ref(),
+        &loaded.shared_cell_dummy,
+        &mut loaded.trigger_runtime,
+    );
     loaded.restore_after_snapshot_load().unwrap();
     loaded.rebuild_caches_after_load(
         sim.resolved_terrain.as_ref().unwrap().clone(),

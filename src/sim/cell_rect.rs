@@ -221,18 +221,21 @@ pub(crate) struct CellPassabilityMap<'a> {
     pub listed_occupancy: Option<&'a OccupancyGrid>,
 }
 
-impl crate::sim::world::Simulation {
-    /// The live map's cells, overlays, zones and raw occupation planes, for
-    /// [`check_cell_passability`] on a cell from the canonical lookup.
-    pub(crate) fn cell_passability_map(&self) -> CellPassabilityMap<'_> {
-        CellPassabilityMap {
-            terrain: self.resolved_terrain.as_ref(),
-            overlays: self.overlay_grid.as_ref(),
-            zones: self.zone_grid.as_ref(),
-            native_cells: None,
-            raw_occupation: Some(&self.substrate.raw_cell_occupation),
-            listed_occupancy: None,
-        }
+/// The live map's cells, overlays, zones and raw occupation planes, for
+/// [`check_cell_passability`] on a cell from the canonical lookup.
+pub(crate) fn cell_passability_map<'w>(
+    raw_occupation: &'w RawCellOccupationGrid,
+    zone_grid: Option<&'w ZoneGrid>,
+    terrain: Option<&'w ResolvedTerrainGrid>,
+    overlays: Option<&'w OverlayGrid>,
+) -> CellPassabilityMap<'w> {
+    CellPassabilityMap {
+        terrain,
+        overlays,
+        zones: zone_grid,
+        native_cells: None,
+        raw_occupation: Some(raw_occupation),
+        listed_occupancy: None,
     }
 }
 

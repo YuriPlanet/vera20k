@@ -65,6 +65,8 @@
 use super::{FrameEffects, SimSoundEvent, Simulation};
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
 use crate::sim::world::ObjectSubstrate;
 
 /// The loop-handle owner of a techno's turret rotation sound
@@ -141,24 +143,30 @@ impl TurretRotateLatch {
     }
 }
 
-impl Simulation {
-    /// `BuildingClass::Update`'s sample block (`0x0043FCC7..0x0043FCF9`):
-    /// whether this building's own turret facing is rotating at this frame.
-    /// Non-building callers return `false`, following the instruction-reading
-    /// evidence described above; their execution is outside the native corpus.
-    pub(crate) fn sample_building_turret_rotation(&self, id: u64, rules: &RuleSet) -> bool {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        if entity.category() != EntityCategory::Structure {
-            return false;
-        }
-        let Some(object) = self.object_type(entity.type_ref(), rules) else {
-            return false;
-        };
-        object.has_turret && entity.body_facing.is_rotating(self.session.binary_frame())
+/// `BuildingClass::Update`'s sample block (`0x0043FCC7..0x0043FCF9`):
+/// whether this building's own turret facing is rotating at this frame.
+/// Non-building callers return `false`, following the instruction-reading
+/// evidence described above; their execution is outside the native corpus.
+pub(crate) fn sample_building_turret_rotation(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(entity) = entities.get(id) else {
+        return false;
+    };
+    if entity.category() != EntityCategory::Structure {
+        return false;
     }
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return false;
+    };
+    object.has_turret && entity.body_facing.is_rotating(binary_frame)
+}
 
+impl Simulation {
     /// `TechnoClass::AI_Update`'s turret block (`0x006F9FA9..0x006FA04F`) for
     /// one structure visit, with the sample `BuildingClass::Update` stored for
     /// it. `sample` false is the ordinary idle frame.

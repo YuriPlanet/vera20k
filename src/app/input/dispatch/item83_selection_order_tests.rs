@@ -503,7 +503,7 @@ fn undeployable_building_band_commits_and_tracks_bunker_occupancy() {
     use crate::app::input::entity_pick::compute_box_selection_snapshot;
     use crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch;
     use crate::sim::command::Command;
-    use crate::sim::docking::bunker_link::{can_auto_deploy_here, install_bunker_link};
+    use crate::sim::docking::bunker_link::can_auto_deploy_here;
 
     let Some(retail) = retail_battle_rules_for_map_with_patch(
         "Hills.mmx",
@@ -525,7 +525,12 @@ fn undeployable_building_band_commits_and_tracks_bunker_occupancy() {
     let tank = sim
         .spawn_object("MTNK", "Americans", 12, 16, 0, rules)
         .unwrap();
-    assert!(can_auto_deploy_here(&sim, tank, rules));
+    assert!(can_auto_deploy_here(
+        sim.entities(),
+        sim.interner(),
+        tank,
+        rules
+    ));
     assert_eq!(
         sim.unit_building_click_action(tank, pill, rules),
         Some(crate::sim::world::EntryClickAction::Enter)
@@ -556,7 +561,7 @@ fn undeployable_building_band_commits_and_tracks_bunker_occupancy() {
         if phase == 1 {
             // Production install-end seam, after real CAN_LOAD admission;
             // this control does not claim the custom tank's walk to the pad.
-            install_bunker_link(&mut sim, pill, tank, rules);
+            sim.install_bunker_link_for_test(pill, tank, rules);
             let building = sim.entities().get(pill).unwrap();
             assert_eq!(building.bunker.occupant(), Some(tank));
             assert_eq!(building.bunker.link().installed_in(), None);

@@ -1,5 +1,7 @@
 //! Ground warhead armor effects through real Bullet damage and crate/restore owners.
 use crate::rules::ruleset::RuleSet;
+use crate::sim::game_entity::attach_effect::receiver::validate_attached_stats_after_restore;
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::{
     combat::{TargetKind, world_fire::FireVisit},
     components::DriveCoord,
@@ -24,7 +26,7 @@ fn scene() -> (Simulation, RuleSet, u64, u64) {
     );
     let rules = RuleSet::from_ini(&ini).unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     let emitter = sim
         .spawn_object("EMITTER", "Americans", 12, 10, 0, &rules)
         .unwrap();
@@ -131,7 +133,9 @@ fn attached_armor_refresh_stack_and_crates_keep_the_permanent_baseline() {
     assert_eq!(armor(&sim, victim), 2.0);
     assert_eq!(
         crate::sim::crates::multiplayer_eligible_slot(
-            &sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
             &rules,
             victim,
             0,
@@ -174,9 +178,13 @@ fn attached_armor_restore_checks_both_values_and_discard_recovers_the_crate() {
         .sim;
     loaded.restore_after_snapshot_load().unwrap();
     assert_eq!(armor(&loaded, victim), 3.0);
-    loaded
-        .validate_attached_stats_after_restore(&rules)
-        .unwrap();
+    validate_attached_stats_after_restore(
+        &loaded.substrate.entities,
+        &loaded.substrate.pending_delete,
+        &loaded.interner,
+        &rules,
+    )
+    .unwrap();
     let hash = loaded.state_hash();
     loaded
         .substrate
@@ -199,9 +207,13 @@ fn attached_armor_restore_checks_both_values_and_discard_recovers_the_crate() {
     );
     assert_ne!(loaded.state_hash(), hash);
     assert!(
-        loaded
-            .validate_attached_stats_after_restore(&rules)
-            .is_err()
+        validate_attached_stats_after_restore(
+            &loaded.substrate.entities,
+            &loaded.substrate.pending_delete,
+            &loaded.interner,
+            &rules
+        )
+        .is_err()
     );
     sim.limbo_ares_attach_effects(victim, &rules);
     assert_eq!(armor(&sim, victim), 1.5);

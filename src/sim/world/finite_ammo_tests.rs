@@ -6,9 +6,13 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::combat::TargetKind;
 use crate::sim::command::Command;
+use crate::sim::light_sources::rebuild_lighting_sources_after_load;
 use crate::sim::runtime::{SimResources, SimRuntime};
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::timer::CdTimer;
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
 
 struct Scene(SimRuntime);
 
@@ -32,8 +36,8 @@ impl Scene {
         // The supplied clear map still owns its empty overlay cells and saved
         // wall-neighbor plane; full map-authority restore requires both.
         *sim.overlay_grid_mut_for_test() = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
-        sim.intern_rule_type_ids(&rules);
-        sim.resolve_type_handles(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
         for name in ["Americans", "Russians"] {
             let owner = sim.interner.get(name).unwrap();
             let house = sim.houses.get_mut(&owner).unwrap();
@@ -112,7 +116,10 @@ impl Scene {
     }
 
     fn frame(&mut self) -> SimFrameOutput {
-        let commands = self.0.simulation.take_due_commands();
+        let commands = take_due_commands(
+            &self.0.simulation.session,
+            &mut self.0.simulation.pending_commands,
+        );
         let output = self
             .0
             .advance_frame(
@@ -159,11 +166,32 @@ impl Scene {
             restored.scenario_rng.logical_state(),
             crate::sim::rng::SimRng::new(0).logical_state()
         );
-        restored.retain_process_state_for_load(SnapshotProcessState::Live(live));
+        retain_process_state_for_load(
+            &mut restored.substrate.raw_cell_occupation,
+            &mut restored.session,
+            &mut restored.main_rng,
+            &mut restored.mapgen_rng,
+            &mut restored.resolved_terrain,
+            &mut restored.shared_cell_dummy,
+            SnapshotProcessState::Live(live),
+        );
         restored.bind_shared_cell_dummy(crate::map::resolved_terrain::SharedCellDummy::fresh());
-        restored.reconstruct_cellclass_dummy_for_map_resize();
+        reconstruct_cellclass_dummy_for_map_resize(
+            &mut restored.substrate.raw_cell_occupation,
+            &mut restored.substrate.base_reservations,
+            restored.resolved_terrain.as_ref(),
+            &restored.shared_cell_dummy,
+            &mut restored.trigger_runtime,
+        );
         restored.restore_after_snapshot_load().unwrap();
-        restored.rebuild_caches_after_load(
+        rebuild_caches_after_load(
+            &mut restored.interner,
+            &restored.terrain_objects,
+            &mut restored.resolved_terrain,
+            &restored.shared_cell_dummy,
+            &mut restored.bridge_explosions,
+            &mut restored.metallic_debris,
+            &mut restored.terrain_speed_config,
             resources.terrain_template.clone().unwrap(),
             (*live.terrain_speed_config).clone(),
             &resources.rules,
@@ -175,8 +203,18 @@ impl Scene {
                 None,
             )
             .unwrap();
-        restored.resolve_type_handles(&resources.rules);
-        restored.rebuild_lighting_sources_after_load(&resources.rules);
+        resolve_type_handles(
+            &mut restored.interner,
+            &mut restored.rule_handles,
+            &resources.rules,
+        );
+        rebuild_lighting_sources_after_load(
+            &restored.substrate.entities,
+            &restored.interner,
+            &restored.session,
+            &mut restored.lighting_sources,
+            &resources.rules,
+        );
         restored
     }
 }

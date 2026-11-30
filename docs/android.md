@@ -331,6 +331,24 @@ They have not been independently reproduced for the current code.
 - Toolchain used: cmdline-tools 23.0, platforms/android-36, build-tools 36.1.0,
   NDK 28.2.13676358, AGP 8.11.1, Gradle 8.13, JDK 19.
 
+## Stylus
+
+`VeraActivity` sends stylus and eraser events through `StylusInput.kt` to the
+same JNI bridge as a hardware mouse; winit's Android backend would read them as
+plain touches and drop pressure, hover and buttons. In a match, a contact at or
+above `0.25` normalized `AXIS_PRESSURE` becomes a selection drag once it moves
+4 px, a lighter tap clicks on release, and a heavy press held still for the
+touch mapper's 400 ms long press right-clicks to clear the selection. A pen
+side button pans the camera like two fingers.
+
+Standard `BUTTON_STYLUS_PRIMARY`/`SECONDARY` bits work as AOSP reports them.
+ColorOS Pencils (OPPO/OnePlus/Realme) report the side key as a wheel pulse from
+their own mouse device, and their double-click is the vendor
+`com.oplus.ipemanager.action.PENCIL_DOUBLE_CLICK` broadcast rather than a
+MotionEvent button; those pulses latch the next contact as a pan. The module is
+`src/app/input/android_stylus.rs`; `android_mouse.rs` keeps the mouse and
+touchpad translation.
+
 ## Touch chat
 
 The in-match chat opens with a long press on the message lane (the touch mapper's

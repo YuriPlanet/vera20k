@@ -16,6 +16,8 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::intern::InternedId;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::world::cell_click_destination;
+use crate::sim::world::cell_move_action;
 use crate::sim::world::{CellActionQuery, FrameEffects, MoveAction, TickLane};
 use crate::skirmish_launch::{
     AiDifficulty, LaunchCountry, LaunchStartPosition, SkirmishLaunchOptions,
@@ -261,7 +263,23 @@ fn nonharvester_free_unit_commits_harvest_through_paid_refinery_completion() {
             )
         })
         .find(|&cell| {
-            sim.cell_move_action(
+            cell_move_action(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
                 owner,
                 tank,
                 cell,
@@ -275,10 +293,33 @@ fn nonharvester_free_unit_commits_harvest_through_paid_refinery_completion() {
                 == MoveAction::Move
         })
         .expect("the real revealed map has an admitted neighbouring Move");
-    let (target_rx, target_ry) = sim
-        .cell_click_destination(owner, tank, destination, false, rules)
-        .unwrap()
-        .unwrap();
+    let (target_rx, target_ry) = cell_click_destination(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.ares_firestorm,
+        owner,
+        tank,
+        destination,
+        false,
+        rules,
+    )
+    .unwrap()
+    .unwrap();
     assert_ne!((target_rx, target_ry), start);
     frame(
         &mut scene,

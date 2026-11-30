@@ -4,6 +4,10 @@ use crate::map::resolved_terrain::ResolvedTerrainCell;
 use crate::rules::terrain_rules::SpeedCostProfile;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
 use crate::sim::components::DriveCoord;
+use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::intern_rule_type_ids;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::overlay_cell_mut_for_test;
 use crate::sim::{command::Command, house_state::HouseState, production, world::Simulation};
 
 fn fixture() -> (Simulation, RuleSet) {
@@ -69,7 +73,7 @@ fn fixture_with_art(extra: &str, art: Option<&IniFile>) -> (Simulation, RuleSet)
     assert!(!rules.general.mutate_explosion);
     assert_eq!(rules.general.mutate_warhead, "Mutate");
     let mut sim = Simulation::with_seed(23);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let owner = sim.interner.intern("Americans");
     sim.houses
@@ -101,18 +105,21 @@ fn launch_command(sim: &mut Simulation, rules: &RuleSet, name: &str, rx: u16, ry
         .insert(sw_type_id, instance);
     // ClickFire admits the Super and calls Launch; the cases' own effects
     // are each caller's to check.
-    assert!((sim.apply_command_with_overlays(
-        crate::sim::command::CommandSender::Player(None),
-        "Americans",
-        &Command::LaunchSuperWeapon {
-            sw_type_id,
-            target_rx: rx,
-            target_ry: ry,
-        },
-        rules,
-        None,
-        &mut crate::sim::world::FrameEffects::default()
-    )).is_ok());
+    assert!(
+        (sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Americans",
+            &Command::LaunchSuperWeapon {
+                sw_type_id,
+                target_rx: rx,
+                target_ry: ry,
+            },
+            rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default()
+        ))
+        .is_ok()
+    );
     assert!(
         !sim.super_weapons[&owner][&sw_type_id].is_ready,
         "actual command consumes readiness"
@@ -236,7 +243,13 @@ fn held_infantry_survives_launch(name: &str) {
             .collect::<Vec<_>>(),
         before_factory
     );
-    production::validate_restored_factory_state(&sim, &rules).unwrap();
+    production::validate_restored_factory_state(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.production,
+        &rules,
+    )
+    .unwrap();
 }
 
 #[test]
@@ -906,7 +919,9 @@ fn command_uses_packed_aliases_and_stamps_missing_cells(name: &str, object_type:
         assert_eq!(object.health.current(), original_hp);
         assert!(!object.death.is_dying() && object.invulnerability.is_none());
         assert_eq!(
-            sim.effective_shared_cell_dummy().snapshot().coord,
+            effective_shared_cell_dummy(sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy)
+                .snapshot()
+                .coord,
             if mapless { (6, 6) } else { (5, 5) },
             "missing lookup stamps the process dummy; mapless visits through the final native cell"
         );
@@ -964,7 +979,8 @@ fn iron_curtain_command_observes_native_deck_order_after_nested_bridge_drop_in()
         .unwrap()
         .bridge_facts
         .raw_flags |= 0x2000;
-    let anchor = sim.overlay_cell_mut_for_test(5, 5);
+    let anchor =
+        overlay_cell_mut_for_test(sim.resolved_terrain.as_ref(), &mut sim.overlay_grid, 5, 5);
     anchor.overlay_id = Some(24);
     anchor.overlay_data = 6;
     let state =

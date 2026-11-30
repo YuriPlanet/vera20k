@@ -858,7 +858,18 @@ mod tests {
     fn native_identity_changes_world_hash_without_advancing_the_cursor() {
         let mut sim = crate::sim::world::Simulation::new();
         let mut deferred = Vec::new();
-        sim.emit_debris_voxel(
+        crate::sim::world::emit_debris_voxel(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.resolved_terrain,
+            sim.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
             VoxelAnimTypeId(0),
             &tire(),
             None,
@@ -871,21 +882,28 @@ mod tests {
         assert!(deferred.is_empty());
         let id = *sim.voxel_anims().iter().next().unwrap().0;
         let original_id = sim.voxel_anims().get(id).unwrap().native_unique_id();
-        let cursor = sim.native_identity_cursor();
+        let cursor =
+            crate::sim::native_identity::native_identity_cursor(sim.native_unique_ids.as_ref());
         let before = sim.state_hash();
         sim.substrate
             .voxel_anims
             .get_mut(id)
             .unwrap()
             .native_unique_id = 99;
-        assert_eq!(sim.native_identity_cursor(), cursor);
+        assert_eq!(
+            crate::sim::native_identity::native_identity_cursor(sim.native_unique_ids.as_ref()),
+            cursor
+        );
         assert_ne!(sim.state_hash(), before);
         sim.substrate
             .voxel_anims
             .get_mut(id)
             .unwrap()
             .native_unique_id = original_id;
-        assert_eq!(sim.native_identity_cursor(), cursor);
+        assert_eq!(
+            crate::sim::native_identity::native_identity_cursor(sim.native_unique_ids.as_ref()),
+            cursor
+        );
         assert_eq!(sim.state_hash(), before);
     }
 

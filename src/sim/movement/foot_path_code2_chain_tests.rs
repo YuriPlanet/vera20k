@@ -8,6 +8,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::components::{FootPathQueue, NavTargetRef};
 use crate::sim::movement::FacingClass;
 use crate::sim::pathfinding::code2_multiplier;
+use crate::sim::world::cell_objects;
 use crate::util::fixed_math::SIM_ONE;
 
 const NORTH: u8 = 0;
@@ -64,9 +65,18 @@ fn moving(sim: &mut Simulation, rules: &RuleSet, cell: (u16, u16), facing: u16) 
 }
 
 fn jams(sim: &Simulation, cell: (u16, u16)) -> bool {
-    sim.astar_code2_chain(cell, MovementLayer::Ground, None)
-        .expect("the arena has map cells")
-        .jams
+    astar_code2_chain(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        cell,
+        MovementLayer::Ground,
+        None,
+    )
+    .expect("the arena has map cells")
+    .jams
 }
 
 fn set_head(sim: &mut Simulation, id: u64, head: Option<u8>) {
@@ -89,7 +99,13 @@ fn a_building_jams_and_an_empty_cell_clears() {
     let mut sim = arena(&rules);
     let hut = spawn(&mut sim, &rules, "HUT", (11, 10));
     assert_eq!(
-        sim.cell_objects((11, 10), MovementLayer::Ground).next(),
+        cell_objects(
+            &sim.substrate.occupancy,
+            &sim.terrain_objects,
+            (11, 10),
+            MovementLayer::Ground
+        )
+        .next(),
         Some(CellObjectMember::Entity(hut))
     );
 
@@ -106,9 +122,17 @@ fn a_chain_off_the_map_is_not_shared() {
     let mut sim = arena(&rules);
     let tank = stopped(&mut sim, &rules, (31, 10), Some(EAST));
     let walk = |sim: &Simulation| {
-        let chain = sim
-            .astar_code2_chain((31, 10), MovementLayer::Ground, None)
-            .expect("the arena has map cells");
+        let chain = astar_code2_chain(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            (31, 10),
+            MovementLayer::Ground,
+            None,
+        )
+        .expect("the arena has map cells");
         (chain.jams, chain.shared)
     };
 
@@ -313,8 +337,17 @@ fn the_native_hills_controls_price_as_the_live_chain() {
             .set_speed_fraction(speed);
         let urgency = control["urgency"].as_u64().unwrap() as u8;
         let multiplier = code2_multiplier(urgency, || {
-            sim.astar_code2_chain((10, 10), MovementLayer::Ground, None)
-                .map(|chain| chain.jams)
+            astar_code2_chain(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                (10, 10),
+                MovementLayer::Ground,
+                None,
+            )
+            .map(|chain| chain.jams)
         })
         .unwrap();
         assert_eq!(

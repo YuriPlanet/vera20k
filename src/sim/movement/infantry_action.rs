@@ -29,13 +29,22 @@
 //! and fall (`world::jumpjet_infantry_tests`).
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::infantry_sequence::{action_kind, action_record};
 use crate::rules::locomotor_type::MovementZone;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
+use crate::sim::movement::foot_path::foot_can_reach_navigation_cell;
+use crate::sim::slave_manager::slave_is_full;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 use crate::sim::world::damage_consequences::DamageCommitReceipt;
+use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::infantry_can_enter;
+use crate::sim::world::object_ai_post_movement_promote_one;
 
 pub(crate) const DO_READY: i32 = 0;
 pub(crate) const DO_GUARD: i32 = 1;
@@ -320,7 +329,7 @@ impl Simulation {
         //Carry's count after remapping. The slave owner retains the only cargo.
         let mut requested = if requested == DO_WALK
             && actor.seldom.slave.owner().is_some()
-            && self.slave_is_full(id, rules)
+            && slave_is_full(&self.substrate.entities, &self.interner, id, rules)
         {
             DO_CARRY
         } else {
@@ -336,7 +345,10 @@ impl Simulation {
                 let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
                 cells.land_type(cells.lookup(packed))
             } else {
-                let dummy = self.effective_shared_cell_dummy();
+                let dummy = effective_shared_cell_dummy(
+                    self.resolved_terrain.as_ref(),
+                    &self.shared_cell_dummy,
+                );
                 dummy.stamp_coord(i32::from(packed.0), i32::from(packed.1));
                 dummy.land_type()
             };
@@ -563,7 +575,15 @@ impl Simulation {
             receipt.bridge_state_changed = capture.bridge_state_changed;
             return Ok(receipt);
         }
-        self.object_ai_post_movement_promote_one(id, rules);
+        object_ai_post_movement_promote_one(
+            &mut self.substrate,
+            &self.interner,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            id,
+            rules,
+        );
         //51BF0B is after Process and the second Ready/Commence, including a
         // retained death sequence. Shared DoAction decides stance refusal.
         let bridge_changed = self.infantry_fear_turn(id, rules, registry, effects)?;
@@ -744,7 +764,14 @@ impl Simulation {
         {
             log::debug!("infantry {id} Paradrop completion: {cause}");
         }
-        self.infantry_sequence_sounds(id, rules);
+        infantry_sequence_sounds(
+            &self.substrate.entities,
+            &self.interner,
+            &mut self.sound_events,
+            self.resolved_terrain.as_ref(),
+            id,
+            rules,
+        );
         // Health zero is a retained death sequence, not UnInit. Keep its
         // native count boundary distinct from ordinary AI eligibility.
         uninitialized
@@ -754,54 +781,61 @@ impl Simulation {
                 .get(id)
                 .is_none_or(|actor| !actor.lifecycle.object_alive())
     }
+}
 
-    /// The sequencer's sound tail (`0x00520E75..0x00520EF2`), after any
-    /// completion action: each sound of the current Doing's record plays
-    /// through PlayAt (`0x007509E0`, Location `+0x9C`, context 0) when this
-    /// frame's stage step passed (`+0xFC`) and the stage modulo the record's
-    /// count (at least 1) is its frame. It runs after UnInit too while the
-    /// infantryman's state remains.
-    fn infantry_sequence_sounds(&mut self, id: u64, rules: &RuleSet) {
-        let Some(actor) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let Some(doing) = actor.mission_leaf.as_infantry().map(|leaf| leaf.doing()) else {
-            return;
-        };
-        if doing == -1 || !actor.native_stage().changed() {
-            return;
-        }
-        let Some(object) = self.interner.object_type_in_category(
+/// The sequencer's sound tail (`0x00520E75..0x00520EF2`), after any
+/// completion action: each sound of the current Doing's record plays
+/// through PlayAt (`0x007509E0`, Location `+0x9C`, context 0) when this
+/// frame's stage step passed (`+0xFC`) and the stage modulo the record's
+/// count (at least 1) is its frame. It runs after UnInit too while the
+/// infantryman's state remains.
+fn infantry_sequence_sounds(
+    entities: &EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    sound_events: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(actor) = entities.get(id) else {
+        return;
+    };
+    let Some(doing) = actor.mission_leaf.as_infantry().map(|leaf| leaf.doing()) else {
+        return;
+    };
+    if doing == -1 || !actor.native_stage().changed() {
+        return;
+    }
+    let Some(object) = interner.object_type_in_category(
+        actor.type_ref(),
+        crate::rules::object_type::ObjectCategory::Infantry,
+        rules,
+    ) else {
+        return;
+    };
+    let mut sounds = object.sequence_sounds(doing).peekable();
+    if sounds.peek().is_none() {
+        return;
+    }
+    let count = interner
+        .animation_sequence_in_category(
             actor.type_ref(),
             crate::rules::object_type::ObjectCategory::Infantry,
             rules,
-        ) else {
-            return;
-        };
-        let mut sounds = object.sequence_sounds(doing).peekable();
-        if sounds.peek().is_none() {
-            return;
-        }
-        let count = self
-            .interner
-            .animation_sequence_in_category(
-                actor.type_ref(),
-                crate::rules::object_type::ObjectCategory::Infantry,
-                rules,
-            )
-            .and_then(|set| set.infantry_action(doing))
-            .map_or(0, |record| record.frames_per_facing);
-        let frame = actor.native_stage().value() % count.max(1);
-        for sound in sounds.filter(|sound| sound.frame == frame) {
-            self.sound_events
-                .emit(crate::sim::world::SimSoundEvent::voc_at_location(
-                    rules.sound_name(&sound.sound_id),
-                    actor,
-                    self.resolved_terrain.as_ref(),
-                ));
-        }
+        )
+        .and_then(|set| set.infantry_action(doing))
+        .map_or(0, |record| record.frames_per_facing);
+    let frame = actor.native_stage().value() % count.max(1);
+    for sound in sounds.filter(|sound| sound.frame == frame) {
+        sound_events.emit(crate::sim::world::SimSoundEvent::voc_at_location(
+            rules.sound_name(&sound.sound_id),
+            actor,
+            terrain,
+        ));
     }
+}
 
+impl Simulation {
     /// The Infantry `INoticeSink` answer to the Jumpjet crash impact
     /// (`0x00522A60` -> `0x00522AF7..0x00522BA1`, notice `0x117C`), for a
     /// `Crashable=` type: settle onto the bridge deck or ground, then force
@@ -894,7 +928,9 @@ impl Simulation {
         let destination = super::navcom::nav_target_coordinate(
             nav_com,
             Some(id),
-            self,
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.terrain_objects,
             self.resolved_terrain.as_ref(),
             Some((rules, &self.interner)),
         )?;
@@ -908,8 +944,28 @@ impl Simulation {
                 .as_ref()
                 .ok_or("the recovery requires map cells")?;
             let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-            let here = super::foot_path::coord_cell(self.foot_navigation_coordinate(id)?);
-            let answer = self.infantry_can_enter(
+            let here = super::foot_path::coord_cell(foot_navigation_coordinate(
+                &self.substrate.entities,
+                self.resolved_terrain.as_ref(),
+                id,
+            )?);
+            let answer = infantry_can_enter(
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &self.fog,
+                &self.house_alliances,
+                &self.team_script_vm,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
                 id,
                 cells.lookup(here),
                 super::infantry_entry::InfantryEntryArgs {
@@ -931,7 +987,19 @@ impl Simulation {
         if super::motion_query::is_moving(actor) != Some(false)
             || actor.seldom.tether.partner().is_some()
             || !actor.in_playfield()
-            || self.foot_can_reach_navigation_cell(id, destination, rules)?
+            || foot_can_reach_navigation_cell(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.team_script_vm,
+                self.zone_grid.as_ref(),
+                self.resolved_terrain.as_ref(),
+                id,
+                destination,
+                rules,
+            )?
         {
             return Ok(());
         }

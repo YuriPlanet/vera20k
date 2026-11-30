@@ -20,6 +20,7 @@ use crate::sim::combat::TargetKind;
 use crate::sim::spawn_manager::{SpawnManagerMode, SpawnSlotState, spawn_manager_ai};
 use crate::sim::timer::CdTimer;
 use crate::sim::world::Simulation;
+use crate::sim::world::map_cell_in_bounds;
 use crate::util::fixed_math::SimFixed;
 
 /// A V3 Launcher (missile pool of 1), a Dreadnought (missile pool of 2), an
@@ -2712,7 +2713,10 @@ CurleyShuffle=yes
     });
     assert!(sim.rebuild_dynamic_navigation(&rules));
     for cell in [(20, 20), (34, 20)] {
-        assert!(sim.map_cell_in_bounds(cell), "sortie start {cell:?}");
+        assert!(
+            map_cell_in_bounds(sim.playfield_bounds(), sim.playfield_size_height(), cell),
+            "sortie start {cell:?}"
+        );
         assert!(crate::sim::cell_rect::cell_is_in_playfield_height_aware(
             (i32::from(cell.0), i32::from(cell.1)),
             sim.playfield_bounds(),

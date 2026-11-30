@@ -171,6 +171,7 @@ pub(crate) fn answer_kept_questions(
         &targets,
     );
     crate::app::input::ferry::armed_click_accepted(match_state);
+    crate::app::input::guard_zone::armed_click_accepted(match_state);
     crate::app::input::planning_mode::hover_node(
         platform,
         renderer,
@@ -454,6 +455,17 @@ fn find_cursor_feedback_kind(
             (true, true) => CursorFeedbackKind::Invalid,
             (false, false) => CursorFeedbackKind::Deploy,
             (false, true) => CursorFeedbackKind::NoDeploy,
+        });
+    }
+    // VERA guard zone: the armed area click shows the guard-area cursor, or
+    // its refusal outside the playfield.
+    if match_state.input.guard_zone.armed() {
+        let refused =
+            crate::app::input::guard_zone::armed_click_accepted(match_state) == Some(false);
+        return Some(if refused {
+            CursorFeedbackKind::Invalid
+        } else {
+            CursorFeedbackKind::GuardArea
         });
     }
     // PlanMgr63AC41 selects native action0 over a planning node.
@@ -1982,7 +1994,9 @@ pub(crate) fn select_best_for_action(
             let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
             let coords = crate::sim::movement::ground_pose::target_get_coords(
                 combat::TargetKind::Entity(id),
-                sim,
+                sim.entities(),
+                sim.voxel_anims(),
+                sim.terrain_objects(),
                 cells.as_ref(),
             )?;
             [coords.x, coords.y, coords.z]
@@ -3705,7 +3719,10 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
         ] {
             assert_eq!(
                 crate::sim::combat::can_fire_at_target(
-                    &sim,
+                    sim.entities(),
+                    sim.terrain_objects(),
+                    sim.overlay_grid(),
+                    sim.session().binary_frame(),
                     &rules,
                     sim.interner(),
                     actor,
@@ -4002,7 +4019,8 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
             actor,
             &target,
             weapon,
-            &sim,
+            sim.entities(),
+            sim.terrain_objects(),
             terrain,
             (&rules, sim.interner()),
         )
@@ -4015,7 +4033,8 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
             weapon,
             &rules,
             sim.interner(),
-            &sim,
+            sim.entities(),
+            sim.terrain_objects(),
             terrain,
             &LineOfFireInputs::terrain_only(),
         ));

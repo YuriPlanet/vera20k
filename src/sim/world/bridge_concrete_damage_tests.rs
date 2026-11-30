@@ -20,7 +20,7 @@ fn export(scene: &HeadlessScenario, phase: &str) {
     let result = json!({
         "phase": phase, "frame": sim.session.binary_frame(),
         "navigation": crate::sim::world::bridge_test_evidence::navigation_snapshot(
-            sim, phase, (49..=59).flat_map(|y| (84..=90).map(move |x| (x,y))),
+            sim.zone_grid.as_ref(), sim.resolved_terrain.as_ref(), sim.bridge_state.as_ref(), sim.overlay_grid.as_ref(), sim.session.binary_frame(), sim.session.tick(), phase, (49..=59).flat_map(|y| (84..=90).map(move |x| (x,y))),
         ),
         "entities": sim.entities().values().filter(|e|
             (84..=90).contains(&e.position.rx()) && (49..=59).contains(&e.position.ry())

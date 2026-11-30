@@ -36,13 +36,32 @@ use super::{
 };
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::AnimStore;
 use crate::sim::anim_class::AnimWorldCoord;
+use crate::sim::cell_kernel::nearest_cell_object;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::cell_rect::{CellRef, get_cellclass_fallback, get_cellclass_fallback_leptons};
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::intern::{InternKey, InternedId};
+use crate::sim::light_sources::LightingSources;
+use crate::sim::light_sources::update_lighting;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::radar::{RadarEventRequest, RadarEventType};
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::superweapon::SuperWeapons;
+use crate::sim::superweapon::lightning_storm::LightningStorm;
+use crate::sim::superweapon::psychic_dominator::PsychicDominatorState;
+use crate::sim::superweapon::targeting::ares_house_relation;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::map_rect;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 /// CurrentLightningStorm's owner, type and SWTypeExt launch fields.
@@ -52,19 +71,26 @@ pub(super) type AresStorm<'r> = (
     &'r crate::rules::superweapon_type::AresSuperWeaponLaunch,
 );
 
-pub(super) fn current<'r>(sim: &Simulation, rules: &'r RuleSet) -> Option<AresStorm<'r>> {
-    let (owner, sw_type) = sim.lightning_storm.ares_super?;
-    let metadata = rules.super_weapon_metadata(sim.interner.resolve(sw_type))?;
+pub(super) fn current<'r>(
+    interner: &StringInterner,
+    lightning_storm: &LightningStorm,
+    rules: &'r RuleSet,
+) -> Option<AresStorm<'r>> {
+    let (owner, sw_type) = lightning_storm.ares_super?;
+    let metadata = rules.super_weapon_metadata(interner.resolve(sw_type))?;
     Some((owner, sw_type, metadata.launch()))
 }
 
 /// `MapClass::CellExists` (Ares 3.0 `100363D0`), as the storm hooks look a
 /// cell up (`Y * 512 + X` within the cell array, a non-null CellClass): a
 /// real cell, not the shared dummy. Never without terrain.
-fn cell_exists(sim: &Simulation, (x, y): (i16, i16)) -> bool {
-    sim.resolved_terrain.is_some()
+fn cell_exists(
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    (x, y): (i16, i16),
+) -> bool {
+    terrain.is_some()
         && matches!(
-            get_cellclass_fallback(sim.resolved_terrain.as_ref(), i32::from(x), i32::from(y)),
+            get_cellclass_fallback(terrain, i32::from(x), i32::from(y)),
             CellRef::Real(_)
         )
 }
@@ -82,15 +108,16 @@ fn coords_with_bridge(
 
 /// Whether the object `id` is a building whose type has `LightningRod=`.
 fn lightning_rod(
-    sim: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
     rules: &RuleSet,
     id: u64,
 ) -> Option<crate::util::native_x87::NativeF64Bits> {
-    let entity = sim.substrate.entities.get(id)?;
+    let entity = entities.get(id)?;
     if entity.category() != crate::map::entities::EntityCategory::Structure {
         return None;
     }
-    let ext = sim
+    let ext = interner
         .object_type(entity.type_ref(), rules)?
         .building_type_ext();
     ext.lightning_rod.then_some(ext.lightning_rod_modifier)
@@ -101,15 +128,28 @@ fn lightning_rod(
 /// its `Lightning.Duration` (else `LightningStormDuration=`) and
 /// `SW.Deferment` (else `LightningDeferment=`). The common Launch plays its
 /// EVA and cleanup (the Flags skip the message and radar event).
-pub(in crate::sim::superweapon) fn launch(
-    sim: &mut Simulation,
+pub(in crate::sim::superweapon) fn ares_launch(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    interner: &StringInterner,
+    session: &mut ScenarioSession,
+    rng: &mut SimRng,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    houses: &mut Houses,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    power_states: &mut PowerStates,
+    super_weapons: &SuperWeapons,
+    lightning_storm: &mut LightningStorm,
+    psychic_dominator: &PsychicDominatorState,
     rules: &RuleSet,
     owner: InternedId,
     sw_type: InternedId,
     sw: &crate::rules::superweapon_type::SuperWeaponType,
     (rx, ry): (u16, u16),
 ) -> bool {
-    if !crate::sim::superweapon::is_charged(sim, owner, sw_type) {
+    if !crate::sim::superweapon::is_charged(super_weapons, owner, sw_type) {
         return false;
     }
     let Some(launch) = rules
@@ -118,7 +158,7 @@ pub(in crate::sim::superweapon) fn launch(
     else {
         return false;
     };
-    let storm = &mut sim.lightning_storm;
+    let storm = &mut *lightning_storm;
     storm.ares_super = Some((owner, sw_type));
     storm.ares_light = Some(launch.lighting());
     let general = &rules.general;
@@ -128,7 +168,19 @@ pub(in crate::sim::superweapon) fn launch(
         .unwrap_or(general.lightning_storm_duration);
     let deferment = launch.deferment().unwrap_or(general.lightning_deferment);
     super::start(
-        sim,
+        playfield_bounds,
+        playfield_size_height,
+        interner,
+        &mut *session,
+        &mut *rng,
+        alliances,
+        &mut *sounds,
+        &mut *lighting_sources,
+        &mut *houses,
+        terrain,
+        &mut *power_states,
+        &mut *lightning_storm,
+        psychic_dominator,
         rules,
         duration,
         deferment,
@@ -141,16 +193,16 @@ pub(in crate::sim::superweapon) fn launch(
 /// SW_LightningStorm::AbortFire (Ares 3.0 `10072AB0`), from ClickFire
 /// (10035130): a storm that rages or counts down (`0x0053A0E0`) refuses
 /// the launch; the owner's client prints `Message.Abort`.
-pub(in crate::sim::superweapon) fn abort_fire(
-    sim: &mut Simulation,
+pub(in crate::sim::superweapon) fn ares_abort_fire(
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lightning_storm: &LightningStorm,
     owner: InternedId,
     sw_type: InternedId,
 ) -> bool {
-    if !has_deferment(sim) {
+    if !has_deferment(lightning_storm) {
         return false;
     }
-    sim.sound_events
-        .emit(SimSoundEvent::AresSuperWeaponAborted { owner, sw_type });
+    sounds.emit(SimSoundEvent::AresSuperWeaponAborted { owner, sw_type });
     true
 }
 
@@ -171,7 +223,19 @@ pub(in crate::sim::superweapon) fn abort_fire(
 ///    (else `StormSound=`) centred, and under `SW.CreateRadarEvent` a
 ///    type-13 radar event at the cell.
 pub(super) fn start(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    interner: &StringInterner,
+    session: &mut ScenarioSession,
+    rng: &mut SimRng,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    houses: &mut Houses,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    power_states: &mut PowerStates,
+    lightning_storm: &mut LightningStorm,
+    psychic_dominator: &PsychicDominatorState,
     rules: &RuleSet,
     (super_owner, sw_type, launch): AresStorm<'_>,
     duration: i32,
@@ -180,16 +244,16 @@ pub(super) fn start(
     owner: Option<InternedId>,
 ) {
     if cell == EMPTY_CELL
-        && sim.resolved_terrain.is_some()
-        && let Some([_, _, right, bottom]) = sim.map_rect()
+        && terrain.is_some()
+        && let Some([_, _, right, bottom]) = map_rect(playfield_bounds, playfield_size_height)
     {
-        while !cell_exists(sim, cell) {
-            let x = sim.superweapon_rng().next_range_i32_inclusive(0, right);
-            let y = sim.superweapon_rng().next_range_i32_inclusive(0, bottom);
+        while !cell_exists(terrain, cell) {
+            let x = rng.next_range_i32_inclusive(0, right);
+            let y = rng.next_range_i32_inclusive(0, bottom);
             cell = (x as i16, y as i16);
         }
     }
-    let storm = &mut sim.lightning_storm;
+    let storm = &mut *lightning_storm;
     storm.cell = cell;
     storm.owner = owner;
     if storm.active {
@@ -202,8 +266,8 @@ pub(super) fn start(
         }
         return;
     }
-    let frame = sim.session.binary_frame();
-    let storm = &mut sim.lightning_storm;
+    let frame = session.binary_frame();
+    let storm = &mut *lightning_storm;
     storm.start_frame = frame as i32;
     storm.active = true;
 
@@ -213,47 +277,48 @@ pub(super) fn start(
         .radar_outage
         .unwrap_or(general.lightning_storm_duration);
     if outage > 0 {
-        for index in 0..sim.houses.order().len() {
-            let house = sim.houses.order()[index];
+        for index in 0..houses.order().len() {
+            let house = houses.order()[index];
             // HasRelation over HouseExt::GetRelation (10021440); a null
             // storm house reads null natively (module residual).
             let relation = owner.map_or(
                 crate::rules::superweapon_targeting::HouseMask::ENEMIES,
-                |owner| sim.ares_house_relation(owner, house),
+                |owner| ares_house_relation(interner, alliances, owner, house),
             );
             if !lightning.radar_outage_affects.intersects(relation)
-                || sim
-                    .houses
-                    .get(&house)
-                    .is_none_or(|state| state.is_defeated())
+                || houses.get(&house).is_none_or(|state| state.is_defeated())
             {
                 continue;
             }
-            sim.power_states
+            power_states
                 .house_mut(house)
                 .start_radar_outage(frame, outage);
         }
     }
-    super::recheck_viewer_radar(sim);
-    sim.update_lighting();
+    super::recheck_viewer_radar(&*session, &mut *houses, &mut *power_states);
+    update_lighting(
+        session,
+        lighting_sources,
+        &*lightning_storm,
+        psychic_dominator,
+    );
     if lightning.print_text.unwrap_or(general.lightning_print_text) {
-        sim.sound_events
-            .emit(SimSoundEvent::AresSuperWeaponActivated {
-                owner: super_owner,
-                sw_type,
-            });
+        sounds.emit(SimSoundEvent::AresSuperWeaponActivated {
+            owner: super_owner,
+            sw_type,
+        });
     }
     let sound = rules
-        .super_weapon(sim.interner.resolve(sw_type))
+        .super_weapon(interner.resolve(sw_type))
         .and_then(|sw| sw.presentation.activation_sound.as_ref())
         .map_or(general.storm_sound.as_deref(), Option::as_deref);
     if let Some(sound_id) = sound {
-        sim.sound_events.emit(SimSoundEvent::VocCentered {
+        sounds.emit(SimSoundEvent::VocCentered {
             sound_id: rules.sound_name(sound_id),
         });
     }
     if launch.radar_event() {
-        sim.sound_events.emit(SimSoundEvent::RadarEvent {
+        sounds.emit(SimSoundEvent::RadarEvent {
             radar: RadarEventRequest::new(
                 RadarEventType::ImpactSilent,
                 cell.0 as u16,
@@ -282,7 +347,14 @@ pub(super) fn process_lists(
     let manifesting = std::mem::take(&mut sim.lightning_storm.clouds_manifesting);
     let mut kept = Vec::with_capacity(manifesting.len());
     for anim in manifesting {
-        match cloud(sim, rules, anim) {
+        match cloud(
+            &sim.substrate.entities,
+            &sim.substrate.anims,
+            &sim.interner,
+            sim.resolved_terrain.as_ref(),
+            rules,
+            anim,
+        ) {
             Some((stage, frames, coords)) if stage >= frames / 2 => {
                 bridge_changed |=
                     super::ground_strike(sim, rules, overlay_registry, coords, frame_effects);
@@ -302,7 +374,12 @@ pub(super) fn process_lists(
                 storm.cell = EMPTY_CELL;
                 storm.ares_super = None;
                 storm.ares_light = None;
-                sim.update_lighting();
+                update_lighting(
+                    &mut sim.session,
+                    &mut sim.lighting_sources,
+                    &sim.lightning_storm,
+                    &sim.psychic_dominator,
+                );
             }
             sim.lightning_storm.time_to_end = false;
         }
@@ -311,8 +388,15 @@ pub(super) fn process_lists(
         let present = present
             .into_iter()
             .filter(|&anim| {
-                cloud(sim, rules, anim)
-                    .is_some_and(|(stage, frames, _)| stage < frames.wrapping_sub(1))
+                cloud(
+                    &sim.substrate.entities,
+                    &sim.substrate.anims,
+                    &sim.interner,
+                    sim.resolved_terrain.as_ref(),
+                    rules,
+                    anim,
+                )
+                .is_some_and(|(stage, frames, _)| stage < frames.wrapping_sub(1))
             })
             .collect();
         sim.lightning_storm.clouds_present = present;
@@ -344,7 +428,26 @@ pub(super) fn process(sim: &mut Simulation, rules: &RuleSet, storm: AresStorm<'_
             state.deferment -= 1;
             if state.deferment == 0 {
                 let (duration, owner) = (state.duration, state.owner);
-                super::start(sim, rules, duration, 0, cell, owner);
+                super::start(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    &sim.interner,
+                    &mut sim.session,
+                    &mut sim.scenario_rng,
+                    &sim.house_alliances,
+                    &mut sim.sound_events,
+                    &mut sim.lighting_sources,
+                    &mut sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    &mut sim.power_states,
+                    &mut sim.lightning_storm,
+                    &sim.psychic_dominator,
+                    rules,
+                    duration,
+                    0,
+                    cell,
+                    owner,
+                );
             } else if state.deferment % APPROACHING_INTERVAL == 0
                 && lightning.print_text.unwrap_or(general.lightning_print_text)
             {
@@ -396,12 +499,22 @@ fn scatter(
     let circle = height >= 1;
     let height = if circle { height } else { width };
     let tries = launch.lightning().scatter_count;
-    if height <= 0 || width <= 0 || !cell_exists(sim, centre) || tries <= 0 {
+    if height <= 0
+        || width <= 0
+        || !cell_exists(sim.resolved_terrain.as_ref(), centre)
+        || tries <= 0
+    {
         return;
     }
     for _ in 0..tries {
         let cell = random_cell(
-            sim,
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.substrate.anims,
+            &sim.interner,
+            &mut sim.scenario_rng,
+            sim.resolved_terrain.as_ref(),
+            &sim.lightning_storm,
             rules,
             launch.lightning(),
             centre,
@@ -426,24 +539,26 @@ fn scatter(
 /// empty cell when a present cloud's cell lies within `Lightning.Separation`
 /// (else `LightningSeparation=`) cells (Manhattan), else the cell.
 fn random_cell(
-    sim: &mut Simulation,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    anims: &AnimStore,
+    interner: &StringInterner,
+    rng: &mut SimRng,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    lightning_storm: &LightningStorm,
     rules: &RuleSet,
     lightning: &crate::rules::superweapon_type::AresLightningRules,
     centre: (i16, i16),
     (width, height): (i32, i32),
     radius: Option<f32>,
 ) -> (i16, i16) {
-    let dx = sim
-        .superweapon_rng()
-        .next_range_i32_inclusive(-(width / 2), width / 2);
-    let dy = sim
-        .superweapon_rng()
-        .next_range_i32_inclusive(-(height / 2), height / 2);
+    let dx = rng.next_range_i32_inclusive(-(width / 2), width / 2);
+    let dy = rng.next_range_i32_inclusive(-(height / 2), height / 2);
     let cell = (
         centre.0.wrapping_add(dx as i16),
         centre.1.wrapping_add(dy as i16),
     );
-    if !cell_exists(sim, cell) {
+    if !cell_exists(terrain, cell) {
         return EMPTY_CELL;
     }
     if let Some(radius) = radius {
@@ -455,16 +570,14 @@ fn random_cell(
     }
     if !lightning.ignore_lightning_rod {
         let at = (cell.0 as u16, cell.1 as u16);
-        let building =
-            sim.substrate
-                .occupancy
-                .first_building_on_layer(at.0, at.1, MovementLayer::Ground);
-        if building.is_some_and(|id| lightning_rod(sim, rules, id).is_some()) {
+        let building = occupancy.first_building_on_layer(at.0, at.1, MovementLayer::Ground);
+        if building.is_some_and(|id| lightning_rod(entities, interner, rules, id).is_some()) {
             return cell;
         }
-        if let Some(nearest) = sim.nearest_cell_object(at, MovementLayer::Ground, building)
-            && lightning_rod(sim, rules, nearest).is_some()
-            && let Some(rod) = sim.substrate.entities.get(nearest)
+        if let Some(nearest) =
+            nearest_cell_object(occupancy, entities, at, MovementLayer::Ground, building)
+            && lightning_rod(entities, interner, rules, nearest).is_some()
+            && let Some(rod) = entities.get(nearest)
         {
             // BuildingClass vt+0x1B8: its Location's cell.
             return (rod.position.rx() as i16, rod.position.ry() as i16);
@@ -474,12 +587,10 @@ fn random_cell(
         .separation
         .unwrap_or(rules.general.lightning_separation);
     if separation > 0 {
-        let view: &Simulation = sim;
-        let too_close = view
-            .lightning_storm
+        let too_close = lightning_storm
             .clouds_present
             .iter()
-            .filter_map(|&anim| cloud(view, rules, anim))
+            .filter_map(|&anim| cloud(entities, anims, interner, terrain, rules, anim))
             .any(|(_, _, [x, y, _])| {
                 let distance = (i32::from((y / 256) as i16) - i32::from(cell.1)).abs()
                     + (i32::from((x / 256) as i16) - i32::from(cell.0)).abs();
@@ -629,15 +740,22 @@ pub(super) fn ground_strike(
     }
 
     let coordinate = ProjectileCoord::new(strike[0], strike[1], strike[2]);
-    let before = StrikeCell::read(sim, &target, coordinate);
+    let before = StrikeCell::read(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        &target,
+        coordinate,
+    );
     let mut debris = before.building.is_none()
         && before.nearest.is_none()
         && DEBRIS_LANDS.contains(&before.land);
     let mut damage = launch.damage().unwrap_or(general.lightning_damage);
     if !lightning.ignore_lightning_rod
-        && let Some(modifier) = before
-            .nearest
-            .and_then(|nearest| lightning_rod(sim, rules, nearest))
+        && let Some(modifier) = before.nearest.and_then(|nearest| {
+            lightning_rod(&sim.substrate.entities, &sim.interner, rules, nearest)
+        })
     {
         use crate::util::native_x87::X87Chop53;
         damage = X87Chop53::load_f64(modifier)
@@ -684,9 +802,23 @@ pub(super) fn ground_strike(
                 frame_effects,
             )
             .bridge_state_changed;
-            let land = crate::sim::combat::detonation_anim::land_at(sim, coordinate);
+            let land = crate::sim::combat::detonation_anim::land_at(
+                sim.resolved_terrain.as_ref(),
+                &sim.shared_cell_dummy,
+                coordinate,
+            );
             if let Some(anim) = crate::sim::combat::detonation_anim::select(
-                sim, rules, warhead, damage, land, coordinate, false,
+                &mut sim.interner,
+                &mut sim.scenario_rng,
+                sim.resolved_terrain.as_ref(),
+                &sim.shared_cell_dummy,
+                &sim.lightning_storm,
+                rules,
+                warhead,
+                damage,
+                land,
+                coordinate,
+                false,
             ) {
                 let _ = crate::sim::superweapon::spawn_super_anim(sim, rules, anim, strike);
             }
@@ -696,7 +828,14 @@ pub(super) fn ground_strike(
     }
     let after = {
         let cell = get_cellclass_fallback_leptons(sim.resolved_terrain.as_ref(), x, y);
-        StrikeCell::read(sim, &StormCell::of(&cell), coordinate)
+        StrikeCell::read(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            &StormCell::of(&cell),
+            coordinate,
+        )
     };
     debris |= after.nearest != before.nearest;
     // The storm's own debris names, else [General] MetallicDebris as the
@@ -735,12 +874,13 @@ pub(super) fn ground_strike(
 /// `LightningWarhead=`) takes `Lightning.BoltExplosion` (else
 /// `WeatherConBoltExplosion=`) when that is set; otherwise the stock
 /// LightningWarhead test follows.
-pub(crate) fn bolt_explosion<'r>(
-    sim: &Simulation,
+pub(crate) fn ares_bolt_explosion<'r>(
+    interner: &StringInterner,
+    lightning_storm: &LightningStorm,
     rules: &'r RuleSet,
     warhead: &crate::rules::warhead_type::WarheadType,
 ) -> Option<&'r str> {
-    let (_, _, launch) = current(sim, rules)?;
+    let (_, _, launch) = current(interner, lightning_storm, rules)?;
     let storm_warhead = match launch.warhead() {
         Some(warhead) => warhead?,
         None => rules.general.lightning_warhead.as_str(),

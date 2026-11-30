@@ -3,6 +3,9 @@
 //! receipts; additional radio/docking class branches remain required ports.
 use super::*;
 use crate::sim::components::FootPathQueue;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::movement::foot_speed::current_speed_for_test;
+use crate::sim::movement::infantry_scatter::infantry_destination_inputs_available;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::teleport_movement::{TeleportPhase, TeleportState};
 use crate::sim::movement::{DriveLocomotionRuntime, ShipLocomotionRuntime};
@@ -540,7 +543,13 @@ fn repeated_move_orders_sample_live_native_speed() {
             );
             let native_speed = step["current_speed"].as_i64().unwrap() as i32;
             assert_eq!(
-                sim.current_speed_for_test(1, &rules),
+                current_speed_for_test(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.houses,
+                    1,
+                    &rules
+                ),
                 native_speed,
                 "{step}"
             );
@@ -1062,7 +1071,15 @@ fn noncell_foot_destinations_match_original_anytown_class_calls() {
         *sim.mapgen_rng = serde_json::from_value::<SimRng>(entry["mapgen"].clone()).unwrap();
         let requested = NavTargetRef::Object { id: 2 };
         if family == "E1" {
-            assert!(sim.infantry_destination_inputs_available(
+            assert!(infantry_destination_inputs_available(
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
                 1,
                 requested,
                 &rules,

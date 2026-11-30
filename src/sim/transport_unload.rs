@@ -17,21 +17,46 @@
 use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
 use crate::rules::ruleset::RuleSet;
+use crate::sim::aircraft::carryall::is_carryall;
+use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::ares_tunnel::ares_tunnel_type;
+use crate::sim::cell_kernel::nearest_cell_object;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::DriveCoord;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
 use crate::sim::game_entity::GameEntity;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::LiveReadyInputProvider;
+use crate::sim::mission::authority::mission_queue_exact;
+use crate::sim::mission::retask::queue_order_mission;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::bump_crush;
+use crate::sim::movement::foot_mark::foot_pick_up;
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::passenger::{
     DepartureFailure, DepartureRoute, depart_cargo_head, exit_cell_position,
     reveal_unloaded_passenger,
 };
+use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::passability::LandType;
 use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::foot_can_enter;
+use crate::sim::world::gated::DebugTools;
+use crate::sim::world::terrain_cell_level;
+use crate::sim::world::unlimbo_class_entry;
 use crate::sim::world::{FrameEffects, PlacementEvidence, SimSoundEvent, Simulation};
 use crate::util::direction::DIRECTION_DELTAS;
 use crate::util::direction_tables::{dir_from_facing16, round_facing16_to_8};
@@ -92,11 +117,12 @@ fn unload_epilogue(
 /// Whether this entity's type takes the transport branch of the Unit Unload
 /// handler (`Type+0x5E0 Passengers > 0`, gate at `0x0073D6EC`).
 pub(crate) fn is_vehicle_transport_type(
-    sim: &Simulation,
+    interner: &StringInterner,
     entity: &GameEntity,
     rules: &RuleSet,
 ) -> bool {
-    sim.object_type(entity.type_ref(), rules)
+    interner
+        .object_type(entity.type_ref(), rules)
         .is_some_and(|obj| obj.passengers > 0)
 }
 
@@ -109,8 +135,11 @@ fn cell_from(base: (u16, u16), delta: (i32, i32)) -> Option<(u16, u16)> {
 
 /// Object `0x005F5F00` for `object`: its current cell's signed level, plus
 /// four on a bridge. Without map cells, 0.
-fn object_cell_height(sim: &Simulation, object: &GameEntity) -> i32 {
-    sim.resolved_terrain.as_ref().map_or(0, |terrain| {
+fn object_cell_height(
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    object: &GameEntity,
+) -> i32 {
+    resolved_terrain.map_or(0, |terrain| {
         let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
         crate::sim::movement::ground_pose::query_object_cell_height(
             &cells,
@@ -121,21 +150,27 @@ fn object_cell_height(sim: &Simulation, object: &GameEntity) -> i32 {
 }
 
 /// Terrain level of a cell for the reveal Z, or the transport's own Z.
-fn cell_level_or(sim: &Simulation, cell: (u16, u16), fallback: u8) -> u8 {
-    sim.terrain_cell_level(cell.0, cell.1).unwrap_or(fallback)
+fn cell_level_or(
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    cell: (u16, u16),
+    fallback: u8,
+) -> u8 {
+    terrain_cell_level(terrain, cell.0, cell.1).unwrap_or(fallback)
 }
 
 /// The scans' skip of an accepted exit cell (Mission_Unload `0x0073D9EB`,
 /// `CellClass+0x140 & 0x100`, the structural bridge flag). VERA also asks
 /// the PathGrid, whose flag adds decks without that bit
 /// (`project_terrain_path_cell`).
-fn cell_has_structural_bridge(sim: &Simulation, cell: (u16, u16)) -> bool {
-    sim.path_grid()
+fn cell_has_structural_bridge(
+    path_grid: Option<&PathGrid>,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    cell: (u16, u16),
+) -> bool {
+    path_grid
         .and_then(|grid| grid.cell(cell.0, cell.1))
         .is_some_and(|c| c.has_structural_bridge())
-        || sim
-            .resolved_terrain
-            .as_ref()
+        || resolved_terrain
             .and_then(|terrain| terrain.cell(cell.0, cell.1))
             .is_some_and(|c| c.bridge_facts.has_structural_bridge())
 }
@@ -152,11 +187,16 @@ fn cell_has_structural_bridge(sim: &Simulation, cell: (u16, u16)) -> bool {
 ///
 /// Without map cells no cell is open.
 fn octant_cell_open(
-    sim: &Simulation,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     cell: (u16, u16),
     transport_owner: crate::sim::intern::InternedId,
 ) -> bool {
-    let Some(terrain) = sim.resolved_terrain.as_ref() else {
+    let Some(terrain) = resolved_terrain else {
         return false;
     };
     let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
@@ -168,19 +208,16 @@ fn octant_cell_open(
     {
         return false;
     }
-    let raw = sim.substrate.raw_cell_occupation.bits_at(
+    let raw = raw_occupation.bits_at(
         crate::sim::occupancy::RawCellKey::from_native(terrain, native),
         MovementLayer::Ground,
     );
     if raw & 0xE0 != 0 || raw & 0x1F == 0x1F {
         return false;
     }
-    sim.nearest_cell_object(cell, MovementLayer::Ground, None)
-        .and_then(|id| sim.substrate.entities.get(id))
-        .is_none_or(|object| {
-            sim.house_alliances
-                .is_allied(&sim.interner, transport_owner, object.owner())
-        })
+    nearest_cell_object(occupancy, entities, cell, MovementLayer::Ground, None)
+        .and_then(|id| entities.get(id))
+        .is_none_or(|object| alliances.is_allied(interner, transport_owner, object.owner()))
 }
 
 /// `FUN_00740B60` with a NULL passenger: score the eight neighbour cells and
@@ -200,18 +237,38 @@ fn octant_cell_open(
 /// The `UnitType+0xC94` (`IsTrain=`) override that returns the current facing
 /// octant instead (`0x00740DC5`) is not represented: no stock YR unit sets
 /// the key and it is not parsed.
-fn pick_exit_octant(sim: &Simulation, entity: &GameEntity) -> Option<((u16, u16), usize)> {
+fn pick_exit_octant(
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    binary_frame: u32,
+    entity: &GameEntity,
+) -> Option<((u16, u16), usize)> {
     let owner = entity.owner();
     let base = (entity.position.rx(), entity.position.ry());
     // `0x00740B9F..BAD`: the body's `Current()` (`+0x388`), full 16 bits.
-    let facing16 = entity.body_facing_current(sim.session.binary_frame());
+    let facing16 = entity.body_facing_current(binary_frame);
     let rear16 = facing16.wrapping_add(0x7FFF);
     let rear8 = i32::from(round_facing16_to_8(rear16) as i8);
 
     let mut best_score: i32 = -1;
     let mut best_octant: usize = 0;
     for (octant, &delta) in DIRECTION_DELTAS.iter().enumerate() {
-        let open = cell_from(base, delta).is_some_and(|cell| octant_cell_open(sim, cell, owner));
+        let open = cell_from(base, delta).is_some_and(|cell| {
+            octant_cell_open(
+                occupancy,
+                raw_occupation,
+                entities,
+                interner,
+                alliances,
+                terrain,
+                cell,
+                owner,
+            )
+        });
         let mut score: i32 = if open { 0x80 } else { -0x80 };
         let dir8 = i32::from(((octant as u32) << 5) as u8 as i8);
         score -= (dir8 - rear8).abs();
@@ -244,24 +301,75 @@ fn pick_exit_octant(sim: &Simulation, entity: &GameEntity) -> Option<((u16, u16)
 ///
 /// Without map cells no cell is open.
 fn passenger_can_enter(
-    sim: &Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
     rules: &RuleSet,
     passenger_id: u64,
     cell: (u16, u16),
     args: InfantryEntryArgs,
 ) -> bool {
-    let Some(terrain) = sim.resolved_terrain.as_ref() else {
+    let Some(terrain) = resolved_terrain else {
         return false;
     };
     let cell = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain)
         .lookup((cell.0 as i16, cell.1 as i16));
-    sim.foot_can_enter(passenger_id, cell, args, rules)
-        .is_ok_and(|code| code == 0)
+    foot_can_enter(
+        playfield_bounds,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        resolved_terrain,
+        overlays,
+        ares_firestorm,
+        passenger_id,
+        cell,
+        args,
+        rules,
+    )
+    .is_ok_and(|code| code == 0)
 }
 
-fn queue_guard(sim: &mut Simulation, id: u64, rules: &RuleSet) {
-    let now = sim.session.binary_frame();
-    let _ = sim.mission_queue_exact(
+fn queue_guard(
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let now = binary_frame;
+    let _ = mission_queue_exact(
+        occupancy,
+        entities,
+        interner,
+        houses,
+        terrain,
+        binary_frame,
         id,
         MissionId::from_known(MissionType::Guard),
         0,
@@ -337,7 +445,7 @@ fn eject_head_passenger(
                 let obj = sim.object_type(transport.type_ref(), rules);
                 // The scan's `+0x1AC` height: the transport's Object
                 // `0x005F5F00` (`0x0073D97B`, `0x0073D9A9`).
-                let height = object_cell_height(sim, transport);
+                let height = object_cell_height(sim.resolved_terrain.as_ref(), transport);
                 (
                     (transport.position.rx(), transport.position.ry()),
                     // `0x0073D8E0..D8F4`: the hull's `Current()`, full 16 bits.
@@ -373,10 +481,54 @@ fn eject_head_passenger(
                     height,
                     previous_cell: None,
                 };
-                let beyond_ok = beyond_cell
-                    .is_some_and(|cell| passenger_can_enter(sim, rules, pax_id, cell, args));
-                let adjacent_ok = exit_cell
-                    .is_some_and(|cell| passenger_can_enter(sim, rules, pax_id, cell, args));
+                let beyond_ok = beyond_cell.is_some_and(|cell| {
+                    passenger_can_enter(
+                        sim.playfield_bounds(),
+                        sim.object_placement_scope_depth(),
+                        &sim.substrate.occupancy,
+                        &sim.substrate.raw_cell_occupation,
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        &sim.session,
+                        &sim.debug_tools,
+                        &sim.fog,
+                        &sim.house_alliances,
+                        &sim.team_script_vm,
+                        &sim.houses,
+                        sim.resolved_terrain.as_ref(),
+                        sim.overlay_grid.as_ref(),
+                        &sim.ares_firestorm,
+                        rules,
+                        pax_id,
+                        cell,
+                        args,
+                    )
+                });
+                let adjacent_ok = exit_cell.is_some_and(|cell| {
+                    passenger_can_enter(
+                        sim.playfield_bounds(),
+                        sim.object_placement_scope_depth(),
+                        &sim.substrate.occupancy,
+                        &sim.substrate.raw_cell_occupation,
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        &sim.session,
+                        &sim.debug_tools,
+                        &sim.fog,
+                        &sim.house_alliances,
+                        &sim.team_script_vm,
+                        &sim.houses,
+                        sim.resolved_terrain.as_ref(),
+                        sim.overlay_grid.as_ref(),
+                        &sim.ares_firestorm,
+                        rules,
+                        pax_id,
+                        cell,
+                        args,
+                    )
+                });
                 let accept = adjacent_ok && (beyond_ok || !strict_pass);
                 if !accept {
                     if strict_pass && i == 7 {
@@ -391,7 +543,11 @@ fn eject_head_passenger(
                 // (`0x0073D9CC..0x0073D9DC`); only the strict pass needs the
                 // far cell.
                 let exit = exit_cell.expect("an accepted exit exists");
-                if cell_has_structural_bridge(sim, exit) {
+                if cell_has_structural_bridge(
+                    sim.path_grid.as_deref(),
+                    sim.resolved_terrain.as_ref(),
+                    exit,
+                ) {
                     i += 1;
                     continue;
                 }
@@ -437,7 +593,18 @@ fn eject_head_passenger(
                 let cell = sim
                     .object_type(passenger.type_ref(), rules)
                     .and_then(|object| {
-                        sim.nearby_passable_cell(
+                        nearby_passable_cell(
+                            sim.playfield_bounds(),
+                            sim.playfield_size_height(),
+                            &sim.substrate.occupancy,
+                            &sim.substrate.raw_cell_occupation,
+                            &sim.substrate.entities,
+                            &sim.terrain_objects,
+                            sim.zone_grid.as_ref(),
+                            sim.path_grid.as_deref(),
+                            sim.resolved_terrain.as_ref(),
+                            sim.overlay_grid.as_ref(),
+                            sim.session.binary_frame(),
                             (i32::from(exit.0), i32::from(exit.1)),
                             NearbyArgs::plain(
                                 PassabilityArgs {
@@ -469,13 +636,19 @@ fn eject_head_passenger(
                     loco.store_ground_layer(false);
                 }
             }
-            let z = cell_level_or(sim, place_cell, transport_z);
+            let z = cell_level_or(sim.resolved_terrain.as_ref(), place_cell, transport_z);
             // Mission_Unload raises A8E7AC around this Unlimbo
             // (`0x0073DA48..0x0073DB79`), so it runs no class +1AC query. It
             // passes the exit direction (`0x0073DB45..0x0073DB5B`), which a
             // successful Unlimbo gives the body (`0x006F6DAA`) and a Unit's
             // turret (`0x00737BBE..0x00737BD2`).
-            let position = exit_cell_position(sim, pax_id, place_cell.0, place_cell.1, z);
+            let position = exit_cell_position(
+                &sim.substrate.entities,
+                pax_id,
+                place_cell.0,
+                place_cell.1,
+                z,
+            );
             reveal_unloaded_passenger(
                 sim,
                 rules,
@@ -518,7 +691,17 @@ fn eject_head_passenger(
             if let Some(passenger) = sim.substrate.entities.get_mut(pax_id) {
                 passenger.passenger_role_mut().clear_transporter();
             }
-            sim.queue_order_mission(pax_id, MissionType::Move, rules);
+            queue_order_mission(
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                pax_id,
+                MissionType::Move,
+                rules,
+            );
             // Ares UnitClass_Mi_Unload_Decactivated1004CF80 (hook73DBF9): a
             // Deactivated passenger's locomotor is powered off, and an
             // unpowered one only reaches its placement cell.
@@ -613,7 +796,7 @@ pub(crate) fn building_mission_unload_absorber(
             // outward from its Location cell. The sound tail separately uses
             // +0x48 GetCoords (the foundation center).
             let base = (building.position.rx(), building.position.ry());
-            let height = object_cell_height(sim, building);
+            let height = object_cell_height(sim.resolved_terrain.as_ref(), building);
             Some((
                 base,
                 building.body_facing_current(now),
@@ -665,15 +848,78 @@ pub(crate) fn building_mission_unload_absorber(
                     // Native tests the cell two steps away before the adjacent
                     // cell. The relaxed pass calls only the adjacent cell.
                     let beyond_open = beyond.is_some_and(|cell| {
-                        passenger_can_enter(sim, rules, passenger_id, cell, args)
+                        passenger_can_enter(
+                            sim.playfield_bounds(),
+                            sim.object_placement_scope_depth(),
+                            &sim.substrate.occupancy,
+                            &sim.substrate.raw_cell_occupation,
+                            &sim.substrate.entities,
+                            &sim.interner,
+                            &sim.terrain_objects,
+                            &sim.session,
+                            &sim.debug_tools,
+                            &sim.fog,
+                            &sim.house_alliances,
+                            &sim.team_script_vm,
+                            &sim.houses,
+                            sim.resolved_terrain.as_ref(),
+                            sim.overlay_grid.as_ref(),
+                            &sim.ares_firestorm,
+                            rules,
+                            passenger_id,
+                            cell,
+                            args,
+                        )
                     });
                     beyond_open
                         && adjacent.is_some_and(|cell| {
-                            passenger_can_enter(sim, rules, passenger_id, cell, args)
+                            passenger_can_enter(
+                                sim.playfield_bounds(),
+                                sim.object_placement_scope_depth(),
+                                &sim.substrate.occupancy,
+                                &sim.substrate.raw_cell_occupation,
+                                &sim.substrate.entities,
+                                &sim.interner,
+                                &sim.terrain_objects,
+                                &sim.session,
+                                &sim.debug_tools,
+                                &sim.fog,
+                                &sim.house_alliances,
+                                &sim.team_script_vm,
+                                &sim.houses,
+                                sim.resolved_terrain.as_ref(),
+                                sim.overlay_grid.as_ref(),
+                                &sim.ares_firestorm,
+                                rules,
+                                passenger_id,
+                                cell,
+                                args,
+                            )
                         })
                 } else {
                     adjacent.is_some_and(|cell| {
-                        passenger_can_enter(sim, rules, passenger_id, cell, args)
+                        passenger_can_enter(
+                            sim.playfield_bounds(),
+                            sim.object_placement_scope_depth(),
+                            &sim.substrate.occupancy,
+                            &sim.substrate.raw_cell_occupation,
+                            &sim.substrate.entities,
+                            &sim.interner,
+                            &sim.terrain_objects,
+                            &sim.session,
+                            &sim.debug_tools,
+                            &sim.fog,
+                            &sim.house_alliances,
+                            &sim.team_script_vm,
+                            &sim.houses,
+                            sim.resolved_terrain.as_ref(),
+                            sim.overlay_grid.as_ref(),
+                            &sim.ares_firestorm,
+                            rules,
+                            passenger_id,
+                            cell,
+                            args,
+                        )
                     })
                 };
                 if !accepts {
@@ -688,7 +934,11 @@ pub(crate) fn building_mission_unload_absorber(
                 let adjacent = adjacent.expect("accepted adjacent cell exists");
                 // The native structural bridge skip advances the octant; it
                 // does not trigger the relaxed-pass transition at index 7.
-                if cell_has_structural_bridge(sim, adjacent) {
+                if cell_has_structural_bridge(
+                    sim.path_grid.as_deref(),
+                    sim.resolved_terrain.as_ref(),
+                    adjacent,
+                ) {
                     index += 1;
                     continue;
                 }
@@ -727,10 +977,16 @@ pub(crate) fn building_mission_unload_absorber(
                 .entities
                 .get(id)
                 .map_or(0, |building| building.position.z());
-            let z = cell_level_or(sim, adjacent, fallback_z);
+            let z = cell_level_or(sim.resolved_terrain.as_ref(), adjacent, fallback_z);
             // The absorber raises A8E7AC around this Unlimbo
             // (`0x0044DA40..0x0044DB9D`), so it runs no class +1AC query.
-            let position = exit_cell_position(sim, passenger_id, adjacent.0, adjacent.1, z);
+            let position = exit_cell_position(
+                &sim.substrate.entities,
+                passenger_id,
+                adjacent.0,
+                adjacent.1,
+                z,
+            );
             reveal_unloaded_passenger(
                 sim,
                 rules,
@@ -771,7 +1027,17 @@ pub(crate) fn building_mission_unload_absorber(
                 passenger_id,
             );
 
-            sim.queue_order_mission(passenger_id, MissionType::Move, rules);
+            queue_order_mission(
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                passenger_id,
+                MissionType::Move,
+                rules,
+            );
             if let Err(cause) = sim.assign_destination_represented(
                 passenger_id,
                 Some(crate::sim::components::NavTargetRef::cell(
@@ -809,7 +1075,7 @@ pub(crate) fn ares_tunnel_mission_unload(
     id: u64,
     effects: &mut FrameEffects<'_>,
 ) -> Option<i32> {
-    let tunnel = sim.ares_tunnel_type(id, rules)?;
+    let tunnel = ares_tunnel_type(&sim.substrate.entities, &sim.interner, id, rules)?;
     let owner = sim.substrate.entities.get(id)?.owner();
     let member = *sim.ares_tunnels.members(owner, tunnel).last()?;
     ares_tunnel_unload_one(sim, rules, id, owner, tunnel, member, effects);
@@ -856,7 +1122,7 @@ fn ares_tunnel_unload_one(
             Some((
                 (building.position.rx(), building.position.ry()),
                 building.body_facing_current(now),
-                object_cell_height(sim, building),
+                object_cell_height(sim.resolved_terrain.as_ref(), building),
                 building.position.z(),
                 object
                     .leave_transport_sound
@@ -890,13 +1156,62 @@ fn ares_tunnel_unload_one(
             height,
             previous_cell: None,
         };
-        let near_open =
-            near.is_some_and(|cell| passenger_can_enter(sim, rules, member, cell, args));
-        let far_open = far.is_some_and(|cell| passenger_can_enter(sim, rules, member, cell, args));
+        let near_open = near.is_some_and(|cell| {
+            passenger_can_enter(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                rules,
+                member,
+                cell,
+                args,
+            )
+        });
+        let far_open = far.is_some_and(|cell| {
+            passenger_can_enter(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                rules,
+                member,
+                cell,
+                args,
+            )
+        });
         if let Some(near) = near
             && near_open
             && (!need_far || far_open)
-            && !cell_has_structural_bridge(sim, near)
+            && !cell_has_structural_bridge(
+                sim.path_grid.as_deref(),
+                sim.resolved_terrain.as_ref(),
+                near,
+            )
         {
             let cell = if category == EntityCategory::Infantry {
                 let Some((sub_cell, _)) = bump_crush::pick_infantry_sublocation(
@@ -925,7 +1240,18 @@ fn ares_tunnel_unload_one(
                     movement_zone: MovementZone::Normal,
                     bridge_aware_zone: false,
                 };
-                let Some(found) = sim.nearby_passable_cell(
+                let Some(found) = nearby_passable_cell(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.entities,
+                    &sim.terrain_objects,
+                    sim.zone_grid.as_ref(),
+                    sim.path_grid.as_deref(),
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    sim.session.binary_frame(),
                     (i32::from(near.0), i32::from(near.1)),
                     NearbyArgs::plain(passability, NearbyFootprint::SINGLE),
                 ) else {
@@ -933,8 +1259,8 @@ fn ares_tunnel_unload_one(
                 };
                 found
             };
-            let z = cell_level_or(sim, cell, fallback_z);
-            let position = exit_cell_position(sim, member, cell.0, cell.1, z);
+            let z = cell_level_or(sim.resolved_terrain.as_ref(), cell, fallback_z);
+            let position = exit_cell_position(&sim.substrate.entities, member, cell.0, cell.1, z);
             let outcome = sim.try_reveal_entity_with_context(
                 member,
                 crate::sim::world::RevealRequest {
@@ -961,7 +1287,17 @@ fn ares_tunnel_unload_one(
                 ));
             }
             let destination = if need_far { far.unwrap_or(near) } else { near };
-            sim.queue_order_mission(member, MissionType::Move, rules);
+            queue_order_mission(
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                member,
+                MissionType::Move,
+                rules,
+            );
             if let Err(cause) = sim.assign_destination_represented(
                 member,
                 Some(crate::sim::components::NavTargetRef::cell(
@@ -1028,12 +1364,22 @@ pub(crate) fn unit_mission_unload(
                     movement_zone: MovementZone::Normal,
                     bridge_aware_zone: false,
                 };
-                let cell = sim
-                    .nearby_passable_cell(
-                        seed,
-                        NearbyArgs::plain(wheel_land, NearbyFootprint::SINGLE),
-                    )
-                    .unwrap_or((0, 0));
+                let cell = nearby_passable_cell(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.entities,
+                    &sim.terrain_objects,
+                    sim.zone_grid.as_ref(),
+                    sim.path_grid.as_deref(),
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    sim.session.binary_frame(),
+                    seed,
+                    NearbyArgs::plain(wheel_land, NearbyFootprint::SINGLE),
+                )
+                .unwrap_or((0, 0));
                 if let Some(terrain) = sim.resolved_terrain.as_ref() {
                     // This fresh lookup precedes the Unit setter. Retain its
                     // identity even if a later setter lookup restamps Dummy.
@@ -1051,7 +1397,16 @@ pub(crate) fn unit_mission_unload(
                 return WAIT_MOVING_FRAMES;
             }
             let cargo = entity.passenger_role().passenger_count();
-            let pick = pick_exit_octant(sim, entity);
+            let pick = pick_exit_octant(
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.house_alliances,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                entity,
+            );
             if let (true, Some((_exit_cell, face_octant))) = (cargo != 0, pick) {
                 // `FUN_0070DC60` → `Type+0x808 TurretCount > 0` (`0x00717880`):
                 // a turreted transport (the IFV) keeps its last passenger —
@@ -1093,7 +1448,16 @@ pub(crate) fn unit_mission_unload(
             }
             // Nothing to unload or nowhere to unload: `Queue_Mission(Guard)`
             // (`0x0073D887`) and the epilogue.
-            queue_guard(sim, id, rules);
+            queue_guard(
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                id,
+                rules,
+            );
             unload_epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id)
         }
         STATE_TURNING => {
@@ -1122,7 +1486,16 @@ pub(crate) fn unit_mission_unload(
         }
         STATE_DONE => {
             // `Queue_Mission(Guard)` then `+0xB8 = 1` (`0x0073DCC1`..`0x0073DCC7`).
-            queue_guard(sim, id, rules);
+            queue_guard(
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                id,
+                rules,
+            );
             if let Some(entity) = sim.substrate.entities.get_mut(id) {
                 entity.mission.set_movement_bypass_latch();
             }
@@ -1244,7 +1617,7 @@ pub(crate) fn mission_unload(
             // (`aircraft::carryall`), takes the native test alone.
             if crate::sim::movement::motion_query::is_moving(entity) != Some(true)
                 && (aircraft_landed(entity, sim.resolved_terrain.as_ref())
-                    || sim.is_carryall(id, rules))
+                    || is_carryall(&sim.substrate.entities, &sim.interner, id, rules))
                 && let Some(entity) = sim.substrate.entities.get_mut(id)
             {
                 entity.mission.set_handler_state(AIR_STATE_EJECT);
@@ -1259,7 +1632,7 @@ pub(crate) fn mission_unload(
         AIR_STATE_EJECT => {
             if entity.passenger_role().passenger_count() == 0 {
                 crate::sim::aircraft::enter_idle_mode_for(sim, id, rules, effects);
-            } else if sim.is_carryall(id, rules) {
+            } else if is_carryall(&sim.substrate.entities, &sim.interner, id, rules) {
                 // `0x004154E7..0x00415500`: a Carryall sets its cargo down
                 // between its Mark(UP) and Mark(DOWN).
                 sim.foot_mark_remove(id, rules, overlay_registry, effects);
@@ -1379,7 +1752,20 @@ fn eject_from_aircraft(
         |sim, pax_id, effects| {
             // `0x0041552E`: with the head popped, the aircraft leaves its Cell
             // (`MapClass::Pick_Up`), taking its list entry and raw bit along.
-            sim.foot_pick_up(aircraft_id, rules, overlay_registry, true);
+            foot_pick_up(
+                sim.playfield_bounds(),
+                &mut sim.substrate,
+                &mut sim.lifecycle_test_events,
+                &mut sim.zone_grid,
+                &mut sim.path_grid,
+                &sim.structure_navigation_cells,
+                &mut sim.resolved_terrain,
+                &mut sim.overlay_grid,
+                aircraft_id,
+                rules,
+                overlay_registry,
+                true,
+            );
             picked_up = true;
             let location = match sim.substrate.entities.get(aircraft_id) {
                 Some(aircraft) => aircraft.position,
@@ -1402,8 +1788,30 @@ fn eject_from_aircraft(
             for (i, &octant) in AIRCRAFT_EXIT_SCAN[..8].iter().enumerate() {
                 let candidate = cell_from(cell, DIRECTION_DELTAS[octant & 7]);
                 scan_cell = candidate;
-                if candidate.is_some_and(|cell| passenger_can_enter(sim, rules, pax_id, cell, args))
-                {
+                if candidate.is_some_and(|cell| {
+                    passenger_can_enter(
+                        sim.playfield_bounds(),
+                        sim.object_placement_scope_depth(),
+                        &sim.substrate.occupancy,
+                        &sim.substrate.raw_cell_occupation,
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        &sim.session,
+                        &sim.debug_tools,
+                        &sim.fog,
+                        &sim.house_alliances,
+                        &sim.team_script_vm,
+                        &sim.houses,
+                        sim.resolved_terrain.as_ref(),
+                        sim.overlay_grid.as_ref(),
+                        &sim.ares_firestorm,
+                        rules,
+                        pax_id,
+                        cell,
+                        args,
+                    )
+                }) {
                     index = i;
                     break;
                 }
@@ -1413,9 +1821,30 @@ fn eject_from_aircraft(
             // No A8E7AC is raised here: the class Unlimbo places an
             // infantryman from the aircraft's coordinate, and Object's class
             // +1AC query judges every passenger.
-            let Some((position, placement)) =
-                sim.unlimbo_class_entry(pax_id, location, PlacementEvidence::EvaluateMark, rules)
-            else {
+            let Some((position, placement)) = unlimbo_class_entry(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &mut sim.scenario_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.path_grid.as_deref(),
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                pax_id,
+                location,
+                PlacementEvidence::EvaluateMark,
+                rules,
+            ) else {
                 return Err(DepartureFailure::Placement);
             };
             if let Some(passenger) = sim.substrate.entities.get_mut(pax_id)
@@ -1437,7 +1866,17 @@ fn eject_from_aircraft(
             // (`0x00415BF9..0x00415C21`).
             // Aircraft415C05 queues Move directly before destination415C21,
             // followed by its radio callbacks. No Event Archive clear.
-            sim.queue_order_mission(pax_id, MissionType::Move, rules);
+            queue_order_mission(
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                pax_id,
+                MissionType::Move,
+                rules,
+            );
             if let Some(dest) = scan_cell
                 && let Err(cause) = sim.assign_destination_represented(
                     pax_id,

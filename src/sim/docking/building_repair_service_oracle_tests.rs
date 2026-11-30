@@ -27,6 +27,13 @@ use crate::sim::radio::{self, RadioMessage, RadioPayload};
 use crate::sim::rng::SimRng;
 use crate::sim::stage::StageClass;
 use crate::sim::timer::CdTimer;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_frame_upkeep::install_fixture_path_grid;
+use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::sim::world::{ObjectAiCtx, Simulation};
 use crate::util::fixed_math::SimFixed;
 
@@ -254,16 +261,23 @@ impl Scene {
             .unwrap()
             .repair_progress();
         let terrain = self.sim.resolved_terrain.as_ref().unwrap().clone();
-        let path = self.sim.path_grid_snapshot();
+        let path = path_grid_snapshot(&self.sim.path_grid);
         let bytes = GameSnapshot::save(&self.sim, 0, 0, "repair progress continuation", 0);
         let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
         restored.restore_after_snapshot_load().unwrap();
-        restored.rebuild_caches_after_load(
+        rebuild_caches_after_load(
+            &mut restored.interner,
+            &restored.terrain_objects,
+            &mut restored.resolved_terrain,
+            &restored.shared_cell_dummy,
+            &mut restored.bridge_explosions,
+            &mut restored.metallic_debris,
+            &mut restored.terrain_speed_config,
             terrain,
             crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
             &self.rules,
         );
-        restored.install_fixture_path_grid(path.as_deref());
+        install_fixture_path_grid(&mut restored.path_grid, path.as_deref());
         assert_eq!(
             *restored
                 .substrate
@@ -300,8 +314,8 @@ fn scene(golden: &Value, row: &Value) -> Scene {
     let mut sim = Simulation::new();
     sim.session
         .set_binary_frame_for_test(int(&before["frame"]) as u32);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     // The shared native source fixture supplies Map+F4/F8=16 and final
     // LocalSize [-16,-16,64,64] over its 32x32 allocated CellClass grid.
     // Unit's production Unlimbo requires this mode-one playfield authority.
@@ -331,11 +345,22 @@ fn scene(golden: &Value, row: &Value) -> Scene {
             &[],
             Some((16, 16)),
             Some(bounds),
-        ).into(),
+        )
+        .into(),
     );
     *sim.path_grid = Some(Arc::new(path));
     *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
-    sim.install_resolved_terrain_for_new_map(terrain);
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        terrain,
+    );
     // Native scenes supply an existing human House and empty storage before
     // either Techno is constructed. Install that same membership prerequisite.
     let owner = sim.interner.intern("Russians");
@@ -387,7 +412,17 @@ fn scene(golden: &Value, row: &Value) -> Scene {
         let identity = terrain.native_cell_identity((int(&cell[0]) as i16, int(&cell[1]) as i16));
         terrain
             .write_native_cell_flags(identity, row["raw_current_flags"].as_u64().unwrap() as u32);
-        sim.install_resolved_terrain_for_new_map(terrain);
+        install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.resolved_terrain,
+            &mut sim.shared_cell_dummy,
+            &mut sim.real_cell_bridge_flags_0x1180,
+            &mut sim.dynamic_terrain_cells,
+            &mut sim.ice_cracks,
+            terrain,
+        );
     }
     if case["spatial_startup"] == true {
         // The native waiter scene has admitted fields but only the depot
@@ -440,7 +475,8 @@ fn scene(golden: &Value, row: &Value) -> Scene {
         let entity = sim.substrate.entities.get_mut(id).unwrap();
         entity.seldom.radio_contacts.clear_all();
         entity
-            .seldom.radio_contacts
+            .seldom
+            .radio_contacts
             .set_capacity(before[contacts].as_array().unwrap().len());
         for value in before[contacts].as_array().unwrap() {
             let target = match value.as_str() {
@@ -455,7 +491,8 @@ fn scene(golden: &Value, row: &Value) -> Scene {
             }
         }
         entity
-            .seldom.tether
+            .seldom
+            .tether
             .set_for_test((int(&before[tether]) != 0).then_some(peer));
     }
     {
@@ -608,7 +645,8 @@ fn native_pending_entry_and_radio_lifecycle_use_shared_command_owners() {
         let mut scene = scene(&golden, row);
         {
             let unit = scene.sim.substrate.entities.get_mut(scene.tank).unwrap();
-            unit.seldom.setter_force_reassign
+            unit.seldom
+                .setter_force_reassign
                 .set_for_test(case["force"] == true);
         }
         {
@@ -944,7 +982,8 @@ fn native_unit_destination_power_tail_uses_raw_cell_and_shared_setters() {
         let flags = &row["setter_flags_before"];
         {
             let unit = scene.sim.substrate.entities.get_mut(scene.tank).unwrap();
-            unit.seldom.setter_force_reassign
+            unit.seldom
+                .setter_force_reassign
                 .set_for_test(int(&flags["force_reassign"]) != 0);
             unit.mission_leaf
                 .set_unit_deployed(int(&flags["deployed"]) as u8);

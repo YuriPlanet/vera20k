@@ -24,7 +24,7 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::mission::MissionType;
 use crate::sim::movement::ground_pose::object_center_xy;
 use crate::sim::movement::locomotor::MovementLayer;
-use crate::sim::passenger::{PassengerCargo, can_enter_transport};
+use crate::sim::passenger::PassengerCargo;
 use crate::sim::world::Simulation;
 
 /// Carriers farther than this many cells from every selected passenger are
@@ -312,7 +312,7 @@ fn transport_fact(
 pub(crate) fn autoload_orders(sim: &Simulation, rules: &RuleSet, selected: &[u64]) -> Vec<Command> {
     let (passengers, transports) = collect_facts(sim, rules, selected);
     assign(&passengers, &transports, |passenger_id, transport_id| {
-        can_enter_transport(sim, rules, passenger_id, transport_id)
+        sim.can_enter_transport(rules, passenger_id, transport_id)
     })
     .into_iter()
     .map(|(passenger_id, transport_id)| Command::MegaMission {

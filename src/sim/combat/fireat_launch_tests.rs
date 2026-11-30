@@ -7,6 +7,8 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::path_grid_snapshot;
 
 /// Original BuildingType constructor45DEBC and reader460F87, replayed via
 /// tools.spatial_oracle.building_prism.laser_type_inputs on each retail yard:
@@ -32,9 +34,14 @@ fn retail_shipyard_target_offset_reaches_effect_coordinate() {
         let centre = crate::sim::movement::ground_pose::object_get_coords(target, None);
         assert_eq!(
             super::fire_coord::effect_target_coordinate(
-                &sim,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref(),
+                &sim.shared_cell_dummy,
                 &rules,
-                super::TargetKind::Entity(id).projectile_target(&sim)
+                super::TargetKind::Entity(id)
+                    .projectile_target(&sim.terrain_objects, sim.resolved_terrain.as_ref())
             ),
             Some(ProjectileCoord::new(
                 centre.x + offset[0],
@@ -96,9 +103,7 @@ fn attack_aim_duel(corpus: &serde_json::Value) -> Option<(Duel, u64, u64)> {
             },
         ));
     assert!(duel.sim.rebuild_dynamic_navigation(&duel.rules));
-    duel.grid = duel
-        .sim
-        .path_grid_snapshot()
+    duel.grid = path_grid_snapshot(&duel.sim.path_grid)
         .map(|grid| (*grid).clone())
         .expect("native aim fixture navigation grid");
     let source_id = duel.spawn(
@@ -161,7 +166,18 @@ fn assert_read_only_native_aim(duel: &Duel, source_id: u64, row: &serde_json::Va
         .unwrap()
         .attack_target
         .target();
-    let actual = super::aim_coord::led_target_coordinate(&duel.sim, &duel.rules, source_id, tarcom);
+    let actual = super::aim_coord::led_target_coordinate(
+        &duel.sim.substrate.entities,
+        &duel.sim.substrate.voxel_anims,
+        &duel.sim.interner,
+        &duel.sim.terrain_objects,
+        &duel.sim.houses,
+        duel.sim.resolved_terrain.as_ref(),
+        duel.sim.session.binary_frame(),
+        &duel.rules,
+        source_id,
+        tarcom,
+    );
     assert_eq!(actual, attack_aim_coord(&row["aim"]), "{}", row["name"]);
     assert_eq!(duel.sim.state_hash(), hash, "{}: query state", row["name"]);
     assert_eq!(
@@ -503,7 +519,7 @@ impl Duel {
         // Production binds every rule identity before building the derived
         // type table. A table built with only House IDs cannot resolve types
         // interned by later spawns, including destination preflight inputs.
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         Some(Self {
             sim,

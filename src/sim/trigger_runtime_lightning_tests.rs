@@ -5,6 +5,7 @@
 use super::*;
 use crate::map::waypoints::Waypoint;
 use crate::sim::superweapon::lightning_storm;
+use crate::sim::world::rng_state;
 use std::collections::HashMap;
 
 fn action(kind: i32, waypoint: u32) -> RuntimeAction {
@@ -76,7 +77,7 @@ fn lightning_strike_action_creates_one_cloud_bolt_over_the_waypoint() {
         (cloud.world_coord().x, cloud.world_coord().y),
         (30 * 256 + 128, 31 * 256 + 128)
     );
-    assert!(!lightning_storm::has_deferment(&sim));
+    assert!(!lightning_storm::has_deferment(&sim.lightning_storm));
 }
 
 #[test]
@@ -90,7 +91,7 @@ fn lightning_storm_action_starts_once_for_the_incoming_house() {
     assert_eq!(sim.lightning_storm.owner(), Some(americans));
     // The storm counts down and starts through the shared owner.
     let mut frames = 0;
-    while !lightning_storm::raging(&sim) {
+    while !lightning_storm::raging(&sim.lightning_storm) {
         crate::sim::superweapon::chronosphere_tests::step(&mut sim, &rules);
         frames += 1;
         assert!(frames <= rules.general.lightning_deferment);
@@ -215,7 +216,7 @@ fn legacy_storm_actions_immediate_start_null_owner_and_stop_are_native_retained_
             if index < 2 { (1000, 0) } else { (0, 0) }
         );
     }
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     let hash = sim.state_hash();
     assert!(!run(&mut sim, &rules, &numeric_action(44, "99"), None));
     assert_eq!(sim.state_hash(), hash);
@@ -235,7 +236,10 @@ fn legacy_storm_actions_immediate_start_null_owner_and_stop_are_native_retained_
         hash,
         "repeated active Stop succeeds without another change"
     );
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
 }
 
 #[test]
@@ -243,24 +247,30 @@ fn legacy_storm_stop_keeps_retail_clouds_until_production_process_finishes_them(
     let Some((rules, mut sim, owner)) = world() else {
         return;
     };
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     assert!(!run(&mut sim, &rules, &numeric_action(45, "0"), None));
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
     *sim.lightning_storm = lightning_storm::LightningStorm::raging_for_test(owner, (30, 31));
     assert!(run(&mut sim, &rules, &action(90, 7), None));
     let (present, manifesting) = sim.lightning_storm.clouds_for_test();
     let before = (present.to_vec(), manifesting.to_vec());
     assert_eq!((before.0.len(), before.1.len()), (1, 1));
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     assert!(run(&mut sim, &rules, &numeric_action(45, "0"), None));
     let (present, manifesting) = sim.lightning_storm.clouds_for_test();
     assert_eq!(
         (present, manifesting),
         (before.0.as_slice(), before.1.as_slice())
     );
-    assert!(lightning_storm::raging(&sim));
+    assert!(lightning_storm::raging(&sim.lightning_storm));
     assert_eq!(sim.lightning_storm.owner(), Some(owner));
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
     let saved = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "Stop pending", 0);
     let loaded = crate::sim::snapshot::GameSnapshot::load(&saved)
         .unwrap()
@@ -272,11 +282,11 @@ fn legacy_storm_stop_keeps_retail_clouds_until_production_process_finishes_them(
     for _ in 0..500 {
         crate::sim::superweapon::chronosphere_tests::step(&mut sim, &rules);
         assert!(sim.lightning_storm.clouds_for_test().0.len() <= 1);
-        if !lightning_storm::raging(&sim) {
+        if !lightning_storm::raging(&sim.lightning_storm) {
             break;
         }
     }
-    assert!(!lightning_storm::raging(&sim));
+    assert!(!lightning_storm::raging(&sim.lightning_storm));
     assert_eq!(sim.lightning_storm.owner(), None);
     assert_eq!(sim.lightning_storm.globals_for_test().5, (0, 0));
     assert!(!sim.lightning_storm.globals_for_test().1);

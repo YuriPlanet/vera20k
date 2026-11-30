@@ -34,6 +34,11 @@ use crate::sim::rng::SimRng;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::timer::CdTimer;
 use crate::sim::world::Simulation;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
+use crate::sim::world::sim_state_access::retain_process_state_for_load;
+use crate::sim::world::sim_state_access::rng_state;
 use crate::util::retail_trig::TrigTable;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -163,8 +168,8 @@ fn supplied_world(
     let initial = &output["boundaries"][output["steps"][0]["before"].as_u64().unwrap() as usize];
     let state = &initial["state"];
     let mut sim = Simulation::with_seed(input["seed"].as_u64().unwrap());
-    sim.intern_rule_type_ids(rules);
-    sim.resolve_type_handles(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
     sim.session
         .set_binary_frame_for_test(initial["frame"].as_u64().unwrap() as u32);
     let allocation = cell(&world["cell_allocation"]);
@@ -1023,18 +1028,30 @@ fn native_scatter_result_survives_snapshot_and_continues_through_touchdown() {
     );
     // Save the reached seed31/draw1 state before the native load reset. No
     // native after-state is installed as a snapshot fixture input.
-    let saved_rng = sim.rng_state();
+    let saved_rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     let saved_hash = sim.state_hash();
     let bytes = GameSnapshot::save(&sim, 0, 0, "SHAD native supplied world", 0);
     let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-    restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
+    retain_process_state_for_load(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.session,
+        &mut restored.main_rng,
+        &mut restored.mapgen_rng,
+        &mut restored.resolved_terrain,
+        &mut restored.shared_cell_dummy,
+        crate::sim::world::SnapshotProcessState::Live(&sim),
+    );
     let native_seed0_hex =
         crate::test_fixture::text("tests/fixtures/rng/mapgen_seed0_native_0x3f4.hex")
             .split_whitespace()
             .collect::<String>()
             .to_ascii_lowercase();
     let seed0 = SimRng::from_native_state_hex_for_test(&native_seed0_hex);
-    let loaded_rng = restored.rng_state();
+    let loaded_rng = rng_state(
+        &restored.scenario_rng,
+        &restored.main_rng,
+        &restored.mapgen_rng,
+    );
     assert_ne!(saved_rng.scenario, seed0.logical_state());
     assert_eq!(
         loaded_rng.scenario,
@@ -1071,7 +1088,14 @@ fn native_scatter_result_survives_snapshot_and_continues_through_touchdown() {
     let hash = sim.state_hash();
     assert_ne!(saved_hash, hash, "Scenario reset changes the world hash");
     restored.restore_after_snapshot_load().unwrap();
-    restored.rebuild_caches_after_load(
+    rebuild_caches_after_load(
+        &mut restored.interner,
+        &restored.terrain_objects,
+        &mut restored.resolved_terrain,
+        &restored.shared_cell_dummy,
+        &mut restored.bridge_explosions,
+        &mut restored.metallic_debris,
+        &mut restored.terrain_speed_config,
         sim.resolved_terrain.as_ref().unwrap().clone(),
         (*sim.terrain_speed_config).clone(),
         &retail.rules,

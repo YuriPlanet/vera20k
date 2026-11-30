@@ -24,6 +24,7 @@ use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::overlay_mark_host::{OverlayRecalc, RuntimeOverlayError};
 use crate::sim::rng::SimRng;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// 8 adjacent directions for spread: N, NE, E, SE, S, SW, W, NW.
@@ -355,18 +356,23 @@ impl TiberiumPlacement {
 }
 
 fn placement_admission<'a>(
-    sim: &'a Simulation,
+    occupancy: &'a OccupancyGrid,
+    raw_occupation: &'a RawCellOccupationGrid,
+    entities: &'a EntityStore,
+    interner: &'a StringInterner,
+    terrain_objects: &'a TerrainObjectStore,
+    terrain: Option<&'a ResolvedTerrainGrid>,
     rules: &'a RuleSet,
 ) -> Option<NewTiberiumAdmission<'a>> {
     Some(NewTiberiumAdmission::runtime(
-        sim.resolved_terrain.as_ref()?,
+        terrain?,
         TiberiumPlacementObjectContext::new(
-            &sim.substrate.entities,
-            &sim.substrate.occupancy,
-            &sim.substrate.raw_cell_occupation,
+            entities,
+            occupancy,
+            raw_occupation,
             rules,
-            &sim.interner,
-            sim.terrain_objects.cell_index(),
+            interner,
+            terrain_objects.cell_index(),
         ),
     ))
 }
@@ -457,7 +463,16 @@ pub(crate) fn place_new_tiberium(
     let Some(ty) = rules.tiberium_types.live(type_id) else {
         return Ok(None);
     };
-    let admitted = placement_admission(sim, rules).and_then(|admission| {
+    let admitted = placement_admission(
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        rules,
+    )
+    .and_then(|admission| {
         admit_new_tiberium_target(
             sim.overlay_grid.as_ref()?,
             sim.terrain_objects.spawning_cells(),
@@ -594,7 +609,16 @@ pub(crate) fn spread_tiberium(
             (source.0 as i16).wrapping_add(dx as i16) as u16,
             (source.1 as i16).wrapping_add(dy as i16) as u16,
         );
-        let target = placement_admission(sim, rules).and_then(|admission| {
+        let target = placement_admission(
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            rules,
+        )
+        .and_then(|admission| {
             admit_new_tiberium_target(
                 sim.overlay_grid.as_ref()?,
                 sim.terrain_objects.spawning_cells(),
@@ -668,7 +692,16 @@ fn spawner_cell_spread(
             (source.0 as i16).wrapping_add(dx) as u16,
             (source.1 as i16).wrapping_add(dy) as u16,
         );
-        let target = placement_admission(sim, rules).and_then(|admission| {
+        let target = placement_admission(
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            rules,
+        )
+        .and_then(|admission| {
             admit_new_tiberium_target(
                 sim.overlay_grid.as_ref()?,
                 sim.terrain_objects.spawning_cells(),
@@ -1996,7 +2029,7 @@ SpreadPercentage=.06
         *sim.overlay_grid = Some(overlay);
         *sim.resolved_terrain = Some(terrain);
         assert!(sim.rebuild_dynamic_navigation(&rules));
-        let before = sim.path_grid_snapshot().unwrap();
+        let before = crate::sim::world::path_grid_snapshot(&sim.path_grid).unwrap();
 
         let outcome = crate::sim::world::Simulation::reduce_tiberium_at_with_native_context(
             &sim.terrain_objects,
@@ -2053,7 +2086,7 @@ SpreadPercentage=.06
             )
             .expect("fixture frame must complete");
         assert!(deferred.overlay_updates.is_empty());
-        let published = sim.path_grid_snapshot().unwrap();
+        let published = crate::sim::world::path_grid_snapshot(&sim.path_grid).unwrap();
         assert!(
             Arc::ptr_eq(&before, &published),
             "the walkable path cell is current; only its land row changes"
@@ -2081,7 +2114,10 @@ SpreadPercentage=.06
             "erased tiberium has no overlay upsert"
         );
         assert_eq!(first.tick.state_hash, Some(sim.state_hash()));
-        assert!(Arc::ptr_eq(&published, &sim.path_grid_snapshot().unwrap()));
+        assert!(Arc::ptr_eq(
+            &published,
+            &crate::sim::world::path_grid_snapshot(&sim.path_grid).unwrap()
+        ));
         let mut pending = sim.overlay_grid.as_ref().unwrap().clone();
         assert!(pending.take_dirty_cells().is_empty());
         assert!(pending.take_synchronous_navigation_cells().is_empty());
@@ -2096,7 +2132,10 @@ SpreadPercentage=.06
             .expect("fixture frame must complete");
         assert!(second.overlay_updates.is_empty());
         assert!(
-            Arc::ptr_eq(&published, &sim.path_grid_snapshot().unwrap()),
+            Arc::ptr_eq(
+                &published,
+                &crate::sim::world::path_grid_snapshot(&sim.path_grid).unwrap()
+            ),
             "no duplicate navigation publication"
         );
         assert_eq!(second.tick.state_hash, Some(sim.state_hash()));

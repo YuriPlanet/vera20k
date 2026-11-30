@@ -11,6 +11,7 @@ use super::refinery_dock_oracle_tests::{Scene, cell, sends};
 use crate::sim::combat::TargetKind;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::docking::building_dock;
+use crate::sim::mission::authority::mission_host_promote;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId};
 use crate::sim::radio::{self, RadioMessage, RadioPayload};
@@ -278,7 +279,7 @@ fn fixture(row: &Value) -> Scene {
     }
     if let Some(name) = before["pending_entry"].as_str() {
         let pending = s.id(name);
-        building_dock::set_pending_entry(&mut s.sim, s.miner, Some(pending));
+        building_dock::set_pending_entry(&mut s.sim.substrate.entities, s.miner, Some(pending));
         let e = s.sim.substrate.entities.get_mut(pending).unwrap();
         e.lifecycle
             .set_object_alive_for_test(case["pending_alive"] != false);
@@ -426,7 +427,17 @@ fn step(s: &mut Scene, step: &Value, context: &str) {
             "{context}: actual-slot admission"
         ),
         "tick" => {
-            s.sim.mission_host_promote(s.miner, now, &s.rules);
+            mission_host_promote(
+                &s.sim.substrate.occupancy,
+                &mut s.sim.substrate.entities,
+                &s.sim.interner,
+                &s.sim.houses,
+                s.sim.resolved_terrain.as_ref(),
+                s.sim.session.binary_frame(),
+                s.miner,
+                now,
+                &s.rules,
+            );
             super::dispatch_foot_mission(
                 &mut s.sim,
                 s.miner,
@@ -755,7 +766,7 @@ fn independent_pending_entry_survives_save_load_and_changes_the_state_hash() {
     building.mission.set_handler_state(2);
     building.mission_leaf.start_building_repair_progress(200);
     let without_pending = s.sim.state_hash();
-    building_dock::set_pending_entry(&mut s.sim, s.miner, Some(s.other));
+    building_dock::set_pending_entry(&mut s.sim.substrate.entities, s.miner, Some(s.other));
     assert_ne!(
         s.sim.state_hash(),
         without_pending,

@@ -80,7 +80,13 @@ fn mind_control_event6_destroy_target_refreshes_bullet_but_retains_tag_actor() {
     );
     // Only the victim is attached. Action32 uses the ordinary fatal Unit
     // receiver and UnInit, not a test-injected PointerExpired callback.
-    sim.attach_object_trigger_tag(victim, Some("TAG"));
+    attach_object_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        victim,
+        Some("TAG"),
+    );
     let detonation = projectile_to(&mut sim, source, ProjectileTarget::Entity(victim));
     sim.mind_control_detonation(
         detonation,
@@ -146,7 +152,13 @@ fn mind_control_terrain_tags_use_object_alive_without_capturing_terrain() {
             .spawn_object_at_height("TAGYURI", "House0", 17, 15, 0, 0, &rules)
             .unwrap();
         install_event_ingress_map(&mut sim, &rules, MIND_CONTROL_TAG_MAP);
-        sim.attach_object_trigger_tag(terrain, Some("TAG"));
+        attach_object_trigger_tag(
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.trigger_runtime,
+            terrain,
+            Some("TAG"),
+        );
         // Declared boundary priors on the constructed Terrain owner isolate
         // ObjectAlive from HP/limbo; this is not a Terrain death replay.
         let state = sim
@@ -207,8 +219,20 @@ fn mind_control_cell_and_null_targets_do_not_raise_nearby_object_tags() {
             .unwrap();
         let nearby = spawn_event_ingress_unit(&mut sim, &rules, houses[2], (15, 15));
         install_event_ingress_map(&mut sim, &rules, MIND_CONTROL_TAG_MAP);
-        sim.attach_object_trigger_tag(nearby, Some("TAG"));
-        sim.attach_object_trigger_tag(source, Some("TAG"));
+        attach_object_trigger_tag(
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.trigger_runtime,
+            nearby,
+            Some("TAG"),
+        );
+        attach_object_trigger_tag(
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.trigger_runtime,
+            source,
+            Some("TAG"),
+        );
         let detonation = projectile_to(&mut sim, source, target);
         sim.mind_control_detonation(
             detonation,
@@ -260,7 +284,13 @@ fn mind_control_sound_keeps_pre_capture_house_and_original_raw_location() {
         &mut FrameEffects::default(),
     );
     install_event_ingress_map(&mut sim, &rules, MIND_CONTROL_TAG_MAP);
-    sim.attach_object_trigger_tag(victim, Some("TAG"));
+    attach_object_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        victim,
+        Some("TAG"),
+    );
     let detonation = projectile_to(&mut sim, source, ProjectileTarget::Entity(victim));
     assert_ne!(
         (raw.x, raw.y, raw.z),

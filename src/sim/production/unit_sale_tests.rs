@@ -60,7 +60,17 @@ fn a_unit_on_a_depot_can_be_sold_within_0x80_leptons_of_its_dock() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     for (dx, sellable) in [(0x7F, true), (0x80, false)] {
         let (sim, rules, tank) = scene("UnitRepair=yes", "", "", dx);
-        assert_eq!(foot_can_be_sold(&sim, &rules, tank), sellable, "dx {dx}");
+        assert_eq!(
+            foot_can_be_sold(
+                &sim.substrate.entities,
+                &sim.interner,
+                sim.resolved_terrain.as_ref(),
+                &rules,
+                tank
+            ),
+            sellable,
+            "dx {dx}"
+        );
     }
 }
 
@@ -82,7 +92,13 @@ fn unit_sell_and_unsellable_decide_whether_the_unit_sells() {
     ] {
         let (sim, rules, tank) = scene(depot, tank, general, 0);
         assert_eq!(
-            foot_can_be_sold(&sim, &rules, tank),
+            foot_can_be_sold(
+                &sim.substrate.entities,
+                &sim.interner,
+                sim.resolved_terrain.as_ref(),
+                &rules,
+                tank
+            ),
             sellable,
             "{depot:?} {tank:?} {general:?}"
         );

@@ -2157,7 +2157,7 @@ mod tests {
                     .overlay_blocks = true;
             }
         }
-        let bounds = NativeStartBounds::from_session(&sim, &terrain);
+        let bounds = NativeStartBounds::from_session(sim.session(), &terrain);
         let mut expected_rng = sim.scenario_rng().clone();
         assert_eq!(STARTING_EXTRA_UNIT_MAX_PLACEMENT_FAILURES, 20);
         for _ in 0..20 {

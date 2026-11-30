@@ -6,6 +6,7 @@ use crate::map::resolved_terrain::{ResolvedTerrainGrid, test_flat_cell};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::rng::SimRng;
 use crate::sim::world::UninitContext;
 use serde_json::Value;
@@ -46,17 +47,26 @@ fn setup(rules: &RuleSet, input: &Value, location: IVec3) -> (Simulation, u64) {
         .collect();
     *sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(64, 64, cells));
     *sim.overlay_grid = Some(OverlayGrid::new(64, 64));
-    let system = sim
-        .spawn_particle_system(
-            rules.ps_type_id_by_name("GasCloudSys").unwrap(),
-            location,
-            None,
-            None,
-            IVec3::ZERO,
-            None,
-            rules,
-        )
-        .unwrap();
+    let system = spawn_particle_system(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.resolved_terrain.as_ref(),
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        rules.ps_type_id_by_name("GasCloudSys").unwrap(),
+        location,
+        None,
+        None,
+        IVec3::ZERO,
+        None,
+        rules,
+    )
+    .unwrap();
     // The native fixture explicitly installs this system in DAT_A8ED78.
     sim.substrate.particle_systems.gas_cloud_system = Some(system);
     (sim, system)

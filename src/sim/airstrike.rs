@@ -7,15 +7,20 @@
 //! tint stepping use their shared owners. The manager has no per-frame AI.
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::airstrike::AirstrikeSettings;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
 use crate::sim::combat::veterancy::VeterancyRank;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::effective_shared_cell_dummy;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 use serde::{Deserialize, Serialize};
 use std::hash::{Hash, Hasher};
@@ -219,7 +224,14 @@ impl Simulation {
         }
         m.target = Some(target);
         if let Some(first) = first {
-            let voice = self.airstrike_voice(false, first, owner, rules);
+            let voice = airstrike_voice(
+                &self.substrate.entities,
+                &self.interner,
+                false,
+                first,
+                owner,
+                rules,
+            );
             self.airstrike_sound(first, voice, None, rules, effects);
         }
         Self::airstrike_mark_target(&self.session, &mut self.substrate, owner, target);
@@ -383,38 +395,40 @@ impl Simulation {
         }
         self.substrate.airstrike_manager_mut(owner).unwrap().target = None;
     }
+}
 
-    /// The sound an airstrike plays as it starts (`abort` false) or is
-    /// called off: `[AudioVisual] AirstrikeAttackVoice`/`AirstrikeAbortSound`.
-    /// Ares AirstrikeClass_Fire_AirstrikeAttackVoice (10048D60, hook
-    /// 0x41D940) and AirstrikeClass_PointerGotInvalid_AirstrikeAbortSound
-    /// (10048DE0, hook 0x41D5AE) let the first aircraft's type and then the
-    /// designator's `VoiceAirstrikeAttack`/`VoiceAirstrikeAbort` replace it.
-    fn airstrike_voice<'r>(
-        &self,
-        abort: bool,
-        first: u64,
-        designator: u64,
-        rules: &'r RuleSet,
-    ) -> Option<&'r str> {
-        let general = if abort {
-            rules.general.airstrike_abort_sound.as_deref()
-        } else {
-            rules.general.airstrike_attack_voice.as_deref()
-        };
-        if !rules.ares_form() {
-            return general;
-        }
-        [first, designator].into_iter().fold(general, |voice, id| {
-            self.substrate
-                .entities
-                .get(id)
-                .and_then(|entity| self.interner.object_type(entity.type_ref(), rules))
-                .and_then(|object| object.techno_combat().presentation().airstrike_voice(abort))
-                .unwrap_or(voice)
-        })
+/// The sound an airstrike plays as it starts (`abort` false) or is
+/// called off: `[AudioVisual] AirstrikeAttackVoice`/`AirstrikeAbortSound`.
+/// Ares AirstrikeClass_Fire_AirstrikeAttackVoice (10048D60, hook
+/// 0x41D940) and AirstrikeClass_PointerGotInvalid_AirstrikeAbortSound
+/// (10048DE0, hook 0x41D5AE) let the first aircraft's type and then the
+/// designator's `VoiceAirstrikeAttack`/`VoiceAirstrikeAbort` replace it.
+fn airstrike_voice<'r>(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    abort: bool,
+    first: u64,
+    designator: u64,
+    rules: &'r RuleSet,
+) -> Option<&'r str> {
+    let general = if abort {
+        rules.general.airstrike_abort_sound.as_deref()
+    } else {
+        rules.general.airstrike_attack_voice.as_deref()
+    };
+    if !rules.ares_form() {
+        return general;
     }
+    [first, designator].into_iter().fold(general, |voice, id| {
+        entities
+            .get(id)
+            .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+            .and_then(|object| object.techno_combat().presentation().airstrike_voice(abort))
+            .unwrap_or(voice)
+    })
+}
 
+impl Simulation {
     fn airstrike_sound(
         &mut self,
         source: u64,
@@ -496,7 +510,14 @@ impl Simulation {
                 // here and the common sound boundary resolves that audience,
                 // so another human player's Boris does not play our abort voice.
                 let house = self.substrate.entities.get(owner).unwrap().owner();
-                let voice = self.airstrike_voice(true, first, owner, rules);
+                let voice = airstrike_voice(
+                    &self.substrate.entities,
+                    &self.interner,
+                    true,
+                    first,
+                    owner,
+                    rules,
+                );
                 self.airstrike_sound(first, voice, Some([house, house]), rules, effects);
             }
             self.airstrike_clear_target(owner, rules, effects);
@@ -524,21 +545,26 @@ impl Simulation {
             self.airstrike_clear_target(owner, rules, effects);
         }
     }
+}
 
-    pub(crate) fn airstrike_detach_preserves_target(&self, listener: u64, target: u64) -> bool {
-        self.substrate
+pub(crate) fn airstrike_detach_preserves_target(
+    substrate: &ObjectSubstrate,
+    listener: u64,
+    target: u64,
+) -> bool {
+    substrate
+        .entities
+        .get(listener)
+        .and_then(GameEntity::airstrike_link)
+        .and_then(|id| substrate.airstrike_manager(id))
+        .is_some_and(|m| m.target == Some(target))
+        && substrate
             .entities
-            .get(listener)
-            .and_then(GameEntity::airstrike_link)
-            .and_then(|id| self.substrate.airstrike_manager(id))
-            .is_some_and(|m| m.target == Some(target))
-            && self
-                .substrate
-                .entities
-                .get(target)
-                .is_some_and(|e| e.is_object_alive() && e.health.current() > 0)
-    }
+            .get(target)
+            .is_some_and(|e| e.is_object_alive() && e.health.current() > 0)
+}
 
+impl Simulation {
     /// Tactical6D47FB..6D48D4 reads the owning manager and current Building
     /// target, irrespective of active/busy or remaining aircraft. Source is
     /// GetFLH(0,zero); target is GetCoords(+48), without TargetCoordOffset.
@@ -555,75 +581,144 @@ impl Simulation {
         owner: u64,
         rules: &RuleSet,
     ) -> Option<[crate::sim::components::DriveCoord; 2]> {
-        use crate::sim::combat::fire_coord::{FireSource, fire_coordinate};
-        use crate::sim::movement::ground_pose::object_get_coords;
-        let source = self.substrate.entities.get(owner)?;
-        if !source.seldom.airstrike.links_to(owner) {
-            return None;
-        }
-        let target = self
-            .substrate
-            .entities
-            .get(source.seldom.airstrike.manager.as_ref()?.target?)?;
-        #[cfg(not(feature = "phobos"))]
-        if target.category() != EntityCategory::Structure {
-            return None;
-        }
-        let obj = self.object_type(source.type_ref(), rules)?;
-        self.effective_shared_cell_dummy().detached(|| {
-            let from = fire_coordinate(
-                self,
-                rules,
-                &FireSource::of_entity(source),
-                obj,
-                0,
-                source.seldom.weapon_burst.index() as u8,
-                crate::rules::flh::Flh::default(),
-            )
-            .coord;
-            Some([
-                crate::sim::components::DriveCoord {
-                    x: from.x,
-                    y: from.y,
-                    z: from.z,
-                },
-                object_get_coords(target, self.resolved_terrain.as_ref()),
-            ])
-        })
+        airstrike_designation_coordinates(
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+            &self.shared_cell_dummy,
+            self.session.binary_frame(),
+            owner,
+            rules,
+        )
     }
+}
 
+/// Tactical6D47FB..6D48D4 reads the owning manager and current Building
+/// target, irrespective of active/busy or remaining aircraft. Source is
+/// GetFLH(0,zero); target is GetCoords(+48), without TargetCoordOffset.
+/// Presentation owns the planning gate and clock-driven wobble. A Techno
+/// with no Health skips only the CaptureManager links (`0x006D47A4`
+/// jumps to `0x006D47FB`), so its beam still draws.
+/// No RNG draw, timer write or detach; isolate the shared fallback Cell.
+///
+/// Phobos `DEFINE_JUMP(LJMP, 0x6D481D, 0x6D482D)` ("Allow airstrike flare
+/// draw to foot") skips the building-only gate, so a foot target draws the
+/// line too.
+pub fn airstrike_designation_coordinates(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    binary_frame: u32,
+    owner: u64,
+    rules: &RuleSet,
+) -> Option<[crate::sim::components::DriveCoord; 2]> {
+    use crate::sim::combat::fire_coord::{FireSource, fire_coordinate};
+    use crate::sim::movement::ground_pose::object_get_coords;
+    let source = entities.get(owner)?;
+    if !source.seldom.airstrike.links_to(owner) {
+        return None;
+    }
+    let target = entities.get(source.seldom.airstrike.manager.as_ref()?.target?)?;
+    #[cfg(not(feature = "phobos"))]
+    if target.category() != EntityCategory::Structure {
+        return None;
+    }
+    let obj = interner.object_type(source.type_ref(), rules)?;
+    effective_shared_cell_dummy(terrain, shared_cell_dummy).detached(|| {
+        let from = fire_coordinate(
+            entities,
+            interner,
+            terrain_objects,
+            terrain,
+            binary_frame,
+            rules,
+            &FireSource::of_entity(source),
+            obj,
+            0,
+            source.seldom.weapon_burst.index() as u8,
+            crate::rules::flh::Flh::default(),
+        )
+        .coord;
+        Some([
+            crate::sim::components::DriveCoord {
+                x: from.x,
+                y: from.y,
+                z: from.z,
+            },
+            object_get_coords(target, terrain),
+        ])
+    })
+}
+
+impl Simulation {
     pub fn airstrike_tint_active(&self, target: u64) -> bool {
-        self.substrate.airstrike_tint_active(target)
+        airstrike_tint_active(&self.substrate, target)
     }
+}
 
+pub fn airstrike_tint_active(substrate: &ObjectSubstrate, target: u64) -> bool {
+    substrate.airstrike_tint_active(target)
+}
+
+impl Simulation {
     /// Phobos `TechnoExt::GetTintColor`'s airstrike arm
     /// (`src/Ext/Techno/Body.Internal.cpp`): the `[ColorAdd]` index of the
     /// strike owner type's `TintColorAirstrike`, which `TechnoTypeExt` resolves
     /// as its own `LaserTargetColor`, then `[AudioVisual] LaserTargetColor`.
     #[cfg(feature = "phobos")]
     pub fn airstrike_laser_target_color(&self, target: u64, rules: &RuleSet) -> i32 {
-        self.substrate
-            .entities
-            .get(target)
-            .and_then(GameEntity::airstrike_owner)
-            .and_then(|owner| self.substrate.entities.get(owner))
-            .and_then(|owner| self.object_type(owner.type_ref(), rules))
-            .and_then(crate::rules::object_type::ObjectType::laser_target_color)
-            .unwrap_or(rules.general.laser_target_color)
+        airstrike_laser_target_color(&self.substrate.entities, &self.interner, target, rules)
     }
+}
 
+/// Phobos `TechnoExt::GetTintColor`'s airstrike arm
+/// (`src/Ext/Techno/Body.Internal.cpp`): the `[ColorAdd]` index of the
+/// strike owner type's `TintColorAirstrike`, which `TechnoTypeExt` resolves
+/// as its own `LaserTargetColor`, then `[AudioVisual] LaserTargetColor`.
+#[cfg(feature = "phobos")]
+pub fn airstrike_laser_target_color(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    target: u64,
+    rules: &RuleSet,
+) -> i32 {
+    entities
+        .get(target)
+        .and_then(GameEntity::airstrike_owner)
+        .and_then(|owner| entities.get(owner))
+        .and_then(|owner| interner.object_type(owner.type_ref(), rules))
+        .and_then(crate::rules::object_type::ObjectType::laser_target_color)
+        .unwrap_or(rules.general.laser_target_color)
+}
+
+impl Simulation {
     /// Phobos `AirstrikeLineColor.Get(RulesExt::AirstrikeLineColor)` for a
     /// strike drawn by `owner` (`TechnoClass_DrawAirstrikeFlare_LineColor`,
     /// `0x007058F6`): its type's own value, then `[AudioVisual]`.
     #[cfg(feature = "phobos")]
     pub fn airstrike_line_color(&self, owner: u64, rules: &RuleSet) -> [u8; 3] {
-        self.substrate
-            .entities
-            .get(owner)
-            .and_then(|owner| self.object_type(owner.type_ref(), rules))
-            .and_then(crate::rules::object_type::ObjectType::airstrike_line_color)
-            .unwrap_or(rules.general.airstrike_line_color)
+        airstrike_line_color(&self.substrate.entities, &self.interner, owner, rules)
     }
+}
+
+/// Phobos `AirstrikeLineColor.Get(RulesExt::AirstrikeLineColor)` for a
+/// strike drawn by `owner` (`TechnoClass_DrawAirstrikeFlare_LineColor`,
+/// `0x007058F6`): its type's own value, then `[AudioVisual]`.
+#[cfg(feature = "phobos")]
+pub fn airstrike_line_color(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    owner: u64,
+    rules: &RuleSet,
+) -> [u8; 3] {
+    entities
+        .get(owner)
+        .and_then(|owner| interner.object_type(owner.type_ref(), rules))
+        .and_then(crate::rules::object_type::ObjectType::airstrike_line_color)
+        .unwrap_or(rules.general.airstrike_line_color)
 }
 
 impl crate::sim::world::ObjectSubstrate {

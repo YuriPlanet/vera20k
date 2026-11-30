@@ -75,7 +75,7 @@ fn insert_structure(
     sim.substrate.entities.insert(entity);
     sim.add_entity_occupancy(stable_id);
     // Unlimbo's House+0x68 append, which the SpySat scan walks.
-    sim.append_house_base_building_for_test(stable_id);
+    append_house_base_building_for_test(&sim.substrate, &mut sim.houses, stable_id);
 }
 
 fn insert_sight_unit(sim: &mut Simulation, stable_id: u64, owner: InternedId, rx: u16, ry: u16) {
@@ -741,7 +741,14 @@ fn shroud_current_sight_live_foot_timer_keeps_viewer_histories_and_snapshot() {
         CdTimer::started(104, 15)
     );
     sim.session.set_binary_frame_for_test(119);
-    sim.set_logic_order_for_test(vec![2]);
+    set_logic_order_for_test(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        vec![2],
+    );
     sim.advance_live_object_pass(
         crate::rules::ruleset::RuleSet::empty_for_test(),
         None,

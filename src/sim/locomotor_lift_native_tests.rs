@@ -6,6 +6,8 @@ use super::LocomotorShotTarget;
 use crate::rules::{ini_parser::IniFile, locomotor_type::LocomotorKind, ruleset::RuleSet};
 use crate::sim::components::NavTargetRef;
 use crate::sim::movement::locomotor::LocomotorState;
+use crate::sim::movement::locomotor_owner::try_end_piggyback;
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::{FrameEffects, Simulation};
 use serde_json::{Value, json};
 
@@ -77,7 +79,7 @@ fn kind_name(kind: LocomotorKind) -> &'static str {
 impl Scene {
     fn new(data: &Value, row: &Value, rules: &RuleSet) -> Self {
         let mut sim = crate::sim::arena_fixture::rival_arena(rules, 1);
-        sim.intern_rule_type_ids(rules);
+        intern_rule_type_ids(&mut sim.interner, rules);
         let mut spawn = |name, at: &Value| {
             let x = at[0].as_i64().unwrap() as i32;
             let y = at[1].as_i64().unwrap() as i32;
@@ -250,7 +252,16 @@ fn magnetron_aircraft_hit_and_release_match_original_composition() {
             );
             scene.assert_state(&row["after_release"], &format!("{name} release"));
             if height == 0 {
-                assert!(!scene.sim.try_end_piggyback(scene.victim, &rules));
+                assert!(!try_end_piggyback(
+                    &scene.sim.substrate.occupancy,
+                    &mut scene.sim.substrate.entities,
+                    &scene.sim.interner,
+                    &scene.sim.houses,
+                    scene.sim.resolved_terrain.as_ref(),
+                    scene.sim.session.binary_frame(),
+                    scene.victim,
+                    &rules
+                ));
                 scene.assert_state(&row["after_restore_gate"], &format!("{name} moving gate"));
                 let runtime = scene
                     .sim
@@ -268,7 +279,16 @@ fn magnetron_aircraft_hit_and_release_match_original_composition() {
                     &row["before_supplied_settled_restore"],
                     &format!("{name} settled input"),
                 );
-                assert!(scene.sim.try_end_piggyback(scene.victim, &rules));
+                assert!(try_end_piggyback(
+                    &scene.sim.substrate.occupancy,
+                    &mut scene.sim.substrate.entities,
+                    &scene.sim.interner,
+                    &scene.sim.houses,
+                    scene.sim.resolved_terrain.as_ref(),
+                    scene.sim.session.binary_frame(),
+                    scene.victim,
+                    &rules
+                ));
                 scene.assert_state(
                     &row["after_supplied_settled_restore"],
                     &format!("{name} settled gate"),

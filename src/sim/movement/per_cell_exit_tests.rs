@@ -5,6 +5,9 @@ use super::*;
 use crate::rules::team_ai_ini::TeamAiDefinitionSource;
 use crate::sim::combat::TargetKind;
 use crate::sim::team_script_vm::{TeamScriptAction, TeamScriptDefinition};
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::path_grid_snapshot;
+use crate::sim::world::rng_state;
 
 const PLAYFIELD: crate::sim::cell_rect::PlayfieldBounds =
     crate::sim::cell_rect::PlayfieldBounds::from_normalized_local_size(20, 0, 0, 20, 8);
@@ -16,7 +19,7 @@ fn retail_rules() -> Option<RuleSet> {
 
 fn arena(rules: &RuleSet) -> Simulation {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 0x4DC790);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     sim.session.game_options_mut_for_test().short_game = false;
     sim
@@ -102,7 +105,7 @@ fn a_promoted_grizzly_leaving_the_playfield_uninitializes_and_expires_targets() 
         .passive_scan
         .arm_timer(now, 0);
     retreat(&mut sim, id);
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
 
     sim.per_cell_process(
         id,
@@ -128,7 +131,10 @@ fn a_promoted_grizzly_leaving_the_playfield_uninitializes_and_expires_targets() 
             .target(),
         None,
     );
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
 }
 
 #[test]
@@ -161,7 +167,7 @@ fn inside_ingress_guard_team_and_turn_completion_do_not_remove_the_grizzly() {
             );
             retreat(&mut sim, id);
         }
-        let rng = sim.rng_state();
+        let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         sim.per_cell_process(id, reason, &rules, None, &mut FrameEffects::default())
             .unwrap();
         let actor = sim.substrate.entities.get(id).unwrap();
@@ -170,7 +176,11 @@ fn inside_ingress_guard_team_and_turn_completion_do_not_remove_the_grizzly() {
             sim.substrate.pending_delete.object_ids().is_empty(),
             "{name}"
         );
-        assert_eq!(sim.rng_state(), rng, "{name}");
+        assert_eq!(
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+            rng,
+            "{name}"
+        );
     }
 }
 
@@ -314,7 +324,7 @@ fn a_retail_grizzly_team_walks_out_and_retires_through_the_production_tick() {
         },
     );
     sim.team_script_vm.seek_line_for_test(team, 0);
-    let grid = sim.path_grid_snapshot().unwrap();
+    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
     let mut moved = false;
     let mut last = None;
     for _ in 0..600 {

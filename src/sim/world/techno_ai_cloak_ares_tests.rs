@@ -6,6 +6,7 @@ use super::*;
 use crate::map::playfield::PlayfieldBounds;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::lifecycle::base_reservation_house_index;
 
 fn rules(extra_general: &str) -> RuleSet {
     RuleSet::from_ini_with_fixed_art_and_sounds_for_test(
@@ -127,10 +128,26 @@ fn ares_cloakable_deployed_and_cloak_height_gate_self_and_generator_cloak() {
                     ));
             }
             sim.fog.reset_cloaked_by_houses();
-            let index = sim.base_reservation_house_index(owner).unwrap() as u8;
+            let index = base_reservation_house_index(&sim.houses, owner).unwrap() as u8;
             assert!(sim.fog.set_cloaked_by_house(index, 20, 20));
         }
-        let facts = stock_cloak_tick_facts(&sim, id, rules, None).unwrap();
+        let facts = stock_cloak_tick_facts(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.power_states,
+            id,
+            rules,
+            None,
+        )
+        .unwrap();
         (
             facts.state_zero_head_allows,
             facts.can_auto_cloak,

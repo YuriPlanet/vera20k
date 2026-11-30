@@ -17,6 +17,10 @@ use crate::sim::movement::{ground_pose, infantry_entry::InfantryEntryArgs};
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::overlay_mark_host::SimulationMarkHost;
 use crate::sim::world::lifecycle::RevealFailure;
+use crate::sim::world::lifecycle::object_placement_scope_active;
+use crate::sim::world::shroud_refresh::fog_viewers;
+use crate::sim::world::shroud_refresh::sight_height_grid;
+use crate::sim::world::shroud_refresh::sight_reveal_config;
 use crate::sim::world::{FrameEffects, UninitContext};
 
 impl Simulation {
@@ -69,7 +73,22 @@ impl Simulation {
         //receiver, including its foundation/query order and scope admission.
         if !matches!(
             super::super::object_entry::classify_object(
-                self,
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &self.fog,
+                &self.house_alliances,
+                &self.team_script_vm,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
                 rules,
                 CellObjectMember::Entity(id),
                 cell,
@@ -98,7 +117,22 @@ impl Simulation {
         //4407A0 repeats449440 AFTER sale, separately from Overlay's Track test.
         if !matches!(
             super::super::object_entry::classify_object(
-                self,
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &self.fog,
+                &self.house_alliances,
+                &self.team_script_vm,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
                 rules,
                 CellObjectMember::Entity(id),
                 cells.lookup_world(coord.x, coord.y),
@@ -135,7 +169,7 @@ impl Simulation {
             })
             .expect("wall Overlay constructor joins its existing registries");
         if self.terrain_objects.cell_index().contains_key(&(rx, ry))
-            || (!self.object_placement_scope_active()
+            || (!object_placement_scope_active(*self.object_placement_scope_depth)
                 && !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
                     (i32::from(rx), i32::from(ry)),
                     *self.playfield_bounds,
@@ -238,9 +272,19 @@ impl Simulation {
                 .unwrap()
                 .sight
                 .clamp(0, i32::from(u16::MAX)) as u16;
-            let config = self.sight_reveal_config(rules);
-            let heights = self.sight_height_grid(&config);
-            let clients = self.fog_viewers();
+            let config = sight_reveal_config(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.houses,
+                rules,
+            );
+            let heights = sight_height_grid(
+                &self.fog,
+                &self.path_grid,
+                self.resolved_terrain.as_ref(),
+                &config,
+            );
+            let clients = fog_viewers(&self.session, &self.houses, &self.reveal_viewers);
             let viewers = self.reveal_viewers.direct(
                 self.house_alliances.as_map(),
                 owner,
@@ -317,7 +361,22 @@ impl Simulation {
         let cell = cells.lookup_world(coord.x, coord.y);
         if !matches!(
             super::super::object_entry::classify_object(
-                self,
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &self.fog,
+                &self.house_alliances,
+                &self.team_script_vm,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
                 rules,
                 CellObjectMember::Entity(id),
                 cell,

@@ -6,6 +6,7 @@ use crate::sim::ore_growth::queue_oracle_tests::{
     SuppliedFixture, compare_cells, compare_dummy, compare_overlay_state, compare_state, corpus,
     prepare_native_dummy, supplied_fixture,
 };
+use crate::sim::world::sim_construction::resolve_type_handles;
 use serde_json::{Value, json};
 
 fn world(
@@ -39,8 +40,8 @@ fn world(
     *sim.substrate.entities = entities;
     *sim.substrate.occupancy = occupancy;
     *sim.interner = interner;
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     *sim.terrain_objects.cell_index_mut_for_test() = trees;
     *sim.terrain_objects.spawning_cells_mut_for_test() = sources;
     let input = &row["input"];

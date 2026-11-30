@@ -47,8 +47,10 @@ use crate::sim::combat::TargetKind;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::miner::{CargoBale, ResourceType};
 use crate::sim::mission::authority::LiveReadyInputProvider;
+use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::rng::SimRng;
+use crate::sim::slave_manager::slave_deposit;
 use crate::sim::slave_manager::{DeployCellSearch, ManagerState, SlaveLink, SlaveNode, SlaveState};
 use crate::sim::timer::CdTimer;
 use crate::sim::world::{
@@ -378,7 +380,13 @@ fn place_slave(
         .mission_assign_exact(id, MissionId::from_known(current), frame)
         .unwrap();
     if let Some(queued) = node["queued"].as_str() {
-        sim.mission_queue_exact(
+        mission_queue_exact(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
             id,
             MissionId::from_known(mission(queued)),
             0,
@@ -810,18 +818,22 @@ fn slave_mission_harvest_matches_the_original_dig() {
             .unwrap();
         if guard {
             let frame = s.scene.sim.session.binary_frame();
-            s.scene
-                .sim
-                .mission_queue_exact(
-                    slave,
-                    MissionId::from_known(MissionType::Guard),
-                    0,
-                    frame,
-                    &LiveReadyInputProvider {
-                        rules: crate::rules::ruleset::RuleSet::empty_for_test(),
-                    },
-                )
-                .unwrap();
+            mission_queue_exact(
+                &s.scene.sim.substrate.occupancy,
+                &mut s.scene.sim.substrate.entities,
+                &s.scene.sim.interner,
+                &s.scene.sim.houses,
+                s.scene.sim.resolved_terrain.as_ref(),
+                s.scene.sim.session.binary_frame(),
+                slave,
+                MissionId::from_known(MissionType::Guard),
+                0,
+                frame,
+                &LiveReadyInputProvider {
+                    rules: crate::rules::ruleset::RuleSet::empty_for_test(),
+                },
+            )
+            .unwrap();
         }
         assert_eq!(
             i64::from(delay),
@@ -838,7 +850,23 @@ fn slave_deposit_matches_the_original_payment() {
     for (row, name) in rows(&corpus, "deposit") {
         let mut s = row_scene(&row["input"]);
         let slave = s.slaves[&0];
-        s.scene.sim.slave_deposit(slave, s.master, &s.scene.rules);
+        slave_deposit(
+            &mut s.scene.sim.substrate,
+            &s.scene.sim.interner,
+            &mut s.scene.sim.terrain_objects,
+            &s.scene.sim.session,
+            &mut s.scene.sim.native_unique_ids,
+            &mut s.scene.sim.lifecycle_test_events,
+            &mut s.scene.sim.projectiles,
+            &mut s.scene.sim.waves,
+            &mut s.scene.sim.houses,
+            s.scene.sim.resolved_terrain.as_ref(),
+            s.scene.sim.smudge_grid.as_ref(),
+            &mut s.scene.sim.alpha_shapes,
+            slave,
+            s.master,
+            &s.scene.rules,
+        );
         compare_state(&s, row, &name);
     }
 }

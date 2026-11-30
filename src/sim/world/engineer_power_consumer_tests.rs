@@ -23,6 +23,8 @@ use crate::sim::power_system::{self, PowerState};
 use crate::sim::production::{self, ProductionCategory};
 use crate::sim::timer::CdTimer;
 use crate::sim::world::SimSoundEvent;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::house_base::append_house_base_building_for_test;
 use serde_json::{Value, json};
 
 const PLANT: u64 = 1;
@@ -88,7 +90,7 @@ fn building(sim: &mut Simulation, id: u64, owner: InternedId, kind: &str, health
     entity.finish_building_construction_for_test();
     mission(&mut entity, MissionType::Guard as i32, -1);
     sim.substrate.entities.insert(entity);
-    sim.append_house_base_building_for_test(id);
+    append_house_base_building_for_test(&sim.substrate, &mut sim.houses, id);
     Simulation::sample_building_health_for_house_update(
         &mut sim.substrate,
         &sim.houses,
@@ -396,7 +398,12 @@ fn settled_repair_native_health_sample_factory_cadence_radar_and_later_advice() 
                     );
                 }
                 "actual_global_factory_then_house_prefix" => {
-                    production::step_factories(&mut sim);
+                    production::step_factories(
+                        &mut sim.production,
+                        &sim.session,
+                        &sim.debug_tools,
+                        &mut sim.houses,
+                    );
                     sim.assess_house_derived_state(
                         owner,
                         &rules,
