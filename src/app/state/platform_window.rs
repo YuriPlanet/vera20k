@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use winit::dpi::{PhysicalSize, Position, Size};
 use winit::monitor::MonitorHandle;
-use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
+use winit::window::{Fullscreen, Window, WindowId};
 
 /// The window the game draws to.
 pub(crate) enum PlatformWindow {
@@ -143,6 +143,7 @@ impl PlatformWindow {
         }
     }
 
+    #[cfg(target_os = "macos")]
     pub(crate) fn set_cursor_position(
         &self,
         position: impl Into<Position>,
@@ -154,9 +155,13 @@ impl PlatformWindow {
         }
     }
 
+    #[cfg(not(any(
+        target_os = "windows",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    )))]
     pub(crate) fn set_cursor_grab(
         &self,
-        mode: CursorGrabMode,
+        mode: winit::window::CursorGrabMode,
     ) -> Result<(), winit::error::ExternalError> {
         match self.winit() {
             Some(window) => window.set_cursor_grab(mode),
@@ -164,6 +169,7 @@ impl PlatformWindow {
         }
     }
 
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     pub(crate) fn set_visible(&self, visible: bool) {
         if let Some(window) = self.winit() {
             window.set_visible(visible);

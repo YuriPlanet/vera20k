@@ -32,6 +32,10 @@ impl WindowHost<'_> {
         }
     }
 
+    #[cfg_attr(
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+        expect(dead_code, reason = "the browser has no headless run")
+    )]
     fn headless_size(&self) -> Option<(u32, u32)> {
         match self {
             Self::Loop(_) => None,
@@ -104,7 +108,7 @@ impl InitializationStep {
             wake.request_redraw();
         });
         Ok(Self::Pending(InitializationJob {
-            window,
+            window: super::state::PlatformWindow::Winit(window),
             resume: Box::new(move || {
                 resume(
                     result

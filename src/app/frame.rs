@@ -712,7 +712,10 @@ impl App {
                 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
                 if state.frontend.external_launch {
                     Self::finish_browser_external_launch(state, None);
-                    Self::poll_browser_exit(state, event_loop);
+                    // The browser's frames always come from winit's loop.
+                    if let Some(event_loop) = run.event_loop() {
+                        Self::poll_browser_exit(state, event_loop);
+                    }
                     return RuntimeServiceResult {
                         quit_requested: true,
                         main_tick_admitted,
