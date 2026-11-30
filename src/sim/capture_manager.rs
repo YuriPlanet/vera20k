@@ -283,6 +283,15 @@ impl Simulation {
         let Some(controller) = self.substrate.entities.get(id) else {
             return Vec::new();
         };
+        // Ares 3.0p1 CaptureManagerClass_DrawLinks (472198 -> 1005D3E0)
+        // checks the Foot controller's ParasiteClass pointer (+69C) and
+        // limbo byte (+81), then skips to 472287 before drawing any nodes.
+        if controller.category() != EntityCategory::Structure
+            && controller.in_limbo()
+            && controller.parasite.class().is_some()
+        {
+            return Vec::new();
+        }
         let Some(manager) = controller.capture_manager.as_ref() else {
             return Vec::new();
         };
@@ -473,7 +482,9 @@ impl CaptureVictimFacts {
         // 3: `ImmuneToPsionics=` (`+0xD35`); 4: a Unit in a tank bunker
         // (`+0x2E4`); 5: already controlled; 6: a trigger transfer (+0x2CC,
         // 471CF0); 7: the Iron Curtain; 9: Selling or Construction.
-        let refused = target_obj.immune_to_psionics
+        // Ares 3.0p1 CaptureManagerClass_CanCapture (471C96 -> 10049B20)
+        // checks the target's rank flags at 10049B60..10049BA5, after +D35.
+        let refused = target_obj.psionics_immune_at(target.veterancy.raw())
             || (target.category() == EntityCategory::Unit
                 && target.bunker.link().installed_in().is_some())
             || target.seldom.mind_control.is_mind_controlled()
@@ -988,7 +999,9 @@ impl Simulation {
         let Some(object) = self.substrate.entities.get(id) else {
             return false;
         };
-        // Ares CanBePermaMindControlled10049E54 shares the driverless refusal.
+        // Ares 3.0p1 TechnoClass_CanBePermaMC (53C450 -> 1004AA00)
+        // checks rank immunity at 1004AA5E..1004AA9F and tests the
+        // driverless byte at 1004AAB4.
         if rules.ares_form() && object.driver_killed() {
             return false;
         }
@@ -998,7 +1011,7 @@ impl Simulation {
         let Some(object_type) = self.object_type(object.type_ref(), rules) else {
             return false;
         };
-        !object_type.immune_to_psionics
+        !object_type.psionics_immune_at(object.veterancy.raw())
             && !crate::sim::superweapon::invulnerability::is_invulnerable(
                 object.invulnerability.as_ref(),
                 self.session.binary_frame(),
@@ -1064,11 +1077,7 @@ impl Simulation {
         let Some(object_type) = self.object_type(object.type_ref(), rules) else {
             return false;
         };
-        if object_type.immune_to_psionics
-            || object_type
-                .promotion_abilities()
-                .is_some_and(|abilities| abilities.psionics_immune(object.veterancy.raw()))
-        {
+        if object_type.psionics_immune_at(object.veterancy.raw()) {
             return false;
         }
         if let Some(controller) = object.seldom.mind_control.controller {

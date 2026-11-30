@@ -464,6 +464,28 @@ impl RuleSet {
                 b"manual-techno-controls-v1".hash(&mut hasher);
                 controls.hash(&mut hasher);
             }
+            let psionics = self
+                .object_list
+                .iter()
+                .filter_map(|object| {
+                    let tiers = object
+                        .promotion_abilities()
+                        .map(|abilities| abilities.psionics_immunity_tiers())
+                        .unwrap_or_default();
+                    let override_value =
+                        object.techno_combat().combat().berserk_immunity_override();
+                    (tiers != (false, false) || override_value.is_some()).then(|| {
+                        (
+                            (object.category, object.id.to_ascii_uppercase()),
+                            (tiers, override_value),
+                        )
+                    })
+                })
+                .collect::<BTreeMap<_, _>>();
+            if !psionics.is_empty() {
+                b"psionics-rank-immunity-v1".hash(&mut hasher);
+                psionics.hash(&mut hasher);
+            }
         }
         if self.ares {
             b"ares-global-controls-v1".hash(&mut hasher);

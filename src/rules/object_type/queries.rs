@@ -142,6 +142,17 @@ impl ObjectType {
     ) -> Option<&crate::rules::ares_abilities::PromotionAbilities> {
         self.promotion_abilities.as_ref()
     }
+    /// Type immunity and the P1 TechnoTypeExt veteran/elite psionics flags
+    /// resolved against the object's raw experience.
+    pub(crate) fn psionics_immune_at(
+        &self,
+        experience: crate::util::native_x87::NativeF32Bits,
+    ) -> bool {
+        self.immune_to_psionics
+            || self
+                .promotion_abilities()
+                .is_some_and(|abilities| abilities.psionics_immune(experience))
+    }
     pub(crate) fn self_attach_effect(
         &self,
     ) -> Option<&crate::rules::ares_warhead::AttachEffectRules> {

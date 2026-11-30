@@ -521,24 +521,22 @@ pub(super) fn resolve_receive_damage_with_input(
     let source_house_is_allied = event
         .source_house
         .is_some_and(|owner| allied(target.owner(), owner));
-    // Installed Ares TechnoClass_ReceiveDamage_Abilities1004A950 (hook
-    // 0x701BFE): the rank's RADIMMUNE, PSIONICWEAPONIMMUNE, POISONIMMUNE and
-    // PSIONICSIMMUNE join the type flags, and `ImmuneToBerserk` overrides the
-    // Psychedelic one.
-    let (rank_rad, rank_psychic, rank_poison, rank_psionics) = if rules.ares() {
+    // Ares 3.0p1 TechnoClass_ReceiveDamage_Abilities (701BFE -> 1004B5B0)
+    // reads RADIMMUNE, PSIONICWEAPONIMMUNE and POISONIMMUNE alongside the
+    // matching type flags.
+    let (rank_rad, rank_psychic, rank_poison) = if rules.ares() {
         target_type
             .and_then(|object| object.promotion_abilities())
-            .map_or((false, false, false, false), |abilities| {
+            .map_or((false, false, false), |abilities| {
                 let xp = target.veterancy.raw();
                 (
                     abilities.rad_immune(xp),
                     abilities.psionic_weapon_immune(xp),
                     abilities.poison_immune(xp),
-                    abilities.psionics_immune(xp),
                 )
             })
     } else {
-        (false, false, false, false)
+        (false, false, false)
     };
     // Installed Ares TechnoClass_ReceiveDamage_Abilities1004A950, at1004AA5F:
     // a live attacker's owner wins over arg7 sourceHouse. CanTargetHouse10051B70
@@ -633,14 +631,15 @@ pub(super) fn resolve_receive_damage_with_input(
         ares_house_damage_allowed,
         source_house_is_allied,
         psychedelic: warhead.psychedelic,
-        psionics_immune: target_type.is_some_and(|object| {
-            let immune = rank_psionics || object.immune_to_psionics;
-            if rules.ares() {
-                object.techno_combat().combat().immune_to_berserk(immune)
-            } else {
-                immune
-            }
-        }),
+        // 3.0p1 TechnoClass_ReceiveDamage_Abilities (701BFE -> 1004B5B0)
+        // combines type and rank before applying the Psychedelic override.
+        psionics_immune: warhead.psychedelic
+            && target_type.is_some_and(|object| {
+                object
+                    .techno_combat()
+                    .combat()
+                    .immune_to_berserk(object.psionics_immune_at(target.veterancy.raw()))
+            }),
         target_is_building,
         skip_low_damage_check,
     };

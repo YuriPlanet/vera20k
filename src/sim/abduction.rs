@@ -307,12 +307,7 @@ impl Simulation {
         };
         self.interner
             .object_type(entity.type_ref(), rules)
-            .is_none_or(|object| {
-                object.immune_to_psionics
-                    || object
-                        .promotion_abilities()
-                        .is_some_and(|abilities| abilities.psionics_immune(entity.veterancy.raw()))
-            })
+            .is_none_or(|object| object.psionics_immune_at(entity.veterancy.raw()))
     }
 }
 

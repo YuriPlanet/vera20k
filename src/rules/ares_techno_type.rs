@@ -616,6 +616,10 @@ impl CombatTypeRules {
         self.immune_to_berserk.unwrap_or(psionics_immune)
     }
 
+    pub(crate) fn berserk_immunity_override(&self) -> Option<bool> {
+        self.immune_to_berserk
+    }
+
     /// `OmniCrusher.Aggressive=no` skips Approach_Target's OmniCrusher arm
     /// (UnitClass_ApproachTarget_OmniCrusher, Ares.dll 1004BC10, hook
     /// 0x741613).
@@ -904,6 +908,13 @@ impl AresTechnoTypeRules {
             section.read_ares_bool("NoManualEnter", movement.no_manual_enter);
     }
 
+    /// Ares 3.0p1 TechnoTypeExt::LoadFromINIFile 1003FA73 reads the nullable
+    /// Psychedelic-only immunity override at +428/+429.
+    pub(crate) fn read_berserk_immunity(&mut self, section: &IniSection) {
+        self.combat.immune_to_berserk =
+            section.read_ares_nullable_bool("ImmuneToBerserk", self.combat.immune_to_berserk);
+    }
+
     /// TechnoTypeExt `LoadFromINIFile` 3.0p1 `0x1003FFEA` calls the nullable
     /// direction reader `0x10040330` -> `0x10041670`. Absent, invalid and
     /// out-of-range values keep the earlier result.
@@ -1086,8 +1097,7 @@ impl AresTechnoTypeRules {
             section.read_ares_nullable_bool("DamageSparks", damage.damage_sparks);
         combat.berserk_rof_multiplier = section
             .read_ares_nullable_double_bits("Berserk.ROFMultiplier", combat.berserk_rof_multiplier);
-        combat.immune_to_berserk =
-            section.read_ares_nullable_bool("ImmuneToBerserk", combat.immune_to_berserk);
+        self.read_berserk_immunity(section);
         // After DesignatorRange/InhibitorRange.
         self.residual.assaulter_level =
             section.read_ares_int("Assaulter.Level", self.residual.assaulter_level);

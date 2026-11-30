@@ -383,30 +383,44 @@ fn inf_death_table_anim_takes_its_make_infantry_owner() {
     }
 }
 
-/// Ares TechnoClass_CanFire_PsionicsImmune (10049EF0, hook 0x6FC417):
+/// Ares 3.0p1 TechnoClass_CanFire_PsionicsImmune (1004AB50, hook 0x6FC417):
 /// `ImmuneToBerserk` overrides `ImmuneToPsionics` for a Psychedelic weapon,
 /// both ways.
 #[test]
 fn immune_to_berserk_overrides_the_psychedelic_fire_error() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    for (target_ini, illegal) in [
-        ("ImmuneToPsionics=yes\n", true),
-        ("ImmuneToPsionics=yes\nImmuneToBerserk=no\n", false),
-        ("ImmuneToBerserk=yes\n", true),
-    ] {
-        let rules = rules("Psychedelic=yes\n", target_ini, "");
-        let (sim, firer, target) = scene(&rules);
-        let code = super::fire_error_world::FireSubject {
-            world: &sim,
-            rules: &rules,
-            fog: None,
-            firer: sim.entities().get(firer).unwrap(),
-            obj: rules.object("FIRER").unwrap(),
-            target: Some(TargetKind::Entity(target)),
-            weapon_index: 0,
+    for ares_way in [false, true] {
+        let _ares = crate::rules::ares_switch::read_ares_way(ares_way);
+        for (target_ini, illegal) in [
+            ("ImmuneToPsionics=yes\n", true),
+            ("ImmuneToPsionics=yes\nImmuneToBerserk=no\n", false),
+            ("ImmuneToBerserk=yes\n", true),
+            ("VeteranAbilities=PSIONICSIMMUNE\n", true),
+            (
+                "VeteranAbilities=PSIONICSIMMUNE\nImmuneToBerserk=no\n",
+                false,
+            ),
+        ] {
+            let rules = rules("Psychedelic=yes\n", target_ini, "");
+            assert_eq!(rules.ares(), ares_way);
+            let (mut sim, firer, target) = scene(&rules);
+            sim.substrate
+                .entities
+                .get_mut(target)
+                .unwrap()
+                .veterancy
+                .set_veteran();
+            let code = super::fire_error_world::FireSubject {
+                world: &sim,
+                rules: &rules,
+                fog: None,
+                firer: sim.entities().get(firer).unwrap(),
+                obj: rules.object("FIRER").unwrap(),
+                target: Some(TargetKind::Entity(target)),
+                weapon_index: 0,
+            }
+            .fire_error(false);
+            assert_eq!(code == FireError::Illegal, illegal, "{target_ini}");
         }
-        .fire_error(false);
-        assert_eq!(code == FireError::Illegal, illegal, "{target_ini}");
     }
 }
 

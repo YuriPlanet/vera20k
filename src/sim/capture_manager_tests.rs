@@ -622,6 +622,72 @@ fn an_infinite_single_link_controller_still_replaces_its_victim() {
     assert_eq!(owner(&sim, first), "Americans");
 }
 
+#[test]
+fn builtin_rank_psionics_immunity_refuses_capture_at_the_native_thresholds() {
+    use crate::util::native_x87::NativeF32Bits;
+
+    let input = IniFile::from_str(
+        &RULES
+            .replace("[E1]", "[E1]\nVeteranAbilities=PSIONICSIMMUNE")
+            .replace("[HTNK]", "[HTNK]\nEliteAbilities=PSIONICSIMMUNE"),
+    );
+    let rules = RuleSet::from_ini(&input).unwrap();
+    assert!(!rules.ares());
+    let mut sim = sim(31);
+    let controller = spawn(&mut sim, &rules, "YURI", "YuriCountry", 10, 10);
+    let veteran = spawn(&mut sim, &rules, "E1", "Americans", 12, 10);
+    let elite = spawn(&mut sim, &rules, "HTNK", "Americans", 14, 10);
+    for (target, xp, capturable) in [
+        (veteran, 1.0f32.to_bits() - 1, true),
+        (veteran, 1.0f32.to_bits(), false),
+        (veteran, 2.0f32.to_bits(), false),
+        (elite, 2.0f32.to_bits() - 1, true),
+        (elite, 2.0f32.to_bits(), false),
+    ] {
+        sim.substrate
+            .entities
+            .get_mut(target)
+            .unwrap()
+            .veterancy
+            .set_raw_for_test(NativeF32Bits::from_bits(xp));
+        assert_eq!(sim.can_capture(controller, target, &rules), capturable);
+        assert_eq!(sim.can_be_perma_mind_controlled(target, &rules), capturable);
+        if !capturable {
+            assert!(!sim.capture_unit(controller, target, &rules, None, &mut Default::default()));
+        }
+    }
+}
+
+#[test]
+fn limboed_parasite_hides_its_capture_link_without_releasing_its_victim() {
+    let input = IniFile::from_str(&RULES.replace(
+        "MindControl=yes\nVerses",
+        "MindControl=yes\nParasite=yes\nVerses",
+    ));
+    let rules = RuleSet::from_ini(&input).unwrap();
+    assert!(!rules.ares());
+    let mut sim = sim(31);
+    let controller = spawn(&mut sim, &rules, "YURI", "YuriCountry", 10, 10);
+    let target = spawn(&mut sim, &rules, "E1", "Americans", 12, 10);
+    assert!(sim.capture_unit(controller, target, &rules, None, &mut Default::default()));
+    let actor = sim.substrate.entities.get_mut(controller).unwrap();
+    let parasite = actor
+        .parasite
+        .class()
+        .expect("the type's primary allocates a ParasiteClass");
+    assert_eq!(parasite.victim(), None);
+    actor.seldom.selection.select();
+    assert_eq!(sim.capture_link_coordinates(controller, &rules).len(), 1);
+    sim.substrate
+        .entities
+        .get_mut(controller)
+        .unwrap()
+        .lifecycle
+        .set_in_limbo_for_test(true);
+    assert!(sim.capture_link_coordinates(controller, &rules).is_empty());
+    assert_eq!(victims(&sim, controller), [target]);
+}
+
 /// CanCapture refuses the controller's own house, psionic immunity, a unit
 /// already controlled, an Iron-Curtained target, a Selling object and a full
 /// finite manager; a single-link manager always admits (it replaces).
