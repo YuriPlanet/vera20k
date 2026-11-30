@@ -25,7 +25,7 @@ use crate::util::config::GameConfig;
 fn only_a_side_with_a_retained_configuration_draws_the_ares_sidebar() {
     use crate::rules::ini_parser::IniFile;
     use crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch;
-    let keys = IniFile::from_str("[HTNK]\nImmuneToAbduction=yes\n");
+    let keys = IniFile::from_str("[HTNK]\nWaterImage=HTNK\n");
     let Some(keys_only) = retail_battle_rules_for_map_with_patch("Hills.mmx", &keys) else {
         return;
     };

@@ -257,10 +257,9 @@ pub(crate) struct RetailOptionsProfile {
     /// 0, off, by default; read as
     /// [`crate::rules::personal_rules::admitted_superweapon_limit`] admits it.
     pub(crate) superweapon_limit: u8,
-    /// `[VERA] SoloSkirmish=`: Start accepts a skirmish that has fewer than two
-    /// sides for an undisturbed test match — either no AI row enabled, or every
-    /// enabled AI on the local player's own explicit team. Off by default, so
-    /// retail's "at least two players" and "more than one team" gates stay.
+    /// `[VERA] SoloSkirmish=`: allow Start with no AI or all AI on the
+    /// player's explicit team. P1 6AD0ED -> 10003AC0 resumes at 6AD2BA,
+    /// skipping both restrictions by default. An explicit no restores them.
     pub(crate) solo_skirmish: bool,
     /// `[VERA] CommanderFeedback=`: draw the computer opponents' skirmish
     /// talking-head clips and their subtitles. On by default so a stock
@@ -450,7 +449,7 @@ impl Default for RetailOptionsProfile {
             terrain_deformation: false,
             skirmish_cheats: false,
             superweapon_limit: 0,
-            solo_skirmish: false,
+            solo_skirmish: true,
             commander_feedback: true,
             custom_end_game_banner: false,
             custom_end_game_score: false,
@@ -1845,8 +1844,6 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         assert!(!defaults.retained_profile.yr_original_style);
         // Shift + left click queues one copy, as in gamemd, until it is ticked.
         assert!(!defaults.retained_profile.shift_queue);
-        // The retail minimum-player gate stays until SoloSkirmish= is enabled.
-        assert!(!defaults.retained_profile.solo_skirmish);
         assert_eq!(
             defaults.retained_profile.shift_queue_count,
             DEFAULT_SHIFT_QUEUE_COUNT

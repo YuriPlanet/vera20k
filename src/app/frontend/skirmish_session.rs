@@ -3956,6 +3956,43 @@ WOLTaunts=junk
     }
 
     #[test]
+    fn skirmish_starts_solo_or_allied_by_default_and_keeps_the_profile_opt_out() {
+        use crate::app::frontend::startup_options::RetailStartupOptions;
+        use crate::app::persistence::options_profile::RetailOptionsProfile;
+        use crate::skirmish_launch::LaunchValidationError;
+
+        let mut profile = RetailOptionsProfile::from_startup(&RetailStartupOptions::default());
+        profile.apply_ini(&IniFile::from_str("[VERA]\n"));
+        let modes = [mode()];
+        let maps = [map()];
+        let mut shell = SkirmishShellState {
+            selected_mode: modes[0].id.into(),
+            player_team: 0,
+            ..Default::default()
+        };
+        for opponent in &mut shell.opponents {
+            opponent.row_type = SkirmishAiRowType::None;
+            opponent.enabled = false;
+        }
+        let launch = |shell: &SkirmishShellState, profile: &RetailOptionsProfile| {
+            crate::ui::skirmish_shell::launch_session(shell, &maps, &modes, profile.solo_skirmish)
+        };
+        assert!(launch(&shell, &profile).unwrap().opponents.is_empty());
+        shell.opponents[0].row_type = SkirmishAiRowType::Normal;
+        shell.opponents[0].enabled = true;
+        shell.opponents[0].team = 0;
+        let allied = launch(&shell, &profile).unwrap();
+        assert_eq!(allied.opponents.len(), 1);
+        assert_eq!(allied.opponents[0].team, LaunchTeam::Team(0));
+
+        profile.apply_ini(&IniFile::from_str("[VERA]\nSoloSkirmish=no\n"));
+        assert_eq!(launch(&shell, &profile), Err(LaunchValidationError::SameExplicitTeam { team: 0 }));
+        shell.opponents[0].row_type = SkirmishAiRowType::None;
+        shell.opponents[0].enabled = false;
+        assert_eq!(launch(&shell, &profile), Err(LaunchValidationError::NoEnabledOpponent));
+    }
+
+    #[test]
     fn failed_start_validation_leaves_runtime_snapshot_and_rng_untouched() {
         let snapshot =
             MultiplayerSetupSnapshot::from_global_defaults(defaults(), SetupProfile::Skirmish);
