@@ -33,6 +33,7 @@ use super::damage_consequences;
 #[cfg(any(test, feature = "test-support"))]
 use super::techno_ai;
 use crate::map::resolved_terrain::SharedCellDummy;
+use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::ares_tiberium::overlay_chain_reacts;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::light_sources::publish_cell_lighting_levels;
@@ -982,7 +983,30 @@ impl Simulation {
                         // next attempt selects its type. This matters
                         // when the selected AnimType consumes Scenario
                         // RNG for RandomRate during construction.
-                        let _ = self.spawn_anim_at_world(rules, descriptor, world_coord);
+                        let _ = spawn_anim_at_world(
+                            self.object_placement_scope_depth(),
+                            &mut self.substrate,
+                            &mut self.interner,
+                            &mut self.terrain_objects,
+                            &self.ore_growth_config,
+                            &mut self.ore_growth_state,
+                            &self.session,
+                            &mut self.scenario_rng,
+                            &mut self.native_unique_ids,
+                            &mut self.lifecycle_test_events,
+                            &mut self.sound_events,
+                            &mut self.projectiles,
+                            &mut self.waves,
+                            &mut self.resolved_terrain,
+                            &self.shared_cell_dummy,
+                            &mut self.overlay_grid,
+                            &mut self.smudge_grid,
+                            &mut self.dirty_cells,
+                            &mut self.alpha_shapes,
+                            rules,
+                            descriptor,
+                            world_coord,
+                        );
                     }
                 }
 

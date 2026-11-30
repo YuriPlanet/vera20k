@@ -3,24 +3,49 @@ use super::ai::{
 };
 use super::*;
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::art_data::ArtRegistry;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::anim_class::EffectAnims;
+use crate::sim::anim_class::ai::switch_anim_type;
+use crate::sim::anim_class::damage_fire::update_building_damage_fire;
 use crate::sim::anim_class::lifecycle::anim_absolute_coord;
 use crate::sim::anim_class::lifecycle::anim_display_layer;
 use crate::sim::anim_class::lifecycle::anim_owner_coords;
+use crate::sim::anim_class::lifecycle::anim_pointer_expired;
+use crate::sim::anim_class::lifecycle::destroy_anim;
+use crate::sim::anim_class::lifecycle::destroy_anim_with_context;
 use crate::sim::anim_class::lifecycle::detach_anim_from_owner;
 use crate::sim::anim_class::lifecycle::presentation_anims;
 use crate::sim::anim_class::lifecycle::scalar_delete_anim;
 use crate::sim::anim_class::lifecycle::set_anim_owner_object;
 use crate::sim::anim_class::lifecycle::submit_anim_display;
 use crate::sim::anim_class::spawn::scalar_delete_load_terrain_anims;
+use crate::sim::anim_class::spawn::spawn_anim_at_world_with_constructor;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::anim_class::spawn::spawn_anim_object;
+use crate::sim::anim_class::spawn::spawn_combat_explosion_anim;
+use crate::sim::anim_class::spawn::spawn_combat_explosion_anim_with_z_adjust;
 use crate::sim::anim_class::store::present_effect_anims;
 use crate::sim::combat::Health;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::native_identity::next_native_runtime_id;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::classify_map_triggers;
 use crate::sim::trigger_runtime::initialize_trigger_definitions;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::conceal_anim;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::picture_draw_order;
 use crate::sim::world::rebuild_logic_membership;
 #[cfg(any(test, feature = "test-support"))]
@@ -29,6 +54,10 @@ use crate::sim::world::retain_process_state_for_load;
 use crate::sim::world::rng_state;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::set_next_stable_object_id_for_test;
+#[path = "make_infantry_tests.rs"]
+mod make_infantry;
+#[path = "owner_attachment_tests.rs"]
+mod owner_attachment;
 
 /// Phobos' `AnimClass_AI_Early @ 0x423B95` replacement of the stock
 /// `HideIfNoOre` test: the anim's cell `Get_Tiberium_Value @ 0x00485020`
@@ -60,20 +89,38 @@ fn hide_if_no_ore_threshold_moves_the_value_cut_off() {
         grid.place_overlay(8, 8, overlays.id_for_name("TIB01").unwrap(), density);
         *sim.overlay_grid_mut_for_test() = Some(grid);
         let type_id = sim.interner.intern("TWNK1");
-        let id = sim
-            .spawn_anim_at_world(
-                &rules,
-                AnimClassSpawnDescriptor {
-                    loop_count: -1,
-                    ..runtime_descriptor(type_id, 0)
-                },
-                AnimWorldCoord {
-                    x: 8 * 256 + 128,
-                    y: 8 * 256 + 128,
-                    z: 0,
-                },
-            )
-            .expect("the twinkle constructs");
+        let id = spawn_anim_at_world(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            &rules,
+            AnimClassSpawnDescriptor {
+                loop_count: -1,
+                ..runtime_descriptor(type_id, 0)
+            },
+            AnimWorldCoord {
+                x: 8 * 256 + 128,
+                y: 8 * 256 + 128,
+                z: 0,
+            },
+        )
+        .expect("the twinkle constructs");
         sim.visit_anim(
             id,
             &rules,
@@ -111,17 +158,35 @@ fn damage_fire_references_follow_original_owner_then_anim_expiry() {
         )
         .unwrap();
         let type_id = sim.interner.intern("FIRE01");
-        let id = sim
-            .spawn_anim_at_world(
-                &rules,
-                runtime_descriptor(type_id, 0),
-                AnimWorldCoord {
-                    x: owner_coord.x + 128,
-                    y: owner_coord.y + 256,
-                    z: owner_coord.z + 300,
-                },
-            )
-            .unwrap();
+        let id = spawn_anim_at_world(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            &rules,
+            runtime_descriptor(type_id, 0),
+            AnimWorldCoord {
+                x: owner_coord.x + 128,
+                y: owner_coord.y + 256,
+                z: owner_coord.z + 300,
+            },
+        )
+        .unwrap();
         set_anim_owner_object(
             &mut sim.substrate,
             &sim.interner,
@@ -145,7 +210,33 @@ fn damage_fire_references_follow_original_owner_then_anim_expiry() {
         );
         for phase in ["owner_expiry", "anim_expiry"] {
             if phase == "anim_expiry" {
-                sim.destroy_anim(id, &rules);
+                destroy_anim(
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &sim.building_upgrade_art_names,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.fog,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &mut sim.expiry_listeners,
+                    &mut sim.resolved_terrain,
+                    &sim.shared_cell_dummy,
+                    &mut sim.overlay_grid,
+                    &mut sim.smudge_grid,
+                    &mut sim.dirty_cells,
+                    &sim.power_states,
+                    &mut sim.alpha_shapes,
+                    id,
+                    &rules,
+                );
             }
             let expected = &row[phase];
             let anim = sim.anim(id).unwrap();
@@ -183,7 +274,33 @@ fn building_uninit_expires_attached_fires_then_limbo_uninits_them_and_survives_s
         .unwrap()
         .health
         .set_for_test(50);
-    sim.update_building_damage_fire(building_id, &rules);
+    update_building_damage_fire(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        building_id,
+        &rules,
+    );
     let ids = sim
         .entities()
         .get(building_id)
@@ -264,20 +381,65 @@ fn next_takes_the_new_start_as_its_value_and_keeps_the_step() {
     );
     let mut sim = Simulation::with_seed(0);
     let type_id = sim.interner.intern("A");
-    let id = sim
-        .spawn_anim_at_world(
-            &rules,
-            runtime_descriptor(type_id, 0),
-            AnimWorldCoord {
-                x: 2816,
-                y: 2944,
-                z: 0,
-            },
-        )
-        .unwrap();
+    let id = spawn_anim_at_world(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        runtime_descriptor(type_id, 0),
+        AnimWorldCoord {
+            x: 2816,
+            y: 2944,
+            z: 0,
+        },
+    )
+    .unwrap();
     assert_eq!(sim.anim(id).unwrap().runtime.frame_step, -1);
-    sim.switch_anim_type(id, "A_NEXT", &rules, None, &mut FrameEffects::default())
-        .unwrap();
+    switch_anim_type(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        id,
+        "A_NEXT",
+        &rules,
+        None,
+    );
     let runtime = &sim.anim(id).unwrap().runtime;
     assert_eq!((runtime.current_frame, runtime.frame_step), (3, -1));
 }
@@ -332,21 +494,66 @@ fn animation_display_owner_histories_match_native_and_survive_save() {
         owner.position.set_exact_z_leptons_for_test(Some(0));
         sim.substrate.entities.insert(owner);
         let type_id = sim.interner.intern("A");
-        let id = sim
-            .spawn_anim_at_world(
-                &rules,
-                runtime_descriptor(type_id, 0),
-                AnimWorldCoord {
-                    x: 2816,
-                    y: 2944,
-                    z: 300,
-                },
-            )
-            .unwrap();
+        let id = spawn_anim_at_world(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            &rules,
+            runtime_descriptor(type_id, 0),
+            AnimWorldCoord {
+                x: 2816,
+                y: 2944,
+                z: 300,
+            },
+        )
+        .unwrap();
         // Native corpus deliberately has type+340=999 and a different
         // retained instance+104. Exercise the real Next type transition.
-        sim.switch_anim_type(id, "A_NEXT", &rules, None, &mut FrameEffects::default())
-            .unwrap();
+        switch_anim_type(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            id,
+            "A_NEXT",
+            &rules,
+            None,
+        );
         assert_eq!(
             sim.anim(id).unwrap().display.y_sort_adjust,
             input["adjust"].as_i64().unwrap() as i32
@@ -391,7 +598,30 @@ fn animation_display_owner_histories_match_native_and_survive_save() {
                     owner.position.set_exact_z_leptons_for_test(Some(700));
                 }
                 "expire" => {
-                    assert!(sim.anim_pointer_expired(
+                    assert!(anim_pointer_expired(
+                        sim.object_placement_scope_depth(),
+                        &mut sim.substrate,
+                        &mut sim.interner,
+                        &sim.building_upgrade_art_names,
+                        &mut sim.terrain_objects,
+                        &sim.ore_growth_config,
+                        &mut sim.ore_growth_state,
+                        &sim.session,
+                        &mut sim.scenario_rng,
+                        &mut sim.native_unique_ids,
+                        &mut sim.fog,
+                        &mut sim.lifecycle_test_events,
+                        &mut sim.sound_events,
+                        &mut sim.projectiles,
+                        &mut sim.waves,
+                        &mut sim.expiry_listeners,
+                        &mut sim.resolved_terrain,
+                        &sim.shared_cell_dummy,
+                        &mut sim.overlay_grid,
+                        &mut sim.smudge_grid,
+                        &mut sim.dirty_cells,
+                        &sim.power_states,
+                        &mut sim.alpha_shapes,
                         id,
                         owner_id,
                         crate::rules::ruleset::RuleSet::empty_for_test()
@@ -469,7 +699,33 @@ fn animation_display_owner_histories_match_native_and_survive_save() {
             );
             sim = restored;
         }
-        sim.destroy_anim(id, &rules);
+        destroy_anim(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            id,
+            &rules,
+        );
         assert_eq!(sim.substrate.display.layer_of(id), None);
         sim.process_pending_delete();
         assert!(sim.anim(id).is_none());
@@ -586,7 +842,33 @@ fn original_health_ratio_corpus_drives_damage_fire_update() {
                 .unwrap()
                 .health
                 .set_for_test(row.input.current);
-            sim.update_building_damage_fire(id, &rules);
+            update_building_damage_fire(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &mut sim.alpha_shapes,
+                id,
+                &rules,
+            );
             let building = sim.substrate.entities.get(id).unwrap();
             let expected = if occupied {
                 row.output.damage_fire_occupied
@@ -621,7 +903,33 @@ fn a_zero_damage_fire_offset_ends_the_fires() {
         .unwrap()
         .health
         .set_for_test(10);
-    sim.update_building_damage_fire(id, &rules);
+    update_building_damage_fire(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        id,
+        &rules,
+    );
     let fires = &sim.substrate.entities.get(id).unwrap().damage_fires;
     assert!(fires.active);
     let slots: Vec<bool> = fires.anim_ids.iter().map(Option::is_some).collect();
@@ -689,670 +997,6 @@ fn runtime_descriptor(type_name: InternedId, delay: u16) -> AnimClassSpawnDescri
     }
 }
 
-/// A producer's `owner` attaches inside the constructor without Reveal's
-/// own Display submit. Destroy follows the shared SetOwner(NULL) detach
-/// and conceal sequence, leaving Display as those native calls do.
-#[test]
-fn an_owned_anim_leaves_display_as_construct_then_attach_does() {
-    let rules = runtime_rules("[A]\nLayer=Ground\n", &[("A", 10)]);
-    let coord = AnimWorldCoord {
-        x: 2816,
-        y: 2944,
-        z: 0,
-    };
-    let scene = || {
-        let mut sim = Simulation::with_seed(0);
-        let house = sim.interner.intern("HOUSE");
-        let unit = sim.interner.intern("UNIT");
-        let ids: Vec<u64> = [(10, 10), (14, 3), (6, 9), (12, 12), (8, 15)]
-            .into_iter()
-            .map(|(rx, ry)| {
-                let id = sim.substrate.allocate_stable_id();
-                sim.substrate
-                    .entities
-                    .insert(GameEntity::new_at_frame_zero_for_test(
-                        id,
-                        rx,
-                        ry,
-                        0,
-                        0,
-                        house,
-                        Health::new(100),
-                        unit,
-                        EntityCategory::Unit,
-                        0,
-                        5,
-                        false,
-                    ));
-                resubmit_entity_display_for_test(
-                    &mut sim.substrate,
-                    &sim.interner,
-                    &sim.resolved_terrain,
-                    id,
-                );
-                id
-            })
-            .collect();
-        let type_id = sim.interner.intern("A");
-        (sim, ids[3], type_id)
-    };
-    let layers = |sim: &Simulation| -> Vec<Vec<u64>> {
-        (0..5)
-            .map(|index| {
-                let layer = crate::sim::world::display_layers::DisplayLayer::from_index(index);
-                sim.substrate.display.members(layer.unwrap()).to_vec()
-            })
-            .collect()
-    };
-
-    let (mut native, owner, type_id) = scene();
-    let id = native
-        .spawn_anim_at_world(&rules, runtime_descriptor(type_id, 0), coord)
-        .unwrap();
-    assert!(set_anim_owner_object(
-        &mut native.substrate,
-        &native.interner,
-        &mut native.terrain_objects,
-        native.resolved_terrain.as_ref(),
-        id,
-        Some(owner),
-        &rules
-    ));
-    let (mut sim, _, _) = scene();
-    let descriptor = AnimClassSpawnDescriptor {
-        owner: Some(owner),
-        ..runtime_descriptor(type_id, 0)
-    };
-    assert_eq!(
-        sim.spawn_anim_at_world(&rules, descriptor, coord).unwrap(),
-        id
-    );
-    assert_eq!(sim.anim(id).unwrap().owner_entity, Some(owner));
-    assert_eq!(
-        sim.anim(id).unwrap().world_coord,
-        native.anim(id).unwrap().world_coord
-    );
-    assert!(sim.anim(id).unwrap().display.marked_on_map);
-    assert_eq!(layers(&sim), layers(&native));
-
-    assert!(set_anim_owner_object(
-        &mut native.substrate,
-        &native.interner,
-        &mut native.terrain_objects,
-        native.resolved_terrain.as_ref(),
-        id,
-        None,
-        &rules
-    ));
-    native.destroy_anim(id, &rules);
-    sim.destroy_anim(id, &rules);
-    assert_eq!(
-        sim.anim(id).unwrap().world_coord,
-        native.anim(id).unwrap().world_coord
-    );
-    assert_eq!(sim.anim(id).unwrap().owner_entity, None);
-    assert_eq!(layers(&sim), layers(&native));
-    assert_eq!(sim.substrate.display.layer_of(id), None);
-}
-
-/// Techno710443..71044E clears the matching retained animation pointer,
-/// leaving Unit deployment state for the mission's next visit.
-#[test]
-fn deployment_attachment_expiry_clears_only_the_matching_pointer() {
-    for detach_with_coords in [false, true] {
-        let rules = runtime_rules("[DEPLOY]\nEnd=3\n", &[("DEPLOY", 3)]);
-        let mut sim = Simulation::new();
-        let owner_id = 100;
-        let owner = sim.interner.intern("Americans");
-        let type_ref = sim.interner.intern("UNIT");
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
-            owner_id,
-            10,
-            10,
-            0,
-            0,
-            owner,
-            Health::new(100),
-            type_ref,
-            EntityCategory::Unit,
-            0,
-            5,
-            true,
-        );
-        entity.set_unit_simple_deploy_for_test(false, true, false);
-        sim.substrate.entities.insert(entity);
-        let type_id = sim.interner.intern("DEPLOY");
-        let other = sim
-            .spawn_anim_object(&rules, runtime_descriptor(type_id, 0))
-            .unwrap();
-        let retained = sim
-            .spawn_anim_object(&rules, runtime_descriptor(type_id, 0))
-            .unwrap();
-        for id in [other, retained] {
-            set_anim_owner_object(
-                &mut sim.substrate,
-                &sim.interner,
-                &mut sim.terrain_objects,
-                sim.resolved_terrain.as_ref(),
-                id,
-                Some(owner_id),
-                &rules,
-            );
-        }
-        sim.substrate
-            .entities
-            .get_mut(owner_id)
-            .unwrap()
-            .retain_deploy_anim(retained);
-        for (id, expected) in [(other, Some(retained)), (retained, None)] {
-            if detach_with_coords {
-                assert_eq!(
-                    detach_anim_from_owner(
-                        &mut sim.substrate,
-                        &sim.interner,
-                        &mut sim.terrain_objects,
-                        sim.resolved_terrain.as_ref(),
-                        id,
-                        &rules
-                    ),
-                    Some(owner_id)
-                );
-            } else {
-                assert!(sim.anim_pointer_expired(id, owner_id, &rules));
-            }
-            assert_eq!(sim.anim(id).unwrap().owner_entity, None);
-            let entity = sim.substrate.entities.get(owner_id).unwrap();
-            assert_eq!(entity.deploy_anim(), expected);
-            assert!(entity.unit_deploying());
-            assert!(!entity.is_fully_deployed());
-        }
-    }
-}
-
-/// SetOwnerObject424B50, destructor4228E0 and PointerExpired425150 have
-/// distinct effects on the retained Object+84 byte and owner+60 links.
-#[test]
-fn attached_animation_transfer_and_expiry_preserve_shared_owner_state() {
-    let rules = runtime_rules("[A]\nEnd=3\n", &[("A", 3)]);
-    let mut sim = Simulation::new();
-    *sim.interner = crate::sim::intern::test_interner();
-    for owner in [100, 101] {
-        sim.substrate
-            .entities
-            .insert(GameEntity::test_default(owner, "UNIT", "Americans", 10, 10));
-    }
-    let type_id = sim.interner.intern("A");
-    let first = sim
-        .spawn_anim_object(&rules, runtime_descriptor(type_id, 0))
-        .unwrap();
-    let second = sim
-        .spawn_anim_object(&rules, runtime_descriptor(type_id, 0))
-        .unwrap();
-    for anim in [first, second] {
-        assert!(set_anim_owner_object(
-            &mut sim.substrate,
-            &sim.interner,
-            &mut sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
-            anim,
-            Some(100),
-            &rules
-        ));
-    }
-    // The native scan includes an inactive Anim while its CC still names
-    // this owner; filtering to Logic/Display/live entries clears too early.
-    sim.substrate
-        .anims
-        .get_mut(second)
-        .unwrap()
-        .runtime
-        .inactive = true;
-    assert!(set_anim_owner_object(
-        &mut sim.substrate,
-        &sim.interner,
-        &mut sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
-        first,
-        Some(101),
-        &rules
-    ));
-    assert!(sim.substrate.entities.get(100).unwrap().is_parachuted());
-    assert!(sim.substrate.entities.get(101).unwrap().is_parachuted());
-
-    scalar_delete_anim(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.fog,
-        &mut sim.sound_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &mut sim.expiry_listeners,
-        sim.smudge_grid.as_ref(),
-        &mut sim.alpha_shapes,
-        second,
-    );
-    assert!(sim.anim(second).is_none());
-    assert!(!sim.substrate.entities.get(100).unwrap().is_parachuted());
-    sim.substrate
-        .entities
-        .hold_parachute_animation(101, first)
-        .unwrap();
-    assert!(sim.anim_pointer_expired(first, 101, &rules));
-    assert_eq!(sim.anim(first).unwrap().owner_entity, None);
-    let owner = sim.substrate.entities.get(101).unwrap();
-    assert_eq!(
-        owner.parachute_animation(),
-        None,
-        "owner+60 ran before unlink"
-    );
-    assert!(owner.is_parachuted(), "PointerExpired retains Object+84");
-    scalar_delete_anim(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.fog,
-        &mut sim.sound_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &mut sim.expiry_listeners,
-        sim.smudge_grid.as_ref(),
-        &mut sim.alpha_shapes,
-        first,
-    );
-    assert!(sim.anim(first).is_none());
-    assert!(
-        sim.substrate.entities.get(101).unwrap().is_parachuted(),
-        "a later destructor cannot reconstruct the already-cleared owner"
-    );
-
-    // GameEntity serde is the production snapshot payload. Preserve the
-    // orphaned raw flag, then let ObjectAI consume it in a subsequent fall.
-    let cap = rules.general.parachute_max_fall_rate;
-    let owner = sim.substrate.entities.get_mut(101).unwrap();
-    owner.set_fall_rate_for_test(cap);
-    let bytes = serde_json::to_vec(owner).unwrap();
-    let mut restored: GameEntity = serde_json::from_slice(&bytes).unwrap();
-    restored.lifecycle.set_in_limbo_for_test(false);
-    restored.lifecycle.set_cell_marked_for_test(false);
-    restored.position.put_z(512);
-    restored.begin_bomb_fall();
-    *sim.substrate.entities.get_mut(101).unwrap() = restored;
-    sim.object_ai_fall(101, &rules, None, &mut FrameEffects::default())
-        .unwrap();
-    let owner = sim.substrate.entities.get(101).unwrap();
-    assert!(owner.is_parachuted());
-    assert_eq!(owner.parachute_animation(), None);
-    assert_eq!(
-        owner.fall_rate(),
-        cap,
-        "restored raw flag still selects canopy cap"
-    );
-}
-
-/// The owners' counts answer SetOwnerObject424B79's and the destructor
-/// 42291A's Anim array scan through each owner write, a load, and a
-/// removal of an Anim that still names its owner.
-#[test]
-fn the_last_anim_naming_an_owner_releases_it_through_writes_loads_and_removals() {
-    let rules = runtime_rules("[A]\nEnd=3\n", &[("A", 3)]);
-    let mut sim = Simulation::new();
-    *sim.interner = crate::sim::intern::test_interner();
-    for owner in [100, 101] {
-        sim.substrate
-            .entities
-            .insert(GameEntity::test_default(owner, "UNIT", "Americans", 10, 10));
-    }
-    let type_id = sim.interner.intern("A");
-    let [a, b, c] = [0; 3].map(|_| {
-        sim.spawn_anim_object(&rules, runtime_descriptor(type_id, 0))
-            .unwrap()
-    });
-    for (anim, owner) in [(a, 100), (b, 100), (c, 101)] {
-        assert!(set_anim_owner_object(
-            &mut sim.substrate,
-            &sim.interner,
-            &mut sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
-            anim,
-            Some(owner),
-            &rules
-        ));
-    }
-    let parachuted =
-        |sim: &Simulation, owner| sim.substrate.entities.get(owner).unwrap().is_parachuted();
-    *sim.substrate.anims = crate::util::save_codec::deserialize(
-        &crate::util::save_codec::serialize(&sim.substrate.anims).unwrap(),
-    )
-    .unwrap();
-    assert!(set_anim_owner_object(
-        &mut sim.substrate,
-        &sim.interner,
-        &mut sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
-        a,
-        Some(101),
-        &rules
-    ));
-    assert!(parachuted(&sim, 100), "the loaded b still names 100");
-    // PointerExpired's bare CC clear leaves b no longer naming 100.
-    assert_eq!(sim.substrate.release_anim_owner_reference(b), Some(100));
-    assert!(set_anim_owner_object(
-        &mut sim.substrate,
-        &sim.interner,
-        &mut sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
-        c,
-        Some(100),
-        &rules
-    ));
-    assert!(parachuted(&sim, 101), "a still names 101");
-    assert!(set_anim_owner_object(
-        &mut sim.substrate,
-        &sim.interner,
-        &mut sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
-        c,
-        None,
-        &rules
-    ));
-    assert!(!parachuted(&sim, 100), "c was the last Anim naming 100");
-    assert!(set_anim_owner_object(
-        &mut sim.substrate,
-        &sim.interner,
-        &mut sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
-        b,
-        Some(101),
-        &rules
-    ));
-    assert!(sim.substrate.anims.remove(b).is_some());
-    scalar_delete_anim(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.fog,
-        &mut sim.sound_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &mut sim.expiry_listeners,
-        sim.smudge_grid.as_ref(),
-        &mut sim.alpha_shapes,
-        a,
-    );
-    assert!(
-        !parachuted(&sim, 101),
-        "a was the last stored Anim naming 101"
-    );
-}
-
-#[test]
-fn deployment_attachment_retirement_without_rules_keeps_absolute_sound_position() {
-    let rules = runtime_rules("[DEPLOY]\nEnd=3\nStopSound=DeployDone\n", &[("DEPLOY", 3)]);
-    let mut sim = Simulation::new();
-    let owner_id = 100;
-    let mut entity = GameEntity::test_default(owner_id, "UNIT", "Americans", 10, 10);
-    entity.set_owner_for_test(sim.interner.intern("Americans"));
-    entity.set_type_ref_for_test(sim.interner.intern("UNIT"));
-    sim.substrate.entities.insert(entity);
-    let type_id = sim.interner.intern("DEPLOY");
-    let id = sim
-        .spawn_anim_object(&rules, runtime_descriptor(type_id, 0))
-        .unwrap();
-    set_anim_owner_object(
-        &mut sim.substrate,
-        &sim.interner,
-        &mut sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
-        id,
-        Some(owner_id),
-        &rules,
-    );
-    let entity = sim.substrate.entities.get_mut(owner_id).unwrap();
-    entity.retain_deploy_anim(id);
-    entity.position.set_rx_for_test(entity.position.rx() + 1);
-    let absolute = anim_absolute_coord(
-        &sim.substrate.entities,
-        &sim.substrate.anims,
-        sim.resolved_terrain.as_ref(),
-        id,
-    )
-    .unwrap();
-    assert_ne!(sim.anim(id).unwrap().world_coord, absolute);
-
-    sim.destroy_anim_with_context(id, crate::rules::ruleset::RuleSet::empty_for_test());
-
-    let anim = sim.anim(id).unwrap();
-    assert_eq!(anim.world_coord, absolute);
-    assert_eq!(anim.owner_entity, None);
-    assert_eq!(
-        sim.substrate.entities.get(owner_id).unwrap().deploy_anim(),
-        None
-    );
-    assert!(sim.substrate.pending_delete.contains_object(&id));
-    assert!(sim.sound_events.iter().any(|event| matches!(event,
-        SimSoundEvent::AnimationStopped { anim_id, world, .. }
-            if *anim_id == id && *world == absolute
-    )));
-}
-
-#[test]
-fn native_anim_boundary_and_reset_vectors() {
-    let golden: serde_json::Value =
-        serde_json::from_str(crate::test_fixture::text("tools/anim_oracle/boundary.json")).unwrap();
-    let rules = runtime_rules("[TEST]\nEnd=64\n", &[("TEST", 64)]);
-    let mut sim = Simulation::new();
-    let type_id = sim.interner.intern("TEST");
-    let id = sim
-        .spawn_anim_object(&rules, runtime_descriptor(type_id, 0))
-        .unwrap();
-    let template = sim.anim(id).unwrap().clone();
-    let mut config = rules.art().anim_runtime_config("TEST").unwrap().clone();
-    let rows = golden["rows"].as_array().unwrap();
-    assert_eq!(rows.len(), 13_312);
-    for row in rows {
-        let name = row[0].as_str().unwrap();
-        let bounds = golden["bounds"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|bounds| bounds[0].as_str() == Some(name))
-            .unwrap();
-        let mut anim = template.clone();
-        config.start = bounds[1].as_i64().unwrap() as i32;
-        config.loop_start = bounds[2].as_i64().unwrap() as i32;
-        anim.effective_loop_end = bounds[3].as_i64().unwrap() as i32;
-        anim.effective_end = bounds[4].as_i64().unwrap() as i32;
-        anim.runtime.loop_remaining = row[1].as_u64().unwrap() as u8;
-        anim.runtime.current_frame = row[2].as_i64().unwrap() as i32;
-        config.shadow = row[3].as_u64().unwrap() != 0;
-        config.reverse = row[4].as_u64().unwrap() != 0;
-        anim.runtime.constructor_reverse = row[5].as_u64().unwrap() != 0;
-        config.ping_pong = row[6].as_u64().unwrap() != 0;
-        anim.runtime.frame_step = row[7].as_i64().unwrap() as i32;
-        let expected = match row[8].as_str().unwrap() {
-            "continue" => AnimBoundary::Continue,
-            "bounce" => AnimBoundary::Bounce,
-            "boundary_loop" => AnimBoundary::Loop,
-            "boundary_terminal" => AnimBoundary::Complete,
-            other => panic!("unknown native decision {other}"),
-        };
-        assert_eq!(advance_anim_boundary(&mut anim, &config), expected, "{row}");
-        assert_eq!(
-            anim.runtime.frame_step,
-            row[9].as_i64().unwrap() as i32,
-            "{row}"
-        );
-        assert_eq!(
-            anim.runtime.loop_remaining,
-            row[10].as_u64().unwrap() as u8,
-            "{row}"
-        );
-        assert_eq!(
-            anim.runtime.current_frame,
-            row[11].as_i64().unwrap() as i32,
-            "{row}"
-        );
-    }
-}
-
-#[test]
-fn combat_anim_shadow_endpoint_retires_in_runtime_and_survives_restore() {
-    use crate::sim::runtime::{SimResources, SimRuntime};
-    use crate::sim::snapshot::GameSnapshot;
-    use crate::sim::world::TickLane;
-
-    fn run(restore: bool) -> Vec<u64> {
-        // Explicit ART override on the existing combat producer. Bounds
-        // match native stock_FDHD rows; Rate=900/Normalized=no selects one
-        // frame per visit for this fixture. This is not a claim that retail
-        // NAMISL is produced by combat or that its Building host is bound.
-        let rules = runtime_rules(
-            "[TWLT036]\nStart=16\nLoopStart=0\nLoopEnd=32\nEnd=31\nShadow=yes\nRate=900\nNormalized=no\n\n\
-             [NEIGHBOR]\nEnd=64\nLoopCount=-1\nRate=900\nNormalized=no\n",
-            &[("TWLT036", 64), ("NEIGHBOR", 64)],
-        );
-        // Native load resets Scenario RNG to seed zero. Keep this fixture
-        // on that stream so endpoint continuation is comparable across load.
-        let mut sim = Simulation::with_seed(0);
-        sim.session
-            .set_map_name_for_test("anim-boundary".to_string());
-        let explosion_type = sim.interner.intern("TWLT036");
-        let neighbor_type = sim.interner.intern("NEIGHBOR");
-        let explosion = sim
-            .spawn_combat_explosion_anim(
-                &rules,
-                explosion_type,
-                7,
-                9,
-                crate::util::fixed_math::SIM_ZERO,
-                crate::util::fixed_math::SIM_ZERO,
-                0,
-                0,
-            )
-            .unwrap();
-        let neighbor = sim
-            .spawn_combat_explosion_anim(
-                &rules,
-                neighbor_type,
-                7,
-                9,
-                crate::util::fixed_math::SIM_ZERO,
-                crate::util::fixed_math::SIM_ZERO,
-                0,
-                0,
-            )
-            .unwrap();
-        assert_eq!(sim.live_object_order_snapshot(), vec![explosion, neighbor]);
-        assert_eq!(sim.anim(explosion).unwrap().runtime.rate_reload, 1);
-        let mut resources = SimResources::empty();
-        resources.rules = rules;
-        let mut runtime = SimRuntime {
-            simulation: sim,
-            resources: std::sync::Arc::new(resources),
-        };
-        let mut hashes = Vec::new();
-        for frame in 0..=17 {
-            assert_eq!(runtime.simulation.session.binary_frame(), frame);
-            if restore && frame == 8 {
-                assert_eq!(
-                    rng_state(
-                        &runtime.simulation.scenario_rng,
-                        &runtime.simulation.main_rng,
-                        &runtime.simulation.mapgen_rng
-                    )
-                    .scenario,
-                    Simulation::with_seed(0).rng_state().scenario,
-                    "endpoint fixture has consumed no Scenario RNG"
-                );
-                let before = runtime.simulation.state_hash();
-                let rules_hash = runtime.resources.rules.simulation_config_hash();
-                let bytes = GameSnapshot::save_validated(
-                    &runtime.simulation,
-                    0x1234,
-                    rules_hash,
-                    "Anim boundary fixture",
-                    0,
-                );
-                let mut restored =
-                    GameSnapshot::load_validated(&bytes, 0x1234, rules_hash, "anim-boundary")
-                        .expect("valid live Anim snapshot")
-                        .sim;
-                restored
-                    .restore_after_snapshot_load()
-                    .expect("live Anim references restore");
-                retain_process_state_for_load(
-                    &mut restored.substrate.raw_cell_occupation,
-                    &mut restored.session,
-                    &mut restored.main_rng,
-                    &mut restored.mapgen_rng,
-                    &mut restored.resolved_terrain,
-                    &mut restored.shared_cell_dummy,
-                    crate::sim::world::SnapshotProcessState::Live(&runtime.simulation),
-                );
-                assert_eq!(
-                    rng_state(
-                        &restored.scenario_rng,
-                        &restored.main_rng,
-                        &restored.mapgen_rng
-                    ),
-                    rng_state(
-                        &runtime.simulation.scenario_rng,
-                        &runtime.simulation.main_rng,
-                        &runtime.simulation.mapgen_rng
-                    )
-                );
-                runtime.replace_simulation(restored);
-                assert_eq!(runtime.simulation.state_hash(), before);
-            }
-            let output = runtime
-                .advance_frame(
-                    &[],
-                    67,
-                    TickLane::Ordinary,
-                    &mut crate::sim::world::FrameEffects::default(),
-                )
-                .expect("fixture frame must complete");
-            assert!(output.tick.frame_committed);
-            if frame < 16 {
-                assert_eq!(
-                    runtime
-                        .simulation
-                        .anim(explosion)
-                        .unwrap()
-                        .runtime
-                        .current_frame,
-                    frame as i32
-                );
-                assert_eq!(
-                    runtime.simulation.live_object_order_snapshot(),
-                    vec![explosion, neighbor]
-                );
-            } else {
-                // Native golden stock_FDHD, loop1, stage16, Shadow1,
-                // reverse0/constructor_reverse0/pingpong0 is terminal.
-                // The actual live-vector pass removes the first object;
-                // its shifted neighbor is skipped until the next pass.
-                assert!(runtime.simulation.anim(explosion).is_none());
-                assert_eq!(
-                    runtime.simulation.live_object_order_snapshot(),
-                    vec![neighbor]
-                );
-            }
-            let neighbor_stage = if frame < 16 { frame } else { frame - 1 };
-            assert_eq!(
-                runtime
-                    .simulation
-                    .anim(neighbor)
-                    .unwrap()
-                    .runtime
-                    .current_frame,
-                neighbor_stage as i32
-            );
-            hashes.push(runtime.simulation.state_hash());
-        }
-        hashes
-    }
-    assert_eq!(run(false), run(true));
-}
-
 #[test]
 fn gsi_04_12_anim_make_infantry_ini_preserves_native_default_and_signed_value() {
     let rules = runtime_rules(
@@ -1389,15 +1033,33 @@ fn a_negative_random_loop_delay_holds_the_anim() {
     );
     let mut sim = Simulation::new();
     let type_name = sim.interner.intern("LOOPER");
-    let id = sim
-        .spawn_anim_object(
-            &rules,
-            AnimClassSpawnDescriptor {
-                loop_count: -1,
-                ..runtime_descriptor(type_name, 0)
-            },
-        )
-        .expect("bound art constructs");
+    let id = spawn_anim_object(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        AnimClassSpawnDescriptor {
+            loop_count: -1,
+            ..runtime_descriptor(type_name, 0)
+        },
+    )
+    .expect("bound art constructs");
     for frame in 1..40 {
         sim.session.set_binary_frame_for_test(frame);
         sim.visit_anim(
@@ -1438,9 +1100,30 @@ fn delayed_anim_plays_its_report_when_the_delay_expires() {
             0,
         )
     };
-    let id = sim
-        .spawn_anim_object(&rules, descriptor)
-        .expect("bound art constructs");
+    let id = spawn_anim_object(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        descriptor,
+    )
+    .expect("bound art constructs");
     let starts = |sim: &Simulation| {
         sim.sound_events
             .iter()
@@ -1510,16 +1193,98 @@ fn a_ground_presentation_anim_sorts_among_the_ground_members() {
     let mut sim = Simulation::new();
     present_effect_anims(&mut sim.effect_anims);
     let type_id = sim.interner.intern("PUFF");
-    let near = sim
-        .spawn_combat_explosion_anim(&rules, type_id, 1, 1, zero, zero, 0, 0)
-        .unwrap();
-    let far = sim
-        .spawn_combat_explosion_anim(&rules, type_id, 10, 10, zero, zero, 0, 0)
-        .unwrap();
+    let near = spawn_combat_explosion_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.houses,
+        &sim.effect_anims,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        type_id,
+        1,
+        1,
+        zero,
+        zero,
+        0,
+        0,
+    )
+    .unwrap();
+    let far = spawn_combat_explosion_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.houses,
+        &sim.effect_anims,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        type_id,
+        10,
+        10,
+        zero,
+        zero,
+        0,
+        0,
+    )
+    .unwrap();
     // X+Y 2000 lies between the kept anims' cells 1,1 and 10,10.
     let point = crate::sim::projectile::ProjectileCoord::new(1000, 1000, 0);
     let packet = crate::sim::combat::detonation_anim::placed_effect(type_id, point);
-    crate::sim::world::damage_consequences::admit_explosion_effect(&mut sim, &rules, packet);
+    crate::sim::world::damage_consequences::admit_explosion_effect(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.houses,
+        &sim.effect_anims,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        packet,
+    );
     let (puff, layer) = presentation_anims(&sim.substrate.anims).next().unwrap();
     assert_eq!(layer, DisplayLayer::GROUND);
     let ground: Vec<u64> = picture_draw_order(
@@ -1549,7 +1314,31 @@ fn only_an_unkept_picture_only_impact_is_a_presentation_anim() {
     let mut native = Simulation::new();
     let type_id = native.interner.intern("PUFF");
     let packet = crate::sim::combat::detonation_anim::placed_effect(type_id, point);
-    crate::sim::world::damage_consequences::admit_explosion_effect(&mut native, &rules, packet);
+    crate::sim::world::damage_consequences::admit_explosion_effect(
+        native.object_placement_scope_depth(),
+        &mut native.substrate,
+        &mut native.interner,
+        &mut native.terrain_objects,
+        &native.ore_growth_config,
+        &mut native.ore_growth_state,
+        &native.session,
+        &mut native.scenario_rng,
+        &mut native.native_unique_ids,
+        &mut native.lifecycle_test_events,
+        &mut native.sound_events,
+        &mut native.projectiles,
+        &mut native.waves,
+        &mut native.houses,
+        &native.effect_anims,
+        &mut native.resolved_terrain,
+        &native.shared_cell_dummy,
+        &mut native.overlay_grid,
+        &mut native.smudge_grid,
+        &mut native.dirty_cells,
+        &mut native.alpha_shapes,
+        &rules,
+        packet,
+    );
     assert_eq!(native.anims().count(), 1, "in the Anim array, as gamemd's");
     assert_eq!(presentation_anims(&native.substrate.anims).count(), 0);
 
@@ -1557,14 +1346,67 @@ fn only_an_unkept_picture_only_impact_is_a_presentation_anim() {
     present_effect_anims(&mut sim.effect_anims);
     let type_id = sim.interner.intern("PUFF");
     let packet = crate::sim::combat::detonation_anim::placed_effect(type_id, point);
-    crate::sim::world::damage_consequences::admit_explosion_effect(&mut sim, &rules, packet);
+    crate::sim::world::damage_consequences::admit_explosion_effect(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.houses,
+        &sim.effect_anims,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        packet,
+    );
     assert_eq!(sim.anims().count(), 0, "not in the Anim array");
     assert_eq!(presentation_anims(&sim.substrate.anims).count(), 1);
 
     let zero = crate::util::fixed_math::SIM_ZERO;
-    let kept = sim
-        .spawn_combat_explosion_anim(&rules, type_id, 3, 3, zero, zero, 0, 0)
-        .unwrap();
+    let kept = spawn_combat_explosion_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.houses,
+        &sim.effect_anims,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        type_id,
+        3,
+        3,
+        zero,
+        zero,
+        0,
+        0,
+    )
+    .unwrap();
     assert!(!sim.anim(kept).unwrap().is_presentation());
     assert_eq!(sim.anims().count(), 1);
 }
@@ -1579,7 +1421,31 @@ fn signed_impact_packet_keeps_exact_xy_through_explosion_admission() {
         let point = crate::sim::projectile::ProjectileCoord::new(x, y, 209);
         let packet = crate::sim::combat::detonation_anim::placed_effect(type_id, point);
         let packed = (packet.rx, packet.ry, packet.sub_x, packet.sub_y);
-        crate::sim::world::damage_consequences::admit_explosion_effect(&mut sim, &rules, packet);
+        crate::sim::world::damage_consequences::admit_explosion_effect(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.houses,
+            &sim.effect_anims,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            &rules,
+            packet,
+        );
         let ids = sim.anims().map(|(id, _)| *id).collect::<Vec<_>>();
         assert_eq!(
             ids.len(),
@@ -1605,21 +1471,41 @@ fn combat_explosion_z_adjust_and_owner_reach_the_anim() {
     let mut sim = Simulation::new();
     let type_id = sim.interner.intern("TWLT036");
     let house = sim.interner.intern("Americans");
-    let id = sim
-        .spawn_combat_explosion_anim_with_z_adjust(
-            &rules,
-            type_id,
-            1,
-            1,
-            crate::util::fixed_math::SIM_ZERO,
-            crate::util::fixed_math::SIM_ZERO,
-            0,
-            0,
-            7,
-            Some(house),
-            true,
-        )
-        .unwrap();
+    let id = spawn_combat_explosion_anim_with_z_adjust(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.houses,
+        &sim.effect_anims,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        type_id,
+        1,
+        1,
+        crate::util::fixed_math::SIM_ZERO,
+        crate::util::fixed_math::SIM_ZERO,
+        0,
+        0,
+        7,
+        Some(house),
+        true,
+    )
+    .unwrap();
     let anim = sim.anim(id).unwrap();
     assert_eq!(anim.z_adjust, 7);
     assert_eq!(anim.owner_house(), Some(house));
@@ -1636,18 +1522,38 @@ fn combat_explosion_uses_the_verified_constructor_row_and_plays_report() {
     let mut sim = Simulation::new();
     let type_name = sim.interner.intern("TWLT036");
 
-    let id = sim
-        .spawn_combat_explosion_anim(
-            &rules,
-            type_name,
-            7,
-            9,
-            crate::util::fixed_math::SimFixed::from_num(128),
-            crate::util::fixed_math::SimFixed::from_num(64),
-            3,
-            3 * LEVEL_HEIGHT_LEPTONS,
-        )
-        .expect("bound explosion art constructs an AnimClass");
+    let id = spawn_combat_explosion_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.houses,
+        &sim.effect_anims,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        type_name,
+        7,
+        9,
+        crate::util::fixed_math::SimFixed::from_num(128),
+        crate::util::fixed_math::SimFixed::from_num(64),
+        3,
+        3 * LEVEL_HEIGHT_LEPTONS,
+    )
+    .expect("bound explosion art constructs an AnimClass");
 
     let anim = sim.anim(id).expect("explosion is a registered AnimObject");
     assert_eq!(anim.draw_flags, COMBAT_EXPLOSION_DRAW_FLAGS);
@@ -1705,7 +1611,28 @@ fn combat_explosion_with_unbound_art_declines_instead_of_panicking() {
     let mut sim = Simulation::new();
     let missing = sim.interner.intern("MININUKE - ADDED 11/30");
     assert!(
-        sim.spawn_combat_explosion_anim(
+        spawn_combat_explosion_anim(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &sim.effect_anims,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
             &rules,
             missing,
             1,
@@ -1735,7 +1662,30 @@ fn gsi_13_04_draw_and_terrain_attachment_state_roundtrip_and_hash() {
     descriptor.use_cell_drawer = true;
     descriptor.terrain_attached = true;
     let draw_runtime = descriptor.draw_runtime;
-    let id = sim.spawn_anim_object(&rules, descriptor).unwrap();
+    let id = spawn_anim_object(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        descriptor,
+    )
+    .unwrap();
     assert_eq!(sim.anim(id).unwrap().draw_runtime, draw_runtime);
 
     let serialized = crate::util::save_codec::serialize(&sim.substrate.anims).unwrap();
@@ -1760,7 +1710,30 @@ fn anim_store_saves_as_before_and_notes_every_hand_out() {
     let rules = runtime_rules("[DRAW]\nRate=900\nEnd=1\n", &[("DRAW", 1)]);
     let mut sim = Simulation::new();
     let descriptor = runtime_descriptor(sim.interner.intern("DRAW"), 0);
-    let id = sim.spawn_anim_object(&rules, descriptor).unwrap();
+    let id = spawn_anim_object(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        descriptor,
+    )
+    .unwrap();
     let store = &mut sim.substrate.anims;
     let former = Former(&store.anims);
     assert_eq!(
@@ -1802,13 +1775,56 @@ fn runtime_anim_retains_native_identity_and_spends_it_before_asset_failure() {
     let missing = sim.interner.intern("UNBOUND");
     let rng = sim.scenario_rng.logical_state();
     assert!(
-        sim.spawn_anim_object(&rules, runtime_descriptor(missing, 0))
-            .is_err()
+        spawn_anim_object(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            &rules,
+            runtime_descriptor(missing, 0)
+        )
+        .is_err()
     );
     assert_eq!(sim.native_unique_ids.as_ref().unwrap().current_raw(), 1001);
-    let id = sim
-        .spawn_anim_object(&rules, runtime_descriptor(live, 0))
-        .unwrap();
+    let id = spawn_anim_object(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        runtime_descriptor(live, 0),
+    )
+    .unwrap();
     assert_eq!(sim.anim(id).unwrap().native_unique_id, 1002);
     assert_ne!(id as i32, 1002, "stable handles have an independent owner");
     assert_eq!(sim.scenario_rng.logical_state(), rng);
@@ -1870,15 +1886,32 @@ fn preconsumed_anim_constructor_retains_identity_without_redrawing_or_reassignin
     draws.native_unique_id = Some(native_unique_id);
     let after_draws = sim.scenario_rng.logical_state();
     let next_constructor = next_native_runtime_id(&mut sim.native_unique_ids);
-    let id = sim
-        .spawn_anim_at_world_with_constructor(
-            &rules,
-            descriptor,
-            coord,
-            AnimConstructorInput::Preconsumed(draws),
-            &mut crate::sim::world::FrameEffects::default(),
-        )
-        .unwrap();
+    let id = spawn_anim_at_world_with_constructor(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        descriptor,
+        coord,
+        AnimConstructorInput::Preconsumed(draws),
+    )
+    .unwrap();
     assert_eq!(sim.anim(id).unwrap().native_unique_id, native_unique_id);
     assert_eq!(
         sim.native_unique_ids.as_ref().unwrap().current_raw() as i32,
@@ -1905,30 +1938,85 @@ fn authored_load_anim_retains_native_id_and_final_scalar_delete_rechecks_compact
     let mut first = runtime_descriptor(load_type, 0);
     first.terrain_attached = true;
     first.use_cell_drawer = true;
-    let first_id = sim
-        .spawn_anim_at_world_with_constructor(
-            &rules,
-            first,
-            world,
-            AnimConstructorInput::AssignedIdentity(1_010_001),
-            &mut crate::sim::world::FrameEffects::default(),
-        )
-        .expect("first authored load Anim");
-    let keep_id = sim
-        .spawn_anim_object(&rules, runtime_descriptor(keep_type, 0))
-        .expect("ordinary retained Anim");
+    let first_id = spawn_anim_at_world_with_constructor(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        first,
+        world,
+        AnimConstructorInput::AssignedIdentity(1_010_001),
+    )
+    .expect("first authored load Anim");
+    let keep_id = spawn_anim_object(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        runtime_descriptor(keep_type, 0),
+    )
+    .expect("ordinary retained Anim");
     let mut second = runtime_descriptor(load_type, 0);
     second.terrain_attached = true;
     second.use_cell_drawer = true;
-    let second_id = sim
-        .spawn_anim_at_world_with_constructor(
-            &rules,
-            second,
-            world,
-            AnimConstructorInput::AssignedIdentity(1_010_002),
-            &mut crate::sim::world::FrameEffects::default(),
-        )
-        .expect("second authored load Anim");
+    let second_id = spawn_anim_at_world_with_constructor(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        second,
+        world,
+        AnimConstructorInput::AssignedIdentity(1_010_002),
+    )
+    .expect("second authored load Anim");
 
     assert_eq!(sim.anim(first_id).unwrap().native_unique_id, 1_010_001);
     assert_eq!(sim.anim(second_id).unwrap().native_unique_id, 1_010_002);
@@ -1959,351 +2047,6 @@ fn authored_load_anim_retains_native_id_and_final_scalar_delete_rechecks_compact
         2,
         "final Init scalar deletion suppresses configured StopSound identity"
     );
-}
-
-#[test]
-fn gsi_04_12_anim_make_infantry_marks_before_first_ai_and_clears_on_natural_end() {
-    let rules = runtime_rules(
-        "[GENDEATH]\nRate=900\nEnd=1\nLoopCount=1\nMakeInfantry=0\n",
-        &[("GENDEATH", 1)],
-    );
-    let mut sim = Simulation::new();
-    let type_id = sim.interner.intern("GENDEATH");
-    let mut descriptor = runtime_descriptor(type_id, 0);
-    descriptor.rx = 3;
-    descriptor.ry = 4;
-    descriptor.sub_x = SimFixed::from_num(192);
-    descriptor.sub_y = SimFixed::from_num(64);
-    let id = sim.spawn_anim_object(&rules, descriptor).unwrap();
-
-    assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(3, 4), 0);
-    sim.visit_anim(
-        id,
-        &rules,
-        None,
-        &mut crate::sim::world::FrameEffects::default(),
-    )
-    .unwrap();
-    assert_eq!(
-        sim.substrate.raw_cell_occupation.ground_bits(3, 4),
-        0x04,
-        "the first AI guard runs after MakeInfantry raw marking"
-    );
-    assert_eq!(sim.anim(id).unwrap().runtime.current_frame, 0);
-
-    sim.session.set_binary_frame_for_test(1);
-    sim.visit_anim(
-        id,
-        &rules,
-        None,
-        &mut crate::sim::world::FrameEffects::default(),
-    )
-    .unwrap();
-
-    assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(3, 4), 0);
-    assert!(sim.substrate.pending_delete.contains_object(&id));
-}
-
-#[test]
-fn gsi_04_12_anim_make_infantry_next_and_early_destroy_leave_destructive_mark_stale() {
-    let rules = runtime_rules(
-        "[GENDEATH]\nRate=900\nEnd=1\nLoopCount=1\nMakeInfantry=0\nNext=PLAIN\n\n\
-         [PLAIN]\nRate=900\nEnd=1\nLoopCount=1\n",
-        &[("GENDEATH", 1), ("PLAIN", 1)],
-    );
-    let mut sim = Simulation::new();
-    let gen_type = sim.interner.intern("GENDEATH");
-    let plain = sim.interner.intern("PLAIN");
-    let mut descriptor = runtime_descriptor(gen_type, 0);
-    descriptor.rx = 5;
-    descriptor.ry = 6;
-    descriptor.sub_x = SimFixed::from_num(64);
-    descriptor.sub_y = SimFixed::from_num(192);
-    let id = sim.spawn_anim_object(&rules, descriptor).unwrap();
-
-    sim.visit_anim(
-        id,
-        &rules,
-        None,
-        &mut crate::sim::world::FrameEffects::default(),
-    )
-    .unwrap();
-    assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(5, 6), 0x08);
-    sim.session.set_binary_frame_for_test(1);
-    sim.visit_anim(
-        id,
-        &rules,
-        None,
-        &mut crate::sim::world::FrameEffects::default(),
-    )
-    .unwrap();
-
-    assert_eq!(sim.anim(id).unwrap().type_id, plain);
-    assert_eq!(
-        sim.substrate.raw_cell_occupation.ground_bits(5, 6),
-        0x08,
-        "Next takes priority and performs no MakeInfantry clear"
-    );
-    sim.destroy_anim(id, &rules);
-    assert_eq!(
-        sim.substrate.raw_cell_occupation.ground_bits(5, 6),
-        0x08,
-        "generic Anim destruction does not repair the raw byte"
-    );
-}
-
-#[test]
-fn gsi_04_12_anim_make_infantry_mark_and_clear_keep_native_bridge_asymmetry() {
-    let mut grid = RawCellOccupationGrid::new();
-
-    apply_anim_raw_occupation(
-        &mut grid,
-        RawCellKey::Real(7, 8),
-        0x10,
-        416,
-        416,
-        true,
-        AnimOccupationOperation::Mark,
-    );
-    assert_eq!(grid.ground_bits(7, 8), 0);
-    assert_eq!(grid.deck_bits(7, 8), 0x10);
-    apply_anim_raw_occupation(
-        &mut grid,
-        RawCellKey::Real(7, 8),
-        0x10,
-        416,
-        416,
-        false,
-        AnimOccupationOperation::Clear,
-    );
-    assert_eq!(grid.deck_bits(7, 8), 0);
-
-    apply_anim_raw_occupation(
-        &mut grid,
-        RawCellKey::Real(7, 8),
-        0x10,
-        416,
-        416,
-        false,
-        AnimOccupationOperation::Mark,
-    );
-    assert_eq!(grid.ground_bits(7, 8), 0x10);
-    apply_anim_raw_occupation(
-        &mut grid,
-        RawCellKey::Real(7, 8),
-        0x10,
-        416,
-        416,
-        false,
-        AnimOccupationOperation::Clear,
-    );
-    assert_eq!(
-        grid.ground_bits(7, 8),
-        0x10,
-        "height-only clear targets deck after a nonstructural ground mark"
-    );
-    assert_eq!(grid.deck_bits(7, 8), 0);
-}
-
-#[test]
-fn make_infantry_occupation_reads_constructor_side_flags_without_sprite_state() {
-    let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/bridge_constructor.json",
-    ))
-    .unwrap();
-    // Supply original5FC380's completed cell fields at the Anim reader
-    // boundary. The constructor's common TMP fixture has physical level6.
-    for case in &corpus["cases"].as_array().unwrap()[8..12] {
-        let native = case["cells"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|cell| cell["flags"].as_u64().unwrap() & 0x100 != 0 && cell["overlay"] == -1)
-            .unwrap();
-        let x = native["coord"][0].as_u64().unwrap() as u16;
-        let y = native["coord"][1].as_u64().unwrap() as u16;
-        let mut terrain = crate::map::resolved_terrain::bridge_constructor_terrain();
-        let cell = terrain.native_cell_identity((x as i16, y as i16));
-        let flags = native["flags"].as_u64().unwrap() as u32;
-        terrain.write_native_cell_flags(cell, flags);
-        // Native -1 identity with the corpus state byte.
-        let mut overlays =
-            crate::sim::overlay_grid::OverlayGrid::new(terrain.width(), terrain.height());
-        overlays.cell_mut_for_test(x, y).overlay_data = native["state"].as_u64().unwrap() as u8;
-        let mut sim = Simulation::new();
-        *sim.resolved_terrain = Some(terrain);
-        *sim.overlay_grid = Some(overlays);
-        assert!(sim.bridge_state.is_none());
-        let world = AnimWorldCoord {
-            x: i32::from(x) * 256 + 128,
-            y: i32::from(y) * 256 + 128,
-            z: 1040,
-        };
-        // Original Infantry5217C0's center (128,128) occupies slot0:
-        // walk_head_occupation.json raw[94]/[98], deck8 -> deck9.
-        Simulation::apply_make_infantry_raw_occupation(
-            &mut sim.substrate,
-            &sim.resolved_terrain,
-            world,
-            AnimOccupationOperation::Mark,
-        );
-        assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(x, y), 0);
-        assert_eq!(sim.substrate.raw_cell_occupation.deck_bits(x, y), 0x01);
-
-        sim.resolved_terrain
-            .as_mut()
-            .unwrap()
-            .write_native_cell_flags(cell, flags & !0x100);
-        Simulation::apply_make_infantry_raw_occupation(
-            &mut sim.substrate,
-            &sim.resolved_terrain,
-            world,
-            AnimOccupationOperation::Clear,
-        );
-        assert_eq!(sim.substrate.raw_cell_occupation.deck_bits(x, y), 0);
-        Simulation::apply_make_infantry_raw_occupation(
-            &mut sim.substrate,
-            &sim.resolved_terrain,
-            world,
-            AnimOccupationOperation::Mark,
-        );
-        assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(x, y), 0x01);
-        assert_eq!(sim.substrate.raw_cell_occupation.deck_bits(x, y), 0);
-    }
-}
-
-/// Map[coord] (`0x00565730`) truncates toward zero and wraps by row. A
-/// MakeInfantry anim less than a cell left of the map edge occupies cell
-/// 0 of its row; a cell further left it wraps to slot 511 of the row
-/// above, off this map, and past slot 511 it wraps to the next row.
-#[test]
-fn a_make_infantry_anim_left_of_the_map_edge_occupies_cell_zero() {
-    const SIZE: u16 = 8;
-    let mut sim = Simulation::new();
-    *sim.resolved_terrain = Some(
-        crate::map::resolved_terrain::ResolvedTerrainGrid::from_cells(
-            SIZE,
-            SIZE,
-            (0..SIZE)
-                .flat_map(|y| {
-                    (0..SIZE).map(move |x| crate::map::resolved_terrain::test_flat_cell(x, y))
-                })
-                .collect(),
-        ),
-    );
-    // Sub-cell (128, 128) is slot 0.
-    let world = AnimWorldCoord {
-        x: -128,
-        y: 5 * 256 + 128,
-        z: 0,
-    };
-    Simulation::apply_make_infantry_raw_occupation(
-        &mut sim.substrate,
-        &sim.resolved_terrain,
-        world,
-        AnimOccupationOperation::Mark,
-    );
-    assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(0, 5), 0x01);
-    Simulation::apply_make_infantry_raw_occupation(
-        &mut sim.substrate,
-        &sim.resolved_terrain,
-        world,
-        AnimOccupationOperation::Clear,
-    );
-    assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(0, 5), 0);
-
-    assert_eq!(
-        Simulation::map_coord_cell(&sim.resolved_terrain, -128 - 256, world.y),
-        None
-    );
-    assert_eq!(
-        Simulation::map_coord_cell(&sim.resolved_terrain, 512 * 256 + 128, world.y),
-        Some((0, 6))
-    );
-}
-
-/// `AnimClass::MarkCellOccupancy` (`0x00426270`) stores the anim's owner
-/// index, -1, beside the bit it sets (`0x004262D0`), and
-/// `ClearCellOccupancy` (`0x00426300`) resets it only once `0x1C` is clear.
-/// Off the map both write the shared dummy cell's planes.
-#[test]
-fn a_make_infantry_anim_writes_owner_minus_one_on_a_real_or_dummy_cell() {
-    const SIZE: u16 = 8;
-    let mut sim = Simulation::new();
-    *sim.resolved_terrain = Some(
-        crate::map::resolved_terrain::ResolvedTerrainGrid::from_cells(
-            SIZE,
-            SIZE,
-            (0..SIZE)
-                .flat_map(|y| {
-                    (0..SIZE).map(move |x| crate::map::resolved_terrain::test_flat_cell(x, y))
-                })
-                .collect(),
-        ),
-    );
-    let house = InternedId::from_index(41);
-    let ground = MovementLayer::Ground;
-    // An infantryman in slot 2 leaves its house beside the ground byte;
-    // the anim at the centre marks slot 0.
-    sim.substrate
-        .raw_cell_occupation
-        .mark_ground_infantry(3, 3, 1 << 2, house);
-    let on_map = AnimWorldCoord {
-        x: 3 * 256 + 128,
-        y: 3 * 256 + 128,
-        z: 0,
-    };
-    Simulation::apply_make_infantry_raw_occupation(
-        &mut sim.substrate,
-        &sim.resolved_terrain,
-        on_map,
-        AnimOccupationOperation::Mark,
-    );
-    let raw = &sim.substrate.raw_cell_occupation;
-    assert_eq!(raw.ground_bits(3, 3), 0x05);
-    assert_eq!(raw.occupant_at(RawCellKey::Real(3, 3), ground).1, None);
-    Simulation::apply_make_infantry_raw_occupation(
-        &mut sim.substrate,
-        &sim.resolved_terrain,
-        on_map,
-        AnimOccupationOperation::Clear,
-    );
-    let raw = &sim.substrate.raw_cell_occupation;
-    assert_eq!(raw.ground_bits(3, 3), 0x04);
-    assert_eq!(raw.occupant_at(RawCellKey::Real(3, 3), ground).1, None);
-
-    // A cell left of column 0 wraps to slot 511 of the row above: the
-    // shared dummy on this map.
-    sim.substrate.raw_cell_occupation.write_occupant(
-        RawCellKey::Dummy,
-        ground,
-        1 << 3,
-        Some(house),
-        true,
-    );
-    let off_map = AnimWorldCoord {
-        x: -384,
-        y: 3 * 256 + 128,
-        z: 0,
-    };
-    Simulation::apply_make_infantry_raw_occupation(
-        &mut sim.substrate,
-        &sim.resolved_terrain,
-        off_map,
-        AnimOccupationOperation::Mark,
-    );
-    let raw = &sim.substrate.raw_cell_occupation;
-    assert_eq!(raw.bits_at(RawCellKey::Dummy, ground), 0x09);
-    assert_eq!(raw.occupant_at(RawCellKey::Dummy, ground).1, None);
-    Simulation::apply_make_infantry_raw_occupation(
-        &mut sim.substrate,
-        &sim.resolved_terrain,
-        off_map,
-        AnimOccupationOperation::Clear,
-    );
-    let raw = &sim.substrate.raw_cell_occupation;
-    assert_eq!(raw.bits_at(RawCellKey::Dummy, ground), 0x08);
-    assert_eq!(raw.occupant_at(RawCellKey::Dummy, ground).1, None);
 }
 
 /// `AnimClass::AnimClass @ 0x00421EA0`'s `RandomRate=` pick and `Bouncer=`
@@ -2415,19 +2158,36 @@ fn bouncer_launch_matches_the_original() {
             let mut sim = Simulation::with_seed(input["seed"].as_u64().unwrap());
             let type_id = sim.interner.intern("T");
             let native_id = next_native_runtime_id(&mut sim.native_unique_ids);
-            let id = sim
-                .spawn_anim_at_world_with_constructor(
-                    &rules,
-                    runtime_descriptor(type_id, 0),
-                    AnimWorldCoord {
-                        x: at(0),
-                        y: at(1),
-                        z: at(2),
-                    },
-                    AnimConstructorInput::AssignedIdentity(native_id),
-                    &mut crate::sim::world::FrameEffects::default(),
-                )
-                .unwrap();
+            let id = spawn_anim_at_world_with_constructor(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &mut sim.alpha_shapes,
+                &rules,
+                runtime_descriptor(type_id, 0),
+                AnimWorldCoord {
+                    x: at(0),
+                    y: at(1),
+                    z: at(2),
+                },
+                AnimConstructorInput::AssignedIdentity(native_id),
+            )
+            .unwrap();
             assert_eq!(
                 sim.scenario_rng.native_state_hex(),
                 row["rng_after"].as_str().unwrap(),
@@ -2482,7 +2242,26 @@ fn bouncer_launch_int_min_axes_match_the_original() {
         let native_id = next_native_runtime_id(&mut sim.native_unique_ids);
         let at = |axis: usize| input["coord"][axis].as_i64().unwrap() as i32;
         let (id, raw) = crate::sim::rng::trace_draws(|| {
-            sim.spawn_anim_at_world_with_constructor(
+            spawn_anim_at_world_with_constructor(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &mut sim.alpha_shapes,
                 &rules,
                 runtime_descriptor(type_id, 0),
                 AnimWorldCoord {
@@ -2491,7 +2270,6 @@ fn bouncer_launch_int_min_axes_match_the_original() {
                     z: at(2),
                 },
                 AnimConstructorInput::AssignedIdentity(native_id),
-                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap()
         });
@@ -2626,24 +2404,42 @@ fn a_debris_chunk_lands_and_blasts_what_is_under_it() {
         .unwrap();
     let chunk_type = sim.interner.intern("CHUNK");
     let center = crate::util::lepton::CELL_CENTER_LEPTON;
-    let chunk = sim
-        .spawn_anim_at_world(
-            &rules,
-            AnimClassSpawnDescriptor {
-                delay: 0,
-                loop_count: 1,
-                draw_flags: 0x600,
-                z_adjust: 0,
-                reverse: false,
-                ..AnimClassSpawnDescriptor::new(chunk_type, 8, 8, center, center, 0)
-            },
-            AnimWorldCoord {
-                x: 8 * 256 + 128,
-                y: 8 * 256 + 128,
-                z: 20,
-            },
-        )
-        .unwrap();
+    let chunk = spawn_anim_at_world(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        AnimClassSpawnDescriptor {
+            delay: 0,
+            loop_count: 1,
+            draw_flags: 0x600,
+            z_adjust: 0,
+            reverse: false,
+            ..AnimClassSpawnDescriptor::new(chunk_type, 8, 8, center, center, 0)
+        },
+        AnimWorldCoord {
+            x: 8 * 256 + 128,
+            y: 8 * 256 + 128,
+            z: 20,
+        },
+    )
+    .unwrap();
     let launch = sim
         .anim(chunk)
         .unwrap()
@@ -2717,11 +2513,65 @@ fn middle_world(art_text: &str, frames: i32) -> (RuleSet, Simulation) {
     (rules, sim)
 }
 
-fn spawn_mark(sim: &mut Simulation, rules: &RuleSet, world_z: i32) -> AnimId {
-    let name = sim.interner.intern("MARK");
+fn spawn_mark(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    effect_anims: &EffectAnims,
+    resolved_terrain: &mut Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<crate::sim::overlay_grid::OverlayGrid>,
+    smudge_grid_slot: &mut Option<crate::sim::smudge_grid::SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    world_z: i32,
+) -> AnimId {
+    let name = interner.intern("MARK");
     let center = crate::util::lepton::CELL_CENTER_LEPTON;
-    sim.spawn_combat_explosion_anim(rules, name, 4, 4, center, center, 0, world_z)
-        .unwrap()
+    spawn_combat_explosion_anim(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        houses,
+        effect_anims,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        rules,
+        name,
+        4,
+        4,
+        center,
+        center,
+        0,
+        world_z,
+    )
+    .unwrap()
 }
 
 fn marks_placed(smudge_grid: Option<&crate::sim::smudge_grid::SmudgeGrid>) -> usize {
@@ -2734,7 +2584,31 @@ fn marks_placed(smudge_grid: Option<&crate::sim::smudge_grid::SmudgeGrid>) -> us
 #[test]
 fn a_crater_anim_marks_the_ground_at_its_middle_frame() {
     let (rules, mut sim) = middle_world("[MARK]\nRate=900\nCrater=yes\n", 13);
-    let id = spawn_mark(&mut sim, &rules, 0);
+    let id = spawn_mark(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.houses,
+        &sim.effect_anims,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        0,
+    );
     assert_eq!(
         marks_placed(sim.smudge_grid.as_ref()),
         0,
@@ -2775,7 +2649,31 @@ fn a_crater_anim_marks_the_ground_at_its_middle_frame() {
 fn an_anim_thirty_leptons_up_leaves_no_mark() {
     for (world_z, expected) in [(30, 0), (29, 1)] {
         let (rules, mut sim) = middle_world("[MARK]\nRate=900\nScorch=yes\n", 13);
-        let id = spawn_mark(&mut sim, &rules, world_z);
+        let id = spawn_mark(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &sim.effect_anims,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            &rules,
+            world_z,
+        );
         for frame in 1..40 {
             sim.session.set_binary_frame_for_test(frame);
             sim.visit_anim(
@@ -2799,7 +2697,31 @@ fn an_anim_thirty_leptons_up_leaves_no_mark() {
 #[test]
 fn a_single_frame_anim_marks_at_start() {
     let (rules, mut sim) = middle_world("[MARK]\nRate=900\nScorch=yes\n", 1);
-    spawn_mark(&mut sim, &rules, 0);
+    spawn_mark(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.houses,
+        &sim.effect_anims,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        0,
+    );
     assert_eq!(marks_placed(sim.smudge_grid.as_ref()), 1);
     assert_eq!(
         sim.smudge_grid.as_ref().unwrap().cell(4, 4).type_id,
@@ -2813,9 +2735,30 @@ fn delay_guard_and_rate_use_passive_frame_anchor() {
     let mut sim = Simulation::new();
     let type_id = sim.interner.intern("TEST");
     let rng_before = sim.scenario_rng.logical_state();
-    let id = sim
-        .spawn_anim_object(&rules, runtime_descriptor(type_id, 1))
-        .unwrap();
+    let id = spawn_anim_object(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        runtime_descriptor(type_id, 1),
+    )
+    .unwrap();
 
     sim.visit_anim(
         id,
@@ -2862,9 +2805,30 @@ fn a_waiting_anims_visit_hands_it_out_to_no_one() {
     let rules = runtime_rules("[TEST]\nRate=450\nEnd=3\nLoopCount=1\n", &[("TEST", 3)]);
     let mut sim = Simulation::new();
     let type_id = sim.interner.intern("TEST");
-    let id = sim
-        .spawn_anim_object(&rules, runtime_descriptor(type_id, 1))
-        .unwrap();
+    let id = spawn_anim_object(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        runtime_descriptor(type_id, 1),
+    )
+    .unwrap();
     let visit = |sim: &mut Simulation, frame: u32| {
         sim.session.set_binary_frame_for_test(frame);
         sim.visit_anim(
@@ -2896,9 +2860,30 @@ fn stock_naweap_a_rate_normalizes_to_six_frames_at_speed_one() {
     let mut sim = Simulation::new();
     sim.session.game_options_mut_for_test().game_speed = 1;
     let type_id = sim.interner.intern("NAWEAP_A");
-    let id = sim
-        .spawn_anim_object(&rules, runtime_descriptor(type_id, 0))
-        .unwrap();
+    let id = spawn_anim_object(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        runtime_descriptor(type_id, 0),
+    )
+    .unwrap();
 
     assert_eq!(sim.anim(id).unwrap().runtime.rate_reload, 6);
     sim.visit_anim(
@@ -2938,9 +2923,30 @@ fn next_without_preintern_reuses_identity_runs_middle_and_destroy_is_idempotent(
     let mut sim = Simulation::new();
     let first = sim.interner.intern("FIRST");
     assert!(sim.interner.get("SECOND").is_none());
-    let id = sim
-        .spawn_anim_object(&rules, runtime_descriptor(first, 0))
-        .unwrap();
+    let id = spawn_anim_object(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        runtime_descriptor(first, 0),
+    )
+    .unwrap();
     assert!(matches!(
         sim.sound_events.as_slice(),
         [SimSoundEvent::AnimationStarted { anim_id, .. }] if *anim_id == id
@@ -2996,7 +3002,33 @@ fn next_without_preintern_reuses_identity_runs_middle_and_destroy_is_idempotent(
         &mut crate::sim::world::FrameEffects::default(),
     )
     .unwrap(); // SECOND frame 2 -> destroy
-    sim.destroy_anim(id, &rules);
+    destroy_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        id,
+        &rules,
+    );
     assert!(!sim.anim(id).unwrap().runtime.inactive);
     assert!(sim.substrate.pending_delete.contains_object(&id));
     assert!(!sim.live_object_order_snapshot().contains(&id));
@@ -3017,9 +3049,30 @@ fn destroy_releases_report_before_optional_stop_sound_once() {
     );
     let mut sim = Simulation::new();
     let type_id = sim.interner.intern("A");
-    let id = sim
-        .spawn_anim_object(&rules, runtime_descriptor(type_id, 0))
-        .unwrap();
+    let id = spawn_anim_object(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        runtime_descriptor(type_id, 0),
+    )
+    .unwrap();
     let world = anim_absolute_coord(
         &sim.substrate.entities,
         &sim.substrate.anims,
@@ -3029,8 +3082,60 @@ fn destroy_releases_report_before_optional_stop_sound_once() {
     .unwrap();
     let stop = sim.interner.intern("ENDCUE");
     sim.sound_events.clear_for_test();
-    sim.destroy_anim(id, &rules);
-    sim.destroy_anim(id, &rules);
+    destroy_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        id,
+        &rules,
+    );
+    destroy_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        id,
+        &rules,
+    );
     // Original4255D5 releases +1A0 before425618 plays the optional
     // StopSound. Repeated queued Destroy cannot stop the released cue.
     assert!(matches!(sim.sound_events.as_slice(), [
@@ -3059,9 +3164,30 @@ fn trailer_without_preintern_is_visited_and_guarded_in_same_live_walk() {
     let mut sim = Simulation::new();
     let parent_type = sim.interner.intern("PARENT");
     assert!(sim.interner.get("CHILD").is_none());
-    let parent = sim
-        .spawn_anim_object(&rules, runtime_descriptor(parent_type, 0))
-        .unwrap();
+    let parent = spawn_anim_object(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        runtime_descriptor(parent_type, 0),
+    )
+    .unwrap();
 
     sim.for_each_live_object(|sim, id| {
         sim.visit_anim(
@@ -3091,7 +3217,33 @@ fn owner_expiry_marks_anim_inactive_until_its_next_ai_visit() {
         .unwrap()
         .health
         .set_for_test(50);
-    sim.update_building_damage_fire(building_id, &rules);
+    update_building_damage_fire(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        building_id,
+        &rules,
+    );
     let anim_id = sim
         .substrate
         .entities
@@ -3111,7 +3263,30 @@ fn owner_expiry_marks_anim_inactive_until_its_next_ai_visit() {
     );
     assert_eq!(sim.anim(anim_id).unwrap().owner_entity, Some(building_id));
 
-    assert!(sim.anim_pointer_expired(
+    assert!(anim_pointer_expired(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
         anim_id,
         building_id,
         crate::rules::ruleset::RuleSet::empty_for_test()
@@ -3158,7 +3333,33 @@ fn building_limbo_uninits_its_damage_fire_anims() {
         .unwrap()
         .health
         .set_for_test(50);
-    sim.update_building_damage_fire(building_id, &rules);
+    update_building_damage_fire(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        building_id,
+        &rules,
+    );
     let fires = sim
         .substrate
         .entities
@@ -3186,9 +3387,30 @@ fn building_limbo_uninits_its_damage_fire_anims() {
 fn pointer_expiry_runs_owner_and_attached_bullet_arms_independently() {
     let (mut sim, rules, owner) = damage_fire_fixture(false);
     let fire_type = sim.interner.get("FIRE01").unwrap();
-    let anim = sim
-        .spawn_anim_object(&rules, runtime_descriptor(fire_type, 0))
-        .unwrap();
+    let anim = spawn_anim_object(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        runtime_descriptor(fire_type, 0),
+    )
+    .unwrap();
     set_anim_owner_object(
         &mut sim.substrate,
         &sim.interner,
@@ -3201,7 +3423,34 @@ fn pointer_expiry_runs_owner_and_attached_bullet_arms_independently() {
     sim.substrate.set_anim_attached_bullet(anim, Some(owner));
     // Pointer fields are independently compared at425164 and4251AD;
     // clearing the owner must not skip attached-Bullet UnInit.
-    assert!(sim.anim_pointer_expired(anim, owner, &rules));
+    assert!(anim_pointer_expired(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        anim,
+        owner,
+        &rules
+    ));
     let object = sim.anim(anim).unwrap();
     assert_eq!(object.owner_entity, None);
     assert_eq!(object.attached_bullet(), None);
@@ -3214,13 +3463,31 @@ fn pointer_expiry_runs_owner_and_attached_bullet_arms_independently() {
 fn finalizer_defensively_clears_remaining_owner_slot() {
     let (mut sim, rules, building_id) = damage_fire_fixture(false);
     let fire_type = sim.interner.get("FIRE01").unwrap();
-    let anim_id = sim
-        .spawn_anim_at_world(
-            &rules,
-            runtime_descriptor(fire_type, 0),
-            AnimWorldCoord { x: 0, y: 0, z: 0 },
-        )
-        .unwrap();
+    let anim_id = spawn_anim_at_world(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        runtime_descriptor(fire_type, 0),
+        AnimWorldCoord { x: 0, y: 0, z: 0 },
+    )
+    .unwrap();
     sim.substrate
         .anims
         .set_owner_entity_for_test(anim_id, Some(building_id));
@@ -3272,7 +3539,33 @@ fn gsi_05_12_attached_anim_follows_a_moving_owner_and_detaches_absolute() {
         .unwrap()
         .health
         .set_for_test(50);
-    sim.update_building_damage_fire(building_id, &rules);
+    update_building_damage_fire(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        building_id,
+        &rules,
+    );
     let anim_id = sim
         .substrate
         .entities
@@ -3406,7 +3699,33 @@ fn gsi_05_12_attached_anim_follows_the_owners_height() {
         .unwrap()
         .health
         .set_for_test(50);
-    sim.update_building_damage_fire(building_id, &rules);
+    update_building_damage_fire(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        building_id,
+        &rules,
+    );
     let anim_id = sim
         .substrate
         .entities
@@ -3471,7 +3790,33 @@ fn building_damage_fire_uses_exact_threshold_slots_coords_and_depth() {
     let expected_types = [start_type, (start_type + 1) % type_names.len()];
     let expected_frames = expected_types
         .map(|index| expected_rng.next_range_u32_inclusive(0, frame_counts[index] - 1) as i32);
-    sim.update_building_damage_fire(building_id, &rules);
+    update_building_damage_fire(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        building_id,
+        &rules,
+    );
 
     let building = sim.substrate.entities.get(building_id).unwrap();
     assert!(building.damage_fires.active);
@@ -3565,7 +3910,33 @@ fn unchanged_damage_fire_cache_consumes_no_rng_and_recovery_clears_slots() {
         .unwrap()
         .health
         .set_for_test(50);
-    sim.update_building_damage_fire(building_id, &rules);
+    update_building_damage_fire(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        building_id,
+        &rules,
+    );
     let rng_after_spawn = sim.scenario_rng.logical_state();
     let ids = sim
         .substrate
@@ -3575,7 +3946,33 @@ fn unchanged_damage_fire_cache_consumes_no_rng_and_recovery_clears_slots() {
         .damage_fires
         .anim_ids;
 
-    sim.update_building_damage_fire(building_id, &rules);
+    update_building_damage_fire(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        building_id,
+        &rules,
+    );
     assert_eq!(sim.scenario_rng.logical_state(), rng_after_spawn);
     assert_eq!(
         sim.substrate
@@ -3593,7 +3990,33 @@ fn unchanged_damage_fire_cache_consumes_no_rng_and_recovery_clears_slots() {
         .unwrap()
         .health
         .set_for_test(51);
-    sim.update_building_damage_fire(building_id, &rules);
+    update_building_damage_fire(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        building_id,
+        &rules,
+    );
     let building = sim.substrate.entities.get(building_id).unwrap();
     assert!(!building.damage_fires.active);
     assert!(building.damage_fires.anim_ids.iter().all(Option::is_none));
@@ -3613,7 +4036,33 @@ fn unspawnable_damage_fire_type_leaves_the_slots_empty() {
         .health
         .set_for_test(50);
 
-    sim.update_building_damage_fire(building_id, &rules);
+    update_building_damage_fire(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        building_id,
+        &rules,
+    );
 
     let building = sim.substrate.entities.get(building_id).unwrap();
     assert!(building.damage_fires.active);
@@ -3633,7 +4082,33 @@ fn empty_fire_type_list_sets_cache_without_rng_or_slots() {
         .set_for_test(50);
     let rng_before = sim.scenario_rng.logical_state();
 
-    sim.update_building_damage_fire(building_id, &rules);
+    update_building_damage_fire(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        building_id,
+        &rules,
+    );
 
     let building = sim.substrate.entities.get(building_id).unwrap();
     assert!(building.damage_fires.active);
@@ -3645,36 +4120,80 @@ fn empty_fire_type_list_sets_cache_without_rng_or_slots() {
 fn occupied_first_slot_stops_after_initial_type_roll() {
     let (mut sim, rules, building_id) = damage_fire_fixture(false);
     let fire_type = sim.interner.get("FIRE01").unwrap();
-    let occupied_id = sim
-        .spawn_anim_at_world(
-            &rules,
-            AnimClassSpawnDescriptor {
-                type_name: fire_type,
-                rx: 0,
-                ry: 0,
-                sub_x: crate::util::fixed_math::SIM_ZERO,
-                sub_y: crate::util::fixed_math::SIM_ZERO,
-                z: 0,
-                delay: 0,
-                loop_count: 1,
-                draw_flags: TRAILER_DRAW_FLAGS,
-                z_adjust: 0,
-                reverse: false,
-                use_cell_drawer: false,
-                terrain_attached: false,
-                draw_runtime: AnimDrawRuntime::default(),
-                owner: None,
-            },
-            AnimWorldCoord { x: 0, y: 0, z: 0 },
-        )
-        .unwrap();
+    let occupied_id = spawn_anim_at_world(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        AnimClassSpawnDescriptor {
+            type_name: fire_type,
+            rx: 0,
+            ry: 0,
+            sub_x: crate::util::fixed_math::SIM_ZERO,
+            sub_y: crate::util::fixed_math::SIM_ZERO,
+            z: 0,
+            delay: 0,
+            loop_count: 1,
+            draw_flags: TRAILER_DRAW_FLAGS,
+            z_adjust: 0,
+            reverse: false,
+            use_cell_drawer: false,
+            terrain_attached: false,
+            draw_runtime: AnimDrawRuntime::default(),
+            owner: None,
+        },
+        AnimWorldCoord { x: 0, y: 0, z: 0 },
+    )
+    .unwrap();
     let building = sim.substrate.entities.get_mut(building_id).unwrap();
     building.damage_fires.anim_ids[0] = Some(occupied_id);
     building.health.set_for_test(50);
     let mut expected_rng = sim.scenario_rng.clone();
     let _ = expected_rng.next_range_u32_inclusive(0, 2);
 
-    sim.update_building_damage_fire(building_id, &rules);
+    update_building_damage_fire(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        building_id,
+        &rules,
+    );
 
     let slots = sim
         .substrate
@@ -3700,7 +4219,33 @@ fn repaired_health_clears_owned_anims_and_stop_is_idempotent() {
         .unwrap()
         .health
         .set_for_test(50);
-    sim.update_building_damage_fire(building_id, &rules);
+    update_building_damage_fire(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        building_id,
+        &rules,
+    );
     sim.sound_events.clear_for_test();
     sim.substrate
         .entities
@@ -3709,8 +4254,60 @@ fn repaired_health_clears_owned_anims_and_stop_is_idempotent() {
         .health
         .set_for_test(100);
 
-    sim.update_building_damage_fire(building_id, &rules);
-    sim.update_building_damage_fire(building_id, &rules);
+    update_building_damage_fire(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        building_id,
+        &rules,
+    );
+    update_building_damage_fire(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        building_id,
+        &rules,
+    );
 
     let building = sim.substrate.entities.get(building_id).unwrap();
     assert!(!building.damage_fires.active);
@@ -3733,7 +4330,33 @@ fn anim_store_slots_scheduler_and_hash_roundtrip() {
         .unwrap()
         .health
         .set_for_test(50);
-    sim.update_building_damage_fire(building_id, &rules);
+    update_building_damage_fire(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        building_id,
+        &rules,
+    );
     assert!(sim.substrate.pending_delete.is_empty());
     // Native in-scenario load restarts Scenario RNG from Seed0; isolate
     // AnimStore/scheduler persistence on that same post-load cursor.
@@ -3823,6 +4446,8 @@ fn waypoint_cue_flare_scene() -> (Simulation, RuleSet, crate::sim::intern::Inter
 
 fn waypoint_cue_spring_flare(sim: &mut Simulation, rules: &RuleSet) -> AnimId {
     sim.advance_triggers(rules, None, &mut crate::sim::world::FrameEffects::default());
+    // The step's end reveals the flare's DropZone.
+    sim.apply_anim_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
     let anim = sim
         .substrate
         .anims

@@ -13,28 +13,45 @@ use super::passive_acquire_step;
 use super::target_scan;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::anim_owner_coords;
+use crate::sim::anim_class::destroy_anim;
+use crate::sim::anim_class::spawn_anim_at_world;
+use crate::sim::building_upgrades::BuildingUpgradeArtNames;
 use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::game_entity::update_ares_attach_effects;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
 use crate::sim::movement::foot_is_in_same_zone_as;
+use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::HiddenOccupationGrid;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::particles::spawn::update_damage_spark_after_ai;
+use crate::sim::power_system::PowerStates;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::radar_jammer::update_ares_radar_jammer;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::ExpiryListeners;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::TypeTechLevels;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::shared_owned_by_current_house;
 use crate::sim::world::lifecycle::update_techno_discovery_from_shroud;
 use crate::sim::world::sim_frame_upkeep::record_unit_voice_visit;
@@ -578,7 +595,33 @@ pub(super) fn techno_common_steps(
             return false;
         }
         // Ares1004B434 updates attachments before1004B528 EMP recovery.
-        sim.update_ares_attach_effects(id, rules);
+        update_ares_attach_effects(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            id,
+            rules,
+        );
     }
     // Phobos `TechnoExt::UpdateAttachEffects` (Body.Update.cpp:895): one AI
     // phase and the animation check for every AttachEffect on this object.
@@ -726,7 +769,34 @@ pub(super) fn techno_common_steps(
             return false;
         }
     }
-    behind_indicator_step(sim, id, rules);
+    behind_indicator_step(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        id,
+        rules,
+    );
     allied_target_drop_step(sim, id, rules);
     illegal_target_drop_step(sim, id, rules);
     // Asked again: the steps since may have written the unit.
@@ -1408,47 +1478,92 @@ pub(in crate::sim::world) fn behind_indicator_cell(
 /// RESIDUAL: when BEHIND's art never bound, the spawn takes a native unique
 /// ID and fails each frame; native instead constructs a default-type Anim
 /// that expires and is rebuilt. Neither draws. No RNG draws or timer writes.
-pub(super) fn behind_indicator_step(sim: &mut Simulation, id: u64, rules: &RuleSet) {
+pub(super) fn behind_indicator_step(
+    object_placement_scope_depth: u32,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    rules: &RuleSet,
+) {
     use crate::sim::components::AnimClassSpawnDescriptor;
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some(entity) = substrate.entities.get(id) else {
         return;
     };
-    let Some(object) = sim.interner.object_type(entity.type_ref(), rules) else {
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return;
     };
     let coord = behind_indicator_coord(
-        &sim.substrate.hidden_occupation,
-        &sim.substrate.entities,
-        &sim.terrain_objects,
-        sim.resolved_terrain.as_ref(),
+        &substrate.hidden_occupation,
+        &substrate.entities,
+        &*terrain_objects,
+        resolved_terrain.as_ref(),
         id,
         entity,
         object,
     );
     let hidden = coord
         .and_then(behind_indicator_cell)
-        .is_some_and(|(rx, ry)| sim.substrate.cell_hides_objects(rx, ry));
+        .is_some_and(|(rx, ry)| substrate.cell_hides_objects(rx, ry));
     if !hidden {
         // A quiet unit holds no Behind anim (`world::quiet_units`).
-        if !sim.quiet(id)
-            && let Some(anim) = sim
-                .substrate
+        if !substrate.entities.is_quiet(id)
+            && let Some(anim) = substrate
                 .entities
                 .get_mut_if(id, |entity| entity.behind_anim().is_some())
                 .and_then(|entity| entity.take_behind_anim())
         {
-            sim.destroy_anim(anim, rules);
+            destroy_anim(
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                building_upgrade_art_names,
+                terrain_objects,
+                ore_growth_config,
+                ore_growth_state,
+                session,
+                rng,
+                native_unique_ids_slot,
+                fog,
+                lifecycle_test_events,
+                sounds,
+                projectiles,
+                waves,
+                expiry_listeners,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlay_grid,
+                smudge_grid_slot,
+                dirty_cells,
+                power_states,
+                alpha_shapes,
+                anim,
+                rules,
+            );
         }
         return;
     }
-    if screen_visual_character(
-        &sim.interner,
-        &sim.session,
-        &sim.fog,
-        &sim.house_alliances,
-        entity,
-        rules,
-    ) != 0
+    if screen_visual_character(&*interner, session, &*fog, alliances, entity, rules) != 0
         || entity.behind_anim().is_some()
     {
         return;
@@ -1456,15 +1571,37 @@ pub(super) fn behind_indicator_step(sim: &mut Simulation, id: u64, rules: &RuleS
     let (Some(name), Some(coord)) = (rules.general.behind.as_deref(), coord) else {
         return;
     };
-    let type_name = sim.interner.intern(name);
+    let type_name = interner.intern(name);
     let (rx, ry, sub_x, sub_y, z) = coord.to_cell_sub_z();
     let descriptor = AnimClassSpawnDescriptor {
         draw_flags: 0x600,
         owner: Some(id),
         ..AnimClassSpawnDescriptor::new(type_name, rx, ry, sub_x, sub_y, z)
     };
-    if let Ok(anim) = sim.spawn_anim_at_world(rules, descriptor, coord)
-        && let Some(entity) = sim.substrate.entities.get_mut(id)
+    if let Ok(anim) = spawn_anim_at_world(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        rules,
+        descriptor,
+        coord,
+    ) && let Some(entity) = substrate.entities.get_mut(id)
     {
         entity.retain_behind_anim(anim);
     }

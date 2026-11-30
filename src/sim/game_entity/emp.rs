@@ -5,26 +5,41 @@
 //! full chain ownership and residuals: docs/ares-emp.md.
 use super::GameEntity;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::AnimStore;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 #[cfg(test)]
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
 #[cfg(test)]
 use crate::sim::overlay_grid::OverlayGrid;
 #[cfg(test)]
 use crate::sim::power_system::PowerStates;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 #[cfg(test)]
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::voxel_anim::VoxelAnimStore;
 #[cfg(test)]
 use crate::sim::wave::ActiveWaveLinks;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
+use crate::sim::world::gated::LifecycleTestEvents;
 pub(crate) use receiver::ares_cell_spread_items;
 pub(crate) use receiver::ares_cell_spread_technos;
+pub(crate) use receiver::copy_ares_emp_to_undeployed;
 pub(crate) use receiver::recover_ares_emp_foot_mission;
 use std::hash::{Hash, Hasher};
 
@@ -394,8 +409,6 @@ mod receiver {
         candidates.into_iter().map(|(_, id)| id).collect()
     }
 
-    impl Simulation {}
-
     /// Ares `CellSpreadIterator<TechnoClass>`, the walk getCellSpreadItems
     /// (10035C26..10035D74) and the IvanBombs spread (10056550) share:
     /// each object, in list order, on the ground list of every cell
@@ -676,7 +689,30 @@ mod receiver {
                 return EmpDelivery::Applied;
             }
             if first_activation || settings.sparkles().is_some() {
-                self.ares_emp_sparkle(target, sparkle_name.as_deref(), rules);
+                ares_emp_sparkle(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    &mut self.overlay_grid,
+                    &mut self.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
+                    target,
+                    sparkle_name.as_deref(),
+                    rules,
+                );
             }
             EmpDelivery::Applied
         }
@@ -1139,105 +1175,189 @@ mod receiver {
                 self.techno_deactivate(target, rules, effects);
             }
         }
-        fn ares_emp_sparkle(&mut self, target: u64, name: Option<&str>, rules: &RuleSet) {
-            let Some(entity) = self.substrate.entities.get(target) else {
-                return;
-            };
-            // UpdateSparkle10062FE0 reads the live counter after tag callbacks.
-            // A nested effect can replace the state used by the outer delivery.
-            if entity.emp.remaining <= 0 {
-                retire_ares_emp_sparkle(
-                    &mut self.substrate.entities,
-                    &mut self.substrate.anims,
-                    target,
-                );
-                return;
-            }
-            if entity.emp.sparkle.is_some() {
-                return;
-            }
-            let Some(name) = name else {
-                return;
-            };
-            let building = entity.category() == EntityCategory::Structure;
-            let coord = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
-            let world = AnimWorldCoord {
-                x: coord.x,
-                y: coord.y,
-                z: coord.z,
-            };
-            let (rx, ry, sub_x, sub_y, z) = world.to_cell_sub_z();
-            let name = self.interner.intern(name);
-            // Native10063012..10063029 constructor pushes loop1,flags600.
-            let descriptor = AnimClassSpawnDescriptor {
-                draw_flags: 0x600,
-                ..AnimClassSpawnDescriptor::new(name, rx, ry, sub_x, sub_y, z)
-            };
-            if let Ok(anim) = self.spawn_anim_at_world(rules, descriptor, world) {
-                crate::sim::anim_class::set_anim_owner_object(
-                    &mut self.substrate,
-                    &self.interner,
-                    &mut self.terrain_objects,
-                    self.resolved_terrain.as_ref(),
-                    anim,
-                    Some(target),
-                    rules,
-                );
-                // UpdateSparkleAnim10062FD0 then writes a Building's sparkle
-                // ZAdjust (Anim+0x100) to -1024.
-                if building {
-                    self.substrate.set_anim_z_adjust(anim, -1024);
-                }
-                self.substrate.entities.hold_emp_sparkle(target, anim);
-            }
+    }
+
+    fn ares_emp_sparkle(
+        object_placement_scope_depth: u32,
+        substrate: &mut ObjectSubstrate,
+        interner: &mut StringInterner,
+        terrain_objects: &mut TerrainObjectStore,
+        ore_growth_config: &OreGrowthConfig,
+        ore_growth_state: &mut OreGrowthState,
+        session: &ScenarioSession,
+        rng: &mut SimRng,
+        native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+        lifecycle_test_events: &mut LifecycleTestEvents,
+        sounds: &mut FrameChannel<SimSoundEvent>,
+        projectiles: &mut ProjectileStore,
+        waves: &mut WaveStore,
+        resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+        shared_cell_dummy: &SharedCellDummy,
+        overlay_grid: &mut Option<crate::sim::overlay_grid::OverlayGrid>,
+        smudge_grid_slot: &mut Option<SmudgeGrid>,
+        dirty_cells: &mut DirtyCells,
+        alpha_shapes: &mut AlphaShapes,
+        target: u64,
+        name: Option<&str>,
+        rules: &RuleSet,
+    ) {
+        let Some(entity) = substrate.entities.get(target) else {
+            return;
+        };
+        // UpdateSparkle10062FE0 reads the live counter after tag callbacks.
+        // A nested effect can replace the state used by the outer delivery.
+        if entity.emp.remaining <= 0 {
+            retire_ares_emp_sparkle(&mut substrate.entities, &mut substrate.anims, target);
+            return;
         }
-        /// Installed BuildingClass_Mi_Selling_EMPDuration10053D60 (hook
-        /// 44A04C, after Mission_Selling hands the slave manager over): the
-        /// undeployed `unit` takes the `building`'s counter (+0x504), then
-        /// UpdateSparkleAnim10062F70 gives it the building's held sparkle
-        /// type when that is not the building type's default, else its own
-        /// default. A positive copied counter deactivates the unit at its
-        /// next AI visit (10053DF0's deferred arm).
-        pub(crate) fn copy_ares_emp_to_undeployed(
-            &mut self,
-            building: u64,
-            unit: u64,
-            rules: &RuleSet,
+        if entity.emp.sparkle.is_some() {
+            return;
+        }
+        let Some(name) = name else {
+            return;
+        };
+        let building = entity.category() == EntityCategory::Structure;
+        let coord = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
+        let world = AnimWorldCoord {
+            x: coord.x,
+            y: coord.y,
+            z: coord.z,
+        };
+        let (rx, ry, sub_x, sub_y, z) = world.to_cell_sub_z();
+        let name = interner.intern(name);
+        // Native10063012..10063029 constructor pushes loop1,flags600.
+        let descriptor = AnimClassSpawnDescriptor {
+            draw_flags: 0x600,
+            ..AnimClassSpawnDescriptor::new(name, rx, ry, sub_x, sub_y, z)
+        };
+        if let Ok(anim) = crate::sim::anim_class::spawn_anim_at_world(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            alpha_shapes,
+            rules,
+            descriptor,
+            world,
         ) {
-            let Some(source) = self.substrate.entities.get(building) else {
-                return;
-            };
-            let remaining = source.emp.remaining;
-            let source_default = self
-                .interner
-                .object_type(source.type_ref(), rules)
+            crate::sim::anim_class::set_anim_owner_object(
+                &mut *substrate,
+                &*interner,
+                &mut *terrain_objects,
+                resolved_terrain.as_ref(),
+                anim,
+                Some(target),
+                rules,
+            );
+            // UpdateSparkleAnim10062FD0 then writes a Building's sparkle
+            // ZAdjust (Anim+0x100) to -1024.
+            if building {
+                substrate.set_anim_z_adjust(anim, -1024);
+            }
+            substrate.entities.hold_emp_sparkle(target, anim);
+        }
+    }
+
+    /// Installed BuildingClass_Mi_Selling_EMPDuration10053D60 (hook
+    /// 44A04C, after Mission_Selling hands the slave manager over): the
+    /// undeployed `unit` takes the `building`'s counter (+0x504), then
+    /// UpdateSparkleAnim10062F70 gives it the building's held sparkle
+    /// type when that is not the building type's default, else its own
+    /// default. A positive copied counter deactivates the unit at its
+    /// next AI visit (10053DF0's deferred arm).
+    pub(crate) fn copy_ares_emp_to_undeployed(
+        object_placement_scope_depth: u32,
+        substrate: &mut ObjectSubstrate,
+        interner: &mut StringInterner,
+        terrain_objects: &mut TerrainObjectStore,
+        ore_growth_config: &OreGrowthConfig,
+        ore_growth_state: &mut OreGrowthState,
+        session: &ScenarioSession,
+        rng: &mut SimRng,
+        native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+        lifecycle_test_events: &mut LifecycleTestEvents,
+        sounds: &mut FrameChannel<SimSoundEvent>,
+        projectiles: &mut ProjectileStore,
+        waves: &mut WaveStore,
+        resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+        shared_cell_dummy: &SharedCellDummy,
+        overlay_grid: &mut Option<crate::sim::overlay_grid::OverlayGrid>,
+        smudge_grid_slot: &mut Option<SmudgeGrid>,
+        dirty_cells: &mut DirtyCells,
+        alpha_shapes: &mut AlphaShapes,
+        building: u64,
+        unit: u64,
+        rules: &RuleSet,
+    ) {
+        let Some(source) = substrate.entities.get(building) else {
+            return;
+        };
+        let remaining = source.emp.remaining;
+        let source_default = interner
+            .object_type(source.type_ref(), rules)
+            .and_then(|object| object.emp_rules())
+            .and_then(|kind| kind.sparkles())
+            .unwrap_or_else(|| rules.emp_sparkles());
+        let specific = source
+            .emp
+            .sparkle
+            .and_then(|anim| substrate.anims.get(anim))
+            .map(|anim| interner.resolve(anim.type_id()).to_owned())
+            .filter(|held| {
+                source_default.is_none_or(|default| !default.eq_ignore_ascii_case(held))
+            });
+        let Some(target) = substrate.entities.get_mut(unit) else {
+            return;
+        };
+        target.emp.remaining = remaining;
+        // getSparkleAnimType: the Type override, else General
+        // EMPulseSparkles.
+        let name = specific.or_else(|| {
+            interner
+                .object_type(target.type_ref(), rules)
                 .and_then(|object| object.emp_rules())
                 .and_then(|kind| kind.sparkles())
-                .unwrap_or_else(|| rules.emp_sparkles());
-            let specific = source
-                .emp
-                .sparkle
-                .and_then(|anim| self.substrate.anims.get(anim))
-                .map(|anim| self.interner.resolve(anim.type_id()).to_owned())
-                .filter(|held| {
-                    source_default.is_none_or(|default| !default.eq_ignore_ascii_case(held))
-                });
-            let Some(target) = self.substrate.entities.get_mut(unit) else {
-                return;
-            };
-            target.emp.remaining = remaining;
-            // getSparkleAnimType: the Type override, else General
-            // EMPulseSparkles.
-            let name = specific.or_else(|| {
-                self.interner
-                    .object_type(target.type_ref(), rules)
-                    .and_then(|object| object.emp_rules())
-                    .and_then(|kind| kind.sparkles())
-                    .unwrap_or_else(|| rules.emp_sparkles())
-                    .map(str::to_owned)
-            });
-            self.ares_emp_sparkle(unit, name.as_deref(), rules);
-        }
+                .unwrap_or_else(|| rules.emp_sparkles())
+                .map(str::to_owned)
+        });
+        ares_emp_sparkle(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            alpha_shapes,
+            unit,
+            name.as_deref(),
+            rules,
+        );
     }
 
     fn retire_ares_emp_sparkle(entities: &mut EntityStore, anims: &mut AnimStore, target: u64) {
@@ -1249,7 +1369,6 @@ mod receiver {
         }
     }
 
-    impl Simulation {}
     #[cfg(all(test, tests_sim_c_g))]
     mod tests {
         use super::*;
@@ -1737,9 +1856,38 @@ mod receiver {
                 .or_default();
             power.set_total_output_for_test(100);
             power.set_total_drain_for_test(75);
-            let slot = sim
-                .set_building_anim_slot(target, 3, false, false, 0, &rules)
-                .unwrap();
+            let slot = crate::sim::building_art::set_building_anim_slot(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &mut sim.alpha_shapes,
+                target,
+                3,
+                false,
+                false,
+                0,
+                &rules,
+            )
+            .unwrap();
             sim.visit_building_operational(target, &rules, None, &mut FrameEffects::empty());
             sim.substrate
                 .entities

@@ -13,6 +13,7 @@ use crate::rules::particle_system_type::ParticleSystemBehavesLike;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::movement::ground_pose::object_get_coords;
 use crate::sim::movement::infantry_action::{DO_PRONE, DO_STRUGGLE};
+use crate::sim::particles::spawn::spawn_particle_in_system;
 use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::projectile::{
@@ -327,7 +328,17 @@ fn a_web_particle_without_a_webby_warhead_leaves_its_cell_unharmed() {
         &rules,
     )
     .unwrap();
-    sim.spawn_particle_in_system(system, point, point, &rules);
+    spawn_particle_in_system(
+        &mut sim.substrate,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.alpha_shapes,
+        system,
+        point,
+        point,
+        &rules,
+    );
     for _ in 0..5 {
         step(&mut sim, &rules, &grid);
     }

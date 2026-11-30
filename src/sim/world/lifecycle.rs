@@ -31,8 +31,6 @@ use super::{
 };
 use super::{FrameEffects, Simulation};
 pub(crate) use discovery::install_watcher;
-#[cfg(test)]
-pub(crate) use discovery::observe;
 pub(crate) use discovery::shared_owned_by_current_house;
 pub(crate) use discovery::techno_discovered_by_viewer;
 pub(crate) use discovery::update_techno_discovery_from_shroud;

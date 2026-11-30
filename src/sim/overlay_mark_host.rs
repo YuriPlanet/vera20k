@@ -14,19 +14,37 @@
 use crate::map::bridge_facts::{BridgeFlagStamp, BridgeStampFamily, BridgeStampSlot};
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::overlay_mark::{OverlayCellAnim, OverlayMarkHost};
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimStore;
+use crate::sim::anim_class::spawn_anim_at_world_with_constructor;
 use crate::sim::anim_class::{AnimConstructorInput, AnimId, AnimSpawnError, AnimWorldCoord};
 use crate::sim::cell_rect::cell_passability_map;
 use crate::sim::cell_rect::{CellPassabilityArgs, canonical_cell_ref, check_cell_passability};
+use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::intern::StringInterner;
 use crate::sim::light_sources::LightingSources;
 use crate::sim::light_sources::retain_anim_cell_light;
+use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::pathfinding::zone_incremental::ZoneRepairKind;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::map_cell_in_bounds;
 use crate::sim::world::{Simulation, SimulationWallRuntimeHost};
 use crate::util::fixed_math::SimFixed;
@@ -63,7 +81,6 @@ pub(crate) struct SimulationMarkHost<'a> {
     rules: &'a RuleSet,
     registry: &'a OverlayTypeRegistry,
     recalc: OverlayRecalc,
-    effects: crate::sim::world::FrameEffects<'a>,
 }
 
 impl<'a> SimulationMarkHost<'a> {
@@ -72,14 +89,12 @@ impl<'a> SimulationMarkHost<'a> {
         rules: &'a RuleSet,
         registry: &'a OverlayTypeRegistry,
         recalc: OverlayRecalc,
-        effects: crate::sim::world::FrameEffects<'a>,
     ) -> Self {
         Self {
             sim,
             rules,
             registry,
             recalc,
-            effects,
         }
     }
 
@@ -379,12 +394,30 @@ impl OverlayMarkHost for SimulationMarkHost<'_> {
     ) -> Result<Self::CellAnim, RuntimeOverlayError> {
         let rules = self.rules;
         let ground = OverlayCellAnimGround::read(self.terrain(), &request);
-        Ok(self.sim.construct_overlay_cell_anim(
+        Ok(construct_overlay_cell_anim(
+            self.sim.object_placement_scope_depth(),
+            &mut self.sim.substrate,
+            &mut self.sim.interner,
+            &mut self.sim.terrain_objects,
+            &self.sim.ore_growth_config,
+            &mut self.sim.ore_growth_state,
+            &self.sim.session,
+            &mut self.sim.scenario_rng,
+            &mut self.sim.native_unique_ids,
+            &mut self.sim.lifecycle_test_events,
+            &mut self.sim.sound_events,
+            &mut self.sim.projectiles,
+            &mut self.sim.waves,
+            &mut self.sim.resolved_terrain,
+            &self.sim.shared_cell_dummy,
+            &mut self.sim.overlay_grid,
+            &mut self.sim.smudge_grid,
+            &mut self.sim.dirty_cells,
+            &mut self.sim.alpha_shapes,
             rules,
             request,
             ground,
             AnimConstructorInput::Runtime,
-            &mut self.effects,
         )?)
     }
 
@@ -525,36 +558,110 @@ impl Simulation {
         request: OverlayCellAnim<'_>,
         ground: OverlayCellAnimGround,
         constructor: AnimConstructorInput,
-        effects: &mut crate::sim::world::FrameEffects<'_>,
     ) -> Result<OverlayCellAnimHandle, AnimSpawnError> {
-        let [x, y] = request.anim_xy;
-        let ground_z = ground.z;
-        let type_name = self.interner.intern(request.anim);
-        let mut descriptor = crate::sim::components::AnimClassSpawnDescriptor::new(
-            type_name,
-            (x / 256) as u16,
-            (y / 256) as u16,
-            SimFixed::from_num(0),
-            SimFixed::from_num(0),
-            0,
-        );
-        descriptor.delay = 0;
-        descriptor.loop_count = 1;
-        descriptor.draw_flags = 0x600;
-        descriptor.z_adjust = 0;
-        descriptor.reverse = false;
-        let anim_id = self.spawn_anim_at_world_with_constructor(
+        construct_overlay_cell_anim(
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.resolved_terrain,
+            &self.shared_cell_dummy,
+            &mut self.overlay_grid,
+            &mut self.smudge_grid,
+            &mut self.dirty_cells,
+            &mut self.alpha_shapes,
             rules,
-            descriptor,
-            AnimWorldCoord { x, y, z: ground_z },
+            request,
+            ground,
             constructor,
-            effects,
-        )?;
-        Ok(OverlayCellAnimHandle {
-            id: anim_id,
-            cell: ground.cell,
-        })
+        )
     }
+}
+
+/// `OverlayClass::Mark @ 0x005FD124..0x005FD1F4`: construct the CellAnim
+/// at the Overlay's Location plus `0x180` on the ground height
+/// `MapClass @ 0x00578080` reports at the Location, with `(0, 1, 0x600,
+/// 0, 0)`, including delay-zero Start. Mark performs its live-cell
+/// classification only after this call. Source: original instructions.
+pub(crate) fn construct_overlay_cell_anim(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<crate::sim::overlay_grid::OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    request: OverlayCellAnim<'_>,
+    ground: OverlayCellAnimGround,
+    constructor: AnimConstructorInput,
+) -> Result<OverlayCellAnimHandle, AnimSpawnError> {
+    let [x, y] = request.anim_xy;
+    let ground_z = ground.z;
+    let type_name = interner.intern(request.anim);
+    let mut descriptor = crate::sim::components::AnimClassSpawnDescriptor::new(
+        type_name,
+        (x / 256) as u16,
+        (y / 256) as u16,
+        SimFixed::from_num(0),
+        SimFixed::from_num(0),
+        0,
+    );
+    descriptor.delay = 0;
+    descriptor.loop_count = 1;
+    descriptor.draw_flags = 0x600;
+    descriptor.z_adjust = 0;
+    descriptor.reverse = false;
+    let anim_id = spawn_anim_at_world_with_constructor(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        rules,
+        descriptor,
+        AnimWorldCoord { x, y, z: ground_z },
+        constructor,
+    )?;
+    Ok(OverlayCellAnimHandle {
+        id: anim_id,
+        cell: ground.cell,
+    })
 }
 
 /// Mark5FD1C5..5FD1F4: apply the post-Start class's Color and the original
@@ -610,13 +717,7 @@ impl Simulation {
             crate_images: MarkCrateImages::resolve(&rules.crate_rules, registry),
         };
         match mark_overlay(
-            &mut SimulationMarkHost::new(
-                self,
-                rules,
-                registry,
-                OverlayRecalc::Immediate,
-                crate::sim::world::FrameEffects::default(),
-            ),
+            &mut SimulationMarkHost::new(self, rules, registry, OverlayRecalc::Immediate),
             &request,
         ) {
             Ok(outcome) => outcome,

@@ -14,6 +14,7 @@
 use super::*;
 use crate::map::overlay::OverlayEntry;
 use crate::rules::overlay_types::OverlayTypeRegistry;
+use crate::sim::anim_class::destroy_anim;
 use crate::sim::anim_class::presentation_anim_orphaned;
 use crate::sim::ares_make_stuff_up::ares_make_stuff_up_logic;
 use crate::sim::combat::CombatLightRequest;
@@ -35,6 +36,7 @@ use crate::sim::world::lifecycle::trace_lifecycle_for_test;
 use crate::sim::world::network_commands::network_command_queues;
 use crate::sim::world::planning::prune_invalid_planning_nodes;
 use crate::sim::world::planning::publish_planning_commands;
+use crate::sim::world::sim_frame_upkeep::spawn_wakes_for_frame;
 use crate::sim::world::sim_map_services::natural_outcome_exit_ready;
 use crate::sim::world::sim_map_services::termination_frame_requested;
 use crate::sim::world::sim_map_services::tick_scenario_lighting_transition;
@@ -288,6 +290,13 @@ impl Simulation {
                 "pending frame must be resumed before another Logic visit".to_owned(),
             ));
         }
+        // Nothing an anim left for the world waits between frames: the frame's
+        // producers applied theirs, and none runs in the pending-delete drain
+        // or outside a frame ([`crate::sim::anim_class::AnimFollowUp`]).
+        debug_assert!(
+            !self.substrate.anims.has_follow_ups(),
+            "an anim follow-up was left between frames"
+        );
         // The disabled path reads no clock and does not construct a ledger.
         let mut frame_clock = self
             .frame_profiling
@@ -334,6 +343,11 @@ impl Simulation {
                     self.run_logic_step(step, &mut inputs, request, &mut frame)
                 })?,
                 _ => self.run_logic_step(step, &mut inputs, request, &mut frame)?,
+            }
+            // What the step's anims left for the world lands at the step's
+            // end ([`crate::sim::anim_class::AnimFollowUp`]).
+            if self.substrate.anims.has_follow_ups() {
+                self.apply_anim_follow_ups(inputs.rules, &mut inputs.effects);
             }
             if let (Some(clock), Some(slot)) = (frame_clock.as_mut(), step.profile_slot()) {
                 clock.stamp(slot);
@@ -443,7 +457,7 @@ impl Simulation {
                 rules,
                 overlay_registry,
             ),
-            FrameStep::OreGrowth => self.tick_ore_growth_rungs(rules, overlay_registry, effects)?,
+            FrameStep::OreGrowth => self.tick_ore_growth_rungs(rules, overlay_registry)?,
             FrameStep::IceSolidify => solidify_ice(
                 self.playfield_bounds(),
                 &self.substrate.entities,
@@ -538,7 +552,30 @@ impl Simulation {
                 // Ready/Commence.
             }
             // Native gate and cadence in `spawn_wakes_for_frame`.
-            FrameStep::Wakes => self.spawn_wakes_for_frame(rules, &inputs.tube_turns),
+            FrameStep::Wakes => spawn_wakes_for_frame(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &self.houses,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                rules,
+                &inputs.tube_turns,
+            ),
             FrameStep::Vision => {
                 // Sources open, move and close their sight at their own events
                 // (Unlimbo, arrival, Limbo), so an object spawned after this
@@ -622,7 +659,33 @@ impl Simulation {
                             &self.substrate.anims,
                             id,
                         ) {
-                            self.destroy_anim(id, rules);
+                            destroy_anim(
+                                self.object_placement_scope_depth(),
+                                &mut self.substrate,
+                                &mut self.interner,
+                                &self.building_upgrade_art_names,
+                                &mut self.terrain_objects,
+                                &self.ore_growth_config,
+                                &mut self.ore_growth_state,
+                                &self.session,
+                                &mut self.scenario_rng,
+                                &mut self.native_unique_ids,
+                                &mut self.fog,
+                                &mut self.lifecycle_test_events,
+                                &mut self.sound_events,
+                                &mut self.projectiles,
+                                &mut self.waves,
+                                &mut self.expiry_listeners,
+                                &mut self.resolved_terrain,
+                                &self.shared_cell_dummy,
+                                &mut self.overlay_grid,
+                                &mut self.smudge_grid,
+                                &mut self.dirty_cells,
+                                &self.power_states,
+                                &mut self.alpha_shapes,
+                                id,
+                                rules,
+                            );
                             continue;
                         }
                         frame.bridge_state_changed |= self
@@ -661,20 +724,16 @@ impl Simulation {
                 // registry, and `crate_regen_rung_runs_in_every_production_frame`
                 // pins that.
                 if let Some(overlay_registry) = overlay_registry {
-                    let regen = crate::sim::crates::tick_crate_regeneration(
-                        self,
-                        rules,
-                        overlay_registry,
-                        effects,
-                    )
-                    .map_err(|error| {
-                        FrameAdvanceError::new(
-                            self.session.tick(),
-                            self.session.binary_frame(),
-                            0,
-                            error.to_string(),
-                        )
-                    })?;
+                    let regen =
+                        crate::sim::crates::tick_crate_regeneration(self, rules, overlay_registry)
+                            .map_err(|error| {
+                                FrameAdvanceError::new(
+                                    self.session.tick(),
+                                    self.session.binary_frame(),
+                                    0,
+                                    error.to_string(),
+                                )
+                            })?;
                     if regen.visible != 0 {
                         // Native Mark mutates live CellClass land/zone/bridge
                         // state synchronously. Rust's BridgeRuntimeState
@@ -933,6 +992,11 @@ impl Simulation {
             // including earlier wait polls; never admit that journal twice.
             self.dispatch_owned_commands(&[], rules, frame.execute_tick, effects)
         };
+        // What the commands' anims left for the world lands after them
+        // ([`crate::sim::anim_class::AnimFollowUp`]).
+        if self.substrate.anims.has_follow_ups() {
+            self.apply_anim_follow_ups(rules, effects);
+        }
         let failure = match result {
             Ok((executed, spawned)) => {
                 frame.executed_commands += executed;
@@ -960,6 +1024,9 @@ impl Simulation {
         // step (RFC 0001 section 6g). Without modules this does nothing.
         if failure.is_none() && pass != Some(NetworkQueuePass::SkipDispatch) {
             frame.spawned_entities |= self.run_ext_module_orders(rules, effects);
+            if self.substrate.anims.has_follow_ups() {
+                self.apply_anim_follow_ups(rules, effects);
+            }
         }
         frame
             .commands
@@ -1023,6 +1090,13 @@ impl Simulation {
         trace_lifecycle_for_test(
             &mut self.lifecycle_test_events,
             LifecycleTestEvent::BinaryFrameCommitted,
+        );
+
+        // Every producer above applied what its anims left for the world: none
+        // is saved, so none may wait for the next frame.
+        debug_assert!(
+            !self.substrate.anims.has_follow_ups(),
+            "an anim follow-up outlived its frame"
         );
 
         // The one ordinary ProcessPendingDelete drain follows the native frame

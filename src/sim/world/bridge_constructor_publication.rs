@@ -277,7 +277,6 @@ impl OverlayMarkHost for BridgeMarkHost<'_, '_> {
             request,
             ground,
             crate::sim::anim_class::AnimConstructorInput::Runtime,
-            &mut self.publication.frame_effects,
         )
         .map_err(|error| error.to_string())
     }

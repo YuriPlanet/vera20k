@@ -973,7 +973,7 @@ impl Simulation {
         // `TechnoClass::PointerExpired @ 0x0070785F..0x0070792A` (and the
         // death arm of `ReceiveDamage @ 0x0070206A`): both halves of a drain
         // link drop when either object expires.
-        crate::sim::credit_income::clear_drain_links_on_expiry(self, expired_id, context.rules);
+        self.clear_drain_links_on_expiry(expired_id, context.rules);
         self.broadcast_pointer_expired(expired_id, PointerExpiryControl::Uninit, context);
     }
 
@@ -1166,6 +1166,7 @@ impl Simulation {
     /// the generic Object/bomb/factory/team broadcast. This dispatches the
     /// Bullet, Parasite and Ares EMP-holder subsets; Building receivers stay at their existing boundaries,
     /// including their distinct ordinary-UnInit versus scalar slot handling.
+    #[cfg(test)]
     pub(crate) fn notify_anim_pointer_expired(&mut self, expired_id: u64) {
         notify_anim_pointer_expired(
             &mut self.substrate,

@@ -32,7 +32,7 @@ use crate::sim::tiberium::{
     admit_new_tiberium_target, can_spread_tiberium, place_tiberium, spread_tiberium,
 };
 use crate::sim::timer::CdTimer;
-use crate::sim::world::{FrameEffects, Simulation};
+use crate::sim::world::Simulation;
 use crate::util::native_heap::NativeHeap;
 use crate::util::native_x87::{NativeF64Bits, X87Chop53, X87Ordering};
 
@@ -1167,7 +1167,6 @@ impl Simulation {
         &mut self,
         rules: &RuleSet,
         overlay_registry: &OverlayTypeRegistry,
-        effects: &mut FrameEffects<'_>,
     ) -> Result<NativeGrowthProcessStats, RuntimeOverlayError> {
         let tiberium_types = &rules.tiberium_types;
         let current_frame = self.session.binary_frame();
@@ -1198,7 +1197,6 @@ impl Simulation {
                 type_id,
                 rules,
                 overlay_registry,
-                effects,
             )?);
             if let (Some(class), Some(ty)) = (
                 self.ore_growth_state
@@ -1222,7 +1220,6 @@ impl Simulation {
         type_id: TiberiumTypeId,
         rules: &RuleSet,
         overlay_registry: &OverlayTypeRegistry,
-        effects: &mut FrameEffects<'_>,
     ) -> Result<NativeGrowthProcessStats, RuntimeOverlayError> {
         let tiberium_types = &rules.tiberium_types;
         let current_frame = self.session.binary_frame();
@@ -1317,7 +1314,6 @@ impl Simulation {
                     (entry.rx, entry.ry),
                     type_id,
                     1,
-                    effects,
                 )?
                 .is_some();
                 if placed {
@@ -1407,7 +1403,6 @@ impl Simulation {
         &mut self,
         rules: &RuleSet,
         overlay_registry: &OverlayTypeRegistry,
-        effects: &mut FrameEffects<'_>,
     ) -> Result<NativeSpreadProcessStats, RuntimeOverlayError> {
         let tiberium_types = &rules.tiberium_types;
         let current_frame = self.session.binary_frame();
@@ -1440,7 +1435,6 @@ impl Simulation {
                 type_id,
                 rules,
                 overlay_registry,
-                effects,
             )?);
             if let (Some(class), Some(ty)) = (
                 self.ore_growth_state
@@ -1463,7 +1457,6 @@ impl Simulation {
         type_id: TiberiumTypeId,
         rules: &RuleSet,
         overlay_registry: &OverlayTypeRegistry,
-        effects: &mut FrameEffects<'_>,
     ) -> Result<NativeSpreadProcessStats, RuntimeOverlayError> {
         let tiberium_types = &rules.tiberium_types;
         let spread_enabled = self.ore_growth_config.spreads();
@@ -1614,7 +1607,6 @@ impl Simulation {
                 (entry.rx, entry.ry),
                 false,
                 None,
-                effects,
             )?
             .is_some()
             {
@@ -1688,12 +1680,7 @@ impl OreGrowthState {
         crate::sim::tiberium::test_support::with_placement_fixture(
             &mut context,
             |sim, rules, registry| {
-                sim.process_native_growth_for_type_with_placement(
-                    type_id,
-                    rules,
-                    registry,
-                    &mut FrameEffects::default(),
-                )
+                sim.process_native_growth_for_type_with_placement(type_id, rules, registry)
             },
         )
         .expect("valid queue fixture")
@@ -1736,7 +1723,7 @@ impl OreGrowthState {
             |sim, rules, registry| {
                 *sim.ore_growth_config =
                     OreGrowthConfig::for_test(growth_enabled, spread_enabled, tiberium_grows_flag);
-                sim.tick_native_growth_driver(rules, registry, &mut FrameEffects::default())
+                sim.tick_native_growth_driver(rules, registry)
             },
         )
         .expect("valid queue fixture")
@@ -1773,12 +1760,7 @@ impl OreGrowthState {
             &mut context,
             |sim, rules, registry| {
                 *sim.ore_growth_config = OreGrowthConfig::for_test(true, spread_enabled, false);
-                sim.process_native_growth_for_type_with_placement(
-                    type_id,
-                    rules,
-                    registry,
-                    &mut FrameEffects::default(),
-                )
+                sim.process_native_growth_for_type_with_placement(type_id, rules, registry)
             },
         )
         .expect("valid queue fixture")
@@ -1820,7 +1802,7 @@ impl OreGrowthState {
             |sim, rules, registry| {
                 *sim.ore_growth_config =
                     OreGrowthConfig::for_test(growth_enabled, spread_enabled, false);
-                sim.tick_native_spread_driver(rules, registry, &mut FrameEffects::default())
+                sim.tick_native_spread_driver(rules, registry)
             },
         )
         .expect("valid queue fixture")
@@ -1860,12 +1842,7 @@ impl OreGrowthState {
             &mut context,
             |sim, rules, registry| {
                 *sim.ore_growth_config = OreGrowthConfig::for_test(true, spread_enabled, false);
-                sim.process_native_spread_for_type_with_placement(
-                    type_id,
-                    rules,
-                    registry,
-                    &mut FrameEffects::default(),
-                )
+                sim.process_native_spread_for_type_with_placement(type_id, rules, registry)
             },
         )
         .expect("valid queue fixture")

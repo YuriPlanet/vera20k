@@ -86,6 +86,7 @@ use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs}
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::movement::teleport_movement::teleport_warp_out;
 use crate::sim::movement::teleport_movement::{ChronoWarp, WarpSound};
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::overlay_grid::OverlayGrid;
@@ -315,7 +316,29 @@ impl Simulation {
                 self.teleport_timer_check(id, rules, ctx);
             }
             2 => {
-                self.teleport_warp_out(id, rules);
+                teleport_warp_out(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    &mut self.overlay_grid,
+                    &mut self.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
+                    id,
+                    rules,
+                );
                 self.foot_mark_remove(id, rules, registry, &mut ctx.effects);
                 Self::teleport_warp_sound(
                     &mut self.interner,
@@ -429,7 +452,29 @@ impl Simulation {
                 if let Some(warp) = self.substrate.chrono_warp_mut(id) {
                     warp.start_timer(frame, delay);
                 }
-                self.teleport_warp_out(id, rules);
+                teleport_warp_out(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    &mut self.overlay_grid,
+                    &mut self.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
+                    id,
+                    rules,
+                );
                 if let Some(warp) = self.substrate.chrono_warp_mut(id) {
                     warp.set_state(6);
                 }

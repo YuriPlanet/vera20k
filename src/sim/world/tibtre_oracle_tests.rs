@@ -307,7 +307,6 @@ fn terrain_ai_timelines_match_native_stage_timers_ore_queues_and_rng() {
                 id,
                 &s.rules,
                 Some(registry()),
-                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
             compare(
@@ -344,16 +343,8 @@ fn forced_spread_matches_original_admission_placement_queues_and_rng() {
             case["input"]["spreads"] != false,
             s.sim.ore_growth_config.tiberium_grows_flag(),
         );
-        let result = spread_tiberium(
-            &mut s.sim,
-            &s.rules,
-            registry(),
-            coords[0],
-            true,
-            None,
-            &mut crate::sim::world::FrameEffects::default(),
-        )
-        .unwrap();
+        let result =
+            spread_tiberium(&mut s.sim, &s.rules, registry(), coords[0], true, None).unwrap();
         let succeeded = result.is_some();
         assert_eq!(
             json!(u8::from(succeeded)),
@@ -431,14 +422,8 @@ fn same_frame_ore_terrain_ai_publishes_the_path_view_before_return() {
         .find(|(_, object)| object.cell() == (16, 16))
         .map(|(&id, _)| id)
         .unwrap();
-    crate::sim::terrain_spawn::tick_terrain_object_ai(
-        &mut s.sim,
-        tree,
-        &s.rules,
-        Some(&registry),
-        &mut crate::sim::world::FrameEffects::default(),
-    )
-    .unwrap();
+    crate::sim::terrain_spawn::tick_terrain_object_ai(&mut s.sim, tree, &s.rules, Some(&registry))
+        .unwrap();
     let (x, y, _) = s
         .sim
         .overlay_grid

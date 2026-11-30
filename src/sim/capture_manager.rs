@@ -81,7 +81,11 @@ use crate::rules::object_type::ObjectType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::anim_owner_coords;
+use crate::sim::anim_class::destroy_anim;
+use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::anim_class::{AnimId, AnimWorldCoord};
+use crate::sim::building_upgrades::BuildingUpgradeArtNames;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::modifiers::Immunity::MindControl;
 use crate::sim::ext_modules::module_claims;
@@ -91,15 +95,27 @@ use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::power_system::PowerStates;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::projectile::{ProjectileDetonation, ProjectileTarget};
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::ExpiryListeners;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::announce_building_capture;
 use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::house_is_human_player;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
@@ -1287,7 +1303,30 @@ impl Simulation {
             })
             .or(rules.mind_control.controlled_anim.as_deref());
         if let Some(ring) = ring {
-            self.attach_control_ring(target_id, ring, rules);
+            attach_control_ring(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                target_id,
+                ring,
+                rules,
+            );
         }
         true
     }
@@ -1360,7 +1399,30 @@ impl Simulation {
             object.seldom.mind_control.permanent = true;
         }
         if let Some(ring) = rules.mind_control.perma_controlled_anim.as_deref() {
-            self.attach_control_ring(id, ring, rules);
+            attach_control_ring(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                id,
+                ring,
+                rules,
+            );
         }
     }
 
@@ -1409,10 +1471,59 @@ impl Simulation {
             object.seldom.mind_control.ring_anim.take()
         });
         if let Some(ring) = ring {
-            self.destroy_anim(ring, rules);
+            destroy_anim(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.building_upgrade_art_names,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.expiry_listeners,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &self.power_states,
+                &mut self.alpha_shapes,
+                ring,
+                rules,
+            );
         }
         if let Some(ring) = rules.mind_control.perma_controlled_anim.as_deref() {
-            self.attach_control_ring(id, ring, rules);
+            attach_control_ring(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                id,
+                ring,
+                rules,
+            );
         }
         true
     }
@@ -1448,25 +1559,128 @@ impl Simulation {
             object.seldom.mind_control.ring_anim.take()
         });
         if let Some(old_ring) = old_ring {
-            self.destroy_anim(old_ring, rules);
+            destroy_anim(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.building_upgrade_art_names,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.expiry_listeners,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &self.power_states,
+                &mut self.alpha_shapes,
+                old_ring,
+                rules,
+            );
         }
         if let Some(ring) = ring {
-            self.attach_control_ring(id, ring, rules);
+            attach_control_ring(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                id,
+                ring,
+                rules,
+            );
         }
     }
+}
 
-    /// Installed Ares capture10045C03..10045C1C clears permanent control
-    /// and UnInit's the ring after any controller's FreeUnit has finished.
-    pub(crate) fn clear_permanent_control_and_ring(&mut self, id: u64, rules: &RuleSet) {
-        let ring = self.substrate.entities.get_mut(id).and_then(|object| {
-            object.seldom.mind_control.permanent = false;
-            object.seldom.mind_control.ring_anim.take()
-        });
-        if let Some(ring) = ring {
-            self.destroy_anim(ring, rules);
-        }
+/// Installed Ares capture10045C03..10045C1C clears permanent control
+/// and UnInit's the ring after any controller's FreeUnit has finished.
+pub(crate) fn clear_permanent_control_and_ring(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let ring = substrate.entities.get_mut(id).and_then(|object| {
+        object.seldom.mind_control.permanent = false;
+        object.seldom.mind_control.ring_anim.take()
+    });
+    if let Some(ring) = ring {
+        destroy_anim(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            building_upgrade_art_names,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            fog,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            expiry_listeners,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            power_states,
+            alpha_shapes,
+            ring,
+            rules,
+        );
     }
+}
 
+impl Simulation {
     /// The MindControl arm of `BulletClass::DetonateAtCoord` (`0x0046920B..
     /// 0x0046933E`): no firer or no manager ends it; otherwise the firer's
     /// manager captures the bullet's own target (a cell or none fails), and a
@@ -1641,75 +1855,118 @@ impl Simulation {
         }
         self.reset_orders_to_guard(target_id, rules, frame_effects);
     }
+}
 
-    /// The ring (`0x00471EB8..0x00471F6D`): `ControlledAnimationType=` at the
-    /// victim's GetCoords (`vt+0x48`, the foundation centre for a building)
-    /// raised by its type's `MindControlRingOffset=`, or for a building by
-    /// its `Height=` in levels (`BuildingType+0xEF4 * [0x0089E178]`, 104 once
-    /// the file's static initializer `0x00471610` has run:
-    /// `tools/spatial_oracle/capture_ring_height.py`), attached to the victim.
-    /// MindControlArea builds its `PermaControlledAnimationType=` ring the
-    /// same way (`0x0053B2A9..0x0053B31C`), never for a building.
-    fn attach_control_ring(&mut self, target_id: u64, anim_name: &str, rules: &RuleSet) {
-        let Some(target) = self.substrate.entities.get(target_id) else {
+/// The ring (`0x00471EB8..0x00471F6D`): `ControlledAnimationType=` at the
+/// victim's GetCoords (`vt+0x48`, the foundation centre for a building)
+/// raised by its type's `MindControlRingOffset=`, or for a building by
+/// its `Height=` in levels (`BuildingType+0xEF4 * [0x0089E178]`, 104 once
+/// the file's static initializer `0x00471610` has run:
+/// `tools/spatial_oracle/capture_ring_height.py`), attached to the victim.
+/// MindControlArea builds its `PermaControlledAnimationType=` ring the
+/// same way (`0x0053B2A9..0x0053B31C`), never for a building.
+fn attach_control_ring(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    target_id: u64,
+    anim_name: &str,
+    rules: &RuleSet,
+) {
+    let Some(target) = substrate.entities.get(target_id) else {
+        return;
+    };
+    let Some(object) = interner.object_type(target.type_ref(), rules) else {
+        return;
+    };
+    let building = target.category() == EntityCategory::Structure;
+    let offset = if building {
+        // Without an art section the BuildingTypeClass constructor's 2
+        // stands.
+        let height = rules
+            .art()
+            .get(&object.image)
+            .or_else(|| rules.art().get(&object.id))
+            .map_or(2, |art| art.height);
+        height.wrapping_mul(crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS)
+    } else {
+        object.mind_control_ring_offset
+    };
+    let Some(centre) = anim_owner_coords(
+        &substrate.entities,
+        &*terrain_objects,
+        resolved_terrain.as_ref(),
+        target_id,
+    ) else {
+        return;
+    };
+    let coord = AnimWorldCoord {
+        x: centre.x,
+        y: centre.y,
+        z: centre.z.wrapping_add(offset),
+    };
+    let type_id = interner.intern(anim_name);
+    let (rx, ry, sub_x, sub_y, z) = coord.to_cell_sub_z();
+    let descriptor = crate::sim::components::AnimClassSpawnDescriptor {
+        delay: 0,
+        loop_count: 1,
+        draw_flags: RING_ANIM_DRAW_FLAGS,
+        z_adjust: 0,
+        reverse: false,
+        owner: Some(target_id),
+        ..crate::sim::components::AnimClassSpawnDescriptor::new(type_id, rx, ry, sub_x, sub_y, z)
+    };
+    let anim_id = match spawn_anim_at_world(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        rules,
+        descriptor,
+        coord,
+    ) {
+        Ok(anim_id) => anim_id,
+        Err(error) => {
+            log::debug!("capture ring [{anim_name}] did not construct: {error}");
             return;
-        };
-        let Some(object) = self.object_type(target.type_ref(), rules) else {
-            return;
-        };
-        let building = target.category() == EntityCategory::Structure;
-        let offset = if building {
-            // Without an art section the BuildingTypeClass constructor's 2
-            // stands.
-            let height = rules
-                .art()
-                .get(&object.image)
-                .or_else(|| rules.art().get(&object.id))
-                .map_or(2, |art| art.height);
-            height.wrapping_mul(crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS)
-        } else {
-            object.mind_control_ring_offset
-        };
-        let Some(centre) = anim_owner_coords(
-            &self.substrate.entities,
-            &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
-            target_id,
-        ) else {
-            return;
-        };
-        let coord = AnimWorldCoord {
-            x: centre.x,
-            y: centre.y,
-            z: centre.z.wrapping_add(offset),
-        };
-        let type_id = self.interner.intern(anim_name);
-        let (rx, ry, sub_x, sub_y, z) = coord.to_cell_sub_z();
-        let descriptor = crate::sim::components::AnimClassSpawnDescriptor {
-            delay: 0,
-            loop_count: 1,
-            draw_flags: RING_ANIM_DRAW_FLAGS,
-            z_adjust: 0,
-            reverse: false,
-            owner: Some(target_id),
-            ..crate::sim::components::AnimClassSpawnDescriptor::new(
-                type_id, rx, ry, sub_x, sub_y, z,
-            )
-        };
-        let anim_id = match self.spawn_anim_at_world(rules, descriptor, coord) {
-            Ok(anim_id) => anim_id,
-            Err(error) => {
-                log::debug!("capture ring [{anim_name}] did not construct: {error}");
-                return;
-            }
-        };
-        if let Some(target) = self.substrate.entities.get_mut(target_id) {
-            target.seldom.mind_control.ring_anim = Some(anim_id);
         }
-        if building {
-            self.substrate
-                .set_anim_z_adjust(anim_id, BUILDING_RING_Z_ADJUST);
-        }
+    };
+    if let Some(target) = substrate.entities.get_mut(target_id) {
+        target.seldom.mind_control.ring_anim = Some(anim_id);
+    }
+    if building {
+        substrate.set_anim_z_adjust(anim_id, BUILDING_RING_Z_ADJUST);
     }
 }
 
@@ -1785,7 +2042,33 @@ impl Simulation {
                 .get_mut(victim_id)
                 .and_then(|victim| victim.seldom.mind_control.ring_anim.take())
             {
-                self.destroy_anim(ring, rules);
+                destroy_anim(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.building_upgrade_art_names,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.fog,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.expiry_listeners,
+                    &mut self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    &mut self.overlay_grid,
+                    &mut self.smudge_grid,
+                    &mut self.dirty_cells,
+                    &self.power_states,
+                    &mut self.alpha_shapes,
+                    ring,
+                    rules,
+                );
             }
             if let Some(victim) = self.substrate.entities.get(victim_id) {
                 let sound = self

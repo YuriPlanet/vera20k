@@ -6,13 +6,33 @@
 
 use super::{FrameEffects, SimFireEvent, SimSoundEvent, Simulation, UninitContext};
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::EffectAnims;
 use crate::sim::anim_class::effect_anim_constructor;
+use crate::sim::anim_class::spawn_anim_at_world_with_constructor;
+use crate::sim::anim_class::spawn_combat_explosion_anim_with_z_adjust;
+use crate::sim::combat::destruction_effects::admit_death_anim;
 use crate::sim::combat::{DeathEffects, UnderAttackEvent};
+use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::houses::Houses;
 #[cfg(all(test, tests_sim_world_c_o))]
 use crate::sim::intern::StringInterner;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::sim_combat_commit::dispatch_unit_lost_events;
 use crate::sim::world::sim_navigation_rebuild::finish_terrain_navigation_changes;
 use crate::sim::world::sim_object_admission::admit_death_debris;
@@ -265,7 +285,31 @@ impl DamageConsequences {
         // plays the art type's `Report=`/`StartSound=`, and only the real
         // AnimType carries its `Translucent=` and `Rate=`.
         for fx in std::mem::take(&mut effects.explosion_effects) {
-            admit_explosion_effect(world, rules, fx);
+            admit_explosion_effect(
+                world.object_placement_scope_depth(),
+                &mut world.substrate,
+                &mut world.interner,
+                &mut world.terrain_objects,
+                &world.ore_growth_config,
+                &mut world.ore_growth_state,
+                &world.session,
+                &mut world.scenario_rng,
+                &mut world.native_unique_ids,
+                &mut world.lifecycle_test_events,
+                &mut world.sound_events,
+                &mut world.projectiles,
+                &mut world.waves,
+                &mut world.houses,
+                &world.effect_anims,
+                &mut world.resolved_terrain,
+                &world.shared_cell_dummy,
+                &mut world.overlay_grid,
+                &mut world.smudge_grid,
+                &mut world.dirty_cells,
+                &mut world.alpha_shapes,
+                rules,
+                fx,
+            );
         }
         // A channel is written only for a fact it takes (`util::forked`).
         if !effects.combat_light_requests.is_empty() {
@@ -332,16 +376,81 @@ pub(super) fn commit_work_pending(
 /// One constructor authority for immediate native tails and deferred receiver
 /// packets. Bullet469C40 calls this before its next Cluster draw469057.
 pub(crate) fn admit_explosion_effect(
-    world: &mut Simulation,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut crate::sim::intern::StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &mut Houses,
+    effect_anims: &EffectAnims,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     fx: crate::sim::combat::ExplosionEffect,
 ) {
     match fx.death {
         Some(spawn) => {
-            world.admit_death_anim(rules, fx.shp_name, spawn);
+            admit_death_anim(
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                terrain_objects,
+                ore_growth_config,
+                ore_growth_state,
+                session,
+                rng,
+                native_unique_ids_slot,
+                lifecycle_test_events,
+                sounds,
+                projectiles,
+                waves,
+                houses,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlay_grid,
+                smudge_grid_slot,
+                dirty_cells,
+                alpha_shapes,
+                rules,
+                fx.shp_name,
+                spawn,
+            );
         }
         None => {
-            world.spawn_combat_explosion_anim_with_z_adjust(
+            spawn_combat_explosion_anim_with_z_adjust(
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                terrain_objects,
+                ore_growth_config,
+                ore_growth_state,
+                session,
+                rng,
+                native_unique_ids_slot,
+                lifecycle_test_events,
+                sounds,
+                projectiles,
+                waves,
+                &*houses,
+                effect_anims,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlay_grid,
+                smudge_grid_slot,
+                dirty_cells,
+                alpha_shapes,
                 rules,
                 fx.shp_name,
                 fx.rx,
@@ -375,7 +484,30 @@ const MUZZLE_ANIM_DRAW_FLAGS: u32 = 0x600;
 ///
 /// An art type that never bound constructs nothing, as elsewhere in the store.
 ///
-pub(crate) fn admit_muzzle_anim(world: &mut Simulation, rules: &RuleSet, event: &SimFireEvent) {
+pub(crate) fn admit_muzzle_anim(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut crate::sim::intern::StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    effect_anims: &EffectAnims,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    event: &SimFireEvent,
+) {
     let Some(type_name) = event.muzzle_anim else {
         return;
     };
@@ -404,18 +536,35 @@ pub(crate) fn admit_muzzle_anim(world: &mut Simulation, rules: &RuleSet, event: 
             type_name, rx, ry, sub_x, sub_y, level,
         )
     };
-    let constructor =
-        effect_anim_constructor(&world.interner, &world.effect_anims, rules, type_name);
-    if let Err(error) = world.spawn_anim_at_world_with_constructor(
+    let constructor = effect_anim_constructor(&*interner, effect_anims, rules, type_name);
+    if let Err(error) = spawn_anim_at_world_with_constructor(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
         rules,
         descriptor,
         coord,
         constructor,
-        &mut FrameEffects::default(),
     ) {
         log::debug!(
             "muzzle anim [{}] did not construct: {error}",
-            world.interner.resolve(type_name)
+            interner.resolve(type_name)
         );
     }
 }
@@ -496,7 +645,30 @@ mod muzzle_anim_tests {
         let (mut sim, rules, tank) = fixture(EntityCategory::Unit);
         sim.reveal(tank);
         let event = shot(&mut sim.interner, tank, EntityCategory::Unit);
-        admit_muzzle_anim(&mut sim, &rules, &event);
+        admit_muzzle_anim(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.effect_anims,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            &rules,
+            &event,
+        );
         let id = *sim.substrate.anims.iter().next().expect("muzzle anim").0;
         let relative = sim.anim(id).unwrap().world_coord();
 
@@ -534,7 +706,30 @@ mod muzzle_anim_tests {
             crate::sim::native_identity::next_native_runtime_id(&mut sim.native_unique_ids);
         let mut event = shot(&mut sim.interner, tank, EntityCategory::Unit);
         event.muzzle_anim = Some(sim.interner.intern("FLASH"));
-        admit_muzzle_anim(&mut sim, &rules, &event);
+        admit_muzzle_anim(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.effect_anims,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            &rules,
+            &event,
+        );
 
         assert_eq!(
             sim.substrate.anims.iter().count(),

@@ -5,13 +5,23 @@
 use super::object::{AnimViewerHidden, anim_owner_world_coords};
 use super::{AnimId, AnimObject, AnimWorldCoord, anim_world_coords, is_local_anim_id};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::art_data::AnimTypeRuntimeConfig;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimStore;
+use crate::sim::building_art::building_anim_pointer_expired;
+use crate::sim::building_upgrades::BuildingUpgradeArtNames;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_fire::terrain_finish_fire_death;
@@ -25,98 +35,270 @@ use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::conceal_anim;
 use crate::sim::world::delete_anim_alpha_shape;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::notify_anim_pointer_expired;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
-impl Simulation {
-    pub(crate) fn destroy_anim(&mut self, id: AnimId, rules: &RuleSet) {
-        self.destroy_anim_with_context(id, rules);
-    }
+pub(crate) fn destroy_anim(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    id: AnimId,
+    rules: &RuleSet,
+) {
+    destroy_anim_with_context(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        building_upgrade_art_names,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        fog,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        expiry_listeners,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        power_states,
+        alpha_shapes,
+        id,
+        rules,
+    );
+}
 
+impl Simulation {
+    /// [`destroy_anim_with_context`] on the world's owners, for callers that hold the world.
     pub(crate) fn destroy_anim_with_context(&mut self, id: AnimId, rules: &RuleSet) {
-        if self.substrate.pending_delete.contains_object(&id)
-            || self.substrate.anims.local_delete_queued(id)
-        {
-            return;
-        }
-        // `AnimClass::GetCoords @ 0x00422BE0` — the sound plays at the anim's
-        // resolved world position, not its owner-relative stored delta.
-        let Some(world) = anim_absolute_coord(
-            &self.substrate.entities,
-            &self.substrate.anims,
-            self.resolved_terrain.as_ref(),
-            id,
-        ) else {
-            return;
-        };
-        let Some(stop_sound) = self
-            .anim(id)
-            .map(|anim| (!anim.no_effects()).then_some(anim.stop_sound_id).flatten())
-        else {
-            return;
-        };
-        // UnInit4255C3 calls owner+60 before SetOwner(NULL)4255CA. Keep
-        // the shared attachment flag and every matching owner link in that
-        // operation, including the ordinary non-Building path.
-        detach_anim_from_owner(
+        destroy_anim_with_context(
+            self.object_placement_scope_depth(),
             &mut self.substrate,
-            &self.interner,
+            &mut self.interner,
+            &self.building_upgrade_art_names,
             &mut self.terrain_objects,
-            self.resolved_terrain.as_ref(),
-            id,
-            rules,
-        );
-        if let Some(anim) = self.substrate.anims.get_mut(id) {
-            anim.start_sound_active = false;
-        }
-        // Original4255B0..425628 never writes19B; ObjectUnInit5F6625 clears
-        // ObjectAlive after expiry/Limbo, then queues this physical object.
-        // Executed MGUN/PIFF retirement receipts retain inactive0 while
-        // removing Logic/Display and adding deferred deletion:
-        // tools/spatial_oracle/anytown_damage/foot_missions.json,
-        // ground_emission_receipt.
-        // UnInit4255D5 calls Release406060, leaving a one-shot Report
-        // playing; StopAndClear405D40 would cut it off. Original execution:
-        // tools/rules_oracle/bridge_child_sound.{py,json,md}.
-        self.sound_events
-            .emit(SimSoundEvent::ObjectSoundReleased { owner: id });
-        if let Some(stop_sound_id) = stop_sound {
-            // Native425618 plays StopSound after releasing the Report. The
-            // preceding release removes this owner's handle, so the existing
-            // stop/play consumer cannot interrupt the released Report.
-            self.sound_events.emit(SimSoundEvent::AnimationStopped {
-                anim_id: id,
-                stop_sound_id: Some(stop_sound_id),
-                world,
-            });
-        }
-        // Object::UnInit5F6616 broadcasts the Anim's expiry before Limbo;
-        // Building44EA1A..44EA4F clears its matching damage-fire slot or
-        // runs the building-slot transition before this Anim leaves Logic.
-        self.notify_anim_pointer_expired(id);
-        self.substrate.clear_damage_fire_anim_reference(id);
-        self.building_anim_pointer_expired(id, rules);
-        // Limbo5F4D30→DetachAll5F4D61 announces again. The first callback
-        // normally removed the reverse index; preserve the second visit for
-        // native dead-building gates that retained the matched slot. Both
-        // notifications precede Display5F4D79 and Logic5F4DD3 removal.
-        self.notify_anim_pointer_expired(id);
-        self.building_anim_pointer_expired(id, rules);
-        conceal_anim(
-            &mut self.substrate,
-            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.fog,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
             &mut self.projectiles,
             &mut self.waves,
-            self.smudge_grid.as_ref(),
+            &mut self.expiry_listeners,
+            &mut self.resolved_terrain,
+            &self.shared_cell_dummy,
+            &mut self.overlay_grid,
+            &mut self.smudge_grid,
+            &mut self.dirty_cells,
+            &self.power_states,
+            &mut self.alpha_shapes,
             id,
-        );
-        // VERA-only: a local anim waits for the drain outside the shared,
-        // hashed queue gamemd puts it in.
-        if is_local_anim_id(id) {
-            self.substrate.anims.queue_local_delete(id);
-        } else {
-            self.substrate.pending_delete.queue_object(id);
-        }
+            rules,
+        )
+    }
+}
+
+pub(crate) fn destroy_anim_with_context(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    id: AnimId,
+    rules: &RuleSet,
+) {
+    if substrate.pending_delete.contains_object(&id) || substrate.anims.local_delete_queued(id) {
+        return;
+    }
+    // `AnimClass::GetCoords @ 0x00422BE0` — the sound plays at the anim's
+    // resolved world position, not its owner-relative stored delta.
+    let Some(world) = anim_absolute_coord(
+        &substrate.entities,
+        &substrate.anims,
+        resolved_terrain.as_ref(),
+        id,
+    ) else {
+        return;
+    };
+    let Some(stop_sound) = substrate
+        .anims
+        .get(id)
+        .map(|anim| (!anim.no_effects()).then_some(anim.stop_sound_id).flatten())
+    else {
+        return;
+    };
+    // UnInit4255C3 calls owner+60 before SetOwner(NULL)4255CA. Keep
+    // the shared attachment flag and every matching owner link in that
+    // operation, including the ordinary non-Building path.
+    detach_anim_from_owner(
+        &mut *substrate,
+        &*interner,
+        &mut *terrain_objects,
+        resolved_terrain.as_ref(),
+        id,
+        rules,
+    );
+    if let Some(anim) = substrate.anims.get_mut(id) {
+        anim.start_sound_active = false;
+    }
+    // Original4255B0..425628 never writes19B; ObjectUnInit5F6625 clears
+    // ObjectAlive after expiry/Limbo, then queues this physical object.
+    // Executed MGUN/PIFF retirement receipts retain inactive0 while
+    // removing Logic/Display and adding deferred deletion:
+    // tools/spatial_oracle/anytown_damage/foot_missions.json,
+    // ground_emission_receipt.
+    // UnInit4255D5 calls Release406060, leaving a one-shot Report
+    // playing; StopAndClear405D40 would cut it off. Original execution:
+    // tools/rules_oracle/bridge_child_sound.{py,json,md}.
+    sounds.emit(SimSoundEvent::ObjectSoundReleased { owner: id });
+    if let Some(stop_sound_id) = stop_sound {
+        // Native425618 plays StopSound after releasing the Report. The
+        // preceding release removes this owner's handle, so the existing
+        // stop/play consumer cannot interrupt the released Report.
+        sounds.emit(SimSoundEvent::AnimationStopped {
+            anim_id: id,
+            stop_sound_id: Some(stop_sound_id),
+            world,
+        });
+    }
+    // Object::UnInit5F6616 broadcasts the Anim's expiry before Limbo;
+    // Building44EA1A..44EA4F clears its matching damage-fire slot or
+    // runs the building-slot transition before this Anim leaves Logic.
+    notify_anim_pointer_expired(
+        &mut *substrate,
+        &mut *projectiles,
+        &mut *expiry_listeners,
+        &mut *alpha_shapes,
+        id,
+    );
+    substrate.clear_damage_fire_anim_reference(id);
+    building_anim_pointer_expired(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        building_upgrade_art_names,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        fog,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        expiry_listeners,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        power_states,
+        alpha_shapes,
+        id,
+        rules,
+    );
+    // Limbo5F4D30→DetachAll5F4D61 announces again. The first callback
+    // normally removed the reverse index; preserve the second visit for
+    // native dead-building gates that retained the matched slot. Both
+    // notifications precede Display5F4D79 and Logic5F4DD3 removal.
+    notify_anim_pointer_expired(
+        &mut *substrate,
+        &mut *projectiles,
+        &mut *expiry_listeners,
+        &mut *alpha_shapes,
+        id,
+    );
+    building_anim_pointer_expired(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        building_upgrade_art_names,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        fog,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        expiry_listeners,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        power_states,
+        alpha_shapes,
+        id,
+        rules,
+    );
+    conceal_anim(
+        &mut *substrate,
+        &mut *terrain_objects,
+        &mut *projectiles,
+        &mut *waves,
+        smudge_grid_slot.as_ref(),
+        id,
+    );
+    // VERA-only: a local anim waits for the drain outside the shared,
+    // hashed queue gamemd puts it in.
+    if is_local_anim_id(id) {
+        substrate.anims.queue_local_delete(id);
+    } else {
+        substrate.pending_delete.queue_object(id);
     }
 }
 
@@ -559,50 +741,139 @@ pub(crate) fn detach_anim_from_owner(
 }
 
 impl Simulation {
-    /// Anim PointerExpired425150 removes Display, calls owner+60, clears +CC,
-    /// sets +19B and Mark(REMOVE). Stored relative coordinates remain unchanged.
-    /// Normal SetOwner(NULL) would instead convert and potentially resubmit.
-    /// Its independent attached-Bullet arm clears +17C before UnInit (4251AD).
-    /// Native comparisons: tools/spatial_oracle/display_anim_owner.json.
-    ///
-    /// AI checks +19B at42435F after its bounce/trailer/DropZone prefix. The
-    /// same gate serves owner expiry, occupied-cell424358 and the later
-    /// IsAnimatedTiberium424427 writer; the latter finishes its current visit.
+    /// [`anim_pointer_expired`] on the world's owners, for callers that hold the world.
     pub(crate) fn anim_pointer_expired(
         &mut self,
         id: AnimId,
         expired_id: u64,
         rules: &RuleSet,
     ) -> bool {
-        let mut changed = false;
-        let owner = self
-            .anim(id)
-            .and_then(|anim| anim.owner_entity.or(anim.owner_terrain));
-        if owner == Some(expired_id) {
-            self.substrate.display.remove(id);
-            if let Some(entity) = self.substrate.entities.get_mut(expired_id) {
-                entity.attached_anim_expired(id);
-            }
-            self.substrate.release_anim_owner_reference(id);
-            self.substrate.mark_anim_display(id, false);
-            if let Some(anim) = self.substrate.anims.get_mut(id) {
-                anim.runtime.inactive = true;
-            }
-            changed = true;
-        }
-        // Independent later +17C arm4251AD..4251C8. Clear before UnInit;
-        // the owner arm above does not suppress this callback.
-        if self
-            .anim(id)
-            .is_some_and(|anim| anim.attached_bullet == Some(expired_id))
-        {
-            self.substrate.anims.set_attached_bullet(id, None);
-            self.destroy_anim_with_context(id, rules);
-            changed = true;
-        }
-        changed
+        anim_pointer_expired(
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.building_upgrade_art_names,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.fog,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.expiry_listeners,
+            &mut self.resolved_terrain,
+            &self.shared_cell_dummy,
+            &mut self.overlay_grid,
+            &mut self.smudge_grid,
+            &mut self.dirty_cells,
+            &self.power_states,
+            &mut self.alpha_shapes,
+            id,
+            expired_id,
+            rules,
+        )
     }
+}
 
+/// Anim PointerExpired425150 removes Display, calls owner+60, clears +CC,
+/// sets +19B and Mark(REMOVE). Stored relative coordinates remain unchanged.
+/// Normal SetOwner(NULL) would instead convert and potentially resubmit.
+/// Its independent attached-Bullet arm clears +17C before UnInit (4251AD).
+/// Native comparisons: tools/spatial_oracle/display_anim_owner.json.
+///
+/// AI checks +19B at42435F after its bounce/trailer/DropZone prefix. The
+/// same gate serves owner expiry, occupied-cell424358 and the later
+/// IsAnimatedTiberium424427 writer; the latter finishes its current visit.
+pub(crate) fn anim_pointer_expired(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    id: AnimId,
+    expired_id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let mut changed = false;
+    let owner = substrate
+        .anims
+        .get(id)
+        .and_then(|anim| anim.owner_entity.or(anim.owner_terrain));
+    if owner == Some(expired_id) {
+        substrate.display.remove(id);
+        if let Some(entity) = substrate.entities.get_mut(expired_id) {
+            entity.attached_anim_expired(id);
+        }
+        substrate.release_anim_owner_reference(id);
+        substrate.mark_anim_display(id, false);
+        if let Some(anim) = substrate.anims.get_mut(id) {
+            anim.runtime.inactive = true;
+        }
+        changed = true;
+    }
+    // Independent later +17C arm4251AD..4251C8. Clear before UnInit;
+    // the owner arm above does not suppress this callback.
+    if substrate
+        .anims
+        .get(id)
+        .is_some_and(|anim| anim.attached_bullet == Some(expired_id))
+    {
+        substrate.anims.set_attached_bullet(id, None);
+        destroy_anim_with_context(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            building_upgrade_art_names,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            fog,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            expiry_listeners,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            power_states,
+            alpha_shapes,
+            id,
+            rules,
+        );
+        changed = true;
+    }
+    changed
+}
+
+impl Simulation {
     /// Manual frame writer62979A..6297D7: restart the owned stage timer,
     /// write its reload rate (+C0 at6297B7), then set the requested frame.
     /// The animation remains in Logic and must retain this rate on expiry.

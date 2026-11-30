@@ -114,7 +114,11 @@ fn original_smoke_constructors_preserve_signed_delta_then_lifetime_rng() {
             coords(&case["particle"]["coords"]),
             IVec3::ZERO,
             &rules,
-            &mut sim,
+            &mut sim.substrate,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.alpha_shapes,
         );
         assert_particle(&p, &case["particle"]);
         assert_eq!(

@@ -7,6 +7,7 @@ use crate::rules::art_data::ArtRegistry;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::rule_policy::RulePolicy;
 use crate::rules::team_ai_ini::TeamAiDefinitionSource;
+use crate::sim::building_art::set_building_anim_slot;
 use crate::sim::combat::TargetKind;
 use crate::sim::mission::MissionDispatchTimer;
 use crate::sim::mission::state::MissionTestFixture;
@@ -673,8 +674,38 @@ fn infantry_arrival_switches_active_to_special_without_a_foot_tail() {
         .unwrap()
         .navigation
         .set_nav_com_for_test(Some(NavTargetRef::object(grinder)));
-    sim.set_building_anim_slot(grinder, 3, false, false, 0, &rules)
-        .unwrap();
+    set_building_anim_slot(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        grinder,
+        3,
+        false,
+        false,
+        0,
+        &rules,
+    )
+    .unwrap();
     sim.per_cell_process(
         civ,
         PerCellReason::Arrival,

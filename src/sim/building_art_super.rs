@@ -18,6 +18,7 @@ use crate::rules::ruleset::RuleSet;
 #[cfg(all(test, tests_sim_a_b))]
 use crate::sim::anim_class::AnimStore;
 use crate::sim::building_art::clear_building_anim_slot;
+use crate::sim::building_art::set_building_anim_slot;
 #[cfg(all(test, tests_sim_a_b))]
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
@@ -138,7 +139,37 @@ impl Simulation {
                     .and_then(|object| super_weapon_index(object, rules))
                     .is_some();
                 if primary {
-                    self.set_building_anim_slot(id, SUPER_ANIM, damaged, garrisoned, 0, rules);
+                    set_building_anim_slot(
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &self.building_upgrade_art_names,
+                        &mut self.terrain_objects,
+                        &self.ore_growth_config,
+                        &mut self.ore_growth_state,
+                        &self.session,
+                        &mut self.scenario_rng,
+                        &mut self.native_unique_ids,
+                        &mut self.fog,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &mut self.projectiles,
+                        &mut self.waves,
+                        &mut self.expiry_listeners,
+                        &mut self.resolved_terrain,
+                        &self.shared_cell_dummy,
+                        &mut self.overlay_grid,
+                        &mut self.smudge_grid,
+                        &mut self.dirty_cells,
+                        &self.power_states,
+                        &mut self.alpha_shapes,
+                        id,
+                        SUPER_ANIM,
+                        damaged,
+                        garrisoned,
+                        0,
+                        rules,
+                    );
                 }
                 return;
             }
@@ -174,7 +205,37 @@ impl Simulation {
             } else {
                 SUPER_ANIM
             };
-            self.set_building_anim_slot(id, slot, damaged, garrisoned, 0, rules);
+            set_building_anim_slot(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.building_upgrade_art_names,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.expiry_listeners,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &self.power_states,
+                &mut self.alpha_shapes,
+                id,
+                slot,
+                damaged,
+                garrisoned,
+                0,
+                rules,
+            );
         }
     }
 
@@ -289,7 +350,37 @@ impl Simulation {
             );
             let damaged =
                 super::requested_damage_state(health, strength, rules.general.condition_yellow);
-            self.set_building_anim_slot(id, replacement, damaged, false, 0, rules);
+            set_building_anim_slot(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.building_upgrade_art_names,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.expiry_listeners,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &self.power_states,
+                &mut self.alpha_shapes,
+                id,
+                replacement,
+                damaged,
+                false,
+                0,
+                rules,
+            );
         }
     }
 }
@@ -542,8 +633,38 @@ mod tests {
             for slot in row["slots"].as_array().unwrap() {
                 let slot = u8::try_from(int(slot)).unwrap();
                 assert!(
-                    sim.set_building_anim_slot(id, slot, damaged, false, 0, &rules)
-                        .is_some(),
+                    crate::sim::building_art::set_building_anim_slot(
+                        sim.object_placement_scope_depth(),
+                        &mut sim.substrate,
+                        &mut sim.interner,
+                        &sim.building_upgrade_art_names,
+                        &mut sim.terrain_objects,
+                        &sim.ore_growth_config,
+                        &mut sim.ore_growth_state,
+                        &sim.session,
+                        &mut sim.scenario_rng,
+                        &mut sim.native_unique_ids,
+                        &mut sim.fog,
+                        &mut sim.lifecycle_test_events,
+                        &mut sim.sound_events,
+                        &mut sim.projectiles,
+                        &mut sim.waves,
+                        &mut sim.expiry_listeners,
+                        &mut sim.resolved_terrain,
+                        &sim.shared_cell_dummy,
+                        &mut sim.overlay_grid,
+                        &mut sim.smudge_grid,
+                        &mut sim.dirty_cells,
+                        &sim.power_states,
+                        &mut sim.alpha_shapes,
+                        id,
+                        slot,
+                        damaged,
+                        false,
+                        0,
+                        &rules
+                    )
+                    .is_some(),
                     "{row}"
                 );
             }

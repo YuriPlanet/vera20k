@@ -53,15 +53,33 @@ use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 use crate::util::native_x87::{MaskedX87Chop53 as X87, MaskedX87Ordering, NativeF64Bits};
 
 use super::production_sell::{SellOrder, sell_back, undeploys};
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
+use crate::sim::building_art::refresh_building_damage_state;
+use crate::sim::building_upgrades::BuildingUpgradeArtNames;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::object_has_trigger_tag;
+use crate::sim::vision::FogState;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::ExpiryListeners;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::entity_object_type;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::house_is_human_player;
 
 /// A building's repair byte, `BuildingClass+0x6E8`: the repair step pays for
@@ -272,17 +290,43 @@ pub(crate) fn toggle_repair(
 /// 440042..440074 owns that later building-visit boundary. Mark(2) at70141A
 /// requests presentation redraw; it does not write either health sample or
 /// House dirty flag. Executable comparisons: engineer_repair_joined.
-pub(crate) fn engineer_repair(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {
-    let Some(strength) = sim
-        .substrate
+pub(crate) fn engineer_repair(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    id: u64,
+) -> bool {
+    let Some(strength) = substrate
         .entities
         .get(id)
-        .and_then(|entity| sim.object_type(entity.type_ref(), rules))
+        .and_then(|entity| interner.object_type(entity.type_ref(), rules))
         .map(|object| object.strength)
     else {
         return false;
     };
-    let Some(entity) = sim.substrate.entities.get_mut(id) else {
+    let Some(entity) = substrate.entities.get_mut(id) else {
         return false;
     };
     entity.health.set(strength);
@@ -291,28 +335,51 @@ pub(crate) fn engineer_repair(sim: &mut Simulation, rules: &RuleSet, id: u64) ->
         return true;
     }
     toggle_repair(
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.session,
-        &mut sim.sound_events,
-        &sim.houses,
+        &mut *substrate,
+        &*interner,
+        session,
+        &mut *sounds,
+        houses,
         rules,
         id,
         RepairControl::Stop,
     );
-    sim.refresh_building_damage_state(id, rules);
+    refresh_building_damage_state(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        building_upgrade_art_names,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        fog,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        expiry_listeners,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        power_states,
+        alpha_shapes,
+        id,
+        rules,
+    );
     if let Some(sound) = rules.general.building_repaired_sound.as_deref()
-        && let Some(entity) = sim.substrate.entities.get(id)
+        && let Some(entity) = substrate.entities.get(id)
     {
-        let coord = crate::sim::movement::ground_pose::object_get_coords(
-            entity,
-            sim.resolved_terrain.as_ref(),
-        );
+        let coord =
+            crate::sim::movement::ground_pose::object_get_coords(entity, resolved_terrain.as_ref());
         let mut position = entity.position;
         position.put_world_xy([coord.x, coord.y]);
         position.put_z(coord.z);
-        sim.sound_events
-            .emit(SimSoundEvent::voc_at(rules.sound_name(sound), &position));
+        sounds.emit(SimSoundEvent::voc_at(rules.sound_name(sound), &position));
     }
     true
 }
@@ -517,7 +584,34 @@ pub(crate) fn update_repair_and_power(
             );
         }
     }
-    repair_step(sim, rules, id);
+    repair_step(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.houses,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        rules,
+        id,
+    );
 }
 
 /// The computer's low-credit sale (`0x00450781..0x0045080D`): a campaign
@@ -653,8 +747,35 @@ fn auto_repair_start(
 /// and the repair stops. Then the damage state follows the new health
 /// (`0x004508D7`) and a building back above ConditionYellow retires its
 /// damage smoke (`0x0045096C`).
-fn repair_step(sim: &mut Simulation, rules: &RuleSet, id: u64) {
-    let Some(entity) = sim.substrate.entities.get(id) else {
+fn repair_step(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &mut Houses,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    id: u64,
+) {
+    let Some(entity) = substrate.entities.get(id) else {
         return;
     };
     if !entity.building.repairing.on {
@@ -662,44 +783,43 @@ fn repair_step(sim: &mut Simulation, rules: &RuleSet, id: u64) {
     }
     let period =
         crate::sim::combat::veterancy::self_heal_interval_frames(rules.general.repair_rate_minutes);
-    let frame = sim.session.binary_frame() as i32;
+    let frame = session.binary_frame() as i32;
     // gamemd traps at 0x0045083F on a zero period (`RepairRate` below 1/900
     // minute); VERA carries on: such a repair is never due.
     if frame.checked_rem(period) != Some(0) {
         return;
     }
-    let Some(object) = sim.object_type(entity.type_ref(), rules) else {
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return;
     };
     // `RepairStep=0` heals nothing (gamemd traps on it in the cost at
     // 0x007120EC): the repair is switched off, where paying each period for
     // no health would drain the house.
     if rules.general.repair_step == 0 {
-        if let Some(entity) = sim.substrate.entities.get_mut(id) {
+        if let Some(entity) = substrate.entities.get_mut(id) {
             entity.building.repairing.on = false;
         }
         return;
     }
     let (strength, cost) = (object.strength, repair_step_cost(rules, object));
     let owner = entity.owner();
-    if available_money(&sim.houses, owner) < cost {
+    if available_money(&*houses, owner) < cost {
         // Ares 3.0 10014630 (hook 0x4509B4): with [General]
         // RepairStopOnInsufficientFunds=no a human-controlled house's repair
         // stays on (0x4509BB) and retries on a later period.
         let keeps_repairing = rules.ares_form()
             && !rules.ares_repair_stop_on_insufficient_funds()
-            && sim
-                .houses
+            && houses
                 .get(&owner)
-                .is_some_and(|house| house.is_controlled_by_human(sim.session.rule_policy()));
-        if !keeps_repairing && let Some(entity) = sim.substrate.entities.get_mut(id) {
+                .is_some_and(|house| house.is_controlled_by_human(session.rule_policy()));
+        if !keeps_repairing && let Some(entity) = substrate.entities.get_mut(id) {
             entity.building.repairing.on = false;
         }
         return;
     }
-    spend_money(&mut sim.houses, owner, cost);
+    spend_money(&mut *houses, owner, cost);
     let step = rules.general.repair_step;
-    let Some(entity) = sim.substrate.entities.get_mut(id) else {
+    let Some(entity) = substrate.entities.get_mut(id) else {
         return;
     };
     entity.health.heal(step);
@@ -709,8 +829,34 @@ fn repair_step(sim: &mut Simulation, rules: &RuleSet, id: u64) {
         entity.estimated_health.reset(strength);
         entity.building.repairing.on = false;
     }
-    sim.refresh_building_damage_state(id, rules);
-    Simulation::retire_damage_smoke_after_heal(&sim.interner, &mut sim.substrate, id, rules);
+    refresh_building_damage_state(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        building_upgrade_art_names,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        fog,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        expiry_listeners,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        power_states,
+        alpha_shapes,
+        id,
+        rules,
+    );
+    Simulation::retire_damage_smoke_after_heal(&*interner, &mut *substrate, id, rules);
 }
 
 #[cfg(all(test, tests_sim_production))]
@@ -743,7 +889,34 @@ mod invalid_rule_tests {
         let entity = sim.substrate.entities.get_mut(id).unwrap();
         entity.health.set_for_test(50);
         entity.building.repairing.set_for_test(true);
-        repair_step(&mut sim, &rules, id);
+        repair_step(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.houses,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            &rules,
+            id,
+        );
         let entity = sim.substrate.entities.get(id).unwrap();
         assert_eq!(entity.health.current(), 50);
         assert!(entity.building.repairing.is_on());
@@ -786,7 +959,34 @@ mod invalid_rule_tests {
         let entity = sim.substrate.entities.get_mut(id).unwrap();
         entity.health.set_for_test(50);
         entity.building.repairing.set_for_test(true);
-        repair_step(&mut sim, &rules, id);
+        repair_step(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.houses,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            &rules,
+            id,
+        );
         let entity = sim.substrate.entities.get(id).unwrap();
         assert_eq!(entity.health.current(), 50);
         assert!(!entity.building.repairing.is_on());

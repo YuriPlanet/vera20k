@@ -116,19 +116,31 @@ use crate::sim::anim_class::AnimStore;
 use crate::sim::anim_class::anim_stage_and_frames;
 use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::light_sources::LightingSources;
 use crate::sim::light_sources::update_lighting;
+use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::power_system::PowerStates;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::superweapon::psychic_dominator::PsychicDominatorState;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::map_cell_in_bounds;
 use crate::sim::world::map_rect;
 pub(crate) use ares::ares_bolt_explosion;
@@ -535,10 +547,57 @@ pub(super) fn process(
         let general = &rules.general;
         if frame.checked_rem(general.lightning_hit_delay) == Some(0) {
             let cell = sim.lightning_storm.cell;
-            create_cloud_bolt(sim, rules, cell);
+            create_cloud_bolt(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &mut sim.lightning_storm,
+                &mut sim.alpha_shapes,
+                rules,
+                cell,
+            );
         }
         if frame.checked_rem(general.lightning_scatter_delay) == Some(0) {
-            scatter(sim, rules);
+            scatter(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &mut sim.lightning_storm,
+                &mut sim.alpha_shapes,
+                rules,
+            );
         }
         return bridge_changed;
     }
@@ -671,27 +730,49 @@ fn cloud(
 /// sums). The first cell In_Bounds that lies `LightningSeparation=` or more
 /// cells (Manhattan, against each present cloud's coordinate `/ 256`) from
 /// every cloud present gathers a cloud ([`create_cloud_bolt`]).
-fn scatter(sim: &mut Simulation, rules: &RuleSet) {
+fn scatter(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    lightning_storm: &mut crate::sim::superweapon::lightning_storm::LightningStorm,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+) {
     let half = rules.general.lightning_cell_spread >> 1;
     for _ in 0..SCATTER_TRIES {
-        let centre = sim.lightning_storm.cell;
-        let dx = sim.superweapon_rng().next_range_i32_inclusive(-half, half);
-        let dy = sim.superweapon_rng().next_range_i32_inclusive(-half, half);
+        let centre = lightning_storm.cell;
+        let dx = rng.next_range_i32_inclusive(-half, half);
+        let dy = rng.next_range_i32_inclusive(-half, half);
         let cell = (
             centre.0.wrapping_add(dx as i16),
             centre.1.wrapping_add(dy as i16),
         );
-        let view: &Simulation = sim;
-        let too_close = view
-            .lightning_storm
+        let too_close = lightning_storm
             .clouds_present
             .iter()
             .filter_map(|&anim| {
                 cloud(
-                    &view.substrate.entities,
-                    &view.substrate.anims,
-                    &view.interner,
-                    view.resolved_terrain.as_ref(),
+                    &substrate.entities,
+                    &substrate.anims,
+                    &*interner,
+                    resolved_terrain.as_ref(),
                     rules,
                     anim,
                 )
@@ -701,10 +782,31 @@ fn scatter(sim: &mut Simulation, rules: &RuleSet) {
                     + (i32::from(cell.1) - i32::from((y / 256) as i16)).abs();
                 distance < rules.general.lightning_separation
             });
-        if map_cell_in_bounds(sim.playfield_bounds(), sim.playfield_size_height(), cell)
-            && !too_close
-        {
-            create_cloud_bolt(sim, rules, cell);
+        if map_cell_in_bounds(playfield_bounds, playfield_size_height, cell) && !too_close {
+            create_cloud_bolt(
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                terrain_objects,
+                ore_growth_config,
+                ore_growth_state,
+                session,
+                rng,
+                native_unique_ids_slot,
+                lifecycle_test_events,
+                sounds,
+                projectiles,
+                waves,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlay_grid,
+                smudge_grid_slot,
+                dirty_cells,
+                lightning_storm,
+                alpha_shapes,
+                rules,
+                cell,
+            );
             return;
         }
     }
@@ -778,15 +880,62 @@ impl StormCell {
 /// `0x0053A1F5`), which is constructed there with the row `(0, 1, 0x600, 0,
 /// 0)` and listed as manifesting and present. (The coordinate is compared with
 /// the zero coordinate `0x00A9FA30` first, which a cell centre never is.)
-pub(crate) fn create_cloud_bolt(sim: &mut Simulation, rules: &RuleSet, cell: (i16, i16)) {
+pub(crate) fn create_cloud_bolt(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    lightning_storm: &mut crate::sim::superweapon::lightning_storm::LightningStorm,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    cell: (i16, i16),
+) {
     if rules.ares_form()
-        && let Some(storm) = ares::current(&sim.interner, &sim.lightning_storm, rules)
+        && let Some(storm) = ares::current(&*interner, &*lightning_storm, rules)
     {
-        ares::create_cloud_bolt(sim, rules, storm, cell);
+        ares::create_cloud_bolt(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            lightning_storm,
+            alpha_shapes,
+            rules,
+            storm,
+            cell,
+        );
         return;
     }
     let target = StormCell::of(&get_cellclass_fallback(
-        sim.resolved_terrain.as_ref(),
+        resolved_terrain.as_ref(),
         i32::from(cell.0),
         i32::from(cell.1),
     ));
@@ -799,7 +948,7 @@ pub(crate) fn create_cloud_bolt(sim: &mut Simulation, rules: &RuleSet, cell: (i1
         .unwrap_or(0);
     let ground = target.level.wrapping_mul(GROUND_LEVEL_HEIGHT_LEPTONS);
     let z = target
-        .surface_z(sim.resolved_terrain.as_ref(), ground)
+        .surface_z(resolved_terrain.as_ref(), ground)
         .wrapping_add(crate::util::lepton::native_pixel_height_leptons(
             image_height / 2,
         ));
@@ -812,9 +961,32 @@ pub(crate) fn create_cloud_bolt(sim: &mut Simulation, rules: &RuleSet, cell: (i1
     if clouds.is_empty() {
         return;
     }
-    let pick = sim.superweapon_rng().next_u32() % clouds.len() as u32;
-    if let Some(anim) = super::spawn_super_anim(sim, rules, &clouds[pick as usize], coords) {
-        let storm = &mut sim.lightning_storm;
+    let pick = rng.next_u32() % clouds.len() as u32;
+    if let Some(anim) = super::spawn_super_anim(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        rules,
+        &clouds[pick as usize],
+        coords,
+    ) {
+        let storm = &mut *lightning_storm;
         storm.clouds_manifesting.push(anim);
         storm.clouds_present.push(anim);
     }
@@ -872,7 +1044,25 @@ pub(super) fn ground_strike(
     if !bolts.is_empty() {
         let pick = sim.superweapon_rng().next_u32() % bolts.len() as u32;
         let _ = super::spawn_super_anim(
-            sim,
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
             rules,
             &bolts[pick as usize],
             [centre.x, centre.y, centre.z],
@@ -923,7 +1113,31 @@ pub(super) fn ground_strike(
             coordinate,
             false,
         ) {
-            crate::sim::world::damage_consequences::admit_explosion_effect(sim, rules, effect);
+            crate::sim::world::damage_consequences::admit_explosion_effect(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.houses,
+                &sim.effect_anims,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &mut sim.alpha_shapes,
+                rules,
+                effect,
+            );
         }
     }
 
@@ -993,7 +1207,30 @@ pub(super) fn ground_strike(
         else {
             continue;
         };
-        let _ = super::spawn_super_anim(sim, rules, debris, strike);
+        let _ = super::spawn_super_anim(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            rules,
+            debris,
+            strike,
+        );
     }
     bridge_changed
 }

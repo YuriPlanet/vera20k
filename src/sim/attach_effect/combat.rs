@@ -11,155 +11,214 @@ use super::{
     affects_house, can_attach_effect, paired, scale_i32,
 };
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
+use crate::sim::anim_class::destroy_anim_with_context;
+use crate::sim::anim_class::spawn_anim_at_world;
+use crate::sim::building_upgrades::BuildingUpgradeArtNames;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::ExpiryListeners;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
+use crate::sim::world::gated::LifecycleTestEvents;
 
 #[cfg(feature = "phobos")]
-impl Simulation {
-    /// Phobos `TechnoExt::CalculateArmorMultipliers` at the receiver hook
-    /// (`0x00701966`, `hitAnim = true`): the cached unrestricted product, then
-    /// one `RandomDouble` per active restricted effect with the chance, house
-    /// and warhead gates; every applied effect multiplies and, when it lists a
-    /// `HitAnim`, picks one and spawns it on the target.
-    ///
-    /// Native draws each chance before its gates and the pick before the anim
-    /// constructor, so a HitAnim's own constructor draws stay between the
-    /// following effects' chance draws; this loop keeps that order.
-    ///
-    /// RESIDUAL: the shield pre-stage still divides with the unrestricted
-    /// product only, and this roll runs before the receiver's LaserFence,
-    /// bridge-hut, zero-health and null-warhead early returns where native
-    /// would not reach the armor step.
-    pub(crate) fn attach_effect_armor_multiplier(
-        &mut self,
-        target_id: u64,
-        warhead: Option<crate::sim::intern::InternedId>,
-        source_house: Option<crate::sim::intern::InternedId>,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> f64 {
-        let Some(target) = self.substrate.entities.get(target_id) else {
-            return 1.0;
+/// Phobos `TechnoExt::CalculateArmorMultipliers` at the receiver hook
+/// (`0x00701966`, `hitAnim = true`): the cached unrestricted product, then
+/// one `RandomDouble` per active restricted effect with the chance, house
+/// and warhead gates; every applied effect multiplies and, when it lists a
+/// `HitAnim`, picks one and spawns it on the target.
+///
+/// Native draws each chance before its gates and the pick before the anim
+/// constructor, so a HitAnim's own constructor draws stay between the
+/// following effects' chance draws; this loop keeps that order.
+///
+/// RESIDUAL: the shield pre-stage still divides with the unrestricted
+/// product only, and this roll runs before the receiver's LaserFence,
+/// bridge-hut, zero-health and null-warhead early returns where native
+/// would not reach the armor step.
+pub(crate) fn attach_effect_armor_multiplier(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    target_id: u64,
+    warhead: Option<crate::sim::intern::InternedId>,
+    source_house: Option<crate::sim::intern::InternedId>,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> f64 {
+    let Some(target) = substrate.entities.get(target_id) else {
+        return 1.0;
+    };
+    let stats = *target.phobos_stat_multipliers();
+    if !stats.has_restricted_armor {
+        return stats.armor;
+    }
+    let target_owner = target.owner();
+    let position = crate::sim::movement::ground_pose::position_world_coord(&target.position);
+    let world = crate::sim::anim_class::AnimWorldCoord {
+        x: position.x,
+        y: position.y,
+        z: position.z,
+    };
+    let effects = rules.attach_effect_types().types();
+    // Instance positions keep the attach order without holding the entity
+    // borrow, so the per-instance `ArmorMultiplierTimer` can be read and
+    // restarted between the other state and RNG writes.
+    let restricted: Vec<(usize, usize)> = target
+        .phobos_attach_effects()
+        .instances()
+        .iter()
+        .enumerate()
+        .filter(|(_, instance)| instance.is_active(instance.is_self_owned()))
+        .filter(|(_, instance)| {
+            effects
+                .get(instance.type_index)
+                .is_some_and(|effect| effect.restricted_armor_multiplier())
+        })
+        .map(|(index, instance)| (index, instance.type_index))
+        .collect();
+    if restricted.is_empty() {
+        return stats.armor;
+    }
+    let frame = session.binary_frame() as i32;
+    let mut multiplier = stats.armor;
+    for (instance_index, type_index) in restricted {
+        let Some(effect) = effects.get(type_index) else {
+            continue;
         };
-        let stats = *target.phobos_stat_multipliers();
-        if !stats.has_restricted_armor {
-            return stats.armor;
-        }
-        let target_owner = target.owner();
-        let position = crate::sim::movement::ground_pose::position_world_coord(&target.position);
-        let world = crate::sim::anim_class::AnimWorldCoord {
-            x: position.x,
-            y: position.y,
-            z: position.z,
-        };
-        let effects = rules.attach_effect_types().types();
-        // Instance positions keep the attach order without holding the entity
-        // borrow, so the per-instance `ArmorMultiplierTimer` can be read and
-        // restarted between the other state and RNG writes.
-        let restricted: Vec<(usize, usize)> = target
-            .phobos_attach_effects()
-            .instances()
-            .iter()
-            .enumerate()
-            .filter(|(_, instance)| instance.is_active(instance.is_self_owned()))
-            .filter(|(_, instance)| {
-                effects
-                    .get(instance.type_index)
-                    .is_some_and(|effect| effect.restricted_armor_multiplier())
+        // `attachEffect->ArmorMultiplierTimer.InProgress()` skips the
+        // effect before its chance draw (`TechnoHooks.cpp:552`).
+        let timer = substrate
+            .entities
+            .get(target_id)
+            .and_then(|target| {
+                target
+                    .phobos_attach_effects()
+                    .instances()
+                    .get(instance_index)
             })
-            .map(|(index, instance)| (index, instance.type_index))
-            .collect();
-        if restricted.is_empty() {
-            return stats.armor;
+            .map_or_else(crate::sim::timer::CdTimer::default, |instance| {
+                instance.armor_multiplier_timer
+            });
+        if timer.remaining(frame) > 0 {
+            continue;
         }
-        let frame = self.session.binary_frame() as i32;
-        let mut multiplier = stats.armor;
-        for (instance_index, type_index) in restricted {
-            let Some(effect) = effects.get(type_index) else {
-                continue;
-            };
-            // `attachEffect->ArmorMultiplierTimer.InProgress()` skips the
-            // effect before its chance draw (`TechnoHooks.cpp:552`).
-            let timer = self
-                .substrate
-                .entities
-                .get(target_id)
-                .and_then(|target| {
-                    target
-                        .phobos_attach_effects()
-                        .instances()
-                        .get(instance_index)
-                })
-                .map_or_else(crate::sim::timer::CdTimer::default, |instance| {
-                    instance.armor_multiplier_timer
-                });
-            if timer.remaining(frame) > 0 {
-                continue;
-            }
-            // `type->ArmorMultiplier_Chance < random.RandomDouble()`: the draw
-            // happens for every restricted effect, whatever the chance value.
-            let chance = self.scenario_rng.random_double();
-            if effect.armor_multiplier_chance < chance {
+        // `type->ArmorMultiplier_Chance < random.RandomDouble()`: the draw
+        // happens for every restricted effect, whatever the chance value.
+        let chance = rng.random_double();
+        if effect.armor_multiplier_chance < chance {
+            continue;
+        }
+        if !affects_house(
+            effect.armor_multiplier_affects_house,
+            source_house,
+            target_owner,
+            houses,
+            alliances,
+            &*interner,
+        ) {
+            continue;
+        }
+        if let Some(warhead) = warhead.map(|id| interner.resolve(id)) {
+            if effect
+                .armor_multiplier_disallow_warheads
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(warhead))
+            {
                 continue;
             }
-            if !affects_house(
-                effect.armor_multiplier_affects_house,
-                source_house,
-                target_owner,
-                &self.houses,
-                &self.house_alliances,
-                &self.interner,
-            ) {
-                continue;
-            }
-            if let Some(warhead) = warhead.map(|id| self.interner.resolve(id)) {
-                if effect
-                    .armor_multiplier_disallow_warheads
+            if !effect.armor_multiplier_allow_warheads.is_empty()
+                && !effect
+                    .armor_multiplier_allow_warheads
                     .iter()
                     .any(|name| name.eq_ignore_ascii_case(warhead))
-                {
-                    continue;
-                }
-                if !effect.armor_multiplier_allow_warheads.is_empty()
-                    && !effect
-                        .armor_multiplier_allow_warheads
-                        .iter()
-                        .any(|name| name.eq_ignore_ascii_case(warhead))
-                {
-                    continue;
-                }
-            }
-            multiplier *= effect.armor_multiplier;
-            // The real-hit arm starts the per-instance delay before the hit
-            // animation (`TechnoHooks.cpp:573..579`).
-            if effect.armor_multiplier_delay > 0
-                && let Some(instance) =
-                    self.substrate
-                        .entities
-                        .get_mut(target_id)
-                        .and_then(|target| {
-                            target
-                                .phobos_attach_effects_mut()
-                                .instances
-                                .get_mut(instance_index)
-                        })
             {
-                instance
-                    .armor_multiplier_timer
-                    .start(frame, effect.armor_multiplier_delay);
-            }
-            if !effect.armor_multiplier_hit_anim.is_empty() {
-                let pick = self
-                    .scenario_rng
-                    .next_range_i32_inclusive(0, effect.armor_multiplier_hit_anim.len() as i32 - 1);
-                let name = &effect.armor_multiplier_hit_anim[pick as usize];
-                self.spawn_attach_effect_hit_anim(target_id, name, world, target_owner, rules);
+                continue;
             }
         }
-        multiplier
+        multiplier *= effect.armor_multiplier;
+        // The real-hit arm starts the per-instance delay before the hit
+        // animation (`TechnoHooks.cpp:573..579`).
+        if effect.armor_multiplier_delay > 0
+            && let Some(instance) = substrate.entities.get_mut(target_id).and_then(|target| {
+                target
+                    .phobos_attach_effects_mut()
+                    .instances
+                    .get_mut(instance_index)
+            })
+        {
+            instance
+                .armor_multiplier_timer
+                .start(frame, effect.armor_multiplier_delay);
+        }
+        if !effect.armor_multiplier_hit_anim.is_empty() {
+            let pick =
+                rng.next_range_i32_inclusive(0, effect.armor_multiplier_hit_anim.len() as i32 - 1);
+            let name = &effect.armor_multiplier_hit_anim[pick as usize];
+            spawn_attach_effect_hit_anim(
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                terrain_objects,
+                ore_growth_config,
+                ore_growth_state,
+                session,
+                rng,
+                native_unique_ids_slot,
+                lifecycle_test_events,
+                sounds,
+                projectiles,
+                waves,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlay_grid,
+                smudge_grid_slot,
+                dirty_cells,
+                alpha_shapes,
+                target_id,
+                name,
+                world,
+                target_owner,
+                rules,
+            );
+        }
     }
+    multiplier
 }
 
 #[cfg(feature = "phobos")]
@@ -228,34 +287,71 @@ pub(crate) fn apply_unkillable_clamp(
 }
 
 #[cfg(feature = "phobos")]
-impl Simulation {
-    /// `AnimExt::CreateRandomAnim`'s creation arm: one anim at the target's
-    /// coordinates, owned by the target and attached to it.
-    fn spawn_attach_effect_hit_anim(
-        &mut self,
-        target: u64,
-        name: &str,
-        world: crate::sim::anim_class::AnimWorldCoord,
-        house: crate::sim::intern::InternedId,
-        rules: &crate::rules::ruleset::RuleSet,
+/// `AnimExt::CreateRandomAnim`'s creation arm: one anim at the target's
+/// coordinates, owned by the target and attached to it.
+fn spawn_attach_effect_hit_anim(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    target: u64,
+    name: &str,
+    world: crate::sim::anim_class::AnimWorldCoord,
+    house: crate::sim::intern::InternedId,
+    rules: &crate::rules::ruleset::RuleSet,
+) {
+    let (rx, ry, sub_x, sub_y, z) = world.to_cell_sub_z();
+    let type_name = interner.intern(name);
+    let descriptor = crate::sim::components::AnimClassSpawnDescriptor {
+        draw_flags: 0x600,
+        owner: Some(target),
+        ..crate::sim::components::AnimClassSpawnDescriptor::new(type_name, rx, ry, sub_x, sub_y, z)
+    };
+    match spawn_anim_at_world(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        rules,
+        descriptor,
+        world,
     ) {
-        let (rx, ry, sub_x, sub_y, z) = world.to_cell_sub_z();
-        let type_name = self.interner.intern(name);
-        let descriptor = crate::sim::components::AnimClassSpawnDescriptor {
-            draw_flags: 0x600,
-            owner: Some(target),
-            ..crate::sim::components::AnimClassSpawnDescriptor::new(
-                type_name, rx, ry, sub_x, sub_y, z,
-            )
-        };
-        match self.spawn_anim_at_world(rules, descriptor, world) {
-            Ok(anim) => {
-                self.substrate.set_anim_owner_house(anim, house);
-            }
-            Err(error) => log::debug!(
-                "attach effect hit animation [{name}] on {target} did not construct: {error}"
-            ),
+        Ok(anim) => {
+            substrate.set_anim_owner_house(anim, house);
         }
+        Err(error) => log::debug!(
+            "attach effect hit animation [{name}] on {target} did not construct: {error}"
+        ),
     }
 }
 
@@ -866,75 +962,127 @@ impl Simulation {
             .collect();
         self.commit_attach_effect_detonations(&detonations, rules, overlay_registry, effects);
     }
+}
 
-    /// `AttachEffectClass::RemoveAllOfType` (`AttachEffectClass.cpp:1131`): the
-    /// list-position bounded removal pass. A cumulative type below
-    /// `min_count` is kept entirely; at most `max_count` instances are
-    /// removed; a recreatable instance resets instead and stays. Every removed
-    /// instance contributes its `ExpireWeapon.TriggerOn=remove` shot.
-    fn remove_attach_effect_type(
-        &mut self,
-        list: &mut AttachEffectList,
-        type_index: usize,
-        min_count: i32,
-        max_count: i32,
-        owner: u64,
-        owner_house: crate::sim::intern::InternedId,
-        effects: &[AttachEffectType],
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> Vec<AttachEffectWeaponShot> {
-        let Some(effect) = effects.get(type_index) else {
-            return Vec::new();
-        };
-        let mut shots = Vec::new();
-        // `stackCount` keeps the active count read before any removal and is
-        // -1 for a non-cumulative type.
-        let stack = if effect.cumulative {
-            list.active_count(type_index)
-        } else {
-            -1
-        };
-        if min_count > 0 && stack > -1 && min_count > stack {
-            return shots;
-        }
-        let ignore_cumulative_count_check = stack != 1;
-        let mut detached = 0;
-        let mut index = 0;
-        while index < list.instances.len() {
-            if max_count > 0 && detached >= max_count {
-                break;
-            }
-            if list.instances[index].type_index != type_index {
-                index += 1;
-                continue;
-            }
-            detached += 1;
-            let active_count = list.active_count(type_index);
-            if let Some(shot) = list.instances[index].expire_weapon_shot(
-                effect,
-                ExpireWeaponCondition::REMOVE,
-                owner,
-                owner_house,
-                active_count,
-                ignore_cumulative_count_check,
-            ) {
-                shots.push(shot);
-            }
-            if list.instances[index].reset_if_recreatable() {
-                index += 1;
-                continue;
-            }
-            if let Some(anim) = list.instances[index].anim.take() {
-                self.destroy_anim_with_context(anim, rules);
-            }
-            list.instances.remove(index);
-            if !effect.cumulative {
-                break;
-            }
-        }
-        shots
+#[cfg(feature = "phobos")]
+/// `AttachEffectClass::RemoveAllOfType` (`AttachEffectClass.cpp:1131`): the
+/// list-position bounded removal pass. A cumulative type below
+/// `min_count` is kept entirely; at most `max_count` instances are
+/// removed; a recreatable instance resets instead and stays. Every removed
+/// instance contributes its `ExpireWeapon.TriggerOn=remove` shot.
+fn remove_attach_effect_type(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    list: &mut AttachEffectList,
+    type_index: usize,
+    min_count: i32,
+    max_count: i32,
+    owner: u64,
+    owner_house: crate::sim::intern::InternedId,
+    effects: &[AttachEffectType],
+    rules: &crate::rules::ruleset::RuleSet,
+) -> Vec<AttachEffectWeaponShot> {
+    let Some(effect) = effects.get(type_index) else {
+        return Vec::new();
+    };
+    let mut shots = Vec::new();
+    // `stackCount` keeps the active count read before any removal and is
+    // -1 for a non-cumulative type.
+    let stack = if effect.cumulative {
+        list.active_count(type_index)
+    } else {
+        -1
+    };
+    if min_count > 0 && stack > -1 && min_count > stack {
+        return shots;
     }
+    let ignore_cumulative_count_check = stack != 1;
+    let mut detached = 0;
+    let mut index = 0;
+    while index < list.instances.len() {
+        if max_count > 0 && detached >= max_count {
+            break;
+        }
+        if list.instances[index].type_index != type_index {
+            index += 1;
+            continue;
+        }
+        detached += 1;
+        let active_count = list.active_count(type_index);
+        if let Some(shot) = list.instances[index].expire_weapon_shot(
+            effect,
+            ExpireWeaponCondition::REMOVE,
+            owner,
+            owner_house,
+            active_count,
+            ignore_cumulative_count_check,
+        ) {
+            shots.push(shot);
+        }
+        if list.instances[index].reset_if_recreatable() {
+            index += 1;
+            continue;
+        }
+        if let Some(anim) = list.instances[index].anim.take() {
+            destroy_anim_with_context(
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                building_upgrade_art_names,
+                terrain_objects,
+                ore_growth_config,
+                ore_growth_state,
+                session,
+                rng,
+                native_unique_ids_slot,
+                fog,
+                lifecycle_test_events,
+                sounds,
+                projectiles,
+                waves,
+                expiry_listeners,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlay_grid,
+                smudge_grid_slot,
+                dirty_cells,
+                power_states,
+                alpha_shapes,
+                anim,
+                rules,
+            );
+        }
+        list.instances.remove(index);
+        if !effect.cumulative {
+            break;
+        }
+    }
+    shots
+}
 
+#[cfg(feature = "phobos")]
+impl Simulation {
     /// Phobos `WarheadTypeExt::ApplyAttachEffects` (`src/Ext/WarheadType/Detonate.cpp:726`),
     /// reached per target before its damage: attach every `AttachTypes` entry,
     /// then remove `RemoveTypes` and every type carrying a `RemoveGroups`
@@ -1022,7 +1170,30 @@ impl Simulation {
             };
             let min_count = paired(&info.cumulative_remove_min_counts, position, -1);
             let max_count = paired(&info.cumulative_remove_max_counts, position, -1);
-            shots.extend(self.remove_attach_effect_type(
+            shots.extend(remove_attach_effect_type(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.building_upgrade_art_names,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.expiry_listeners,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &self.power_states,
+                &mut self.alpha_shapes,
                 &mut list,
                 type_index,
                 min_count,
@@ -1038,7 +1209,30 @@ impl Simulation {
         for (position, type_index) in group_types.into_iter().enumerate() {
             let min_count = paired(&info.cumulative_remove_min_counts, position, -1);
             let max_count = paired(&info.cumulative_remove_max_counts, position, -1);
-            shots.extend(self.remove_attach_effect_type(
+            shots.extend(remove_attach_effect_type(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.building_upgrade_art_names,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.expiry_listeners,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &self.power_states,
+                &mut self.alpha_shapes,
                 &mut list,
                 type_index,
                 min_count,

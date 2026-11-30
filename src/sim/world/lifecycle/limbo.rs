@@ -12,7 +12,9 @@ use crate::sim::world::{ObjectSubstrate, Simulation};
 #[cfg(any(test, feature = "test-support"))]
 use super::LifecycleTestEvent;
 use super::{ConcealOutcome, LifecycleOutput, UninitContext};
+use crate::sim::anim_class::clear_building_damage_fire_slots;
 use crate::sim::ares_veterancy::update_ares_academy_membership;
+use crate::sim::game_entity::limbo_ares_attach_effects;
 use crate::sim::house_threat::spatial_threat_before_limbo;
 #[cfg(feature = "phobos")]
 use crate::sim::house_tracking::phobos_tracking_before_limbo;
@@ -410,7 +412,33 @@ impl Simulation {
                 .get(stable_id)
                 .is_some_and(|entity| entity.category() == EntityCategory::Structure)
             {
-                self.clear_building_damage_fire_slots(stable_id, context.rules());
+                clear_building_damage_fire_slots(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.building_upgrade_art_names,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.fog,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.expiry_listeners,
+                    &mut self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    &mut self.overlay_grid,
+                    &mut self.smudge_grid,
+                    &mut self.dirty_cells,
+                    &self.power_states,
+                    &mut self.alpha_shapes,
+                    stable_id,
+                    context.rules(),
+                );
             }
             HouseTracking::unregister_factory(&mut self.substrate, &mut self.houses, stable_id);
             // Building445D99 follows Recount and precedes Techno Limbo.
@@ -596,7 +624,33 @@ impl Simulation {
             {
                 entity.seldom.ares.powered_by = None;
             }
-            self.limbo_ares_attach_effects(stable_id, context.rules());
+            limbo_ares_attach_effects(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.building_upgrade_art_names,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.expiry_listeners,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &self.power_states,
+                &mut self.alpha_shapes,
+                stable_id,
+                context.rules(),
+            );
         }
         // Phobos `TechnoClass_Limbo_Wrapper` replaces the Limbo entry
         // (vtable + the Foot/Building call sites) and runs its

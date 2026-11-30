@@ -1,5 +1,7 @@
 //! Two executed native histories plus one ordinary Bullet/HP/scan chain.
 use crate::rules::ruleset::{CountryDifficultyBiases, RuleSet};
+use crate::sim::game_entity::attach_effect::receiver::limbo_ares_attach_effects;
+use crate::sim::game_entity::attach_effect::receiver::update_ares_attach_effects;
 use crate::sim::game_entity::attach_effect::receiver::validate_attached_stats_after_restore;
 use crate::sim::world::intern_rule_type_ids;
 use crate::sim::{
@@ -170,13 +172,91 @@ fn attached_firepower_two_native_histories_reach_live_shot_and_estimate() {
                 "ordered_second_factor" | "cumulative_third_entry" => {
                     hit(&mut sim, &rules, firer, emitter, "FACTOR_B")
                 }
-                "tick_1" => sim.update_ares_attach_effects(firer, &rules),
+                "tick_1" => update_ares_attach_effects(
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &sim.building_upgrade_art_names,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.fog,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &mut sim.expiry_listeners,
+                    &mut sim.resolved_terrain,
+                    &sim.shared_cell_dummy,
+                    &mut sim.overlay_grid,
+                    &mut sim.smudge_grid,
+                    &mut sim.dirty_cells,
+                    &sim.power_states,
+                    &mut sim.alpha_shapes,
+                    firer,
+                    &rules,
+                ),
                 "four_visits_expire" | "four_visits_expire_first" => {
                     for _ in 0..4 {
-                        sim.update_ares_attach_effects(firer, &rules);
+                        update_ares_attach_effects(
+                            sim.object_placement_scope_depth(),
+                            &mut sim.substrate,
+                            &mut sim.interner,
+                            &sim.building_upgrade_art_names,
+                            &mut sim.terrain_objects,
+                            &sim.ore_growth_config,
+                            &mut sim.ore_growth_state,
+                            &sim.session,
+                            &mut sim.scenario_rng,
+                            &mut sim.native_unique_ids,
+                            &mut sim.fog,
+                            &mut sim.lifecycle_test_events,
+                            &mut sim.sound_events,
+                            &mut sim.projectiles,
+                            &mut sim.waves,
+                            &mut sim.expiry_listeners,
+                            &mut sim.resolved_terrain,
+                            &sim.shared_cell_dummy,
+                            &mut sim.overlay_grid,
+                            &mut sim.smudge_grid,
+                            &mut sim.dirty_cells,
+                            &sim.power_states,
+                            &mut sim.alpha_shapes,
+                            firer,
+                            &rules,
+                        );
                     }
                 }
-                "discard_removes_second_and_third" => sim.limbo_ares_attach_effects(firer, &rules),
+                "discard_removes_second_and_third" => limbo_ares_attach_effects(
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &sim.building_upgrade_art_names,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.fog,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &mut sim.expiry_listeners,
+                    &mut sim.resolved_terrain,
+                    &sim.shared_cell_dummy,
+                    &mut sim.overlay_grid,
+                    &mut sim.smudge_grid,
+                    &mut sim.dirty_cells,
+                    &sim.power_states,
+                    &mut sim.alpha_shapes,
+                    firer,
+                    &rules,
+                ),
                 "crate_during_effect" | "duplicate_crate_rejected" | "crate_before_effect" => {
                     let slot = crate::sim::crates::multiplayer_eligible_slot(
                         &sim.substrate.entities,
@@ -356,7 +436,33 @@ fn attached_firepower_parent_hit_scan_hp_and_restore_share_effective_owner() {
         .is_err()
     );
     assert!(firepower_crate(&mut sim, &rules, firer));
-    sim.limbo_ares_attach_effects(firer, &rules);
+    limbo_ares_attach_effects(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        firer,
+        &rules,
+    );
     assert_eq!(
         crate::sim::combat::estimated_damage_on(
             &sim.substrate.entities,
@@ -373,7 +479,33 @@ fn attached_firepower_parent_hit_scan_hp_and_restore_share_effective_owner() {
     );
     hit(&mut sim, &rules, firer, emitter, "FACTOR_A");
     for _ in 0..4 {
-        sim.update_ares_attach_effects(firer, &rules);
+        update_ares_attach_effects(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            firer,
+            &rules,
+        );
     }
     assert_eq!(
         sim.entities().get(firer).unwrap().firepower_multiplier(),

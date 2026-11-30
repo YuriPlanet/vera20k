@@ -72,8 +72,11 @@ use super::super_actions::ChronoshiftTarget;
 mod idle_animation_tests;
 use super::team_ai::{member_awaits_join_up, member_is_live_joined};
 use super::{TeamScriptAction, TeamScriptRefusal, TeamScriptState, TeamTarget, script_action_at};
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::anim_owner_coords;
+use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::nearby_shrouded_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
@@ -83,14 +86,19 @@ use crate::sim::house_threat::house_threat_at_cell;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::find_blocking_object;
+use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::power_system::PowerStates;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::team_script_vm::orders::team_member_commence;
 use crate::sim::team_script_vm::orders::team_member_queue_mission;
@@ -106,10 +114,14 @@ use crate::sim::team_script_vm::team_ai::team_update_period;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::wave::ActiveWaveLinks;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::ScanBatch;
 use crate::sim::world::TypeTechLevels;
 use crate::sim::world::entity_object_type;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::house_base_coordinate;
 use crate::sim::world::house_by_country_index;
 use crate::sim::world::lifecycle::object_placement_scope_active;
@@ -919,7 +931,32 @@ impl Simulation {
                     }
                 }
             }
-            51 => self.team_action_play_animation(team_id, first, action.argument, rules),
+            51 => team_action_play_animation(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.team_script_vm,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                team_id,
+                first,
+                action.argument,
+                rules,
+            ),
             52 => {
                 self.team_action_talk_bubble(team_id, first, action.argument, rules, frame_effects)
             }
@@ -1227,62 +1264,105 @@ impl Simulation {
         }
         self.destroy_team(team_id, rules, frame_effects);
     }
+}
 
-    /// Team script action 51: play an animation at every team member.
-    ///
-    /// gamemd `TeamClass` action 51 at `0x006EF610`, reached from the action
-    /// chain at `0x006E9D29..0x006E9D3E`. The argument's low 16 bits select a
-    /// registered AnimType (pointer table `0x008B4154`, count `0x008B4160`) and
-    /// an index outside that table finishes without spawning. Head first, every
-    /// member gets its own `AnimClass` (`0x00421EA0`: delay 0, the argument's
-    /// high 16 bits as its loop count, draw flags `0x600`) at the member's
-    /// GetCoords (vtable `+0x48`), attached to the member (`0x00424B50`), and
-    /// the action finishes on the same visit. A non-first visit only finishes.
-    fn team_action_play_animation(
-        &mut self,
-        team_id: u64,
-        first: bool,
-        argument: i32,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) {
-        if first {
-            let index = argument & 0xffff;
-            let type_name = rules.anim_type_runtime_key_by_index(index);
-            if let Some(type_name) = type_name {
-                let type_id = self.interner.intern(&type_name);
-                let members: Vec<u64> = self
-                    .team_script_vm
-                    .teams
-                    .get(&team_id)
-                    .map(|team| team.members().collect())
-                    .unwrap_or_default();
-                for member in members {
-                    let Some(world) = anim_owner_coords(
-                        &self.substrate.entities,
-                        &self.terrain_objects,
-                        self.resolved_terrain.as_ref(),
-                        member,
-                    ) else {
-                        continue;
-                    };
-                    let (rx, ry, sub_x, sub_y, level) = world.to_cell_sub_z();
-                    let descriptor = crate::sim::components::AnimClassSpawnDescriptor {
-                        loop_count: (argument >> 16) & 0xffff,
-                        draw_flags: 0x600,
-                        owner: Some(member),
-                        ..crate::sim::components::AnimClassSpawnDescriptor::new(
-                            type_id, rx, ry, sub_x, sub_y, level,
-                        )
-                    };
-                    let _ = self.spawn_anim_at_world(rules, descriptor, world);
-                }
+/// Team script action 51: play an animation at every team member.
+///
+/// gamemd `TeamClass` action 51 at `0x006EF610`, reached from the action
+/// chain at `0x006E9D29..0x006E9D3E`. The argument's low 16 bits select a
+/// registered AnimType (pointer table `0x008B4154`, count `0x008B4160`) and
+/// an index outside that table finishes without spawning. Head first, every
+/// member gets its own `AnimClass` (`0x00421EA0`: delay 0, the argument's
+/// high 16 bits as its loop count, draw flags `0x600`) at the member's
+/// GetCoords (vtable `+0x48`), attached to the member (`0x00424B50`), and
+/// the action finishes on the same visit. A non-first visit only finishes.
+fn team_action_play_animation(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    teams: &mut TeamScriptVm,
+    resolved_terrain: &mut Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    team_id: u64,
+    first: bool,
+    argument: i32,
+    rules: &crate::rules::ruleset::RuleSet,
+) {
+    if first {
+        let index = argument & 0xffff;
+        let type_name = rules.anim_type_runtime_key_by_index(index);
+        if let Some(type_name) = type_name {
+            let type_id = interner.intern(&type_name);
+            let members: Vec<u64> = teams
+                .teams
+                .get(&team_id)
+                .map(|team| team.members().collect())
+                .unwrap_or_default();
+            for member in members {
+                let Some(world) = anim_owner_coords(
+                    &substrate.entities,
+                    &*terrain_objects,
+                    resolved_terrain.as_ref(),
+                    member,
+                ) else {
+                    continue;
+                };
+                let (rx, ry, sub_x, sub_y, level) = world.to_cell_sub_z();
+                let descriptor = crate::sim::components::AnimClassSpawnDescriptor {
+                    loop_count: (argument >> 16) & 0xffff,
+                    draw_flags: 0x600,
+                    owner: Some(member),
+                    ..crate::sim::components::AnimClassSpawnDescriptor::new(
+                        type_id, rx, ry, sub_x, sub_y, level,
+                    )
+                };
+                let _ = spawn_anim_at_world(
+                    object_placement_scope_depth,
+                    substrate,
+                    interner,
+                    terrain_objects,
+                    ore_growth_config,
+                    ore_growth_state,
+                    session,
+                    rng,
+                    native_unique_ids_slot,
+                    lifecycle_test_events,
+                    sounds,
+                    projectiles,
+                    waves,
+                    resolved_terrain,
+                    shared_cell_dummy,
+                    overlay_grid,
+                    smudge_grid_slot,
+                    dirty_cells,
+                    alpha_shapes,
+                    rules,
+                    descriptor,
+                    world,
+                );
             }
         }
-        if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
-            team.advance_pending = true;
-        }
     }
+    if let Some(team) = teams.teams.get_mut(&team_id) {
+        team.advance_pending = true;
+    }
+}
 
+impl Simulation {
     /// Team script action 52: a talk bubble over the team's first member.
     ///
     /// gamemd `TeamClass::AI`'s action chain at `0x006E9D42..0x006E9D5B`: on

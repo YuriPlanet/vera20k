@@ -19,7 +19,6 @@ use crate::sim::world::house_defeat::local_player_defeated;
 use crate::sim::world::house_defeat::multiplayer_decision;
 use crate::sim::world::house_defeat::network_match_winners;
 use crate::sim::world::lifecycle::install_watcher;
-use crate::sim::world::lifecycle::observe;
 use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_map_services::ready_outcome_for_owner;
 use crate::sim::world::sim_state_access::install_session_admission;
@@ -321,7 +320,7 @@ fn a_watcher_on_the_observers_view_hears_no_verdict() {
         }
         install_watcher(&mut sim.session);
         if observing {
-            assert!(observe(&mut sim.session, &sim.frame_continuation));
+            assert!(sim.observe());
         }
         sim.check_defeat(None, None);
         assert!(sim.houses[&owners[0]].has_won());

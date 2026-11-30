@@ -15,6 +15,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::SuperWeaponKind;
 use crate::sim::anim_class::AnimId;
+use crate::sim::anim_class::destroy_anim;
 use crate::sim::anim_class::psi_warning_detected_by;
 use crate::sim::anim_class::scalar_delete_anim;
 use crate::sim::anim_class::scalar_delete_load_terrain_anims;
@@ -250,7 +251,34 @@ fn impact_effects_match_native() {
             .unwrap();
         assert_eq!(sim.projectiles.get(id).unwrap().position(), location);
 
-        super::nuke::impact(&mut sim, &rules, impact);
+        super::nuke::impact(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &mut sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.lighting_sources,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &sim.effect_anims,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.lightning_storm,
+            &sim.psychic_dominator,
+            &mut sim.alpha_shapes,
+            &rules,
+            impact,
+        );
 
         let lighting = sim.session.lighting();
         assert_eq!(flash_state(&lighting), vec![1, 4000, 30]);
@@ -1094,7 +1122,34 @@ fn impact_waiting_nuke(sim: &mut Simulation, rules: &RuleSet) -> (u64, AnimId) {
             admitted,
         )
         .unwrap();
-    super::nuke::impact(sim, rules, impact);
+    super::nuke::impact(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &mut sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.lighting_sources,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.houses,
+        &sim.effect_anims,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.lightning_storm,
+        &sim.psychic_dominator,
+        &mut sim.alpha_shapes,
+        rules,
+        impact,
+    );
     let bullet = sim.projectiles.get(id).unwrap();
     assert_eq!(bullet.target(), ProjectileTarget::Cell { rx: 8, ry: 8 });
     assert_eq!(
@@ -1206,14 +1261,66 @@ fn nuke_awaited_anim_retirement_routes_release_before_next_bullet_visit() {
         sim.sound_events.clear_for_test();
         match route {
             "Destroy" => {
-                sim.destroy_anim(ball, &rules);
+                destroy_anim(
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &sim.building_upgrade_art_names,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.fog,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &mut sim.expiry_listeners,
+                    &mut sim.resolved_terrain,
+                    &sim.shared_cell_dummy,
+                    &mut sim.overlay_grid,
+                    &mut sim.smudge_grid,
+                    &mut sim.dirty_cells,
+                    &sim.power_states,
+                    &mut sim.alpha_shapes,
+                    ball,
+                    &rules,
+                );
                 assert!(
                     sim.anim(ball).is_some(),
                     "both records exist at the callback"
                 );
                 assert!(sim.substrate.pending_delete.contains_object(&ball));
                 let events = sim.sound_events.len();
-                sim.destroy_anim(ball, &rules);
+                destroy_anim(
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &sim.building_upgrade_art_names,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.fog,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &mut sim.expiry_listeners,
+                    &mut sim.resolved_terrain,
+                    &sim.shared_cell_dummy,
+                    &mut sim.overlay_grid,
+                    &mut sim.smudge_grid,
+                    &mut sim.dirty_cells,
+                    &sim.power_states,
+                    &mut sim.alpha_shapes,
+                    ball,
+                    &rules,
+                );
                 assert_eq!(sim.sound_events.len(), events, "repeat Destroy is inert");
             }
             "building scalar" => scalar_delete_anim(
@@ -1378,7 +1485,33 @@ fn nuke_awaited_anim_expiry_after_waiter_retirement_is_safe() {
     sim.process_pending_delete();
     assert!(sim.projectiles.get(id).is_none());
     assert!(sim.anim(ball).is_some());
-    sim.destroy_anim(ball, &rules);
+    destroy_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        ball,
+        &rules,
+    );
     sim.process_pending_delete();
     assert!(sim.anim(ball).is_none());
     assert!(sim.projectiles.is_empty());
@@ -1497,7 +1630,33 @@ fn nuke_awaited_anim_reference_restore_validates_without_wait_flag() {
     sim.restore_after_snapshot_load().unwrap();
     assert!(!sim.projectiles.get(id).unwrap().awaiting_anim());
     assert_eq!(sim.projectiles.get(id).unwrap().awaited_anim(), Some(ball));
-    sim.destroy_anim(ball, &rules);
+    destroy_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        ball,
+        &rules,
+    );
     assert_eq!(
         sim.projectiles.get(id).unwrap().awaited_anim(),
         None,
@@ -1515,7 +1674,33 @@ fn nuke_pending_anim_snapshot_retains_the_notified_null_waiter() {
     sim.resolve_type_handles(&rules);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     let (id, ball) = impact_waiting_nuke(&mut sim, &rules);
-    sim.destroy_anim(ball, &rules);
+    destroy_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        ball,
+        &rules,
+    );
     assert!(sim.anim(ball).is_some());
     assert!(sim.substrate.pending_delete.contains_object(&ball));
     let bytes =
@@ -1598,7 +1783,34 @@ fn retail_nuke_wait_and_flash_survive_save_and_load() {
         .unwrap()
         .nuke_impact(&context, None, &SharedCellDummy::fresh(), at)
         .unwrap();
-    super::nuke::impact(&mut sim, &rules, impact);
+    super::nuke::impact(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &mut sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.lighting_sources,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.houses,
+        &sim.effect_anims,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.lightning_storm,
+        &sim.psychic_dominator,
+        &mut sim.alpha_shapes,
+        &rules,
+        impact,
+    );
     for _ in 0..5 {
         step(&mut sim, &rules);
     }

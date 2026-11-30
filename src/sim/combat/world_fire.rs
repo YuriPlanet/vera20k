@@ -2729,7 +2729,30 @@ pub(super) fn emit_admitted_fire(
     // `0x006FF394..0x006FF43F`, after GetROF: the muzzle anim, appended to the
     // Logic vector behind this shot's bullet.
     if let Some(event) = out.fire_events.last() {
-        crate::sim::world::damage_consequences::admit_muzzle_anim(world, rules, event);
+        crate::sim::world::damage_consequences::admit_muzzle_anim(
+            world.object_placement_scope_depth(),
+            &mut world.substrate,
+            &mut world.interner,
+            &mut world.terrain_objects,
+            &world.ore_growth_config,
+            &mut world.ore_growth_state,
+            &world.session,
+            &mut world.scenario_rng,
+            &mut world.native_unique_ids,
+            &mut world.lifecycle_test_events,
+            &mut world.sound_events,
+            &mut world.projectiles,
+            &mut world.waves,
+            &world.effect_anims,
+            &mut world.resolved_terrain,
+            &world.shared_cell_dummy,
+            &mut world.overlay_grid,
+            &mut world.smudge_grid,
+            &mut world.dirty_cells,
+            &mut world.alpha_shapes,
+            rules,
+            event,
+        );
         // Sonic6FF470 precedes the independent later-effect ladder.
         if weapon.is_sonic && callbacks_enabled(&world.receiver_fixture) {
             world.commit_fired_wave(rules, event, 0, selected.index);
@@ -3177,7 +3200,29 @@ fn commit_fire_bookkeeping(
             rules.ares_form(),
         ) {
             world.free_all_captures(victim_id, rules, overlay_registry, effects);
-            crate::sim::credit_income::attach_drain_anim(world, drainer_id, rules);
+            crate::sim::credit_income::attach_drain_anim(
+                world.object_placement_scope_depth(),
+                &mut world.substrate,
+                &mut world.interner,
+                &mut world.terrain_objects,
+                &world.ore_growth_config,
+                &mut world.ore_growth_state,
+                &world.session,
+                &mut world.scenario_rng,
+                &mut world.native_unique_ids,
+                &mut world.lifecycle_test_events,
+                &mut world.sound_events,
+                &mut world.projectiles,
+                &mut world.waves,
+                &mut world.resolved_terrain,
+                &world.shared_cell_dummy,
+                &mut world.overlay_grid,
+                &mut world.smudge_grid,
+                &mut world.dirty_cells,
+                &mut world.alpha_shapes,
+                drainer_id,
+                rules,
+            );
             world.leave_team(drainer_id, true, rules, effects);
         }
         let before = module_target_before(

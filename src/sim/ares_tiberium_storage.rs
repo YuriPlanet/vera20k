@@ -751,12 +751,7 @@ impl Simulation {
     /// `RandomRanged(256, 768)` leptons from its Location in a random
     /// direction (`MapClass::GetRandomCoordsNear @ 0x0049F420`, cell
     /// centred: one more draw), through `CellClass::IncreaseTiberium`.
-    pub(crate) fn ares_destroy_refinery_storage(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut crate::sim::world::FrameEffects<'_>,
-    ) {
+    pub(crate) fn ares_destroy_refinery_storage(&mut self, id: u64, rules: &RuleSet) {
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
         };
@@ -808,7 +803,6 @@ impl Simulation {
                             cell,
                             TiberiumTypeId(slot as u8),
                             1,
-                            effects,
                         )?
                         .map(|placement| placement.cell()),
                     );

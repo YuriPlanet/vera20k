@@ -5,6 +5,7 @@ use super::*;
 use crate::map::resolved_terrain::{test_flat_cell, test_grid};
 use crate::rules::ini_parser::IniFile;
 use crate::sim::building_art::clear_building_anim_slot;
+use crate::sim::building_art::set_building_anim_slot;
 use crate::sim::house_state::HouseState;
 use crate::sim::world::intern_rule_type_ids;
 use serde_json::Value;
@@ -181,7 +182,37 @@ fn ares_super_anim_queries_and_slot_calls_match_four_native_histories() {
     }
     for (phase, occupied) in [("update_near", 14), ("update_far", 16)] {
         clear(&mut sim, building);
-        sim.set_building_anim_slot(building, occupied, false, false, 0, &rules);
+        set_building_anim_slot(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            building,
+            occupied,
+            false,
+            false,
+            0,
+            &rules,
+        );
         timers(&mut sim, owner, a[phase]["left"].as_i64().unwrap() as i32);
         sim.update_super_weapon_anims(building, &rules);
         assert_eq!(slot_name(&sim, building, occupied), None);

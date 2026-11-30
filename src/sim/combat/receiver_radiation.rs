@@ -265,7 +265,29 @@ pub(crate) fn apply_foot_radiation(
                                     type_id, impact,
                                 );
                                 crate::sim::world::damage_consequences::admit_explosion_effect(
-                                    world, rules, effect,
+                                    world.object_placement_scope_depth(),
+                                    &mut world.substrate,
+                                    &mut world.interner,
+                                    &mut world.terrain_objects,
+                                    &world.ore_growth_config,
+                                    &mut world.ore_growth_state,
+                                    &world.session,
+                                    &mut world.scenario_rng,
+                                    &mut world.native_unique_ids,
+                                    &mut world.lifecycle_test_events,
+                                    &mut world.sound_events,
+                                    &mut world.projectiles,
+                                    &mut world.waves,
+                                    &mut world.houses,
+                                    &world.effect_anims,
+                                    &mut world.resolved_terrain,
+                                    &world.shared_cell_dummy,
+                                    &mut world.overlay_grid,
+                                    &mut world.smudge_grid,
+                                    &mut world.dirty_cells,
+                                    &mut world.alpha_shapes,
+                                    rules,
+                                    effect,
                                 );
                             }
                         } else if let Some(selection) = selection {
@@ -290,7 +312,29 @@ pub(crate) fn apply_foot_radiation(
                                 source_house,
                             ) {
                                 crate::sim::world::damage_consequences::admit_explosion_effect(
-                                    world, rules, effect,
+                                    world.object_placement_scope_depth(),
+                                    &mut world.substrate,
+                                    &mut world.interner,
+                                    &mut world.terrain_objects,
+                                    &world.ore_growth_config,
+                                    &mut world.ore_growth_state,
+                                    &world.session,
+                                    &mut world.scenario_rng,
+                                    &mut world.native_unique_ids,
+                                    &mut world.lifecycle_test_events,
+                                    &mut world.sound_events,
+                                    &mut world.projectiles,
+                                    &mut world.waves,
+                                    &mut world.houses,
+                                    &world.effect_anims,
+                                    &mut world.resolved_terrain,
+                                    &world.shared_cell_dummy,
+                                    &mut world.overlay_grid,
+                                    &mut world.smudge_grid,
+                                    &mut world.dirty_cells,
+                                    &mut world.alpha_shapes,
+                                    rules,
+                                    effect,
                                 );
                             }
                         }

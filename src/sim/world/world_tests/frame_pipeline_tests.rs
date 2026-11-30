@@ -587,7 +587,11 @@ fn particle_frame_boundary_fixture(frame_count: u16) -> (Simulation, RuleSet) {
         IVec3::ZERO,
         IVec3::ZERO,
         &rules,
-        &mut sim,
+        &mut sim.substrate,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.alpha_shapes,
     );
     sim.substrate.particle_systems.insert({
         let mut system =

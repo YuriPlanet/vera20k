@@ -3,12 +3,36 @@
 //! tools/spatial_oracle/building_upgrades.{json,md}.
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
+use crate::sim::building_art::advance_wall_tower_upgrade_art;
 use crate::sim::building_art::clear_building_anim_slot;
+use crate::sim::building_art::restore_building_art_after_power_up;
+use crate::sim::building_art::set_building_anim_slot;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::factory_owners::grant_factory_plans;
 use crate::sim::intern::{InternedId, StringInterner};
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::ExpiryListeners;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 use std::collections::BTreeMap;
 
@@ -313,19 +337,37 @@ mod tests {
             let anim_type = sim.interner.intern("N");
             let mut sentinels = Vec::new();
             for slot in [0, 1, 9] {
-                let anim = sim
-                    .spawn_anim_object(
-                        &rules,
-                        AnimClassSpawnDescriptor::new(
-                            anim_type,
-                            1,
-                            1,
-                            crate::util::fixed_math::SimFixed::ZERO,
-                            crate::util::fixed_math::SimFixed::ZERO,
-                            0,
-                        ),
-                    )
-                    .unwrap();
+                let anim = crate::sim::anim_class::spawn_anim_object(
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &mut sim.resolved_terrain,
+                    &sim.shared_cell_dummy,
+                    &mut sim.overlay_grid,
+                    &mut sim.smudge_grid,
+                    &mut sim.dirty_cells,
+                    &mut sim.alpha_shapes,
+                    &rules,
+                    AnimClassSpawnDescriptor::new(
+                        anim_type,
+                        1,
+                        1,
+                        crate::util::fixed_math::SimFixed::ZERO,
+                        crate::util::fixed_math::SimFixed::ZERO,
+                        0,
+                    ),
+                )
+                .unwrap();
                 sim.substrate
                     .entities
                     .get_mut(host)
@@ -564,7 +606,33 @@ impl Simulation {
         Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, true);
         self.set_building_upgrade_art_name(host_type, old_count as u8, &image, rules);
         for _ in 0..if level == -1 { 1 } else { level } {
-            self.power_up_building_upgrade(host_id, rules);
+            power_up_building_upgrade(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.building_upgrade_art_names,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.expiry_listeners,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &self.power_states,
+                &mut self.alpha_shapes,
+                host_id,
+                rules,
+            );
         }
         // Zero capacity is natively admitted and consumed but stores at+5E8,
         // before the real array. Preserve its visible HP/count/power outcome;
@@ -607,54 +675,159 @@ impl Simulation {
         self.uninit_with_context(temporary_id, context);
         true
     }
+}
 
-    /// Original451400 PowerUp. HP and occupied art recovery precede both
-    /// branches.4514F3 checks Rules.WallTower's retained type identity; that
-    /// branch updates its art then increments without the ordinary capacity
-    /// rejection (4515E9). See tools/spatial_oracle/building_upgrades.md.
-    fn power_up_building_upgrade(&mut self, id: u64, rules: &RuleSet) -> bool {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        let Some(object) = self.object_type(entity.type_ref(), rules) else {
-            return false;
-        };
-        let (strength, capacity) = (object.strength, object.building_upgrade().slots());
-        let wall_tower = rules
-            .general
-            .building_types
-            .wall_tower
-            .as_deref()
-            .is_some_and(|name| name.eq_ignore_ascii_case(&object.id));
-        if entity.health.current() != strength {
-            self.substrate
-                .entities
-                .get_mut(id)
-                .unwrap()
-                .health
-                .set(strength);
-            self.restore_building_art_after_power_up(id, rules);
-        }
-        if wall_tower {
-            self.advance_wall_tower_upgrade_art(id, rules);
-        }
-        let entity = self.substrate.entities.get_mut(id).unwrap();
-        if !entity.advance_building_upgrade_level(capacity, wall_tower) {
-            return false;
-        }
-        if wall_tower {
-            return true;
-        }
-        let slot = (entity.building_upgrades().count() - 1) as u8;
-        let damaged = crate::sim::building_art::requested_damage_state(
-            entity.health,
-            strength,
-            rules.general.condition_yellow,
+/// Original451400 PowerUp. HP and occupied art recovery precede both
+/// branches.4514F3 checks Rules.WallTower's retained type identity; that
+/// branch updates its art then increments without the ordinary capacity
+/// rejection (4515E9). See tools/spatial_oracle/building_upgrades.md.
+fn power_up_building_upgrade(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &crate::sim::building_upgrades::BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(entity) = substrate.entities.get(id) else {
+        return false;
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return false;
+    };
+    let (strength, capacity) = (object.strength, object.building_upgrade().slots());
+    let wall_tower = rules
+        .general
+        .building_types
+        .wall_tower
+        .as_deref()
+        .is_some_and(|name| name.eq_ignore_ascii_case(&object.id));
+    if entity.health.current() != strength {
+        substrate.entities.get_mut(id).unwrap().health.set(strength);
+        restore_building_art_after_power_up(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            building_upgrade_art_names,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            fog,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            expiry_listeners,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            power_states,
+            alpha_shapes,
+            id,
+            rules,
         );
-        self.set_building_anim_slot(id, slot, damaged, false, 0, rules);
-        true
     }
+    if wall_tower {
+        advance_wall_tower_upgrade_art(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            building_upgrade_art_names,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            fog,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            expiry_listeners,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            power_states,
+            alpha_shapes,
+            id,
+            rules,
+        );
+    }
+    let entity = substrate.entities.get_mut(id).unwrap();
+    if !entity.advance_building_upgrade_level(capacity, wall_tower) {
+        return false;
+    }
+    if wall_tower {
+        return true;
+    }
+    let slot = (entity.building_upgrades().count() - 1) as u8;
+    let damaged = crate::sim::building_art::requested_damage_state(
+        entity.health,
+        strength,
+        rules.general.condition_yellow,
+    );
+    set_building_anim_slot(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        building_upgrade_art_names,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        fog,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        expiry_listeners,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        power_states,
+        alpha_shapes,
+        id,
+        slot,
+        damaged,
+        false,
+        0,
+        rules,
+    );
+    true
+}
 
+impl Simulation {
     /// Original BuildingClass::PowerDown451690, called after the sale refund. A
     /// null final type still removes that level; callers must validate their
     /// refund object before starting a sale of malformed sparse state.

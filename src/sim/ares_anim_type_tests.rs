@@ -3,6 +3,7 @@
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimWorldCoord;
+use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::components::AnimClassSpawnDescriptor;
 use crate::sim::world::Simulation;
 use crate::sim::world::intern_rule_type_ids;
@@ -53,7 +54,26 @@ fn scene() -> (Simulation, RuleSet) {
         };
         let (rx, ry, sx, sy, z) = world.to_cell_sub_z();
         let kind = sim.interner.intern(name);
-        sim.spawn_anim_at_world(
+        spawn_anim_at_world(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
             &rules,
             AnimClassSpawnDescriptor::new(kind, rx, ry, sx, sy, z),
             world,

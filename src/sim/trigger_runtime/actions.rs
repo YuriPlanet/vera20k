@@ -12,6 +12,9 @@ use super::{
 };
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::rules::ini_value::crt_atoi;
+use crate::sim::anim_class::trigger_drop_zone_flare;
+use crate::sim::anim_class::trigger_meteor_shower;
+use crate::sim::anim_class::trigger_play_anim_at_waypoint;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::light_sources::publish_global_lighting;
@@ -1265,7 +1268,6 @@ impl Simulation {
                     registry,
                     cell,
                     (value != 20).then_some(value as u8),
-                    frame_effects,
                 )
                 .unwrap_or_else(|error| {
                     log::error!("Trigger crate placement failed: {error}");
@@ -1585,7 +1587,29 @@ impl Simulation {
                 let Some(waypoint) = action.waypoint_index else {
                     return false;
                 };
-                return self.trigger_drop_zone_flare(rules, waypoint as i32);
+                return trigger_drop_zone_flare(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    &mut self.overlay_grid,
+                    &mut self.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
+                    rules,
+                    waypoint as i32,
+                );
             }
             98 => {
                 return self.trigger_play_sound_at_random_waypoint(sound, rules, frame_effects);
@@ -1594,12 +1618,31 @@ impl Simulation {
                 let (Some(index), Some(waypoint)) = (value, action.waypoint_index) else {
                     return false;
                 };
-                return self.trigger_play_anim_at_waypoint(
+                return trigger_play_anim_at_waypoint(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.houses,
+                    &mut self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    &mut self.overlay_grid,
+                    &mut self.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
                     rules,
                     index,
                     waypoint as i32,
                     context.incoming_house,
-                    frame_effects,
                 );
             }
             43 => {
@@ -1628,7 +1671,30 @@ impl Simulation {
                 let (Some(intensity), Some(waypoint)) = (value, action.waypoint_index) else {
                     return false;
                 };
-                return self.trigger_meteor_shower(rules, intensity, waypoint as i32);
+                return trigger_meteor_shower(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    &mut self.overlay_grid,
+                    &mut self.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
+                    rules,
+                    intensity,
+                    waypoint as i32,
+                );
             }
             42 => {
                 let (Some(index), Some(waypoint)) = (value, action.waypoint_index) else {
@@ -2046,7 +2112,30 @@ impl Simulation {
                 let Some(cell) = self.session.waypoint_cell(waypoint as i32) else {
                     return false;
                 };
-                crate::sim::superweapon::lightning_storm::create_cloud_bolt(self, rules, cell);
+                crate::sim::superweapon::lightning_storm::create_cloud_bolt(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    &mut self.overlay_grid,
+                    &mut self.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.lightning_storm,
+                    &mut self.alpha_shapes,
+                    rules,
+                    cell,
+                );
             }
             44 => {
                 // Active YR Execute6DED1C..6DED52 calls LightningStorm,

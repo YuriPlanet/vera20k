@@ -116,7 +116,31 @@ pub(crate) fn launch(
         return false;
     }
     let general = &rules.general;
-    super::spawn_cell_anim(sim, rules, &general.ion_blast_anim, target_rx, target_ry);
+    super::spawn_cell_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        rules,
+        &general.ion_blast_anim,
+        target_rx,
+        target_ry,
+    );
     // The cue (`0x006CD8D3`) and MutateExplosion both use the deck
     // coordinate `0x006CD7F2..0x006CD84C` built.
     let deck = super::deck_coords(sim.resolved_terrain.as_ref(), (target_rx, target_ry));

@@ -8,6 +8,7 @@ use super::{Simulation, techno_ai};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::aircraft::emit_aircraft_trailer;
 use crate::sim::ares_tiberium::ares_foot_tiberium_heal;
 use crate::sim::cloak_disguise::update_unit_disguise;
 use crate::sim::entity_store::EntityStore;
@@ -16,8 +17,10 @@ use crate::sim::intern::StringInterner;
 use crate::sim::limpet::wrap_drone_stage;
 use crate::sim::movement::locomotor_owner::try_end_piggyback;
 use crate::sim::movement::path_batch::finish_batched_path_searches;
+use crate::sim::movement::teleport_movement::teleport_warp_out;
 use crate::sim::movement::{self, teleport_movement};
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::world::crash::aircraft_crash_smoke;
 use crate::sim::world::idle_sleep::sleep_after_turn;
 use crate::sim::world::lifecycle::lose_projectile_targets;
 use crate::sim::world::playfield_membership::promote_balloon_playfield_membership_before_process;
@@ -531,7 +534,29 @@ impl Simulation {
                 rules,
             );
             // `0x00719442`: the departure WarpOut at its Location.
-            sim.teleport_warp_out(stable_id, rules);
+            teleport_warp_out(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &mut sim.alpha_shapes,
+                stable_id,
+                rules,
+            );
             // 0x007195BF..0x007195CF: a parasite is ejected (ExitUnit, no
             // suppression).
             if let Some(eater) = sim
@@ -618,7 +643,29 @@ impl Simulation {
             // again.
             sim.assign_null_destination(stable_id, rules, overlay_registry, &mut ctx.effects);
             // 0x00719742..0x00719791: the arrival WarpOut at the Location.
-            sim.teleport_warp_out(stable_id, rules);
+            teleport_warp_out(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &mut sim.alpha_shapes,
+                stable_id,
+                rules,
+            );
         }
         Ok(process)
     }
@@ -1293,6 +1340,11 @@ fn visit_live_object(
         super::idle_sleep::SleepVisit::Check(check) => Some(check),
     };
     let turn = sim.advance_live_object_turn(stable_id, rules, object_ctx)?;
+    // What the turn's anims left for the world lands at the end of the turn,
+    // before its sleep is asked ([`crate::sim::anim_class::AnimFollowUp`]).
+    if sim.substrate.anims.has_follow_ups() {
+        sim.apply_anim_follow_ups(rules, &mut object_ctx.effects);
+    }
     if let Some(check) = check {
         sim.finish_sleep_check(stable_id, *check);
     }
@@ -1761,13 +1813,35 @@ impl Simulation {
         // Aircraft414ED0..414F42 emits after sinking, before the off-map
         // removal below. Its independent child survives that removal.
         if category == Some(EntityCategory::Aircraft) {
-            sim.emit_aircraft_trailer(stable_id, rules, &mut object_ctx.effects)
-                .map_err(|cause| super::FrameAdvanceError {
-                    tick: sim.session.tick(),
-                    binary_frame: sim.session.binary_frame(),
-                    entity_id: stable_id,
-                    cause,
-                })?;
+            emit_aircraft_trailer(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &mut sim.alpha_shapes,
+                stable_id,
+                rules,
+            )
+            .map_err(|cause| super::FrameAdvanceError {
+                tick: sim.session.tick(),
+                binary_frame: sim.session.binary_frame(),
+                entity_id: stable_id,
+                cause,
+            })?;
         }
         // Infantry51BDE7..51BF80 follows the Foot tail: rate-zero fire
         // cancellation, its second Ready/Commence, Fear, firing51BF59,
@@ -1897,7 +1971,30 @@ impl Simulation {
             );
         }
         if category == Some(EntityCategory::Aircraft) {
-            sim.aircraft_crash_smoke(stable_id, rules);
+            aircraft_crash_smoke(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.houses,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &mut sim.alpha_shapes,
+                stable_id,
+                rules,
+            );
             // Aircraft415136..415184, the last block of AircraftClass::AI.
             sim.carryall_carry_cargo(stable_id, rules, overlay_registry, &mut object_ctx.effects);
         }

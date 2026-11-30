@@ -21,13 +21,29 @@ use super::SimSoundEvent;
 use super::Simulation;
 use super::WAKE_DRAW_FLAGS;
 use super::wake_anchor_for;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
+use crate::sim::anim_class::spawn_anim_at_world;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::superweapon::SuperWeapons;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::gated::HouseAiActivationOrderTestTrace;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::sim_house_ownership::building_services_require_discovery;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::sim_map_services::trace_house_ai_activation_order;
@@ -368,81 +384,121 @@ impl Simulation {
             *self.mission_spawned_entities = true;
         }
     }
+}
 
-    /// The Drive, Hover and Ship locomotors each spawn `Rules->Wake`
-    /// (Rules+0x94) from their own process; [`wake_anchor_for`] holds the
-    /// three gates. All three build `AnimClass(Wake, Location, 0, 1, 0x600,
-    /// 0, 0)` at the unit's exact `Location` (`+0x9C`), not the cell centre,
-    /// so each wake stays where the hull was and the trail forms behind it as
-    /// the unit advances. The Location keeps its Z: the Anim's Unlimbo
-    /// (`0x005F4EC0`) stores it through `AnimTypeClass` vt+0x6C (`0x0041CF80`,
-    /// unchanged) and `SetLocation` (`0x005F6940`), so a Hover's wake starts
-    /// at its hovering hull, not on the water below.
-    ///
-    /// RESIDUAL: this one pass builds every wake after movement, where Drive
-    /// (`0x004B078C..0x004B0823`), Hover (`0x00514A21..0x00514AC3`) and Ship
-    /// (`0x0069FE97..0x0069FEEB`) build theirs inside each unit's Process. A
-    /// wake draws no random number, so three things differ, none visible:
-    /// its creation order (its AbstractClass ID) relative to objects made
-    /// later in the same frame; the gate (alive, moving now, cell, bridge)
-    /// is read after the whole LogicVector, not in the unit's own Process;
-    /// and its first AI comes a frame late, since a native wake made
-    /// mid-walk joins that frame's walk.
-    pub(crate) fn spawn_wakes_for_frame(
-        &mut self,
-        rules: &RuleSet,
-        tube_turns: &std::collections::BTreeSet<u64>,
-    ) {
-        if !self.session.binary_frame().is_multiple_of(10)
-            && !self.session.binary_frame().is_multiple_of(8)
-        {
-            return;
-        }
-        let binary_frame = self.session.binary_frame();
-        let terrain = self.resolved_terrain.as_ref();
-        let rules_context =
-            crate::sim::movement::SpeedRules::new(rules, &self.interner, &self.houses);
-        let wake_positions: Vec<crate::sim::anim_class::AnimWorldCoord> = self
-            .substrate
-            .entities
-            .values()
-            .filter_map(|entity| {
-                // Unit AI 7363A4 and Infantry AI 51BAB8 took TubeMovement
-                // in place of their locomotor, even on the exit turn.
-                if tube_turns.contains(&entity.stable_id()) {
-                    return None;
-                }
-                let underwater = self
-                    .object_type(entity.type_ref(), rules)
-                    .is_some_and(|object| object.underwater);
-                wake_anchor_for(entity, rules_context, underwater, terrain, binary_frame)
-            })
-            .collect();
-        if wake_positions.is_empty() {
-            return;
-        }
-        // `new AnimClass(Wake, &coord, 0, 1, 0x600, 0, 0)`: delay 0, one
-        // loop, draw flags 0x600, no ZAdjust, not reversed. Going through the
-        // AnimClass constructor puts the wake on the sorted ground layer with
-        // its art `YSortAdjust=-288`, so it sorts under the hull instead of
-        // over it.
-        let wake_name = self.interner.intern(&rules.general.wake.name);
-        for world in wake_positions {
-            let (rx, ry, sub_x, sub_y, level) = world.to_cell_sub_z();
-            let descriptor = AnimClassSpawnDescriptor {
-                loop_count: 1,
-                draw_flags: WAKE_DRAW_FLAGS,
-                ..AnimClassSpawnDescriptor::new(wake_name, rx, ry, sub_x, sub_y, level)
-            };
-            if let Err(error) = self.spawn_anim_at_world(rules, descriptor, world) {
-                log::debug!(
-                    "wake [{}] did not construct: {error}",
-                    rules.general.wake.name
-                );
+/// The Drive, Hover and Ship locomotors each spawn `Rules->Wake`
+/// (Rules+0x94) from their own process; [`wake_anchor_for`] holds the
+/// three gates. All three build `AnimClass(Wake, Location, 0, 1, 0x600,
+/// 0, 0)` at the unit's exact `Location` (`+0x9C`), not the cell centre,
+/// so each wake stays where the hull was and the trail forms behind it as
+/// the unit advances. The Location keeps its Z: the Anim's Unlimbo
+/// (`0x005F4EC0`) stores it through `AnimTypeClass` vt+0x6C (`0x0041CF80`,
+/// unchanged) and `SetLocation` (`0x005F6940`), so a Hover's wake starts
+/// at its hovering hull, not on the water below.
+///
+/// RESIDUAL: this one pass builds every wake after movement, where Drive
+/// (`0x004B078C..0x004B0823`), Hover (`0x00514A21..0x00514AC3`) and Ship
+/// (`0x0069FE97..0x0069FEEB`) build theirs inside each unit's Process. A
+/// wake draws no random number, so three things differ, none visible:
+/// its creation order (its AbstractClass ID) relative to objects made
+/// later in the same frame; the gate (alive, moving now, cell, bridge)
+/// is read after the whole LogicVector, not in the unit's own Process;
+/// and its first AI comes a frame late, since a native wake made
+/// mid-walk joins that frame's walk.
+pub(crate) fn spawn_wakes_for_frame(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    tube_turns: &std::collections::BTreeSet<u64>,
+) {
+    if !session.binary_frame().is_multiple_of(10) && !session.binary_frame().is_multiple_of(8) {
+        return;
+    }
+    let binary_frame = session.binary_frame();
+    let terrain = resolved_terrain.as_ref();
+    let rules_context = crate::sim::movement::SpeedRules::new(rules, &*interner, houses);
+    let wake_positions: Vec<crate::sim::anim_class::AnimWorldCoord> = substrate
+        .entities
+        .values()
+        .filter_map(|entity| {
+            // Unit AI 7363A4 and Infantry AI 51BAB8 took TubeMovement
+            // in place of their locomotor, even on the exit turn.
+            if tube_turns.contains(&entity.stable_id()) {
+                return None;
             }
+            let underwater = interner
+                .object_type(entity.type_ref(), rules)
+                .is_some_and(|object| object.underwater);
+            wake_anchor_for(entity, rules_context, underwater, terrain, binary_frame)
+        })
+        .collect();
+    if wake_positions.is_empty() {
+        return;
+    }
+    // `new AnimClass(Wake, &coord, 0, 1, 0x600, 0, 0)`: delay 0, one
+    // loop, draw flags 0x600, no ZAdjust, not reversed. Going through the
+    // AnimClass constructor puts the wake on the sorted ground layer with
+    // its art `YSortAdjust=-288`, so it sorts under the hull instead of
+    // over it.
+    let wake_name = interner.intern(&rules.general.wake.name);
+    for world in wake_positions {
+        let (rx, ry, sub_x, sub_y, level) = world.to_cell_sub_z();
+        let descriptor = AnimClassSpawnDescriptor {
+            loop_count: 1,
+            draw_flags: WAKE_DRAW_FLAGS,
+            ..AnimClassSpawnDescriptor::new(wake_name, rx, ry, sub_x, sub_y, level)
+        };
+        if let Err(error) = spawn_anim_at_world(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            alpha_shapes,
+            rules,
+            descriptor,
+            world,
+        ) {
+            log::debug!(
+                "wake [{}] did not construct: {error}",
+                rules.general.wake.name
+            );
         }
     }
+}
 
+impl Simulation {
     /// A frame reads only the canonical `path_grid`. A fixture that builds its
     /// grid beside the simulation seeds it here once; after that the installed
     /// grid (and any republish of it) wins over the fixture's copy.

@@ -12,6 +12,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
 use crate::rules::retail_ini_fixture::retail_rules_and_art;
 use crate::rules::terrain_rules::TerrainRules;
+use crate::sim::building_art::set_building_anim_slot;
 use crate::sim::components::{DriveCoord, NavTargetRef, TrackProgress};
 use crate::sim::door::{DoorClass, DoorPhase};
 use crate::sim::game_entity::GameEntity;
@@ -1032,9 +1033,38 @@ fn stock_naval_unload_leaves_match_original_mission_door_slots_and_rng() {
             let Some(name) = slot["type"].as_str() else {
                 continue;
             };
-            let id = sim
-                .set_building_anim_slot(yard, int(&slot["slot"]) as u8, false, false, 0, &rules)
-                .unwrap();
+            let id = set_building_anim_slot(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &mut sim.alpha_shapes,
+                yard,
+                int(&slot["slot"]) as u8,
+                false,
+                false,
+                0,
+                &rules,
+            )
+            .unwrap();
             assert_eq!(sim.interner.resolve(sim.anim(id).unwrap().type_id()), name);
             let prior = before["selected_anims"]
                 .as_array()

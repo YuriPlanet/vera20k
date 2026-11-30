@@ -1,6 +1,7 @@
 use super::*;
 use crate::rules::alpha_image_assets::AlphaImage;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::anim_class::destroy_anim;
 use crate::sim::world::FrameEffects;
 
 /// A map-placed lamp's Unlimbo centres a glow on GetCoords
@@ -308,7 +309,33 @@ fn an_anims_glow_outlives_it_in_stock_but_not_under_ares() {
             .unwrap();
         assert_eq!(glows(&sim, &rules), [([-30, 135], "GLOW")], "ares {ares}");
 
-        sim.destroy_anim(anim, &rules);
+        destroy_anim(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            anim,
+            &rules,
+        );
         sim.alpha_shapes.purge_disabled();
         assert_eq!(glows(&sim, &rules).len(), usize::from(!ares), "ares {ares}");
     }

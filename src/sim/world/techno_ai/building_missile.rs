@@ -31,12 +31,15 @@
 
 use super::ObjectAiCtx;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::flh::Flh;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::building_construction::BuildingBodyMode;
 use crate::sim::combat::fire_coord::{self, FireSource, fire_coordinate};
 use crate::sim::combat::{FiredBullet, TargetKind, admit_fired_bullet};
 use crate::sim::components::AnimClassSpawnDescriptor;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
@@ -44,14 +47,26 @@ use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::ground_pose::object_distance_to;
+use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::projectile::{
     ProjectileCoord, ProjectilePayload, ProjectileTarget, cell_ground_coord,
 };
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::{SimSoundEvent, Simulation};
 use crate::util::native_x87::NativeF64Bits;
 
@@ -108,7 +123,30 @@ pub(super) fn mission_missile(
             entity.begin_building_body(BuildingBodyMode::Active, now);
             entity.mission.set_handler_state(1);
         }
-        warning = spawn_warning(sim, rules, id);
+        warning = spawn_warning(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            rules,
+            id,
+        );
     }
     match status {
         0..=2 => {
@@ -370,7 +408,31 @@ fn emp_cannon(
             )
             .coord;
             if let Some(ball) = ball {
-                spawn_anim(sim, rules, &ball, flh, false);
+                spawn_anim(
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &mut sim.resolved_terrain,
+                    &sim.shared_cell_dummy,
+                    &mut sim.overlay_grid,
+                    &mut sim.smudge_grid,
+                    &mut sim.dirty_cells,
+                    &mut sim.alpha_shapes,
+                    rules,
+                    &ball,
+                    flh,
+                    false,
+                );
             }
             if let Some(entity) = sim.substrate.entities.get_mut(id) {
                 entity.mission.set_handler_state(2);
@@ -849,24 +911,67 @@ fn emp_shot(sim: &mut Simulation, rules: &RuleSet, id: u64, cell: (u16, u16)) ->
 /// (`0x0044CA74`) until status 2 hands it to the missile and clears the field
 /// (`0x0044CB04..0x0044CB14`); both run in one visit, so VERA passes it on.
 fn spawn_warning(
-    sim: &mut Simulation,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     id: u64,
 ) -> Option<crate::sim::anim_class::AnimId> {
-    let owner = sim.substrate.entities.get(id)?.owner();
-    let (rx, ry) = nuke_target(&sim.substrate.entities, &sim.houses, id)?;
-    let coord = cell_ground_coord(sim.resolved_terrain.as_ref(), rx, ry);
+    let owner = substrate.entities.get(id)?.owner();
+    let (rx, ry) = nuke_target(&substrate.entities, houses, id)?;
+    let coord = cell_ground_coord(resolved_terrain.as_ref(), rx, ry);
     // Ares hook 44C9FF (10036750): the firing type's `Nuke.PsiWarning`;
     // none skips the warning (0x0044CA7A).
     let warning = if rules.ares() {
-        firing_nuke(&sim.substrate.entities, rules, id)?
+        firing_nuke(&substrate.entities, rules, id)?
             .psi_warning
             .clone()?
     } else {
         WARNING_ANIM.to_owned()
     };
-    let anim = spawn_anim(sim, rules, &warning, coord, true)?;
-    sim.substrate.set_anim_owner_house(anim, owner);
+    let anim = spawn_anim(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        rules,
+        &warning,
+        coord,
+        true,
+    )?;
+    substrate.set_anim_owner_house(anim, owner);
     Some(anim)
 }
 
@@ -1006,7 +1111,33 @@ fn launch_missile(
     } else {
         Some(rules.general.nuke_take_off.clone())
     };
-    if let Some(anim) = take_off.and_then(|name| spawn_anim(sim, rules, &name, origin, false)) {
+    if let Some(anim) = take_off.and_then(|name| {
+        spawn_anim(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            rules,
+            &name,
+            origin,
+            false,
+        )
+    }) {
         let unset = if rules.ares() {
             sim.substrate
                 .anims
@@ -1046,7 +1177,25 @@ fn firing_nuke<'r>(
 /// `AnimClass::AnimClass @ 0x00421EA0` with (delay 0, loop 1, flags 0x600,
 /// ZAdjust 0, not reversed) at `coord`; `hidden` is the producer's `+0x19D`.
 fn spawn_anim(
-    sim: &mut Simulation,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     name: &str,
     coord: ProjectileCoord,
@@ -1061,7 +1210,7 @@ fn spawn_anim(
         y: coord.y,
         z: coord.z,
     };
-    let type_name = sim.interner.intern(&name.to_ascii_uppercase());
+    let type_name = interner.intern(&name.to_ascii_uppercase());
     let (rx, ry, sub_x, sub_y, z) = world.to_cell_sub_z();
     let descriptor = AnimClassSpawnDescriptor {
         delay: 0,
@@ -1075,7 +1224,30 @@ fn spawn_anim(
         },
         ..AnimClassSpawnDescriptor::new(type_name, rx, ry, sub_x, sub_y, z)
     };
-    match sim.spawn_anim_at_world(rules, descriptor, world) {
+    match spawn_anim_at_world(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        rules,
+        descriptor,
+        world,
+    ) {
         Ok(anim) => Some(anim),
         Err(error) => {
             log::debug!("nuclear silo anim [{name}] did not construct: {error}");

@@ -13,6 +13,7 @@ use super::lifecycle::UninitContext;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimWorldCoord;
+use crate::sim::anim_class::spawn_named_anim;
 use crate::sim::components::DriveCoord;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::StringInterner;
@@ -181,7 +182,26 @@ impl RocketHost for RocketProcessHost<'_> {
     }
     fn anim(&mut self, name: &str, coord: [i32; 3], delay: i32, z_adjust: i32) {
         let [x, y, z] = coord;
-        self.sim.spawn_named_anim(
+        spawn_named_anim(
+            self.sim.object_placement_scope_depth(),
+            &mut self.sim.substrate,
+            &mut self.sim.interner,
+            &mut self.sim.terrain_objects,
+            &self.sim.ore_growth_config,
+            &mut self.sim.ore_growth_state,
+            &self.sim.session,
+            &mut self.sim.scenario_rng,
+            &mut self.sim.native_unique_ids,
+            &mut self.sim.lifecycle_test_events,
+            &mut self.sim.sound_events,
+            &mut self.sim.projectiles,
+            &mut self.sim.waves,
+            &mut self.sim.resolved_terrain,
+            &self.sim.shared_cell_dummy,
+            &mut self.sim.overlay_grid,
+            &mut self.sim.smudge_grid,
+            &mut self.sim.dirty_cells,
+            &mut self.sim.alpha_shapes,
             self.rules,
             name,
             AnimWorldCoord { x, y, z },
@@ -242,7 +262,31 @@ impl RocketHost for RocketProcessHost<'_> {
             coordinate,
             false,
         ) {
-            super::damage_consequences::admit_explosion_effect(self.sim, self.rules, effect);
+            super::damage_consequences::admit_explosion_effect(
+                self.sim.object_placement_scope_depth(),
+                &mut self.sim.substrate,
+                &mut self.sim.interner,
+                &mut self.sim.terrain_objects,
+                &self.sim.ore_growth_config,
+                &mut self.sim.ore_growth_state,
+                &self.sim.session,
+                &mut self.sim.scenario_rng,
+                &mut self.sim.native_unique_ids,
+                &mut self.sim.lifecycle_test_events,
+                &mut self.sim.sound_events,
+                &mut self.sim.projectiles,
+                &mut self.sim.waves,
+                &mut self.sim.houses,
+                &self.sim.effect_anims,
+                &mut self.sim.resolved_terrain,
+                &self.sim.shared_cell_dummy,
+                &mut self.sim.overlay_grid,
+                &mut self.sim.smudge_grid,
+                &mut self.sim.dirty_cells,
+                &mut self.sim.alpha_shapes,
+                self.rules,
+                effect,
+            );
         }
     }
     fn combat_light(&mut self, damage: i32, warhead: &str, coord: [i32; 3]) {

@@ -39,14 +39,39 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::TechnoTypeReference;
 use crate::sim::anim_class::AnimId;
 use crate::sim::anim_class::anim_owner_coords;
+use crate::sim::anim_class::destroy_anim_with_context;
+use crate::sim::anim_class::spawn_anim_at_world;
+use crate::sim::building_upgrades::BuildingUpgradeArtNames;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::ext_modules::ExtModules;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::ExpiryListeners;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// A pending reversion of a timed conversion.
@@ -263,92 +288,260 @@ pub fn ext_module_image(ext_modules: &ExtModules, id: u64) -> Option<&str> {
     ext_modules.held.images.get(&id).map(String::as_str)
 }
 
-impl Simulation {
-    /// The module phase's kept animations, in attach order: one whose time
-    /// is up or whose object left the game is destroyed and dropped; one
-    /// whose object is in limbo or fully cloaked is destroyed and kept; one
-    /// that is gone or no longer the object's while it shows is made again.
-    pub(super) fn maintain_ext_module_anims(&mut self, rules: &RuleSet) {
-        if self.ext_modules.held.anims.is_empty() {
-            return;
-        }
-        let frame = self.session.binary_frame();
-        let mut held = std::mem::take(&mut self.ext_modules.held.anims);
-        held.retain_mut(|kept| {
-            let entity = self.substrate.entities.get(kept.object);
-            let gone = kept.until.is_some_and(|until| until <= frame)
-                || entity.is_none_or(|entity| !entity.lifecycle.object_alive());
-            let hidden = entity.is_some_and(held_anim_hidden);
-            let live = kept.anim.filter(|&anim| {
-                self.substrate
-                    .anims
-                    .get(anim)
-                    .is_some_and(|live| live.owner_entity() == Some(kept.object))
-            });
-            if gone || hidden {
-                if let Some(anim) = live {
-                    self.destroy_anim_with_context(anim, rules);
-                }
-                kept.anim = None;
-                return !gone;
-            }
-            if live.is_none() {
-                kept.anim = self.spawn_attached_anim(rules, kept.object, kept.anim_type, true);
-            }
-            true
+/// The module phase's kept animations, in attach order: one whose time
+/// is up or whose object left the game is destroyed and dropped; one
+/// whose object is in limbo or fully cloaked is destroyed and kept; one
+/// that is gone or no longer the object's while it shows is made again.
+pub(super) fn maintain_ext_module_anims(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    ext_modules: &mut ExtModules,
+    rules: &RuleSet,
+) {
+    if ext_modules.held.anims.is_empty() {
+        return;
+    }
+    let frame = session.binary_frame();
+    let mut held = std::mem::take(&mut ext_modules.held.anims);
+    held.retain_mut(|kept| {
+        let entity = substrate.entities.get(kept.object);
+        let gone = kept.until.is_some_and(|until| until <= frame)
+            || entity.is_none_or(|entity| !entity.lifecycle.object_alive());
+        let hidden = entity.is_some_and(held_anim_hidden);
+        let live = kept.anim.filter(|&anim| {
+            substrate
+                .anims
+                .get(anim)
+                .is_some_and(|live| live.owner_entity() == Some(kept.object))
         });
-        self.ext_modules.held.anims = held;
-    }
+        if gone || hidden {
+            if let Some(anim) = live {
+                destroy_anim_with_context(
+                    object_placement_scope_depth,
+                    substrate,
+                    interner,
+                    building_upgrade_art_names,
+                    terrain_objects,
+                    ore_growth_config,
+                    ore_growth_state,
+                    session,
+                    rng,
+                    native_unique_ids_slot,
+                    fog,
+                    lifecycle_test_events,
+                    sounds,
+                    projectiles,
+                    waves,
+                    expiry_listeners,
+                    resolved_terrain,
+                    shared_cell_dummy,
+                    overlay_grid,
+                    smudge_grid_slot,
+                    dirty_cells,
+                    power_states,
+                    alpha_shapes,
+                    anim,
+                    rules,
+                );
+            }
+            kept.anim = None;
+            return !gone;
+        }
+        if live.is_none() {
+            kept.anim = spawn_attached_anim(
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                terrain_objects,
+                ore_growth_config,
+                ore_growth_state,
+                session,
+                rng,
+                native_unique_ids_slot,
+                lifecycle_test_events,
+                sounds,
+                projectiles,
+                waves,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlay_grid,
+                smudge_grid_slot,
+                dirty_cells,
+                alpha_shapes,
+                rules,
+                kept.object,
+                kept.anim_type,
+                true,
+            );
+        }
+        true
+    });
+    ext_modules.held.anims = held;
+}
 
-    /// One pass (or held loops) of AnimType `anim_type` (its array index) attached to
-    /// `object` as team script action 51 (`0x006EF610`) attaches one: delay
-    /// 0, the type's loops, draw flags `0x600`, at the object's GetCoords.
-    /// `None` for an object not on the map or an animation that does not
-    /// construct.
-    pub(super) fn spawn_attached_anim(
-        &mut self,
-        rules: &RuleSet,
-        object: u64,
-        anim_type: i32,
-        hold: bool,
-    ) -> Option<AnimId> {
-        let type_name = rules.anim_type_runtime_key_by_index(anim_type)?;
-        let placed =
-            self.substrate.entities.get(object).is_some_and(|entity| {
-                entity.lifecycle.object_alive() && !entity.lifecycle.in_limbo()
-            });
-        let world = placed
-            .then(|| {
-                anim_owner_coords(
-                    &self.substrate.entities,
-                    &self.terrain_objects,
-                    self.resolved_terrain.as_ref(),
-                    object,
-                )
-            })
-            .flatten()?;
-        let type_id = self.interner.intern(&type_name);
-        let (rx, ry, sub_x, sub_y, level) = world.to_cell_sub_z();
-        let descriptor = crate::sim::components::AnimClassSpawnDescriptor {
-            loop_count: 1,
-            draw_flags: 0x600,
-            owner: Some(object),
-            ..crate::sim::components::AnimClassSpawnDescriptor::new(
-                type_id, rx, ry, sub_x, sub_y, level,
+/// One pass (or held loops) of AnimType `anim_type` (its array index) attached to
+/// `object` as team script action 51 (`0x006EF610`) attaches one: delay
+/// 0, the type's loops, draw flags `0x600`, at the object's GetCoords.
+/// `None` for an object not on the map or an animation that does not
+/// construct.
+pub(super) fn spawn_attached_anim(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    object: u64,
+    anim_type: i32,
+    hold: bool,
+) -> Option<AnimId> {
+    let type_name = rules.anim_type_runtime_key_by_index(anim_type)?;
+    let placed = substrate
+        .entities
+        .get(object)
+        .is_some_and(|entity| entity.lifecycle.object_alive() && !entity.lifecycle.in_limbo());
+    let world = placed
+        .then(|| {
+            anim_owner_coords(
+                &substrate.entities,
+                &*terrain_objects,
+                resolved_terrain.as_ref(),
+                object,
             )
-        };
-        let anim = self.spawn_anim_at_world(rules, descriptor, world).ok()?;
-        if hold && let Some(live) = self.substrate.anims.get_mut(anim) {
-            live.hold_loops();
-        }
-        Some(anim)
+        })
+        .flatten()?;
+    let type_id = interner.intern(&type_name);
+    let (rx, ry, sub_x, sub_y, level) = world.to_cell_sub_z();
+    let descriptor = crate::sim::components::AnimClassSpawnDescriptor {
+        loop_count: 1,
+        draw_flags: 0x600,
+        owner: Some(object),
+        ..crate::sim::components::AnimClassSpawnDescriptor::new(
+            type_id, rx, ry, sub_x, sub_y, level,
+        )
+    };
+    let anim = spawn_anim_at_world(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        rules,
+        descriptor,
+        world,
+    )
+    .ok()?;
+    if hold && let Some(live) = substrate.anims.get_mut(anim) {
+        live.hold_loops();
     }
+    Some(anim)
+}
 
-    /// Destroys a module-kept animation the engine has not destroyed yet.
-    pub(super) fn destroy_held_anim(&mut self, anim: AnimId, rules: &RuleSet) {
-        if self.substrate.anims.get(anim).is_some() {
-            self.destroy_anim_with_context(anim, rules);
-        }
+/// Destroys a module-kept animation the engine has not destroyed yet.
+pub(super) fn destroy_held_anim(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    anim: AnimId,
+    rules: &RuleSet,
+) {
+    if substrate.anims.get(anim).is_some() {
+        destroy_anim_with_context(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            building_upgrade_art_names,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            fog,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            expiry_listeners,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            power_states,
+            alpha_shapes,
+            anim,
+            rules,
+        );
     }
 }
 

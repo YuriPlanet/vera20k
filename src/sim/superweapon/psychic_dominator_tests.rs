@@ -214,8 +214,31 @@ fn retail_process_steps_match_native() {
             _ => Some("PDFXCLD"),
         }
         .map(|kind| {
-            let anim = super::spawn_super_anim(&mut sim, &rules, kind, [8576, 11392, 0])
-                .expect("bound anim");
+            let anim = super::spawn_super_anim(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &mut sim.alpha_shapes,
+                &rules,
+                kind,
+                [8576, 11392, 0],
+            )
+            .expect("bound anim");
             sim.substrate
                 .anims
                 .get_mut(anim)
@@ -332,7 +355,33 @@ fn retail_start_matches_native() {
         let lighting_before = global_lighting_events(&sim);
 
         assert!(super::psychic_dominator::launch(
-            &mut sim, &rules, americans, sw_type, cell
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &mut sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.lighting_sources,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.super_weapons,
+            &sim.lightning_storm,
+            &mut sim.psychic_dominator,
+            &mut sim.alpha_shapes,
+            &rules,
+            americans,
+            sw_type,
+            cell
         ));
 
         let state = *sim.psychic_dominator;

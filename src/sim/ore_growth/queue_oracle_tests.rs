@@ -11,6 +11,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::{CellListInsertion, OccupancyGrid};
 use crate::sim::tiberium::{ReduceTiberiumContext, reduce_tiberium};
+use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -634,32 +635,22 @@ fn compare_case(row: &Value) {
             }
             "growth_processor" => {
                 constructors
-                    .process_native_growth_for_type_with_placement(
-                        receiver,
-                        &rules,
-                        &registry,
-                        &mut FrameEffects::default(),
-                    )
+                    .process_native_growth_for_type_with_placement(receiver, &rules, &registry)
                     .unwrap();
             }
             "spread_processor" => {
                 constructors
-                    .process_native_spread_for_type_with_placement(
-                        receiver,
-                        &rules,
-                        &registry,
-                        &mut FrameEffects::default(),
-                    )
+                    .process_native_spread_for_type_with_placement(receiver, &rules, &registry)
                     .unwrap();
             }
             "spread_driver" | "growth_then_spread_driver" => {
                 if input["entry"] == "growth_then_spread_driver" {
                     constructors
-                        .tick_native_growth_driver(&rules, &registry, &mut FrameEffects::default())
+                        .tick_native_growth_driver(&rules, &registry)
                         .unwrap();
                 }
                 constructors
-                    .tick_native_spread_driver(&rules, &registry, &mut FrameEffects::default())
+                    .tick_native_spread_driver(&rules, &registry)
                     .unwrap();
             }
             other => panic!("unhandled native entry {other}"),
@@ -1061,12 +1052,8 @@ fn compare_authored_natural_phases(
         }
         actual.session.set_binary_frame_for_test(frame);
         let ((growth, spread), draws) = crate::sim::rng::trace_draws(|| {
-            let growth = actual
-                .tick_native_growth_driver(rules, registry, &mut FrameEffects::default())
-                .unwrap();
-            let spread = actual
-                .tick_native_spread_driver(rules, registry, &mut FrameEffects::default())
-                .unwrap();
+            let growth = actual.tick_native_growth_driver(rules, registry).unwrap();
+            let spread = actual.tick_native_spread_driver(rules, registry).unwrap();
             (growth, spread)
         });
         let changed = actual.overlay_grid.as_mut().unwrap().take_dirty_cells();

@@ -17,6 +17,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::rules::voxel_anim_type::VoxelAnimTypeId;
 use crate::sim::anim_class::AnimWorldCoord;
 use crate::sim::anim_class::bounce_landing_deck_z;
+use crate::sim::anim_class::spawn_named_anim;
 use crate::sim::bounce::BounceOutcome;
 use crate::sim::combat::{
     CombatLightRequest, DamageWriteback, EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags,
@@ -268,7 +269,33 @@ impl Simulation {
                 } else {
                     let kind = rules.voxel_anim_type(type_id);
                     if let Some(name) = kind.bounce_anim.as_deref() {
-                        self.spawn_named_anim(rules, name, anim_coord(old_location), 0, 0x600, 0);
+                        spawn_named_anim(
+                            self.object_placement_scope_depth(),
+                            &mut self.substrate,
+                            &mut self.interner,
+                            &mut self.terrain_objects,
+                            &self.ore_growth_config,
+                            &mut self.ore_growth_state,
+                            &self.session,
+                            &mut self.scenario_rng,
+                            &mut self.native_unique_ids,
+                            &mut self.lifecycle_test_events,
+                            &mut self.sound_events,
+                            &mut self.projectiles,
+                            &mut self.waves,
+                            &mut self.resolved_terrain,
+                            &self.shared_cell_dummy,
+                            &mut self.overlay_grid,
+                            &mut self.smudge_grid,
+                            &mut self.dirty_cells,
+                            &mut self.alpha_shapes,
+                            rules,
+                            name,
+                            anim_coord(old_location),
+                            0,
+                            0x600,
+                            0,
+                        );
                     }
                     // Tiberian Sun's BounceSound= at the same Location, with
                     // or without a BounceAnim=: Firestorm 2.0 VoxelAnimClass
@@ -349,7 +376,26 @@ impl Simulation {
             if kind.is_meteor {
                 //74A035..099: the last SplashList entry at Location+5.
                 if let Some(splash) = rules.combat_damage.splash_list.last() {
-                    self.spawn_named_anim(
+                    spawn_named_anim(
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &mut self.terrain_objects,
+                        &self.ore_growth_config,
+                        &mut self.ore_growth_state,
+                        &self.session,
+                        &mut self.scenario_rng,
+                        &mut self.native_unique_ids,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &mut self.projectiles,
+                        &mut self.waves,
+                        &mut self.resolved_terrain,
+                        &self.shared_cell_dummy,
+                        &mut self.overlay_grid,
+                        &mut self.smudge_grid,
+                        &mut self.dirty_cells,
+                        &mut self.alpha_shapes,
                         rules,
                         splash,
                         AnimWorldCoord {
@@ -363,7 +409,26 @@ impl Simulation {
                 }
                 return false;
             }
-            self.spawn_named_anim(
+            spawn_named_anim(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
                 rules,
                 &rules.general.wake.name,
                 anim_coord(location),
@@ -372,7 +437,26 @@ impl Simulation {
                 0,
             );
             if let Some(splash) = rules.combat_damage.splash_list.first() {
-                self.spawn_named_anim(
+                spawn_named_anim(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    &mut self.overlay_grid,
+                    &mut self.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
                     rules,
                     splash,
                     AnimWorldCoord {
@@ -452,14 +536,14 @@ impl Simulation {
                         (impact.y / 256).wrapping_add(dy) as u16,
                     )
                 });
-                ore = self.voxel_anim_place_tiberium(rules, &ring, effects);
+                ore = self.voxel_anim_place_tiberium(rules, &ring);
             }
         } else if kind.is_tiberium
             && !above
             && let Some(cell) = Self::map_coord_cell(&self.resolved_terrain, impact.x, impact.y)
         {
             //74A5B6..6F7: ore in the impact cell (565730).
-            ore = self.voxel_anim_place_tiberium(rules, &[cell], effects);
+            ore = self.voxel_anim_place_tiberium(rules, &[cell]);
         }
         if let Err(error) = ore {
             log::warn!("voxel debris {id} expired without placing its ore: {error}");
@@ -479,7 +563,33 @@ impl Simulation {
         let Some(expire) = kind.expire_anim.as_deref() else {
             return false;
         };
-        self.spawn_named_anim(rules, expire, anim_coord(impact), 0, 0x2600, -30);
+        spawn_named_anim(
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.resolved_terrain,
+            &self.shared_cell_dummy,
+            &mut self.overlay_grid,
+            &mut self.smudge_grid,
+            &mut self.dirty_cells,
+            &mut self.alpha_shapes,
+            rules,
+            expire,
+            anim_coord(impact),
+            0,
+            0x2600,
+            -30,
+        );
         let Some(warhead) = kind.warhead.as_deref().and_then(|name| rules.warhead(name)) else {
             return false;
         };
@@ -522,7 +632,6 @@ impl Simulation {
         &mut self,
         rules: &RuleSet,
         cells: &[(u16, u16)],
-        effects: &mut FrameEffects<'_>,
     ) -> Result<(), RuntimeOverlayError> {
         use crate::sim::tiberium::{NewTiberiumAdmission, TiberiumPlacementObjectContext};
 
@@ -560,9 +669,9 @@ impl Simulation {
             else {
                 continue;
             };
-            if let Some(placement) = crate::sim::tiberium::place_new_tiberium(
-                self, rules, registry, cell, type_id, 0, effects,
-            )? {
+            if let Some(placement) =
+                crate::sim::tiberium::place_new_tiberium(self, rules, registry, cell, type_id, 0)?
+            {
                 placed.push(placement.cell());
             }
         }

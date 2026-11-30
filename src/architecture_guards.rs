@@ -699,8 +699,9 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/capture_manager.rs", 2),
                 ("sim/combat/destruction_effects.rs", 2),
                 ("sim/combat/parasite.rs", 3),
+                ("sim/combat/receiver_death.rs", 1),
                 ("sim/combat/techno_death.rs", 2),
-                ("sim/combat/world_receiver.rs", 3),
+                ("sim/combat/world_receiver.rs", 2),
                 // Campaign Money crates (0x004824A7): mode 0 only, where it
                 // reads the House's own control flags.
                 ("sim/crates/pickup.rs", 2),
@@ -1534,7 +1535,7 @@ const MAX_PASS_OWNERS: usize = 24;
 /// data what it wants done to what it does not own, and that owner applies it
 /// afterwards), callback given its owners or pin narrowed takes functions off
 /// this count, which only falls.
-const KNOT_COUNT: usize = 1_472;
+const KNOT_COUNT: usize = 1_326;
 
 /// A function in the production sim sources that takes the world: `&self` or
 /// `&mut self` of `Simulation`, a `Simulation` parameter, or a method of a

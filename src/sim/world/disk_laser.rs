@@ -13,6 +13,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimWorldCoord;
+use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::combat::TargetKind;
 use crate::sim::combat::fire_coord::{FireSource, effect_target_coordinate, fire_coordinate};
 use crate::sim::combat::laser::{LaserColor, construct};
@@ -470,7 +471,30 @@ impl Simulation {
                                 anim, rx, ry, sub_x, sub_y, level,
                             )
                         };
-                        if let Err(error) = self.spawn_anim_at_world(rules, descriptor, coord) {
+                        if let Err(error) = spawn_anim_at_world(
+                            self.object_placement_scope_depth(),
+                            &mut self.substrate,
+                            &mut self.interner,
+                            &mut self.terrain_objects,
+                            &self.ore_growth_config,
+                            &mut self.ore_growth_state,
+                            &self.session,
+                            &mut self.scenario_rng,
+                            &mut self.native_unique_ids,
+                            &mut self.lifecycle_test_events,
+                            &mut self.sound_events,
+                            &mut self.projectiles,
+                            &mut self.waves,
+                            &mut self.resolved_terrain,
+                            &self.shared_cell_dummy,
+                            &mut self.overlay_grid,
+                            &mut self.smudge_grid,
+                            &mut self.dirty_cells,
+                            &mut self.alpha_shapes,
+                            rules,
+                            descriptor,
+                            coord,
+                        ) {
                             log::debug!("disk laser anim did not construct: {error}");
                         }
                     }

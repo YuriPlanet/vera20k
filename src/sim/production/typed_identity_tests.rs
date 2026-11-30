@@ -4,6 +4,8 @@
 use super::*;
 use crate::map::entities::EntityCategory;
 use crate::rules::{ini_parser::IniFile, object_type::ObjectCategory, ruleset::RuleSet};
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::anim_class::spawn_anim_object;
 use crate::sim::command::{
     Command, CommandEnvelope, PlaceRecord, ProductionEvent, ProductionRecord,
 };
@@ -777,20 +779,37 @@ fn name_only_compatibility_and_shared_creators_keep_their_native_type_families()
     // An ordinary Anim constructor plus its producer's SetOwnerHouse prior,
     // then normal frame AI; no direct MakeInfantry leaf call or completed flag.
     let anim_type = runtime.simulation.interner.intern("CHANGE");
-    let anim = runtime
-        .simulation
-        .spawn_anim_object(
-            &runtime.resources.rules,
-            crate::sim::components::AnimClassSpawnDescriptor::new(
-                anim_type,
-                26,
-                26,
-                crate::util::fixed_math::SIM_HALF,
-                crate::util::fixed_math::SIM_HALF,
-                0,
-            ),
-        )
-        .unwrap();
+    let anim = spawn_anim_object(
+        runtime.simulation.object_placement_scope_depth(),
+        &mut runtime.simulation.substrate,
+        &mut runtime.simulation.interner,
+        &mut runtime.simulation.terrain_objects,
+        &runtime.simulation.ore_growth_config,
+        &mut runtime.simulation.ore_growth_state,
+        &runtime.simulation.session,
+        &mut runtime.simulation.scenario_rng,
+        &mut runtime.simulation.native_unique_ids,
+        &mut runtime.simulation.lifecycle_test_events,
+        &mut runtime.simulation.sound_events,
+        &mut runtime.simulation.projectiles,
+        &mut runtime.simulation.waves,
+        &mut runtime.simulation.resolved_terrain,
+        &runtime.simulation.shared_cell_dummy,
+        &mut runtime.simulation.overlay_grid,
+        &mut runtime.simulation.smudge_grid,
+        &mut runtime.simulation.dirty_cells,
+        &mut runtime.simulation.alpha_shapes,
+        &runtime.resources.rules,
+        crate::sim::components::AnimClassSpawnDescriptor::new(
+            anim_type,
+            26,
+            26,
+            crate::util::fixed_math::SIM_HALF,
+            crate::util::fixed_math::SIM_HALF,
+            0,
+        ),
+    )
+    .unwrap();
     assert!(
         runtime
             .simulation

@@ -120,26 +120,44 @@
 use serde::{Deserialize, Serialize};
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::warhead_type::WarheadType;
 use crate::sim::anim_class::AnimWorldCoord;
 use crate::sim::anim_class::anim_owner_coords;
+use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::combat::building_death_announcement;
 use crate::sim::combat::in_range::assign_target_fire_teardown;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::module_target_before;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::production::unit_in_contact_war_factory;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::radar_jammer::remove_radar_jammer;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::superweapon::AresChronoWarps;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
 use crate::sim::world::cost_of;
 use crate::sim::world::dispatch_unit_lost_events;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::object_deselect;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
@@ -913,7 +931,31 @@ impl Simulation {
             && let Some(warp_away) = warp_away
         {
             let location = location_coord(entity);
-            self.spawn_once_anim(warp_away, location, None, rules);
+            spawn_once_anim(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                warp_away,
+                location,
+                None,
+                rules,
+            );
         }
         // 0x0071A917..0x0071A978: a Trainable attacker gains
         // `VeterancyStruct::Add(ownerCost, targetCost)` here, and again in
@@ -1487,33 +1529,111 @@ impl Simulation {
         z_adjust: Option<i32>,
         rules: &RuleSet,
     ) {
-        if anim_name.is_empty() {
+        spawn_once_anim(
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.resolved_terrain,
+            &self.shared_cell_dummy,
+            &mut self.overlay_grid,
+            &mut self.smudge_grid,
+            &mut self.dirty_cells,
+            &mut self.alpha_shapes,
+            anim_name,
+            coord,
+            z_adjust,
+            rules,
+        )
+    }
+}
+
+/// `AnimClass(type, coord, 0, 1, 0x600, 0, 0)`, then the ZAdjust store
+/// when given: WarpAway, the Temporal sparkles and KillOccupants' assault
+/// anim (`passenger::garrison_eject::kill_building_occupants`).
+pub(crate) fn spawn_once_anim(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    anim_name: &str,
+    coord: AnimWorldCoord,
+    z_adjust: Option<i32>,
+    rules: &RuleSet,
+) {
+    if anim_name.is_empty() {
+        return;
+    }
+    let type_id = interner.intern(anim_name);
+    let (rx, ry, sub_x, sub_y, z) = coord.to_cell_sub_z();
+    let descriptor = crate::sim::components::AnimClassSpawnDescriptor {
+        delay: 0,
+        loop_count: 1,
+        draw_flags: TEMPORAL_ANIM_DRAW_FLAGS,
+        z_adjust: 0,
+        reverse: false,
+        ..crate::sim::components::AnimClassSpawnDescriptor::new(type_id, rx, ry, sub_x, sub_y, z)
+    };
+    let anim = match spawn_anim_at_world(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        rules,
+        descriptor,
+        coord,
+    ) {
+        Ok(anim) => anim,
+        Err(error) => {
+            log::debug!("anim [{anim_name}] did not construct: {error}");
             return;
         }
-        let type_id = self.interner.intern(anim_name);
-        let (rx, ry, sub_x, sub_y, z) = coord.to_cell_sub_z();
-        let descriptor = crate::sim::components::AnimClassSpawnDescriptor {
-            delay: 0,
-            loop_count: 1,
-            draw_flags: TEMPORAL_ANIM_DRAW_FLAGS,
-            z_adjust: 0,
-            reverse: false,
-            ..crate::sim::components::AnimClassSpawnDescriptor::new(
-                type_id, rx, ry, sub_x, sub_y, z,
-            )
-        };
-        let anim = match self.spawn_anim_at_world(rules, descriptor, coord) {
-            Ok(anim) => anim,
-            Err(error) => {
-                log::debug!("anim [{anim_name}] did not construct: {error}");
-                return;
-            }
-        };
-        if let Some(z_adjust) = z_adjust {
-            self.substrate.set_anim_z_adjust(anim, z_adjust);
-        }
+    };
+    if let Some(z_adjust) = z_adjust {
+        substrate.set_anim_z_adjust(anim, z_adjust);
     }
+}
 
+impl Simulation {
     /// Every class AI's prologue (Unit `0x00736204..0x0073635A`, Infantry
     /// `0x0051BADE..0x0051BC17`, Aircraft `0x00414BDB..0x00414D2B`, Building
     /// `0x0043FCF9..0x0043FD26` then `0x004403D4..0x00440573`):
@@ -1559,7 +1679,29 @@ impl Simulation {
         }
         // Infantry sparkles before its head's Update; the others after.
         if category == EntityCategory::Infantry {
-            self.warp_foot_sparkle(id, rules);
+            warp_foot_sparkle(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                id,
+                rules,
+            );
         }
         if let Some(head) = self
             .substrate
@@ -1570,7 +1712,29 @@ impl Simulation {
             self.temporal_update_head(head, rules, registry, &mut ctx.effects);
         }
         if matches!(category, EntityCategory::Unit | EntityCategory::Aircraft) {
-            self.warp_foot_sparkle(id, rules);
+            warp_foot_sparkle(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                id,
+                rules,
+            );
         }
         if category != EntityCategory::Structure
             && self.substrate.entities.get(id).is_some_and(|entity| {
@@ -1612,7 +1776,29 @@ impl Simulation {
             return false;
         }
         if category == EntityCategory::Structure {
-            self.temporal_building_sparkle(id, rules);
+            temporal_building_sparkle(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                id,
+                rules,
+            );
         }
         // Frozen: TarCom drops, and a Foot with a NavCom calls
         // `Set_Destination(0, 1)` (Unit `0x00736321..0x0073634D`, Infantry
@@ -1647,69 +1833,181 @@ impl Simulation {
         }
         true
     }
+}
 
-    /// A Foot's `ChronoSparkle1=` every 24th frame while BeingWarpedOut or
-    /// WarpingIn (`+0x270 || +0x271`): 0x78 leptons east and south of a Unit's
-    /// or an infantryman's Location, at an Aircraft's own Location (its
-    /// constructor row copies the Location unshifted, `0x00414C38..0x00414C60`).
-    fn warp_foot_sparkle(&mut self, id: u64, rules: &RuleSet) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        if !(entity.is_warped_out() || entity.is_warping_in())
-            || !sparkle_frame(self.session.binary_frame(), 0)
-        {
-            return;
-        }
-        let offset = if entity.category() == EntityCategory::Aircraft {
-            0
-        } else {
-            SPARKLE_OFFSET_LEPTONS
-        };
-        let location = location_coord(entity);
-        let coord = AnimWorldCoord {
-            x: location.x.wrapping_add(offset),
-            y: location.y.wrapping_add(offset),
-            z: location.z,
-        };
-        self.spawn_once_anim(&rules.general.chrono_sparkle1.name, coord, None, rules);
+/// A Foot's `ChronoSparkle1=` every 24th frame while BeingWarpedOut or
+/// WarpingIn (`+0x270 || +0x271`): 0x78 leptons east and south of a Unit's
+/// or an infantryman's Location, at an Aircraft's own Location (its
+/// constructor row copies the Location unshifted, `0x00414C38..0x00414C60`).
+fn warp_foot_sparkle(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    if !(entity.is_warped_out() || entity.is_warping_in())
+        || !sparkle_frame(session.binary_frame(), 0)
+    {
+        return;
     }
+    let offset = if entity.category() == EntityCategory::Aircraft {
+        0
+    } else {
+        SPARKLE_OFFSET_LEPTONS
+    };
+    let location = location_coord(entity);
+    let coord = AnimWorldCoord {
+        x: location.x.wrapping_add(offset),
+        y: location.y.wrapping_add(offset),
+        z: location.z,
+    };
+    spawn_once_anim(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        &rules.general.chrono_sparkle1.name,
+        coord,
+        None,
+        rules,
+    );
+}
 
-    /// A frozen building's sparkle (`0x004403D4..0x0044055D`): a type with
-    /// `MaxNumberOccupants=` sparkles at each port `i` on frames where
-    /// `(frame + i) % 24 == 0`, at its `vtable+0xAC` coordinate plus
-    /// `IsometricPixelToWorld(MuzzleFlash<i>)` with ZAdjust -200; any other
-    /// building sparkles at its Location every 24th frame.
-    fn temporal_building_sparkle(&mut self, id: u64, rules: &RuleSet) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let Some(object) = self.object_type(entity.type_ref(), rules) else {
-            return;
-        };
-        let frame = self.session.binary_frame();
-        let location = location_coord(entity);
-        let name = &rules.general.chrono_sparkle1.name;
-        let ports = object.max_number_occupants;
-        if ports == 0 {
-            if sparkle_frame(frame, 0) {
-                self.spawn_once_anim(name, location, None, rules);
-            }
-            return;
-        }
-        for port in 0..ports {
-            if !sparkle_frame(frame, port) {
-                continue;
-            }
-            if let Some(coord) = occupant_port_coord(
-                &self.substrate.entities,
-                &self.interner,
-                id,
-                port as usize,
+/// A frozen building's sparkle (`0x004403D4..0x0044055D`): a type with
+/// `MaxNumberOccupants=` sparkles at each port `i` on frames where
+/// `(frame + i) % 24 == 0`, at its `vtable+0xAC` coordinate plus
+/// `IsometricPixelToWorld(MuzzleFlash<i>)` with ZAdjust -200; any other
+/// building sparkles at its Location every 24th frame.
+fn temporal_building_sparkle(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    let frame = session.binary_frame();
+    let location = location_coord(entity);
+    let name = &rules.general.chrono_sparkle1.name;
+    let ports = object.max_number_occupants;
+    if ports == 0 {
+        if sparkle_frame(frame, 0) {
+            spawn_once_anim(
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                terrain_objects,
+                ore_growth_config,
+                ore_growth_state,
+                session,
+                rng,
+                native_unique_ids_slot,
+                lifecycle_test_events,
+                sounds,
+                projectiles,
+                waves,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlay_grid,
+                smudge_grid_slot,
+                dirty_cells,
+                alpha_shapes,
+                name,
+                location,
+                None,
                 rules,
-            ) {
-                self.spawn_once_anim(name, coord, Some(PORT_ANIM_Z_ADJUST), rules);
-            }
+            );
+        }
+        return;
+    }
+    for port in 0..ports {
+        if !sparkle_frame(frame, port) {
+            continue;
+        }
+        if let Some(coord) =
+            occupant_port_coord(&substrate.entities, &*interner, id, port as usize, rules)
+        {
+            spawn_once_anim(
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                terrain_objects,
+                ore_growth_config,
+                ore_growth_state,
+                session,
+                rng,
+                native_unique_ids_slot,
+                lifecycle_test_events,
+                sounds,
+                projectiles,
+                waves,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlay_grid,
+                smudge_grid_slot,
+                dirty_cells,
+                alpha_shapes,
+                name,
+                coord,
+                Some(PORT_ANIM_Z_ADJUST),
+                rules,
+            );
         }
     }
 }

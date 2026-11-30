@@ -1875,9 +1875,38 @@ mod building_anim_slot_hash_tests {
     fn retained_slot_identity_flag_and_runtime_change_hash() {
         let (mut sim, rules, id) = crate::sim::building_art::slot_test_fixture();
         let empty = sim.state_hash();
-        let anim = sim
-            .set_building_anim_slot(id, 3, false, false, 0, &rules)
-            .unwrap();
+        let anim = crate::sim::building_art::set_building_anim_slot(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            id,
+            3,
+            false,
+            false,
+            0,
+            &rules,
+        )
+        .unwrap();
         let present = sim.state_hash();
         assert_ne!(empty, present);
         sim.substrate

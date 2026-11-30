@@ -43,19 +43,40 @@
 
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::SuperWeaponType;
+use crate::sim::anim_class::EffectAnims;
+use crate::sim::anim_class::spawn_combat_explosion_anim;
 use crate::sim::components::DriveCoord;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::light_sources::LightingSources;
+use crate::sim::light_sources::publish_global_lighting;
 use crate::sim::mission::MissionType;
+use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_runtime_id;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::projectile::ProjectileNukeImpact;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::radar::{RadarEventRequest, RadarEventType};
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::superweapon::SuperWeapons;
+use crate::sim::superweapon::lightning_storm::LightningStorm;
+use crate::sim::superweapon::psychic_dominator::PsychicDominatorState;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 /// The rest of a `NUKE` warhead's impact in `BulletClass::AI`
@@ -69,15 +90,41 @@ use crate::sim::world::{SimSoundEvent, Simulation};
 ///   then holds: `AnimClass::AnimClass @ 0x00421EA0` (`0x00467F2D`) with a
 ///   combat explosion's arguments (delay 0, one loop, draw flags `0x2600`,
 ///   z-adjust `0x0048ACE0`'s -15, not reversed).
-pub(crate) fn impact(sim: &mut Simulation, rules: &RuleSet, impact: ProjectileNukeImpact) {
-    let Some(location) = sim
-        .projectiles
+pub(crate) fn impact(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut crate::sim::intern::StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &mut ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    effect_anims: &EffectAnims,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    lightning_storm: &LightningStorm,
+    psychic_dominator: &PsychicDominatorState,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    impact: ProjectileNukeImpact,
+) {
+    let Some(location) = projectiles
         .get(impact.projectile_id())
         .map(|bullet| bullet.position())
     else {
         return;
     };
-    let frame = sim.session.binary_frame() as i32;
+    let frame = session.binary_frame() as i32;
     let cell = |leptons: i32| (leptons / 256) as i16 as u16;
     let radar = RadarEventRequest::new(
         RadarEventType::ImpactSilent,
@@ -91,66 +138,162 @@ pub(crate) fn impact(sim: &mut Simulation, rules: &RuleSet, impact: ProjectileNu
         && let Some(ball) = impact.ares()
     {
         if ball.radar {
-            sim.sound_events.emit(SimSoundEvent::RadarEvent { radar });
+            sounds.emit(SimSoundEvent::RadarEvent { radar });
         }
         if let Some(duration) = ball.flash {
-            sim.session
-                .lighting_mut()
-                .start_nuke_flash_for(frame, duration);
+            session.lighting_mut().start_nuke_flash_for(frame, duration);
             // SWTypeExt::ChangeLighting(NukeSW): the type's Light.* overrides.
             {
                 let light = ball
                     .nuke_sw
-                    .and_then(|sw| rules.super_weapon_metadata(sim.interner.resolve(sw)))
+                    .and_then(|sw| rules.super_weapon_metadata(interner.resolve(sw)))
                     .map(|metadata| metadata.launch().lighting());
-                sim.session.lighting_mut().select_ares(
+                session.lighting_mut().select_ares(
                     crate::sim::scenario_session::ScenarioLightingProfile::Nuke,
                     light,
                 );
             }
-            sim.publish_global_lighting(crate::sim::light_sources::PaletteUpdate::from_scenario(
-                sim.session.lighting(),
-            ));
+            publish_global_lighting(
+                &*session,
+                &mut *lighting_sources,
+                lightning_storm,
+                psychic_dominator,
+                crate::sim::light_sources::PaletteUpdate::from_scenario(session.lighting()),
+            );
         }
-        let anim = sim
-            .projectiles
+        let anim = projectiles
             .get(impact.projectile_id())
-            .and_then(|bullet| sim.interner.warhead_type(bullet.payload().warhead, rules))
+            .and_then(|bullet| interner.warhead_type(bullet.payload().warhead, rules))
             .and_then(|warhead| warhead.ares_rules())
             .and_then(|ares| ares.combat().pre_impact_anim())
             .map(str::to_owned);
         if let Some(anim) = anim.filter(|_| impact.waits()) {
-            let anim = sim.interner.intern(&anim);
-            await_impact_anim(sim, rules, impact, anim, location);
+            let anim = interner.intern(&anim);
+            await_impact_anim(
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                terrain_objects,
+                ore_growth_config,
+                ore_growth_state,
+                &*session,
+                rng,
+                native_unique_ids_slot,
+                lifecycle_test_events,
+                sounds,
+                projectiles,
+                waves,
+                houses,
+                effect_anims,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlay_grid,
+                smudge_grid_slot,
+                dirty_cells,
+                alpha_shapes,
+                rules,
+                impact,
+                anim,
+                location,
+            );
         }
         return;
     }
-    sim.session.lighting_mut().start_nuke_flash(frame);
+    session.lighting_mut().start_nuke_flash(frame);
     // ScreenNukeFlash53AC39 calls RecalcLighting with alternate flag1.
-    sim.publish_global_lighting(crate::sim::light_sources::PaletteUpdate::from_scenario(
-        sim.session.lighting(),
-    ));
-    sim.sound_events.emit(SimSoundEvent::RadarEvent { radar });
+    publish_global_lighting(
+        &*session,
+        &mut *lighting_sources,
+        lightning_storm,
+        psychic_dominator,
+        crate::sim::light_sources::PaletteUpdate::from_scenario(session.lighting()),
+    );
+    sounds.emit(SimSoundEvent::RadarEvent { radar });
     if !impact.waits() {
         return;
     }
-    let nuke_ball = sim
-        .interner
-        .intern(crate::rules::effect_asset_catalog::NUKE_BALL_ANIM);
-    await_impact_anim(sim, rules, impact, nuke_ball, location);
+    let nuke_ball = interner.intern(crate::rules::effect_asset_catalog::NUKE_BALL_ANIM);
+    await_impact_anim(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        &*session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        houses,
+        effect_anims,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        rules,
+        impact,
+        nuke_ball,
+        location,
+    );
 }
 
 /// The waiting bullet's anim (`0x00467EB6..0x00467F36`): constructed at its
 /// Location with a combat explosion's arguments and held.
 fn await_impact_anim(
-    sim: &mut Simulation,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut crate::sim::intern::StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    effect_anims: &EffectAnims,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     impact: ProjectileNukeImpact,
     nuke_ball: InternedId,
     location: crate::sim::projectile::ProjectileCoord,
 ) {
     let fx = crate::sim::combat::detonation_anim::placed_effect(nuke_ball, location);
-    let anim = sim.spawn_combat_explosion_anim(
+    let anim = spawn_combat_explosion_anim(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        houses,
+        effect_anims,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
         rules,
         fx.shp_name,
         fx.rx,
@@ -160,7 +303,7 @@ fn await_impact_anim(
         fx.z,
         fx.world_z,
     );
-    sim.projectiles.await_anim(impact.projectile_id(), anim);
+    projectiles.await_anim(impact.projectile_id(), anim);
 }
 
 /// Ares's impact hook (467E59, 10036960) for a bullet of `warhead` whose

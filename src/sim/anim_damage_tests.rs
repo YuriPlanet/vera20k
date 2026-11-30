@@ -3,6 +3,7 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::process_owner::{NativeRulesProcessOwner, NativeScenarioRulesPrefix};
 use crate::rules::retail_ini_fixture::{retail_assets, retail_rules_owner};
+use crate::sim::anim_class::ai::switch_anim_type;
 use crate::sim::anim_class::lifecycle::anim_absolute_coord;
 use crate::sim::anim_class::lifecycle::set_anim_owner_object;
 use crate::sim::world::intern_rule_type_ids;
@@ -44,13 +45,31 @@ fn ordinary_anim_damage_uses_optional_ares_warhead_and_owner() {
         };
         let (rx, ry, sx, sy, z) = world.to_cell_sub_z();
         let pulse = sim.interner.intern("PULSE");
-        let anim = sim
-            .spawn_anim_at_world(
-                &rules,
-                AnimClassSpawnDescriptor::new(pulse, rx, ry, sx, sy, z),
-                world,
-            )
-            .unwrap();
+        let anim = spawn_anim_at_world(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            &rules,
+            AnimClassSpawnDescriptor::new(pulse, rx, ry, sx, sy, z),
+            world,
+        )
+        .unwrap();
         set_anim_owner_object(
             &mut sim.substrate,
             &sim.interner,
@@ -382,16 +401,35 @@ fn no_effects_accumulates_and_next_clears_the_same_retained_owner() {
     other_fraction.damage_accumulator = NativeF64Bits::ONE;
     assert_ne!(hash(anim), hash(&other_fraction));
     // Exercise the existing Next owner: identity/NoEffects survive; +188 resets.
-    scene
-        .sim
-        .switch_anim_type(
-            scene.anim,
-            "FIRE3",
-            &scene.rules,
-            None,
-            &mut crate::sim::world::FrameEffects::default(),
-        )
-        .unwrap();
+    switch_anim_type(
+        scene.sim.object_placement_scope_depth(),
+        &mut scene.sim.substrate,
+        &mut scene.sim.interner,
+        &scene.sim.building_upgrade_art_names,
+        &mut scene.sim.terrain_objects,
+        &scene.sim.ore_growth_config,
+        &mut scene.sim.ore_growth_state,
+        &scene.sim.session,
+        &mut scene.sim.scenario_rng,
+        &mut scene.sim.native_unique_ids,
+        &mut scene.sim.fog,
+        &mut scene.sim.lifecycle_test_events,
+        &mut scene.sim.sound_events,
+        &mut scene.sim.projectiles,
+        &mut scene.sim.waves,
+        &mut scene.sim.expiry_listeners,
+        &mut scene.sim.resolved_terrain,
+        &scene.sim.shared_cell_dummy,
+        &mut scene.sim.overlay_grid,
+        &mut scene.sim.smudge_grid,
+        &mut scene.sim.dirty_cells,
+        &scene.sim.power_states,
+        &mut scene.sim.alpha_shapes,
+        scene.anim,
+        "FIRE3",
+        &scene.rules,
+        None,
+    );
     let anim = scene.sim.anim(scene.anim).unwrap();
     assert_eq!(anim.damage_accumulator, NativeF64Bits::POSITIVE_ZERO);
     assert!(anim.no_effects());
@@ -474,13 +512,31 @@ fn attached_heal_anim_weapon_never_damages_nearby_objects() {
     };
     let (rx, ry, sx, sy, z) = world.to_cell_sub_z();
     let anim_type = sim.interner.intern("HEALRING");
-    let anim = sim
-        .spawn_anim_at_world(
-            &rules,
-            AnimClassSpawnDescriptor::new(anim_type, rx, ry, sx, sy, z),
-            world,
-        )
-        .unwrap();
+    let anim = spawn_anim_at_world(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        AnimClassSpawnDescriptor::new(anim_type, rx, ry, sx, sy, z),
+        world,
+    )
+    .unwrap();
     set_anim_owner_object(
         &mut sim.substrate,
         &sim.interner,

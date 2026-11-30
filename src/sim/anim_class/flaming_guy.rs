@@ -4,22 +4,47 @@
 use super::{AnimId, AnimWorldCoord};
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::{
     art_data::AnimTypeRuntimeConfig, overlay_types::OverlayTypeRegistry, ruleset::RuleSet,
 };
+use crate::sim::anim_class::lifecycle::destroy_anim;
+use crate::sim::anim_class::spawn::spawn_named_anim;
+use crate::sim::building_upgrades::BuildingUpgradeArtNames;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::DriveCoord;
+use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::intern::StringInterner;
 use crate::sim::movement::{
     ground_pose::{corrected_deck_z, deck_surface_z, query_ground_height, z_at_height},
     locomotor::MovementLayer,
 };
+use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::object_fall::ObjectFallState;
 use crate::sim::occupancy::RawCellKey;
 use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::ExpiryListeners;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectKind;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
+#[cfg(all(test, tests_sim_a_b))]
+use crate::sim::world::Simulation;
 use crate::sim::world::cell_overlay;
-use crate::sim::world::{ObjectKind, Simulation};
+use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::update_alpha_shape;
 use crate::util::direction::direction_delta;
 use crate::util::direction_tables::{dir_from_facing16, facing16_between};
 use crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
@@ -204,202 +229,281 @@ fn flaming_guy_next_coord(
     None
 }
 
-impl Simulation {
-    /// Original425670 then ObjectAI5F3E70, before the ordinary Anim AI tail.
-    pub(super) fn anim_flaming_guy_ai(
-        &mut self,
-        id: AnimId,
-        config: &AnimTypeRuntimeConfig,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-    ) {
-        let now = self.session.binary_frame() as i32;
-        let Some(anim) = self.substrate.anims.get_mut(id) else {
-            return;
-        };
-        let mut state = anim.flaming_guy.take().unwrap_or_default();
-        let mut coord = anim.world_coord;
-        if !state.expired {
-            anim.runtime.rate_reload = 0;
-            anim.runtime.frame_timer.start(now, 0);
+/// Original425670 then ObjectAI5F3E70, before the ordinary Anim AI tail.
+pub(super) fn anim_flaming_guy_ai(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    id: AnimId,
+    config: &AnimTypeRuntimeConfig,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) {
+    let now = session.binary_frame() as i32;
+    let Some(anim) = substrate.anims.get_mut(id) else {
+        return;
+    };
+    let mut state = anim.flaming_guy.take().unwrap_or_default();
+    let mut coord = anim.world_coord;
+    if !state.expired {
+        anim.runtime.rate_reload = 0;
+        anim.runtime.frame_timer.start(now, 0);
+    }
+    let mut begin_expiry = false;
+    if state.destination.is_none() || state.expired {
+        if !state.fall.falling() && !state.expired {
+            state.destination = flaming_guy_next_coord(
+                playfield_bounds,
+                &substrate.raw_cell_occupation,
+                &mut *rng,
+                resolved_terrain.as_ref(),
+                overlay_grid.as_ref(),
+                coord,
+                registry,
+            );
+            begin_expiry = state.destination.is_none();
         }
-        let mut begin_expiry = false;
-        if state.destination.is_none() || state.expired {
-            if !state.fall.falling() && !state.expired {
-                state.destination = flaming_guy_next_coord(
-                    self.playfield_bounds(),
-                    &self.substrate.raw_cell_occupation,
-                    &mut self.scenario_rng,
-                    self.resolved_terrain.as_ref(),
-                    self.overlay_grid.as_ref(),
+    } else {
+        let destination = state.destination.expect("running destination");
+        let distance = crate::util::native_x87::distance_3d_leptons(
+            [coord.x, coord.y, 0],
+            [destination.x, destination.y, 0],
+        );
+        let mut moved = false;
+        if distance < 19 {
+            if !state.fall.falling() {
+                // Selection/RNG precedes the water/retry termination tests.
+                let next = flaming_guy_next_coord(
+                    playfield_bounds,
+                    &substrate.raw_cell_occupation,
+                    &mut *rng,
+                    resolved_terrain.as_ref(),
+                    overlay_grid.as_ref(),
                     coord,
                     registry,
                 );
-                begin_expiry = state.destination.is_none();
+                let water = resolved_terrain.as_ref().is_some_and(|terrain| {
+                    let cells = NativeCellQuery::canonical(terrain);
+                    let cell = cells.lookup_world(destination.x, destination.y);
+                    matches!(cells.land_type(cell), 2 | 6)
+                        && crate::sim::movement::air_movement::object_height_in_query(
+                            point(coord),
+                            false,
+                            Some(&cells),
+                        ) <= GROUND_LEVEL_HEIGHT_LEPTONS
+                });
+                if next.is_none() || state.retries > 6 || water {
+                    begin_expiry = true;
+                } else {
+                    state.retries = state.retries.wrapping_add(1);
+                    coord.x = destination.x;
+                    coord.y = destination.y;
+                    state.destination = next;
+                    moved = true;
+                }
             }
         } else {
-            let destination = state.destination.expect("running destination");
-            let distance = crate::util::native_x87::distance_3d_leptons(
-                [coord.x, coord.y, 0],
-                [destination.x, destination.y, 0],
-            );
-            let mut moved = false;
-            if distance < 19 {
-                if !state.fall.falling() {
-                    // Selection/RNG precedes the water/retry termination tests.
-                    let next = flaming_guy_next_coord(
-                        self.playfield_bounds(),
-                        &self.substrate.raw_cell_occupation,
-                        &mut self.scenario_rng,
-                        self.resolved_terrain.as_ref(),
-                        self.overlay_grid.as_ref(),
-                        coord,
-                        registry,
-                    );
-                    let water = self.resolved_terrain.as_ref().is_some_and(|terrain| {
-                        let cells = NativeCellQuery::canonical(terrain);
-                        let cell = cells.lookup_world(destination.x, destination.y);
-                        matches!(cells.land_type(cell), 2 | 6)
-                            && crate::sim::movement::air_movement::object_height_in_query(
-                                point(coord),
-                                false,
-                                Some(&cells),
-                            ) <= GROUND_LEVEL_HEIGHT_LEPTONS
-                    });
-                    if next.is_none() || state.retries > 6 || water {
-                        begin_expiry = true;
-                    } else {
-                        state.retries = state.retries.wrapping_add(1);
-                        coord.x = destination.x;
-                        coord.y = destination.y;
-                        state.destination = next;
-                        moved = true;
-                    }
-                }
+            let facing = facing16_between([coord.x, coord.y], [destination.x, destination.y]);
+            [coord.x, coord.y] =
+                crate::util::native_trig::facing_step_world_xy([coord.x, coord.y], facing, 18);
+            moved = true;
+        }
+        if moved && let Some(terrain) = resolved_terrain.as_ref() {
+            let cells = NativeCellQuery::canonical(terrain);
+            let old_z = coord.z;
+            let ground =
+                query_ground_height(&cells, point(coord)).expect("native runner ground slope");
+            let cell = cells.lookup_world(coord.x, coord.y);
+            let fixed_deck = corrected_deck_z(terrain, cell);
+            let on_deck = if fixed_deck.is_some() {
+                runner_prefers_deck(old_z, ground, fixed_deck)
             } else {
-                let facing = facing16_between([coord.x, coord.y], [destination.x, destination.y]);
-                [coord.x, coord.y] =
-                    crate::util::native_trig::facing_step_world_xy([coord.x, coord.y], facing, 18);
-                moved = true;
-            }
-            if moved && let Some(terrain) = self.resolved_terrain.as_ref() {
-                let cells = NativeCellQuery::canonical(terrain);
-                let old_z = coord.z;
+                old_z > ground.wrapping_add(2 * GROUND_LEVEL_HEIGHT_LEPTONS)
+            };
+            coord.z = if on_deck {
+                fixed_deck.unwrap_or_else(|| z_at_height(ground, 0, true))
+            } else {
+                ground
+            };
+            if !state.fall.falling() {
                 let ground =
                     query_ground_height(&cells, point(coord)).expect("native runner ground slope");
-                let cell = cells.lookup_world(coord.x, coord.y);
-                let fixed_deck = corrected_deck_z(terrain, cell);
-                let on_deck = if fixed_deck.is_some() {
-                    runner_prefers_deck(old_z, ground, fixed_deck)
-                } else {
-                    old_z > ground.wrapping_add(2 * GROUND_LEVEL_HEIGHT_LEPTONS)
-                };
-                coord.z = if on_deck {
-                    fixed_deck.unwrap_or_else(|| z_at_height(ground, 0, true))
-                } else {
-                    ground
-                };
-                if !state.fall.falling() {
-                    let ground = query_ground_height(&cells, point(coord))
-                        .expect("native runner ground slope");
-                    if coord.z >= deck_surface_z(&cells, cell, ground) {
-                        let position = cells.coord(cell);
-                        if cells.flags(cell) & 0x100 == 0
-                            && cells.flags(cells.lookup(neighbor(position, 6))) & 0x100 == 0
-                            && cells.flags(cells.lookup(neighbor(position, 0))) & 0x100 == 0
-                        {
-                            state.fall.begin_fall();
-                        }
+                if coord.z >= deck_surface_z(&cells, cell, ground) {
+                    let position = cells.coord(cell);
+                    if cells.flags(cell) & 0x100 == 0
+                        && cells.flags(cells.lookup(neighbor(position, 6))) & 0x100 == 0
+                        && cells.flags(cells.lookup(neighbor(position, 0))) & 0x100 == 0
+                    {
+                        state.fall.begin_fall();
                     }
                 }
             }
         }
-        let mut retire = false;
-        if let Some(anim) = self.substrate.anims.get_mut(id) {
-            if begin_expiry {
-                state.destination = None;
-                expire(&mut state, &mut anim.runtime, config.running_frames, now);
-            } else if !state.expired && config.running_frames != 0 {
-                let offset = state.destination.map_or(0, |destination| {
-                    let facing =
-                        facing16_between([coord.x, coord.y], [destination.x, destination.y]);
-                    i32::from(dir_from_facing16(facing).wrapping_neg().wrapping_sub(1) & 7)
-                        .wrapping_mul(config.running_frames)
-                });
-                anim.runtime.current_frame = (now / 3) % config.running_frames + offset;
-            } else if state.expired {
-                // GetImage returns raw frames, including Shadow's second half.
-                retire = anim.runtime.current_frame
-                    >= config
-                        .raw_shp_frame_count
-                        .unwrap_or(anim.effective_end)
-                        .wrapping_div(2)
-                        .wrapping_sub(1);
-            }
+    }
+    let mut retire = false;
+    if let Some(anim) = substrate.anims.get_mut(id) {
+        if begin_expiry {
+            state.destination = None;
+            expire(&mut state, &mut anim.runtime, config.running_frames, now);
+        } else if !state.expired && config.running_frames != 0 {
+            let offset = state.destination.map_or(0, |destination| {
+                let facing = facing16_between([coord.x, coord.y], [destination.x, destination.y]);
+                i32::from(dir_from_facing16(facing).wrapping_neg().wrapping_sub(1) & 7)
+                    .wrapping_mul(config.running_frames)
+            });
+            anim.runtime.current_frame = (now / 3) % config.running_frames + offset;
+        } else if state.expired {
+            // GetImage returns raw frames, including Shadow's second half.
+            retire = anim.runtime.current_frame
+                >= config
+                    .raw_shp_frame_count
+                    .unwrap_or(anim.effective_end)
+                    .wrapping_div(2)
+                    .wrapping_sub(1);
+        }
+        anim.world_coord = coord;
+    }
+    if retire {
+        destroy_anim(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            building_upgrade_art_names,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            fog,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            expiry_listeners,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            power_states,
+            alpha_shapes,
+            id,
+            rules,
+        );
+    }
+
+    // `ObjectClass::AI` (`0x00423B1E`) opens with Ares'
+    // `ObjectClass_Update_AlphaLight` (hook `0x005F3E70`,
+    // `Ares.dll 10047730`): the glow moves to the runner's spot before the
+    // fall below, and before any splash it spawns.
+    if rules.ares() {
+        update_alpha_shape(
+            &substrate.entities,
+            &substrate.anims,
+            &substrate.voxel_anims,
+            &substrate.particle_systems,
+            &*interner,
+            &*terrain_objects,
+            &*projectiles,
+            resolved_terrain.as_ref(),
+            power_states,
+            &mut *alpha_shapes,
+            session.binary_frame(),
+            id,
+            ObjectKind::Anim,
+            rules,
+        );
+    }
+
+    // ObjectAI5F3F11..5F413A. Anim's PerCell callback is the base no-op;
+    // no parachute/bomb producers select this stock runner.
+    if state.fall.falling() {
+        coord.z = coord.z.wrapping_add(state.fall.rate());
+        let ground = resolved_terrain
+            .as_ref()
+            .map(|terrain| {
+                query_ground_height(&NativeCellQuery::canonical(terrain), point(coord))
+                    .expect("native falling runner ground slope")
+            })
+            .unwrap_or(0);
+        let landed = coord.z <= ground;
+        if landed {
+            coord.z = ground;
+            state.fall.finish();
+        }
+        state.fall.advance_rate(
+            rules.general.parachute_max_fall_rate,
+            rules.general.no_parachute_max_fall_rate,
+            rules.ares_form(),
+        );
+        if let Some(anim) = substrate.anims.get_mut(id) {
             anim.world_coord = coord;
-        }
-        if retire {
-            self.destroy_anim(id, rules);
-        }
-
-        // `ObjectClass::AI` (`0x00423B1E`) opens with Ares'
-        // `ObjectClass_Update_AlphaLight` (hook `0x005F3E70`,
-        // `Ares.dll 10047730`): the glow moves to the runner's spot before the
-        // fall below, and before any splash it spawns.
-        if rules.ares() {
-            self.update_alpha_shape(id, ObjectKind::Anim, rules);
-        }
-
-        // ObjectAI5F3F11..5F413A. Anim's PerCell callback is the base no-op;
-        // no parachute/bomb producers select this stock runner.
-        if state.fall.falling() {
-            coord.z = coord.z.wrapping_add(state.fall.rate());
-            let ground = self
-                .resolved_terrain
-                .as_ref()
-                .map(|terrain| {
-                    query_ground_height(&NativeCellQuery::canonical(terrain), point(coord))
-                        .expect("native falling runner ground slope")
-                })
-                .unwrap_or(0);
-            let landed = coord.z <= ground;
             if landed {
-                coord.z = ground;
-                state.fall.finish();
+                expire(&mut state, &mut anim.runtime, config.running_frames, now);
             }
-            state.fall.advance_rate(
-                rules.general.parachute_max_fall_rate,
-                rules.general.no_parachute_max_fall_rate,
-                rules.ares_form(),
+        }
+        if landed
+            && resolved_terrain.as_ref().is_some_and(|terrain| {
+                let cells = NativeCellQuery::canonical(terrain);
+                cells.land_type(cells.lookup_world(coord.x, coord.y)) == 2
+            })
+            && let Some(name) = rules.combat_damage.splash_list.first()
+        {
+            spawn_named_anim(
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                terrain_objects,
+                ore_growth_config,
+                ore_growth_state,
+                session,
+                rng,
+                native_unique_ids_slot,
+                lifecycle_test_events,
+                sounds,
+                projectiles,
+                waves,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlay_grid,
+                smudge_grid_slot,
+                dirty_cells,
+                alpha_shapes,
+                rules,
+                name,
+                AnimWorldCoord {
+                    z: coord.z.wrapping_add(3),
+                    ..coord
+                },
+                0,
+                0x600,
+                0,
             );
-            if let Some(anim) = self.substrate.anims.get_mut(id) {
-                anim.world_coord = coord;
-                if landed {
-                    expire(&mut state, &mut anim.runtime, config.running_frames, now);
-                }
-            }
-            if landed
-                && self.resolved_terrain.as_ref().is_some_and(|terrain| {
-                    let cells = NativeCellQuery::canonical(terrain);
-                    cells.land_type(cells.lookup_world(coord.x, coord.y)) == 2
-                })
-                && let Some(name) = rules.combat_damage.splash_list.first()
-            {
-                self.spawn_named_anim(
-                    rules,
-                    name,
-                    AnimWorldCoord {
-                        z: coord.z.wrapping_add(3),
-                        ..coord
-                    },
-                    0,
-                    0x600,
-                    0,
-                );
-            }
         }
-        if let Some(anim) = self.substrate.anims.get_mut(id) {
-            anim.flaming_guy = Some(state);
-        }
+    }
+    if let Some(anim) = substrate.anims.get_mut(id) {
+        anim.flaming_guy = Some(state);
     }
 }

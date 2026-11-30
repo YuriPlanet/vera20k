@@ -74,12 +74,16 @@
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::building_art::clear_building_anim_slot;
+use crate::sim::building_art::set_building_anim_slot;
+use crate::sim::building_upgrades::BuildingUpgradeArtNames;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::cell_rect::cell_passability_map;
 use crate::sim::combat::TargetKind;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::techno_nearby_location;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -88,21 +92,33 @@ use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::radio::{self, RadioMessage, RadioPayload, RadioResponse};
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::ExpiryListeners;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::ObjectSubstrate;
 #[cfg(all(test, tests_sim_c_g))]
 use crate::sim::world::StableIdCursor;
 use crate::sim::world::cell_objects;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::gated::DebugTools;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::map_cell_in_bounds;
 use crate::sim::world::mover_can_enter;
 use crate::sim::world::{SimSoundEvent, Simulation};
@@ -1386,67 +1402,154 @@ fn distance_to_pad(
 
 ///44BC01/44BDCA/44BFEF: restore SpecialAnimThree and ActiveAnim through the
 /// existing slot owner. These calls may construct animations and draw RNG.
-fn idle_service_art(sim: &mut Simulation, rules: &RuleSet, depot: u64, clear_first: bool) {
-    let damaged = sim.substrate.entities.get(depot).and_then(|e| {
-        sim.object_type(e.type_ref(), rules).map(|o| {
+fn idle_service_art(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    depot: u64,
+    clear_first: bool,
+) {
+    let damaged = substrate.entities.get(depot).and_then(|e| {
+        interner.object_type(e.type_ref(), rules).map(|o| {
             e.health
                 .compare_ratio(o.strength, rules.general.condition_yellow)
         })
     }) != Some(crate::util::native_x87::MaskedX87Ordering::Greater);
     if clear_first {
         clear_building_anim_slot(
-            &mut sim.substrate,
-            &mut sim.terrain_objects,
-            &mut sim.fog,
-            &mut sim.sound_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &mut sim.expiry_listeners,
-            sim.smudge_grid.as_ref(),
-            &mut sim.alpha_shapes,
+            &mut *substrate,
+            &mut *terrain_objects,
+            &mut *fog,
+            &mut *sounds,
+            &mut *projectiles,
+            &mut *waves,
+            &mut *expiry_listeners,
+            smudge_grid_slot.as_ref(),
+            &mut *alpha_shapes,
             depot,
             8,
         );
         clear_building_anim_slot(
-            &mut sim.substrate,
-            &mut sim.terrain_objects,
-            &mut sim.fog,
-            &mut sim.sound_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &mut sim.expiry_listeners,
-            sim.smudge_grid.as_ref(),
-            &mut sim.alpha_shapes,
+            &mut *substrate,
+            &mut *terrain_objects,
+            &mut *fog,
+            &mut *sounds,
+            &mut *projectiles,
+            &mut *waves,
+            &mut *expiry_listeners,
+            smudge_grid_slot.as_ref(),
+            &mut *alpha_shapes,
             depot,
             11,
         );
     }
-    sim.set_building_anim_slot(depot, 12, damaged, false, 0, rules);
-    sim.set_building_anim_slot(depot, 3, damaged, false, 0, rules);
+    set_building_anim_slot(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        building_upgrade_art_names,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        fog,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        expiry_listeners,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        power_states,
+        alpha_shapes,
+        depot,
+        12,
+        damaged,
+        false,
+        0,
+        rules,
+    );
+    set_building_anim_slot(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        building_upgrade_art_names,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        fog,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        expiry_listeners,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        power_states,
+        alpha_shapes,
+        depot,
+        3,
+        damaged,
+        false,
+        0,
+        rules,
+    );
     if !clear_first {
         clear_building_anim_slot(
-            &mut sim.substrate,
-            &mut sim.terrain_objects,
-            &mut sim.fog,
-            &mut sim.sound_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &mut sim.expiry_listeners,
-            sim.smudge_grid.as_ref(),
-            &mut sim.alpha_shapes,
+            &mut *substrate,
+            &mut *terrain_objects,
+            &mut *fog,
+            &mut *sounds,
+            &mut *projectiles,
+            &mut *waves,
+            &mut *expiry_listeners,
+            smudge_grid_slot.as_ref(),
+            &mut *alpha_shapes,
             depot,
             8,
         );
         clear_building_anim_slot(
-            &mut sim.substrate,
-            &mut sim.terrain_objects,
-            &mut sim.fog,
-            &mut sim.sound_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &mut sim.expiry_listeners,
-            sim.smudge_grid.as_ref(),
-            &mut sim.alpha_shapes,
+            &mut *substrate,
+            &mut *terrain_objects,
+            &mut *fog,
+            &mut *sounds,
+            &mut *projectiles,
+            &mut *waves,
+            &mut *expiry_listeners,
+            smudge_grid_slot.as_ref(),
+            &mut *alpha_shapes,
             depot,
             11,
         );
@@ -1561,14 +1664,41 @@ const PLAIN_REPAIR_DELAY_FRAMES: i32 = 0xF;
 /// Status 2 waits while the yard is in radio contact (`0x0065AE30`), then
 /// queues Guard without commencing and clears slot 7
 /// (`0x0044B7DE..0x0044B7F0`). Every visit returns 1.
-fn construction_yard_repair(sim: &mut Simulation, rules: &RuleSet, yard: u64) -> i32 {
-    let now = sim.session.binary_frame();
-    let Some(building) = sim.substrate.entities.get(yard) else {
+fn construction_yard_repair(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    yard: u64,
+) -> i32 {
+    let now = session.binary_frame();
+    let Some(building) = substrate.entities.get(yard) else {
         return 1;
     };
     match building.mission.handler_state() {
         0 => {
-            let damaged = sim
+            let damaged = interner
                 .object_type(building.type_ref(), rules)
                 .is_some_and(|object| {
                     crate::sim::building_art::requested_damage_state(
@@ -1577,25 +1707,55 @@ fn construction_yard_repair(sim: &mut Simulation, rules: &RuleSet, yard: u64) ->
                         rules.general.condition_yellow,
                     )
                 });
-            if let Some(building) = sim.substrate.entities.get_mut(yard) {
+            if let Some(building) = substrate.entities.get_mut(yard) {
                 building.begin_building_body(
                     crate::sim::building_construction::BuildingBodyMode::Active,
                     now as i32,
                 );
             }
-            sim.set_building_anim_slot(yard, 7, damaged, false, 0, rules);
-            if let Some(building) = sim.substrate.entities.get_mut(yard) {
+            set_building_anim_slot(
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                building_upgrade_art_names,
+                terrain_objects,
+                ore_growth_config,
+                ore_growth_state,
+                session,
+                rng,
+                native_unique_ids_slot,
+                fog,
+                lifecycle_test_events,
+                sounds,
+                projectiles,
+                waves,
+                expiry_listeners,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlay_grid,
+                smudge_grid_slot,
+                dirty_cells,
+                power_states,
+                alpha_shapes,
+                yard,
+                7,
+                damaged,
+                false,
+                0,
+                rules,
+            );
+            if let Some(building) = substrate.entities.get_mut(yard) {
                 building.mission.set_handler_state(2);
             }
         }
         2 if building.seldom.radio_contacts.is_empty() => {
             let _ = mission_queue_exact(
-                &sim.substrate.occupancy,
-                &mut sim.substrate.entities,
-                &sim.interner,
-                &sim.houses,
-                sim.resolved_terrain.as_ref(),
-                sim.session.binary_frame(),
+                &substrate.occupancy,
+                &mut substrate.entities,
+                &*interner,
+                houses,
+                resolved_terrain.as_ref(),
+                session.binary_frame(),
                 yard,
                 MissionId::from_known(MissionType::Guard),
                 0,
@@ -1603,15 +1763,15 @@ fn construction_yard_repair(sim: &mut Simulation, rules: &RuleSet, yard: u64) ->
                 &LiveReadyInputProvider { rules },
             );
             clear_building_anim_slot(
-                &mut sim.substrate,
-                &mut sim.terrain_objects,
-                &mut sim.fog,
-                &mut sim.sound_events,
-                &mut sim.projectiles,
-                &mut sim.waves,
-                &mut sim.expiry_listeners,
-                sim.smudge_grid.as_ref(),
-                &mut sim.alpha_shapes,
+                &mut *substrate,
+                &mut *terrain_objects,
+                &mut *fog,
+                &mut *sounds,
+                &mut *projectiles,
+                &mut *waves,
+                &mut *expiry_listeners,
+                smudge_grid_slot.as_ref(),
+                &mut *alpha_shapes,
                 yard,
                 7,
             );
@@ -1644,7 +1804,34 @@ pub(crate) fn mission_repair(
     }
     // 0x0044B7A8: the ConstructionYard arm comes before every other family.
     if object.construction_yard {
-        return Some(construction_yard_repair(sim, rules, depot));
+        return Some(construction_yard_repair(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            rules,
+            depot,
+        ));
     }
     let building = sim.substrate.entities.get(depot)?;
     if object.hospital {
@@ -1698,7 +1885,34 @@ pub(crate) fn mission_repair(
             || building.building_art.anim_slots()[8].is_some()
             || building.building_art.anim_slots()[11].is_some()
         {
-            idle_service_art(sim, rules, depot, status != 1);
+            idle_service_art(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &mut sim.alpha_shapes,
+                rules,
+                depot,
+                status != 1,
+            );
         }
         let building = sim.substrate.entities.get_mut(depot)?;
         if status == 2 {
@@ -1876,7 +2090,37 @@ pub(crate) fn mission_repair(
                         .compare_ratio(o.strength, rules.general.condition_yellow)
                 })
             }) != Some(Ordering::Greater);
-            sim.set_building_anim_slot(depot, 10, damaged, false, 0, rules);
+            set_building_anim_slot(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &mut sim.alpha_shapes,
+                depot,
+                10,
+                damaged,
+                false,
+                0,
+                rules,
+            );
             clear_building_anim_slot(
                 &mut sim.substrate,
                 &mut sim.terrain_objects,
@@ -1962,7 +2206,34 @@ pub(crate) fn mission_repair(
                         event: "EVA_InsufficientFunds",
                     });
                 }
-                idle_service_art(sim, rules, depot, true);
+                idle_service_art(
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &sim.building_upgrade_art_names,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.fog,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &mut sim.expiry_listeners,
+                    &mut sim.resolved_terrain,
+                    &sim.shared_cell_dummy,
+                    &mut sim.overlay_grid,
+                    &mut sim.smudge_grid,
+                    &mut sim.dirty_cells,
+                    &sim.power_states,
+                    &mut sim.alpha_shapes,
+                    rules,
+                    depot,
+                    true,
+                );
                 sim.substrate
                     .entities
                     .get_mut(depot)?
@@ -1983,7 +2254,34 @@ pub(crate) fn mission_repair(
                         building.position.ry(),
                     ),
                 });
-                idle_service_art(sim, rules, depot, true);
+                idle_service_art(
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &sim.building_upgrade_art_names,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.fog,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &mut sim.expiry_listeners,
+                    &mut sim.resolved_terrain,
+                    &sim.shared_cell_dummy,
+                    &mut sim.overlay_grid,
+                    &mut sim.smudge_grid,
+                    &mut sim.dirty_cells,
+                    &sim.power_states,
+                    &mut sim.alpha_shapes,
+                    rules,
+                    depot,
+                    true,
+                );
                 sim.substrate
                     .entities
                     .get_mut(depot)?
@@ -3950,8 +4248,38 @@ mod tests {
             .unwrap()
             .mission
             .set_handler_state(1);
-        sim.set_building_anim_slot(DEPOT, 12, false, false, 0, &rules)
-            .unwrap();
+        crate::sim::building_art::set_building_anim_slot(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            DEPOT,
+            12,
+            false,
+            false,
+            0,
+            &rules,
+        )
+        .unwrap();
         let guard = MissionId::from_known(MissionType::Guard);
         let asked_for_guard = |sim: &Simulation| {
             let mission = &sim.substrate.entities.get(DEPOT).unwrap().mission;
@@ -4079,12 +4407,70 @@ mod tests {
             art.bind_anim_frame_count_for_test(name, 40);
         }
         rules.install_art_data(art);
-        let active = sim
-            .set_building_anim_slot(DEPOT, 3, false, false, 0, &rules)
-            .unwrap();
-        let idle = sim
-            .set_building_anim_slot(DEPOT, 12, false, false, 0, &rules)
-            .unwrap();
+        let active = crate::sim::building_art::set_building_anim_slot(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            DEPOT,
+            3,
+            false,
+            false,
+            0,
+            &rules,
+        )
+        .unwrap();
+        let idle = crate::sim::building_art::set_building_anim_slot(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            DEPOT,
+            12,
+            false,
+            false,
+            0,
+            &rules,
+        )
+        .unwrap();
         sim.substrate
             .entities
             .get_mut(DEPOT)

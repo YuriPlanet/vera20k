@@ -418,7 +418,32 @@ fn native_bridge_producer_primary_flight_landing_and_rng_continuation() {
             sim.scenario_rng.native_state_hex(),
             row["producer_rng_before"].as_str().unwrap()
         );
-        spawn_bridge_debris(&mut sim, &rules, &source, None);
+        spawn_bridge_debris(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &sim.bridge_explosions,
+            &sim.metallic_debris,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            &rules,
+            &source,
+            None,
+        );
         assert_eq!(
             sim.scenario_rng.native_state_hex(),
             row["producer_rng_after"].as_str().unwrap(),

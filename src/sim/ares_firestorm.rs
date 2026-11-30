@@ -22,35 +22,50 @@ use std::collections::BTreeSet;
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::object_type::ObjectType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::spawn_anim_at_world;
+use crate::sim::anim_class::spawn_named_anim;
 use crate::sim::bridge_state::BridgeRuntimeState;
 use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::building_art::install_ares_firewall_anim;
 use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::projectile::{ProjectileCoord, ProjectileTarget};
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
 use crate::sim::world::StructureNavigationCells;
 use crate::sim::world::cell_objects;
 use crate::sim::world::effective_shared_cell_dummy;
 use crate::sim::world::gated::DebugTools;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::native_cell_content;
 use crate::sim::world::next_cell_object;
 use crate::sim::world::object_coords_cell;
@@ -510,7 +525,32 @@ impl Simulation {
                     y: centre.y.wrapping_sub(740),
                     z: centre.z,
                 };
-                if let Some(anim) = self.ares_firestorm_anim(rules, name, coord, 0, 1) {
+                if let Some(anim) = ares_firestorm_anim(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    &mut self.overlay_grid,
+                    &mut self.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
+                    rules,
+                    name,
+                    coord,
+                    0,
+                    1,
+                ) {
                     install_ares_firewall_anim(
                         &mut self.substrate.entities,
                         &mut self.substrate.anims,
@@ -544,7 +584,32 @@ impl Simulation {
                         y: centre.y.wrapping_sub(128),
                         z: centre.z,
                     };
-                    if let Some(anim) = self.ares_firestorm_anim(rules, name, coord, 1, 0) {
+                    if let Some(anim) = ares_firestorm_anim(
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &mut self.terrain_objects,
+                        &self.ore_growth_config,
+                        &mut self.ore_growth_state,
+                        &self.session,
+                        &mut self.scenario_rng,
+                        &mut self.native_unique_ids,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &mut self.projectiles,
+                        &mut self.waves,
+                        &mut self.resolved_terrain,
+                        &self.shared_cell_dummy,
+                        &mut self.overlay_grid,
+                        &mut self.smudge_grid,
+                        &mut self.dirty_cells,
+                        &mut self.alpha_shapes,
+                        rules,
+                        name,
+                        coord,
+                        1,
+                        0,
+                    ) {
                         self.fog.inherit_object_fog(id, anim);
                         install_ares_firewall_anim(
                             &mut self.substrate.entities,
@@ -770,41 +835,117 @@ impl Simulation {
                 .bridge_state_changed;
         }
         if let Some(name) = rules.ares_firestorm_globals().victim_anim(height) {
-            self.spawn_named_anim(rules, name, coords.into(), 0, ANIM_FLAGS, ANIM_Z_ADJUST);
+            spawn_named_anim(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                rules,
+                name,
+                coords.into(),
+                0,
+                ANIM_FLAGS,
+                ANIM_Z_ADJUST,
+            );
         }
         bridge_changed
     }
+}
 
-    /// `ImmolateVictim` with destroy false, for a bullet: one with Health
-    /// (its damage) above 0 shows the victim anim at `at`, from its height
-    /// over the ground there.
-    fn ares_immolate_bullet(&mut self, bullet: u64, at: ProjectileCoord, rules: &RuleSet) {
-        let Some(projectile) = self.projectiles.get(bullet) else {
-            return;
-        };
-        if projectile.payload().base_damage <= 0 {
-            return;
-        }
-        let on_bridge = projectile.on_bridge();
-        let coord = crate::sim::components::DriveCoord {
-            x: at.x,
-            y: at.y,
-            z: at.z,
-        };
-        let cells = self
-            .resolved_terrain
-            .as_ref()
-            .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-        let height = crate::sim::movement::air_movement::object_height_in_query(
-            coord,
-            on_bridge,
-            cells.as_ref(),
-        );
-        if let Some(name) = rules.ares_firestorm_globals().victim_anim(height) {
-            self.spawn_named_anim(rules, name, coord.into(), 0, ANIM_FLAGS, ANIM_Z_ADJUST);
-        }
+/// `ImmolateVictim` with destroy false, for a bullet: one with Health
+/// (its damage) above 0 shows the victim anim at `at`, from its height
+/// over the ground there.
+fn ares_immolate_bullet(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    bullet: u64,
+    at: ProjectileCoord,
+    rules: &RuleSet,
+) {
+    let Some(projectile) = projectiles.get(bullet) else {
+        return;
+    };
+    if projectile.payload().base_damage <= 0 {
+        return;
     }
+    let on_bridge = projectile.on_bridge();
+    let coord = crate::sim::components::DriveCoord {
+        x: at.x,
+        y: at.y,
+        z: at.z,
+    };
+    let cells = resolved_terrain
+        .as_ref()
+        .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+    let height = crate::sim::movement::air_movement::object_height_in_query(
+        coord,
+        on_bridge,
+        cells.as_ref(),
+    );
+    if let Some(name) = rules.ares_firestorm_globals().victim_anim(height) {
+        spawn_named_anim(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            alpha_shapes,
+            rules,
+            name,
+            coord.into(),
+            0,
+            ANIM_FLAGS,
+            ANIM_Z_ADJUST,
+        );
+    }
+}
 
+impl Simulation {
     /// Ares FootClass_Update (`10014BA0`, hook `0x4DA53E`), the firestorm
     /// arm ahead of the tiberium heal: while any firestorm is up, a live
     /// Foot that burns ([`Self::ares_firestorm_burns`]) standing in the cell
@@ -1075,23 +1216,93 @@ impl Simulation {
             centre,
         );
         let at = ProjectileCoord::new(centre.x, centre.y, floor);
-        self.ares_immolate_bullet(bullet, at, rules);
+        ares_immolate_bullet(
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.resolved_terrain,
+            &self.shared_cell_dummy,
+            &mut self.overlay_grid,
+            &mut self.smudge_grid,
+            &mut self.dirty_cells,
+            &mut self.alpha_shapes,
+            bullet,
+            at,
+            rules,
+        );
         let retired =
             self.retire_non_entity_object(bullet, crate::sim::world::UninitContext::new(rules));
         debug_assert!(retired);
         true
     }
+}
 
-    /// Ares BulletClass_Update_Ranged (`1001AC90`, hook `0x467B94`), the
-    /// firestorm arm: the flight committed `bullet` into an active
-    /// firestorm wall's cell (`ProjectileCollisionPhase::AresFirestorm`);
-    /// it burns there before its UnInit (`0x467FBA`).
-    pub(crate) fn ares_burn_flying_bullet(&mut self, bullet: u64, rules: &RuleSet) {
-        if let Some(at) = self.projectiles.get(bullet).map(|bullet| bullet.position()) {
-            self.ares_immolate_bullet(bullet, at, rules);
-        }
+/// Ares BulletClass_Update_Ranged (`1001AC90`, hook `0x467B94`), the
+/// firestorm arm: the flight committed `bullet` into an active
+/// firestorm wall's cell (`ProjectileCollisionPhase::AresFirestorm`);
+/// it burns there before its UnInit (`0x467FBA`).
+pub(crate) fn ares_burn_flying_bullet(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    bullet: u64,
+    rules: &RuleSet,
+) {
+    if let Some(at) = projectiles.get(bullet).map(|bullet| bullet.position()) {
+        ares_immolate_bullet(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            alpha_shapes,
+            bullet,
+            at,
+            rules,
+        );
     }
+}
 
+impl Simulation {
     /// `BuildingExt::buildLines @ 100113D0`, after a building's Unlimbo by
     /// HouseClass::Place_Production (hook `0x4FB257`, `10014D50`) and by
     /// the computer's BuildingClass::ExitObject (hook `0x445355`,
@@ -1379,34 +1590,71 @@ pub(crate) fn ares_firestorm_placement_shadow(
     cells
 }
 
-impl Simulation {
-    /// One firestorm anim (flags 0x600, ZAdjust -10) at `coord`.
-    fn ares_firestorm_anim(
-        &mut self,
-        rules: &RuleSet,
-        name: &str,
-        coord: crate::sim::anim_class::AnimWorldCoord,
-        delay: u16,
-        loop_count: i32,
-    ) -> Option<crate::sim::anim_class::AnimId> {
-        let type_name = self.interner.intern(name);
-        let (rx, ry, sub_x, sub_y, z) = coord.to_cell_sub_z();
-        let descriptor = crate::sim::components::AnimClassSpawnDescriptor {
-            delay,
-            loop_count,
-            draw_flags: ANIM_FLAGS,
-            z_adjust: ANIM_Z_ADJUST,
-            reverse: false,
-            ..crate::sim::components::AnimClassSpawnDescriptor::new(
-                type_name, rx, ry, sub_x, sub_y, z,
-            )
-        };
-        match self.spawn_anim_at_world(rules, descriptor, coord) {
-            Ok(anim) => Some(anim),
-            Err(error) => {
-                log::debug!("firestorm anim [{name}] did not construct: {error}");
-                None
-            }
+/// One firestorm anim (flags 0x600, ZAdjust -10) at `coord`.
+fn ares_firestorm_anim(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    name: &str,
+    coord: crate::sim::anim_class::AnimWorldCoord,
+    delay: u16,
+    loop_count: i32,
+) -> Option<crate::sim::anim_class::AnimId> {
+    let type_name = interner.intern(name);
+    let (rx, ry, sub_x, sub_y, z) = coord.to_cell_sub_z();
+    let descriptor = crate::sim::components::AnimClassSpawnDescriptor {
+        delay,
+        loop_count,
+        draw_flags: ANIM_FLAGS,
+        z_adjust: ANIM_Z_ADJUST,
+        reverse: false,
+        ..crate::sim::components::AnimClassSpawnDescriptor::new(type_name, rx, ry, sub_x, sub_y, z)
+    };
+    match spawn_anim_at_world(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        rules,
+        descriptor,
+        coord,
+    ) {
+        Ok(anim) => Some(anim),
+        Err(error) => {
+            log::debug!("firestorm anim [{name}] did not construct: {error}");
+            None
         }
     }
 }

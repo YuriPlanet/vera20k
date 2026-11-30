@@ -20,13 +20,34 @@
 //! - Part of sim/ — depends on sim/game_entity, sim/entity_store, sim/locomotor.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::anim_owner_coords;
 use crate::sim::anim_class::set_anim_owner_object;
+use crate::sim::anim_class::spawn_anim_at_world;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::light_sources::LightingSources;
 use crate::sim::light_sources::retain_anim_cell_light;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
 use crate::sim::world::entity_display_layer;
+use crate::sim::world::gated::LifecycleTestEvents;
 
 /// Begin parachute descent for an entity at world Z `drop_z` (leptons).
 /// Returns `true` on success.
@@ -189,110 +210,212 @@ impl crate::sim::world::Simulation {
     /// Cell+0x10A light intensity to Anim+0xFC, separately from the instance
     /// ZAdjust at+0x100. Publish the read at this producer boundary; the
     /// existing lighting owner samples it before later relights.
+    #[cfg(test)]
     pub(crate) fn attach_parachute_anim(
         &mut self,
         rules: &crate::rules::ruleset::RuleSet,
         owner_id: u64,
     ) -> Option<crate::sim::anim_class::AnimId> {
-        let owner = self.substrate.entities.get(owner_id)?;
-        let object = self.interner.try_resolve(owner.type_ref()).and_then(|_| {
-            self.interner
-                .object_type_in_category(owner.type_ref(), owner.category().into(), rules)
-        });
-        // Ares 3.0 10047C60 (hook 0x5F5ADD), before the canopy type: an
-        // `IsBomb` Foot sets IsABomb (+8F), so it lands as a bomb.
-        if rules.ares_form()
-            && owner.category().is_foot()
-            && object.is_some_and(|object| object.techno_combat().roles().is_bomb())
-        {
-            self.substrate
+        attach_parachute_anim(
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.lighting_sources,
+            &mut self.projectiles,
+            &mut self.waves,
+            &self.houses,
+            &mut self.resolved_terrain,
+            &self.shared_cell_dummy,
+            &mut self.overlay_grid,
+            &mut self.smudge_grid,
+            &mut self.dirty_cells,
+            &mut self.alpha_shapes,
+            rules,
+            owner_id,
+        )
+    }
+}
+
+/// Construct the falling object's canopy.
+///
+/// gamemd-derived, the virtual `ObjectClass::Paradrop @ 0x005F5940`. It
+/// places the object itself (`Unlimbo` through `vtable+0xD8` at
+/// `0x005F5A3D`, then the coordinate through `vtable+0x1B4`) and then, at
+/// `0x005F5A9D..0x005F5B03`, for anything but a bullet it copies the
+/// object's coordinate, adds 75 leptons of Z, constructs
+/// `AnimClass(Rules+0xBBC, &coord, delay 0, loopCount 1, drawFlags 0x600,
+/// zAdjust 0, reverse 0)`, stores it at `Object+0x88` and makes the object
+/// its owner (`AnimClass::SetOwnerObject @ 0x00424B50`), so the canopy
+/// rides the descent. `Rules+0xBBC` is `[General] Parachute=`.
+///
+/// The NPSE hook at the `Parachute=` read (`0x5F5ADD` -> cave
+/// `0xC2B0E4`..`0xC2FA8A`) branches the canopy: a type whose `IsBomb=`
+/// flag is set takes `Rules+0xBB8` (`BombParachute=`), infantry keeps
+/// `Parachute=`, and anything else takes the new `[General]
+/// VehicleParachute=` (Rules+0x400) when it is set and `Parachute=`
+/// otherwise. VERA has no parachuted bullets and no `IsBomb=` type flag,
+/// so the canopy here is the infantry/non-infantry branch; the bomb arms
+/// stay native-only (see the module residual).
+///
+/// VERA keeps no `Object+0x88`: the canopy is found again as the owner's
+/// attached anim of the parachute type.
+///
+/// RESIDUAL: a bullet takes `Rules+0xBB8` (`BombParachute=`) at the
+/// uncopied coordinate instead; VERA has no parachuted bullets.
+///
+/// Native copies the owner's drawer (`vtable+0x1E4`) to Anim+0xD4; the
+/// House remap below retains that selection. It also copies the owner's
+/// Cell+0x10A light intensity to Anim+0xFC, separately from the instance
+/// ZAdjust at+0x100. Publish the read at this producer boundary; the
+/// existing lighting owner samples it before later relights.
+pub(crate) fn attach_parachute_anim(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &crate::rules::ruleset::RuleSet,
+    owner_id: u64,
+) -> Option<crate::sim::anim_class::AnimId> {
+    let owner = substrate.entities.get(owner_id)?;
+    let object = interner.try_resolve(owner.type_ref()).and_then(|_| {
+        interner.object_type_in_category(owner.type_ref(), owner.category().into(), rules)
+    });
+    // Ares 3.0 10047C60 (hook 0x5F5ADD), before the canopy type: an
+    // `IsBomb` Foot sets IsABomb (+8F), so it lands as a bomb.
+    if rules.ares_form()
+        && owner.category().is_foot()
+        && object.is_some_and(|object| object.techno_combat().roles().is_bomb())
+    {
+        substrate.entities.get_mut(owner_id)?.mark_parachuted_bomb();
+    }
+    let owner = substrate.entities.get(owner_id)?;
+    let owner_house = owner.owner();
+    let side = houses
+        .get(&owner_house)
+        .map(|house| house.side_index())
+        .unwrap_or(-1);
+    let country = houses
+        .get(&owner_house)
+        .and_then(|house| house.country())
+        .map(|country| interner.resolve(country));
+    let Some(canopy) = parachute_anim_name(rules, owner, object, side, country) else {
+        substrate
+            .entities
+            .get_mut(owner_id)?
+            .clear_parachute_animation();
+        return None;
+    };
+    let type_name = interner.intern(canopy);
+    let mut coord = anim_owner_coords(
+        &substrate.entities,
+        &*terrain_objects,
+        resolved_terrain.as_ref(),
+        owner_id,
+    )?;
+    coord.z = coord.z.wrapping_add(PARACHUTE_ANIM_Z_LIFT_LEPTONS);
+    let (rx, ry, sub_x, sub_y, level) = coord.to_cell_sub_z();
+    let descriptor = crate::sim::components::AnimClassSpawnDescriptor {
+        delay: 0,
+        loop_count: 1,
+        draw_flags: PARACHUTE_ANIM_DRAW_FLAGS,
+        z_adjust: 0,
+        reverse: false,
+        owner: None,
+        ..crate::sim::components::AnimClassSpawnDescriptor::new(
+            type_name, rx, ry, sub_x, sub_y, level,
+        )
+    };
+    match spawn_anim_at_world(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        rules,
+        descriptor,
+        coord,
+    ) {
+        Ok(anim_id) => {
+            // Object::Paradrop5F5AF1 publishes +88 before5F5AFE binds
+            // the Anim owner. Keep a single held identity, not a type scan.
+            substrate
                 .entities
-                .get_mut(owner_id)?
-                .mark_parachuted_bomb();
+                .hold_parachute_animation(owner_id, anim_id)?;
+            set_anim_owner_object(
+                &mut *substrate,
+                &*interner,
+                &mut *terrain_objects,
+                resolved_terrain.as_ref(),
+                anim_id,
+                Some(owner_id),
+                rules,
+            );
+            // Native Paradrop calls SetOwnerObject, then GetRemapColour
+            // through the owner's vtable and stores that ConvertClass at
+            // Anim+0xD4 (`ObjectClass::Paradrop @ 0x005F5940`,
+            // `0x005F5AFE..0x005F5B19`). Freeze the same house selection
+            // on the attached canopy after construction.
+            substrate.anims.set_anim_house_remap(anim_id, owner_house);
+            let owner = substrate.entities.get(owner_id)?;
+            retain_anim_cell_light(
+                &mut *lighting_sources,
+                anim_id,
+                Some((owner.position.rx(), owner.position.ry())),
+            );
+            Some(anim_id)
         }
-        let owner = self.substrate.entities.get(owner_id)?;
-        let owner_house = owner.owner();
-        let side = self
-            .houses
-            .get(&owner_house)
-            .map(|house| house.side_index())
-            .unwrap_or(-1);
-        let country = self
-            .houses
-            .get(&owner_house)
-            .and_then(|house| house.country())
-            .map(|country| self.interner.resolve(country));
-        let Some(canopy) = parachute_anim_name(rules, owner, object, side, country) else {
-            self.substrate
+        Err(error) => {
+            substrate
                 .entities
                 .get_mut(owner_id)?
                 .clear_parachute_animation();
-            return None;
-        };
-        let type_name = self.interner.intern(canopy);
-        let mut coord = anim_owner_coords(
-            &self.substrate.entities,
-            &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
-            owner_id,
-        )?;
-        coord.z = coord.z.wrapping_add(PARACHUTE_ANIM_Z_LIFT_LEPTONS);
-        let (rx, ry, sub_x, sub_y, level) = coord.to_cell_sub_z();
-        let descriptor = crate::sim::components::AnimClassSpawnDescriptor {
-            delay: 0,
-            loop_count: 1,
-            draw_flags: PARACHUTE_ANIM_DRAW_FLAGS,
-            z_adjust: 0,
-            reverse: false,
-            owner: None,
-            ..crate::sim::components::AnimClassSpawnDescriptor::new(
-                type_name, rx, ry, sub_x, sub_y, level,
-            )
-        };
-        match self.spawn_anim_at_world(rules, descriptor, coord) {
-            Ok(anim_id) => {
-                // Object::Paradrop5F5AF1 publishes +88 before5F5AFE binds
-                // the Anim owner. Keep a single held identity, not a type scan.
-                self.substrate
-                    .entities
-                    .hold_parachute_animation(owner_id, anim_id)?;
-                set_anim_owner_object(
-                    &mut self.substrate,
-                    &self.interner,
-                    &mut self.terrain_objects,
-                    self.resolved_terrain.as_ref(),
-                    anim_id,
-                    Some(owner_id),
-                    rules,
-                );
-                // Native Paradrop calls SetOwnerObject, then GetRemapColour
-                // through the owner's vtable and stores that ConvertClass at
-                // Anim+0xD4 (`ObjectClass::Paradrop @ 0x005F5940`,
-                // `0x005F5AFE..0x005F5B19`). Freeze the same house selection
-                // on the attached canopy after construction.
-                self.substrate
-                    .anims
-                    .set_anim_house_remap(anim_id, owner_house);
-                let owner = self.substrate.entities.get(owner_id)?;
-                retain_anim_cell_light(
-                    &mut self.lighting_sources,
-                    anim_id,
-                    Some((owner.position.rx(), owner.position.ry())),
-                );
-                Some(anim_id)
-            }
-            Err(error) => {
-                self.substrate
-                    .entities
-                    .get_mut(owner_id)?
-                    .clear_parachute_animation();
-                // An art type that never bound draws nothing natively either.
-                log::debug!("parachute anim did not construct: {error}");
-                None
-            }
+            // An art type that never bound draws nothing natively either.
+            log::debug!("parachute anim did not construct: {error}");
+            None
         }
     }
+}
 
+impl crate::sim::world::Simulation {
     /// The landing edge of the canopy.
     ///
     /// gamemd-derived, `ObjectClass::AI @ 0x005F3E70`: when the falling
@@ -516,8 +639,58 @@ mod canopy_tests {
     #[test]
     fn landing_targets_the_held_canopy_and_old_expiry_keeps_its_replacement() {
         let (mut sim, rules, id) = fixture();
-        let first = sim.attach_parachute_anim(&rules, id).unwrap();
-        let current = sim.attach_parachute_anim(&rules, id).unwrap();
+        let first = attach_parachute_anim(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.lighting_sources,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            &rules,
+            id,
+        )
+        .unwrap();
+        let current = attach_parachute_anim(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.lighting_sources,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            &rules,
+            id,
+        )
+        .unwrap();
         assert_eq!(
             sim.entities().get(id).unwrap().parachute_animation(),
             Some(current)
@@ -545,7 +718,32 @@ mod canopy_tests {
     #[test]
     fn canopy_identity_roundtrips_and_reenters_the_expiry_index() {
         let (mut sim, rules, id) = fixture();
-        let canopy = sim.attach_parachute_anim(&rules, id).unwrap();
+        let canopy = attach_parachute_anim(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.lighting_sources,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            &rules,
+            id,
+        )
+        .unwrap();
         // Entity serde is the production snapshot payload. Keep this regression
         // on the new retained field rather than synthetic envelope metadata.
         let bytes = serde_json::to_vec(sim.entities().get(id).unwrap()).unwrap();
@@ -572,7 +770,32 @@ mod canopy_tests {
     #[test]
     fn the_canopy_is_built_75_leptons_above_the_falling_object_and_rides_it() {
         let (mut sim, rules, id) = fixture();
-        let anim_id = sim.attach_parachute_anim(&rules, id).expect("canopy");
+        let anim_id = attach_parachute_anim(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.lighting_sources,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            &rules,
+            id,
+        )
+        .expect("canopy");
         let anim = sim.anim(anim_id).unwrap();
         assert_eq!(sim.interner.resolve(anim.type_id()), "PARACH");
         assert_eq!((anim.draw_flags(), anim.z_adjust()), (0x600, 0));
@@ -654,7 +877,32 @@ mod canopy_tests {
     #[test]
     fn landing_winds_the_canopy_down_instead_of_removing_it() {
         let (mut sim, rules, id) = fixture();
-        let anim_id = sim.attach_parachute_anim(&rules, id).expect("canopy");
+        let anim_id = attach_parachute_anim(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.lighting_sources,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            &rules,
+            id,
+        )
+        .expect("canopy");
         assert_eq!(sim.anim(anim_id).unwrap().runtime().loop_remaining, u8::MAX);
 
         crate::sim::world::Simulation::wind_down_parachute_anim(&mut sim.substrate, id);
@@ -704,7 +952,34 @@ mod canopy_tests {
     fn no_parachute_type_no_canopy() {
         let (mut sim, mut rules, id) = fixture();
         rules.general.parachute_shp = None;
-        assert_eq!(sim.attach_parachute_anim(&rules, id), None);
+        assert_eq!(
+            attach_parachute_anim(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.lighting_sources,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &sim.houses,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &mut sim.alpha_shapes,
+                &rules,
+                id
+            ),
+            None
+        );
         crate::sim::world::Simulation::wind_down_parachute_anim(&mut sim.substrate, id);
         assert_eq!(sim.substrate.anims.iter().count(), 0);
     }
@@ -716,7 +991,32 @@ mod canopy_tests {
         let (mut sim, mut rules, id) = fixture_with_vehicle_parachute();
         assert!(rules.npatch(), "the fixture's key turns NPatch on");
         rules.general.vehicle_parachute = Some("VEHCHUTE".to_string());
-        let anim_id = sim.attach_parachute_anim(&rules, id).expect("canopy");
+        let anim_id = attach_parachute_anim(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.lighting_sources,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            &rules,
+            id,
+        )
+        .expect("canopy");
         assert_eq!(
             sim.interner.resolve(sim.anim(anim_id).unwrap().type_id()),
             "VEHCHUTE"
@@ -743,7 +1043,32 @@ mod canopy_tests {
             .unwrap()
             .lifecycle
             .set_in_limbo_for_test(false);
-        let anim_id = sim.attach_parachute_anim(&rules, infantry).expect("canopy");
+        let anim_id = attach_parachute_anim(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.lighting_sources,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            &rules,
+            infantry,
+        )
+        .expect("canopy");
         assert_eq!(
             sim.interner.resolve(sim.anim(anim_id).unwrap().type_id()),
             "PARACH"
@@ -767,9 +1092,32 @@ mod canopy_tests {
             .unwrap()
             .lifecycle
             .set_in_limbo_for_test(false);
-        let fallback = sim
-            .attach_parachute_anim(&rules, vehicle_id)
-            .expect("canopy");
+        let fallback = attach_parachute_anim(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.lighting_sources,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            &rules,
+            vehicle_id,
+        )
+        .expect("canopy");
         assert_eq!(
             sim.interner.resolve(sim.anim(fallback).unwrap().type_id()),
             "PARACH"

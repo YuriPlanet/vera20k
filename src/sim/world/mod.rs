@@ -573,6 +573,8 @@ pub(crate) use aircraft_move::aircraft_nav_cell_free;
 pub(crate) use alpha_shape::AlphaShapes;
 pub(crate) use alpha_shape::delete_anim_alpha_shape;
 pub(crate) use alpha_shape::unlimbo_alpha_shape;
+pub(crate) use alpha_shape::unlimbo_particle_alpha_shape;
+pub(crate) use alpha_shape::update_alpha_shape;
 pub(crate) use camera_home::home_camera_coordinate;
 pub(crate) use camera_home::opening_view_on_player_technos;
 #[cfg(feature = "phobos")]
@@ -613,6 +615,7 @@ pub(crate) use house_defeat::local_player_defeated;
 pub(crate) use house_defeat::network_ai_alone;
 #[cfg(test)]
 pub(crate) use house_defeat::techno_original_owner;
+pub(crate) use infantry_death::leave_dead_body;
 pub(crate) use lifecycle::base_reservation_house_index;
 pub(crate) use lifecycle::classify_object;
 pub(crate) use lifecycle::conceal_anim;
@@ -682,6 +685,7 @@ pub(crate) use sim_map_services::cell_grid;
 pub(crate) use sim_map_services::map_cell_in_bounds;
 pub(crate) use sim_map_services::map_rect;
 pub(crate) use sim_map_services::map_size_diamond;
+pub(crate) use sim_map_services::place_smudge_request;
 #[cfg(test)]
 pub(crate) use sim_map_services::prepare_fog_view_for;
 #[cfg(test)]

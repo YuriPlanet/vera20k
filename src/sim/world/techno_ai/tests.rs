@@ -97,7 +97,34 @@ fn a_network_game_builds_no_behind_anim_for_the_local_players_lamp() {
         }
         hide(&mut sim.substrate.hidden_occupation, true, (10, 10));
         hide(&mut sim.substrate.hidden_occupation, true, (10, 10));
-        behind_indicator_step(&mut sim, lamp, &rules);
+        behind_indicator_step(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            lamp,
+            &rules,
+        );
         let lamp = sim.substrate.entities.get(lamp).unwrap();
         assert!(lamp.seldom.discovery.owned_by_current_house());
         assert_eq!(lamp.behind_anim().is_some(), takes_anim, "{mode:?}");
@@ -139,10 +166,64 @@ fn a_tank_behind_a_building_takes_the_behind_anim_until_it_leaves() {
         .expect("retail MTNK spawns");
     let behind = |sim: &Simulation| sim.substrate.entities.get(tank).unwrap().behind_anim();
 
-    behind_indicator_step(&mut sim, tank, &rules);
+    behind_indicator_step(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        tank,
+        &rules,
+    );
     assert_eq!(behind(&sim), None, "an open Cell");
     hide(&mut sim.substrate.hidden_occupation, true, (10, 10));
-    behind_indicator_step(&mut sim, tank, &rules);
+    behind_indicator_step(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        tank,
+        &rules,
+    );
     let anim = behind(&sim).expect("the Behind anim");
     let object = sim.anim(anim).unwrap();
     assert_eq!(object.owner_entity(), Some(tank));
@@ -151,10 +232,64 @@ fn a_tank_behind_a_building_takes_the_behind_anim_until_it_leaves() {
             .resolve(object.type_id())
             .eq_ignore_ascii_case("BEHIND")
     );
-    behind_indicator_step(&mut sim, tank, &rules);
+    behind_indicator_step(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        tank,
+        &rules,
+    );
     assert_eq!(behind(&sim), Some(anim), "one anim");
     hide(&mut sim.substrate.hidden_occupation, false, (10, 10));
-    behind_indicator_step(&mut sim, tank, &rules);
+    behind_indicator_step(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        tank,
+        &rules,
+    );
     assert_eq!(behind(&sim), None);
     assert!(sim.substrate.pending_delete.contains_object(&anim));
 
@@ -163,7 +298,34 @@ fn a_tank_behind_a_building_takes_the_behind_anim_until_it_leaves() {
         .spawn_object("ORCA", "Americans", 14, 10, 0, &rules)
         .expect("retail ORCA spawns");
     hide(&mut sim.substrate.hidden_occupation, true, (14, 10));
-    behind_indicator_step(&mut sim, orca, &rules);
+    behind_indicator_step(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        orca,
+        &rules,
+    );
     assert_eq!(
         sim.substrate.entities.get(orca).unwrap().behind_anim(),
         None
@@ -187,7 +349,34 @@ fn a_tank_behind_a_building_takes_the_behind_anim_until_it_leaves() {
     // GASPYSAT has no section of its own (its Image GASPST says False).
     assert!(!rules.object("GAPOWR").unwrap().can_be_hidden);
     assert!(rules.object("GASPYSAT").unwrap().can_be_hidden);
-    behind_indicator_step(&mut sim, power, &rules);
+    behind_indicator_step(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        power,
+        &rules,
+    );
     assert_eq!(
         sim.substrate.entities.get(power).unwrap().behind_anim(),
         None
@@ -201,7 +390,34 @@ fn a_tank_behind_a_building_takes_the_behind_anim_until_it_leaves() {
     hide(&mut sim.substrate.hidden_occupation, true, (24, 10));
     hide(&mut sim.substrate.hidden_occupation, true, (24, 10));
     assert!(sim.substrate.cell_hides_objects(24, 10));
-    behind_indicator_step(&mut sim, pillbox, &rules);
+    behind_indicator_step(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        pillbox,
+        &rules,
+    );
     assert!(
         sim.substrate
             .entities

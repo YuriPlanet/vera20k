@@ -74,7 +74,33 @@ fn npatch_tech_derrick_pump_starts_on_capture_not_placement() {
         .unwrap()
         .health
         .set_for_test(250);
-    sim.refresh_building_damage_state(derrick, &rules);
+    refresh_building_damage_state(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        derrick,
+        &rules,
+    );
     assert!(
         pump(&sim, derrick).is_none(),
         "damage alone does not start the pump"
@@ -85,7 +111,33 @@ fn npatch_tech_derrick_pump_starts_on_capture_not_placement() {
         .unwrap()
         .health
         .set_for_test(1000);
-    sim.refresh_building_damage_state(derrick, &rules);
+    refresh_building_damage_state(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        derrick,
+        &rules,
+    );
     // An engineer's capture through the ownership chokepoint starts it.
     sim.change_owner_with_rules(
         derrick,

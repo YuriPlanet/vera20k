@@ -1,5 +1,7 @@
 //! Ground warhead armor effects through real Bullet damage and crate/restore owners.
 use crate::rules::ruleset::RuleSet;
+use crate::sim::game_entity::attach_effect::receiver::limbo_ares_attach_effects;
+use crate::sim::game_entity::attach_effect::receiver::update_ares_attach_effects;
 use crate::sim::game_entity::attach_effect::receiver::validate_attached_stats_after_restore;
 use crate::sim::world::intern_rule_type_ids;
 use crate::sim::{
@@ -114,7 +116,33 @@ fn attached_armor_parent_hit_changes_received_damage_then_expires() {
         hp - 48
     );
     for _ in 0..4 {
-        sim.update_ares_attach_effects(victim, &rules);
+        update_ares_attach_effects(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            victim,
+            &rules,
+        );
     }
     assert_eq!(armor(&sim, victim), 1.0);
     let hp = sim.entities().get(victim).unwrap().health.current();
@@ -157,11 +185,63 @@ fn attached_armor_refresh_stack_and_crates_keep_the_permanent_baseline() {
     );
     assert!(!armor_crate(&mut sim, &rules, victim));
     for _ in 0..2 {
-        sim.update_ares_attach_effects(victim, &rules);
+        update_ares_attach_effects(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            victim,
+            &rules,
+        );
     }
     assert_eq!(armor(&sim, victim), 3.0);
     for _ in 0..2 {
-        sim.update_ares_attach_effects(victim, &rules);
+        update_ares_attach_effects(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            victim,
+            &rules,
+        );
     }
     assert_eq!(armor(&sim, victim), 1.5);
 }
@@ -215,6 +295,32 @@ fn attached_armor_restore_checks_both_values_and_discard_recovers_the_crate() {
         )
         .is_err()
     );
-    sim.limbo_ares_attach_effects(victim, &rules);
+    limbo_ares_attach_effects(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        victim,
+        &rules,
+    );
     assert_eq!(armor(&sim, victim), 1.5);
 }

@@ -79,8 +79,32 @@ fn native_fixture(input: &Value, before: &Value) -> (Simulation, RuleSet, u64) {
         // Construct the supplied existing attachment through the production
         // owner while its physical ART range is valid. These setup RNG draws
         // precede the updater being compared.
-        sim.start_unit_deploy_anim(id, "SCHPDEPL", false, &rules)
-            .unwrap();
+        start_unit_deploy_anim(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            id,
+            "SCHPDEPL",
+            false,
+            &rules,
+        )
+        .unwrap();
     }
     let entity = sim.substrate.entities.get_mut(id).unwrap();
     let flags = before["flags"].as_array().unwrap();
@@ -443,9 +467,32 @@ fn stock_animation_constructor_matches_native_forward_reverse_and_rng() {
             .set_binary_frame_for_test(timer[0].as_u64().unwrap() as u32);
         let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         let reverse = row["reverse"].as_bool().unwrap();
-        let anim_id = sim
-            .start_unit_deploy_anim(id, "SCHPDEPL", reverse, &rules)
-            .unwrap();
+        let anim_id = start_unit_deploy_anim(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            id,
+            "SCHPDEPL",
+            reverse,
+            &rules,
+        )
+        .unwrap();
         let anim = sim.anim(anim_id).unwrap();
         let runtime = &anim.runtime();
         let actual = json!({

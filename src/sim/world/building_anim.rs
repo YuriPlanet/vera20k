@@ -1,22 +1,37 @@
 //! Ordered building animation producers. Slot identity and animation runtime
 //! belong to building_art and AnimStore; this finalizer owns no frame timer.
 
+#[cfg(all(test, tests_sim_world_a_b))]
 use super::Simulation;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::building_art::clear_building_anim_slot;
+use crate::sim::building_art::set_building_anim_slot;
+use crate::sim::building_upgrades::BuildingUpgradeArtNames;
+use crate::sim::dirty_cells::DirtyCells;
 #[cfg(all(test, tests_sim_world_a_b))]
 use crate::sim::entity_store::EntityStore;
 #[cfg(all(test, tests_sim_world_a_b))]
 use crate::sim::intern::StringInterner;
 use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::particles::spawn::spawn_particle_system;
+use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
+use crate::sim::world::ExpiryListeners;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
 use crate::sim::world::gated::LifecycleTestEvents;
 
 /// Drop the test observation packets after their synchronous producers have
@@ -43,11 +58,37 @@ fn at_or_below_condition_yellow(current: i32, strength: i32, yellow: f64) -> boo
 /// Mission_Unload's first pass (`0x0073E013..0x0073E08E`): the unload
 /// building's PreProductionAnim (slot 7) with the live damaged argument. No
 /// stock refinery art defines it, so this plays nothing in retail.
-pub(crate) fn start_refinery_unload(sim: &mut Simulation, rules: &RuleSet, building_id: u64) {
-    let Some(building) = sim.entities().get(building_id) else {
+pub(crate) fn start_refinery_unload(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut crate::sim::intern::StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    building_id: u64,
+) {
+    let Some(building) = substrate.entities.get(building_id) else {
         return;
     };
-    let Some(object) = sim.interner.object_type(building.type_ref(), rules) else {
+    let Some(object) = interner.object_type(building.type_ref(), rules) else {
         return;
     };
     let damaged = at_or_below_condition_yellow(
@@ -55,17 +96,73 @@ pub(crate) fn start_refinery_unload(sim: &mut Simulation, rules: &RuleSet, build
         object.strength,
         rules.general.condition_yellow,
     );
-    sim.set_building_anim_slot(building_id, 7, damaged, false, 0, rules);
+    set_building_anim_slot(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        building_upgrade_art_names,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        fog,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        expiry_listeners,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        power_states,
+        alpha_shapes,
+        building_id,
+        7,
+        damaged,
+        false,
+        0,
+        rules,
+    );
 }
 
 /// Unit73E37A: emit smoke on every due gate, then if Special slot10 is null
 /// call451750 with the live damaged argument. The empty gate clears it after
 /// that call, so its constructor/identity/RNG effects are retained even empty.
-pub(crate) fn begin_refinery_unload_gate(sim: &mut Simulation, rules: &RuleSet, building_id: u64) {
-    let Some(building) = sim.entities().get(building_id) else {
+pub(crate) fn begin_refinery_unload_gate(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut crate::sim::intern::StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    building_id: u64,
+) {
+    let Some(building) = substrate.entities.get(building_id) else {
         return;
     };
-    let Some(object) = sim.interner.object_type(building.type_ref(), rules) else {
+    let Some(object) = interner.object_type(building.type_ref(), rules) else {
         return;
     };
     let damaged = at_or_below_condition_yellow(
@@ -74,25 +171,55 @@ pub(crate) fn begin_refinery_unload_gate(sim: &mut Simulation, rules: &RuleSet, 
         rules.general.condition_yellow,
     );
     emit_refinery_smoke(
-        &mut sim.substrate,
-        &sim.interner,
-        &mut sim.terrain_objects,
-        &mut sim.native_unique_ids,
-        &mut sim.lifecycle_test_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        sim.resolved_terrain.as_ref(),
-        sim.smudge_grid.as_ref(),
-        &mut sim.alpha_shapes,
+        &mut *substrate,
+        &*interner,
+        &mut *terrain_objects,
+        &mut *native_unique_ids_slot,
+        &mut *lifecycle_test_events,
+        &mut *projectiles,
+        &mut *waves,
+        resolved_terrain.as_ref(),
+        smudge_grid_slot.as_ref(),
+        &mut *alpha_shapes,
         rules,
         building_id,
     );
-    if sim
-        .entities()
+    if substrate
+        .entities
         .get(building_id)
         .is_some_and(|entity| entity.building_art.anim_slots()[10].is_none())
     {
-        sim.set_building_anim_slot(building_id, 10, damaged, false, 0, rules);
+        set_building_anim_slot(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            building_upgrade_art_names,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            fog,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            expiry_listeners,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            power_states,
+            alpha_shapes,
+            building_id,
+            10,
+            damaged,
+            false,
+            0,
+            rules,
+        );
     }
 }
 
@@ -179,11 +306,37 @@ fn refinery_smoke_coords(
 }
 
 /// Unit73E4DC..73E534 starts Production8 before clearing Special10.
-pub(crate) fn end_refinery_unload_empty(sim: &mut Simulation, rules: &RuleSet, building_id: u64) {
-    let Some(building) = sim.entities().get(building_id) else {
+pub(crate) fn end_refinery_unload_empty(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut crate::sim::intern::StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    building_id: u64,
+) {
+    let Some(building) = substrate.entities.get(building_id) else {
         return;
     };
-    let Some(object) = sim.interner.object_type(building.type_ref(), rules) else {
+    let Some(object) = interner.object_type(building.type_ref(), rules) else {
         return;
     };
     let damaged = at_or_below_condition_yellow(
@@ -192,18 +345,48 @@ pub(crate) fn end_refinery_unload_empty(sim: &mut Simulation, rules: &RuleSet, b
         rules.general.condition_yellow,
     );
     if object.refinery {
-        sim.set_building_anim_slot(building_id, 8, damaged, false, 0, rules);
+        set_building_anim_slot(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            building_upgrade_art_names,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            fog,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            expiry_listeners,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            power_states,
+            alpha_shapes,
+            building_id,
+            8,
+            damaged,
+            false,
+            0,
+            rules,
+        );
     }
     clear_building_anim_slot(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.fog,
-        &mut sim.sound_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &mut sim.expiry_listeners,
-        sim.smudge_grid.as_ref(),
-        &mut sim.alpha_shapes,
+        &mut *substrate,
+        &mut *terrain_objects,
+        &mut *fog,
+        &mut *sounds,
+        &mut *projectiles,
+        &mut *waves,
+        &mut *expiry_listeners,
+        smudge_grid_slot.as_ref(),
+        &mut *alpha_shapes,
         building_id,
         10,
     );
@@ -211,7 +394,29 @@ pub(crate) fn end_refinery_unload_empty(sim: &mut Simulation, rules: &RuleSet, b
 
 /// Building459254..459665 executes these constructor/deletion calls inline.
 pub(crate) fn set_bunker_wall_slots(
-    sim: &mut Simulation,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut crate::sim::intern::StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     building_id: u64,
     up: bool,
@@ -220,34 +425,64 @@ pub(crate) fn set_bunker_wall_slots(
     let slots: &[u8] = if up { &[10, 11] } else { &[12, 13] };
     if !up {
         clear_building_anim_slot(
-            &mut sim.substrate,
-            &mut sim.terrain_objects,
-            &mut sim.fog,
-            &mut sim.sound_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &mut sim.expiry_listeners,
-            sim.smudge_grid.as_ref(),
-            &mut sim.alpha_shapes,
+            &mut *substrate,
+            &mut *terrain_objects,
+            &mut *fog,
+            &mut *sounds,
+            &mut *projectiles,
+            &mut *waves,
+            &mut *expiry_listeners,
+            smudge_grid_slot.as_ref(),
+            &mut *alpha_shapes,
             building_id,
             10,
         );
         clear_building_anim_slot(
-            &mut sim.substrate,
-            &mut sim.terrain_objects,
-            &mut sim.fog,
-            &mut sim.sound_events,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            &mut sim.expiry_listeners,
-            sim.smudge_grid.as_ref(),
-            &mut sim.alpha_shapes,
+            &mut *substrate,
+            &mut *terrain_objects,
+            &mut *fog,
+            &mut *sounds,
+            &mut *projectiles,
+            &mut *waves,
+            &mut *expiry_listeners,
+            smudge_grid_slot.as_ref(),
+            &mut *alpha_shapes,
             building_id,
             11,
         );
     }
     for &slot in slots {
-        sim.set_building_anim_slot(building_id, slot, damaged, false, 0, rules);
+        set_building_anim_slot(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            building_upgrade_art_names,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            fog,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            expiry_listeners,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            power_states,
+            alpha_shapes,
+            building_id,
+            slot,
+            damaged,
+            false,
+            0,
+            rules,
+        );
     }
 }
 
@@ -332,7 +567,33 @@ mod tests {
                 .set_sub_y_for_test(crate::util::fixed_math::SimFixed::from_num(origin.y & 255));
             entity.position.set_exact_z_leptons_for_test(Some(origin.z));
             sim.substrate.entities.insert(entity);
-            begin_refinery_unload_gate(&mut sim, &rules, id);
+            begin_refinery_unload_gate(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &mut sim.alpha_shapes,
+                &rules,
+                id,
+            );
             let actual: Vec<_> = sim
                 .particle_systems()
                 .iter()
@@ -521,8 +782,60 @@ mod tests {
             &mut headless_sim.state_hash_interval,
             std::num::NonZeroU64::MIN,
         );
-        begin_refinery_unload_gate(&mut app_sim, &rules, 41);
-        begin_refinery_unload_gate(&mut headless_sim, &rules, 41);
+        begin_refinery_unload_gate(
+            app_sim.object_placement_scope_depth(),
+            &mut app_sim.substrate,
+            &mut app_sim.interner,
+            &app_sim.building_upgrade_art_names,
+            &mut app_sim.terrain_objects,
+            &app_sim.ore_growth_config,
+            &mut app_sim.ore_growth_state,
+            &app_sim.session,
+            &mut app_sim.scenario_rng,
+            &mut app_sim.native_unique_ids,
+            &mut app_sim.fog,
+            &mut app_sim.lifecycle_test_events,
+            &mut app_sim.sound_events,
+            &mut app_sim.projectiles,
+            &mut app_sim.waves,
+            &mut app_sim.expiry_listeners,
+            &mut app_sim.resolved_terrain,
+            &app_sim.shared_cell_dummy,
+            &mut app_sim.overlay_grid,
+            &mut app_sim.smudge_grid,
+            &mut app_sim.dirty_cells,
+            &app_sim.power_states,
+            &mut app_sim.alpha_shapes,
+            &rules,
+            41,
+        );
+        begin_refinery_unload_gate(
+            headless_sim.object_placement_scope_depth(),
+            &mut headless_sim.substrate,
+            &mut headless_sim.interner,
+            &headless_sim.building_upgrade_art_names,
+            &mut headless_sim.terrain_objects,
+            &headless_sim.ore_growth_config,
+            &mut headless_sim.ore_growth_state,
+            &headless_sim.session,
+            &mut headless_sim.scenario_rng,
+            &mut headless_sim.native_unique_ids,
+            &mut headless_sim.fog,
+            &mut headless_sim.lifecycle_test_events,
+            &mut headless_sim.sound_events,
+            &mut headless_sim.projectiles,
+            &mut headless_sim.waves,
+            &mut headless_sim.expiry_listeners,
+            &mut headless_sim.resolved_terrain,
+            &headless_sim.shared_cell_dummy,
+            &mut headless_sim.overlay_grid,
+            &mut headless_sim.smudge_grid,
+            &mut headless_sim.dirty_cells,
+            &headless_sim.power_states,
+            &mut headless_sim.alpha_shapes,
+            &rules,
+            41,
+        );
 
         let app_output = app_sim
             .advance_app_frame(
@@ -565,7 +878,33 @@ mod tests {
                 .unwrap()
                 .health
                 .set_for_test(row.input.current);
-            begin_refinery_unload_gate(&mut sim, &rules, 41);
+            begin_refinery_unload_gate(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &mut sim.alpha_shapes,
+                &rules,
+                41,
+            );
             finalize(&mut sim.bale_events, &mut sim.bunker_wall_events);
             let id = sim.entities().get(41).unwrap().building_art.anim_slots()[10].unwrap();
             assert_eq!(
@@ -601,7 +940,33 @@ mod tests {
             .unwrap()
             .health
             .set_for_test(50);
-        begin_refinery_unload_gate(&mut sim, &rules, 41);
+        begin_refinery_unload_gate(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            &rules,
+            41,
+        );
         finalize(&mut sim.bale_events, &mut sim.bunker_wall_events);
         assert!(sim.bale_events.is_empty());
         assert_eq!(sim.particle_systems().len(), 1);
@@ -618,8 +983,60 @@ mod tests {
         let rules = refinery_rules_and_art();
         let mut sim = refinery_sim_with_bale();
         sim.bale_events[0].empty = true;
-        begin_refinery_unload_gate(&mut sim, &rules, 41);
-        end_refinery_unload_empty(&mut sim, &rules, 41);
+        begin_refinery_unload_gate(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            &rules,
+            41,
+        );
+        end_refinery_unload_empty(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            &rules,
+            41,
+        );
         finalize(&mut sim.bale_events, &mut sim.bunker_wall_events);
         assert!(sim.bale_events.is_empty());
         assert_eq!(sim.particle_systems().len(), 1);

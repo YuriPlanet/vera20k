@@ -3,6 +3,8 @@ use crate::sim::anim_class::anim_absolute_coord;
 #[cfg(feature = "phobos")]
 use crate::sim::attach_effect::combat::apply_unkillable_clamp;
 #[cfg(feature = "phobos")]
+use crate::sim::attach_effect::combat::attach_effect_armor_multiplier;
+#[cfg(feature = "phobos")]
 use crate::sim::attach_effect::update::record_phobos_attach_damage;
 #[cfg(feature = "phobos")]
 use crate::sim::attach_effect::update::record_phobos_attach_firing;
@@ -442,7 +444,33 @@ fn restricted_armor_rolls_chance_gates_and_hit_animations() {
     let owner = sim.entities().get(target).unwrap().owner();
     let before = sim.scenario_rng.native_state_hex();
     assert_eq!(
-        sim.attach_effect_armor_multiplier(target, Some(hit), Some(owner), &rules),
+        attach_effect_armor_multiplier(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            target,
+            Some(hit),
+            Some(owner),
+            &rules
+        ),
         0.25,
         "base 0.5 times the applied 0.5"
     );
@@ -467,7 +495,33 @@ fn restricted_armor_rolls_chance_gates_and_hit_animations() {
     let hit = sim.interner.intern("HIT");
     let before = sim.scenario_rng.native_state_hex();
     assert_eq!(
-        sim.attach_effect_armor_multiplier(target, Some(hit), None, &rules),
+        attach_effect_armor_multiplier(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            target,
+            Some(hit),
+            None,
+            &rules
+        ),
         0.5,
         "the base product survives the failed roll"
     );
@@ -482,12 +536,64 @@ fn restricted_armor_rolls_chance_gates_and_hit_animations() {
     let hit = sim.interner.intern("HIT");
     let other = sim.interner.intern("OTHER");
     assert_eq!(
-        sim.attach_effect_armor_multiplier(target, Some(hit), None, &rules),
+        attach_effect_armor_multiplier(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            target,
+            Some(hit),
+            None,
+            &rules
+        ),
         0.5,
         "a disallowed warhead skips the effect"
     );
     assert_eq!(
-        sim.attach_effect_armor_multiplier(target, Some(other), None, &rules),
+        attach_effect_armor_multiplier(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            target,
+            Some(other),
+            None,
+            &rules
+        ),
         0.25,
         "an unlisted warhead passes"
     );
@@ -497,13 +603,65 @@ fn restricted_armor_rolls_chance_gates_and_hit_animations() {
     let (mut sim, rules, target) = scene("ArmorMultiplier.Delay=5\n");
     let hit = sim.interner.intern("HIT");
     assert_eq!(
-        sim.attach_effect_armor_multiplier(target, Some(hit), None, &rules),
+        attach_effect_armor_multiplier(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            target,
+            Some(hit),
+            None,
+            &rules
+        ),
         0.25,
         "the first hit applies the multiplier"
     );
     let before = sim.scenario_rng.native_state_hex();
     assert_eq!(
-        sim.attach_effect_armor_multiplier(target, Some(hit), None, &rules),
+        attach_effect_armor_multiplier(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            target,
+            Some(hit),
+            None,
+            &rules
+        ),
         0.5,
         "the running delay skips the effect"
     );
@@ -514,7 +672,33 @@ fn restricted_armor_rolls_chance_gates_and_hit_animations() {
     );
     sim.session.set_binary_frame_for_test(6);
     assert_eq!(
-        sim.attach_effect_armor_multiplier(target, Some(hit), None, &rules),
+        attach_effect_armor_multiplier(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            target,
+            Some(hit),
+            None,
+            &rules
+        ),
         0.25,
         "once the delay runs out the multiplier applies again"
     );

@@ -1,5 +1,7 @@
 use super::*;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::game_entity::attach_effect::receiver::apply_ares_attach_effect_detonation;
+use crate::sim::game_entity::attach_effect::receiver::update_ares_attach_effects;
 use crate::sim::game_entity::attach_effect::receiver::validate_attached_stats_after_restore;
 use crate::sim::world::intern_rule_type_ids;
 use crate::sim::{
@@ -137,9 +139,34 @@ fn self_cloak_reaches_normal_ai_and_restores_the_initial_and_repeat_waits() {
 fn hit(sim: &mut Simulation, rules: &RuleSet, actor: u64) {
     let entity = sim.entities().get(actor).unwrap();
     let p = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
-    sim.apply_ares_attach_effect_detonation(
+    let owner = entity.owner();
+    apply_ares_attach_effect_detonation(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
         ProjectileCoord::new(p.x, p.y, p.z),
-        Some(entity.owner()),
+        Some(owner),
         rules.warhead("CLOAK_WH").unwrap(),
         rules,
     );
@@ -175,8 +202,60 @@ fn temporary_cloak_keeps_permanent_crate_eligibility_and_respects_type_prohibiti
         .unwrap()
         .stealth_ability
         .grant();
-    sim.update_ares_attach_effects(actor, &rules);
-    sim.update_ares_attach_effects(actor, &rules);
+    update_ares_attach_effects(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        actor,
+        &rules,
+    );
+    update_ares_attach_effects(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        actor,
+        &rules,
+    );
     let entity = sim.entities().get(actor).unwrap();
     assert!(!entity.cloak_attached());
     assert!(

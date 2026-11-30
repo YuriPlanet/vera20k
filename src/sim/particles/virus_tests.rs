@@ -4,6 +4,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::ore_twinkle::construct_post_load_particle_system_id;
+use crate::sim::particles::gas::spawn_gas_particle;
 use crate::sim::world::path_grid_snapshot;
 use crate::sim::world::{FrameEffects, Simulation};
 
@@ -152,8 +153,23 @@ fn gas_damage_can_append_animal_death_particle_to_the_ticking_system() {
         &sim.entities().get(victim).unwrap().position,
     );
     let kind = rules.p_type_id_by_name("VirusCloud1").unwrap();
-    sim.spawn_gas_particle(kind, glam::IVec3::new(c.x, c.y, c.z), &rules)
-        .unwrap();
+    spawn_gas_particle(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.resolved_terrain.as_ref(),
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        kind,
+        glam::IVec3::new(c.x, c.y, c.z),
+        &rules,
+    )
+    .unwrap();
     let system = sim.particle_systems().gas_cloud_system().unwrap();
     sim.substrate
         .particle_systems
@@ -202,8 +218,23 @@ fn retail_gas_snapshot_retains_global_owner_motion_and_child_cleanup() {
         &rules,
     );
     let kind = rules.p_type_id_by_name("VirusCloud1").unwrap();
-    sim.spawn_gas_particle(kind, glam::IVec3::new(3200, 3200, 0), &rules)
-        .unwrap();
+    spawn_gas_particle(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.resolved_terrain.as_ref(),
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        kind,
+        glam::IVec3::new(3200, 3200, 0),
+        &rules,
+    )
+    .unwrap();
     let system = sim.particle_systems().gas_cloud_system().unwrap();
     // Explicit near-expiry boundary exercises both authored particle types
     // without a thousand-frame save test. Native expiry controls pin ordering.

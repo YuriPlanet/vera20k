@@ -132,8 +132,11 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::trigger_play_anim_at_cell;
 use crate::sim::combat::{RAD_NO_ATTACKER, TargetKind};
 use crate::sim::components::DriveCoord;
+use crate::sim::ext_modules::held::destroy_held_anim;
+use crate::sim::ext_modules::held::spawn_attached_anim;
 use crate::sim::ext_modules::motion::module_set_facing;
 use crate::sim::ext_modules::motion::start_module_push;
 use crate::sim::ext_modules::write_module_var;
@@ -837,7 +840,33 @@ impl Run<'_, '_, '_, '_> {
                     .held
                     .take_anims_of(id, anim_type, self.ctx.source);
                 for anim in taken {
-                    self.sim.destroy_held_anim(anim, self.ctx.rules);
+                    destroy_held_anim(
+                        self.sim.object_placement_scope_depth(),
+                        &mut self.sim.substrate,
+                        &mut self.sim.interner,
+                        &self.sim.building_upgrade_art_names,
+                        &mut self.sim.terrain_objects,
+                        &self.sim.ore_growth_config,
+                        &mut self.sim.ore_growth_state,
+                        &self.sim.session,
+                        &mut self.sim.scenario_rng,
+                        &mut self.sim.native_unique_ids,
+                        &mut self.sim.fog,
+                        &mut self.sim.lifecycle_test_events,
+                        &mut self.sim.sound_events,
+                        &mut self.sim.projectiles,
+                        &mut self.sim.waves,
+                        &mut self.sim.expiry_listeners,
+                        &mut self.sim.resolved_terrain,
+                        &self.sim.shared_cell_dummy,
+                        &mut self.sim.overlay_grid,
+                        &mut self.sim.smudge_grid,
+                        &mut self.sim.dirty_cells,
+                        &self.sim.power_states,
+                        &mut self.sim.alpha_shapes,
+                        anim,
+                        self.ctx.rules,
+                    );
                 }
                 Ok(0)
             }
@@ -1116,7 +1145,31 @@ impl Run<'_, '_, '_, '_> {
         let anim = if held && super::held::held_anim_hidden(target) {
             None
         } else {
-            let Some(anim) = self.sim.spawn_attached_anim(rules, id, index, held) else {
+            let Some(anim) = spawn_attached_anim(
+                self.sim.object_placement_scope_depth(),
+                &mut self.sim.substrate,
+                &mut self.sim.interner,
+                &mut self.sim.terrain_objects,
+                &self.sim.ore_growth_config,
+                &mut self.sim.ore_growth_state,
+                &self.sim.session,
+                &mut self.sim.scenario_rng,
+                &mut self.sim.native_unique_ids,
+                &mut self.sim.lifecycle_test_events,
+                &mut self.sim.sound_events,
+                &mut self.sim.projectiles,
+                &mut self.sim.waves,
+                &mut self.sim.resolved_terrain,
+                &self.sim.shared_cell_dummy,
+                &mut self.sim.overlay_grid,
+                &mut self.sim.smudge_grid,
+                &mut self.sim.dirty_cells,
+                &mut self.sim.alpha_shapes,
+                rules,
+                id,
+                index,
+                held,
+            ) else {
                 return status(Status::Refused);
             };
             Some(anim)
@@ -1253,10 +1306,32 @@ impl Run<'_, '_, '_, '_> {
             0 => None,
             house => Some(self.house(house)?),
         };
-        if self
-            .sim
-            .trigger_play_anim_at_cell(rules, index, cell, house, self.ctx.frame_effects)
-        {
+        if trigger_play_anim_at_cell(
+            self.sim.object_placement_scope_depth(),
+            &mut self.sim.substrate,
+            &mut self.sim.interner,
+            &mut self.sim.terrain_objects,
+            &self.sim.ore_growth_config,
+            &mut self.sim.ore_growth_state,
+            &self.sim.session,
+            &mut self.sim.scenario_rng,
+            &mut self.sim.native_unique_ids,
+            &mut self.sim.lifecycle_test_events,
+            &mut self.sim.sound_events,
+            &mut self.sim.projectiles,
+            &mut self.sim.waves,
+            &mut self.sim.houses,
+            &mut self.sim.resolved_terrain,
+            &self.sim.shared_cell_dummy,
+            &mut self.sim.overlay_grid,
+            &mut self.sim.smudge_grid,
+            &mut self.sim.dirty_cells,
+            &mut self.sim.alpha_shapes,
+            rules,
+            index,
+            cell,
+            house,
+        ) {
             Ok(0)
         } else {
             status(Status::Refused)

@@ -46,31 +46,46 @@ use super::{
 };
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ares_prism_forwarding::PrismForwardingRules;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::building_art::building_has_anim;
 use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::building_art::requested_damage_state;
+use crate::sim::building_art::set_building_anim_slot;
+use crate::sim::building_upgrades::BuildingUpgradeArtNames;
 use crate::sim::combat::BuildingShot;
 use crate::sim::combat::combat_weapon::{self, WeaponSlot};
 use crate::sim::combat::fire_coord;
 use crate::sim::combat::fire_error::FireError;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::powered_by::ares_is_powered;
 use crate::sim::projectile::ProjectileCoord;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vehicle_theft::ares_is_operated;
+use crate::sim::vision::FogState;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::ExpiryListeners;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::LifecycleOutput;
 use crate::sim::world::gap_generator::building_operational_state;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::{ObjectSubstrate, Simulation};
 
 /// One building's `cPrismForwarding` (BuildingExt `+0x10`; save order
@@ -499,7 +514,34 @@ pub(super) fn mission_attack_prism(
             {
                 stage += 1;
             }
-            set_charge_delay(sim, rules, id, longest_chain);
+            set_charge_delay(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &mut sim.alpha_shapes,
+                rules,
+                id,
+                longest_chain,
+            );
         }
         Some(DelayedFire::SupportBeam { .. }) => {
             if let Some(entity) = sim.substrate.entities.get_mut(id) {
@@ -805,7 +847,34 @@ fn validate_support_tower(
 /// from the longest down, the longest charge delay behind every chain link
 /// and the longest countdown on it ([`charge_delay_get`]), then each
 /// tower's charge delay ([`charge_delay_set`]).
-fn set_charge_delay(sim: &mut Simulation, rules: &RuleSet, master: u64, longest_chain: i32) {
+fn set_charge_delay(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    master: u64,
+    longest_chain: i32,
+) {
     // One slot per chain link, as long as the mod's `MaxChainLength` lets the
     // chain grow; made once per forwarded prism shot.
     let len = usize::try_from(longest_chain.wrapping_add(1)).unwrap_or(0);
@@ -813,8 +882,8 @@ fn set_charge_delay(sim: &mut Simulation, rules: &RuleSet, master: u64, longest_
     let mut fire = vec![0i32; len];
     for end in (0..=longest_chain).rev() {
         charge_delay_get(
-            &sim.substrate.entities,
-            &sim.interner,
+            &substrate.entities,
+            &*interner,
             rules,
             master,
             0,
@@ -824,7 +893,37 @@ fn set_charge_delay(sim: &mut Simulation, rules: &RuleSet, master: u64, longest_
             &mut fire,
         );
     }
-    charge_delay_set(sim, rules, master, 0, &charge, &fire, longest_chain);
+    charge_delay_set(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        building_upgrade_art_names,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        fog,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        expiry_listeners,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        power_states,
+        alpha_shapes,
+        rules,
+        master,
+        0,
+        &charge,
+        &fire,
+        longest_chain,
+    );
 }
 
 /// `cPrismForwarding::SetChargeDelay_Get @ 100178D0`: at link `end`, a tower
@@ -884,7 +983,29 @@ fn charge_delay_get(
 /// starts its charge animation at once. A link past the arrays (native would
 /// read beyond them) ends the walk.
 fn charge_delay_set(
-    sim: &mut Simulation,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     tower: u64,
     chain: i32,
@@ -899,7 +1020,7 @@ fn charge_delay_set(
     ) else {
         return;
     };
-    let Some(entity) = sim.substrate.entities.get_mut(tower) else {
+    let Some(entity) = substrate.entities.get_mut(tower) else {
         return;
     };
     let delay = link_charge
@@ -908,12 +1029,68 @@ fn charge_delay_set(
     entity.seldom.ares.ares_prism.charge_delay = delay;
     entity.building.prism_support_count.count = longest_chain.wrapping_sub(chain);
     if delay == 0 {
-        start_charge_anim(sim, tower, rules);
+        start_charge_anim(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            building_upgrade_art_names,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            fog,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            expiry_listeners,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            power_states,
+            alpha_shapes,
+            tower,
+            rules,
+        );
     }
     // By index: the recursion writes delays and anims, never Senders.
     let mut index = 0;
-    while let Some(sender) = sender_at(&sim.substrate.entities, tower, index) {
-        charge_delay_set(sim, rules, sender, chain + 1, charge, fire, longest_chain);
+    while let Some(sender) = sender_at(&substrate.entities, tower, index) {
+        charge_delay_set(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            building_upgrade_art_names,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            fog,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            expiry_listeners,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            power_states,
+            alpha_shapes,
+            rules,
+            sender,
+            chain + 1,
+            charge,
+            fire,
+            longest_chain,
+        );
         index += 1;
     }
 }
@@ -922,11 +1099,37 @@ fn charge_delay_set(
 /// `SpecialAnim=` (BuildingType `+0x11F4`): the Active slot is emptied and
 /// the SpecialAnim plays, its Damaged variant unless the building is green
 /// (`IsGreenHP`), its garrisoned one with occupants (vt+0x408).
-fn start_charge_anim(sim: &mut Simulation, id: u64, rules: &RuleSet) {
+fn start_charge_anim(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    rules: &RuleSet,
+) {
     if !building_has_anim(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.building_upgrade_art_names,
+        &substrate.entities,
+        &*interner,
+        building_upgrade_art_names,
         id,
         SPECIAL_ANIM_SLOT,
         rules,
@@ -934,23 +1137,22 @@ fn start_charge_anim(sim: &mut Simulation, id: u64, rules: &RuleSet) {
         return;
     }
     clear_building_anim_slot(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.fog,
-        &mut sim.sound_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &mut sim.expiry_listeners,
-        sim.smudge_grid.as_ref(),
-        &mut sim.alpha_shapes,
+        &mut *substrate,
+        &mut *terrain_objects,
+        &mut *fog,
+        &mut *sounds,
+        &mut *projectiles,
+        &mut *waves,
+        &mut *expiry_listeners,
+        smudge_grid_slot.as_ref(),
+        &mut *alpha_shapes,
         id,
         ACTIVE_ANIM_SLOT,
     );
-    let Some((entity, object)) = sim
-        .substrate
+    let Some((entity, object)) = substrate
         .entities
         .get(id)
-        .and_then(|entity| Some((entity, sim.interner.object_type(entity.type_ref(), rules)?)))
+        .and_then(|entity| Some((entity, interner.object_type(entity.type_ref(), rules)?)))
     else {
         return;
     };
@@ -960,7 +1162,37 @@ fn start_charge_anim(sim: &mut Simulation, id: u64, rules: &RuleSet) {
         rules.general.condition_yellow,
     );
     let garrisoned = !entity.passenger_role().occupants().is_empty();
-    let _ = sim.set_building_anim_slot(id, SPECIAL_ANIM_SLOT, damaged, garrisoned, 0, rules);
+    let _ = set_building_anim_slot(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        building_upgrade_art_names,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        fog,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        expiry_listeners,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        power_states,
+        alpha_shapes,
+        id,
+        SPECIAL_ANIM_SLOT,
+        damaged,
+        garrisoned,
+        0,
+        rules,
+    );
 }
 
 /// `BuildingClass_Update_Prism @ 100169A0` (hook `0x4503F0`), in place of
@@ -994,7 +1226,33 @@ pub(super) fn update_prism(
     if entity.seldom.ares.ares_prism.charge_delay >= 1 {
         entity.seldom.ares.ares_prism.charge_delay -= 1;
         if entity.seldom.ares.ares_prism.charge_delay < 1 {
-            start_charge_anim(sim, id, rules);
+            start_charge_anim(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &mut sim.alpha_shapes,
+                id,
+                rules,
+            );
         }
         return;
     }

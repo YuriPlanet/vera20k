@@ -69,7 +69,6 @@ use crate::sim::overlay_mark_host::{OverlayRecalc, SimulationMarkHost};
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::scenario_post_map::refresh_bridge_runtime_after_crate_mark;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 use crate::sim::world::cell_grid;
 use crate::sim::world::effective_shared_cell_dummy;
@@ -173,7 +172,6 @@ pub fn place_scenario_start_crates(
     rules: &RuleSet,
     overlay_registry: &OverlayTypeRegistry,
     player_count: i32,
-    effects: &mut FrameEffects<'_>,
 ) -> Result<CratePlacement, RuntimeOverlayError> {
     place_scenario_start_crates_with_failure(
         sim,
@@ -181,7 +179,6 @@ pub fn place_scenario_start_crates(
         overlay_registry,
         player_count,
         ForcedPostPrecheckFailure::None,
-        effects,
     )
 }
 
@@ -191,7 +188,6 @@ fn place_scenario_start_crates_with_failure(
     overlay_registry: &OverlayTypeRegistry,
     player_count: i32,
     forced_failure: ForcedPostPrecheckFailure,
-    effects: &mut FrameEffects<'_>,
 ) -> Result<CratePlacement, RuntimeOverlayError> {
     if !sim.session.game_options().crates {
         return Ok(CratePlacement {
@@ -212,7 +208,7 @@ fn place_scenario_start_crates_with_failure(
     let mut accepted = 0u32;
     let mut visible = 0u32;
     for _ in 0..requested {
-        match place_one_random_crate(sim, rules, overlay_registry, forced_failure, effects)? {
+        match place_one_random_crate(sim, rules, overlay_registry, forced_failure)? {
             OneCrateResult::HardRejected => {}
             OneCrateResult::AcceptedGhost => accepted = accepted.wrapping_add(1),
             OneCrateResult::AcceptedVisible => {
@@ -258,7 +254,6 @@ fn place_one_random_crate(
     rules: &RuleSet,
     overlay_registry: &OverlayTypeRegistry,
     forced_failure: ForcedPostPrecheckFailure,
-    effects: &mut FrameEffects<'_>,
 ) -> Result<OneCrateResult, RuntimeOverlayError> {
     let Some(slot_index) = sim.crate_authority().first_empty_index() else {
         // The native full-table return precedes every random draw.
@@ -305,7 +300,6 @@ fn place_one_random_crate(
             slot_index,
             cell,
             forced_failure,
-            effects,
         )? {
             return Ok(match accepted {
                 AcceptedCellResult::Ghost => OneCrateResult::AcceptedGhost,
@@ -329,7 +323,6 @@ fn place_overlay_and_init_timer(
     slot_index: usize,
     cell: (u16, u16),
     forced_failure: ForcedPostPrecheckFailure,
-    effects: &mut FrameEffects<'_>,
 ) -> Result<Option<AcceptedCellResult>, RuntimeOverlayError> {
     if cell == (0, 0)
         || !cell_is_in_playfield_height_aware(
@@ -355,7 +348,6 @@ fn place_overlay_and_init_timer(
         overlay_registry,
         cell,
         forced_failure,
-        effects,
     )?;
 
     let current_frame = sim.session.binary_frame() as i32;
@@ -383,7 +375,6 @@ pub(crate) fn place_crate(
     overlay_registry: &OverlayTypeRegistry,
     cell: (i16, i16),
     powerup: Option<u8>,
-    effects: &mut FrameEffects<'_>,
 ) -> Result<bool, RuntimeOverlayError> {
     let requested = (i32::from(cell.0), i32::from(cell.1));
     let surface = crate_surface_at_packed(
@@ -419,7 +410,6 @@ pub(crate) fn place_crate(
         slot_index,
         snapped,
         ForcedPostPrecheckFailure::None,
-        effects,
     )?
     .is_none()
     {
@@ -474,7 +464,6 @@ fn validate_and_stamp_candidate(
     overlay_registry: &OverlayTypeRegistry,
     cell: (u16, u16),
     forced_failure: ForcedPostPrecheckFailure,
-    effects: &mut FrameEffects<'_>,
 ) -> Result<AcceptedCellResult, RuntimeOverlayError> {
     validate_and_stamp_candidate_inner(
         sim,
@@ -483,7 +472,6 @@ fn validate_and_stamp_candidate(
         overlay_registry,
         cell,
         forced_failure,
-        effects,
     )
 }
 
@@ -493,7 +481,6 @@ fn validate_and_stamp_candidate_with_rules(
     overlay_registry: &OverlayTypeRegistry,
     cell: (u16, u16),
     forced_failure: ForcedPostPrecheckFailure,
-    effects: &mut FrameEffects<'_>,
 ) -> Result<AcceptedCellResult, RuntimeOverlayError> {
     validate_and_stamp_candidate_inner(
         sim,
@@ -502,7 +489,6 @@ fn validate_and_stamp_candidate_with_rules(
         overlay_registry,
         cell,
         forced_failure,
-        effects,
     )
 }
 
@@ -513,7 +499,6 @@ fn validate_and_stamp_candidate_inner(
     overlay_registry: &OverlayTypeRegistry,
     cell: (u16, u16),
     forced_failure: ForcedPostPrecheckFailure,
-    effects: &mut FrameEffects<'_>,
 ) -> Result<AcceptedCellResult, RuntimeOverlayError> {
     // CrateValidate4A18F0 clears A8E7AC at4A190B, then restores it on
     // both returns. The constructor/Mark below also serves non-crate callers.
@@ -537,7 +522,6 @@ fn validate_and_stamp_candidate_inner(
             cell,
             selected_id,
             OverlayRecalc::Immediate,
-            effects,
         )
     })
 }
@@ -556,7 +540,6 @@ pub(crate) fn construct_runtime_overlay(
     cell: (u16, u16),
     selected_id: u8,
     recalc: OverlayRecalc,
-    effects: &mut FrameEffects<'_>,
 ) -> Result<AcceptedCellResult, RuntimeOverlayError> {
     let selected_flags = overlay_registry.flags(selected_id).ok_or(
         crate::rules::overlay_types::TiberiumImageError::MissingOverlay(i32::from(selected_id)),
@@ -605,13 +588,7 @@ pub(crate) fn construct_runtime_overlay(
         crate_images: MarkCrateImages::resolve(rules, overlay_registry),
     };
     let outcome = mark_overlay(
-        &mut SimulationMarkHost::new(
-            sim,
-            full_rules,
-            overlay_registry,
-            recalc,
-            effects.reborrow(),
-        ),
+        &mut SimulationMarkHost::new(sim, full_rules, overlay_registry, recalc),
         &request,
     )?;
     match outcome {
@@ -821,14 +798,8 @@ pub(crate) mod tests {
         registry: &OverlayTypeRegistry,
         count: i32,
     ) -> CratePlacement {
-        super::place_scenario_start_crates(
-            sim,
-            rules,
-            registry,
-            count,
-            &mut FrameEffects::default(),
-        )
-        .expect("valid crate fixture")
+        super::place_scenario_start_crates(sim, rules, registry, count)
+            .expect("valid crate fixture")
     }
     fn place_scenario_start_crates_with_failure(
         sim: &mut Simulation,
@@ -837,15 +808,8 @@ pub(crate) mod tests {
         count: i32,
         failure: ForcedPostPrecheckFailure,
     ) -> CratePlacement {
-        super::place_scenario_start_crates_with_failure(
-            sim,
-            rules,
-            registry,
-            count,
-            failure,
-            &mut FrameEffects::default(),
-        )
-        .expect("valid crate fixture")
+        super::place_scenario_start_crates_with_failure(sim, rules, registry, count, failure)
+            .expect("valid crate fixture")
     }
     fn place_overlay_and_init_timer(
         sim: &mut Simulation,
@@ -855,16 +819,8 @@ pub(crate) mod tests {
         cell: (u16, u16),
         failure: ForcedPostPrecheckFailure,
     ) -> Option<AcceptedCellResult> {
-        super::place_overlay_and_init_timer(
-            sim,
-            rules,
-            registry,
-            index,
-            cell,
-            failure,
-            &mut FrameEffects::default(),
-        )
-        .expect("valid crate fixture")
+        super::place_overlay_and_init_timer(sim, rules, registry, index, cell, failure)
+            .expect("valid crate fixture")
     }
     fn place_crate(
         sim: &mut Simulation,
@@ -873,15 +829,7 @@ pub(crate) mod tests {
         cell: (i16, i16),
         powerup: Option<u8>,
     ) -> bool {
-        super::place_crate(
-            sim,
-            rules,
-            registry,
-            cell,
-            powerup,
-            &mut FrameEffects::default(),
-        )
-        .expect("valid crate fixture")
+        super::place_crate(sim, rules, registry, cell, powerup).expect("valid crate fixture")
     }
     fn validate_and_stamp_candidate(
         sim: &mut Simulation,
@@ -890,15 +838,8 @@ pub(crate) mod tests {
         cell: (u16, u16),
         failure: ForcedPostPrecheckFailure,
     ) -> AcceptedCellResult {
-        super::validate_and_stamp_candidate(
-            sim,
-            rules,
-            registry,
-            cell,
-            failure,
-            &mut FrameEffects::default(),
-        )
-        .expect("valid crate fixture")
+        super::validate_and_stamp_candidate(sim, rules, registry, cell, failure)
+            .expect("valid crate fixture")
     }
     fn validate_and_stamp_candidate_with_rules(
         sim: &mut Simulation,
@@ -907,15 +848,8 @@ pub(crate) mod tests {
         cell: (u16, u16),
         failure: ForcedPostPrecheckFailure,
     ) -> AcceptedCellResult {
-        super::validate_and_stamp_candidate_with_rules(
-            sim,
-            rules,
-            registry,
-            cell,
-            failure,
-            &mut FrameEffects::default(),
-        )
-        .expect("valid crate fixture")
+        super::validate_and_stamp_candidate_with_rules(sim, rules, registry, cell, failure)
+            .expect("valid crate fixture")
     }
     fn construct_runtime_overlay(
         sim: &mut Simulation,
@@ -933,7 +867,6 @@ pub(crate) mod tests {
             cell,
             selected,
             OverlayRecalc::Immediate,
-            &mut FrameEffects::default(),
         )
         .expect("valid crate fixture")
     }
@@ -2824,8 +2757,7 @@ pub(crate) mod tests {
                     &registry,
                     (0, 1),
                     0,
-                    recalc,
-                    &mut FrameEffects::default(),
+                    recalc
                 )
                 .expect("a plain Overlay marks"),
                 AcceptedCellResult::Visible

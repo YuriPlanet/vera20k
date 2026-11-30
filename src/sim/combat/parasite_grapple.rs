@@ -2,16 +2,37 @@
 //! This is part of the Parasite owner, not another relationship or damage store.
 
 use super::*;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::AnimWorldCoord;
+use crate::sim::anim_class::destroy_anim_with_context;
 use crate::sim::anim_class::set_anim_owner_object;
+use crate::sim::anim_class::spawn_anim_at_world;
+use crate::sim::building_upgrades::BuildingUpgradeArtNames;
 use crate::sim::components::AnimClassSpawnDescriptor;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
 use crate::sim::light_sources::retain_anim_cell_light;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::ExpiryListeners;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
 use crate::sim::world::cost_of;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits, X87Chop53 as X, X87Value};
 use crate::util::retail_trig::TrigTable;
@@ -72,33 +93,116 @@ impl ParasiteState {
 }
 
 impl Simulation {
-    /// Shared AttachTo/ExitUnit/grapple cleanup. Delete broadcasts expiry before
-    /// the held pointer and invalidation latch clear (62A7E0..62A84B).
+    /// [`reset_parasite_grapple`] on the world's owners, for callers that hold the world.
     pub(crate) fn reset_parasite_grapple(&mut self, owner: u64, rules: &RuleSet) {
-        let anim = self
-            .substrate
-            .entities
-            .get_mut(owner)
-            .and_then(|entity| entity.parasite.class_mut())
-            .and_then(|state| {
-                state.grapple.phase = 0;
-                state.grapple.stage = 0;
-                state.grapple.delay = 0;
-                state.grapple.anim
-            });
-        if let Some(anim) = anim {
-            self.destroy_anim_with_context(anim, rules);
-        }
-        if let Some(state) = self
-            .substrate
-            .entities
-            .get_mut(owner)
-            .and_then(|entity| entity.parasite.class_mut())
-        {
-            state.grapple = Default::default();
-        }
+        reset_parasite_grapple(
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.building_upgrade_art_names,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.fog,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.expiry_listeners,
+            &mut self.resolved_terrain,
+            &self.shared_cell_dummy,
+            &mut self.overlay_grid,
+            &mut self.smudge_grid,
+            &mut self.dirty_cells,
+            &self.power_states,
+            &mut self.alpha_shapes,
+            owner,
+            rules,
+        )
     }
+}
 
+/// Shared AttachTo/ExitUnit/grapple cleanup. Delete broadcasts expiry before
+/// the held pointer and invalidation latch clear (62A7E0..62A84B).
+pub(crate) fn reset_parasite_grapple(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    owner: u64,
+    rules: &RuleSet,
+) {
+    let anim = substrate
+        .entities
+        .get_mut(owner)
+        .and_then(|entity| entity.parasite.class_mut())
+        .and_then(|state| {
+            state.grapple.phase = 0;
+            state.grapple.stage = 0;
+            state.grapple.delay = 0;
+            state.grapple.anim
+        });
+    if let Some(anim) = anim {
+        destroy_anim_with_context(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            building_upgrade_art_names,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            fog,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            expiry_listeners,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            power_states,
+            alpha_shapes,
+            anim,
+            rules,
+        );
+    }
+    if let Some(state) = substrate
+        .entities
+        .get_mut(owner)
+        .and_then(|entity| entity.parasite.class_mut())
+    {
+        state.grapple = Default::default();
+    }
+}
+
+impl Simulation {
     /// Helper629720: only a stage advance writes the Anim frame/timer.
     /// Reaching stage10 returns before writing; the new phase gets its own
     /// immediate helper visit in the caller.
@@ -138,29 +242,71 @@ impl Simulation {
         }
         false
     }
+}
 
-    fn start_grapple_roll(
-        &mut self,
-        owner: u64,
-        victim: u64,
-        origin: AnimWorldCoord,
-        rules: &RuleSet,
-    ) {
-        let choice = self.scenario_rng.next_range_i32_inclusive(0, 1);
-        if let Some(state) = self
-            .substrate
-            .entities
-            .get_mut(owner)
-            .and_then(|entity| entity.parasite.class_mut())
-        {
-            state.grapple.phase = if choice == 0 { 3 } else { 2 };
-            state.grapple.stage = 0;
-            state.grapple.delay = 0;
-        }
-        Self::advance_grapple_stage(&self.session, &mut self.substrate, owner, victim);
-        self.grapple_wakes(victim, origin, rules);
+fn start_grapple_roll(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    owner: u64,
+    victim: u64,
+    origin: AnimWorldCoord,
+    rules: &RuleSet,
+) {
+    let choice = rng.next_range_i32_inclusive(0, 1);
+    if let Some(state) = substrate
+        .entities
+        .get_mut(owner)
+        .and_then(|entity| entity.parasite.class_mut())
+    {
+        state.grapple.phase = if choice == 0 { 3 } else { 2 };
+        state.grapple.stage = 0;
+        state.grapple.delay = 0;
     }
+    crate::sim::world::Simulation::advance_grapple_stage(session, &mut *substrate, owner, victim);
+    grapple_wakes(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        victim,
+        origin,
+        rules,
+    );
+}
 
+impl Simulation {
     pub(super) fn parasite_grapple(
         &mut self,
         owner: u64,
@@ -237,7 +383,31 @@ impl Simulation {
                         draw_flags: 0x600,
                         ..AnimClassSpawnDescriptor::new(type_id, rx, ry, sx, sy, z)
                     };
-                    self.spawn_anim_at_world(rules, descriptor, origin).ok()
+                    spawn_anim_at_world(
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &mut self.terrain_objects,
+                        &self.ore_growth_config,
+                        &mut self.ore_growth_state,
+                        &self.session,
+                        &mut self.scenario_rng,
+                        &mut self.native_unique_ids,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &mut self.projectiles,
+                        &mut self.waves,
+                        &mut self.resolved_terrain,
+                        &self.shared_cell_dummy,
+                        &mut self.overlay_grid,
+                        &mut self.smudge_grid,
+                        &mut self.dirty_cells,
+                        &mut self.alpha_shapes,
+                        rules,
+                        descriptor,
+                        origin,
+                    )
+                    .ok()
                 } else {
                     None
                 };
@@ -249,7 +419,31 @@ impl Simulation {
             }
             1 => {
                 if Self::advance_grapple_stage(&self.session, &mut self.substrate, owner, victim) {
-                    self.start_grapple_roll(owner, victim, origin, rules);
+                    start_grapple_roll(
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &mut self.terrain_objects,
+                        &self.ore_growth_config,
+                        &mut self.ore_growth_state,
+                        &self.session,
+                        &mut self.scenario_rng,
+                        &mut self.native_unique_ids,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &mut self.projectiles,
+                        &mut self.waves,
+                        &mut self.resolved_terrain,
+                        &self.shared_cell_dummy,
+                        &mut self.overlay_grid,
+                        &mut self.smudge_grid,
+                        &mut self.dirty_cells,
+                        &mut self.alpha_shapes,
+                        owner,
+                        victim,
+                        origin,
+                        rules,
+                    );
                 }
             }
             2 | 3 => {
@@ -281,7 +475,30 @@ impl Simulation {
             }
             4 => {
                 self.substrate.write_grapple_roll(victim, SimFixed::ZERO);
-                self.grapple_splashes(victim, origin, rules);
+                grapple_splashes(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    &mut self.overlay_grid,
+                    &mut self.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
+                    victim,
+                    origin,
+                    rules,
+                );
                 if warhead.culling
                     && grapple_cull_admitted(
                         &self.substrate.entities,
@@ -317,9 +534,59 @@ impl Simulation {
                     .and_then(|state| state.victim)
                     == Some(victim)
                 {
-                    self.start_grapple_roll(owner, victim, origin, rules);
+                    start_grapple_roll(
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &mut self.terrain_objects,
+                        &self.ore_growth_config,
+                        &mut self.ore_growth_state,
+                        &self.session,
+                        &mut self.scenario_rng,
+                        &mut self.native_unique_ids,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &mut self.projectiles,
+                        &mut self.waves,
+                        &mut self.resolved_terrain,
+                        &self.shared_cell_dummy,
+                        &mut self.overlay_grid,
+                        &mut self.smudge_grid,
+                        &mut self.dirty_cells,
+                        &mut self.alpha_shapes,
+                        owner,
+                        victim,
+                        origin,
+                        rules,
+                    );
                 } else {
-                    self.reset_parasite_grapple(owner, rules);
+                    reset_parasite_grapple(
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &self.building_upgrade_art_names,
+                        &mut self.terrain_objects,
+                        &self.ore_growth_config,
+                        &mut self.ore_growth_state,
+                        &self.session,
+                        &mut self.scenario_rng,
+                        &mut self.native_unique_ids,
+                        &mut self.fog,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &mut self.projectiles,
+                        &mut self.waves,
+                        &mut self.expiry_listeners,
+                        &mut self.resolved_terrain,
+                        &self.shared_cell_dummy,
+                        &mut self.overlay_grid,
+                        &mut self.smudge_grid,
+                        &mut self.dirty_cells,
+                        &self.power_states,
+                        &mut self.alpha_shapes,
+                        owner,
+                        rules,
+                    );
                 }
             }
             _ => self.parasite_exit_unit(owner, rules, effects),
@@ -364,76 +631,210 @@ impl Simulation {
             }
         }
     }
+}
 
-    fn grapple_wakes(&mut self, victim: u64, origin: AnimWorldCoord, rules: &RuleSet) {
-        let facing = self
-            .substrate
-            .entities
-            .get(victim)
-            .unwrap()
-            .body_facing_current(self.session.binary_frame());
-        for _ in 0..3 {
-            let offset = [
-                self.scenario_rng.next_range_i32_inclusive(-180, 180),
-                self.scenario_rng.next_range_i32_inclusive(-64, 64),
-            ];
-            let [x, y] = rotate_grapple_offset(facing, offset);
+fn grapple_wakes(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    victim: u64,
+    origin: AnimWorldCoord,
+    rules: &RuleSet,
+) {
+    let facing = substrate
+        .entities
+        .get(victim)
+        .unwrap()
+        .body_facing_current(session.binary_frame());
+    for _ in 0..3 {
+        let offset = [
+            rng.next_range_i32_inclusive(-180, 180),
+            rng.next_range_i32_inclusive(-64, 64),
+        ];
+        let [x, y] = rotate_grapple_offset(facing, offset);
+        let position = AnimWorldCoord {
+            x: origin.x.wrapping_add(x),
+            y: origin.y.wrapping_add(y),
+            z: origin.z,
+        };
+        spawn_grapple_effect(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            alpha_shapes,
+            &rules.general.wake.name,
+            position,
+            0,
+            0,
+            rules,
+        );
+    }
+}
+
+fn grapple_splashes(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    victim: u64,
+    origin: AnimWorldCoord,
+    rules: &RuleSet,
+) {
+    let facing = substrate
+        .entities
+        .get(victim)
+        .unwrap()
+        .body_facing_current(session.binary_frame());
+    for index in 0..3 {
+        let lateral = if rng.next_range_i32_inclusive(0, 1) == 0 {
+            64
+        } else {
+            -64
+        };
+        let [x, y] = rotate_grapple_offset(facing, [index * 128 - 128, lateral]);
+        let selected =
+            rng.next_range_i32_inclusive(0, rules.combat_damage.splash_list.len() as i32 - 1);
+        if let Some(name) = rules.combat_damage.splash_list.get(selected as usize) {
             let position = AnimWorldCoord {
                 x: origin.x.wrapping_add(x),
                 y: origin.y.wrapping_add(y),
                 z: origin.z,
             };
-            self.spawn_grapple_effect(&rules.general.wake.name, position, 0, 0, rules);
+            spawn_grapple_effect(
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                terrain_objects,
+                ore_growth_config,
+                ore_growth_state,
+                session,
+                rng,
+                native_unique_ids_slot,
+                lifecycle_test_events,
+                sounds,
+                projectiles,
+                waves,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlay_grid,
+                smudge_grid_slot,
+                dirty_cells,
+                alpha_shapes,
+                name,
+                position,
+                2,
+                -10,
+                rules,
+            );
         }
     }
+}
 
-    fn grapple_splashes(&mut self, victim: u64, origin: AnimWorldCoord, rules: &RuleSet) {
-        let facing = self
-            .substrate
-            .entities
-            .get(victim)
-            .unwrap()
-            .body_facing_current(self.session.binary_frame());
-        for index in 0..3 {
-            let lateral = if self.scenario_rng.next_range_i32_inclusive(0, 1) == 0 {
-                64
-            } else {
-                -64
-            };
-            let [x, y] = rotate_grapple_offset(facing, [index * 128 - 128, lateral]);
-            let selected = self
-                .scenario_rng
-                .next_range_i32_inclusive(0, rules.combat_damage.splash_list.len() as i32 - 1);
-            if let Some(name) = rules.combat_damage.splash_list.get(selected as usize) {
-                let position = AnimWorldCoord {
-                    x: origin.x.wrapping_add(x),
-                    y: origin.y.wrapping_add(y),
-                    z: origin.z,
-                };
-                self.spawn_grapple_effect(name, position, 2, -10, rules);
-            }
-        }
-    }
-
-    fn spawn_grapple_effect(
-        &mut self,
-        name: &str,
-        position: AnimWorldCoord,
-        delay: i32,
-        z_adjust: i32,
-        rules: &RuleSet,
+fn spawn_grapple_effect(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    name: &str,
+    position: AnimWorldCoord,
+    delay: i32,
+    z_adjust: i32,
+    rules: &RuleSet,
+) {
+    let type_id = interner.intern(name);
+    let (rx, ry, sx, sy, z) = position.to_cell_sub_z();
+    let descriptor = AnimClassSpawnDescriptor {
+        delay: delay as u16,
+        draw_flags: 0x600,
+        z_adjust,
+        ..AnimClassSpawnDescriptor::new(type_id, rx, ry, sx, sy, z)
+    };
+    if let Err(error) = spawn_anim_at_world(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        rules,
+        descriptor,
+        position,
     ) {
-        let type_id = self.interner.intern(name);
-        let (rx, ry, sx, sy, z) = position.to_cell_sub_z();
-        let descriptor = AnimClassSpawnDescriptor {
-            delay: delay as u16,
-            draw_flags: 0x600,
-            z_adjust,
-            ..AnimClassSpawnDescriptor::new(type_id, rx, ry, sx, sy, z)
-        };
-        if let Err(error) = self.spawn_anim_at_world(rules, descriptor, position) {
-            log::debug!("grapple effect [{name}] did not construct: {error}");
-        }
+        log::debug!("grapple effect [{name}] did not construct: {error}");
     }
 }
 
@@ -547,7 +948,33 @@ impl Simulation {
             rules,
             effects,
         );
-        self.reset_parasite_grapple(owner, rules);
+        reset_parasite_grapple(
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.building_upgrade_art_names,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.fog,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.expiry_listeners,
+            &mut self.resolved_terrain,
+            &self.shared_cell_dummy,
+            &mut self.overlay_grid,
+            &mut self.smudge_grid,
+            &mut self.dirty_cells,
+            &self.power_states,
+            &mut self.alpha_shapes,
+            owner,
+            rules,
+        );
         if let Some(source) = self.substrate.entities.get_mut(owner) {
             source.parasite.end_paralysis(self.session.binary_frame());
         }
