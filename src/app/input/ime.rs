@@ -91,6 +91,10 @@ pub(crate) struct ImeState {
     target: Option<ImeTarget>,
     #[cfg(target_os = "horizon")]
     pointer_edit: Option<ImeTarget>,
+    /// Horizon: the text the system keyboard was opened with, so its answer
+    /// replaces what the edit holds instead of appending to it.
+    #[cfg(target_os = "horizon")]
+    seed: String,
     /// The composition string `0x00B73318`, in UTF-16 units.
     composition: Vec<u16>,
     /// The composition cursor `0x00B73568`, in UTF-16 units.
@@ -146,6 +150,51 @@ impl ImeState {
 
 /// The edit that takes keys now, with its rectangle in window pixels.
 /// The dialogs the key dispatch serves first leave none.
+/// What the focused edit already holds: the system keyboard opens on it.
+#[cfg(target_os = "horizon")]
+fn seed_text(state: &AppState, target: Option<ImeTarget>) -> String {
+    let browser_edit = |browser: Option<
+        &crate::ui::skirmish_shell::SavedSeedBrowserState<std::path::PathBuf>,
+    >| browser.map(|browser| String::from_utf16_lossy(&browser.edit().units));
+    match target {
+        Some(ImeTarget::SkirmishPlayerName) => state.frontend.skirmish_shell_state.player_name.clone(),
+        Some(ImeTarget::MainMenuConversionName) => {
+            browser_edit(state.frontend.load_saved_game.as_ref()).unwrap_or_default()
+        }
+        Some(ImeTarget::InGameConversionName) => browser_edit(
+            state.match_state.match_presentation.saved_game_browser.as_ref(),
+        )
+        .unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+
+/// The keyboard's answer replaces the field: delete what it opened with, then
+/// insert the answer, so confirming returns the whole value once.
+#[cfg(target_os = "horizon")]
+fn replace_conversion_text(state: &mut AppState, menu: bool, text: &str) {
+    let seed = std::mem::take(&mut state.platform.ime.seed);
+    if text == seed {
+        return;
+    }
+    for _ in 0..seed.encode_utf16().count() {
+        if menu {
+            crate::app::App::handle_load_saved_game_key(
+                state,
+                Some(winit::keyboard::KeyCode::Backspace),
+                None,
+            );
+        } else {
+            crate::app::App::saved_game_key(state, Some(winit::keyboard::KeyCode::Backspace), None);
+        }
+    }
+    if menu {
+        crate::app::App::handle_load_saved_game_key(state, None, Some(text));
+    } else {
+        crate::app::App::saved_game_key(state, None, Some(text));
+    }
+}
+
 fn target(state: &AppState) -> Option<(ImeTarget, RectPx)> {
     if state.frontend.main_menu_dialog_open()
         || crate::app::input::coop_score::active(&state.frontend)
@@ -423,9 +472,15 @@ pub(crate) fn sync(state: &mut AppState) {
     }
     let found = target(state);
     let target = found.map(|(target, _)| target);
+    let focus_changed = state.platform.ime.target != target;
+    // The keyboard opens on what the edit holds, so confirming returns the
+    // whole value and the caller replaces the edit rather than appending.
+    #[cfg(target_os = "horizon")]
+    let seed = (state.platform.ime.allowed != target.is_some() || focus_changed)
+        .then(|| seed_text(state, target))
+        .unwrap_or_default();
     let platform = &mut state.platform;
     let ime = &mut platform.ime;
-    let focus_changed = ime.target != target;
     if focus_changed {
         if target.is_none() {
             crate::util::android_ime::clear_armed();
@@ -438,13 +493,10 @@ pub(crate) fn sync(state: &mut AppState) {
         ime.allowed = target.is_some();
         ime.area = None;
         #[cfg(target_os = "horizon")]
-        platform
-            .window
-            .set_ime_initial_text(if target == Some(ImeTarget::SkirmishPlayerName) {
-                &state.frontend.skirmish_shell_state.player_name
-            } else {
-                ""
-            });
+        {
+            platform.window.set_ime_initial_text(&seed);
+            ime.seed = seed;
+        }
         #[cfg(target_os = "horizon")]
         platform.window.set_ime_purpose(
             if matches!(target, Some(ImeTarget::WolLoginEdit { secret: true, .. })) {
@@ -1003,10 +1055,16 @@ fn commit(state: &mut AppState, text: &str) {
         }
         #[cfg(not(target_os = "android"))]
         Some(ImeTarget::MainMenuConversionName) => {
+            #[cfg(target_os = "horizon")]
+            replace_conversion_text(state, true, text);
+            #[cfg(not(target_os = "horizon"))]
             crate::app::App::handle_load_saved_game_key(state, None, Some(text));
         }
         #[cfg(not(target_os = "android"))]
         Some(ImeTarget::InGameConversionName) => {
+            #[cfg(target_os = "horizon")]
+            replace_conversion_text(state, false, text);
+            #[cfg(not(target_os = "horizon"))]
             crate::app::App::saved_game_key(state, None, Some(text))
         }
         #[cfg(target_os = "android")]

@@ -401,8 +401,8 @@ Result platform_soft_keyboard_show(const char *initial_text, bool password, char
     // value and the caller can replace it instead of appending.
     if (initial_text && *initial_text) {
         swkbdConfigSetInitialText(&config, initial_text);
-        // Put the caret after the existing text.
-        swkbdConfigSetInitialCursorPos(&config, 1);
+        // Put the caret after the existing text ("pos" is 1-based).
+        swkbdConfigSetInitialCursorPos(&config, (int)strlen(initial_text) + 1);
     }
     result = swkbdShow(&config, output, output_size);
     swkbdClose(&config);
