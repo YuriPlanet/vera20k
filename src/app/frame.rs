@@ -1491,6 +1491,7 @@ impl App {
         if let Some(visit) = state.frontend.wol.as_mut() {
             visit.wide_menus = state.frontend.wide_menus;
         }
+        Self::sync_campaign_score_art(&state.renderer, &mut state.frontend, &state.process_assets);
         // The entry slide it may start has the wide Skirmish page's buttons.
         if crate::app::frontend::shell_layout::shows_skirmish_pages(state.frontend.shell_route) {
             crate::app::frontend::shell_layout::sync_skirmish_wide(

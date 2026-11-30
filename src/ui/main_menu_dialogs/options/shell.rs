@@ -439,7 +439,7 @@ impl LauncherOptionsLayout {
 
     /// Whether this is [`Self::wide`]'s: no other page stands off centre.
     pub(crate) fn is_wide(&self) -> bool {
-        self.scale != self.scale.centred()
+        self.scale.is_anchored_right()
     }
 
     /// Where the wide main page rules a line under each section's heading.

@@ -194,12 +194,6 @@ pub(crate) fn shell_scale_for_screen(size: (u32, u32)) -> ShellScale {
     crate::ui::shell::geom::shell_scale_for_window(size.0 as i32, size.1 as i32)
 }
 
-/// The shared right-panel menu pages (`0x100` Single Player, `0x101` Movies &
-/// Credits) and any other [`MenuPageSpec`]-driven page.
-pub(crate) fn menu_page_layout(gpu: &GpuContext, spec: &MenuPageSpec) -> MenuPageLayout {
-    pick(gpu, |w, h| menu_page::compute_layout(spec, w, h))
-}
-
 /// The menu pages with the movie (Single Player `0x100`, Movies & Credits
 /// `0x101`), for painting and for the pointer alike. `wide` is
 /// `[VERA] WideMainMenu=`, as for [`main_menu_layout`].
@@ -208,10 +202,9 @@ pub(crate) fn movie_page_layout(
     spec: &MenuPageSpec,
     wide: bool,
 ) -> MenuPageLayout {
-    let (w, h) = shell_screen_size(gpu);
-    wide.then(|| menu_page::compute_wide_layout(spec, w, h))
-        .flatten()
-        .unwrap_or_else(|| menu_page_layout(gpu, spec))
+    let wide_layout = |w, h| menu_page::compute_wide_layout(spec, w, h);
+    let retail = |w, h| menu_page::compute_layout(spec, w, h);
+    pick_wide(gpu, wide, wide_layout, retail)
 }
 
 /// The skirmish dialog `0x102`, the page behind its modals, for the selected
@@ -502,11 +495,10 @@ pub(crate) fn art_key_screen_width(gpu: &GpuContext) -> u32 {
 /// The online backdrop's shell: the welcome's, which is every online page's,
 /// or where `wide` ([`crate::app::shell_wol::wide_pages`]) the wide one.
 pub(crate) fn wol_backdrop_page(gpu: &GpuContext, wide: bool) -> MenuPageLayout {
-    let (w, h) = shell_screen_size(gpu);
     let spec = &crate::ui::wol_shell::WOL_WELCOME_PAGE;
-    wide.then(|| menu_page::compute_wide_layout(spec, w, h))
-        .flatten()
-        .unwrap_or_else(|| wol_welcome_layout(gpu).page)
+    let wide_layout = |w, h| menu_page::compute_wide_layout(spec, w, h);
+    let retail = |w, h| crate::ui::wol_shell::compute_layout(w, h).page;
+    pick_wide(gpu, wide, wide_layout, retail)
 }
 
 /// Westwood Online welcome `0x10E`.

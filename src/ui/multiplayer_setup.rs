@@ -1499,11 +1499,10 @@ impl MultiplayerSetupLayout {
         let pad = (4.0 * self.page.scale.factor()).round() as i32;
         let (area, log, edit) = (self.roster_area, self.chat_log, self.chat);
         let labels = self.labels.iter().map(|(_, rect)| rect.y);
-        let y = labels.chain([area.y]).min().unwrap_or(area.y) - pad;
+        let y = labels.chain([area.y]).min().unwrap_or(area.y);
         let bar = self.team_bar.map_or(0, |bar| bar.y + bar.h);
-        let bottom = (area.y + area.h).max(edit.y + edit.h).max(bar) + pad;
-        let x = area.x - pad;
-        RectPx::new(x, y, log.x + log.w + pad - x, bottom - y)
+        let bottom = (area.y + area.h).max(edit.y + edit.h).max(bar);
+        RectPx::new(area.x, y, log.x + log.w - area.x, bottom - y).outset(pad)
     }
 
     /// The layout with VERA's send key beside the room's chat edit.

@@ -1498,6 +1498,7 @@ impl App {
                 startup_files,
                 status_screen_drawn: false,
                 wide_menus: false,
+                in_game_pictures: Default::default(),
                 shell_first_paint_slide: None,
                 shell_slide_active_shell: None,
                 shell_monitor: Default::default(),

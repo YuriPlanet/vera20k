@@ -1029,6 +1029,14 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             // after the match builds it again
             // (`App::ensure_main_menu_shell_chrome`).
             state.frontend.main_menu_shell_chrome = None;
+            // VERA: the picture behind the match's menus, which the match
+            // keeps until it retires (`App::retire_finished_scenario`).
+            crate::app::frontend::skirmish_shell_render::prepare_in_game_pictures(
+                &state.renderer,
+                &mut state.frontend,
+                &state.match_state,
+                (state.platform.game_config.as_ref()).map(|config| config.paths.settings_dir()),
+            );
             if !initial_replay_effects.is_empty() {
                 crate::app::match_runtime::sim_tick::apply_trigger_effects(
                     state,

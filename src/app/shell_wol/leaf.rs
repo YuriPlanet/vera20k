@@ -87,9 +87,13 @@ pub(crate) fn open_art(
     renderer: &RendererState,
     dialog: DialogResourceId,
 ) -> bool {
-    if art(&frontend.wol_art, dialog).is_some() {
+    // VERA: art a match kept from before `[VERA] WideMainMenu=` changed in
+    // its Options loads again, with or without its blurred background.
+    let wide = frontend.wide_menus;
+    if art(&frontend.wol_art, dialog).is_some_and(|art| art.wide == wide) {
         return true;
     }
+    free_art(&mut frontend.wol_art, dialog);
     let (Some((background, icons)), Some(assets)) = (art_files(dialog), process_assets.manager())
     else {
         return false;
@@ -101,6 +105,7 @@ pub(crate) fn open_art(
         shell_layout::art_key_screen_width(&renderer.gpu),
         background,
         &icons,
+        wide,
     );
     let loaded = art.is_some();
     frontend.wol_art.extend(art.map(|art| (dialog, art)));

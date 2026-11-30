@@ -461,10 +461,31 @@ fn wide_picture<'a>(
         frontend,
         match_state,
     );
-    let pictures = &frontend.skirmish_shell_chrome.as_ref()?.wide_pictures;
+    let pictures = &frontend.in_game_pictures;
     let page = WidePage::in_game(theme);
     let picture = pictures.own(&renderer.gpu, &renderer.batch_renderer, page)?;
     Some((picture, shell.layout.with_battlefield_background().background))
+}
+
+/// VERA: the pictures of the match's menus ([`wide_picture`]), from the folder
+/// `[VERA] WideMainMenu=` has as the match starts, with the local side's
+/// read at once: the match's start decodes it, not its first Esc, which
+/// builds the Skirmish shell's art again for the frame it opens in.
+pub(crate) fn prepare_in_game_pictures(
+    renderer: &RendererState,
+    frontend: &mut FrontendState,
+    match_state: &MatchState,
+    settings_dir: Option<&std::path::Path>,
+) {
+    let folder = frontend
+        .wide_menus
+        .then(|| crate::render::movie_backdrop::picture_folder(settings_dir));
+    frontend.in_game_pictures =
+        crate::render::movie_backdrop::PlayerPictures::new(folder.flatten());
+    let theme =
+        crate::app::presentation::sidebar_render::current_sidebar_theme(frontend, match_state);
+    let page = WidePage::in_game(theme);
+    let _ = (frontend.in_game_pictures).own(&renderer.gpu, &renderer.batch_renderer, page);
 }
 
 /// The active-game shell's art; its background only where the compositor
@@ -760,7 +781,11 @@ pub(super) fn render_shell_frame(
     let score_backdrop = overlay.score_backdrop.filter(|_| wide_score.is_none());
     let blurred_score = || {
         overlay.wide_score?;
-        let background = &frontend.campaign_score_art.as_ref()?.wide_background;
+        let background = frontend
+            .campaign_score_art
+            .as_ref()?
+            .wide_background
+            .as_ref()?;
         let quad = background.instance(screen, super::SHELL_PARENT_BACKGROUND_DEPTH);
         Some((background, vec![quad]))
     };
