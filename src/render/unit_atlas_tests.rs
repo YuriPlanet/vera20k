@@ -877,6 +877,80 @@ fn stock_count_shrink_keeps_the_loaded_native_turret() {
 }
 
 #[test]
+fn extended_ifv_turret_and_barrel_draw_without_ares() {
+    use crate::map::source::test_support::TestDirectory;
+    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+    use crate::rules::retail_ini_fixture::retail_assets;
+    use crate::rules::voxel_frame_catalog::{seed_layers_for, voxel_turret_index};
+
+    let Some((_, retail)) = retail_assets() else {
+        return;
+    };
+    let dir = TestDirectory::new("extended-ifv-turret");
+    for ext in ["VXL", "HVA"] {
+        for part in ["FV", "FVTUR"] {
+            let file = format!("{part}.{ext}");
+            std::fs::write(dir.path().join(&file), retail.get_ref(&file).unwrap()).unwrap();
+        }
+        let turret = retail.get_ref(&format!("FVTUR1.{ext}")).unwrap();
+        for index in 1..=126 {
+            std::fs::write(dir.path().join(format!("FVTUR{index}.{ext}")), turret).unwrap();
+        }
+        std::fs::write(dir.path().join(format!("FVBARL18.{ext}")), turret).unwrap();
+    }
+    let assets = AssetManager::from_loose_root_for_test(dir.path());
+    let art = IniFile::from_str("[FV]\nVoxel=yes\n");
+    let mut layers = RulesLayerStack::new(IniFile::from_str(
+        "[VehicleTypes]\n0=FV\n[FV]\nGunner=yes\nTurret=yes\nTurretCount=19\n\
+         WeaponCount=2\nWeapon2=TESTGUN\nWeaponTurretIndex2=18\n[TESTGUN]\nDamage=1\n",
+    ));
+    let project = |layers: &RulesLayerStack| {
+        let processed = layers.process_with_fixed_art(&art).unwrap();
+        let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
+        rules.install_art_fixture(crate::rules::art_data::ArtRegistry::from_ini(&art));
+        rules
+    };
+    let rules = project(&layers);
+    assert!(!rules.ares());
+    let model = UnitModel::load(&assets, "FV", Some(&rules)).unwrap();
+    assert_eq!(model.guns.len(), 19);
+    let gunner = &rules.object("FV").unwrap().gunner_turrets;
+    let index = voxel_turret_index("FV", Some(&rules), gunner.turret_for_weapon(1));
+    assert_eq!(index, 18);
+    let seeded = seed_layers_for(&assets, "FV", Some(&rules));
+    for layer in [VxlLayer::Turret, VxlLayer::Barrel] {
+        assert!(seeded.contains(&(layer, index)));
+        let key = UnitSpriteKey {
+            type_id: "FV".into(),
+            turret_index: index,
+            facing: 64,
+            layer,
+            frame: 0,
+            slope_type: 0,
+            barrel_pitch: 0,
+        };
+        assert!(model.render(&key, None, None, &mut None).is_some());
+    }
+
+    layers.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[FV]\nTurretCount=18\n"),
+    );
+    let shrunk = project(&layers);
+    let model = UnitModel::load(&assets, "FV", Some(&shrunk)).unwrap();
+    assert_eq!(model.guns.len(), 18);
+
+    layers.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[FV]\nTurretCount=128\n"),
+    );
+    let capped = project(&layers);
+    let model = UnitModel::load(&assets, "FV", Some(&capped)).unwrap();
+    assert_eq!(model.guns.len(), 127);
+    assert!(model.guns[126].turret.is_some());
+}
+
+#[test]
 fn indexed_model_loader_requires_turret_pairs_but_allows_absent_barrels() {
     use crate::map::source::test_support::TestDirectory;
     use crate::rules::retail_ini_fixture::retail_assets;

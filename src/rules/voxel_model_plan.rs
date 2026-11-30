@@ -8,6 +8,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 
+const STOCK_INDEXED_VOXEL_GUNS: usize = 18;
+// Bound the amount of model planning and atlas work a type can request.
+const MAX_INDEXED_VOXEL_GUNS: usize = 127;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub(crate) enum LibraryKind {
     Vxl,
@@ -399,12 +403,19 @@ impl VoxelModelPlan {
                 failed = self.or(failed, e);
             }
         } else if indexed {
-            // Original arrays hold18 entries; larger counts address other native
-            // storage. Omit unsafe alias writes under the existing indexed policy.
-            let count = usize::try_from(input.turret_count).unwrap_or(0).min(18);
-            slots
-                .indexed
-                .resize_with(slots.indexed.len().max(count), ModelGunSlots::default);
+            // Ares 3.0p1 ObjectTypeClass_Load3DArt_Turrets (5F865F -> 10042D00,
+            // resumes 5F8844) and Barrels (5F887B -> 10042B70, resumes 5F8A60)
+            // resize the extra slots at 10042B00 and load TURn/BARLn by index.
+            // Only the first 18 slots retain their old entries past a shrink.
+            let count = (input.turret_count as usize).min(MAX_INDEXED_VOXEL_GUNS);
+            let retained = count.max(slots.indexed.len().min(STOCK_INDEXED_VOXEL_GUNS));
+            if let Some(retired) = slots.indexed.get_mut(retained..) {
+                for gun in retired {
+                    self.clear(&mut gun.turret, 1);
+                    self.clear(&mut gun.barrel, 1);
+                }
+            }
+            slots.indexed.resize_with(retained, ModelGunSlots::default);
             let mut running = 1;
             for i in 0..count {
                 let name = crate::rules::voxel_frame_catalog::voxel_gun_basename(
@@ -428,7 +439,12 @@ impl VoxelModelPlan {
                     crate::rules::voxel_frame_catalog::VxlLayer::Barrel,
                     i as i32,
                 );
-                let error = self.optional_pair(&mut slots.indexed[i].barrel, &name, running, false);
+                let barrel = &mut slots.indexed[i].barrel;
+                // 10042C0D..10042C61 replaces even an absent extension barrel.
+                if i >= STOCK_INDEXED_VOXEL_GUNS {
+                    self.clear(barrel, running);
+                }
+                let error = self.optional_pair(barrel, &name, running, false);
                 failed = self.or(failed, error);
                 let okay = self.not(error);
                 running = self.and(running, okay);
@@ -523,7 +539,7 @@ impl VoxelModelPlan {
                 None => false,
             }
         }
-        slots.indexed.len() <= 18
+        slots.indexed.len() <= MAX_INDEXED_VOXEL_GUNS
             && [&slots.main, &slots.auxiliary, &slots.barrel]
                 .into_iter()
                 .chain(

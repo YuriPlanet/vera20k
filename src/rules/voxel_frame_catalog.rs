@@ -223,8 +223,9 @@ pub(crate) fn building_voxel_pair_names(
 
 /// Unit73B8D9/70DCF0 uses a positive TurretCount to select indexed mode,
 /// then reads the current slot without comparing it to that count. The
-/// ObjectType5F865F/5F887B loads retain earlier native slots when a later
-/// read shrinks the count. Enumerate their physically retained libraries.
+/// ObjectType5F865F/5F887B loads retain the original array's slots when a
+/// later read shrinks the count. Ares 3.0p1 resizes the extra slots in
+/// 10042D00/10042B70. Enumerate the physically retained libraries.
 /// Layers and gun indices the model can draw. Body and shadow storage stay
 /// independent of the selected gun, while every indexed gun has its own HVA.
 /// Missing optional barrels never create atlas work. The shared physical

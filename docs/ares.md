@@ -181,9 +181,11 @@ Supported extensions:
 - [Extended IFV modes](../src/rules/gunner_turrets.rs): Gunner vehicles read
   `WeaponCount` beyond the original eighteen slots, including normal/elite weapons,
   ART firing offsets and `WeaponTurretIndexN` mappings. `WeaponUINameN` supplies
-  the current mode's full tooltip name. Other games retain the original bound
-  and FV-only mapping. Barrel geometry and `TurretLocked` retain their separate
-  support limits documented in the [firing-offset owner](../src/rules/weapon_offsets.rs).
+  the current mode's full tooltip name. The mod base also supports
+  [127 indexed voxel turret and barrel pairs](../src/rules/voxel_model_plan.rs)
+  without Ares. A Gunner vehicle can map any of its existing weapon slots to these
+  models with `WeaponTurretIndexN`. Separate support limits apply to barrel geometry
+  and `TurretLocked`. See the [firing-offset owner](../src/rules/weapon_offsets.rs).
 - [Type selection groups](https://ares-developers.github.io/Ares-docs/new/typeselect.html):
   retained `GroupAs` keys share type IDs' case-insensitive namespace in T tap,
   held-T click/band and additive removal. `General/TypeSelectUseDeploy` controls

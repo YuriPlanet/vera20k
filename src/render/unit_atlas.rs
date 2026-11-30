@@ -1268,7 +1268,7 @@ impl UnitModel {
         let guns = if count > 0 {
             // Unit73B8D9/70DCF0 uses a positive count to select indexed mode,
             // then draws the retained current slot without a count comparison.
-            // ObjectType5F865F keeps earlier native slots after a count shrink.
+            // ObjectType5F865F keeps the original slots after a count shrink.
             // Allocation follows the loader's represented physical slots.
             (0..model.indexed_count())
                 .map(|index| {

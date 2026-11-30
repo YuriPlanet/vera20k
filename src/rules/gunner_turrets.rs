@@ -80,16 +80,31 @@ impl GunnerTurrets {
         // TechnoType::ReadINI714A49..714A5D retains the Gunner byte.
         self.gunner = section.read_bool("Gunner", self.gunner);
         self.charge_turret = section.read_bool("IsChargeTurret", self.charge_turret);
+        if category != ObjectCategory::Vehicle {
+            return;
+        }
         if crate::rules::ares_switch::ares_way() {
             // UnitRead747BCF ->1004C620 tests Gunner, not the FV identity.
-            if category == ObjectCategory::Vehicle && self.gunner {
+            if self.gunner {
                 self.read_ares_mapping(section, weapon_count);
             }
             return;
         }
-        if category != ObjectCategory::Vehicle || !id.eq_ignore_ascii_case("FV") {
-            return;
+        if id.eq_ignore_ascii_case("FV") {
+            self.read_stock_mapping(section);
         }
+        if self.gunner {
+            // Built-in mappings let any existing weapon slot select an indexed
+            // model using the Ares reader without activating Ares rules.
+            let _built_in = crate::rules::ares_switch::not_ares_reads();
+            let count = usize::try_from(weapon_count)
+                .unwrap_or(0)
+                .min(WEAPON_SLOT_COUNT);
+            self.read_numbered_turrets(section, count);
+        }
+    }
+
+    fn read_stock_mapping(&mut self, section: &IniSection) {
         for (index_key, weapon_key, default_index) in IFV_TURRET_READS {
             let turret = section.read_int(index_key, default_index);
             let weapon = section.read_int(weapon_key, -1);
@@ -139,20 +154,27 @@ impl GunnerTurrets {
                 self.set_turret(weapon as usize, turret);
             }
         }
+        self.read_numbered_turrets(section, count);
         for slot in 0..count {
-            //1003FF4F..1003FFC2: invalid/unset values keep the current map;
-            // an out-of-range positive model is warned about but not clamped.
-            if let Some(turret) =
-                section.read_ares_nullable_int(&format!("WeaponTurretIndex{}", slot + 1), None)
-                && turret >= 0
-            {
-                self.set_turret(slot, turret);
-            }
             // Cached label reader10076510 first reads2048 then copies31 bytes.
             // The immutable session CSF owner resolves this label at display.
             if let Some(label) = section.read_name(&format!("WeaponUIName{}", slot + 1), 2048) {
                 self.ui_names[slot] =
                     Some(crate::rules::ini_value::truncate_native_bytes(label, 31).to_owned());
+            }
+        }
+    }
+
+    fn read_numbered_turrets(&mut self, section: &IniSection, count: usize) {
+        // Ares 3.0p1 UnitTypeClass_LoadFromINI_Turrets (747BCF -> 1004D280):
+        // 10040B9B formats WeaponTurretIndex%u. Invalid and negative reads
+        // retain the earlier entry; positive model indices are not clamped.
+        for slot in 0..count {
+            if let Some(turret) =
+                section.read_ares_nullable_int(&format!("WeaponTurretIndex{}", slot + 1), None)
+                && turret >= 0
+            {
+                self.set_turret(slot, turret);
             }
         }
     }
