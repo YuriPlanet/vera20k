@@ -8,6 +8,7 @@ use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
 use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::mech::mech_crush_ahead;
 use crate::sim::movement::track_host::track_survives;
+use crate::sim::movement::walk_path::walk_stop_moving;
 use crate::sim::{
     components::DriveCoord,
     world::{FrameEffects, Simulation},
@@ -76,7 +77,34 @@ impl Simulation {
                     loco.set_step_head(None);
                 }
             }
-            self.walk_stop_moving(id, rules, effects)?;
+            let answer = walk_stop_moving(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &self.trigger_runtime,
+                id,
+                rules,
+            );
+            self.apply_stop_follow_ups(rules, effects);
+            answer?;
         }
         Ok(())
     }

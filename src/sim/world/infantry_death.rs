@@ -27,15 +27,20 @@ use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::scalar_delete_anim;
 use crate::sim::animation::SequenceKind;
+use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::destruction_effects::admit_death_anim;
 use crate::sim::combat::destruction_effects::ares_set_make_inf_owner;
 use crate::sim::combat::destruction_effects::dropped_bomb_water_death_location;
 use crate::sim::combat::destruction_effects::emit_death_anim;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::infantry_action::DO_PARADROP;
+use crate::sim::movement::infantry_action::infantry_do_action;
+use crate::sim::movement::infantry_stop_driver;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::ore_growth::OreGrowthConfig;
@@ -43,11 +48,14 @@ use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::particles::gas::spawn_gas_particle;
 use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
@@ -56,6 +64,7 @@ use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 use std::sync::Arc;
 
@@ -763,7 +772,34 @@ impl Simulation {
             .get(id)
             .is_some_and(crate::sim::movement::infantry_action::uses_jumpjet_locomotor)
         {
-            if let Err(cause) = self.infantry_stop_driver(id, rules, effects) {
+            let answer = infantry_stop_driver(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &self.trigger_runtime,
+                id,
+                rules,
+            );
+            self.apply_stop_follow_ups(rules, effects);
+            if let Err(cause) = answer {
                 log::debug!("infantry {id} death Stop_Driver: {cause}");
             }
             self.stun(id, super::UninitContext::new(rules).with_effects(effects));
@@ -860,7 +896,34 @@ impl Simulation {
                 }
             }
             InfantryDeathArm::NotHuman => {
-                self.begin_infantry_death_sequence(id, InfantryDeathSequence::Die1, rules, effects);
+                begin_infantry_death_sequence(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.zone_grid.as_ref(),
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    self.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    &self.trigger_runtime,
+                    id,
+                    InfantryDeathSequence::Die1,
+                    rules,
+                );
+                self.apply_stop_follow_ups(rules, effects);
                 if inf_death == VIRUS_INF_DEATH {
                     emit_inline_virus_particle(
                         self.object_placement_scope_depth(),
@@ -908,18 +971,67 @@ impl Simulation {
                 ) {
                     ReceiverDeathRecipe::Mutate
                 } else {
-                    self.begin_infantry_death_sequence(
+                    begin_infantry_death_sequence(
+                        self.playfield_bounds(),
+                        self.playfield_size_height(),
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &self.terrain_objects,
+                        &self.session,
+                        &self.debug_tools,
+                        &mut self.scenario_rng,
+                        &self.fog,
+                        &self.house_alliances,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &self.team_script_vm,
+                        &self.houses,
+                        self.zone_grid.as_ref(),
+                        &self.path_grid,
+                        &self.resolved_terrain,
+                        &self.shared_cell_dummy,
+                        self.overlay_grid.as_ref(),
+                        &self.ares_firestorm,
+                        &self.trigger_runtime,
                         id,
                         InfantryDeathSequence::Die2,
                         rules,
-                        effects,
                     );
+                    self.apply_stop_follow_ups(rules, effects);
                     ReceiverDeathRecipe::Sequence
                 }
             }
             InfantryDeathArm::Table(inf_death) => {
                 if let Some(sequence) = InfantryDeathSequence::for_inf_death(inf_death) {
-                    self.begin_infantry_death_sequence(id, sequence, rules, effects);
+                    begin_infantry_death_sequence(
+                        self.playfield_bounds(),
+                        self.playfield_size_height(),
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &self.terrain_objects,
+                        &self.session,
+                        &self.debug_tools,
+                        &mut self.scenario_rng,
+                        &self.fog,
+                        &self.house_alliances,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &self.team_script_vm,
+                        &self.houses,
+                        self.zone_grid.as_ref(),
+                        &self.path_grid,
+                        &self.resolved_terrain,
+                        &self.shared_cell_dummy,
+                        self.overlay_grid.as_ref(),
+                        &self.ares_firestorm,
+                        &self.trigger_runtime,
+                        id,
+                        sequence,
+                        rules,
+                    );
+                    self.apply_stop_follow_ups(rules, effects);
                     ReceiverDeathRecipe::Sequence
                 } else if inf_death_spawns_anim(inf_death) {
                     ReceiverDeathRecipe::ExternalAnim(inf_death)
@@ -947,19 +1059,112 @@ impl Simulation {
     ///
     /// A captured receiver can write a different action after UnInit,
     /// without restoring Logic membership or canceling its pending deletion.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn begin_infantry_death_sequence(
         &mut self,
         id: u64,
         sequence: InfantryDeathSequence,
         rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
     ) {
-        let action = i32::from(crate::rules::infantry_sequence::action_id(
-            sequence.animation(),
-        ));
-        if let Err(cause) = self.infantry_do_action(id, action, true, rules, effects) {
-            log::debug!("infantry {id} death Do_Action: {cause}");
-        }
+        begin_infantry_death_sequence(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            &self.trigger_runtime,
+            id,
+            sequence,
+            rules,
+        )
+    }
+}
+
+/// The Die1/Die2 arms' `Do_Action(11/12, 1, 0)` (`0x0051850F`,
+/// `0x005185DF`, `0x0051863F`), whose answer the arm ignores
+/// (`0x005185E5`). Accepted, it leaves the corpse its ordinary visit runs
+/// to completion (module docs). Refused, an unchanged action keeps its
+/// whole Stage, and a sequence with no frames (`0x0051D70F`) keeps the
+/// previous action: the next visit's Health reset (`0x0051BC57`) then
+/// raises the infantryman to Health 1, alive.
+///
+/// A captured receiver can write a different action after UnInit,
+/// without restoring Logic membership or canceling its pending deletion.
+pub fn begin_infantry_death_sequence(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    triggers: &TriggerRuntime,
+    id: u64,
+    sequence: InfantryDeathSequence,
+    rules: &RuleSet,
+) {
+    let action = i32::from(crate::rules::infantry_sequence::action_id(
+        sequence.animation(),
+    ));
+    if let Err(cause) = infantry_do_action(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        rng,
+        fog,
+        alliances,
+        lifecycle_test_events,
+        sounds,
+        teams,
+        houses,
+        zone_grid,
+        path_grid_slot,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlays,
+        ares_firestorm,
+        triggers,
+        id,
+        action,
+        true,
+        rules,
+    ) {
+        log::debug!("infantry {id} death Do_Action: {cause}");
     }
 }
 
@@ -1085,12 +1290,7 @@ mod corpse_tests {
     fn kill_with_die1(sim: &mut Simulation, rules: &RuleSet, id: u64) {
         let entity = sim.substrate.entities.get_mut(id).unwrap();
         entity.health.set_for_test(0);
-        sim.begin_infantry_death_sequence(
-            id,
-            InfantryDeathSequence::Die1,
-            rules,
-            &mut FrameEffects::default(),
-        );
+        sim.begin_infantry_death_sequence(id, InfantryDeathSequence::Die1, rules);
     }
 
     /// FootClass::AI's radiation (`0x004DA554..0x004DA635`) has no Health

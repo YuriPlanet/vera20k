@@ -22,7 +22,10 @@ use crate::sim::mission::authority::mission_ready_to_commence;
 use crate::sim::mission::authority::{LiveReadyInputProvider, rate_epilogue};
 use crate::sim::mission::{MISSION_STUB_FRAMES, MissionId, MissionType};
 use crate::sim::movement::ground_pose::object_distance_to;
+use crate::sim::movement::infantry_action::infantry_do_action;
 use crate::sim::movement::owns_foot_approach;
+use crate::sim::movement::set_infantry_null_destination;
+use crate::sim::movement::walk_stop_moving;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
@@ -238,7 +241,33 @@ pub(crate) fn dispatch_foot_mission(
                     owner_is_human(&sim.session, &sim.houses, actor.owner())
                 }) =>
         {
-            sim.set_infantry_null_destination(id, rules, &mut ctx.effects);
+            set_infantry_null_destination(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &mut sim.scenario_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.zone_grid.as_ref(),
+                &sim.path_grid,
+                &sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                &sim.trigger_runtime,
+                id,
+                rules,
+            );
+            sim.apply_stop_follow_ups(rules, &mut ctx.effects);
             MissionHandlerEvaluation::cadence(1)
         }
         // AI51F6A4: UndeployDelay<=-1 requests unforced Undeploy31. Read
@@ -261,13 +290,35 @@ pub(crate) fn dispatch_foot_mission(
                     })
                     .is_some_and(|object| object.undeploy_delay < 0) =>
         {
-            let _ = sim.infantry_do_action(
+            let _ = infantry_do_action(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &mut sim.scenario_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.zone_grid.as_ref(),
+                &sim.path_grid,
+                &sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                &sim.trigger_runtime,
                 id,
                 crate::sim::movement::infantry_action::DO_UNDEPLOY,
                 false,
                 rules,
-                &mut ctx.effects,
             );
+            sim.apply_stop_follow_ups(rules, &mut ctx.effects);
             let count = sim
                 .substrate
                 .entities
@@ -555,7 +606,35 @@ pub(crate) fn dispatch_foot_mission(
                 .expect("deployed shim type resolved");
             if object.undeploy_delay >= 0 {
                 //521355..52137D: unforced Undeploy31, then raw Count31.
-                let _ = sim.infantry_do_action(id, 31, false, rules, &mut ctx.effects);
+                let _ = infantry_do_action(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &mut sim.scenario_rng,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &sim.team_script_vm,
+                    &sim.houses,
+                    sim.zone_grid.as_ref(),
+                    &sim.path_grid,
+                    &sim.resolved_terrain,
+                    &sim.shared_cell_dummy,
+                    sim.overlay_grid.as_ref(),
+                    &sim.ares_firestorm,
+                    &sim.trigger_runtime,
+                    id,
+                    31,
+                    false,
+                    rules,
+                );
+                sim.apply_stop_follow_ups(rules, &mut ctx.effects);
                 let count = rules
                     .animation_sequence_in_category(
                         crate::rules::object_type::ObjectCategory::Infantry,
@@ -639,7 +718,35 @@ pub(crate) fn dispatch_foot_mission(
                     let _ = sim.assign_target_represented(id, None, rules, &mut ctx.effects);
                 }
                 if fired {
-                    let _ = sim.infantry_do_action(id, 29, false, rules, &mut ctx.effects);
+                    let _ = infantry_do_action(
+                        sim.playfield_bounds(),
+                        sim.playfield_size_height(),
+                        sim.object_placement_scope_depth(),
+                        &mut sim.substrate,
+                        &mut sim.interner,
+                        &sim.terrain_objects,
+                        &sim.session,
+                        &sim.debug_tools,
+                        &mut sim.scenario_rng,
+                        &sim.fog,
+                        &sim.house_alliances,
+                        &mut sim.lifecycle_test_events,
+                        &mut sim.sound_events,
+                        &sim.team_script_vm,
+                        &sim.houses,
+                        sim.zone_grid.as_ref(),
+                        &sim.path_grid,
+                        &sim.resolved_terrain,
+                        &sim.shared_cell_dummy,
+                        sim.overlay_grid.as_ref(),
+                        &sim.ares_firestorm,
+                        &sim.trigger_runtime,
+                        id,
+                        29,
+                        false,
+                        rules,
+                    );
+                    sim.apply_stop_follow_ups(rules, &mut ctx.effects);
                     let count = rules
                         .animation_sequence_in_category(
                             crate::rules::object_type::ObjectCategory::Infantry,
@@ -909,13 +1016,36 @@ pub(crate) fn dispatch_foot_mission(
                         )
                 }) =>
         {
-            if let Err(cause) = sim.infantry_do_action(
+            let answer = infantry_do_action(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &mut sim.scenario_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.zone_grid.as_ref(),
+                &sim.path_grid,
+                &sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                &sim.trigger_runtime,
                 id,
                 crate::sim::movement::infantry_action::DO_UNDEPLOY,
                 false,
                 rules,
-                &mut ctx.effects,
-            ) {
+            );
+            sim.apply_stop_follow_ups(rules, &mut ctx.effects);
+            if let Err(cause) = answer {
                 log::debug!("infantry {id} Hunt undeploy: {cause}");
             }
             MissionHandlerEvaluation {
@@ -1222,7 +1352,34 @@ fn infantry_automatic_guard_delay(
     }
     // Stock GI/GGI use Walk. Stop75ADA0 retains a paid head; with no head
     // it synchronously invokes521B40 before this producer writes6E4=1.
-    if sim.walk_stop_moving(id, rules, effects).is_err() {
+    let stopped = walk_stop_moving(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &mut sim.scenario_rng,
+        &sim.fog,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        sim.overlay_grid.as_ref(),
+        &sim.ares_firestorm,
+        &sim.trigger_runtime,
+        id,
+        rules,
+    );
+    sim.apply_stop_follow_ups(rules, effects);
+    if stopped.is_err() {
         return -1;
     }
     sim.substrate

@@ -28,6 +28,7 @@ use crate::sim::mission::{MissionDispatchTimer, MissionId};
 use crate::sim::movement::facing_class::FacingClass;
 use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::movement::jumpjet_movement::jumpjet_flight;
+use crate::sim::movement::jumpjet_movement::jumpjet_move_to;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::rng::SimRng;
@@ -759,7 +760,24 @@ fn execute_step(
                 y: signed(&args[2]),
                 z: signed(&args[3]),
             };
-            sim.jumpjet_move_to(actor, request, rules).unwrap();
+            jumpjet_move_to(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.terrain_objects,
+                &mut sim.scenario_rng,
+                &sim.houses,
+                sim.zone_grid.as_ref(),
+                &sim.path_grid,
+                &sim.resolved_terrain,
+                sim.overlay_grid.as_ref(),
+                sim.session.binary_frame(),
+                actor,
+                request,
+                rules,
+            )
+            .unwrap();
         }
         "retained_handler_inputs" => {
             let inputs = &step["supplied_inputs"];

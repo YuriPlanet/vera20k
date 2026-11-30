@@ -71,7 +71,9 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
+use crate::sim::movement::foot_stop_driver;
 use crate::sim::movement::ground_pose::object_location;
+use crate::sim::movement::locomotion::power::locomotor_power_off;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::particles::spawn::spawn_particle_system;
@@ -355,7 +357,26 @@ impl Simulation {
             id,
         );
         if foot {
-            self.locomotor_power_off(id, rules, effects);
+            locomotor_power_off(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.lifecycle_test_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                self.path_grid.as_deref(),
+                &self.resolved_terrain,
+                self.overlay_grid.as_ref(),
+                id,
+                rules,
+            );
+            self.apply_stop_follow_ups(rules, effects);
         }
         let quiet = ares_activation_sound_mutex(self.object_placement_scope_depth(), rules);
         Self::latch_deactivated(
@@ -508,7 +529,34 @@ impl Simulation {
         if let Err(cause) = self.assign_destination_represented(id, None, rules, effects) {
             log::warn!("Deactivated unit {id} destination: {cause}");
         }
-        if let Err(cause) = self.foot_stop_driver(id, rules, effects) {
+        let answer = foot_stop_driver(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            &self.trigger_runtime,
+            id,
+            rules,
+        );
+        self.apply_stop_follow_ups(rules, effects);
+        if let Err(cause) = answer {
             log::warn!("Deactivated unit {id} driver: {cause}");
         }
     }

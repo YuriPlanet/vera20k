@@ -2448,8 +2448,7 @@ fn a_warped_object_runs_none_of_its_ai_phases() {
             gi,
             crate::sim::movement::infantry_action::DO_READY,
             false,
-            &rules,
-            &mut crate::sim::world::FrameEffects::default()
+            &rules
         )
         .unwrap()
     );

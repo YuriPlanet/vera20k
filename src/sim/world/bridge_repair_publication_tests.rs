@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::sim::movement::foot_navigation_coordinate;
+use crate::sim::movement::jumpjet_movement::jumpjet_stop_moving;
 pub(super) use crate::sim::world::entry_test_fixture::{fixture, fixture_with_rules};
 use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
@@ -1712,11 +1713,24 @@ fn failed_jumpjet_stop_stock_fatal_receiver_precedes_cache_retirement() {
             })
             .with_moving_for_test(true)
             .with_phase_for_test(1);
-        assert!(sim.jumpjet_stop_moving(
+        assert!(jumpjet_stop_moving(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.terrain_objects,
+            &mut sim.scenario_rng,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            sim.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
             id,
-            &rules,
-            &mut crate::sim::world::FrameEffects::default()
+            &rules
         ));
+        sim.apply_stop_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
         let e = sim.substrate.entities.get(id).unwrap();
         let state = e.locomotor.as_ref().unwrap().jumpjet_runtime().unwrap();
         assert_eq!(

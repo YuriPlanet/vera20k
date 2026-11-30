@@ -22,7 +22,7 @@ const SEED: u32 = 0x1269;
 /// the first request whose `value` is 2 (`CommandAllowed`'s Stop) and leave
 /// the others alone, counting those requests at 696.
 pub(super) const HALVE: i32 = 1;
-const IGNORE: i32 = 2;
+pub(super) const IGNORE: i32 = 2;
 const WRITE: i32 = 3;
 const DRAW: i32 = 4;
 pub(super) const REFUSE: i32 = 5;

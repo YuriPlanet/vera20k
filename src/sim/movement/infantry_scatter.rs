@@ -6,6 +6,7 @@ use super::infantry_action::DO_UNDEPLOY;
 use super::scatter::{ScatterFlags, mission_permits_scatter};
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
@@ -18,24 +19,34 @@ use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::movement::infantry_action::infantry_do_action;
 use crate::sim::movement::infantry_jumpjet_destination::prepare_jumpjet_infantry_destination;
+use crate::sim::movement::jumpjet_movement::jumpjet_foot_destination;
+use crate::sim::movement::navcom::foot_null_destination;
 use crate::sim::movement::scatter::scatter_nearby_cell;
 use crate::sim::movement::scatter_cell::foot_scatter_neighbor;
+use crate::sim::movement::walk_path::infantry_stop_driver;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
 use crate::sim::world::cell_overlay;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::gated::DebugTools;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::owner_is_human;
 
 /// Whether the Infantry class setter (`0x0051AA40`) is represented for this
@@ -133,70 +144,160 @@ impl Simulation {
     /// (`0x0051D115..0x0051D148`). Then [`infantry_scatter_gates_admit`] on
     /// the Doing the action left. Nothing here draws RNG.
     ///
+    #[cfg(test)]
     pub(super) fn infantry_scatter_admitted(
         &mut self,
         id: u64,
         flags: ScatterFlags,
         rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
     ) -> Result<bool, String> {
-        let infantry = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("Scatter lost its infantryman")?;
-        // Ares InfantryClass_Scatter1004CC60 (hook51D0DD): a Deactivated
-        // infantryman returns before the Doing test.
-        if rules.ares_form() && infantry.deactivated.is_offline() {
+        infantry_scatter_admitted(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            &self.trigger_runtime,
+            id,
+            flags,
+            rules,
+        )
+    }
+}
+
+/// `InfantryClass::Scatter`'s gates before its coordinate
+/// (`0x0051D0DD..0x0051D220`). A deploy-family Doing takes
+/// `Do_Action(Undeploy, 0, 0)` (`0x0051D103..0x0051D10D`) when forced and
+/// no-kidding, then continues; otherwise a human owner refuses it
+/// (`0x0051D115..0x0051D148`). Then [`infantry_scatter_gates_admit`] on
+/// the Doing the action left. Nothing here draws RNG.
+///
+pub(super) fn infantry_scatter_admitted(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    triggers: &TriggerRuntime,
+    id: u64,
+    flags: ScatterFlags,
+    rules: &RuleSet,
+) -> Result<bool, String> {
+    let infantry = substrate
+        .entities
+        .get(id)
+        .ok_or("Scatter lost its infantryman")?;
+    // Ares InfantryClass_Scatter1004CC60 (hook51D0DD): a Deactivated
+    // infantryman returns before the Doing test.
+    if rules.ares_form() && infantry.deactivated.is_offline() {
+        return Ok(false);
+    }
+    let doing = infantry
+        .mission_leaf
+        .as_infantry()
+        .ok_or("Scatter requires an Infantry Doing")?
+        .doing();
+    let human = owner_is_human(session, houses, infantry.owner());
+    if DEPLOY_DOINGS.contains(&doing) {
+        if flags.forced && flags.no_kidding {
+            infantry_do_action(
+                playfield_bounds,
+                playfield_size_height,
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                terrain_objects,
+                session,
+                debug_tools,
+                rng,
+                fog,
+                alliances,
+                lifecycle_test_events,
+                sounds,
+                teams,
+                houses,
+                zone_grid,
+                path_grid_slot,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlays,
+                ares_firestorm,
+                triggers,
+                id,
+                DO_UNDEPLOY,
+                false,
+                rules,
+            )?;
+        } else if human {
             return Ok(false);
         }
-        let doing = infantry
+    }
+    let infantry = substrate
+        .entities
+        .get(id)
+        .ok_or("Scatter lost its infantryman")?;
+    let object = entity_object_type(&*interner, infantry, rules)
+        .ok_or("Scatter requires an Infantry type")?;
+    // Is_Moving only matters to a forced call; the query has no effect.
+    let moving = flags.forced
+        && super::motion_query::is_moving(infantry)
+            .ok_or("Scatter requires an active locomotor Is_Moving")?;
+    let facts = InfantryScatterFacts {
+        doing: infantry
             .mission_leaf
             .as_infantry()
             .ok_or("Scatter requires an Infantry Doing")?
-            .doing();
-        let human = owner_is_human(&self.session, &self.houses, infantry.owner());
-        if DEPLOY_DOINGS.contains(&doing) {
-            if flags.forced && flags.no_kidding {
-                self.infantry_do_action(id, DO_UNDEPLOY, false, rules, frame_effects)?;
-            } else if human {
-                return Ok(false);
-            }
-        }
-        let infantry = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("Scatter lost its infantryman")?;
-        let object = entity_object_type(&self.interner, infantry, rules)
-            .ok_or("Scatter requires an Infantry type")?;
-        // Is_Moving only matters to a forced call; the query has no effect.
-        let moving = flags.forced
-            && super::motion_query::is_moving(infantry)
-                .ok_or("Scatter requires an active locomotor Is_Moving")?;
-        let facts = InfantryScatterFacts {
-            doing: infantry
-                .mission_leaf
-                .as_infantry()
-                .ok_or("Scatter requires an Infantry Doing")?
-                .doing(),
-            moving,
-            mission_scatter: mission_permits_scatter(infantry, rules),
-            fraidycat: object.fraidycat,
-            has_target: infantry.attack_target.target().is_some(),
-            player_scatter: rules.general.player_scatter,
-            scatter_ability: crate::sim::combat::veterancy::has_weapon_ability(
-                infantry.veterancy.rank_kind(),
-                object,
-                crate::rules::object_type::Ability::Scatter,
-            ),
-            human,
-            in_team: self.team_script_vm.team_for_member(id).is_some(),
-        };
-        infantry_scatter_gates_admit(&facts, flags)
-            .ok_or_else(|| String::from("Scatter has an invalid Doing"))
-    }
+            .doing(),
+        moving,
+        mission_scatter: mission_permits_scatter(infantry, rules),
+        fraidycat: object.fraidycat,
+        has_target: infantry.attack_target.target().is_some(),
+        player_scatter: rules.general.player_scatter,
+        scatter_ability: crate::sim::combat::veterancy::has_weapon_ability(
+            infantry.veterancy.rank_kind(),
+            object,
+            crate::rules::object_type::Ability::Scatter,
+        ),
+        human,
+        in_team: teams.team_for_member(id).is_some(),
+    };
+    infantry_scatter_gates_admit(&facts, flags)
+        .ok_or_else(|| String::from("Scatter has an invalid Doing"))
+}
 
+impl Simulation {
     /// `InfantryClass::Scatter` with a null coordinate (`0x0051D2D9..`):
     /// - the fallback direction first ([`null_start_direction`], with its
     ///   one draw);
@@ -221,7 +322,35 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<bool, String> {
-        if !self.infantry_scatter_admitted(id, flags, rules, frame_effects)? {
+        let admitted = infantry_scatter_admitted(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            &self.trigger_runtime,
+            id,
+            flags,
+            rules,
+        );
+        self.apply_stop_follow_ups(rules, frame_effects);
+        if !admitted? {
             return Ok(false);
         }
         let infantry = self
@@ -294,7 +423,7 @@ impl Simulation {
     }
 
     /// `InfantryClass::Scatter` with a real coordinate, after
-    /// [`Self::infantry_scatter_admitted`]: the away arm
+    /// [`infantry_scatter_admitted`]: the away arm
     /// (`0x0051D226..0x0051D2D4`, `0x0051D487..0x0051D6E0`). A found neighbour
     /// takes `Queue_Mission(Move, 0)` and `SetDestination(cell, 1)`; no
     /// locomotor Process runs on this arm. DeploySlaves passes the owner's
@@ -311,7 +440,35 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), String> {
-        if !self.infantry_scatter_admitted(id, flags, rules, frame_effects)? {
+        let admitted = infantry_scatter_admitted(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            &self.trigger_runtime,
+            id,
+            flags,
+            rules,
+        );
+        self.apply_stop_follow_ups(rules, frame_effects);
+        if !admitted? {
             return Ok(());
         }
         let Some(destination) = select_infantry_scatter_away_from(
@@ -625,7 +782,7 @@ impl Simulation {
     /// The Infantry class setter `vt+0x480(target, 1)` (`0x0051AA40`) for a
     /// ground, Teleport or Jumpjet infantryman: Infantry51AA40 -> Foot4D94B0 ->
     /// the active locomotor's Move_To (Walk75ACB0, Teleport `0x00718100`, or
-    /// Jumpjet through [`Self::jumpjet_foot_destination`]; the setter never
+    /// Jumpjet through [`crate::sim::movement::jumpjet_movement::jumpjet_foot_destination`]; the setter never
     /// reads `Teleporter=`). Every represented Infantry destination comes
     /// here: Scatter (`0x0051D6E0`), the slave manager's sends, team scripts,
     /// orders, the mission effects, the Jumpjet host's own re-targets and
@@ -751,7 +908,34 @@ impl Simulation {
                 // Infantry51ABC4 compares the retained NavCom pointer.
                 || !actor.navigation.nav_com().is_some_and(|nav| nav.same_pointer(requested, self.resolved_terrain.as_ref()))
             {
-                self.infantry_stop_driver(id, rules, frame_effects)?;
+                let answer = infantry_stop_driver(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.zone_grid.as_ref(),
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    self.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    &self.trigger_runtime,
+                    id,
+                    rules,
+                );
+                self.apply_stop_follow_ups(rules, frame_effects);
+                answer?;
             }
         }
         // 51ABD7..51AC1F: the human same-reference prone request is an
@@ -771,7 +955,36 @@ impl Simulation {
                 .as_ref()
                 .is_some_and(|state| state.is_prone())
         {
-            self.infantry_do_action(id, 7, false, rules, frame_effects)?;
+            let answer = infantry_do_action(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &self.trigger_runtime,
+                id,
+                7,
+                false,
+                rules,
+            );
+            self.apply_stop_follow_ups(rules, frame_effects);
+            answer?;
         }
         // 51AC25..51AC4B decides on the state before the arm's HELLO.
         let actor = self
@@ -792,7 +1005,33 @@ impl Simulation {
                 EnterRadioArm::Continue => {}
                 // 51ACB1..51ACC5: Foot's setter takes NULL (51B1D2).
                 EnterRadioArm::Queued => {
-                    self.foot_null_destination(id, rules, frame_effects);
+                    foot_null_destination(
+                        self.playfield_bounds(),
+                        self.playfield_size_height(),
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &self.terrain_objects,
+                        &self.session,
+                        &self.debug_tools,
+                        &mut self.scenario_rng,
+                        &self.fog,
+                        &self.house_alliances,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &self.team_script_vm,
+                        &self.houses,
+                        self.zone_grid.as_ref(),
+                        &self.path_grid,
+                        &self.resolved_terrain,
+                        &self.shared_cell_dummy,
+                        self.overlay_grid.as_ref(),
+                        &self.ares_firestorm,
+                        &self.trigger_runtime,
+                        id,
+                        rules,
+                    );
+                    self.apply_stop_follow_ups(rules, frame_effects);
                     return Ok(true);
                 }
                 // 51ACF7: no Foot setter at all.
@@ -819,7 +1058,33 @@ impl Simulation {
                 rules,
             )?
             else {
-                self.foot_null_destination(id, rules, frame_effects);
+                foot_null_destination(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.zone_grid.as_ref(),
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    self.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    &self.trigger_runtime,
+                    id,
+                    rules,
+                );
+                self.apply_stop_follow_ups(rules, frame_effects);
                 return Ok(true);
             };
             target
@@ -863,7 +1128,23 @@ impl Simulation {
                 super::DestinationTiming::from_rules(frame, rules).accept(actor);
                 Ok(accepted)
             }
-            LocomotorKind::Jumpjet => Ok(self.jumpjet_foot_destination(id, requested, rules)),
+            LocomotorKind::Jumpjet => Ok(jumpjet_foot_destination(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &mut self.substrate,
+                &self.interner,
+                &self.terrain_objects,
+                &mut self.scenario_rng,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                &self.path_grid,
+                &self.resolved_terrain,
+                self.overlay_grid.as_ref(),
+                self.session.binary_frame(),
+                id,
+                requested,
+                rules,
+            )),
             _ => {
                 let coord = super::navcom::nav_target_coordinate(
                     requested,
@@ -997,7 +1278,7 @@ impl Simulation {
     /// - the path head clears unless an Enter lacks a radio contact
     ///   (`0x0051AC25..0x0051AD17`, `clear_destination_path_head`);
     /// - Foot's null arm follows (`0x0051B1D2`,
-    ///   [`Self::foot_null_destination`]): Walk's Stop (`0x0075ADA0`) keeps
+    ///   [`crate::sim::movement::navcom::foot_null_destination`]): Walk's Stop (`0x0075ADA0`) keeps
     ///   a paid head and consumes a pending Deploy through owner +0x54C, a
     ///   moving Jumpjet's re-targets the cell under him, a Teleport's drops
     ///   an armed warp.
@@ -1005,27 +1286,116 @@ impl Simulation {
     /// NavQueue is not touched. The Jumpjet Stop's failed search uses the
     /// caller's overlay registry for synchronous damage. Walk's virtual class
     /// callers dispatch through [`Self::assign_null_destination`].
-    pub(crate) fn set_infantry_null_destination(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let Some(actor) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        if infantry_setter_refuses(&self.session, &self.houses, actor) {
-            return false;
-        }
-        super::movement_commands::clear_destination_path_head(
-            self.substrate
-                .entities
-                .get_mut(id)
-                .expect("same setter actor"),
-        );
-        self.foot_null_destination(id, rules, frame_effects);
-        true
+    #[cfg(test)]
+    pub(crate) fn set_infantry_null_destination(&mut self, id: u64, rules: &RuleSet) -> bool {
+        set_infantry_null_destination(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            &self.trigger_runtime,
+            id,
+            rules,
+        )
     }
+}
+
+/// The Infantry class setter `vt+0x480(NULL, 1)` (`0x0051AA40`), every
+/// infantryman's whatever his locomotor:
+/// - a human owner's deploy action (Doing 27..30) refuses before any
+///   write (`0x0051AA49..0x0051AA7E`), and the call answers false;
+/// - the mutual `+0x2A8` link (`0x0051AB34`) clears; only the dormant
+///   `DirectRocker=` warhead raises it, and VERA keeps none;
+/// - the path head clears unless an Enter lacks a radio contact
+///   (`0x0051AC25..0x0051AD17`, `clear_destination_path_head`);
+/// - Foot's null arm follows (`0x0051B1D2`,
+///   [`crate::sim::movement::navcom::foot_null_destination`]): Walk's Stop (`0x0075ADA0`) keeps
+///   a paid head and consumes a pending Deploy through owner +0x54C, a
+///   moving Jumpjet's re-targets the cell under him, a Teleport's drops
+///   an armed warp.
+///
+/// NavQueue is not touched. The Jumpjet Stop's failed search uses the
+/// caller's overlay registry for synchronous damage. Walk's virtual class
+/// callers dispatch through [`Self::assign_null_destination`].
+pub(crate) fn set_infantry_null_destination(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    triggers: &TriggerRuntime,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(actor) = substrate.entities.get(id) else {
+        return false;
+    };
+    if infantry_setter_refuses(session, houses, actor) {
+        return false;
+    }
+    super::movement_commands::clear_destination_path_head(
+        substrate.entities.get_mut(id).expect("same setter actor"),
+    );
+    foot_null_destination(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        rng,
+        fog,
+        alliances,
+        lifecycle_test_events,
+        sounds,
+        teams,
+        houses,
+        zone_grid,
+        path_grid_slot,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlays,
+        ares_firestorm,
+        triggers,
+        id,
+        rules,
+    );
+    true
 }
 
 /// [`check_cell_passability`](crate::sim::cell_rect::check_cell_passability)

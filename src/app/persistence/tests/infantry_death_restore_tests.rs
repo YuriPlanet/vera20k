@@ -168,12 +168,7 @@ fn infantry_prepared_load_preserves_death_sequence_progress_and_cleanup_visit() 
             .unwrap()
             .health
             .set_for_test(0);
-        saved.begin_infantry_death_sequence(
-            victim,
-            sequence,
-            &rules,
-            &mut crate::sim::world::FrameEffects::default(),
-        );
+        saved.begin_infantry_death_sequence(victim, sequence, &rules);
         // DoAction starts the native one-frame countdown at frame0.
         // Its frame0 Logic visit holds; frame1 performs the first step.
         saved.advance_tick(&[], Some(&rules), None, None, 100);

@@ -32,12 +32,14 @@ use crate::sim::movement::foot_mark::foot_pick_up;
 use crate::sim::movement::ground_pose::{
     foot_set_location, ground_surface_z_at, position_world_xy,
 };
+use crate::sim::movement::infantry_action::infantry_do_action;
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
 use crate::sim::movement::jumpjet_movement::JumpjetRuntime;
 use crate::sim::movement::jumpjet_movement::jumpjet_flight::{
     self, FlightOwnerKind, JumpjetBridgeDeck, JumpjetFlightHost, STATE_DESCEND, STATE_HOLD,
     STATE_TRANSLATE,
 };
+use crate::sim::movement::jumpjet_movement::jumpjet_stop_moving;
 use crate::sim::movement::jumpjet_movement::with_owner_call;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::RawCellKey;
@@ -72,13 +74,37 @@ impl CruiseHost<'_> {
     /// DoAction(AirDeathStart) on the owner, for an infantry whose crash
     /// latched.
     fn start_air_death(&mut self) -> Result<bool, String> {
-        self.sim.infantry_do_action(
+        let answer = infantry_do_action(
+            self.sim.playfield_bounds(),
+            self.sim.playfield_size_height(),
+            self.sim.object_placement_scope_depth(),
+            &mut self.sim.substrate,
+            &mut self.sim.interner,
+            &self.sim.terrain_objects,
+            &self.sim.session,
+            &self.sim.debug_tools,
+            &mut self.sim.scenario_rng,
+            &self.sim.fog,
+            &self.sim.house_alliances,
+            &mut self.sim.lifecycle_test_events,
+            &mut self.sim.sound_events,
+            &self.sim.team_script_vm,
+            &self.sim.houses,
+            self.sim.zone_grid.as_ref(),
+            &self.sim.path_grid,
+            &self.sim.resolved_terrain,
+            &self.sim.shared_cell_dummy,
+            self.sim.overlay_grid.as_ref(),
+            &self.sim.ares_firestorm,
+            &self.sim.trigger_runtime,
             self.stable_id,
             crate::sim::movement::infantry_action::DO_AIR_DEATH_START,
             false,
             self.rules,
-            &mut self.frame_effects,
-        )
+        );
+        self.sim
+            .apply_stop_follow_ups(self.rules, &mut self.frame_effects);
+        answer
     }
 
     fn owner(&self) -> &crate::sim::game_entity::GameEntity {
@@ -554,7 +580,24 @@ impl JumpjetFlightHost for CruiseHost<'_> {
         let rules = self.rules;
         let frame_effects = &mut self.frame_effects;
         with_owner_call(runtime, self.sim, id, |sim| {
-            sim.jumpjet_stop_moving(id, rules, frame_effects);
+            jumpjet_stop_moving(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.terrain_objects,
+                &mut sim.scenario_rng,
+                &sim.houses,
+                sim.zone_grid.as_ref(),
+                &sim.path_grid,
+                &sim.resolved_terrain,
+                sim.overlay_grid.as_ref(),
+                sim.session.binary_frame(),
+                id,
+                rules,
+            );
+            sim.apply_stop_follow_ups(rules, frame_effects);
         });
         runtime.phase()
     }
@@ -1194,8 +1237,24 @@ mod tests {
             .expect("jumpjet")
             .navigation
             .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::cell(16, 10)));
-        sim.jumpjet_move_to(1, request, crate::rules::ruleset::RuleSet::empty_for_test())
-            .expect("Move_To on the fixture map");
+        crate::sim::movement::jumpjet_movement::jumpjet_move_to(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.terrain_objects,
+            &mut sim.scenario_rng,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            sim.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
+            1,
+            request,
+            crate::rules::ruleset::RuleSet::empty_for_test(),
+        )
+        .expect("Move_To on the fixture map");
     }
 
     fn touchdown_crate_fixture() -> (Simulation, RuleSet) {

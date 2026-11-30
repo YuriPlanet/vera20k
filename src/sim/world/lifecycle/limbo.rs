@@ -18,6 +18,7 @@ use crate::sim::game_entity::limbo_ares_attach_effects;
 use crate::sim::house_threat::spatial_threat_before_limbo;
 #[cfg(feature = "phobos")]
 use crate::sim::house_tracking::phobos_tracking_before_limbo;
+use crate::sim::movement::foot_stop_driver;
 use crate::sim::radar_jammer::remove_radar_jammer;
 use crate::sim::world::house_base::recalculate_house_base_geometry;
 use crate::sim::world::lifecycle::logic_objects::unregister_logic_object;
@@ -596,9 +597,37 @@ impl Simulation {
                 .is_some_and(|entity| {
                     entity.category() != EntityCategory::Structure && !entity.lifecycle.in_limbo
                 })
-            && let Err(cause) = self.foot_stop_driver(stable_id, rules, context.effects())
         {
-            log::debug!("Foot {stable_id} Limbo Stop_Driver: {cause}");
+            let answer = foot_stop_driver(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &self.trigger_runtime,
+                stable_id,
+                rules,
+            );
+            self.apply_stop_follow_ups(rules, context.effects());
+            if let Err(cause) = answer {
+                log::debug!("Foot {stable_id} Limbo Stop_Driver: {cause}");
+            }
         }
         // 0x004DB324: only the admitted Foot prelude calls +9C(0). Keep
         // the entry admission across Stop_Driver's synchronous callbacks.

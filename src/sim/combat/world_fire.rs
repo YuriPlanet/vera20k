@@ -18,6 +18,9 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::module_target_before;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
+use crate::sim::movement::foot_stop_driver;
+use crate::sim::movement::infantry_action::infantry_do_action;
+use crate::sim::movement::infantry_action::infantry_fire_refused_action;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::occupancy::OccupancyGrid;
@@ -529,7 +532,33 @@ fn admit_attacker_fire<'r>(
                         .get_mut(snap.stable_id)?
                         .mission_leaf
                         .set_foot_firing_sequence(0);
-                    world.infantry_fire_refused_action(snap.stable_id, rules, effects);
+                    infantry_fire_refused_action(
+                        world.playfield_bounds(),
+                        world.playfield_size_height(),
+                        world.object_placement_scope_depth(),
+                        &mut world.substrate,
+                        &mut world.interner,
+                        &world.terrain_objects,
+                        &world.session,
+                        &world.debug_tools,
+                        &mut world.scenario_rng,
+                        &world.fog,
+                        &world.house_alliances,
+                        &mut world.lifecycle_test_events,
+                        &mut world.sound_events,
+                        &world.team_script_vm,
+                        &world.houses,
+                        world.zone_grid.as_ref(),
+                        &world.path_grid,
+                        &world.resolved_terrain,
+                        &world.shared_cell_dummy,
+                        world.overlay_grid.as_ref(),
+                        &world.ares_firestorm,
+                        &world.trigger_runtime,
+                        snap.stable_id,
+                        rules,
+                    );
+                    world.apply_stop_follow_ups(rules, effects);
                 }
             } else {
                 match code {
@@ -616,10 +645,39 @@ fn admit_attacker_fire<'r>(
                 .get_mut(snap.stable_id)
                 .unwrap()
                 .set_native_stage_value(0);
-        } else if let Err(cause) =
-            world.infantry_do_action(snap.stable_id, requested, false, rules, effects)
-        {
-            log::debug!("infantry {} firing Do_Action: {cause}", snap.stable_id);
+        } else {
+            let answer = infantry_do_action(
+                world.playfield_bounds(),
+                world.playfield_size_height(),
+                world.object_placement_scope_depth(),
+                &mut world.substrate,
+                &mut world.interner,
+                &world.terrain_objects,
+                &world.session,
+                &world.debug_tools,
+                &mut world.scenario_rng,
+                &world.fog,
+                &world.house_alliances,
+                &mut world.lifecycle_test_events,
+                &mut world.sound_events,
+                &world.team_script_vm,
+                &world.houses,
+                world.zone_grid.as_ref(),
+                &world.path_grid,
+                &world.resolved_terrain,
+                &world.shared_cell_dummy,
+                world.overlay_grid.as_ref(),
+                &world.ares_firestorm,
+                &world.trigger_runtime,
+                snap.stable_id,
+                requested,
+                false,
+                rules,
+            );
+            world.apply_stop_follow_ups(rules, effects);
+            if let Err(cause) = answer {
+                log::debug!("infantry {} firing Do_Action: {cause}", snap.stable_id);
+            }
         }
         let actor = world.substrate.entities.get_mut(snap.stable_id)?;
         actor.mission_leaf.set_foot_firing_sequence(1);
@@ -629,7 +687,34 @@ fn admit_attacker_fire<'r>(
             //52093C/520946: shared FootStop4DF0D0 then the concrete+500
             // receiver. That receiver owns any DoAction/Walk Stop callback.
             actor.navigation.stop_moving();
-            if let Err(cause) = world.foot_stop_driver(snap.stable_id, rules, effects) {
+            let answer = foot_stop_driver(
+                world.playfield_bounds(),
+                world.playfield_size_height(),
+                world.object_placement_scope_depth(),
+                &mut world.substrate,
+                &mut world.interner,
+                &world.terrain_objects,
+                &world.session,
+                &world.debug_tools,
+                &mut world.scenario_rng,
+                &world.fog,
+                &world.house_alliances,
+                &mut world.lifecycle_test_events,
+                &mut world.sound_events,
+                &world.team_script_vm,
+                &world.houses,
+                world.zone_grid.as_ref(),
+                &world.path_grid,
+                &world.resolved_terrain,
+                &world.shared_cell_dummy,
+                world.overlay_grid.as_ref(),
+                &world.ares_firestorm,
+                &world.trigger_runtime,
+                snap.stable_id,
+                rules,
+            );
+            world.apply_stop_follow_ups(rules, effects);
+            if let Err(cause) = answer {
                 log::debug!("infantry {} firing Stop_Driver: {cause}", snap.stable_id);
             }
         }
@@ -691,7 +776,33 @@ fn admit_attacker_fire<'r>(
                 .get_mut(snap.stable_id)?
                 .mission_leaf
                 .set_foot_firing_sequence(0);
-            world.infantry_fire_refused_action(snap.stable_id, rules, effects);
+            infantry_fire_refused_action(
+                world.playfield_bounds(),
+                world.playfield_size_height(),
+                world.object_placement_scope_depth(),
+                &mut world.substrate,
+                &mut world.interner,
+                &world.terrain_objects,
+                &world.session,
+                &world.debug_tools,
+                &mut world.scenario_rng,
+                &world.fog,
+                &world.house_alliances,
+                &mut world.lifecycle_test_events,
+                &mut world.sound_events,
+                &world.team_script_vm,
+                &world.houses,
+                world.zone_grid.as_ref(),
+                &world.path_grid,
+                &world.resolved_terrain,
+                &world.shared_cell_dummy,
+                world.overlay_grid.as_ref(),
+                &world.ares_firestorm,
+                &world.trigger_runtime,
+                snap.stable_id,
+                rules,
+            );
+            world.apply_stop_follow_ups(rules, effects);
             return None;
         }
     }
