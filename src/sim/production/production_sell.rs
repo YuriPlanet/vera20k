@@ -606,6 +606,32 @@ pub(crate) fn begin_selling(
     }
 }
 
+/// VERA checks at the SELL receiver the types the player's two SELL producers
+/// send SELL for, which the native receiver (`EventClass::Execute
+/// 0x004C6F12`) never rechecks: a SELL event that skipped them (a replayed
+/// native record, a synchronized record, a delegated FullControl command, a
+/// captured object) cannot sell an `Unsellable=yes` building. The sell cursor
+/// refuses an `Unsellable=` type ([`can_sell_building`], type `+0x1579`); a
+/// ground click sends SELL for any `UndeploysInto=` type with no such test
+/// (`BuildingClass::Active_Click_With_Cell`, `0x004437AD..0x004437F0`), which
+/// is how a deployed Slave Miner (retail `YAREFN`, `Unsellable=yes`) packs up.
+/// Such a building converts instead of being sold, except a Construction Yard
+/// the redeploy gates refuse (`qualifying_undeploy`): a mod's `Unsellable=yes`
+/// yard still sells on a SELL that skipped the producers, as in gamemd.
+pub fn player_sell_type_admits(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    id: u64,
+) -> bool {
+    entities.get(id).is_some_and(|entity| {
+        entity.category() == EntityCategory::Structure
+            && interner
+                .object_type(entity.type_ref(), rules)
+                .is_some_and(|object| !object.unsellable || undeploys(rules, object))
+    })
+}
+
 /// `BuildingClass::CanSell @ 0x004494C0` (vt+0x98), which the sell cursor
 /// asks of the local player's building (`DisplayClass::DetermineAction
 /// 0x006929F2`): never while drained (`+0x1D0`) or for an `Unsellable=`
