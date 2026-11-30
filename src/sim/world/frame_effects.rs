@@ -141,7 +141,7 @@ impl<'a> ClientWorld<'a> {
     /// sound: the client reads them only through
     /// [`Self::super_weapon_available`].
     #[cfg(any(test, feature = "test-support"))]
-    pub fn super_weapons_for_test(self) -> &'a SuperWeapons {
+    pub(crate) fn super_weapons_for_test(self) -> &'a SuperWeapons {
         self.super_weapons
     }
 }

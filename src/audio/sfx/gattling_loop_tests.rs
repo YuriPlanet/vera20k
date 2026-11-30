@@ -939,7 +939,6 @@ struct RecordingBoundary<'a> {
     source: std::cell::RefCell<HeadlessOutput>,
     owner: u64,
     entity: u64,
-    row: &'a Value,
     boundary: &'a Value,
     release: bool,
 }
@@ -1120,7 +1119,6 @@ fn assert_gattling_stop_and_release_at_native_boundaries(ares_way: bool) {
         source: std::cell::RefCell::new(old),
         owner,
         entity: id,
-        row,
         boundary: transition,
         release: false,
     };
@@ -1220,7 +1218,6 @@ fn assert_gattling_stop_and_release_at_native_boundaries(ares_way: bool) {
         source: std::cell::RefCell::new(new),
         owner,
         entity: id,
-        row,
         boundary: release,
         release: true,
     };
@@ -1291,7 +1288,6 @@ fn production_limbo_preserves_frame_sound_scope_in_a_nested_context() {
         source: std::cell::RefCell::new(source),
         owner: gattling_sound_owner(id),
         entity: id,
-        row,
         boundary: release,
         release: true,
     };

@@ -131,6 +131,7 @@ use crate::sim::world::house_base_coordinate;
 use crate::sim::world::house_by_country_index;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::mover_can_enter;
+use crate::sim::world::request_player_outcome;
 use crate::sim::world::selected_weapon_fire_error;
 
 #[path = "scout_houses.rs"]
@@ -401,7 +402,17 @@ impl Simulation {
             // Original gamemd instructions: no first-visit/argument gate,
             // RNG draw, private timer or detach; House owns SavourDelay+298.
             7 | 23 => {
-                self.request_player_outcome(
+                request_player_outcome(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &mut self.session,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.trigger_effects,
+                    &mut self.sound_events,
+                    &mut self.houses,
+                    self.resolved_terrain.as_ref(),
+                    &self.super_weapons,
                     crate::sim::world::PlayerOutcomeRequest::Flag {
                         kind: if action.action_id == 7 {
                             crate::sim::house_state::HouseOutcomeKind::Victory

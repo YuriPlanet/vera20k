@@ -38,8 +38,10 @@ use crate::sim::world::emit_trigger_sound;
 use crate::sim::world::grow_shroud;
 use crate::sim::world::home_camera_coordinate;
 use crate::sim::world::house_by_trigger_selector;
+use crate::sim::world::request_player_outcome;
 use crate::sim::world::reveal_talk_bubble_actor;
 use crate::sim::world::set_spotlight_behavior;
+use crate::sim::world::trigger_play_sound_at_random_waypoint;
 use crate::sim::world::trigger_play_voxel_anim_at_waypoint;
 use crate::sim::world::trigger_reveal_at_waypoint;
 use crate::sim::world::trigger_waypoint_coord;
@@ -1740,7 +1742,21 @@ impl Simulation {
                 );
             }
             98 => {
-                return self.trigger_play_sound_at_random_waypoint(sound, rules, frame_effects);
+                return trigger_play_sound_at_random_waypoint(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.sound_events,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    &self.super_weapons,
+                    sound,
+                    rules,
+                    frame_effects,
+                );
             }
             41 => {
                 let (Some(index), Some(waypoint)) = (value, action.waypoint_index) else {
@@ -2418,7 +2434,21 @@ impl Simulation {
                     ACTION_END_SCENARIO => PlayerOutcomeRequest::EndScenario,
                     _ => unreachable!("matched native outcome action"),
                 };
-                return self.request_player_outcome(request, rules, frame_effects);
+                return request_player_outcome(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &mut self.session,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.trigger_effects,
+                    &mut self.sound_events,
+                    &mut self.houses,
+                    self.resolved_terrain.as_ref(),
+                    &self.super_weapons,
+                    request,
+                    rules,
+                    frame_effects,
+                );
             }
             // RESIDUAL (dormant, no retail map uses action 49 or 50): action 49, Zoom In (`0x006DEEB8`),
             // sets Tactical's zoom factor from Rules, locks input (0x00A8ED9C), hides the cursor,

@@ -20,9 +20,12 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::aircraft_may_leave_map;
 use crate::sim::ares_tunnel::ares_tunnel_type;
+use crate::sim::bridge_state::BridgeRuntimeState;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::NavTargetRef;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::house_threat::spatial_threat_at_per_cell;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
@@ -35,21 +38,28 @@ use crate::sim::movement::infantry_scatter::set_infantry_null_destination;
 use crate::sim::movement::locomotion::power::locomotor_power_off;
 use crate::sim::movement::track_host::track_survives;
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::radio::{self, RadioMessage, RadioPayload};
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::superweapon::SuperWeapons;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::team_script_vm::member_team_is_moving_outside_playfield;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::DiscoveryFollowUps;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::apply_wall_damage;
 use crate::sim::world::cell_overlay;
 use crate::sim::world::deselect_over_player_shroud;
 use crate::sim::world::each_represented_player_map;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::foot_can_enter;
+use crate::sim::world::frame_effects::client_world;
 use crate::sim::world::house_return_cell;
 use crate::sim::world::lifecycle::drop_as_bomb;
 use crate::sim::world::lifecycle::leave_techno_discovery;
@@ -614,7 +624,29 @@ impl Simulation {
         // 73AFD4..73B06E is common to reasons0/2 and precedes the fresh
         // +1B8/full-cell crush query73B074 and the Foot continuation.
         if let (Some(cell), Some(registry)) = (entry_cell, registry) {
-            self.unit_per_cell_overlay_crush(id, cell, rules, registry, effects);
+            unit_per_cell_overlay_crush(
+                self.playfield_bounds(),
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.sound_events,
+                &self.houses,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &mut self.resolved_terrain,
+                self.bridge_state.as_ref(),
+                &mut self.overlay_grid,
+                &mut self.dirty_cells,
+                &self.super_weapons,
+                id,
+                cell,
+                rules,
+                registry,
+                effects,
+            );
         }
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
@@ -783,86 +815,112 @@ impl Simulation {
         );
         self.commit_direct_damage_receiver(rules, registry, receiver, effects);
     }
+}
 
-    /// Unit73AFD4..73B06E. The Cell is selected from the entry sample;
-    /// Sound73B04D separately samples the actor's current raw XYZ (+48).
-    /// Controls: unit_per_cell_overlay.json and anytown_damage/fence_driveover.json.
-    fn unit_per_cell_overlay_crush(
-        &mut self,
-        id: u64,
-        entry_cell: (i16, i16),
-        rules: &RuleSet,
-        registry: &OverlayTypeRegistry,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        use crate::map::cell_index::NativeCellIdentity;
-        use crate::rules::locomotor_type::MovementZone;
-        use crate::sim::overlay_grid::WallPointerTarget;
+/// Unit73AFD4..73B06E. The Cell is selected from the entry sample;
+/// Sound73B04D separately samples the actor's current raw XYZ (+48).
+/// Controls: unit_per_cell_overlay.json and anytown_damage/fence_driveover.json.
+fn unit_per_cell_overlay_crush(
+    playfield_bounds: Option<PlayfieldBounds>,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    fog: &crate::sim::vision::FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &Houses,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    bridge_state: Option<&BridgeRuntimeState>,
+    overlay_grid: &mut Option<OverlayGrid>,
+    dirty_cells: &mut DirtyCells,
+    super_weapons: &SuperWeapons,
+    id: u64,
+    entry_cell: (i16, i16),
+    rules: &RuleSet,
+    registry: &OverlayTypeRegistry,
+    effects: &mut FrameEffects<'_>,
+) {
+    use crate::map::cell_index::NativeCellIdentity;
+    use crate::rules::locomotor_type::MovementZone;
+    use crate::sim::overlay_grid::WallPointerTarget;
 
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
-            return;
-        };
-        let cell = terrain.native_cell_identity(entry_cell);
-        let Some(actor) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let Some(object) = self.object_type(actor.type_ref(), rules) else {
-            return;
-        };
-        if !crate::sim::combat::veterancy::is_crusher(actor.veterancy.rank_kind(), object) {
-            return;
-        }
-        let Some(flags) = cell_overlay(
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
-            cell,
-        )
-        .overlay_id
-        .and_then(|id| registry.flags(id)) else {
-            return;
-        };
-        if !(flags.crushable || (flags.wall && object.movement_zone == MovementZone::CrusherAll)) {
-            return;
-        }
-        let target = match cell {
-            NativeCellIdentity::Real(index) => {
-                let c = &terrain.cells()[index];
-                WallPointerTarget::Real(c.rx, c.ry)
-            }
-            NativeCellIdentity::Dummy => WallPointerTarget::SharedDummy,
-        };
-        if let Some(sound) = flags.crush_sound.as_ref() {
-            self.sound_events
-                .emit(crate::sim::world::SimSoundEvent::wall_crushed(
-                    rules.sound_name(sound),
-                    &actor.position,
-                ));
-            //7509E0 completes before480CB0. The existing process owner may
-            //draw Main RNG during cue admission/playback; queuing alone would
-            //defer it across this native boundary.
-            effects.flush_sound(self.client_world(), rules);
-        }
-        apply_wall_damage(
-            self.playfield_bounds(),
-            &mut self.scenario_rng,
-            &mut self.zone_grid,
-            &mut self.path_grid,
-            &mut self.resolved_terrain,
-            self.bridge_state.as_ref(),
-            &mut self.overlay_grid,
-            &mut self.dirty_cells,
-            target,
-            -1,
-            registry,
-        );
-        if let Some(actor) = self.substrate.entities.get_mut(id) {
-            actor.rocking_mut().recoil_after_overlay_crush();
-            //73B067 clears Foot+6B5 after the damage call, even when the
-            //Cell refuses a non-Wall overlay. TiltsWhenCrushes is not a gate.
-            actor.foot_speed.clear_crush_slowdown();
-        }
+    let Some(terrain) = resolved_terrain.as_ref() else {
+        return;
+    };
+    let cell = terrain.native_cell_identity(entry_cell);
+    let Some(actor) = entities.get(id) else {
+        return;
+    };
+    let Some(object) = interner.object_type(actor.type_ref(), rules) else {
+        return;
+    };
+    if !crate::sim::combat::veterancy::is_crusher(actor.veterancy.rank_kind(), object) {
+        return;
     }
+    let Some(flags) = cell_overlay(resolved_terrain.as_ref(), overlay_grid.as_ref(), cell)
+        .overlay_id
+        .and_then(|id| registry.flags(id))
+    else {
+        return;
+    };
+    if !(flags.crushable || (flags.wall && object.movement_zone == MovementZone::CrusherAll)) {
+        return;
+    }
+    let target = match cell {
+        NativeCellIdentity::Real(index) => {
+            let c = &terrain.cells()[index];
+            WallPointerTarget::Real(c.rx, c.ry)
+        }
+        NativeCellIdentity::Dummy => WallPointerTarget::SharedDummy,
+    };
+    if let Some(sound) = flags.crush_sound.as_ref() {
+        sounds.emit(crate::sim::world::SimSoundEvent::wall_crushed(
+            rules.sound_name(sound),
+            &actor.position,
+        ));
+        //7509E0 completes before480CB0. The existing process owner may
+        //draw Main RNG during cue admission/playback; queuing alone would
+        //defer it across this native boundary.
+        effects.flush_sound(
+            client_world(
+                session,
+                interner,
+                houses,
+                alliances,
+                fog,
+                resolved_terrain.as_ref(),
+                &*entities,
+                &*sounds,
+                super_weapons,
+            ),
+            rules,
+        );
+    }
+    apply_wall_damage(
+        playfield_bounds,
+        &mut *rng,
+        &mut *zone_grid_slot,
+        &mut *path_grid_slot,
+        &mut *resolved_terrain,
+        bridge_state,
+        &mut *overlay_grid,
+        &mut *dirty_cells,
+        target,
+        -1,
+        registry,
+    );
+    if let Some(actor) = entities.get_mut(id) {
+        actor.rocking_mut().recoil_after_overlay_crush();
+        //73B067 clears Foot+6B5 after the damage call, even when the
+        //Cell refuses a non-Wall overlay. TiltsWhenCrushes is not a gate.
+        actor.foot_speed.clear_crush_slowdown();
+    }
+}
 
+impl Simulation {
     /// Unit739EC0's tethered arrival chapter73A7D2..73ABD0, before its
     /// Ready/Commence checkpoint. A computer House's unit from a war factory
     /// takes its post ([`Self::unit_factory_post`]); the other continuation

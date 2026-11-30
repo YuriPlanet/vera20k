@@ -324,7 +324,7 @@ fn unit_fire_rules(is_gattling: bool, slot0: bool) -> crate::rules::ruleset::Rul
 }
 
 /// Every representable row of the original `0x00736DF0`, through
-/// `Simulation::unit_fire_update_tail`: which call ran (charge, decay, or
+/// `crate::sim::combat::gattling::unit_fire_update_tail`: which call ran (charge, decay, or
 /// neither), the stage, value, latch and `+0x148` afterwards, the `g_MainRng`
 /// draw and the loop it started.
 ///

@@ -129,6 +129,7 @@ use crate::sim::anim_class::AnimWorldCoord;
 use crate::sim::anim_class::anim_owner_coords;
 use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::combat::building_death_announcement;
+use crate::sim::combat::gattling::gattling_update;
 use crate::sim::combat::in_range::assign_target_fire_teardown;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
@@ -159,6 +160,7 @@ use crate::sim::world::cost_of;
 use crate::sim::world::dispatch_unit_lost_events;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::object_deselect;
+use crate::sim::world::submit_under_attack_warning;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
 /// `SumChainDamage @ 0x0071AB10` recurses while the depth is at most this
@@ -577,7 +579,21 @@ impl Simulation {
             .and_then(|entity| self.object_type(entity.type_ref(), rules))
             .is_some_and(|object| object.is_gattling)
         {
-            self.gattling_update(target, rules, 1, effects);
+            gattling_update(
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.sound_events,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                &self.super_weapons,
+                target,
+                rules,
+                1,
+                effects,
+            );
         }
         // 0x0071B110..0x0071B13A: a building marks its House's power, then
         // forces its independent online latch off and freezes its slot anims
@@ -667,7 +683,20 @@ impl Simulation {
         }
         // Temporal71B04C/71B05F's harvester branch calls radar/EVA directly, with
         // no House Tags, and also completes before returning to the warp.
-        self.submit_under_attack_warning(event, rules, effects);
+        submit_under_attack_warning(
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.sound_events,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            &self.super_weapons,
+            event,
+            rules,
+            effects,
+        );
     }
 }
 

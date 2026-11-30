@@ -19,6 +19,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::anim_owner_coords;
 use crate::sim::anim_class::destroy_anim;
 use crate::sim::anim_class::spawn_anim_at_world;
+use crate::sim::bounty::flush_bounty_display;
 use crate::sim::building_upgrades::BuildingUpgradeArtNames;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::dirty_cells::DirtyCells;
@@ -54,8 +55,10 @@ use crate::sim::world::TypeTechLevels;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::shared_owned_by_current_house;
 use crate::sim::world::lifecycle::update_techno_discovery_from_shroud;
+use crate::sim::world::object_sound::object_ai_sounds;
 use crate::sim::world::sim_frame_upkeep::record_unit_voice_visit;
 use crate::sim::world::sim_house_ownership::owner_is_human;
+use crate::sim::world::turret_rotate_sound::visit_turret_rotate_sound;
 use crate::sim::world::world_orders::house_is_human_player;
 
 /// The promotion detector of `TechnoClass::AI_Update @ 0x006FA054..0x006FA145`,
@@ -506,7 +509,22 @@ pub(super) fn mission_counter_step(
     }
     // The sound block (`0x005F3E78..0x005F3F0C`) runs before the fall block
     // (`0x005F3F11`), so a faller its landing kills still plays its sounds.
-    sim.object_ai_sounds(id, rules, &mut ctx.effects);
+    object_ai_sounds(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.object_custom_sounds,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &sim.super_weapons,
+        id,
+        rules,
+        &mut ctx.effects,
+    );
     // A quiet unit is not falling (`world::quiet_units`).
     if sim.quiet(id) {
         return true;
@@ -648,7 +666,21 @@ pub(super) fn techno_common_steps(
         sim.update_ares_driver_killed_mission(id, rules, effects);
         // Ares1004B64B..1004B658 follows the extension updates and precedes
         // the original common head, consuming a ready displayed bounty sum.
-        sim.flush_bounty_display(id, rules, effects, false);
+        flush_bounty_display(
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.sound_events,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.super_weapons,
+            id,
+            rules,
+            effects,
+            false,
+        );
     }
     // Techno6F9E70..6F9EA8 re-drives +4A4 at Location before mission
     // Stop/Release. A zero gain must stop a live loop before Guard can
@@ -677,7 +709,21 @@ pub(super) fn techno_common_steps(
     // Techno6F9FA9 follows the voice head and precedes promotion6FA054.
     // Building Update froze this sample before Temporal and its common AI.
     if let Some(sample) = turret_rotate_sample {
-        sim.visit_turret_rotate_sound(id, sample, rules, effects);
+        visit_turret_rotate_sound(
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.sound_events,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.super_weapons,
+            id,
+            sample,
+            rules,
+            effects,
+        );
         // Techno6FA027..6FA04F: every Turret-enabled visit re-drives
         // +488 at the live Location after its controls and latch writes.
         // A zero gain must stop it before this visit's later C4 expiry,

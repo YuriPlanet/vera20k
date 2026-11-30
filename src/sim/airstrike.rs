@@ -15,12 +15,18 @@ use crate::sim::combat::TargetKind;
 use crate::sim::combat::veterancy::VeterancyRank;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::superweapon::SuperWeapons;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::frame_effects::client_world;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 use serde::{Deserialize, Serialize};
 use std::hash::{Hash, Hasher};
@@ -232,7 +238,22 @@ impl Simulation {
                 owner,
                 rules,
             );
-            self.airstrike_sound(first, voice, None, rules, effects);
+            airstrike_sound(
+                &self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.sound_events,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                &self.super_weapons,
+                first,
+                voice,
+                None,
+                rules,
+                effects,
+            );
         }
         Self::airstrike_mark_target(&self.session, &mut self.substrate, owner, target);
     }
@@ -428,25 +449,46 @@ fn airstrike_voice<'r>(
     })
 }
 
-impl Simulation {
-    fn airstrike_sound(
-        &mut self,
-        source: u64,
-        sound: Option<&str>,
-        audible_to: Option<[crate::sim::intern::InternedId; 2]>,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        if let (Some(sound), Some(entity)) = (sound, self.substrate.entities.get(source)) {
-            self.sound_events.emit(SimSoundEvent::voc_at_for(
-                rules.sound_name(sound),
-                audible_to,
-                &entity.position,
-            ));
-            effects.flush_sound(self.client_world(), rules);
-        }
+fn airstrike_sound(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    super_weapons: &SuperWeapons,
+    source: u64,
+    sound: Option<&str>,
+    audible_to: Option<[crate::sim::intern::InternedId; 2]>,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) {
+    if let (Some(sound), Some(entity)) = (sound, entities.get(source)) {
+        sounds.emit(SimSoundEvent::voc_at_for(
+            rules.sound_name(sound),
+            audible_to,
+            &entity.position,
+        ));
+        effects.flush_sound(
+            client_world(
+                session,
+                interner,
+                houses,
+                alliances,
+                fog,
+                terrain,
+                entities,
+                &*sounds,
+                super_weapons,
+            ),
+            rules,
+        );
     }
+}
 
+impl Simulation {
     /// Remove41DC80 clears only this aircraft link; last removal starts recharge.
     fn airstrike_remove_aircraft(
         session: &ScenarioSession,
@@ -518,7 +560,22 @@ impl Simulation {
                     owner,
                     rules,
                 );
-                self.airstrike_sound(first, voice, Some([house, house]), rules, effects);
+                airstrike_sound(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.session,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.sound_events,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    &self.super_weapons,
+                    first,
+                    voice,
+                    Some([house, house]),
+                    rules,
+                    effects,
+                );
             }
             self.airstrike_clear_target(owner, rules, effects);
             for id in aircraft {

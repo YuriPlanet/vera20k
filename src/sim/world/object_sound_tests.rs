@@ -136,7 +136,18 @@ fn action_99_gives_the_waypoint_building_its_custom_sound_for_object_ai_to_play(
         Some("TestAmbient")
     );
 
-    sim.object_ai_sounds(
+    object_ai_sounds(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.object_custom_sounds,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &sim.super_weapons,
         40,
         crate::rules::ruleset::RuleSet::empty_for_test(),
         &mut FrameEffects::default(),
@@ -175,7 +186,18 @@ fn action_99_gives_the_waypoint_building_its_custom_sound_for_object_ai_to_play(
         [SimSoundEvent::ObjectSoundDetached { owner }] if *owner == custom_sound_owner(40)
     ));
     sim.sound_events.clear_for_test();
-    sim.object_ai_sounds(
+    object_ai_sounds(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.object_custom_sounds,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &sim.super_weapons,
         40,
         crate::rules::ruleset::RuleSet::empty_for_test(),
         &mut FrameEffects::default(),
@@ -231,7 +253,18 @@ fn action_99_takes_the_cell_terrain_without_a_building_and_its_uninit_detaches()
     );
 
     // TerrainClass::AI calls ObjectClass::AI first.
-    sim.object_ai_sounds(
+    object_ai_sounds(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.object_custom_sounds,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &sim.super_weapons,
         41,
         crate::rules::ruleset::RuleSet::empty_for_test(),
         &mut FrameEffects::default(),
@@ -290,13 +323,35 @@ fn action_116_clears_the_first_building_instead_of_terrain_or_coordinate_request
     );
     // Object AI can no longer recreate +50; Terrain's independent handle survives.
     sim.sound_events.clear_for_test();
-    sim.object_ai_sounds(
+    object_ai_sounds(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.object_custom_sounds,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &sim.super_weapons,
         40,
         crate::rules::ruleset::RuleSet::empty_for_test(),
         &mut FrameEffects::default(),
     );
     assert!(sim.sound_events.is_empty());
-    sim.object_ai_sounds(
+    object_ai_sounds(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.object_custom_sounds,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &sim.super_weapons,
         41,
         crate::rules::ruleset::RuleSet::empty_for_test(),
         &mut FrameEffects::default(),
@@ -351,7 +406,22 @@ fn a_type_ambient_sound_plays_every_visit_and_limbo_hard_stops_it() {
     let world = Simulation::movement_sound_world(sim.substrate.entities.get(50).unwrap());
     for _ in 0..2 {
         sim.sound_events.clear_for_test();
-        sim.object_ai_sounds(50, &rules, &mut FrameEffects::default());
+        object_ai_sounds(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.sound_events,
+            &sim.object_custom_sounds,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.super_weapons,
+            50,
+            &rules,
+            &mut FrameEffects::default(),
+        );
         assert!(matches!(
             sim.sound_events.as_slice(),
             [SimSoundEvent::AnimationStarted { anim_id, sound_id, world: at }]
@@ -361,7 +431,22 @@ fn a_type_ambient_sound_plays_every_visit_and_limbo_hard_stops_it() {
     // A type without AmbientSound plays nothing.
     insert_structure(&mut sim, 51, "CAWASH18", (8, 8));
     sim.sound_events.clear_for_test();
-    sim.object_ai_sounds(51, &rules, &mut FrameEffects::default());
+    object_ai_sounds(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.object_custom_sounds,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &sim.super_weapons,
+        51,
+        &rules,
+        &mut FrameEffects::default(),
+    );
     assert!(sim.sound_events.is_empty());
 
     object_sound_conceal(
@@ -830,7 +915,17 @@ fn waypoint_cue_random_sound_matches_original_selection_and_rng_without_terrain(
             );
             let reference =
                 sound.map(|name| crate::rules::sound_ini::SoundReference::Name(name.into()));
-            assert!(sim.trigger_play_sound_at_random_waypoint(
+            assert!(trigger_play_sound_at_random_waypoint(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.sound_events,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.super_weapons,
                 reference.as_ref(),
                 crate::rules::ruleset::RuleSet::empty_for_test(),
                 &mut FrameEffects::default()
@@ -865,7 +960,17 @@ fn random_waypoint_sound_can_select_the_last_extended_slot() {
         &crate::map::waypoints::parse_waypoints(&ini),
     );
     let sound = crate::rules::sound_ini::SoundReference::Name("TestAmbient".into());
-    assert!(sim.trigger_play_sound_at_random_waypoint(
+    assert!(trigger_play_sound_at_random_waypoint(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &sim.super_weapons,
         Some(&sound),
         crate::rules::ruleset::RuleSet::empty_for_test(),
         &mut FrameEffects::default(),
@@ -1068,7 +1173,18 @@ fn network_numeric_custom_sound_keeps_the_authored_slot_and_negative_clears_it()
         right.object_custom_sounds.get(&40),
         Some(crate::rules::sound_ini::SoundReference::Index(1))
     ));
-    right.object_ai_sounds(
+    object_ai_sounds(
+        &right.substrate.entities,
+        &right.interner,
+        &right.terrain_objects,
+        &right.session,
+        &right.fog,
+        &right.house_alliances,
+        &mut right.sound_events,
+        &right.object_custom_sounds,
+        &right.houses,
+        right.resolved_terrain.as_ref(),
+        &right.super_weapons,
         40,
         crate::rules::ruleset::RuleSet::empty_for_test(),
         &mut FrameEffects::default(),

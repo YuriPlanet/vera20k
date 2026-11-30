@@ -14,6 +14,8 @@ use super::LifecycleTestEvent;
 use super::{ConcealOutcome, LifecycleOutput, UninitContext};
 use crate::sim::anim_class::clear_building_damage_fire_slots;
 use crate::sim::ares_veterancy::update_ares_academy_membership;
+use crate::sim::bounty::flush_bounty_display;
+use crate::sim::combat::gattling::gattling_limbo;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::limbo_ares_attach_effects;
 use crate::sim::house_threat::spatial_threat_before_limbo;
@@ -33,6 +35,7 @@ use crate::sim::world::object_sound::object_sound_conceal;
 use crate::sim::world::shroud_refresh::release_object_sight_with_context;
 use crate::sim::world::shroud_refresh::rereveal_sight_to_current_house;
 use crate::sim::world::sim_house_ownership::remove_house_self_heal;
+use crate::sim::world::turret_rotate_sound::turret_rotate_sound_limbo;
 use crate::sim::world::world_commands::object_deselect;
 
 impl Simulation {
@@ -739,7 +742,21 @@ impl Simulation {
         // Techno Remove6F6AC9 ->1004B140/1004B1A9 flushes even a repeated
         // Limbo, before the base's alive/InLimbo and sight-release branches.
         if context.rules.ares() {
-            self.flush_bounty_display(stable_id, context.rules(), context.effects(), true);
+            flush_bounty_display(
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &self.house_alliances,
+                &self.sound_events,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                &self.super_weapons,
+                stable_id,
+                context.rules(),
+                context.effects(),
+                true,
+            );
         }
         if self
             .substrate
@@ -910,10 +927,35 @@ impl Simulation {
             .is_some_and(|entity| entity.lifecycle.in_limbo);
         if !already_in_limbo {
             let rules = context.rules();
-            self.turret_rotate_sound_limbo(stable_id, context.effects(), rules);
+            turret_rotate_sound_limbo(
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.sound_events,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                &self.super_weapons,
+                stable_id,
+                context.effects(),
+                rules,
+            );
             // TechnoClass::Limbo releases the gattling loop and clears the
             // report latch (`0x006F6C6B`, `0x006F6C76`) ahead of its radio pass.
-            self.gattling_limbo(stable_id, context.reborrow());
+            gattling_limbo(
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.sound_events,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                &self.super_weapons,
+                stable_id,
+                context.reborrow(),
+            );
         }
         // RadioLimbo65AA80..65AA99 tests InLimbo before Broadcast(3).
         // CargoAdd4733B0 repeats virtual Limbo after Hospital51A35F's

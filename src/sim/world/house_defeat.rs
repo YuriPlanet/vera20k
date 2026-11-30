@@ -87,6 +87,7 @@
 //!   commands may stay as they were. Frequency: once on a local loss; dialog
 //!   and multiplayer consequences need their own connected mechanisms.
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
@@ -97,8 +98,12 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::superweapon::SuperWeapons;
+use crate::sim::vision::FogState;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::follow_ups::has_world_follow_ups;
+use crate::sim::world::frame_effects::client_world;
 use crate::sim::world::shroud_refresh::reveal_entire_map;
 use crate::sim::world::shroud_refresh::update_initial_house_sight;
 use crate::sim::world::sim_frame_upkeep::update_house_anger_and_activation;
@@ -783,37 +788,86 @@ impl Simulation {
             self.sound_events
                 .emit(SimSoundEvent::PlayerDefeated { house: owner });
         }
-        self.complete_multiplayer_after_defeat(context.rules(), context.effects());
+        complete_multiplayer_after_defeat(
+            &self.substrate.entities,
+            &self.interner,
+            &mut self.session,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.trigger_effects,
+            &mut self.sound_events,
+            &mut self.houses,
+            self.resolved_terrain.as_ref(),
+            &self.super_weapons,
+            context.rules(),
+            context.effects(),
+        );
         planning_commit
     }
+}
 
-    /// MPlayer_Defeated4FC3DE..6B7 completes the match at this House's defeat,
-    /// before later House visits. A defeated human (including an observer)
-    /// continues watching while hostile survivors and a human remain. Only
-    /// this process's PlayerPtr receives native's final Win/Lose flags.
-    /// VERA network worlds retain the same per-human result on every client.
-    fn complete_multiplayer_after_defeat(
-        &mut self,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(decision) = multiplayer_decision(
-            &self.interner,
-            &self.session,
-            &self.house_alliances,
-            &self.houses,
-        ) else {
-            return;
-        };
-        for (owner, won) in decision {
-            if won {
-                self.flag_house_to_win(owner, rules, false, effects);
-            } else {
-                self.flag_house_to_lose(owner, rules, false, effects);
-            }
+/// MPlayer_Defeated4FC3DE..6B7 completes the match at this House's defeat,
+/// before later House visits. A defeated human (including an observer)
+/// continues watching while hostile survivors and a human remain. Only
+/// this process's PlayerPtr receives native's final Win/Lose flags.
+/// VERA network worlds retain the same per-human result on every client.
+fn complete_multiplayer_after_defeat(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &mut ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    trigger_effects: &mut FrameChannel<crate::sim::trigger_runtime::TriggerEffect>,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &mut Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    super_weapons: &SuperWeapons,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) {
+    let Some(decision) = multiplayer_decision(interner, &*session, alliances, &*houses) else {
+        return;
+    };
+    for (owner, won) in decision {
+        if won {
+            flag_house_to_win(
+                entities,
+                interner,
+                session,
+                fog,
+                alliances,
+                trigger_effects,
+                sounds,
+                houses,
+                terrain,
+                super_weapons,
+                owner,
+                rules,
+                false,
+                effects,
+            );
+        } else {
+            flag_house_to_lose(
+                entities,
+                interner,
+                session,
+                fog,
+                alliances,
+                trigger_effects,
+                sounds,
+                houses,
+                terrain,
+                super_weapons,
+                owner,
+                rules,
+                false,
+                effects,
+            );
         }
     }
+}
 
+impl Simulation {
     /// VERA: the human Houses a finished network match's completion
     /// (MPlayer_Defeated4FC3DE..6B7) flags to win, for the online lobby's
     /// ladder; `None` while the match runs.
@@ -949,168 +1003,264 @@ fn outcome_savour_frames(session: &ScenarioSession, rules: &RuleSet) -> i32 {
         .wrapping_sub(frame)
 }
 
-impl Simulation {
-    /// `HouseClass::Flag_To_Win4FC9E0`, shared campaign/multiplayer path.
-    /// +298 is the same timer AllowWin Tags and Flag_To_Die mutate;
-    /// action67's argument1 preserves it. Native minutes conversion and
-    /// network ten-frame alignment stay with outcome_savour_frames.
-    pub(crate) fn flag_house_to_win(
-        &mut self,
-        owner: InternedId,
-        rules: &RuleSet,
-        skip_timer: bool,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let savour = outcome_savour_frames(&self.session, rules);
-        let accepted = self.houses.get_mut(&owner).is_some_and(|house| {
-            house.accept_win_result(self.session.binary_frame() as i32, savour, skip_timer)
-        });
-        if accepted {
-            self.publish_accepted_house_outcome(
-                owner,
-                crate::sim::house_state::HouseOutcomeKind::Victory,
-                rules,
-                effects,
-            );
-        }
-        // Native returns the current +1F7 byte, including a repeated call.
-        self.houses.get(&owner).is_some_and(|house| house.has_won())
+/// `HouseClass::Flag_To_Win4FC9E0`, shared campaign/multiplayer path.
+/// +298 is the same timer AllowWin Tags and Flag_To_Die mutate;
+/// action67's argument1 preserves it. Native minutes conversion and
+/// network ten-frame alignment stay with outcome_savour_frames.
+pub(crate) fn flag_house_to_win(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &mut ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    trigger_effects: &mut FrameChannel<crate::sim::trigger_runtime::TriggerEffect>,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &mut Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    super_weapons: &SuperWeapons,
+    owner: InternedId,
+    rules: &RuleSet,
+    skip_timer: bool,
+    effects: &mut FrameEffects<'_>,
+) -> bool {
+    let savour = outcome_savour_frames(&*session, rules);
+    let accepted = houses.get_mut(&owner).is_some_and(|house| {
+        house.accept_win_result(session.binary_frame() as i32, savour, skip_timer)
+    });
+    if accepted {
+        publish_accepted_house_outcome(
+            entities,
+            interner,
+            session,
+            fog,
+            alliances,
+            trigger_effects,
+            sounds,
+            &*houses,
+            terrain,
+            super_weapons,
+            owner,
+            crate::sim::house_state::HouseOutcomeKind::Victory,
+            rules,
+            effects,
+        );
     }
+    // Native returns the current +1F7 byte, including a repeated call.
+    houses.get(&owner).is_some_and(|house| house.has_won())
+}
 
-    /// `HouseClass::Flag_To_Lose4FCBD0`: clear Win first, accept Lost only
-    /// once, then use the same timer/effect owners as Flag_To_Win.
-    pub(crate) fn flag_house_to_lose(
-        &mut self,
-        owner: InternedId,
-        rules: &RuleSet,
-        skip_timer: bool,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let savour = outcome_savour_frames(&self.session, rules);
-        let accepted = self.houses.get_mut(&owner).is_some_and(|house| {
-            house.accept_lose_result(self.session.binary_frame() as i32, savour, skip_timer)
-        });
-        if accepted {
-            self.publish_accepted_house_outcome(
-                owner,
-                crate::sim::house_state::HouseOutcomeKind::Defeat,
-                rules,
-                effects,
-            );
-        }
-        self.houses
+/// `HouseClass::Flag_To_Lose4FCBD0`: clear Win first, accept Lost only
+/// once, then use the same timer/effect owners as Flag_To_Win.
+pub(crate) fn flag_house_to_lose(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &mut ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    trigger_effects: &mut FrameChannel<crate::sim::trigger_runtime::TriggerEffect>,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &mut Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    super_weapons: &SuperWeapons,
+    owner: InternedId,
+    rules: &RuleSet,
+    skip_timer: bool,
+    effects: &mut FrameEffects<'_>,
+) -> bool {
+    let savour = outcome_savour_frames(&*session, rules);
+    let accepted = houses.get_mut(&owner).is_some_and(|house| {
+        house.accept_lose_result(session.binary_frame() as i32, savour, skip_timer)
+    });
+    if accepted {
+        publish_accepted_house_outcome(
+            entities,
+            interner,
+            session,
+            fog,
+            alliances,
+            trigger_effects,
+            sounds,
+            &*houses,
+            terrain,
+            super_weapons,
+            owner,
+            crate::sim::house_state::HouseOutcomeKind::Defeat,
+            rules,
+            effects,
+        );
+    }
+    houses.get(&owner).is_some_and(|house| house.has_lost())
+}
+
+/// Shared presentation boundary of the two native Flag bodies. Their
+/// state/timer decisions stay in HouseState; no separate trigger result
+/// or announcement state is retained. Native684240 is campaign-only.
+fn publish_accepted_house_outcome(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &mut ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    trigger_effects: &mut FrameChannel<crate::sim::trigger_runtime::TriggerEffect>,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    super_weapons: &SuperWeapons,
+    owner: InternedId,
+    kind: crate::sim::house_state::HouseOutcomeKind,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) {
+    let follow_player_control = outcomes_follow_player_control(&*session);
+    let announce = if follow_player_control {
+        houses
             .get(&owner)
-            .is_some_and(|house| house.has_lost())
+            .is_some_and(|house| house.is_human() || house.player_control())
+    } else {
+        session.current_house() == Some(owner)
+    };
+    if !announce {
+        return;
     }
-
-    /// Shared presentation boundary of the two native Flag bodies. Their
-    /// state/timer decisions stay in HouseState; no separate trigger result
-    /// or announcement state is retained. Native684240 is campaign-only.
-    fn publish_accepted_house_outcome(
-        &mut self,
-        owner: InternedId,
-        kind: crate::sim::house_state::HouseOutcomeKind,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let follow_player_control = outcomes_follow_player_control(&self.session);
-        let announce = if follow_player_control {
-            self.houses
-                .get(&owner)
-                .is_some_and(|house| house.is_human() || house.player_control())
-        } else {
-            self.session.current_house() == Some(owner)
-        };
-        if !announce {
-            return;
-        }
-        if follow_player_control {
-            let was_locked = self.session.lock_input();
-            self.trigger_effects.emit_all(vec![
-                crate::sim::trigger_runtime::TriggerEffect::InputLockChanged {
-                    locked: true,
-                    was_locked,
-                },
-            ]);
-        }
-        // VERA watching: on the observer's sidebar a watcher takes no side,
-        // so the House it stands in has no verdict to say to it.
-        if (kind == crate::sim::house_state::HouseOutcomeKind::Defeat
-            && self.session.is_observer_house(owner))
-            || self.session.watcher_observes()
-        {
-            return;
-        }
-        self.sound_events
-            .emit(SimSoundEvent::MatchOutcome { owner, kind });
-        //752700 is reached synchronously before the Flag call returns.
-        effects.flush_sound(self.client_world(), rules);
+    if follow_player_control {
+        let was_locked = session.lock_input();
+        trigger_effects.emit_all(vec![
+            crate::sim::trigger_runtime::TriggerEffect::InputLockChanged {
+                locked: true,
+                was_locked,
+            },
+        ]);
     }
+    // VERA watching: on the observer's sidebar a watcher takes no side,
+    // so the House it stands in has no verdict to say to it.
+    if (kind == crate::sim::house_state::HouseOutcomeKind::Defeat
+        && session.is_observer_house(owner))
+        || session.watcher_observes()
+    {
+        return;
+    }
+    sounds.emit(SimSoundEvent::MatchOutcome { owner, kind });
+    //752700 is reached synchronously before the Flag call returns.
+    effects.flush_sound(
+        client_world(
+            &*session,
+            interner,
+            houses,
+            alliances,
+            fog,
+            terrain,
+            entities,
+            &*sounds,
+            super_weapons,
+        ),
+        rules,
+    );
+}
 
-    /// TAction1/2/67/68/69 dispatch6DEA37/6DEA67/6DDD77/6DDD93/6DDDAF
-    /// and TeamAI Script7/23 at6E98C9/6E98E5. All target PlayerPtr, not
-    /// the caller's House. Country compares +90 with its HouseType ordinal;
-    /// Flag preserves the caller's skip-timer argument (scripts pass false).
-    /// In a VERA network world the same decision runs for each represented
-    /// human viewpoint; current-only effects and app routing stay separate.
-    pub(crate) fn request_player_outcome(
-        &mut self,
-        request: PlayerOutcomeRequest,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let mut handled = false;
-        for owner in outcome_viewpoints(&self.session, &self.houses) {
-            let (kind, skip_timer) = match request {
-                PlayerOutcomeRequest::Country {
-                    country_index,
-                    win_on_match,
-                } => {
-                    let native_country = self.houses[&owner]
-                        .country()
-                        .and_then(|country| rules.country_index(self.interner.resolve(country)))
-                        .map(|index| i32::from(index.0));
-                    let Some(native_country) = native_country else {
-                        continue;
-                    };
-                    let kind = if (native_country == country_index) == win_on_match {
-                        HouseOutcomeKind::Victory
-                    } else {
-                        HouseOutcomeKind::Defeat
-                    };
-                    (kind, false)
-                }
-                PlayerOutcomeRequest::Flag { kind, skip_timer } => (kind, skip_timer),
-                PlayerOutcomeRequest::EndScenario => {
-                    //4FCDC0 calls the existing FlagWin(0) if neither result is
-                    //set; otherwise only resume the same timer's paused anchor.
-                    if self.houses[&owner].has_won() || self.houses[&owner].has_lost() {
-                        self.houses
-                            .get_mut(&owner)
-                            .unwrap()
-                            .resume_result_timer(self.session.binary_frame() as i32);
-                        handled = true;
-                        continue;
-                    }
-                    (HouseOutcomeKind::Victory, false)
-                }
-            };
-            match kind {
-                HouseOutcomeKind::Victory => {
-                    self.flag_house_to_win(owner, rules, skip_timer, effects);
-                }
-                HouseOutcomeKind::Defeat => {
-                    self.flag_house_to_lose(owner, rules, skip_timer, effects);
-                }
+/// TAction1/2/67/68/69 dispatch6DEA37/6DEA67/6DDD77/6DDD93/6DDDAF
+/// and TeamAI Script7/23 at6E98C9/6E98E5. All target PlayerPtr, not
+/// the caller's House. Country compares +90 with its HouseType ordinal;
+/// Flag preserves the caller's skip-timer argument (scripts pass false).
+/// In a VERA network world the same decision runs for each represented
+/// human viewpoint; current-only effects and app routing stay separate.
+pub(crate) fn request_player_outcome(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &mut ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    trigger_effects: &mut FrameChannel<crate::sim::trigger_runtime::TriggerEffect>,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &mut Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    super_weapons: &SuperWeapons,
+    request: PlayerOutcomeRequest,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) -> bool {
+    let mut handled = false;
+    for owner in outcome_viewpoints(&*session, &*houses) {
+        let (kind, skip_timer) = match request {
+            PlayerOutcomeRequest::Country {
+                country_index,
+                win_on_match,
+            } => {
+                let native_country = houses[&owner]
+                    .country()
+                    .and_then(|country| rules.country_index(interner.resolve(country)))
+                    .map(|index| i32::from(index.0));
+                let Some(native_country) = native_country else {
+                    continue;
+                };
+                let kind = if (native_country == country_index) == win_on_match {
+                    HouseOutcomeKind::Victory
+                } else {
+                    HouseOutcomeKind::Defeat
+                };
+                (kind, false)
             }
-            handled = true;
+            PlayerOutcomeRequest::Flag { kind, skip_timer } => (kind, skip_timer),
+            PlayerOutcomeRequest::EndScenario => {
+                //4FCDC0 calls the existing FlagWin(0) if neither result is
+                //set; otherwise only resume the same timer's paused anchor.
+                if houses[&owner].has_won() || houses[&owner].has_lost() {
+                    houses
+                        .get_mut(&owner)
+                        .unwrap()
+                        .resume_result_timer(session.binary_frame() as i32);
+                    handled = true;
+                    continue;
+                }
+                (HouseOutcomeKind::Victory, false)
+            }
+        };
+        match kind {
+            HouseOutcomeKind::Victory => {
+                flag_house_to_win(
+                    entities,
+                    interner,
+                    session,
+                    fog,
+                    alliances,
+                    trigger_effects,
+                    sounds,
+                    houses,
+                    terrain,
+                    super_weapons,
+                    owner,
+                    rules,
+                    skip_timer,
+                    effects,
+                );
+            }
+            HouseOutcomeKind::Defeat => {
+                flag_house_to_lose(
+                    entities,
+                    interner,
+                    session,
+                    fog,
+                    alliances,
+                    trigger_effects,
+                    sounds,
+                    houses,
+                    terrain,
+                    super_weapons,
+                    owner,
+                    rules,
+                    skip_timer,
+                    effects,
+                );
+            }
         }
-        // Each original TAction arm returns AL1 independently of Flag AL.
-        handled
+        handled = true;
     }
+    // Each original TAction arm returns AL1 independently of Flag AL.
+    handled
+}
 
+impl Simulation {
     /// Diagnostic producer for a map's TAction 67/68 on the current
-    /// House, through the same [`Self::request_player_outcome`] owner. Only
+    /// House, through the same [`request_player_outcome`] owner. Only
     /// the dev chord's capture routes reach it; shipping builds omit it.
     #[cfg(feature = "dev-overlays")]
     pub fn dev_trigger_current_house_outcome(
@@ -1118,16 +1268,62 @@ impl Simulation {
         rules: &RuleSet,
         kind: crate::sim::house_state::HouseOutcomeKind,
     ) -> bool {
-        self.request_player_outcome(
-            PlayerOutcomeRequest::Flag {
-                kind,
-                skip_timer: true,
-            },
+        dev_trigger_current_house_outcome(
+            &self.substrate.entities,
+            &self.interner,
+            &mut self.session,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.trigger_effects,
+            &mut self.sound_events,
+            &mut self.houses,
+            self.resolved_terrain.as_ref(),
+            &self.super_weapons,
             rules,
-            &mut FrameEffects::empty(),
+            kind,
         )
     }
+}
 
+/// Diagnostic producer for a map's TAction 67/68 on the current
+/// House, through the same [`request_player_outcome`] owner. Only
+/// the dev chord's capture routes reach it; shipping builds omit it.
+#[cfg(feature = "dev-overlays")]
+pub fn dev_trigger_current_house_outcome(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &mut ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    trigger_effects: &mut FrameChannel<crate::sim::trigger_runtime::TriggerEffect>,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &mut Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    super_weapons: &SuperWeapons,
+    rules: &RuleSet,
+    kind: crate::sim::house_state::HouseOutcomeKind,
+) -> bool {
+    request_player_outcome(
+        entities,
+        interner,
+        session,
+        fog,
+        alliances,
+        trigger_effects,
+        sounds,
+        houses,
+        terrain,
+        super_weapons,
+        PlayerOutcomeRequest::Flag {
+            kind,
+            skip_timer: true,
+        },
+        rules,
+        &mut FrameEffects::empty(),
+    )
+}
+
+impl Simulation {
     /// Session `+0x300` (`0x00A8B538`), written when the current house is
     /// defeated (`0x004FC205`; the other writer, `0x005C3ABE`, is the
     /// cooperative mode's). VERA reads it as the current house's Defeated
