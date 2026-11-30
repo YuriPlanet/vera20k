@@ -2,9 +2,9 @@
 //! gunner weapon).
 //!
 //! Native owner: one `TemporalClass` (`operator new(0x50)`, vtable
-//! `0x007F5180`) per Techno whose rookie weapon 0 warhead is `Temporal=`
-//! (`TechnoClass::Init_Managers @ 0x006F4154..0x006F41BD`, `TechnoClass+0x274`
-//! TemporalImUsing). The firer's Inviso shot reaches the Temporal arm of
+//! `0x007F5180`) per Techno with a `Temporal=` weapon. P1 `6F407D -> 1004B190`
+//! chooses the first authored rookie or elite slot and sets the owner's pointer
+//! (`TechnoClass+0x274` TemporalImUsing). The firer's Inviso shot reaches the Temporal arm of
 //! `BulletClass::DetonateAtCoord` (`0x00469423..0x004694C6`), which calls
 //! [`Simulation::temporal_initiate_warp`] on the bullet's target. The TARGET
 //! owns the tick: each class's AI calls its chain head's `Update` (vtable
@@ -127,9 +127,9 @@
 //!   in TechnoClass::AI_Update at `0x006FAC4D` and holds).
 
 use serde::{Deserialize, Serialize};
+use std::hash::{Hash, Hasher};
 
 use crate::map::entities::EntityCategory;
-use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::warhead_type::WarheadType;
 use crate::sim::anim_class::AnimWorldCoord;
@@ -170,12 +170,33 @@ pub struct TemporalLink {
 
 /// An object's Temporal state: its own link when it fires a Temporal weapon,
 /// and the head of the chain warping it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TemporalState {
     /// `TechnoClass+0x274` TemporalImUsing.
     link: Option<Box<TemporalLink>>,
     /// `TechnoClass+0x278` TemporalTargetingMe: the chain head's attacker.
     head: Option<u64>,
+    /// Ares TechnoExt +0xA. This slot remains with the owner when a link moves.
+    #[serde(default)]
+    weapon_slot: u8,
+    /// Ares TechnoExt +0x34, the IFV's released own link while carrying a gunner.
+    #[serde(default)]
+    parked_link: Option<Box<TemporalLink>>,
+}
+
+impl Hash for TemporalState {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.link.hash(state);
+        self.head.hash(state);
+        if self.weapon_slot != 0 {
+            b"temporal-weapon-slot".hash(state);
+            self.weapon_slot.hash(state);
+        }
+        if let Some(link) = &self.parked_link {
+            b"temporal-parked-link".hash(state);
+            link.hash(state);
+        }
+    }
 }
 
 impl TemporalState {
@@ -223,8 +244,8 @@ impl TemporalState {
     #[cfg(any(test, feature = "test-support"))]
     pub fn warped_by_for_test(head: u64) -> Self {
         Self {
-            link: None,
             head: Some(head),
+            ..Self::default()
         }
     }
 }
@@ -272,18 +293,13 @@ impl GameEntity {
     }
 }
 
-/// `TechnoClass::Init_Managers @ 0x006F4154..0x006F41BD`: a link for every
-/// class whose rookie `GetWeapon(0)` warhead is Temporal (the managers are
-/// built before a map reader sets veterancy, as for the CaptureManager).
-pub(crate) fn init_temporal(object_type: &ObjectType, rules: &RuleSet) -> TemporalState {
-    let temporal = crate::sim::combat::combat_weapon::weapon_for_index(object_type, 0, 0)
-        .and_then(|record| record.weapon_id)
-        .and_then(|weapon_name| rules.weapon(weapon_name))
-        .and_then(|weapon| rules.weapon_warhead(weapon))
-        .is_some_and(|warhead| warhead.temporal);
+/// P1 1004B274..1004B2A5 / 1004B33D..1004B36E keeps the first Temporal
+/// slot on the Techno and makes one live link.
+pub(crate) fn init_temporal(weapon_slot: Option<u8>) -> TemporalState {
     TemporalState {
-        link: temporal.then(Box::<TemporalLink>::default),
-        head: None,
+        link: weapon_slot.map(|_| Box::default()),
+        weapon_slot: weapon_slot.unwrap_or(0),
+        ..TemporalState::default()
     }
 }
 
@@ -758,43 +774,11 @@ impl Simulation {
             .wrapping_add(rest)
     }
 
-    /// `Owner->GetWeapon(Owner->SelectWeapon(0))->Damage` (vtable `+0x2E4`
-    /// then `+0x3F8`, `0x0071A860..0x0071A87B`): the current weapon's raw
-    /// `Damage=`, the elite weapon when elite, with no firepower bonus, armor
-    /// or Verses.
+    /// P1 71A84E -> 1004C7C0 and 71AB10 -> 10050090 use the shared
+    /// 10050010 damage walk. It reads GetWeapon(slot)'s raw Damage at the
+    /// owner's live rank without reselecting the object's attack weapon.
     fn temporal_owner_damage(&self, attacker: u64, rules: &RuleSet) -> i32 {
-        let Some(entity) = self.substrate.entities.get(attacker) else {
-            return 0;
-        };
-        let Some(object) = self.object_type(entity.type_ref(), rules) else {
-            return 0;
-        };
-        let facts = crate::sim::combat::combat_weapon::attacker_facts(entity, object);
-        let index = crate::sim::combat::combat_weapon::what_weapon_should_i_use(
-            rules,
-            object,
-            &facts,
-            None,
-            |index| {
-                crate::sim::combat::combat_weapon::get_weapon(
-                    entity,
-                    object,
-                    index,
-                    &self.substrate.entities,
-                    rules,
-                    &self.interner,
-                )
-            },
-        );
-        crate::sim::combat::combat_weapon::get_weapon(
-            entity,
-            object,
-            index,
-            &self.substrate.entities,
-            rules,
-            &self.interner,
-        )
-        .map_or(0, |weapon| weapon.damage)
+        self.ares_warp_weapon(attacker, rules).map_or(0, |weapon| weapon.damage)
     }
 
     /// `TechnoClass+0x82` InOpenTransport: inside an `OpenTopped=` transport.
@@ -921,13 +905,18 @@ impl Simulation {
         // 0x0071AA95..0x0071AAA7: an erased master's slaves pass to the
         // attacker's house (FreeSlaves, no supplied house). Its UnInit and
         // owner-change callbacks share this object turn's map inputs.
-        self.free_slaves(target, Some(head), None, rules, registry, effects);
+        // 6B0AE0 clears the manager's internal owner, leaving its
+        // allocation reachable from Techno+0x2D8 during the Abductor hook.
+        let released_slaves =
+            self.free_slaves_retaining_storage(target, Some(head), None, rules, registry, effects);
         // Ares 3.0p1 TemporalClass_Update_Abductor (100571A0, hook 0x71AAAC):
         // the authored warp weapon calls 10055730 at 100571DE and resumes at
         // 71AAD5 when it abducts the target instead of erasing it.
         if let Some(weapon) = self.ares_warp_weapon(head, rules)
             && weapon.ares_abductor.temporal
-            && self.ares_conduct_abduction(head, target, weapon, rules, registry, effects)
+            && self.ares_conduct_abduction(
+                head, target, weapon, rules, registry, effects, released_slaves,
+            )
         {
             self.temporal_owner_idle(head, rules, effects);
             self.substrate.temporal_clear_fields(head);
@@ -989,15 +978,8 @@ impl Simulation {
         self.temporal_owner_idle(head, rules, effects);
     }
 
-    /// Ares TechnoExt idxSlot_Warp (+0xA), written by the TechnoClass
-    /// constructor hook 1004A530: the first slot below `WeaponCount` (two
-    /// without `TurretCount`) whose weapon or elite weapon has a `Temporal=`
-    /// warhead. The warp hooks read `GetWeapon(idxSlot_Warp)`'s warhead for
-    /// the owner's current rank.
-    ///
-    /// RESIDUAL: native fixes the slot at construction; this reads the
-    /// owner's current type, which differs only after a type conversion
-    /// that moves its Temporal weapon to another slot.
+    /// Warp hooks read the warhead of the owner's current-rank weapon in
+    /// the slot P1 retained at construction.
     fn ares_warp_warhead<'r>(&self, owner: u64, rules: &'r RuleSet) -> Option<&'r WarheadType> {
         rules.warhead(self.ares_warp_weapon(owner, rules)?.warhead.as_deref()?)
     }
@@ -1010,27 +992,10 @@ impl Simulation {
     ) -> Option<&'r crate::rules::weapon_type::WeaponType> {
         let entity = self.substrate.entities.get(owner)?;
         let object = self.object_type(entity.type_ref(), rules)?;
-        let count = if object.turret_count > 0 {
-            object.weapon_count.max(0) as usize
-        } else {
-            2
-        };
-        let temporal = |weapon: Option<&str>| {
-            weapon
-                .and_then(|weapon| rules.weapon(weapon))
-                .and_then(|weapon| weapon.warhead.as_deref())
-                .and_then(|warhead| rules.warhead(warhead))
-                .is_some_and(|warhead| warhead.temporal)
-        };
-        let slot = (0..count)
-            .find(|&slot| {
-                temporal(object.weapon_at(slot)) || temporal(object.elite_weapon_at(slot))
-            })
-            .unwrap_or(0);
         crate::sim::combat::combat_weapon::get_weapon(
             entity,
             object,
-            slot as i32,
+            i32::from(entity.temporal.weapon_slot),
             &self.substrate.entities,
             rules,
             &self.interner,
@@ -1338,6 +1303,23 @@ impl Simulation {
         }
     }
 
+    /// P1 74642C -> 1004CD70 releases and parks the transport's own link,
+    /// then the native 74642C..746472 moves a gunner's link to the transport.
+    pub(crate) fn temporal_receive_gunner(
+        substrate: &mut ObjectSubstrate,
+        houses: &mut Houses,
+        power_states: &mut PowerStates,
+        ifv: u64,
+        gunner: u64,
+        ares: bool,
+    ) -> bool {
+        Self::temporal_release_if_warping(substrate, houses, power_states, ifv, ares);
+        if let Some(transport) = substrate.entities.get_mut(ifv) {
+            transport.temporal.parked_link = transport.temporal.link.take();
+        }
+        substrate.temporal_move_link(gunner, ifv)
+    }
+
     /// `UnitClass` vtable `+0x4D8` (`0x007464E0`), when the last passenger
     /// leaves a `Gunner=` transport (`0x004DE738..0x004DE742`): the
     /// TemporalClass returns to the gunner, which lets go of the IFV's victim
@@ -1355,6 +1337,11 @@ impl Simulation {
     ) -> bool {
         if !substrate.temporal_move_link(ifv, gunner) {
             return false;
+        }
+        // P1 74653C -> 1004CF00 restores the IFV's own pointer and resumes
+        // at 746546, which releases the departing gunner's current victim.
+        if let Some(transport) = substrate.entities.get_mut(ifv) {
+            transport.temporal.link = transport.temporal.parked_link.take();
         }
         Self::temporal_release_if_warping(substrate, houses, power_states, gunner, ares);
         true
@@ -1651,11 +1638,6 @@ impl crate::sim::world::ObjectSubstrate {
             link.next = None;
             link.prev = None;
         }
-    }
-    /// `UnitClass` vtable `+0x4D4` (`0x00746420`): a gunner's TemporalClass
-    /// moves to the IFV, which becomes its owner.
-    pub(crate) fn temporal_receive_gunner(&mut self, ifv: u64, gunner: u64) -> bool {
-        self.temporal_move_link(gunner, ifv)
     }
     /// Move a TemporalClass to another owner, re-pointing the chain and the
     /// target's head to the new owner's id. Returns false when `from` holds

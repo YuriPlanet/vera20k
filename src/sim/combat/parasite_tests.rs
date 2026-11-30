@@ -66,11 +66,11 @@ fn rules_with_ini(ini: &IniFile) -> RuleSet {
     // detonate on its first AI (`0x00466DB1`, old height <= 0).
     let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
         ini,
-        &IniFile::from_str("[DRON]\nPrimaryFireFLH=0,0,30\n"),
+        &IniFile::from_str("[DRON]\nPrimaryFireFLH=0,0,30\nSecondaryFireFLH=0,0,30\n"),
     )
     .expect("parasite fixture rules");
     rules.replace_art_registry_for_test(crate::rules::art_data::ArtRegistry::from_ini(
-        &IniFile::from_str("[DRON]\nPrimaryFireFLH=0,0,30\n"),
+        &IniFile::from_str("[DRON]\nPrimaryFireFLH=0,0,30\nSecondaryFireFLH=0,0,30\n"),
     ));
     rules
 }
@@ -437,6 +437,28 @@ fn drone_bites_on_its_weapon_rate_until_the_host_dies_then_drops_off() {
         (11, 10)
     );
     assert_eq!(drone_entity.category(), EntityCategory::Unit);
+}
+
+#[test]
+fn a_secondary_parasite_shot_attaches_and_bites_from_its_own_weapon() {
+    let _ares = crate::rules::ares_switch::read_ares_way(false);
+    let authored = RULES.replace("Primary=DroneJump", "Primary=Dummy\nSecondary=DroneJump")
+        .replace("[E1]\nPrimary=M60", "[E1]\nPrimary=M60\nEliteSecondary=DroneJump");
+    let rules = rules_with_ini(&IniFile::from_str(&format!(
+        "{authored}\n[Dummy]\nDamage=19\nRange=4\nProjectile=Invisible\nWarhead=Blank\n\
+         [Blank]\nVerses=0%,0%,0%,0%,0%,0%,0%,0%,0%,0%,0%\n"
+    )));
+    assert!(!rules.ares());
+    let mut arena = Arena::new(&rules);
+    let drone = arena.spawn(&rules, "DRON", "Russians", (10, 10));
+    let tank = arena.spawn(&rules, "MTNK", "Americans", (11, 10));
+    let elite_only = arena.spawn(&rules, "E1", "Americans", (15, 10));
+    assert!(arena.sim.substrate.entities.get(elite_only).unwrap().parasite.class().is_none());
+    crate::sim::arena_fixture::discover(&mut arena.sim, tank);
+    arena.infect(&rules, drone, tank);
+    arena.until(&rules, 100, |sim| sim.substrate.entities.get(tank).unwrap().health.current() < 300);
+    assert_eq!(arena.eater_of(tank), Some(drone));
+    assert_eq!(arena.health(tank), Some(250));
 }
 
 #[test]

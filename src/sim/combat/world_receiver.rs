@@ -3961,6 +3961,7 @@ fn abductor_detonation(
         rules,
         registry,
         effects,
+        None,
     ) {
         return false;
     }

@@ -963,7 +963,7 @@ fn ares_normal_defeat_gate_matches_executed_object_array_controls() {
                     .lifecycle
                     .set_in_limbo_for_test(object["limbo"].as_bool().unwrap());
                 if object["parasite"] == true {
-                    entity.parasite.allocate_class(100);
+                    entity.parasite.allocate_class(100, 0);
                 }
             }
         }

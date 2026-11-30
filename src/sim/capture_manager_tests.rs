@@ -895,12 +895,13 @@ fn a_removed_foot_controller_frees_its_captives() {
     );
 }
 
-/// Ares CaptureManagerClass_DecideUnitFate_BuildingFate (1005C680, hook
-/// 0x47243F): a computer's captured building queues Guard with no fate roll.
+/// P1 CaptureManagerClass_DecideUnitFate_BuildingFate (0x47243F -> 0x1005D3A0):
+/// a computer's captured building queues Guard with no fate roll.
 #[test]
 fn a_computer_building_guards_without_a_fate_roll() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
     let rules = rules();
+    assert!(!rules.ares_form());
     let mut sim = sim(1);
     let yuri = spawn(&mut sim, &rules, "YURI", "YuriCountry", 10, 10);
     let plant = spawn(&mut sim, &rules, "GAPOWR", "Russians", 14, 10);
@@ -1882,11 +1883,31 @@ fn arena(seed: u64, rules: &RuleSet) -> (Simulation, crate::sim::pathfinding::Pa
 /// runs for every Techno aiming at the victim).
 #[test]
 fn an_attack_order_captures_without_damage() {
+    capture_through_attack_order(&rules());
+}
+
+#[test]
+fn a_secondary_mind_control_order_uses_the_first_configured_manager() {
+    let _ares = crate::rules::ares_switch::read_ares_way(false);
+    let authored = RULES.replace(
+        "Primary=MindControl\n",
+        "Primary=Dummy\nElitePrimary=MultipleMindControlTank\nSecondary=MindControl\n",
+    );
+    let rules = rules_from(&format!(
+        "{authored}\n[Dummy]\nDamage=5\nRange=7\nProjectile=PsychicControl\nWarhead=Blank\n\
+         [Blank]\nVerses=0%,0%,0%,0%,0%,0%,0%,0%,0%,0%,0%\n"
+    ));
+    assert!(!rules.ares());
+    let (sim, yuri) = capture_through_attack_order(&rules);
+    let manager = sim.substrate.entities.get(yuri).unwrap().capture_manager.as_ref().unwrap();
+    assert_eq!((manager.max_control, manager.infinite), (3, true), "elite slot 0 precedes rookie slot 1");
+}
+
+fn capture_through_attack_order(rules: &RuleSet) -> (Simulation, u64) {
     use crate::sim::command::{Command, CommandEnvelope};
-    let rules = rules();
-    let (mut sim, grid) = arena(23, &rules);
-    let mind = spawn(&mut sim, &rules, "YURI", "YuriCountry", 10, 10);
-    let gi = spawn(&mut sim, &rules, "E1", "Americans", 12, 10);
+    let (mut sim, grid) = arena(23, rules);
+    let mind = spawn(&mut sim, rules, "YURI", "YuriCountry", 10, 10);
+    let gi = spawn(&mut sim, rules, "E1", "Americans", 12, 10);
     let health = sim.substrate.entities.get(gi).unwrap().health.current();
     // The human Americans send the computer Yuri's order: the DoList skips computer Houses' events
     // (0x0064C4FB..0x0064C50D), and MegaMission never compares sender and actor
@@ -1930,6 +1951,7 @@ fn an_attack_order_captures_without_damage() {
             .is_none()
     );
     assert_eq!(victims(&sim, mind), [gi]);
+    (sim, mind)
 }
 
 /// Real startup/mode/map readers retain stock cues over bad map overrides;
@@ -1945,18 +1967,20 @@ fn retail_rules_bind_the_stock_controllers() {
         return;
     };
     let mut rules = retail.rules;
-    let limits = |kind: &str| {
-        init_capture_manager(rules.object(kind).unwrap(), &rules)
+    let (mut controller_scene, _) = arena(9, &rules);
+    let mut limits = |kind: &str, x| {
+        let id = spawn(&mut controller_scene, &rules, kind, "YuriCountry", x, 10);
+        controller_scene.substrate.entities.get(id).unwrap().capture_manager.as_ref()
             .map(|manager| (manager.max_control, manager.infinite))
     };
-    assert_eq!(limits("YURI"), Some((1, false)));
-    assert_eq!(limits("YURIPR"), Some((1, false)));
+    assert_eq!(limits("YURI", 10), Some((1, false)));
+    assert_eq!(limits("YURIPR", 12), Some((1, false)));
     // The rookie `Primary=MindControl`, not `ElitePrimary=MindControlE`
     // (Damage=10): the manager is built before any veterancy is set.
-    assert_eq!(limits("PTROOP"), Some((1, false)));
-    assert_eq!(limits("MIND"), Some((3, true)));
-    assert_eq!(limits("YAPSYT"), Some((3, false)));
-    assert_eq!(limits("E1"), None);
+    assert_eq!(limits("PTROOP", 14), Some((1, false)));
+    assert_eq!(limits("MIND", 16), Some((3, true)));
+    assert_eq!(limits("YAPSYT", 18), Some((3, false)));
+    assert_eq!(limits("E1", 22), None);
 
     let mind_control = &rules.mind_control;
     assert_eq!(mind_control.controlled_anim.as_deref(), Some("MINDANIM"));

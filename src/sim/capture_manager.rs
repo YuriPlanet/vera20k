@@ -1,10 +1,9 @@
 //! `CaptureManagerClass`: mind control (Yuri, Yuri Prime, Psychic Commando,
 //! Mastermind, Psychic Tower).
 //!
-//! Native owner: one manager per Techno whose weapon 0 carries a
-//! `MindControl=` warhead (`TechnoClass::Init_Managers @ 0x006F4090..
-//! 0x006F40F2`, `TechnoClass+0x2BC`; ctor `0x004717D0(owner, Damage,
-//! InfiniteMindControl)`). The firer's Inviso `[PsychicControl]` shot reaches
+//! Native owner: one manager per Techno armed with a `MindControl=` warhead.
+//! P1 `6F407D -> 1004B190` sets `TechnoClass+0x2BC` using the first matching
+//! rookie or elite weapon's `Damage` and `InfiniteMindControl`. The firer's Inviso `[PsychicControl]` shot reaches
 //! the MindControl arm of `BulletClass::DetonateAtCoord` (`0x0046920B..
 //! 0x0046933E`), which calls [`Simulation::capture_unit`] on the bullet's own
 //! target. The victim holds only the back-link [`MindControlLink`]
@@ -108,7 +107,7 @@ pub struct ControlNode {
 /// storing this value.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CaptureManagerState {
-    /// `+0x3C` weapon 0's signed `Damage=`: the link limit.
+    /// `+0x3C` the first MindControl weapon's signed `Damage=`: the link limit.
     max_control: i32,
     /// `+0x40` `InfiniteMindControl=`: no capacity gate; only such a manager
     /// overloads.
@@ -531,8 +530,8 @@ pub(crate) struct CaptureControllerFacts {
 impl CaptureControllerFacts {
     /// `None` without a manager or resolvable owner type. GetFireError
     /// dereferences the manager unconditionally for a MindControl warhead
-    /// (`0x006FCB3B`); a type whose weapon 0 is not MindControl but whose
-    /// other weapon is would crash there, which no stock type authors.
+    /// (`0x006FCB3B`). A weapon installed outside the authored slots may
+    /// have no manager; this check refuses the shot safely.
     pub(crate) fn of(world: &Simulation, controller: &GameEntity, rules: &RuleSet) -> Option<Self> {
         let manager = controller.capture_manager.as_ref()?;
         #[cfg(feature = "phobos")]
@@ -606,23 +605,12 @@ fn capacity_admits(controller: CaptureControllerFacts, _victim: CaptureVictimFac
     controller.infinite || controller.count < controller.max_control || controller.max_control == 1
 }
 
-/// `TechnoClass::Init_Managers @ 0x006F3F40` (`0x006F4090..0x006F40F2`): a
-/// manager for every class (buildings too) whose `GetWeapon(0)` warhead is
-/// MindControl. It runs from the constructors and InitFromType
-/// (`0x007355F1`, `0x00517CC4`, `0x00442C43`, ...), before a map reader sets
-/// veterancy (`0x0051FB00` -> `0x007500E0`), so the weapon is always the
-/// rookie one: an elite Psychic Commando keeps one link.
+/// P1 1004B241..1004B270 and 1004B30A..1004B339 keep the first
+/// qualifying weapon's Damage and InfiniteMindControl, including for buildings.
 pub(crate) fn init_capture_manager(
-    object_type: &ObjectType,
-    rules: &RuleSet,
-) -> Option<CaptureManagerState> {
-    let weapon_name =
-        crate::sim::combat::combat_weapon::weapon_for_index(object_type, 0, 0)?.weapon_id?;
-    let weapon = rules.weapon(weapon_name)?;
-    let warhead = rules.weapon_warhead(weapon)?;
-    warhead
-        .mind_control
-        .then(|| CaptureManagerState::constructed(weapon.damage, weapon.infinite_mind_control))
+    weapon: &crate::rules::weapon_type::WeaponType,
+) -> CaptureManagerState {
+    CaptureManagerState::constructed(weapon.damage, weapon.infinite_mind_control)
 }
 
 impl Simulation {

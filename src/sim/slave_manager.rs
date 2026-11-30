@@ -1722,10 +1722,10 @@ impl Simulation {
         );
     }
 
-    // FreeSlaves clears Native+24 but does not destroy the manager's storage.
-    // Ordinary callers retire it; Ares100458F3 reattaches this same manager
-    // after clearing its nodes. Move it at that boundary, never clone it.
-    fn free_slaves_retaining_storage(
+    /// FreeSlaves clears native +0x24 without destroying the allocation.
+    /// On driver replacement and abduction the same manager is reattached
+    /// after clearing its nodes (P1 0x100038D0).
+    pub(crate) fn free_slaves_retaining_storage(
         &mut self,
         master: u64,
         killer: Option<u64>,
@@ -1803,11 +1803,23 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        let Some(mut manager) =
+        let Some(manager) =
             self.free_slaves_retaining_storage(master, invoker, None, rules, registry, effects)
         else {
             return;
         };
+        self.restore_cleared_slave_manager(master, manager, Some(passive));
+    }
+
+    /// P1 0x100038D0 nulls each node, writes state 6 and starts its
+    /// regeneration timer, preserving the AI clock. The driver-change
+    /// caller alone has a following suspend/resume decision.
+    pub(crate) fn restore_cleared_slave_manager(
+        &mut self,
+        master: u64,
+        mut manager: SlaveManager,
+        suspend_work: Option<bool>,
+    ) {
         let now = Self::now_frame(&self.session);
         for node in &mut manager.nodes {
             if let Some(slave) = node.slave.take()
@@ -1818,10 +1830,12 @@ impl Simulation {
             node.state = SlaveState::Dead;
             node.timer.start(now, manager.regen_rate);
         }
-        if passive {
-            manager.suspend_work();
-        } else {
-            manager.resume_work(now);
+        if let Some(suspend_work) = suspend_work {
+            if suspend_work {
+                manager.suspend_work();
+            } else {
+                manager.resume_work(now);
+            }
         }
         if let Some(entity) = self.substrate.entities.get_mut(master)
             && entity.slave_manager.is_none()

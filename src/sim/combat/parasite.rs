@@ -1,8 +1,8 @@
 //! ParasiteClass: attack dogs and Terror Drones (`Parasite=` warheads).
 //!
 //! Native owner: one `ParasiteClass` (vtable `0x007EF890`, size `0x58`) per
-//! non-building Techno whose weapon-0 warhead is a Parasite, allocated by
-//! `TechnoClass::Init_Managers @ 0x006F40FC..0x006F414E` into Foot+69C. The
+//! Foot whose rookie weapon carries a Parasite warhead. The P1 constructor
+//! hook `6F407D -> 1004B190` puts the class in Foot+69C. The
 //! firer's `LimboLaunch=` shot limbos it inside the bullet
 //! (`TechnoClass::Fire @ 0x006FF749..0x006FF872`); the Parasite detonation arm
 //! (`BulletClass::DetonateAtCoord @ 0x004693D3`) calls AttachTo `0x0062A980`.
@@ -111,6 +111,9 @@ pub(crate) struct ParasiteState {
     suppression: CdTimer,
     /// `+0x38` damage-delivery timer (bite cadence).
     damage: CdTimer,
+    /// Ares TechnoExt +0xB, retained here with its owning class.
+    #[serde(default)]
+    weapon_slot: u8,
     /// Parasite+44..54: retained animation and manager-controlled progress.
     /// Load6295B0 preserves these while restarting only the two timers.
     grapple: grapple::GrappleState,
@@ -121,6 +124,10 @@ impl std::hash::Hash for ParasiteState {
         self.victim.hash(state);
         self.suppression.hash(state);
         self.damage.hash(state);
+        if self.weapon_slot != 0 {
+            b"parasite-weapon-slot".hash(state);
+            self.weapon_slot.hash(state);
+        }
         // Preserve the established non-grapple hash while including every
         // nondefault field named by native ComputeCRC6294D0.
         if self.grapple != Default::default() {
@@ -133,11 +140,12 @@ impl std::hash::Hash for ParasiteState {
 impl ParasiteState {
     /// `ParasiteClass(owner) @ 0x006292B0`: both timers start at the current
     /// frame with zero duration (already expired); no victim.
-    fn constructed(frame: u32) -> Self {
+    fn constructed(frame: u32, weapon_slot: u8) -> Self {
         Self {
             victim: None,
             suppression: CdTimer::started(frame as i32, 0),
             damage: CdTimer::started(frame as i32, 0),
+            weapon_slot,
             grapple: Default::default(),
         }
     }
@@ -175,8 +183,8 @@ impl ParasiteState {
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct FootParasite {
     /// Foot+69C `ParasiteImUsing`: this owner's ParasiteClass, allocated by
-    /// `TechnoClass::Init_Managers @ 0x006F4145` for a weapon-0 Parasite
-    /// warhead (attack dog, Terror Drone). Hashed and persisted (v193).
+    /// `TechnoClass_Init_1 @ 1004B2AB..1004B2D6` for the first rookie
+    /// Parasite weapon (attack dog, Terror Drone). Hashed and persisted.
     class: Option<Box<ParasiteState>>,
     /// Foot+694 `ParasiteEatingMe`: the owner whose parasite is attached to
     /// this victim (AttachTo `0x0062AB2B`). Hashed and persisted (v193).
@@ -241,10 +249,9 @@ impl FootParasite {
         self.paralysis.remaining(frame as i32) != 0
     }
 
-    /// `TechnoClass::Init_Managers @ 0x006F4145`: allocate this owner's
-    /// ParasiteClass ([`type_allocates_parasite`]).
-    pub(crate) fn allocate_class(&mut self, frame: u32) {
-        self.class = Some(Box::new(ParasiteState::constructed(frame)));
+    /// P1 1004B2C3 allocates this owner's class from its first Parasite slot.
+    pub(crate) fn allocate_class(&mut self, frame: u32, slot: u8) {
+        self.class = Some(Box::new(ParasiteState::constructed(frame, slot)));
     }
 
     fn class_mut(&mut self) -> Option<&mut ParasiteState> {
@@ -285,29 +292,20 @@ pub(crate) fn owner_uses_grapple(object: &ObjectType) -> bool {
     object.naval && object.organic
 }
 
-/// `TechnoClass::Init_Managers @ 0x006F40FC..0x006F412A`: non-buildings whose
-/// weapon 0 (the elite weapon when elite, through `GetWeapon(0)`) carries a
-/// Parasite warhead own a ParasiteClass.
-pub(crate) fn type_allocates_parasite(
-    rules: &RuleSet,
-    object: &ObjectType,
-    category: EntityCategory,
-    veterancy: u16,
-) -> bool {
-    category != EntityCategory::Structure
-        && weapon_zero(rules, object, veterancy)
-            .and_then(|weapon| rules.weapon_warhead(weapon))
-            .is_some_and(|warhead| warhead.parasite)
-}
-
-fn weapon_zero<'r>(
-    rules: &'r RuleSet,
-    object: &ObjectType,
-    veterancy: u16,
-) -> Option<&'r crate::rules::weapon_type::WeaponType> {
-    super::combat_weapon::weapon_for_index(object, veterancy, 0)
-        .and_then(|record| record.weapon_id)
-        .and_then(|name| rules.weapon(name))
+impl Simulation {
+    /// P1 hook 62A020 -> 1004A890 (bite), 629804 -> 1004A8C0 (grapple),
+    /// and 62A7B1 -> 1004A8F0 (release) replace GetWeapon(0) with GetWeapon(slot).
+    fn parasite_weapon<'r>(
+        &self,
+        owner: &crate::sim::game_entity::GameEntity,
+        rules: &'r RuleSet,
+    ) -> Option<&'r crate::rules::weapon_type::WeaponType> {
+        let slot = owner.parasite.class()?.weapon_slot;
+        let object = self.object_type(owner.type_ref(), rules)?;
+        super::combat_weapon::get_weapon(
+            owner, object, i32::from(slot), &self.substrate.entities, rules, &self.interner,
+        )
+    }
 }
 
 impl Simulation {
@@ -539,7 +537,7 @@ impl Simulation {
             self.parasite_grapple(owner, victim, rules, overlay_registry, effects);
             return;
         }
-        let Some(weapon) = weapon_zero(rules, owner_object, owner_entity.veterancy.rank()) else {
+        let Some(weapon) = self.parasite_weapon(owner_entity, rules) else {
             return;
         };
         let Some(warhead_name) = weapon.warhead.as_deref() else {
@@ -704,8 +702,7 @@ impl Simulation {
             .class()
             .is_some_and(|s| s.suppression.remaining(frame as i32) != 0);
         let (speed_type, movement_zone) = (owner_object.speed_type, owner_object.movement_zone);
-        let rof =
-            weapon_zero(rules, owner_object, owner_entity.veterancy.rank()).map_or(0, |w| w.rof);
+        let rof = self.parasite_weapon(owner_entity, rules).map_or(0, |w| w.rof);
         let Some(victim_entity) = self.substrate.entities.get(victim) else {
             return;
         };

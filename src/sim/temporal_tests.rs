@@ -335,23 +335,51 @@ fn house_stats(sim: &Simulation, house: &str) -> crate::sim::house_state::MatchS
     *sim.houses.get(&id).unwrap().stats()
 }
 
-/// Init_Managers reads weapon 0 only, at rookie rank.
 #[test]
 fn init_links_only_temporal_firers() {
     let rules = rules();
-    let has_link = |kind: &str| init_temporal(rules.object(kind).unwrap(), &rules).has_link();
-    assert!(has_link("CLEG"));
-    assert!(has_link("CLEGU"));
-    assert!(!has_link("E1"));
-    assert!(!has_link("HTNK"));
-    assert!(!has_link("FV"), "the IFV borrows its gunner's link");
     let mut sim = sim(1);
-    let cleg = spawn(&mut sim, &rules, "CLEG", "Americans", 10, 10);
-    assert!(
-        entity(&sim, cleg).temporal.has_link(),
-        "construction installs it"
+    for (kind, x, has_link) in [
+        ("CLEG", 10, true), ("CLEGU", 12, true), ("E1", 14, false),
+        ("HTNK", 16, false), ("FV", 18, false),
+    ] {
+        let id = spawn(&mut sim, &rules, kind, "Americans", x, 10);
+        assert_eq!(entity(&sim, id).temporal.has_link(), has_link, "{kind}");
+        assert!(!entity(&sim, id).temporal.is_warping_someone());
+    }
+}
+
+#[test]
+fn a_secondary_temporal_shot_ticks_with_the_saved_slot_damage() {
+    use crate::sim::command::{Command, CommandEnvelope};
+    let _ares = crate::rules::ares_switch::read_ares_way(false);
+    let authored = RULES.replace(
+        "Primary=NeutronRifle\nElitePrimary=NeutronRifleE",
+        "Primary=Dummy\nSecondary=NeutronRifle\nEliteSecondary=NeutronRifleE",
     );
-    assert!(!entity(&sim, cleg).temporal.is_warping_someone());
+    let rules = rules_from(&format!(
+        "{authored}\n[Dummy]\nDamage=19\nRange=5\nProjectile=InvisibleMedium\nWarhead=Blank\n\
+         [Blank]\nVerses=0%,0%,0%,0%,0%,0%,0%,0%,0%,0%,0%\n"
+    ), ART);
+    assert!(!rules.ares());
+    let (mut sim, grid) = arena(12, &rules);
+    let cleg = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 10);
+    let tank = spawn(&mut sim, &rules, "HTNK", "Americans", 13, 10);
+    let owner = sim.interner.intern("Americans");
+    sim.queue_command(CommandEnvelope::new(
+        owner, sim.session.tick() + 1, Command::Attack { attacker_id: cleg, target_id: tank },
+    ));
+    for _ in 0..100 {
+        let commands = sim.take_due_commands();
+        sim.advance_tick(&commands, Some(&rules), Some(&grid), None, 33);
+        if head_of(&sim, tank) == Some(cleg) {
+            break;
+        }
+    }
+    assert_eq!(head_of(&sim, tank), Some(cleg), "the real secondary shot starts the warp");
+    let first = link(&sim, cleg).warp_remaining;
+    sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33);
+    assert_eq!(link(&sim, cleg).warp_remaining, first - 8);
 }
 
 #[derive(serde::Deserialize)]
@@ -940,14 +968,26 @@ fn pointer_expiry_passes_the_chain_on() {
 /// gunner leaves.
 #[test]
 fn the_ifv_borrows_its_gunners_beam() {
-    let rules = rules();
+    let authored = RULES.replace(
+        "[FV]\nStrength=200",
+        "[FV]\nTurretCount=1\nWeaponCount=11\nWeapon1=M60\nWeapon11=CRNeutronRifle\nStrength=200",
+    );
+    let rules = rules_from(&authored, ART);
     let mut sim = sim(8);
     let tank = spawn(&mut sim, &rules, "HTNK", "Americans", 12, 10);
     let cleg = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 10);
     let partner = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 12);
     let ifv = spawn(&mut sim, &rules, "FV", "Russians", 9, 10);
 
-    sim.substrate.temporal_receive_gunner(ifv, cleg);
+    assert!(entity(&sim, ifv).temporal.has_link(), "the IFV also has an authored Temporal slot");
+    sim.temporal_initiate_warp(
+        ifv, Some(tank), &rules, None, &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert_eq!(head_of(&sim, tank), Some(ifv));
+    assert!(Simulation::temporal_receive_gunner(
+        &mut sim.substrate, &mut sim.houses, &mut sim.power_states, ifv, cleg, rules.ares_form(),
+    ));
+    assert_eq!(head_of(&sim, tank), None, "boarding releases the IFV's own beam");
     assert!(!entity(&sim, cleg).temporal.has_link());
     assert!(entity(&sim, ifv).temporal.has_link());
 
@@ -977,7 +1017,8 @@ fn the_ifv_borrows_its_gunners_beam() {
         cleg,
         rules.ares_form(),
     );
-    assert!(!entity(&sim, ifv).temporal.has_link());
+    assert!(entity(&sim, ifv).temporal.has_link(), "leaving restores the IFV's own link");
+    assert!(!entity(&sim, ifv).temporal.is_warping_someone());
     assert!(entity(&sim, cleg).temporal.has_link());
     assert!(
         !entity(&sim, cleg).temporal.is_warping_someone(),

@@ -525,7 +525,7 @@ fn an_abduction_raises_its_events_on_both_objects_without_ares() {
         rules.weapon("Grab").unwrap(),
         &rules,
         None,
-        &mut FrameEffects::default(),
+        &mut FrameEffects::default(), None
     ));
     assert_eq!(
         locals(&sim, 6),
@@ -540,7 +540,7 @@ fn an_abduction_raises_its_events_on_both_objects_without_ares() {
         rules.weapon("Grab").unwrap(),
         &rules,
         None,
-        &mut FrameEffects::default(),
+        &mut FrameEffects::default(), None
     ));
     assert_eq!(
         locals(&sim, 6),

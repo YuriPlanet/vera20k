@@ -341,16 +341,7 @@ impl Simulation {
         ) {
             ge.initialize_ammo_from_type(obj);
         }
-        // InitManagers6F40FC..6F414E: a weapon-0 Parasite warhead owns its
-        // ParasiteClass (Foot+69C) from construction, not from the first shot.
-        if crate::sim::combat::parasite::type_allocates_parasite(
-            rules,
-            obj,
-            category,
-            ge.veterancy.rank(),
-        ) {
-            ge.parasite.allocate_class(session.binary_frame());
-        }
+
         install_authored_bridge(ge, origin);
 
         if let Some(kind) = miner_kind_for_object(obj) {
@@ -366,9 +357,14 @@ impl Simulation {
 
         // TechnoClass::Init_Managers — manager-owned children are committed
         // after this parent enters the limbo store and before its Unlimbo.
-        ge.capture_manager =
-            crate::sim::capture_manager::init_capture_manager(obj, rules).map(Box::new);
-        ge.temporal = crate::sim::temporal::init_temporal(obj, rules);
+        let managers = crate::sim::combat::combat_weapon::special_weapon_managers(obj, category, rules);
+        ge.capture_manager = managers.capture_weapon
+            .map(crate::sim::capture_manager::init_capture_manager)
+            .map(Box::new);
+        ge.temporal = crate::sim::temporal::init_temporal(managers.temporal_slot);
+        if let Some(slot) = managers.parasite_slot {
+            ge.parasite.allocate_class(session.binary_frame(), slot);
+        }
         ge.spawn_manager = crate::sim::spawn_manager::init_spawn_manager(
             obj,
             rules,

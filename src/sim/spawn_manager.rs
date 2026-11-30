@@ -1105,6 +1105,28 @@ pub(crate) fn notify_pointer_expired(
     }
 }
 
+/// P1 DetachSpecificSpawnee (0x10044E60) clears the matching slot and
+/// marks it regenerating without restarting its timer. Clear SpawnOwner
+/// before the caller changes house so its standard detach cannot free it twice.
+pub(crate) fn detach_abducted_spawnee(sim: &mut Simulation, child: u64) -> bool {
+    let entities = &mut sim.substrate.entities;
+    let Some(owner) = entities.get(child).and_then(|entity| entity.seldom.spawn_owner_id.owner()) else {
+        return false;
+    };
+    let Some(slot) = entities.get_mut(owner)
+        .and_then(|entity| entity.spawn_manager.as_mut())
+        .and_then(|manager| manager.slots.iter_mut().find(|slot| slot.spawn == Some(child)))
+    else {
+        return false;
+    };
+    slot.spawn = None;
+    slot.state = SpawnSlotState::Regenerating;
+    if let Some(child) = entities.get_mut(child) {
+        child.seldom.spawn_owner_id.forget();
+    }
+    true
+}
+
 /// [`clear_all_targets`] for one owner. Native callers besides the manager's
 /// own bodies: the Stop event (`0x004C7634`), Stun (`0x006FCD90`, wired for
 /// its death arm), Retaliate_And_Scan's CANT arm (`0x007098FB`) and

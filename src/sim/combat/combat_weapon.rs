@@ -385,6 +385,49 @@ pub(crate) fn weapon_for_index(
     })
 }
 
+/// The managers built from a TechnoType's authored weapons. Their state
+/// belongs to the capture, Temporal and Parasite owners after construction.
+#[derive(Default)]
+pub(crate) struct SpecialWeaponManagers<'r> {
+    pub(crate) capture_weapon: Option<&'r WeaponType>,
+    pub(crate) temporal_slot: Option<u8>,
+    pub(crate) parasite_slot: Option<u8>,
+}
+
+/// P1 6F407D -> 1004B190, then 6F4103 -> 1004B4D0 skips the original
+/// single-slot allocations and resumes at 6F41C0. 1003E810 visits the raw
+/// rookie record followed by its elite counterpart for each active slot.
+pub(crate) fn special_weapon_managers<'r>(
+    object: &ObjectType,
+    category: EntityCategory,
+    rules: &'r RuleSet,
+) -> SpecialWeaponManagers<'r> {
+    let count = if object.turret_count > 0 { object.weapon_count.max(0) as usize } else { 2 };
+    let mut managers = SpecialWeaponManagers::default();
+    for slot in 0..count.min(object.weapon_record_count()) {
+        for (rookie, weapon) in [(true, object.weapon_at(slot)), (false, object.elite_weapon_at(slot))] {
+            let Some(weapon) = weapon.and_then(|name| rules.weapon(name)) else {
+                continue;
+            };
+            let Some(warhead) = rules.weapon_warhead(weapon) else {
+                continue;
+            };
+            if warhead.mind_control && managers.capture_weapon.is_none() {
+                managers.capture_weapon = Some(weapon);
+            }
+            if warhead.temporal && managers.temporal_slot.is_none() {
+                managers.temporal_slot = Some(slot as u8);
+            }
+            // P1 1004B37F..1004B38B tests the same pointer against both
+            // zero and nonzero. Only the rookie branch can install Parasite.
+            if rookie && category.is_foot() && warhead.parasite && managers.parasite_slot.is_none() {
+                managers.parasite_slot = Some(slot as u8);
+            }
+        }
+    }
+    managers
+}
+
 /// `TechnoClass::IsNotSprayAttack @ 0x0070DD70`: the type's `SprayAttack`
 /// byte at `+0x691`, negated. `GetDeployWeapon @ 0x0070E120` consumes this
 /// full 0/1 result as its `GetWeapon @ 0x0070E140` index.

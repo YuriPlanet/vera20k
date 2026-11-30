@@ -62,7 +62,8 @@ fn retail_unload_and_snapshot_resume_preserve_the_gunners_rearm() {
         );
         assert!(!gunner.lifecycle.in_limbo());
         assert!(gunner.temporal.has_link());
-        assert!(!entity(&sim, ifv).temporal.has_link());
+        assert!(entity(&sim, ifv).temporal.has_link(), "the parked IFV manager survives unload and saved unload");
+        assert!(!entity(&sim, ifv).temporal.is_warping_someone());
         assert!(!entity(&sim, target).temporal.is_warped());
         let rearm = gunner.seldom.rearm_timer;
         assert!(rearm.start_frame() >= commanded);

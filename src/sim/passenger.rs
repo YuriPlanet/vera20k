@@ -583,7 +583,8 @@ impl Simulation {
                 &self.session,
                 &mut self.scenario_rng,
                 &mut self.substrate,
-                &self.houses,
+                &mut self.houses,
+                &mut self.power_states,
                 rules,
                 carrier,
                 head,
@@ -592,10 +593,10 @@ impl Simulation {
         true
     }
 
-    /// Ares conductAbduction's tail (10054A80), after its Limbo: the
+    /// Ares 3.0p1 conductAbduction's tail (0x10055C2F..0x10055C80): the
     /// abductee's Transporter (`+0x11C`) is the abductor, an allied rider of
     /// an `OpenTopped=` abductor enters it ([`Self::enter_open_topped`],
-    /// through the DLL's thunk 10044880 at 10054FB1), then AddPassenger
+    /// through the DLL's thunk 0x10045360 at 0x10055C61), then AddPassenger
     /// (vt+0x394). CreateInitialPayload's Foot arm (10043C10,
     /// `sim::ares_transports`) takes the same steps with
     /// VocClass::VoicesEnabled cleared around AddPassenger (`voices` false);
@@ -618,6 +619,13 @@ impl Simulation {
         }
         if rider {
             let _ = self.enter_open_topped(passenger, context.rules(), context.effects());
+        }
+        // Native sets Absorbed (+0x439) for a Building carrier before
+        // AddPassenger. The house tracker consumes that latch for Infantry.
+        if self.substrate.entities.get(carrier).is_some_and(|carrier| {
+            carrier.category() == EntityCategory::Structure
+        }) {
+            self.substrate.set_infantry_absorber_entry(passenger, true);
         }
         self.add_passenger_voiced(carrier, &[(passenger, size)], voices, context)
     }
@@ -1631,7 +1639,8 @@ fn receive_gunner(
     session: &ScenarioSession,
     scenario_rng: &mut SimRng,
     substrate: &mut ObjectSubstrate,
-    houses: &Houses,
+    houses: &mut Houses,
+    power_states: &mut crate::sim::power_system::PowerStates,
     rules: &RuleSet,
     transport_id: u64,
     pax_id: u64,
@@ -1656,7 +1665,9 @@ fn receive_gunner(
         .rearm_timer
         .remaining(session.binary_frame() as i32)
         != 0;
-    if substrate.temporal_receive_gunner(transport_id, pax_id) {
+    if Simulation::temporal_receive_gunner(
+        substrate, houses, power_states, transport_id, pax_id, rules.ares_form(),
+    ) {
         if let Some(transport) = substrate.entities.get_mut(transport_id) {
             transport.set_gunner_weapon(7, object, rules.ares());
         }
