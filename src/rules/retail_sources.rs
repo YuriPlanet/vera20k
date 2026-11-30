@@ -551,7 +551,12 @@ impl<'a> FolderFiles<'a> {
         // picture of an HD pack), this ran for every picture a binder read,
         // and a borrowed lookup kept each one in wasm memory for good.
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        match self.assets.readable_source(file) {
+        match self
+            .assets
+            .resolve_file_unkept_with_limit(file, None)
+            .expect("unbounded asset resolution cannot exceed a read limit")
+            .map(|resolved| resolved.source_archive())
+        {
             Some(source) if shipped_source(source) => {}
             Some(source) => {
                 changed.insert(game_folder_file(source));

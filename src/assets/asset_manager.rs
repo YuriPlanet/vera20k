@@ -268,6 +268,17 @@ pub(crate) enum UnkeptAssetFile<'a> {
     },
 }
 
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+impl<'a> UnkeptAssetFile<'a> {
+    /// The archive or loose source that holds the file.
+    pub(crate) fn source_archive(&self) -> &'a str {
+        match *self {
+            Self::Loose(file) => file.entry().source_archive,
+            Self::Mix { source_archive, .. } => source_archive,
+        }
+    }
+}
+
 /// Identity of the bytes actually consumed by one side of the audio pair.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct AudioSourceIdentity {
@@ -1381,14 +1392,11 @@ impl AssetManager {
         named.archive.get_shared_by_id(entry_id)
     }
 
-    /// The browser build's (and its host tests'): [`Self::get_shared`]'s
-    /// file as a [`crate::assets::mix_archive::Reread`], for a reader that
-    /// reads it again later without keeping it in wasm memory, which never
-    /// shrinks, meanwhile (a declared model decoded when first drawn).
-    #[cfg(any(
-        all(test, feature = "wasm"),
-        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-    ))]
+    /// The browser build's: [`Self::get_shared`]'s file as a
+    /// [`crate::assets::mix_archive::Reread`], for a reader that reads it
+    /// again later without keeping it in wasm memory, which never shrinks,
+    /// meanwhile (a declared model decoded when first drawn).
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     pub fn get_reread(&self, name: &str) -> Option<crate::assets::mix_archive::Reread> {
         if let Some(bytes) = self
             .loose_asset(name)
@@ -1398,24 +1406,6 @@ impl AssetManager {
         }
         let (named, entry_id) = self.lookup_asset_entry(name)?;
         named.archive.get_reread_by_id(entry_id)
-    }
-
-    /// The browser build's: the source [`Self::get_with_source_ref`] names
-    /// for `name`, the file read to tell that it reads (as there) but not
-    /// kept by its archive in wasm memory, which never shrinks, for a caller
-    /// that wants only the source.
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    pub(crate) fn readable_source(&self, name: &str) -> Option<&str> {
-        if let Some(loose) = self.loose_asset(name)
-            && loose.bytes().is_some()
-        {
-            return Some(&loose.source_name);
-        }
-        let (named, entry_id) = self.lookup_asset_entry(name)?;
-        named
-            .archive
-            .get_shared_by_id(entry_id)
-            .map(|_| named.name.as_str())
     }
 
     /// Registered archive fallback for mutable loose-file owners. These callers
