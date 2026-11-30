@@ -204,6 +204,8 @@ still hold the browser event loop; runtime/performance validation is outstanding
 ```sh
 python3 -m unittest tools.tests.test_cargo_run
 python3 -m tools.cargo_run -- test -p vera20k-core --lib --features wasm util::file_system::tests
+python3 -m tools.cargo_run -- test -p vera20k-core --lib --features wasm assets::mix_archive::external::tests
+python3 -m tools.cargo_run -- test -p vera20k-core --lib --features wasm rules::voxel_asset_catalog::lazy_model::tests
 python3 -m tools.cargo_run -- test -p vera20k-core --lib --features wasm sim::parallel_web_tests
 python3 -m tools.cargo_run -- check -p vera20k --lib --bins
 python3 -m tools.cargo_run -- check -p vera20k --lib --bins --features wasm
@@ -215,9 +217,11 @@ python3 -m unittest tools.tests.test_wasm_build
 
 The memory-filesystem tests check nested resources, shared archive bytes, missing
 files, directory creation, exclusive save creation and restored modification
-times, and mounted files read in ranges and pieces; the MIX tests (with
-`--features wasm`) check that an archive in a mounted file reads only its index
-when it opens and each entry once, as the same archive in memory reads; the
+times, and mounted files read in ranges and pieces; the MIX tests check that an
+archive in a mounted file reads only its index when it opens and each entry once,
+as the same archive in memory reads; the declared-model tests check that binding
+admits a model from a skeleton with the full model's parts and bounds, and that
+its first draw decodes the file once and draws nothing when its bytes changed; the
 reader's own test (`tools/wasm/tests/retail_reader.test.cjs`) runs its worker
 protocol in a Node worker thread. The serial-work test compares ordered results against native execution.
 The separate manual Wasm workflow packages single-player and online builds without

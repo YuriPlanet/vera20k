@@ -81,6 +81,8 @@ python3 tools/wasm/serve.py
 ```sh
 python3 -m unittest tools.tests.test_cargo_run
 python3 -m tools.cargo_run -- test -p vera20k-core --lib --features wasm util::file_system::tests
+python3 -m tools.cargo_run -- test -p vera20k-core --lib --features wasm assets::mix_archive::external::tests
+python3 -m tools.cargo_run -- test -p vera20k-core --lib --features wasm rules::voxel_asset_catalog::lazy_model::tests
 python3 -m tools.cargo_run -- test -p vera20k-core --lib --features wasm sim::parallel_web_tests
 python3 -m tools.cargo_run -- check -p vera20k --lib --bins
 python3 -m tools.cargo_run -- check -p vera20k --lib --bins --features wasm
@@ -90,7 +92,7 @@ npm --prefix tools/wasm/gateway test
 python3 -m unittest tools.tests.test_wasm_build
 ```
 
-内存文件系统测试覆盖嵌套资源、归档字节共享、缺失文件、目录创建、排他创建存档、恢复修改时间，以及挂载文件的按范围和分块读取；MIX 测试（`--features wasm`）检查挂载文件中的归档打开时只读索引、每个条目只读一次，并与内存中的同一归档读出相同结果；读取器自己的测试（`tools/wasm/tests/retail_reader.test.cjs`）在 Node worker 线程中运行它的 Worker 协议。串行工作测试将有序结果与原生执行进行比较。独立的手动 Wasm workflow 打包单机和联机版本，不改变桌面 workflow。网络检查覆盖传输边界和平台隔离；完整的浏览器之间及浏览器与桌面之间的对局、状态收敛、重连和对局结束后的重新进入都需要实机游玩验证。浏览器渲染结果、音频、持久化数据重新加载及存档读写也需要运行验证。
+内存文件系统测试覆盖嵌套资源、归档字节共享、缺失文件、目录创建、排他创建存档、恢复修改时间，以及挂载文件的按范围和分块读取；MIX 测试检查挂载文件中的归档打开时只读索引、每个条目只读一次，并与内存中的同一归档读出相同结果；声明模型测试检查绑定时用一份骨架审核模型，其部件和包围盒与完整模型相同，首次绘制时完整解码文件一次，文件字节已变时不绘制；读取器自己的测试（`tools/wasm/tests/retail_reader.test.cjs`）在 Node worker 线程中运行它的 Worker 协议。串行工作测试将有序结果与原生执行进行比较。独立的手动 Wasm workflow 打包单机和联机版本，不改变桌面 workflow。网络检查覆盖传输边界和平台隔离；完整的浏览器之间及浏览器与桌面之间的对局、状态收敛、重连和对局结束后的重新进入都需要实机游玩验证。浏览器渲染结果、音频、持久化数据重新加载及存档读写也需要运行验证。
 
 ## 生命周期回调
 
