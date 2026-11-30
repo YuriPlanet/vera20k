@@ -2004,6 +2004,83 @@ fn selection_ejects_partner_passenger(power_loss: bool) {
     assert!(passenger_spoke(&sim));
 }
 
+/// `TechnoClass::Select @ 0x006FBFA0`: the object's Tag hears event 33
+/// (`0x006FBFCE`) before VoiceSelect (`0x006FBFF4`), so a Selected-by-player
+/// Trigger's EVA speech (TAction 21) is asked for before the voice. Select
+/// leaves both for its caller ([`crate::sim::world::CallFollowUp::SelectTail`]).
+#[test]
+fn select_raises_its_tag_event_before_its_voice() {
+    let mut ini = IniFile::from_str(RULES);
+    ini.merge(&IniFile::from_str("[E1]\nVoiceSelect=CrewReady\n"));
+    let rules = RuleSet::from_ini_with_fixed_art_and_sounds_for_test(
+        &ini,
+        &IniFile::from_str(ART),
+        &["CrewReady"],
+    )
+    .unwrap();
+    let mut sim = sim_on_arena(1, &rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner.intern("AlliedHuman");
+    sim.session.set_current_house_for_test(Some(owner));
+    let actor = spawn(&mut sim, &rules, "E1", "AlliedHuman", 20, 10);
+    let map = crate::map::map_file::MapFile::from_bytes(
+        b"[Map]\nSize=0,0,32,32\nLocalSize=0,0,32,32\n\
+          [IsoMapPack5]\n1=DwALABwBAAIA/////wAAABEAAA==\n\
+          [Triggers]\nSPEAK=AlliedHuman,<none>,Speak,0,1,1,1,0\n\
+          [Events]\nSPEAK=1,33,0,0\n\
+          [Actions]\nSPEAK=1,21,0,3,0,0,0,0,A\n\
+          [Tags]\nSPEAK_TAG=0,Speak,SPEAK\n",
+    )
+    .unwrap();
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
+        &map,
+        &crate::rules::team_ai_ini::TeamAiIniRegistry::default(),
+        None,
+        None,
+        None,
+    );
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        &rules,
+    );
+    attach_object_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        actor,
+        Some("SPEAK_TAG"),
+    );
+    sim.sound_events.clear_for_test();
+
+    let mut effects = crate::sim::world::FrameEffects::default();
+    assert!(sim.techno_select(
+        actor,
+        crate::sim::world::UninitContext::new(&rules).with_effects(&mut effects),
+    ));
+    sim.apply_call_follow_ups(&rules, &mut effects);
+    let heard: Vec<&str> = sim
+        .sound_events
+        .iter()
+        .filter_map(|event| match event {
+            crate::sim::world::SimSoundEvent::TriggerEva { index: 3 } => Some("speech"),
+            crate::sim::world::SimSoundEvent::UnitVoiceRequested { owner, .. }
+                if *owner == actor =>
+            {
+                Some("voice")
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(heard, ["speech", "voice"]);
+}
+
 /// Retail `rulesmd.ini` and `artmd.ini` (the local `ini/`): the stock crew
 /// keys bind, and a power plant and an MCV killed through the production
 /// receiver leave stock crew with native health ranges.
