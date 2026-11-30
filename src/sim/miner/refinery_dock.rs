@@ -58,10 +58,13 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
+use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::ares_tiberium_storage::ares_deposit_tiberium;
 use crate::sim::ares_tiberium_storage::give_tiberium;
 use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::building_art::clear_building_anim_slot;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
@@ -69,18 +72,25 @@ use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::mission_host_promote;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::authority::mission_ready_to_commence;
+use crate::sim::movement::navcom::locomotor_stop_moving;
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::ExpiryListeners;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 
 /// The type whose model a harvester shows while its unload latch
@@ -129,7 +139,33 @@ pub(crate) fn mission_unload(
     if entity.seldom.radio_contacts.is_empty() {
         sim.unit_enter_idle_mode(id, rules, false, effects);
         set_unload_latch(&mut sim.interner, &mut sim.substrate, rules, id, false);
-        stop_if_moving(sim, rules, id, effects);
+        stop_if_moving(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            &sim.trigger_runtime,
+            rules,
+            id,
+            effects,
+        );
         sim.apply_stop_follow_ups(rules, effects);
         commence_if_ready(
             &sim.substrate.occupancy,
@@ -425,7 +461,33 @@ fn unload_finishing(
     }
     set_unload_latch(&mut sim.interner, &mut sim.substrate, rules, id, false);
     if new_order_pending(&sim.substrate.entities, id) {
-        stop_if_moving(sim, rules, id, effects);
+        stop_if_moving(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            &sim.trigger_runtime,
+            rules,
+            id,
+            effects,
+        );
         sim.apply_stop_follow_ups(rules, effects);
         commence_if_ready(
             &sim.substrate.occupancy,
@@ -704,10 +766,62 @@ fn new_order_pending(entities: &EntityStore, id: u64) -> bool {
 }
 
 /// `vt+0x500` when the locomotor still moves (`0x0073DF1C` / `0x0073E22C`).
-fn stop_if_moving(sim: &mut Simulation, rules: &RuleSet, id: u64, effects: &mut FrameEffects<'_>) {
-    if let Some(entity) = sim.entities().get(id)
+fn stop_if_moving(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    triggers: &TriggerRuntime,
+    rules: &RuleSet,
+    id: u64,
+    effects: &mut FrameEffects<'_>,
+) {
+    if let Some(entity) = substrate.entities.get(id)
         && crate::sim::movement::motion_query::is_moving(entity).unwrap_or(false)
-        && let Err(cause) = sim.locomotor_stop_moving(id, rules, effects)
+        && let Err(cause) = locomotor_stop_moving(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            rng,
+            fog,
+            alliances,
+            lifecycle_test_events,
+            sounds,
+            teams,
+            houses,
+            zone_grid,
+            path_grid_slot,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlays,
+            ares_firestorm,
+            triggers,
+            id,
+            rules,
+            effects,
+        )
     {
         log::warn!("Harvester {id} could not stop: {cause}");
     }

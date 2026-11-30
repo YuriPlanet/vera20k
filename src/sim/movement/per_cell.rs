@@ -31,6 +31,8 @@ use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::foot_range_stop::foot_per_cell_range_stop;
+use crate::sim::movement::infantry_scatter::set_infantry_null_destination;
+use crate::sim::movement::locomotion::power::locomotor_power_off;
 use crate::sim::movement::track_host::track_survives;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::power_system::PowerStates;
@@ -213,7 +215,25 @@ impl Simulation {
                 effects,
             );
             // `0x0073A52B`: ILoco+0x5C, Hover's override included.
-            self.locomotor_power_off(id, rules);
+            locomotor_power_off(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.lifecycle_test_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                self.path_grid.as_deref(),
+                &self.resolved_terrain,
+                self.overlay_grid.as_ref(),
+                id,
+                rules,
+            );
             self.apply_stop_follow_ups(rules, effects);
             return true;
         }
@@ -2366,7 +2386,33 @@ impl Simulation {
             EntityCategory::Infantry => {
                 // With no head and no destination left, the next Walk
                 // Process takes its idle tail.
-                self.set_infantry_null_destination(id, rules, effects);
+                set_infantry_null_destination(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.zone_grid.as_ref(),
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    self.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    &self.trigger_runtime,
+                    id,
+                    rules,
+                    effects,
+                );
                 self.apply_stop_follow_ups(rules, effects);
             }
             _ => {}

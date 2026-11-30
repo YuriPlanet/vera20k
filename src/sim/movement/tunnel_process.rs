@@ -69,6 +69,7 @@ use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::StopFollowUps;
 use crate::sim::world::StructureNavigationCells;
 use crate::sim::world::deselect_over_player_shroud;
 use crate::sim::world::gated::LifecycleTestEvents;
@@ -363,37 +364,47 @@ pub(crate) fn tunnel_move_to(
     }
 }
 
-impl Simulation {
-    /// `ILocomotion::Stop_Moving` (`0x00728C00`): [`tunnel_stop_retarget`],
-    /// and with no cell the owner takes its own Health as C4Warhead damage
-    /// and Destination is nulled, which it leaves for the world
-    /// ([`StopFollowUp::SelfDestruct`](crate::sim::world::StopFollowUp::SelfDestruct)).
-    pub(crate) fn tunnel_stop_moving(&mut self, id: u64) {
-        if tunnel_stop_retarget(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &mut self.substrate.entities,
-            &self.terrain_objects,
-            self.zone_grid.as_ref(),
-            self.path_grid.as_deref(),
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
-            self.session.binary_frame(),
+/// `ILocomotion::Stop_Moving` (`0x00728C00`): [`tunnel_stop_retarget`],
+/// and with no cell the owner takes its own Health as C4Warhead damage
+/// and Destination is nulled, which it leaves for the world
+/// ([`StopFollowUp::SelfDestruct`](crate::sim::world::StopFollowUp::SelfDestruct)).
+pub(crate) fn tunnel_stop_moving(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &mut EntityStore,
+    stop_follow_ups: &mut StopFollowUps,
+    terrain_objects: &TerrainObjectStore,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    id: u64,
+) {
+    if tunnel_stop_retarget(
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        &mut *entities,
+        terrain_objects,
+        zone_grid,
+        path_grid,
+        terrain,
+        overlays,
+        binary_frame,
+        id,
+    ) {
+        stop_follow_ups.push(crate::sim::world::StopFollowUp::SelfDestruct {
             id,
-        ) {
-            self.substrate
-                .stop_follow_ups
-                .push(crate::sim::world::StopFollowUp::SelfDestruct {
-                    id,
-                    then: crate::sim::world::SelfDestructTail::TunnelDestination,
-                });
-        }
+            then: crate::sim::world::SelfDestructTail::TunnelDestination,
+        });
     }
 }
 
-/// [`Simulation::tunnel_stop_moving`]'s State table
+/// [`tunnel_stop_moving`]'s State table
 /// ([`TunnelRuntime::stop_moving`]), and for an owner travelling below the
 /// cells farther than a cell diagonal from Destination, a new Destination at
 /// the centre of a passable cell near it, at Z 0. Answers true when there is
@@ -666,7 +677,21 @@ impl Simulation {
                             && !entity.is_falling_down()
                     });
                     if on_map {
-                        self.tunnel_stop_moving(id);
+                        tunnel_stop_moving(
+                            self.playfield_bounds(),
+                            self.playfield_size_height(),
+                            &self.substrate.occupancy,
+                            &self.substrate.raw_cell_occupation,
+                            &mut self.substrate.entities,
+                            &mut self.substrate.stop_follow_ups,
+                            &self.terrain_objects,
+                            self.zone_grid.as_ref(),
+                            self.path_grid.as_deref(),
+                            self.resolved_terrain.as_ref(),
+                            self.overlay_grid.as_ref(),
+                            self.session.binary_frame(),
+                            id,
+                        );
                         self.apply_stop_follow_ups(rules, effects);
                         tunnel_end_move(&mut self.substrate.entities, id);
                     }

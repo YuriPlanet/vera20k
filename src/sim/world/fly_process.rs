@@ -18,7 +18,7 @@
 //! [`fly_map_edge`] replays; aircraft_crash.py the dead fall.
 //!
 //! The spin step (`0x004CE5A0`, [`Simulation::fly_spin_step`]) turns a Fly
-//! that Power_Off (`0x004CFD20`, [`Simulation::fly_power_off`]) set spinning.
+//! that Power_Off (`0x004CFD20`, [`crate::sim::world::fly_orders::fly_power_off`]) set spinning.
 //! Stock play powers off no aircraft: EMPulseClass's constructor
 //! (`0x004C52B0`) has no caller or pointer in the executable (rulesmd's
 //! `[EMPuls]` says it is disabled in code). Ares EMP's Deactivate powers

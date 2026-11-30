@@ -38,6 +38,7 @@ use crate::sim::movement::bump_crush;
 use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::foot_mark::foot_pick_up;
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
+use crate::sim::movement::locomotion::power::locomotor_power_off;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
@@ -713,7 +714,25 @@ fn eject_head_passenger(
                     .get(pax_id)
                     .is_some_and(|passenger| passenger.deactivated.is_offline())
                 {
-                    sim.locomotor_power_off(pax_id, rules);
+                    locomotor_power_off(
+                        sim.playfield_bounds(),
+                        sim.playfield_size_height(),
+                        sim.object_placement_scope_depth(),
+                        &mut sim.substrate,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        &sim.session,
+                        &mut sim.scenario_rng,
+                        &mut sim.lifecycle_test_events,
+                        &sim.team_script_vm,
+                        &sim.houses,
+                        sim.zone_grid.as_ref(),
+                        sim.path_grid.as_deref(),
+                        &sim.resolved_terrain,
+                        sim.overlay_grid.as_ref(),
+                        pax_id,
+                        rules,
+                    );
                     sim.apply_stop_follow_ups(rules, effects);
                 }
                 let powered = sim.substrate.entities.get(pax_id).and_then(|passenger| {

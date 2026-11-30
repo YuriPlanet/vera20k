@@ -92,6 +92,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::movement::locomotion::power::locomotor_power_off;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
@@ -2013,7 +2014,25 @@ pub(crate) fn mission_repair(
             if powered {
                 // `0x0044C243`: ILoco+0x5C, Hover's override included.
                 if crate::sim::movement::motion_query::is_moving(contact) == Some(false) {
-                    sim.locomotor_power_off(unit, rules);
+                    locomotor_power_off(
+                        sim.playfield_bounds(),
+                        sim.playfield_size_height(),
+                        sim.object_placement_scope_depth(),
+                        &mut sim.substrate,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        &sim.session,
+                        &mut sim.scenario_rng,
+                        &mut sim.lifecycle_test_events,
+                        &sim.team_script_vm,
+                        &sim.houses,
+                        sim.zone_grid.as_ref(),
+                        sim.path_grid.as_deref(),
+                        &sim.resolved_terrain,
+                        sim.overlay_grid.as_ref(),
+                        unit,
+                        rules,
+                    );
                     sim.apply_stop_follow_ups(rules, frame_effects);
                 }
                 return Some(1);

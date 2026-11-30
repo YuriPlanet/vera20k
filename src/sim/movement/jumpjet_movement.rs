@@ -6,7 +6,7 @@
 //! `Stop_Moving @ 0x0054B4D0` ([`JumpjetRuntime::stop_moving`]), for Unit and
 //! Infantry owners alike; they reach the owner and the map through
 //! [`JumpjetOrderHost`], which the world answers in
-//! [`Simulation::jumpjet_move_to`] and [`Simulation::jumpjet_stop_moving`].
+//! [`jumpjet_move_to`] and [`jumpjet_stop_moving`].
 //! The per-frame flight is the native kernel in `jumpjet_flight`, hosted by
 //! `world::jumpjet_cruise`.
 //!
@@ -30,6 +30,8 @@ use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
+use crate::sim::world::StopFollowUps;
+use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::map_size_diamond;
 use crate::util::lepton::lepton_to_cell_packed;
 use jumpjet_flight::{FlightOwnerKind, STATE_ASCEND, STATE_DESCEND};
@@ -71,7 +73,7 @@ impl Default for JumpjetRuntime {
 pub(crate) struct MoveToOutcome {
     /// A descent was lifted back into the climb (`0x0054B455..0x0054B46D`),
     /// after which an unloading owner gives up its Unload
-    /// ([`Simulation::jumpjet_move_to`]).
+    /// ([`jumpjet_move_to`]).
     pub lifted: bool,
 }
 
@@ -675,84 +677,114 @@ impl Simulation {
             });
         });
     }
+}
 
-    /// Run one Jumpjet order on a live owner over the world's grids, on a
-    /// copy of its installed runtime put back when the order returns; the
-    /// order's landing withdrawal and NavCom writes reach the live world in
-    /// order. `None` for an owner without a Jumpjet runtime, or a world
-    /// without a map to search.
-    fn run_jumpjet_order<R>(
-        &mut self,
-        id: u64,
-        rules: &crate::rules::ruleset::RuleSet,
-        order: impl FnOnce(&mut JumpjetRuntime, &mut WorldOrderHost<'_>) -> R,
-    ) -> Option<R> {
-        map_size_diamond(self.playfield_bounds(), self.playfield_size_height())?;
-        self.resolved_terrain.as_ref()?;
-        let mut runtime = self
-            .substrate
-            .entities
-            .get(id)?
-            .locomotor
-            .as_ref()?
-            .jumpjet_runtime()?
-            .clone();
-        let mut host = WorldOrderHost {
-            playfield_bounds: self.playfield_bounds(),
-            playfield_size_height: self.playfield_size_height(),
-            substrate: &mut self.substrate,
-            interner: &self.interner,
-            terrain_objects: &self.terrain_objects,
-            rng: &mut self.scenario_rng,
-            zone_grid: self.zone_grid.as_ref(),
-            path_grid_slot: &self.path_grid,
-            resolved_terrain: &self.resolved_terrain,
-            overlays: self.overlay_grid.as_ref(),
-            binary_frame: self.session.binary_frame(),
+/// Run one Jumpjet order on a live owner over the world's grids, on a
+/// copy of its installed runtime put back when the order returns; the
+/// order's landing withdrawal and NavCom writes reach the live world in
+/// order. `None` for an owner without a Jumpjet runtime, or a world
+/// without a map to search.
+fn run_jumpjet_order<R>(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &crate::sim::intern::StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    rng: &mut crate::sim::rng::SimRng,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+    order: impl FnOnce(&mut JumpjetRuntime, &mut WorldOrderHost<'_>) -> R,
+) -> Option<R> {
+    map_size_diamond(playfield_bounds, playfield_size_height)?;
+    resolved_terrain.as_ref()?;
+    let mut runtime = substrate
+        .entities
+        .get(id)?
+        .locomotor
+        .as_ref()?
+        .jumpjet_runtime()?
+        .clone();
+    let mut host = WorldOrderHost {
+        playfield_bounds,
+        playfield_size_height,
+        substrate: &mut *substrate,
+        interner,
+        terrain_objects,
+        rng: &mut *rng,
+        zone_grid,
+        path_grid_slot,
+        resolved_terrain,
+        overlays,
+        binary_frame,
+        id,
+        rules,
+    };
+    let result = order(&mut runtime, &mut host);
+    if let Some(installed) = substrate
+        .entities
+        .get_mut(id)
+        .and_then(|entity| entity.locomotor.as_mut())
+        .and_then(|locomotor| locomotor.jumpjet_runtime_mut())
+    {
+        *installed = runtime;
+    }
+    Some(result)
+}
+
+/// [`JumpjetRuntime::move_to`] on a Jumpjet owner, then the lift's mission
+/// tail.
+pub(crate) fn jumpjet_move_to(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &crate::sim::intern::StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    rng: &mut crate::sim::rng::SimRng,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    id: u64,
+    request: DriveCoord,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> Option<MoveToOutcome> {
+    let outcome = run_jumpjet_order(
+        playfield_bounds,
+        playfield_size_height,
+        substrate,
+        interner,
+        terrain_objects,
+        rng,
+        zone_grid,
+        path_grid_slot,
+        resolved_terrain,
+        overlays,
+        binary_frame,
+        id,
+        rules,
+        |runtime, host| runtime.move_to(request, host),
+    )?;
+    if outcome.lifted {
+        substrate.entities.get_mut(id)?.clear_landing_for_deploy();
+        jumpjet_lift_ends_unload(
+            &substrate.occupancy,
+            &mut substrate.entities,
+            interner,
+            houses,
+            resolved_terrain.as_ref(),
+            binary_frame,
             id,
             rules,
-        };
-        let result = order(&mut runtime, &mut host);
-        if let Some(installed) = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .and_then(|entity| entity.locomotor.as_mut())
-            .and_then(|locomotor| locomotor.jumpjet_runtime_mut())
-        {
-            *installed = runtime;
-        }
-        Some(result)
+        );
     }
-
-    /// [`JumpjetRuntime::move_to`] on a Jumpjet owner, then the lift's mission
-    /// tail.
-    pub(crate) fn jumpjet_move_to(
-        &mut self,
-        id: u64,
-        request: DriveCoord,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> Option<MoveToOutcome> {
-        let outcome =
-            self.run_jumpjet_order(id, rules, |runtime, host| runtime.move_to(request, host))?;
-        if outcome.lifted {
-            self.substrate
-                .entities
-                .get_mut(id)?
-                .clear_landing_for_deploy();
-            jumpjet_lift_ends_unload(
-                &self.substrate.occupancy,
-                &mut self.substrate.entities,
-                &self.interner,
-                &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.session.binary_frame(),
-                id,
-                rules,
-            );
-        }
-        Some(outcome)
-    }
+    Some(outcome)
 }
 
 /// `Move_To`'s lift tail (`0x0054B479..0x0054B4B1`): an owner whose
@@ -790,122 +822,178 @@ fn jumpjet_lift_ends_unload(
     );
 }
 
-impl Simulation {
-    /// [`JumpjetRuntime::stop_moving`] on a Jumpjet owner, with what follows it
-    /// on the owner: a lift ends an Unload, and a failed search leaves the
-    /// world the C4 kill of a live owner, after which its destination is
-    /// cleared ([`Self::jumpjet_failed_stop`]). Answers false only when the
-    /// world has no map to search; an owner without a Jumpjet locomotor
-    /// answers true untouched.
-    pub(crate) fn jumpjet_stop_moving(
-        &mut self,
-        id: u64,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> bool {
-        if self.object_placement_scope_active() {
-            return true;
-        }
-        let jumpjet = self.substrate.entities.get(id).is_some_and(|entity| {
-            entity
-                .locomotor
-                .as_ref()
-                .and_then(|locomotor| locomotor.jumpjet_runtime())
-                .is_some()
-        });
-        if !jumpjet {
-            return true;
-        }
-        match self.run_jumpjet_order(id, rules, |runtime, host| runtime.stop_moving(host)) {
-            None => false,
-            Some(StopOutcome::Idle) => true,
-            Some(StopOutcome::Retargeted(moved)) => {
-                if moved.lifted {
-                    if let Some(entity) = self.substrate.entities.get_mut(id) {
-                        entity.clear_landing_for_deploy();
-                    }
-                    jumpjet_lift_ends_unload(
-                        &self.substrate.occupancy,
-                        &mut self.substrate.entities,
-                        &self.interner,
-                        &self.houses,
-                        self.resolved_terrain.as_ref(),
-                        self.session.binary_frame(),
-                        id,
-                        rules,
-                    );
+/// [`JumpjetRuntime::stop_moving`] on a Jumpjet owner, with what follows it
+/// on the owner: a lift ends an Unload, and a failed search leaves the
+/// world the C4 kill of a live owner, after which its destination is
+/// cleared ([`jumpjet_failed_stop`]). Answers false only when the
+/// world has no map to search; an owner without a Jumpjet locomotor
+/// answers true untouched.
+pub(crate) fn jumpjet_stop_moving(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &crate::sim::intern::StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    rng: &mut crate::sim::rng::SimRng,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> bool {
+    if object_placement_scope_active(object_placement_scope_depth) {
+        return true;
+    }
+    let jumpjet = substrate.entities.get(id).is_some_and(|entity| {
+        entity
+            .locomotor
+            .as_ref()
+            .and_then(|locomotor| locomotor.jumpjet_runtime())
+            .is_some()
+    });
+    if !jumpjet {
+        return true;
+    }
+    match run_jumpjet_order(
+        playfield_bounds,
+        playfield_size_height,
+        substrate,
+        interner,
+        terrain_objects,
+        rng,
+        zone_grid,
+        path_grid_slot,
+        resolved_terrain,
+        overlays,
+        binary_frame,
+        id,
+        rules,
+        |runtime, host| runtime.stop_moving(host),
+    ) {
+        None => false,
+        Some(StopOutcome::Idle) => true,
+        Some(StopOutcome::Retargeted(moved)) => {
+            if moved.lifted {
+                if let Some(entity) = substrate.entities.get_mut(id) {
+                    entity.clear_landing_for_deploy();
                 }
-                true
+                jumpjet_lift_ends_unload(
+                    &substrate.occupancy,
+                    &mut substrate.entities,
+                    interner,
+                    houses,
+                    resolved_terrain.as_ref(),
+                    binary_frame,
+                    id,
+                    rules,
+                );
             }
-            Some(StopOutcome::SearchFailed) => {
-                self.jumpjet_failed_stop(id);
-                true
-            }
+            true
+        }
+        Some(StopOutcome::SearchFailed) => {
+            jumpjet_failed_stop(&substrate.entities, &mut substrate.stop_follow_ups, id);
+            true
         }
     }
+}
 
-    /// `Stop_Moving`'s failed search (`0x0054B68F..0x0054B6D3`): a dead owner
-    /// is left as it is (`0x0054B698`); a live one takes `ReceiveDamage` of
-    /// its own Health with `C4Warhead=`, ignoring defenses, and then loses its
-    /// destination (`0x0054B6BC`), which it leaves for the world
-    /// ([`StopFollowUp::SelfDestruct`](crate::sim::world::StopFollowUp::SelfDestruct)).
-    fn jumpjet_failed_stop(&mut self, id: u64) {
-        let Some(health) = self.substrate.entities.get(id).map(|e| e.health.current()) else {
-            return;
-        };
-        if health <= 0 {
-            return;
-        }
-        self.substrate
-            .stop_follow_ups
-            .push(crate::sim::world::StopFollowUp::SelfDestruct {
-                id,
-                then: crate::sim::world::SelfDestructTail::JumpjetDestination,
-            });
+/// `Stop_Moving`'s failed search (`0x0054B68F..0x0054B6D3`): a dead owner
+/// is left as it is (`0x0054B698`); a live one takes `ReceiveDamage` of
+/// its own Health with `C4Warhead=`, ignoring defenses, and then loses its
+/// destination (`0x0054B6BC`), which it leaves for the world
+/// ([`StopFollowUp::SelfDestruct`](crate::sim::world::StopFollowUp::SelfDestruct)).
+fn jumpjet_failed_stop(
+    entities: &crate::sim::entity_store::EntityStore,
+    stop_follow_ups: &mut StopFollowUps,
+    id: u64,
+) {
+    let Some(health) = entities.get(id).map(|e| e.health.current()) else {
+        return;
+    };
+    if health <= 0 {
+        return;
     }
+    stop_follow_ups.push(crate::sim::world::StopFollowUp::SelfDestruct {
+        id,
+        then: crate::sim::world::SelfDestructTail::JumpjetDestination,
+    });
+}
 
-    /// Foot's setter (`0x004D94B0`) after the Infantry setter's prelude, for a
-    /// Jumpjet infantryman whose admission (`begin_foot_destination`) passed:
-    /// the NavCom at `0x004D9510`, then the Jumpjet `Move_To` at `0x004D965D`
-    /// with the coordinate the destination's `+0x4C` answers this mover at
-    /// `0x004D9628`, then Foot's timer tail (`0x004D96C2`). A Cell answers its
-    /// own coordinate, an object the one it gives this mover; no route is
-    /// searched.
-    pub(super) fn jumpjet_foot_destination(
-        &mut self,
-        id: u64,
-        requested: crate::sim::components::NavTargetRef,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> bool {
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
-            return false;
-        };
-        let input = match super::navcom::nav_target_coordinate(
-            requested,
-            Some(id),
-            &self.substrate.entities,
-            &self.substrate.voxel_anims,
-            &self.terrain_objects,
-            Some(terrain),
-            Some((rules, &self.interner)),
-        ) {
-            Ok(input) => input,
-            Err(cause) => {
-                log::debug!("Jumpjet {id} destination refused: {cause}");
-                return false;
-            }
-        };
-        let entity = self.substrate.entities.get_mut(id).expect("selected mover");
-        super::navcom::publish_nav_com(entity, requested);
-        if self.jumpjet_move_to(id, input, rules).is_none() {
+/// Foot's setter (`0x004D94B0`) after the Infantry setter's prelude, for a
+/// Jumpjet infantryman whose admission (`begin_foot_destination`) passed:
+/// the NavCom at `0x004D9510`, then the Jumpjet `Move_To` at `0x004D965D`
+/// with the coordinate the destination's `+0x4C` answers this mover at
+/// `0x004D9628`, then Foot's timer tail (`0x004D96C2`). A Cell answers its
+/// own coordinate, an object the one it gives this mover; no route is
+/// searched.
+pub(super) fn jumpjet_foot_destination(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &crate::sim::intern::StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    rng: &mut crate::sim::rng::SimRng,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    id: u64,
+    requested: crate::sim::components::NavTargetRef,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> bool {
+    let Some(terrain) = resolved_terrain.as_ref() else {
+        return false;
+    };
+    let input = match super::navcom::nav_target_coordinate(
+        requested,
+        Some(id),
+        &substrate.entities,
+        &substrate.voxel_anims,
+        terrain_objects,
+        Some(terrain),
+        Some((rules, interner)),
+    ) {
+        Ok(input) => input,
+        Err(cause) => {
+            log::debug!("Jumpjet {id} destination refused: {cause}");
             return false;
         }
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            // Infantry51B1D2 returns through Foot4D96C2 after the locomotor's
-            // Move_To; the Move_To inside Stop cannot own this.
-            super::DestinationTiming::from_rules(self.session.binary_frame(), rules).accept(entity);
-        }
-        true
+    };
+    let entity = substrate.entities.get_mut(id).expect("selected mover");
+    super::navcom::publish_nav_com(entity, requested);
+    if jumpjet_move_to(
+        playfield_bounds,
+        playfield_size_height,
+        substrate,
+        interner,
+        terrain_objects,
+        rng,
+        houses,
+        zone_grid,
+        path_grid_slot,
+        resolved_terrain,
+        overlays,
+        binary_frame,
+        id,
+        input,
+        rules,
+    )
+    .is_none()
+    {
+        return false;
     }
+    if let Some(entity) = substrate.entities.get_mut(id) {
+        // Infantry51B1D2 returns through Foot4D96C2 after the locomotor's
+        // Move_To; the Move_To inside Stop cannot own this.
+        super::DestinationTiming::from_rules(binary_frame, rules).accept(entity);
+    }
+    true
 }
 
 #[cfg(all(test, tests_sim_movement))]

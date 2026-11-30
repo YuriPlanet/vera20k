@@ -179,16 +179,20 @@ pub(crate) use foot_path::foot_allows_outside_playfield;
 pub(crate) use foot_path::foot_is_in_same_zone_as;
 #[cfg(test)]
 pub(crate) use foot_path::foot_path_zone_precheck;
+pub(crate) use foot_path::foot_stop_driver;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use foot_speed::current_speed_for_test;
 pub(crate) use infantry_scatter::infantry_destination_inputs_available;
 pub(crate) use infantry_scatter::infantry_setter_receiver;
+pub(crate) use infantry_scatter::set_infantry_null_destination;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use movement_tick::tick_movement_with_grids;
 pub(crate) use track_fresh::find_blocking_object;
 pub(crate) use track_path::unit_setter_receiver;
 pub(crate) use tunnel_process::tunnel_cell_allows_burrowing;
 pub(crate) use tunnel_process::tunnel_move_to;
+pub(crate) use walk_path::infantry_stop_driver;
+pub(crate) use walk_path::walk_stop_moving;
 
 // ---------------------------------------------------------------------------
 // Types — shared across movement submodules

@@ -11,14 +11,38 @@ use super::ground_pose;
 use super::infantry_entry::InfantryEntryArgs;
 use super::movement_tick::FootPathRequest;
 use crate::map::resolved_terrain::NativeCellQuery;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::DriveCoord;
+use crate::sim::deploy::infantry_pending_deploy_stop_callback;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::movement::foot_path::foot_can_reach_navigation_cell;
 use crate::sim::movement::foot_path::foot_path_zone_precheck;
+use crate::sim::movement::infantry_action::apply_infantry_do_action;
+use crate::sim::movement::navcom::locomotor_stop_moving;
 use crate::sim::movement::walk_admission::walk_short_path_receiver;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
+use crate::sim::world::gated::DebugTools;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::infantry_can_enter;
 
 /// Infantry 0x51DAF6..0x51DB44: the action the failed-path receiver requests
@@ -38,28 +62,116 @@ impl Simulation {
     /// both motion bytes then invoke the owner +54C before returning.
     /// Original Stop/callback controls: infantry_deploy_action.json. This
     /// dispatch also preserves Do_Action's zero-health synchronous re-entry.
+    #[cfg(test)]
     pub(crate) fn walk_stop_moving(
         &mut self,
         id: u64,
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), String> {
-        let actor = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .ok_or("Walk Stop receiver retired")?;
-        let invoke_callback = actor
-            .locomotor
-            .as_mut()
-            .ok_or("Walk Stop requires a locomotor")?
-            .stop_walk();
-        if invoke_callback {
-            self.infantry_pending_deploy_stop_callback(id, rules, frame_effects)?;
-        }
-        Ok(())
+        walk_stop_moving(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            &self.trigger_runtime,
+            id,
+            rules,
+            frame_effects,
+        )
     }
+}
 
+/// Walk Stop75ADA0: clear destination, and only with no paid head clear
+/// both motion bytes then invoke the owner +54C before returning.
+/// Original Stop/callback controls: infantry_deploy_action.json. This
+/// dispatch also preserves Do_Action's zero-health synchronous re-entry.
+pub(crate) fn walk_stop_moving(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    triggers: &TriggerRuntime,
+    id: u64,
+    rules: &RuleSet,
+    frame_effects: &mut FrameEffects<'_>,
+) -> Result<(), String> {
+    let actor = substrate
+        .entities
+        .get_mut(id)
+        .ok_or("Walk Stop receiver retired")?;
+    let invoke_callback = actor
+        .locomotor
+        .as_mut()
+        .ok_or("Walk Stop requires a locomotor")?
+        .stop_walk();
+    if invoke_callback {
+        infantry_pending_deploy_stop_callback(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            rng,
+            fog,
+            alliances,
+            lifecycle_test_events,
+            sounds,
+            teams,
+            houses,
+            zone_grid,
+            path_grid_slot,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlays,
+            ares_firestorm,
+            triggers,
+            id,
+            rules,
+            frame_effects,
+        )?;
+    }
+    Ok(())
+}
+
+impl Simulation {
     /// Synchronous75AFC5 -> Foot4D3920. A successful result resumes this same
     /// Process invocation; a failed result owns its cleanup and must never
     /// enter the arrival finalizer (which would snap the actor's exact XYZ).
@@ -123,104 +235,227 @@ impl Simulation {
     /// `Can_Enter_Cell` (+1AC) with the facing octant and the Techno height
     /// helper 0x5F5F00 (this+8C OnBridge plus the current cell's +11B level
     /// through vtable +0x1BC), the +6DC answer byte, then Foot 0x4D55C0 ->
-    /// locomotor +0x48 ([`Self::locomotor_stop_moving`]): Walk's 0x75ADA0
+    /// locomotor +0x48 ([`crate::sim::movement::navcom::locomotor_stop_moving`]): Walk's 0x75ADA0
     /// clears the destination and, with no paid head, the IsMoving byte; a
     /// Jumpjet's re-targets the nearest passable cell (a Scenario draw for
     /// Infantry placement); a Teleport's drops an armed warp.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn infantry_stop_driver(
         &mut self,
         id: u64,
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), String> {
-        let actor = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("retired failed-path receiver")?;
-        let facts =
-            super::infantry_action::DoActionType::of(&self.interner, actor.type_ref(), rules)
-                .ok_or("failed-path receiver requires the Infantry type")?;
-        let doing = actor
-            .mission_leaf
-            .as_infantry()
-            .ok_or("failed-path receiver requires Infantry Doing")?
-            .doing();
-        let prone = actor
-            .infantry
-            .as_ref()
-            .is_some_and(|infantry| infantry.is_prone());
-        let on_bridge = actor.on_bridge();
-        let coord = ground_pose::position_world_coord(&actor.position);
-        //0x51DB68..0x51DB7A: the 16-bit facing (+388) becomes an octant through
-        //`((facing >> 12) + 1) >> 1 & 7`.
-        let direction = i32::from(crate::util::direction_tables::dir_from_facing16(
-            actor.body_facing_current(self.session.binary_frame()),
-        ));
-        let requested = failed_path_requested_action(doing, prone);
-        self.apply_infantry_do_action(id, requested, false, false, &facts, rules, frame_effects)?;
-
-        let terrain = self
-            .resolved_terrain
-            .as_ref()
-            .ok_or("failed-path receiver requires map cells")?;
-        let cells = NativeCellQuery::canonical(terrain);
-        let cell = cells.lookup(coord_cell(coord));
-        //0x5F5F00 (ECX = this Infantry, 0x51DB78): the current cell's signed
-        //level byte (+11B via vtable +1BC) plus four when OnBridge (+8C).
-        let height = ground_pose::query_object_cell_height(&cells, coord, on_bridge);
-        // A Can_Enter_Cell input VERA lacks (a terrain without the owner's
-        // speed row) leaves the +6DC byte as it was; the Stop below still runs,
-        // as the native call always reaches it.
-        let answer = infantry_can_enter(
+        infantry_stop_driver(
             self.playfield_bounds(),
+            self.playfield_size_height(),
             self.object_placement_scope_depth(),
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
-            &self.interner,
+            &mut self.substrate,
+            &mut self.interner,
             &self.terrain_objects,
             &self.session,
             &self.debug_tools,
+            &mut self.scenario_rng,
             &self.fog,
             &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
             &self.team_script_vm,
             &self.houses,
-            self.resolved_terrain.as_ref(),
+            self.zone_grid.as_ref(),
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
             self.overlay_grid.as_ref(),
             &self.ares_firestorm,
+            &self.trigger_runtime,
             id,
-            cell,
-            InfantryEntryArgs {
-                direction,
-                height,
-                previous_cell: None,
-            },
             rules,
-        );
-        let actor = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .ok_or("failed-path receiver actor retired during Can_Enter_Cell")?;
-        match answer {
-            //0x51DBAC stores the zero answer byte; 0x51DBBE stores 1 for any other.
-            Ok(answer) => {
-                actor
-                    .infantry
-                    .as_mut()
-                    .ok_or("failed-path receiver requires Infantry runtime state")?
-                    .record_cell_entry(answer.is_nonzero());
-            }
-            Err(cause) => log::debug!("infantry {id} Stop_Driver Can_Enter_Cell: {cause}"),
-        }
-        if actor.locomotor.is_none() {
-            return Err("Stop_Driver requires a locomotor".into());
-        }
-        //0x4D55C0 -> ILocomotion +0x48.
-        self.locomotor_stop_moving(id, rules, frame_effects)
+            frame_effects,
+        )
     }
+}
 
+/// `InfantryClass::Stop_Driver`, Infantry vtable +0x500 = 0x0051DAF0,
+/// reached from the `Find_Path` failure at 0x4D4044, the Stun
+/// (`FootClass::Stun @ 0x004D5660`), the kill's Infantry arm
+/// (`0x005180FE`) and `Do_Action` 0x51D6F0 at zero health. Order:
+/// `Do_Action` request by Doing and the prone byte (+6DB), current-cell
+/// `Can_Enter_Cell` (+1AC) with the facing octant and the Techno height
+/// helper 0x5F5F00 (this+8C OnBridge plus the current cell's +11B level
+/// through vtable +0x1BC), the +6DC answer byte, then Foot 0x4D55C0 ->
+/// locomotor +0x48 ([`crate::sim::movement::navcom::locomotor_stop_moving`]): Walk's 0x75ADA0
+/// clears the destination and, with no paid head, the IsMoving byte; a
+/// Jumpjet's re-targets the nearest passable cell (a Scenario draw for
+/// Infantry placement); a Teleport's drops an armed warp.
+pub(crate) fn infantry_stop_driver(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    triggers: &TriggerRuntime,
+    id: u64,
+    rules: &RuleSet,
+    frame_effects: &mut FrameEffects<'_>,
+) -> Result<(), String> {
+    let actor = substrate
+        .entities
+        .get(id)
+        .ok_or("retired failed-path receiver")?;
+    let facts = super::infantry_action::DoActionType::of(&*interner, actor.type_ref(), rules)
+        .ok_or("failed-path receiver requires the Infantry type")?;
+    let doing = actor
+        .mission_leaf
+        .as_infantry()
+        .ok_or("failed-path receiver requires Infantry Doing")?
+        .doing();
+    let prone = actor
+        .infantry
+        .as_ref()
+        .is_some_and(|infantry| infantry.is_prone());
+    let on_bridge = actor.on_bridge();
+    let coord = ground_pose::position_world_coord(&actor.position);
+    //0x51DB68..0x51DB7A: the 16-bit facing (+388) becomes an octant through
+    //`((facing >> 12) + 1) >> 1 & 7`.
+    let direction = i32::from(crate::util::direction_tables::dir_from_facing16(
+        actor.body_facing_current(session.binary_frame()),
+    ));
+    let requested = failed_path_requested_action(doing, prone);
+    apply_infantry_do_action(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        rng,
+        fog,
+        alliances,
+        lifecycle_test_events,
+        sounds,
+        teams,
+        houses,
+        zone_grid,
+        path_grid_slot,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlays,
+        ares_firestorm,
+        triggers,
+        id,
+        requested,
+        false,
+        false,
+        &facts,
+        rules,
+        frame_effects,
+    )?;
+
+    let terrain = resolved_terrain
+        .as_ref()
+        .ok_or("failed-path receiver requires map cells")?;
+    let cells = NativeCellQuery::canonical(terrain);
+    let cell = cells.lookup(coord_cell(coord));
+    //0x5F5F00 (ECX = this Infantry, 0x51DB78): the current cell's signed
+    //level byte (+11B via vtable +1BC) plus four when OnBridge (+8C).
+    let height = ground_pose::query_object_cell_height(&cells, coord, on_bridge);
+    // A Can_Enter_Cell input VERA lacks (a terrain without the owner's
+    // speed row) leaves the +6DC byte as it was; the Stop below still runs,
+    // as the native call always reaches it.
+    let answer = infantry_can_enter(
+        playfield_bounds,
+        object_placement_scope_depth,
+        &substrate.occupancy,
+        &substrate.raw_cell_occupation,
+        &substrate.entities,
+        &*interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        resolved_terrain.as_ref(),
+        overlays,
+        ares_firestorm,
+        id,
+        cell,
+        InfantryEntryArgs {
+            direction,
+            height,
+            previous_cell: None,
+        },
+        rules,
+    );
+    let actor = substrate
+        .entities
+        .get_mut(id)
+        .ok_or("failed-path receiver actor retired during Can_Enter_Cell")?;
+    match answer {
+        //0x51DBAC stores the zero answer byte; 0x51DBBE stores 1 for any other.
+        Ok(answer) => {
+            actor
+                .infantry
+                .as_mut()
+                .ok_or("failed-path receiver requires Infantry runtime state")?
+                .record_cell_entry(answer.is_nonzero());
+        }
+        Err(cause) => log::debug!("infantry {id} Stop_Driver Can_Enter_Cell: {cause}"),
+    }
+    if actor.locomotor.is_none() {
+        return Err("Stop_Driver requires a locomotor".into());
+    }
+    //0x4D55C0 -> ILocomotion +0x48.
+    locomotor_stop_moving(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        rng,
+        fog,
+        alliances,
+        lifecycle_test_events,
+        sounds,
+        teams,
+        houses,
+        zone_grid,
+        path_grid_slot,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlays,
+        ares_firestorm,
+        triggers,
+        id,
+        rules,
+        frame_effects,
+    )
+}
+
+impl Simulation {
     fn finish_failed_walk_process(
         &mut self,
         id: u64,
@@ -307,7 +542,33 @@ impl Simulation {
         actor
             .foot_speed
             .set_speed_fraction(crate::util::fixed_math::SIM_ZERO);
-        let answer = self.walk_stop_moving(id, rules, frame_effects);
+        let answer = walk_stop_moving(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            &self.trigger_runtime,
+            id,
+            rules,
+            frame_effects,
+        );
         self.apply_stop_follow_ups(rules, frame_effects);
         answer
     }

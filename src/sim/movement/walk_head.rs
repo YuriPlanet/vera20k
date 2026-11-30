@@ -3,6 +3,7 @@
 //! reconstructs the history from the path or a changed terrain layer.
 use super::ground_pose;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::deploy::infantry_pending_deploy_stop_callback;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::path_grid_snapshot;
 #[cfg(any(test, feature = "test-support"))]
@@ -293,7 +294,33 @@ impl crate::sim::world::Simulation {
             // With no head, a null MoveTo writes only IsMoving.
             loco.set_walk_destination(None);
             if was_moving {
-                let answer = self.infantry_pending_deploy_stop_callback(id, rules, frame_effects);
+                let answer = infantry_pending_deploy_stop_callback(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.zone_grid.as_ref(),
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    self.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    &self.trigger_runtime,
+                    id,
+                    rules,
+                    frame_effects,
+                );
                 self.apply_stop_follow_ups(rules, frame_effects);
                 answer?;
             }

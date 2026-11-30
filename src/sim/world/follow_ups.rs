@@ -198,12 +198,12 @@ pub(crate) enum StopFollowUp {
         target: Option<NavTargetRef>,
     },
     /// The rest of Foot's null destination after its stop
-    /// ([`Simulation::foot_null_destination`]): NavCom cleared again
+    /// ([`crate::sim::movement::navcom::foot_null_destination`]): NavCom cleared again
     /// (`0x004D96BC`), so a re-target's NavCom does not survive, and the
     /// timer tail (`0x004D96C2..0x004D9707`).
     FootNullTail { id: u64 },
     /// The rest of Fly's Power_Off after its stop
-    /// ([`Simulation::fly_power_off`]): the fall counter cleared and the
+    /// ([`crate::sim::world::fly_orders::fly_power_off`]): the fall counter cleared and the
     /// base flag write (`0x0055A910`), after the re-target's Move_To, which
     /// refuses an unpowered owner.
     PowerOffTail { id: u64 },

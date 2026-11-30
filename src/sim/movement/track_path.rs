@@ -41,11 +41,13 @@ use super::movement_tick::FootPathRequest;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::mission_data::MissionType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::carryall::is_carryall;
+use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -61,8 +63,12 @@ use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::concrete_effects::destination_setter_available;
 use crate::sim::movement::burrowing::burrowing_setter_destination;
 use crate::sim::movement::foot_path::foot_path_zone_precheck;
+use crate::sim::movement::infantry_scatter::set_infantry_null_destination;
+use crate::sim::movement::jumpjet_movement::jumpjet_move_to;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::locomotor_owner::try_end_piggyback;
+use crate::sim::movement::navcom::foot_null_destination;
+use crate::sim::movement::navcom::locomotor_stop_moving;
 use crate::sim::movement::track_fresh::track_stop_band;
 use crate::sim::movement::tunnel_process::tunnel_move_to;
 use crate::sim::movement::tunnel_process::unit_tunnel_arm;
@@ -70,13 +76,21 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
 use crate::sim::world::cell_objects;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::foot_can_enter;
+use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::util::direction::DIRECTION_DELTAS;
 use crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
@@ -850,14 +864,14 @@ impl Simulation {
     /// owner change (0x7014E9, 0x70182F), the parasite release (0x62A78A,
     /// 0x62A3ED, 0x62AAB9) and the Temporal freeze. Each class's setter
     /// (vtables 0x7F5C70, 0x7EB058 and 0x7E22A4, whatever the locomotor) ends
-    /// in Foot's null arm ([`Self::foot_null_destination`]) and so in its
+    /// in Foot's null arm ([`crate::sim::movement::navcom::foot_null_destination`]) and so in its
     /// active locomotor's Stop_Moving:
     /// - a Unit takes Unit 0x741970 ([`Self::set_unit_null_destination`]);
     /// - an Infantry takes Infantry 0x51AA40
-    ///   ([`Self::set_infantry_null_destination`]), which may refuse a human
+    ///   ([`crate::sim::movement::infantry_scatter::set_infantry_null_destination`]), which may refuse a human
     ///   deploy action before any write;
     /// - an Aircraft's null arm (0x41AA8B -> 0x41ADAC) is Foot's own, whose
-    ///   Fly Stop re-targets a moving aircraft (`Simulation::fly_stop_moving`).
+    ///   Fly Stop re-targets a moving aircraft (`crate::sim::world::fly_orders::fly_stop_moving`).
     ///
     /// A Building takes Building455D50 ([`Self::set_building_destination`]):
     /// it clears an eligible rally ArchiveTarget and never writes Foot NavCom.
@@ -881,11 +895,63 @@ impl Simulation {
                 self.set_unit_null_destination(id, rules, registry, frame_effects);
             }
             EntityCategory::Infantry => {
-                self.set_infantry_null_destination(id, rules, frame_effects);
+                set_infantry_null_destination(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.zone_grid.as_ref(),
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    self.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    &self.trigger_runtime,
+                    id,
+                    rules,
+                    frame_effects,
+                );
                 self.apply_stop_follow_ups(rules, frame_effects);
             }
             EntityCategory::Aircraft => {
-                self.foot_null_destination(id, rules, frame_effects);
+                foot_null_destination(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.zone_grid.as_ref(),
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    self.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    &self.trigger_runtime,
+                    id,
+                    rules,
+                    frame_effects,
+                );
                 self.apply_stop_follow_ups(rules, frame_effects);
             }
             EntityCategory::Structure => {
@@ -933,11 +999,11 @@ impl Simulation {
     /// - 0x741BC7..0x741C4A: a `Harvester=` Unit whose mission or queue is
     ///   Unload clears its refinery's Special animation
     ///   ([`crate::sim::miner::clear_unload_anim_for_destination`]).
-    /// - A `Teleporter=` type runs its arm ([`Self::unit_teleporter_arm`]).
+    /// - A `Teleporter=` type runs its arm ([`unit_teleporter_arm`]).
     /// - The Foot tail (0x4D94B0) writes NavCom and calls the active
     ///   locomotor's Move_To — Drive/Ship ([`set_destination_internal_coord`]),
     ///   Teleport ([`teleport_move_to`]), Jumpjet
-    ///   ([`Self::jumpjet_move_to`]), Hover ([`hover_move_to`]), Walk
+    ///   ([`crate::sim::movement::jumpjet_movement::jumpjet_move_to`]), Hover ([`hover_move_to`]), Walk
     ///   ([`set_walk_destination_coord`]) or Tunnel
     ///   ([`crate::sim::movement::tunnel_process::tunnel_move_to`]) — unless
     ///   Foot+0x6AC skips it once.
@@ -1411,7 +1477,34 @@ impl Simulation {
         }
         let Some(requested) = destination else {
             if teleporter {
-                let _ = self.unit_teleporter_arm(id, None, rules, frame_effects);
+                let _ = unit_teleporter_arm(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.zone_grid.as_ref(),
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    self.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    &self.trigger_runtime,
+                    id,
+                    None,
+                    rules,
+                    frame_effects,
+                );
                 self.apply_stop_follow_ups(rules, frame_effects);
             }
             if !dock_fast_return
@@ -1434,7 +1527,33 @@ impl Simulation {
                 id,
                 rules,
             );
-            self.foot_null_destination(id, rules, frame_effects);
+            foot_null_destination(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &self.trigger_runtime,
+                id,
+                rules,
+                frame_effects,
+            );
             self.apply_stop_follow_ups(rules, frame_effects);
             return true;
         };
@@ -1444,8 +1563,35 @@ impl Simulation {
             NavTargetRef::Cell { rx, ry } => Some((rx, ry)),
             _ => None,
         };
-        let skip_move_to =
-            teleporter && self.unit_teleporter_arm(id, requested_cell, rules, frame_effects);
+        let skip_move_to = teleporter
+            && unit_teleporter_arm(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &self.trigger_runtime,
+                id,
+                requested_cell,
+                rules,
+                frame_effects,
+            );
         self.apply_stop_follow_ups(rules, frame_effects);
         unit_tunnel_arm(
             self.playfield_bounds(),
@@ -1515,7 +1661,33 @@ impl Simulation {
                             id,
                             rules,
                         );
-                        self.foot_null_destination(id, rules, frame_effects);
+                        foot_null_destination(
+                            self.playfield_bounds(),
+                            self.playfield_size_height(),
+                            self.object_placement_scope_depth(),
+                            &mut self.substrate,
+                            &mut self.interner,
+                            &self.terrain_objects,
+                            &self.session,
+                            &self.debug_tools,
+                            &mut self.scenario_rng,
+                            &self.fog,
+                            &self.house_alliances,
+                            &mut self.lifecycle_test_events,
+                            &mut self.sound_events,
+                            &self.team_script_vm,
+                            &self.houses,
+                            self.zone_grid.as_ref(),
+                            &self.path_grid,
+                            &self.resolved_terrain,
+                            &self.shared_cell_dummy,
+                            self.overlay_grid.as_ref(),
+                            &self.ares_firestorm,
+                            &self.trigger_runtime,
+                            id,
+                            rules,
+                            frame_effects,
+                        );
                         self.apply_stop_follow_ups(rules, frame_effects);
                         return true;
                     }
@@ -1568,9 +1740,24 @@ impl Simulation {
                 && self.resolved_terrain.is_some()
             {
                 super::navcom::publish_nav_com(actor, requested);
-                let accepted = self
-                    .jumpjet_move_to(id, coord.expect("captured destination +4C"), rules)
-                    .is_some();
+                let accepted = jumpjet_move_to(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &mut self.scenario_rng,
+                    &self.houses,
+                    self.zone_grid.as_ref(),
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    self.overlay_grid.as_ref(),
+                    self.session.binary_frame(),
+                    id,
+                    coord.expect("captured destination +4C"),
+                    rules,
+                )
+                .is_some();
                 Some(accepted)
             } else {
                 Some(false)
@@ -1870,137 +2057,180 @@ fn unit_destination_power_on(
     }
 }
 
-impl Simulation {
-    /// The Teleporter arm of Unit Assign_Destination
-    /// (`0x007423CD..0x007427C0`) for a `Teleporter=` type; any other receiver
-    /// is left alone. The Teleport
-    /// primary stays in charge only for a Cell destination holding no Unit
-    /// while radio slot 0 holds a `DockUnload=` building (any such cell, not
-    /// only the pad: oracle row `contact_other_cell`); in the dock chain that
-    /// is the refinery's MOVE_HERE to its pad. Every other destination, NULL
-    /// included, drives: a Drive piggybacks over whatever is active, after an
-    /// active piggyback that may end has ended
-    /// ([`locomotor_owner::begin_drive_for_teleporter`](super::locomotor_owner::begin_drive_for_teleporter),
-    /// `0x007425E6..0x0074277E`).
-    ///
-    /// Back to Teleport, a Drive piggyback ends when `Is_Ok_To_End` allows it
-    /// (`0x00742500..0x0074258A`). A Drive that cannot end yet is stopped, the
-    /// mission set to none with Enter queued and Techno+0x1F8 raised
-    /// (`0x0074258C..0x007425C6`); the FootClass::AI tail ends the stopped
-    /// Drive and the Enter redispatch's re-assign warps.
-    ///
-    /// Returns Foot+0x6AC, the can't-end branch's other byte: the Foot tail
-    /// keeps NavCom without a Move_To and clears it (`0x004D9607`). Both
-    /// tails the arm reaches consume it in the same call (`0x00742D0B`,
-    /// `0x00743161`), so VERA never stores it. Natively the WeaponsFactory
-    /// arm's returns ([`Self::unit_factory_exit_arm`], `0x00742E37`,
-    /// `0x0074317A`) would leave it set, but that needs radio slot 0 to hold
-    /// a building that is both `DockUnload=` and `WeaponsFactory=`, and no
-    /// retail BuildingType is.
-    ///
-    /// The arm needs the Chronosphere's warp latch (Techno+0x27C), a
-    /// Magnetron holding the owner (+0x2B0) and the Foot lifted byte
-    /// (+0x6AD) clear.
-    ///
-    /// The Drive install stashes the Teleport without a Stop, so a warp the
-    /// Teleport had armed waits until End_Piggyback hands it back: the
-    /// Teleport step runs only while Teleport is the active locomotor
-    /// (`teleport_movement::teleport_process_active`).
-    pub(crate) fn unit_teleporter_arm(
-        &mut self,
-        id: u64,
-        cell: Option<(u16, u16)>,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let Some(actor) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        if !teleporter_unit(&self.interner, actor, rules)
-            || actor.chrono_warp_latch()
-            || actor.lift.source().is_some()
-            || actor.lift.swap_active()
-        {
-            return false;
-        }
-        let Some(active) = actor.locomotor.as_ref().map(|loco| loco.active_kind()) else {
-            return false;
-        };
-        let dock_contact = actor
-            .seldom
-            .radio_contacts
-            .slot(0)
-            .and_then(|contact| self.substrate.entities.get(contact))
-            .filter(|contact| contact.category() == EntityCategory::Structure)
-            .and_then(|contact| entity_object_type(&self.interner, contact, rules))
-            .is_some_and(|object| object.dock_unload);
-        // 0x007424D7: CellClass::Get_Unit(0) on the ground object list.
-        let pad = dock_contact
-            && cell.is_some_and(|(x, y)| {
-                self.substrate
-                    .occupancy
-                    .first_category_on_layer(
-                        x,
-                        y,
-                        MovementLayer::Ground,
-                        EntityCategory::Unit,
-                        &self.substrate.entities,
-                    )
-                    .is_none()
-            });
-        let frame = self.session.binary_frame();
-        if pad {
-            if active == LocomotorKind::Teleport {
-                return false;
-            }
-            // 0x0074250E..0x0074258A: a piggyback that may end ends instead.
-            if try_end_piggyback(
-                &self.substrate.occupancy,
-                &mut self.substrate.entities,
-                &self.interner,
-                &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.session.binary_frame(),
-                id,
-                rules,
-            ) {
-                return false;
-            }
-            if let Err(cause) = self.locomotor_stop_moving(id, rules, frame_effects) {
-                log::warn!("Teleporter {id} could not stop: {cause}");
-            }
-            let Some(actor) = self.substrate.entities.get_mut(id) else {
-                return false;
-            };
-            actor.seldom.setter_force_reassign.raised = true;
-            let _ = self.substrate.mission_assign_exact(
-                id,
-                crate::sim::mission::MissionId::NONE,
-                frame,
-            );
-            let _ = mission_queue_exact(
-                &self.substrate.occupancy,
-                &mut self.substrate.entities,
-                &self.interner,
-                &self.houses,
-                self.resolved_terrain.as_ref(),
-                self.session.binary_frame(),
-                id,
-                crate::sim::mission::MissionId::from_known(MissionType::Enter),
-                0,
-                frame,
-                &crate::sim::mission::authority::LiveReadyInputProvider { rules },
-            );
-            return true;
-        }
-        if active != LocomotorKind::Drive
-            && let Some(actor) = self.substrate.entities.get_mut(id)
-        {
-            super::locomotor_owner::begin_drive_for_teleporter(actor, frame);
-        }
-        false
+/// The Teleporter arm of Unit Assign_Destination
+/// (`0x007423CD..0x007427C0`) for a `Teleporter=` type; any other receiver
+/// is left alone. The Teleport
+/// primary stays in charge only for a Cell destination holding no Unit
+/// while radio slot 0 holds a `DockUnload=` building (any such cell, not
+/// only the pad: oracle row `contact_other_cell`); in the dock chain that
+/// is the refinery's MOVE_HERE to its pad. Every other destination, NULL
+/// included, drives: a Drive piggybacks over whatever is active, after an
+/// active piggyback that may end has ended
+/// ([`locomotor_owner::begin_drive_for_teleporter`](super::locomotor_owner::begin_drive_for_teleporter),
+/// `0x007425E6..0x0074277E`).
+///
+/// Back to Teleport, a Drive piggyback ends when `Is_Ok_To_End` allows it
+/// (`0x00742500..0x0074258A`). A Drive that cannot end yet is stopped, the
+/// mission set to none with Enter queued and Techno+0x1F8 raised
+/// (`0x0074258C..0x007425C6`); the FootClass::AI tail ends the stopped
+/// Drive and the Enter redispatch's re-assign warps.
+///
+/// Returns Foot+0x6AC, the can't-end branch's other byte: the Foot tail
+/// keeps NavCom without a Move_To and clears it (`0x004D9607`). Both
+/// tails the arm reaches consume it in the same call (`0x00742D0B`,
+/// `0x00743161`), so VERA never stores it. Natively the WeaponsFactory
+/// arm's returns ([`Self::unit_factory_exit_arm`], `0x00742E37`,
+/// `0x0074317A`) would leave it set, but that needs radio slot 0 to hold
+/// a building that is both `DockUnload=` and `WeaponsFactory=`, and no
+/// retail BuildingType is.
+///
+/// The arm needs the Chronosphere's warp latch (Techno+0x27C), a
+/// Magnetron holding the owner (+0x2B0) and the Foot lifted byte
+/// (+0x6AD) clear.
+///
+/// The Drive install stashes the Teleport without a Stop, so a warp the
+/// Teleport had armed waits until End_Piggyback hands it back: the
+/// Teleport step runs only while Teleport is the active locomotor
+/// (`teleport_movement::teleport_process_active`).
+pub(crate) fn unit_teleporter_arm(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    triggers: &TriggerRuntime,
+    id: u64,
+    cell: Option<(u16, u16)>,
+    rules: &RuleSet,
+    frame_effects: &mut FrameEffects<'_>,
+) -> bool {
+    let Some(actor) = substrate.entities.get(id) else {
+        return false;
+    };
+    if !teleporter_unit(&*interner, actor, rules)
+        || actor.chrono_warp_latch()
+        || actor.lift.source().is_some()
+        || actor.lift.swap_active()
+    {
+        return false;
     }
+    let Some(active) = actor.locomotor.as_ref().map(|loco| loco.active_kind()) else {
+        return false;
+    };
+    let dock_contact = actor
+        .seldom
+        .radio_contacts
+        .slot(0)
+        .and_then(|contact| substrate.entities.get(contact))
+        .filter(|contact| contact.category() == EntityCategory::Structure)
+        .and_then(|contact| entity_object_type(&*interner, contact, rules))
+        .is_some_and(|object| object.dock_unload);
+    // 0x007424D7: CellClass::Get_Unit(0) on the ground object list.
+    let pad = dock_contact
+        && cell.is_some_and(|(x, y)| {
+            substrate
+                .occupancy
+                .first_category_on_layer(
+                    x,
+                    y,
+                    MovementLayer::Ground,
+                    EntityCategory::Unit,
+                    &substrate.entities,
+                )
+                .is_none()
+        });
+    let frame = session.binary_frame();
+    if pad {
+        if active == LocomotorKind::Teleport {
+            return false;
+        }
+        // 0x0074250E..0x0074258A: a piggyback that may end ends instead.
+        if try_end_piggyback(
+            &substrate.occupancy,
+            &mut substrate.entities,
+            &*interner,
+            houses,
+            resolved_terrain.as_ref(),
+            session.binary_frame(),
+            id,
+            rules,
+        ) {
+            return false;
+        }
+        if let Err(cause) = locomotor_stop_moving(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            rng,
+            fog,
+            alliances,
+            lifecycle_test_events,
+            sounds,
+            teams,
+            houses,
+            zone_grid,
+            path_grid_slot,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlays,
+            ares_firestorm,
+            triggers,
+            id,
+            rules,
+            frame_effects,
+        ) {
+            log::warn!("Teleporter {id} could not stop: {cause}");
+        }
+        let Some(actor) = substrate.entities.get_mut(id) else {
+            return false;
+        };
+        actor.seldom.setter_force_reassign.raised = true;
+        let _ = substrate.mission_assign_exact(id, crate::sim::mission::MissionId::NONE, frame);
+        let _ = mission_queue_exact(
+            &substrate.occupancy,
+            &mut substrate.entities,
+            &*interner,
+            houses,
+            resolved_terrain.as_ref(),
+            session.binary_frame(),
+            id,
+            crate::sim::mission::MissionId::from_known(MissionType::Enter),
+            0,
+            frame,
+            &crate::sim::mission::authority::LiveReadyInputProvider { rules },
+        );
+        return true;
+    }
+    if active != LocomotorKind::Drive
+        && let Some(actor) = substrate.entities.get_mut(id)
+    {
+        super::locomotor_owner::begin_drive_for_teleporter(actor, frame);
+    }
+    false
+}
 
+impl Simulation {
     /// Unit 0x741970(NULL, 1), the null destination of every Unit, as
     /// Find_Path's failure continuation (0x4D413A), the Process continuations
     /// and [`Self::assign_null_destination`] call it.
@@ -2011,11 +2241,11 @@ impl Simulation {
     ///   NavQueue and keeps NavCom.
     /// - 0x741E88: the live path word is cleared unless an Enter mission lacks
     ///   a radio contact; 0x7423BE clears NavQueue; 0x74314F enters Foot's
-    ///   null arm ([`Self::foot_null_destination`]), whose locomotor Stop
+    ///   null arm ([`crate::sim::movement::navcom::foot_null_destination`]), whose locomotor Stop
     ///   keeps a Drive/Ship head and re-targets a moving Jumpjet to the cell
     ///   under it.
     ///
-    /// - A `Teleporter=` type runs its arm first ([`Self::unit_teleporter_arm`]):
+    /// - A `Teleporter=` type runs its arm first ([`unit_teleporter_arm`]):
     ///   a NULL destination installs a Drive over the Teleport, which the
     ///   FootClass::AI tail ends again once it is stopped.
     /// - The BalloonHover arm runs ahead of all of these
@@ -2059,7 +2289,34 @@ impl Simulation {
             }
         }
         if teleporter {
-            let _ = self.unit_teleporter_arm(id, None, rules, frame_effects);
+            let _ = unit_teleporter_arm(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &self.trigger_runtime,
+                id,
+                None,
+                rules,
+                frame_effects,
+            );
             self.apply_stop_follow_ups(rules, frame_effects);
         }
         let Some(actor) = self.substrate.entities.get_mut(id) else {
@@ -2081,7 +2338,33 @@ impl Simulation {
             id,
             rules,
         );
-        self.foot_null_destination(id, rules, frame_effects);
+        foot_null_destination(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            &self.trigger_runtime,
+            id,
+            rules,
+            frame_effects,
+        );
         self.apply_stop_follow_ups(rules, frame_effects);
         true
     }

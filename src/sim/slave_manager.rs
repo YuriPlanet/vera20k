@@ -77,13 +77,16 @@
 
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::overlay_types::{OverlayTypeRegistry, TiberiumImageError};
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::TargetKind;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
@@ -92,6 +95,8 @@ use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::authority::queue_entity_mission_deferred;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::bump_crush;
+use crate::sim::movement::infantry_action::infantry_cheer;
+use crate::sim::movement::infantry_action::infantry_do_action;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
@@ -99,16 +104,22 @@ use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::projectile::ProjectileStore;
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::civilian_side_house;
 use crate::sim::world::entity_object_type;
+use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::terrain_cell_level;
 use crate::sim::world::unlimbo_class_entry;
@@ -1802,7 +1813,34 @@ impl Simulation {
             && !slave_is_full(&self.substrate.entities, &self.interner, slave, rules)
         {
             if doing != Some(DO_SHOVEL) {
-                self.slave_do_action(slave, DO_SHOVEL, rules, frame_effects);
+                slave_do_action(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.zone_grid.as_ref(),
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    self.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    &self.trigger_runtime,
+                    slave,
+                    DO_SHOVEL,
+                    rules,
+                    frame_effects,
+                );
                 self.apply_stop_follow_ups(rules, frame_effects);
             }
             // ftol(min(1.0, Storage - total)): one level while not full.
@@ -1825,23 +1863,99 @@ impl Simulation {
             }
             return Ok((harvest_rate, false));
         }
-        self.slave_do_action(slave, DO_READY, rules, frame_effects);
+        slave_do_action(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            &self.trigger_runtime,
+            slave,
+            DO_READY,
+            rules,
+            frame_effects,
+        );
         self.apply_stop_follow_ups(rules, frame_effects);
         Ok((1, true))
     }
+}
 
-    fn slave_do_action(
-        &mut self,
-        slave: u64,
-        action: i32,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
+fn slave_do_action(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    triggers: &TriggerRuntime,
+    slave: u64,
+    action: i32,
+    rules: &RuleSet,
+    frame_effects: &mut FrameEffects<'_>,
+) {
+    // Mission_Harvest (`0x00522E87`, `0x00522EEB`, `0x00522F90`)
+    // pushes force0. Cheer uses the shared Infantry virtual388 owner.
+    if let Err(cause) = infantry_do_action(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        rng,
+        fog,
+        alliances,
+        lifecycle_test_events,
+        sounds,
+        teams,
+        houses,
+        zone_grid,
+        path_grid_slot,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlays,
+        ares_firestorm,
+        triggers,
+        slave,
+        action,
+        false,
+        rules,
+        frame_effects,
     ) {
-        // Mission_Harvest (`0x00522E87`, `0x00522EEB`, `0x00522F90`)
-        // pushes force0. Cheer uses the shared Infantry virtual388 owner.
-        if let Err(cause) = self.infantry_do_action(slave, action, false, rules, frame_effects) {
-            log::debug!("slave {slave} Do_Action({action}): {cause}");
-        }
+        log::debug!("slave {slave} Do_Action({action}): {cause}");
     }
 }
 
@@ -2018,7 +2132,34 @@ impl Simulation {
             };
             self.change_owner_with_rules(slave, new_house, rules, registry, frame_effects);
             self.reset_orders_to_guard(slave, rules, frame_effects);
-            self.infantry_cheer(slave, true, rules, frame_effects);
+            infantry_cheer(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &mut self.scenario_rng,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                &self.trigger_runtime,
+                slave,
+                true,
+                rules,
+                frame_effects,
+            );
             self.apply_stop_follow_ups(rules, frame_effects);
             first_freed.get_or_insert(slave);
         }

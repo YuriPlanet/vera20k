@@ -16,6 +16,7 @@ use super::movement_tick::FootPathRequest;
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::locomotor_type::{LocomotorKind, MovementZone};
 use crate::rules::mission_data::MissionType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
@@ -36,10 +37,12 @@ use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
 use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::movement::navcom::locomotor_stop_moving;
 use crate::sim::movement::path_batch::answered_recursion;
 use crate::sim::movement::path_batch::empty_entry_facts;
 use crate::sim::movement::path_batch::entry_facts;
 use crate::sim::movement::path_batch::take_batched_search;
+use crate::sim::movement::walk_path::infantry_stop_driver;
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
@@ -47,11 +50,13 @@ use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::zone_hierarchy::ThreatPrecheckMemo;
 use crate::sim::pathfinding::zone_map::{ZoneGrid, ZoneQueryCell};
 use crate::sim::pathfinding::{CODE2_CHAIN_MAX_HOPS, TrainSearchPose};
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::team_script_vm::member_team_is_moving_outside_playfield;
 use crate::sim::team_script_vm::team_stray;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::FrameChannel;
@@ -63,6 +68,7 @@ use crate::sim::world::cell_objects;
 use crate::sim::world::foot_can_enter;
 use crate::sim::world::foot_entry_receiver;
 use crate::sim::world::gated::DebugTools;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::house_return_cell;
 use crate::sim::world::map_size_diamond;
 use crate::sim::world::owner_is_human;
@@ -681,7 +687,33 @@ impl Simulation {
                     .navigation
                     .path_runtime_mut()
                     .start_movement(frame, rules.general.path_delay_ticks());
-                let answer = self.foot_stop_driver(id, rules, frame_effects);
+                let answer = foot_stop_driver(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.zone_grid.as_ref(),
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    self.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    &self.trigger_runtime,
+                    id,
+                    rules,
+                    frame_effects,
+                );
                 self.apply_stop_follow_ups(rules, frame_effects);
                 answer?;
                 self.finish_find_path_failure(id, goal, rules, registry, frame_effects)?;
@@ -695,29 +727,143 @@ impl Simulation {
     /// 0x0051DAF0 performs Do_Action and the current-cell answer before Foot
     /// 0x4D55C0; the Unit's and the Aircraft's slot IS 0x4D55C0, which only
     /// calls the active locomotor's Stop_Moving (+0x48,
-    /// [`Self::locomotor_stop_moving`]).
+    /// [`crate::sim::movement::navcom::locomotor_stop_moving`]).
+    #[cfg(test)]
     pub(crate) fn foot_stop_driver(
         &mut self,
         id: u64,
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), String> {
-        let actor = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("retired Foot Stop_Driver receiver")?;
-        match actor.category() {
-            EntityCategory::Infantry => self.infantry_stop_driver(id, rules, frame_effects),
-            EntityCategory::Unit | EntityCategory::Aircraft => {
-                self.locomotor_stop_moving(id, rules, frame_effects)
-            }
-            EntityCategory::Structure => {
-                Err("Foot +0x500 receiver for this class is not represented".into())
-            }
+        foot_stop_driver(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            &self.trigger_runtime,
+            id,
+            rules,
+            frame_effects,
+        )
+    }
+}
+
+/// Shared virtual `+0x500` receiver, called by FindPath4D4044,
+/// Infantry FireAt and first-Limbo4DB2FB. Infantry
+/// 0x0051DAF0 performs Do_Action and the current-cell answer before Foot
+/// 0x4D55C0; the Unit's and the Aircraft's slot IS 0x4D55C0, which only
+/// calls the active locomotor's Stop_Moving (+0x48,
+/// [`crate::sim::movement::navcom::locomotor_stop_moving`]).
+pub(crate) fn foot_stop_driver(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid_slot: &Option<std::sync::Arc<crate::sim::pathfinding::PathGrid>>,
+    resolved_terrain: &Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    triggers: &TriggerRuntime,
+    id: u64,
+    rules: &RuleSet,
+    frame_effects: &mut FrameEffects<'_>,
+) -> Result<(), String> {
+    let actor = substrate
+        .entities
+        .get(id)
+        .ok_or("retired Foot Stop_Driver receiver")?;
+    match actor.category() {
+        EntityCategory::Infantry => infantry_stop_driver(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            rng,
+            fog,
+            alliances,
+            lifecycle_test_events,
+            sounds,
+            teams,
+            houses,
+            zone_grid,
+            path_grid_slot,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlays,
+            ares_firestorm,
+            triggers,
+            id,
+            rules,
+            frame_effects,
+        ),
+        EntityCategory::Unit | EntityCategory::Aircraft => locomotor_stop_moving(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            rng,
+            fog,
+            alliances,
+            lifecycle_test_events,
+            sounds,
+            teams,
+            houses,
+            zone_grid,
+            path_grid_slot,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlays,
+            ares_firestorm,
+            triggers,
+            id,
+            rules,
+            frame_effects,
+        ),
+        EntityCategory::Structure => {
+            Err("Foot +0x500 receiver for this class is not represented".into())
         }
     }
+}
 
+impl Simulation {
     /// Mark0, the core search, Mark1 and the +640 rewrite; a found route is
     /// installed with its 0x4D4003 reference cell. Search refusals return
     /// through the inner `Err`; an unavailable PathGrid stops the frame.

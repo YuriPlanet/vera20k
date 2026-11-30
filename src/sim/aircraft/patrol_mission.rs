@@ -23,6 +23,7 @@ use crate::sim::components::NavTargetRef;
 use crate::sim::mission::authority::OverridePacket;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::{motion_query, nav_target_coordinate};
+use crate::sim::world::aircraft_locomotor_move_to;
 use crate::sim::world::aircraft_nav_cell_free;
 use crate::sim::world::{ObjectAiCtx, Simulation};
 
@@ -208,8 +209,24 @@ impl PatrolHost for WorldPatrol<'_> {
             Some((self.rules, &self.sim.interner)),
         )
         .expect("live Patrol NavCom coordinate");
-        self.sim
-            .aircraft_locomotor_move_to(self.id, coord, self.rules);
+        aircraft_locomotor_move_to(
+            self.sim.playfield_bounds(),
+            self.sim.playfield_size_height(),
+            &mut self.sim.substrate,
+            &mut self.sim.interner,
+            &self.sim.terrain_objects,
+            &self.sim.session,
+            &mut self.sim.scenario_rng,
+            &mut self.sim.sound_events,
+            &self.sim.houses,
+            self.sim.zone_grid.as_ref(),
+            &self.sim.path_grid,
+            &self.sim.resolved_terrain,
+            self.sim.overlay_grid.as_ref(),
+            self.id,
+            coord,
+            self.rules,
+        );
     }
 
     fn ammo(&self) -> i32 {

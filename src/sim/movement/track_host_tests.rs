@@ -3,6 +3,7 @@ use crate::sim::movement::{DriveLocomotionRuntime, ShipLocomotionRuntime};
 use crate::util::save_codec;
 
 use crate::sim::mission::authority::mission_ready_to_commence;
+use crate::sim::movement::navcom::locomotor_stop_moving;
 use crate::sim::world::house_return_cell;
 use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::rng_state;
@@ -3973,8 +3974,34 @@ fn train_stop_reaches_the_linked_car_only_with_a_committed_head() {
         loco.store_track_head(TrackFamily::Drive, Some(car_head));
         loco.store_track_destination(TrackFamily::Drive, Some(dest));
         sim.substrate.entities.insert(car);
-        sim.locomotor_stop_moving(1, &retail.rules, &mut FrameEffects::default())
-            .unwrap();
+        locomotor_stop_moving(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            &sim.trigger_runtime,
+            1,
+            &retail.rules,
+            &mut FrameEffects::default(),
+        )
+        .unwrap();
         let loco = sim
             .substrate
             .entities

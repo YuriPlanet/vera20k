@@ -29,6 +29,7 @@ use crate::sim::world::aircraft_fire_location::aircraft_cell_free_for_landing;
 use crate::sim::world::aircraft_fire_location::aircraft_nav_claims;
 use crate::sim::world::aircraft_fire_location::fire_location_center;
 use crate::sim::world::fly_landing::foot_land_zone_clear;
+use crate::sim::world::fly_orders::aircraft_locomotor_move_to;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 
 #[cfg(test)] // shared by test groups
@@ -421,8 +422,24 @@ impl move_mission::MoveHost for WorldMove<'_> {
             Some((self.rules, &self.sim.interner)),
         )
         .expect("live aircraft NavCom coordinate");
-        self.sim
-            .aircraft_locomotor_move_to(self.id, coord, self.rules);
+        aircraft_locomotor_move_to(
+            self.sim.playfield_bounds(),
+            self.sim.playfield_size_height(),
+            &mut self.sim.substrate,
+            &mut self.sim.interner,
+            &self.sim.terrain_objects,
+            &self.sim.session,
+            &mut self.sim.scenario_rng,
+            &mut self.sim.sound_events,
+            &self.sim.houses,
+            self.sim.zone_grid.as_ref(),
+            &self.sim.path_grid,
+            &self.sim.resolved_terrain,
+            self.sim.overlay_grid.as_ref(),
+            self.id,
+            coord,
+            self.rules,
+        );
     }
 
     fn is_moving(&mut self) -> bool {
@@ -558,8 +575,24 @@ impl crate::sim::aircraft::carryall::CarryallMoveHost for WorldMove<'_> {
             nav,
         )
         .expect("live aircraft NavCom coordinate");
-        self.sim
-            .aircraft_locomotor_move_to(self.id, coord, self.rules);
+        aircraft_locomotor_move_to(
+            self.sim.playfield_bounds(),
+            self.sim.playfield_size_height(),
+            &mut self.sim.substrate,
+            &mut self.sim.interner,
+            &self.sim.terrain_objects,
+            &self.sim.session,
+            &mut self.sim.scenario_rng,
+            &mut self.sim.sound_events,
+            &self.sim.houses,
+            self.sim.zone_grid.as_ref(),
+            &self.sim.path_grid,
+            &self.sim.resolved_terrain,
+            self.sim.overlay_grid.as_ref(),
+            self.id,
+            coord,
+            self.rules,
+        );
     }
 
     fn land_zone_clear(&mut self) -> bool {
