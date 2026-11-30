@@ -913,6 +913,15 @@ impl MinimapRenderer {
         self.radar_events.remember_event_cell(cell);
     }
 
+    /// The newest live attack event's cell ([`ClientRadarEvents::newest_attack_cell`]).
+    #[cfg_attr(
+        not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
+        expect(dead_code, reason = "only the browser touch HUD reads it")
+    )]
+    pub(crate) fn newest_attack_cell(&self) -> Option<(u16, u16)> {
+        self.radar_events.newest_attack_cell()
+    }
+
     /// Spacebar review of the eight most recent accepted event cells.
     pub(crate) fn cycle_radar_event(
         &mut self,

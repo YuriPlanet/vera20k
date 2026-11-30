@@ -373,3 +373,63 @@ visible if storage failed. A hosting website may instead return to its own
 lobby once storage completes. Reloading closes the mounted retail files. Browser audio
 pumping pauses on engine exit; stopping winit alone would leave WebAudio alive.
 Desktop startup, scores, process exit codes and result-file writes are unchanged.
+
+## Touch HUD (experiment)
+
+A page can draw its own touch interface over the canvas on a phone or tablet,
+in place of the sidebar and the command bar. The engine offers four calls:
+
+- `set_touch_hud(on)` before `start_spawn`/`start_game`: the match plays with
+  only the radar, floating at the top left, over a full-screen battlefield and
+  without the command bar. A lone finger's drag draws the select box; two
+  fingers pan the camera, as does the overlay's stick (`pan`).
+- `touch_hud_state()`: what the overlay shows, a JSON string refreshed about
+  every 150 ms; empty while the HUD is off. Every object has `v` (1) and
+  `inGame`. In a match it also has `credits`, `power` (`out`, `drain`, `low`),
+  `observer`, `tabs` (four `{active, disabled}`: Building, Defense, Infantry,
+  Vehicle), `items` (every buildable entry of all four strips: `tab`, `id`,
+  `name`, `cost`, `progress` 0 to 1, `ready`, `hold`, `building`, `queued`,
+  `enabled`), `supers` (`section`, `name`, `ready`,
+  `progress`, `online`, `armed`), `selection` (`id`, `name`,
+  `count` per type), `groups` (the sizes of teams 1 to 5),
+  `attackMove`, `forceFire`, `orderLock` (`attackMove`, `forceFire` or null),
+  `aim` (`building` or `super` while one is aimed, else null), `building`
+  (`id`, `name`, `factory`: the one selected own building), `info` (`id`,
+  `type`, `name`, `hp`, `max`, `mine`, `building`, `cost`: what a long press
+  showed, while it lives), `alert` (where the newest base or harvester attack
+  the radar still shows is, as `[x, y]` fractions of the canvas, off it when
+  below 0 or above 1), `repair`, `sell`, and `radar` (the radar's map
+  picture as `[x, y, w, h]` fractions of the canvas). Each `selection` entry
+  also has `hp` (its average health, 0 to 1), `building` and `deploy`.
+  `menu` is true while the in-game menu is open: the overlay steps aside, and
+  touches play as plain taps on it.
+- `touch_hud_picture(id)`: a cameo for a production card or a superweapon
+  (`items[].id`, `supers[].section`), as `{width, height, data}` with RGBA
+  bytes; `null` while the engine draws it (ask again on a later frame),
+  `undefined` when there is none.
+- `touch_hud_command(json)`: one press. `c` names it: `tab` (`tab` 0 to 3),
+  `cameo` (`id`, optional `right` for hold/cancel),
+  `super` (`section`), `order` (`order`: `attackMove`, `forceFire`, `guard`,
+  `deploy`, `scatter`, `stop`, `follow` or `formation`; `attackMove` and `forceFire` take `lock` to
+  stay armed after each order until pressed again), `confirm` and `cancelAim`
+  (place or fire what is aimed, or stop aiming), `closeInfo`, `selectAllType`
+  (`id`), `selectObject` (`id`), `building` (`action`: `repair`, `sell` or
+  `primary`, on the one selected own building), `combat` (optional `kind`:
+  `infantry`, `vehicle` or `aircraft`), `group` (`n`,
+  optional `assign`),
+  `selectType` (`id`), `deselect`, `base`, `event`,
+  `menu`, `chat` (`text`: a whole line, sent as the chat edit and
+  Enter send it), `repair`, `sell` and `pan`
+  (`dx`, `dy`: move the camera by that many CSS pixels of the screen, sent
+  each frame a stick is held). Each goes through the input the sidebar, the
+  command bar or its key uses.
+
+With the HUD on, a finger on the battlefield plays it this way: a tap clicks,
+two taps on an own unit type select every one of them on the screen, a drag
+draws the select box, two fingers pan and pinch, and a long press shows what is under it (`info`) or, on empty
+ground, starts the select box. While a building or a superweapon is aimed
+(`aim`), the aim starts at the middle of the screen, a tap only moves it and
+`confirm` places or fires. Without the HUD none of this applies.
+
+A page checks that the calls exist and that `v` is one it knows before
+it shows its overlay.

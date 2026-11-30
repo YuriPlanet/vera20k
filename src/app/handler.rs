@@ -245,10 +245,16 @@ impl App {
     ) -> crate::ui::main_menu_dialogs::options::ZoomGeometry {
         use crate::ui::main_menu_dialogs::options::{FrameShape, ZoomGeometry};
         let (width, height) = (gpu.config.width, gpu.config.height);
+        // The browser's touch HUD lays its overlay over the whole window, so
+        // its battlefield fills the window too: never the 4:3 frame's bars.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let original_shape = profile.original_shape && !crate::app::mobile_hud::active();
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        let original_shape = profile.original_shape;
         let (percent, shape) = if platform.capture_client_size.is_some() {
             let zoom = platform.capture_presentation.zoom;
             (zoom.percent(width, height), FrameShape::Window)
-        } else if profile.original_shape {
+        } else if original_shape {
             (profile.zoom.percent(width, height), FrameShape::Original)
         } else {
             (profile.zoom.percent(width, height), FrameShape::Window)
@@ -1841,6 +1847,11 @@ impl ApplicationHandler for App {
                 }
                 let in_game = state.frontend.screen == GameScreen::InGame;
                 let scale = state.platform.window.scale_factor();
+                #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+                if matches!(touch.phase, winit::event::TouchPhase::Started) {
+                    let hud = crate::app::mobile_hud::gestures(state);
+                    state.match_state.input.touch_mapper.set_touch_hud(hud);
+                }
                 let output = state.match_state.input.touch_mapper.translate(
                     touch,
                     Instant::now(),
@@ -1887,9 +1898,38 @@ impl ApplicationHandler for App {
                 {
                     pan_touch_camera(&mut state.match_state.input, dx, dy);
                 }
+                // The browser touch HUD aims a building or a superweapon
+                // with taps and fires from its own button.
+                #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+                let output = crate::app::mobile_hud::aim_touch(state, output);
+                #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+                let (held, tapped) = (output.held, output.tapped);
                 self.dispatching_touch = true;
                 for event in output.events.into_iter().flatten() {
                     self.window_event(event_loop, _id, event);
+                }
+                // The touch HUD's long press shows what is under the finger
+                // or draws the select box; its taps pair into double taps.
+                #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+                if (held || tapped)
+                    && let Some(state) = self.state.as_mut()
+                {
+                    if held {
+                        if crate::app::mobile_hud::long_press(state) {
+                            state.match_state.input.touch_mapper.end_held();
+                        } else {
+                            let events = state
+                                .match_state
+                                .input
+                                .touch_mapper
+                                .begin_held_box(touch.device_id);
+                            for event in events.into_iter().flatten() {
+                                self.window_event(event_loop, _id, event);
+                            }
+                        }
+                    } else {
+                        crate::app::mobile_hud::tapped(state);
+                    }
                 }
                 self.dispatching_touch = false;
                 return;

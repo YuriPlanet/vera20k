@@ -268,6 +268,11 @@ pub(crate) fn sidebar_frame_for(
     width: u32,
     height: u32,
 ) -> crate::ui::sidebar::SidebarFrame {
+    // The browser touch HUD sizes its radar to the page's overlay.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    if let Some(percent) = crate::app::mobile_hud::sidebar_percent(platform, width) {
+        return crate::ui::sidebar::SidebarFrame::for_layout(width, height, percent, spec);
+    }
     let size = persistence.sidebar_size(platform.capture_choices());
     // The side's layout decides how wide the column is and where it and
     // the bar sit.
