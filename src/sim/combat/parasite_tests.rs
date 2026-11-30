@@ -12,8 +12,6 @@ use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::world::Simulation;
 use crate::sim::world::foot_can_enter;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::lifecycle::remove_entity_occupancy;
 use crate::sim::world::path_grid_snapshot;
 
 const RULES: &str = "\
@@ -1321,20 +1319,7 @@ fn a_dog_released_on_a_bridge_deck_stays_on_the_deck() {
     // Both stand on a deck four levels up.
     let deck = 4 * crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
     for id in [dog, gi] {
-        remove_entity_occupancy(
-            arena.sim.playfield_bounds(),
-            &mut arena.sim.substrate,
-            &arena.sim.interner,
-            &arena.sim.session,
-            &mut arena.sim.lifecycle_test_events,
-            &mut arena.sim.zone_grid,
-            &mut arena.sim.path_grid,
-            &mut arena.sim.structure_navigation_cells,
-            &mut arena.sim.resolved_terrain,
-            arena.sim.bridge_state.as_ref(),
-            &mut arena.sim.overlay_grid,
-            id,
-        );
+        arena.sim.remove_entity_occupancy(id);
         let entity = arena.sim.substrate.entities.get_mut(id).unwrap();
         entity.set_on_bridge(true);
         entity.position.set_z_for_test(4);

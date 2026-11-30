@@ -5,8 +5,6 @@ use crate::rules::art_data::ArtRegistry;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::world::intern_rule_type_ids;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::lifecycle::remove_entity_occupancy;
 use crate::util::native_x87::NativeF64Bits;
 
 const VERSES_ZERO: &str = "Verses=0%,0%,0%,0%,0%,0%,0%,0%,0%,0%,0%";
@@ -1281,20 +1279,7 @@ fn around_target_uses_the_live_target_position() {
         1.0,
     );
     let victim = scene.victims[0];
-    remove_entity_occupancy(
-        scene.world.playfield_bounds(),
-        &mut scene.world.substrate,
-        &scene.world.interner,
-        &scene.world.session,
-        &mut scene.world.lifecycle_test_events,
-        &mut scene.world.zone_grid,
-        &mut scene.world.path_grid,
-        &mut scene.world.structure_navigation_cells,
-        &mut scene.world.resolved_terrain,
-        scene.world.bridge_state.as_ref(),
-        &mut scene.world.overlay_grid,
-        victim,
-    );
+    scene.world.remove_entity_occupancy(victim);
     scene
         .world
         .substrate
@@ -1346,20 +1331,7 @@ fn split_cell_content_uses_the_bridge_deck_list() {
         .get_mut(victim)
         .unwrap()
         .set_on_bridge(true);
-    remove_entity_occupancy(
-        scene.world.playfield_bounds(),
-        &mut scene.world.substrate,
-        &scene.world.interner,
-        &scene.world.session,
-        &mut scene.world.lifecycle_test_events,
-        &mut scene.world.zone_grid,
-        &mut scene.world.path_grid,
-        &mut scene.world.structure_navigation_cells,
-        &mut scene.world.resolved_terrain,
-        scene.world.bridge_state.as_ref(),
-        &mut scene.world.overlay_grid,
-        victim,
-    );
+    scene.world.remove_entity_occupancy(victim);
     scene.world.add_entity_occupancy(victim);
     scene
         .world

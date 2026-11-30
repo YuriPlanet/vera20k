@@ -8,8 +8,6 @@ use crate::sim::movement::foot_navigation_coordinate;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::passenger::{PassengerCargo, PassengerRole};
 use crate::sim::snapshot::GameSnapshot;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::lifecycle::remove_entity_occupancy;
 use crate::sim::world::sim_state_access::retain_process_state_for_load;
 use crate::util::fixed_math::SimFixed;
 
@@ -91,20 +89,7 @@ fn fixture(row: &serde_json::Value) -> (Simulation, RuleSet) {
         ),
         RevealOutcome::Revealed { .. }
     ));
-    remove_entity_occupancy(
-        sim.playfield_bounds(),
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.session,
-        &mut sim.lifecycle_test_events,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        sim.bridge_state.as_ref(),
-        &mut sim.overlay_grid,
-        1,
-    );
+    sim.remove_entity_occupancy(1);
     if flag("loaded") {
         assert_eq!(sim.substrate.allocate_stable_id(), 2);
         insert_entity(&mut sim, 2, EntityCategory::Infantry);
@@ -575,20 +560,7 @@ fn destination_fixture(row: &serde_json::Value) -> (Simulation, RuleSet) {
         "landable": input["landable"].as_bool().unwrap_or(true),
     }});
     let (mut sim, rules) = fixture(&height_row);
-    remove_entity_occupancy(
-        sim.playfield_bounds(),
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.session,
-        &mut sim.lifecycle_test_events,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        sim.bridge_state.as_ref(),
-        &mut sim.overlay_grid,
-        1,
-    );
+    sim.remove_entity_occupancy(1);
     install_common_raw_terrain(&mut sim, 128, 128, 0, None);
     let target_cell = sim
         .resolved_terrain
@@ -747,20 +719,7 @@ fn fly_retained_destination_drives_subcell_arrival_after_save_and_restore() {
         .unwrap();
     let (mut sim, rules) = destination_fixture(&row);
     assert!(issue_coordinate(&mut sim, &rules, [16519, 16523, 333]));
-    remove_entity_occupancy(
-        sim.playfield_bounds(),
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.session,
-        &mut sim.lifecycle_test_events,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        sim.bridge_state.as_ref(),
-        &mut sim.overlay_grid,
-        1,
-    );
+    sim.remove_entity_occupancy(1);
     let entity = sim.substrate.entities.get_mut(1).unwrap();
     entity.position.set_rx_for_test(64);
     entity.position.set_ry_for_test(64);
@@ -983,20 +942,7 @@ fn fly_takeoff_phase_matches_native_display_reordering_and_gates() {
     for row in rows {
         let (mut sim, rules) = takeoff_fixture(&row);
         if !row["input"]["marked"].as_bool().unwrap_or(false) {
-            remove_entity_occupancy(
-                sim.playfield_bounds(),
-                &mut sim.substrate,
-                &sim.interner,
-                &sim.session,
-                &mut sim.lifecycle_test_events,
-                &mut sim.zone_grid,
-                &mut sim.path_grid,
-                &mut sim.structure_navigation_cells,
-                &mut sim.resolved_terrain,
-                sim.bridge_state.as_ref(),
-                &mut sim.overlay_grid,
-                1,
-            );
+            sim.remove_entity_occupancy(1);
         }
         let peer = sim.substrate.allocate_stable_id();
         insert_entity(&mut sim, peer, EntityCategory::Aircraft);
@@ -1534,20 +1480,7 @@ fn fly_paid_step_matches_native_math_and_production_type_speed() {
         let (mut sim, rules) = fixture(&serde_json::json!({"input": {
             "z":current[2], "target":current[2], "speed":integer("ini_speed"),
         }}));
-        remove_entity_occupancy(
-            sim.playfield_bounds(),
-            &mut sim.substrate,
-            &sim.interner,
-            &sim.session,
-            &mut sim.lifecycle_test_events,
-            &mut sim.zone_grid,
-            &mut sim.path_grid,
-            &mut sim.structure_navigation_cells,
-            &mut sim.resolved_terrain,
-            sim.bridge_state.as_ref(),
-            &mut sim.overlay_grid,
-            1,
-        );
+        sim.remove_entity_occupancy(1);
         let entity = sim.substrate.entities.get_mut(1).unwrap();
         entity.position.set_rx_for_test((current[0] / 256) as u16);
         entity.position.set_ry_for_test((current[1] / 256) as u16);

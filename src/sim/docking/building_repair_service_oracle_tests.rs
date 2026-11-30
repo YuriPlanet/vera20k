@@ -27,8 +27,6 @@ use crate::sim::radio::{self, RadioMessage, RadioPayload};
 use crate::sim::rng::SimRng;
 use crate::sim::stage::StageClass;
 use crate::sim::timer::CdTimer;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::lifecycle::remove_entity_occupancy;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
 #[cfg(any(test, feature = "test-support"))]
@@ -430,35 +428,9 @@ fn scene(golden: &Value, row: &Value) -> Scene {
         // The native waiter scene has admitted fields but only the depot
         // is CellPUT-marked. Remove constructor-added tank/placeholder lists
         // through Mark's existing owner before supplying their exact poses.
-        remove_entity_occupancy(
-            sim.playfield_bounds(),
-            &mut sim.substrate,
-            &sim.interner,
-            &sim.session,
-            &mut sim.lifecycle_test_events,
-            &mut sim.zone_grid,
-            &mut sim.path_grid,
-            &mut sim.structure_navigation_cells,
-            &mut sim.resolved_terrain,
-            sim.bridge_state.as_ref(),
-            &mut sim.overlay_grid,
-            tank,
-        );
+        sim.remove_entity_occupancy(tank);
         if let Some(other) = other {
-            remove_entity_occupancy(
-                sim.playfield_bounds(),
-                &mut sim.substrate,
-                &sim.interner,
-                &sim.session,
-                &mut sim.lifecycle_test_events,
-                &mut sim.zone_grid,
-                &mut sim.path_grid,
-                &mut sim.structure_navigation_cells,
-                &mut sim.resolved_terrain,
-                sim.bridge_state.as_ref(),
-                &mut sim.overlay_grid,
-                other,
-            );
+            sim.remove_entity_occupancy(other);
             if before["building_contacts"][0] == "other" {
                 sim.substrate
                     .entities

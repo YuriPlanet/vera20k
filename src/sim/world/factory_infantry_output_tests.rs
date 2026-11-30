@@ -27,8 +27,6 @@ use crate::sim::combat::TargetKind;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::components::NavTargetRef;
 use crate::sim::house_state::{HouseDifficulty, HouseState};
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::movement::foot_mark::foot_mark_remove_for_test;
 use crate::sim::movement::ground_pose;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::production::ProductionCategory;
@@ -257,20 +255,7 @@ fn ground_command_fixture(
         .expect("observed retail actor enters the supplied original clear ground");
     // Retain the observed subcell Location without leaving a competing raw
     // occupation projection. These setup calls are outside the comparison.
-    assert!(foot_mark_remove_for_test(
-        sim.playfield_bounds(),
-        &mut sim.substrate,
-        &sim.interner,
-        &mut sim.lifecycle_test_events,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        &mut sim.overlay_grid,
-        id,
-        &rules,
-        Some(&registry)
-    ));
+    assert!(sim.foot_mark_remove_for_test(id, &rules, Some(&registry)));
     ground_pose::foot_set_location(
         &mut sim.substrate.entities,
         id,

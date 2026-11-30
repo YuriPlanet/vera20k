@@ -11,8 +11,6 @@ use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::rng::SimRng;
 use crate::sim::world::cell_content::next_cell_object;
 use crate::sim::world::crash::aircraft_crash_smoke;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::lifecycle::remove_entity_occupancy;
 use crate::sim::world::object_entry::aircraft_can_enter;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
@@ -284,20 +282,7 @@ fn aircraft_lift_notice_damage_matches_original_controls() {
             corpus["inputs"]["types"]["ORCA"]["strength"]
         );
         let lifted = input["lifted"].as_bool().unwrap();
-        remove_entity_occupancy(
-            sim.playfield_bounds(),
-            &mut sim.substrate,
-            &sim.interner,
-            &sim.session,
-            &mut sim.lifecycle_test_events,
-            &mut sim.zone_grid,
-            &mut sim.path_grid,
-            &mut sim.structure_navigation_cells,
-            &mut sim.resolved_terrain,
-            sim.bridge_state.as_ref(),
-            &mut sim.overlay_grid,
-            falling,
-        );
+        sim.remove_entity_occupancy(falling);
         let entity = sim.substrate.entities.get_mut(falling).unwrap();
         entity
             .health
@@ -415,20 +400,7 @@ fn aircraft_drop_landing_uses_original_wheel_controls() {
             ),
             row["can_enter_cell"]
         );
-        remove_entity_occupancy(
-            sim.playfield_bounds(),
-            &mut sim.substrate,
-            &sim.interner,
-            &sim.session,
-            &mut sim.lifecycle_test_events,
-            &mut sim.zone_grid,
-            &mut sim.path_grid,
-            &mut sim.structure_navigation_cells,
-            &mut sim.resolved_terrain,
-            sim.bridge_state.as_ref(),
-            &mut sim.overlay_grid,
-            falling,
-        );
+        sim.remove_entity_occupancy(falling);
         let frame = sim.session.binary_frame();
         let entity = sim.substrate.entities.get_mut(falling).unwrap();
         entity.position.set_exact_z_leptons_for_test(Some(5));
@@ -936,20 +908,7 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
         ),
         RevealOutcome::Revealed { .. }
     ));
-    remove_entity_occupancy(
-        sim.playfield_bounds(),
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.session,
-        &mut sim.lifecycle_test_events,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        sim.bridge_state.as_ref(),
-        &mut sim.overlay_grid,
-        1,
-    );
+    sim.remove_entity_occupancy(1);
     let xyz = input["xyz"].as_array().map_or([START, START, 1500], |a| {
         [0, 1, 2].map(|i| a[i].as_i64().unwrap() as i32)
     });
@@ -1724,20 +1683,7 @@ fn jumpjet_fixture_with_art(balloon: bool, art: &str) -> (Simulation, RuleSet, u
         0,
     ));
     reveal(&mut sim, 1, 52, 52);
-    remove_entity_occupancy(
-        sim.playfield_bounds(),
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.session,
-        &mut sim.lifecycle_test_events,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        sim.bridge_state.as_ref(),
-        &mut sim.overlay_grid,
-        1,
-    );
+    sim.remove_entity_occupancy(1);
     {
         let entity = sim.substrate.entities.get_mut(1).unwrap();
         entity.health.set_for_test(300);

@@ -6,8 +6,6 @@ use super::*;
 use crate::sim::native_identity::native_identity_cursor;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::lifecycle::clear_lifecycle_test_events_for_test;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::lifecycle::remove_entity_occupancy;
 use crate::sim::world::sim_combat_commit::prepare_fired_wave;
 use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_object_admission::admit_wave;
@@ -1012,20 +1010,7 @@ fn sonic_cell_fire_wave_damage_selects_level_two_bridge_plane() {
         .spawn_object("TARGET", "Russians", 2, 0, 0, &rules)
         .expect("bridge receiver");
     for id in [dolphin_id, receiver_id] {
-        remove_entity_occupancy(
-            sim.playfield_bounds(),
-            &mut sim.substrate,
-            &sim.interner,
-            &sim.session,
-            &mut sim.lifecycle_test_events,
-            &mut sim.zone_grid,
-            &mut sim.path_grid,
-            &mut sim.structure_navigation_cells,
-            &mut sim.resolved_terrain,
-            sim.bridge_state.as_ref(),
-            &mut sim.overlay_grid,
-            id,
-        );
+        sim.remove_entity_occupancy(id);
         let entity = sim.substrate.entities.get_mut(id).expect("live entity");
         entity.set_on_bridge(true);
         // This fixture relocates spawned ground objects onto the deck. The

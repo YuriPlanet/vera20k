@@ -5,8 +5,6 @@
 use super::*;
 #[cfg(debug_assertions)]
 use crate::sim::world::debug_assert_lifecycle_consistent;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::lifecycle::remove_entity_occupancy;
 use crate::sim::world::rebuild_logic_membership;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::set_logic_order_for_test;
@@ -656,20 +654,7 @@ fn saveload_occupancy_list_order_survives_reentry() {
         sim.add_entity_occupancy(id);
     }
     *sim.interner = crate::sim::intern::test_interner();
-    remove_entity_occupancy(
-        sim.playfield_bounds(),
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.session,
-        &mut sim.lifecycle_test_events,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        sim.bridge_state.as_ref(),
-        &mut sim.overlay_grid,
-        1,
-    );
+    sim.remove_entity_occupancy(1);
     sim.add_entity_occupancy(1);
     let list = |sim: &Simulation| -> Vec<u64> {
         sim.substrate
@@ -690,20 +675,7 @@ fn saveload_occupancy_list_order_survives_reentry() {
     restored.restore_after_snapshot_load().unwrap();
     assert_eq!(list(&restored), vec![1, 3, 2]);
     assert_eq!(restored.state_hash(), hash);
-    remove_entity_occupancy(
-        restored.playfield_bounds(),
-        &mut restored.substrate,
-        &restored.interner,
-        &restored.session,
-        &mut restored.lifecycle_test_events,
-        &mut restored.zone_grid,
-        &mut restored.path_grid,
-        &mut restored.structure_navigation_cells,
-        &mut restored.resolved_terrain,
-        restored.bridge_state.as_ref(),
-        &mut restored.overlay_grid,
-        3,
-    );
+    restored.remove_entity_occupancy(3);
     assert_eq!(list(&restored), vec![1, 2]);
     restored.add_entity_occupancy(3);
     assert_eq!(list(&restored), vec![3, 1, 2]);

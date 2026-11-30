@@ -7,8 +7,6 @@ use super::*;
 use crate::map::playfield::PlayfieldBounds;
 use crate::map::resolved_terrain::test_grid;
 use crate::rules::ini_parser::IniFile;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::movement::foot_mark::foot_mark_remove_for_test;
 use crate::sim::production::ProductionCategory;
 use crate::sim::superweapon::SuperWeaponInstance;
 use crate::sim::superweapon::cell_receiver_tests::{test_playfield_bounds, test_terrain_cell};
@@ -774,20 +772,7 @@ fn the_genetic_mutator_target_matches_native() {
                 "{object} high-flying"
             );
             if extra["bridge"].as_bool().unwrap_or(false) {
-                assert!(foot_mark_remove_for_test(
-                    sim.playfield_bounds(),
-                    &mut sim.substrate,
-                    &sim.interner,
-                    &mut sim.lifecycle_test_events,
-                    &mut sim.zone_grid,
-                    &mut sim.path_grid,
-                    &sim.structure_navigation_cells,
-                    &mut sim.resolved_terrain,
-                    &mut sim.overlay_grid,
-                    id,
-                    &rules,
-                    None
-                ));
+                assert!(sim.foot_mark_remove_for_test(id, &rules, None));
                 sim.substrate
                     .entities
                     .get_mut(id)
@@ -1381,20 +1366,7 @@ fn the_psychic_dominator_target_matches_native() {
                 );
             }
             if fact("bridge") {
-                assert!(foot_mark_remove_for_test(
-                    sim.playfield_bounds(),
-                    &mut sim.substrate,
-                    &sim.interner,
-                    &mut sim.lifecycle_test_events,
-                    &mut sim.zone_grid,
-                    &mut sim.path_grid,
-                    &sim.structure_navigation_cells,
-                    &mut sim.resolved_terrain,
-                    &mut sim.overlay_grid,
-                    id,
-                    &rules,
-                    None
-                ));
+                assert!(sim.foot_mark_remove_for_test(id, &rules, None));
                 sim.substrate
                     .entities
                     .get_mut(id)

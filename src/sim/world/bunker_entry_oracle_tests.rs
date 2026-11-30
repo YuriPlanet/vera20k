@@ -13,8 +13,6 @@ use crate::sim::docking::bunker_install::BunkerState;
 use crate::sim::docking::bunker_link::BunkerLink;
 use crate::sim::mission::MissionType;
 use crate::sim::world::Simulation;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::lifecycle::remove_entity_occupancy;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
 #[cfg(any(test, feature = "test-support"))]
@@ -470,34 +468,8 @@ impl NativeScene {
             .unwrap();
         // Original fixture supplies only the buildings' footprint lists.
         // The units' prepared XYZ must not add an unobserved map member.
-        remove_entity_occupancy(
-            sim.playfield_bounds(),
-            &mut sim.substrate,
-            &sim.interner,
-            &sim.session,
-            &mut sim.lifecycle_test_events,
-            &mut sim.zone_grid,
-            &mut sim.path_grid,
-            &mut sim.structure_navigation_cells,
-            &mut sim.resolved_terrain,
-            sim.bridge_state.as_ref(),
-            &mut sim.overlay_grid,
-            unit,
-        );
-        remove_entity_occupancy(
-            sim.playfield_bounds(),
-            &mut sim.substrate,
-            &sim.interner,
-            &sim.session,
-            &mut sim.lifecycle_test_events,
-            &mut sim.zone_grid,
-            &mut sim.path_grid,
-            &mut sim.structure_navigation_cells,
-            &mut sim.resolved_terrain,
-            sim.bridge_state.as_ref(),
-            &mut sim.overlay_grid,
-            second,
-        );
+        sim.remove_entity_occupancy(unit);
+        sim.remove_entity_occupancy(second);
         for id in [unit, second, bunker, other] {
             let entity = sim.substrate.entities.get_mut(id).unwrap();
             entity

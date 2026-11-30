@@ -842,35 +842,24 @@ impl Simulation {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-/// Fixture boundary; common lifecycle code calls the private unmark
-/// transaction instead.
-pub(crate) fn remove_entity_occupancy(
-    playfield_bounds: Option<PlayfieldBounds>,
-    substrate: &mut ObjectSubstrate,
-    interner: &StringInterner,
-    session: &ScenarioSession,
-    lifecycle_test_events: &mut LifecycleTestEvents,
-    zone_grid_slot: &mut Option<ZoneGrid>,
-    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
-    structure_navigation_cells: &mut StructureNavigationCells,
-    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
-    bridge_state: Option<&BridgeRuntimeState>,
-    overlay_grid: &mut Option<OverlayGrid>,
-    stable_id: u64,
-) {
-    unmark_entity_remove(
-        playfield_bounds,
-        &mut *substrate,
-        interner,
-        session,
-        &mut *lifecycle_test_events,
-        &mut *zone_grid_slot,
-        &mut *path_grid_slot,
-        &mut *structure_navigation_cells,
-        &mut *resolved_terrain,
-        bridge_state,
-        &mut *overlay_grid,
-        stable_id,
-        UninitContext::default(),
-    );
+impl Simulation {
+    /// Fixture boundary; common lifecycle code calls the private unmark
+    /// transaction instead.
+    pub(crate) fn remove_entity_occupancy(&mut self, stable_id: u64) {
+        unmark_entity_remove(
+            self.playfield_bounds(),
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &mut self.lifecycle_test_events,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &mut self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            self.bridge_state.as_ref(),
+            &mut self.overlay_grid,
+            stable_id,
+            UninitContext::default(),
+        );
+    }
 }

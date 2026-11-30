@@ -15,8 +15,6 @@ use crate::sim::world::house_added_to_game;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::install_fixture_path_grid;
 #[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::lifecycle::remove_entity_occupancy;
-#[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::owned_object_counts;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::set_next_stable_object_id_for_test;
@@ -1451,20 +1449,7 @@ fn naval_yard_with_rally(rules: &RuleSet) -> Simulation {
     sim.session.set_map_height_for_test(40);
 
     spawn_structure(&mut sim, rules, 1, "Americans", "GAYARD", 10, 10);
-    remove_entity_occupancy(
-        sim.playfield_bounds(),
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.session,
-        &mut sim.lifecycle_test_events,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        sim.bridge_state.as_ref(),
-        &mut sim.overlay_grid,
-        1,
-    );
+    sim.remove_entity_occupancy(1);
     {
         let yard = sim.substrate.entities.get_mut(1).unwrap();
         yard.seldom
@@ -1683,20 +1668,7 @@ fn naval_rally_destination_and_move_survive_beyond_the_path_grid() {
     sim.session.set_map_height_for_test(40);
 
     spawn_structure(&mut sim, &rules, 1, "Americans", "GAYARD", 10, 10);
-    remove_entity_occupancy(
-        sim.playfield_bounds(),
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.session,
-        &mut sim.lifecycle_test_events,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        sim.bridge_state.as_ref(),
-        &mut sim.overlay_grid,
-        1,
-    );
+    sim.remove_entity_occupancy(1);
     {
         let yard = sim.substrate.entities.get_mut(1).unwrap();
         yard.seldom

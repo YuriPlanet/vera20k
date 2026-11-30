@@ -8,8 +8,6 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::movement::owns_foot_approach;
 use crate::sim::world::Simulation;
 use crate::sim::world::intern_rule_type_ids;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::lifecycle::remove_entity_occupancy;
 use crate::sim::world::path_grid_snapshot;
 
 fn flat_cell(rx: u16, ry: u16) -> crate::map::resolved_terrain::ResolvedTerrainCell {
@@ -375,20 +373,7 @@ fn walk_attack_range_entry_finishes_paid_head_then_accepts_new_move() {
     );
     // Controlled opponent movement input, using the actual membership writers.
     // The mover's command/Process/head and the subsequent range call are real.
-    remove_entity_occupancy(
-        sim.playfield_bounds(),
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.session,
-        &mut sim.lifecycle_test_events,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        sim.bridge_state.as_ref(),
-        &mut sim.overlay_grid,
-        victim,
-    );
+    sim.remove_entity_occupancy(victim);
     {
         let e = sim.substrate.entities.get_mut(victim).unwrap();
         e.position.set_rx_for_test((head.x / 256 + 2) as u16);

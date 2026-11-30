@@ -5,8 +5,6 @@
 use super::*;
 use crate::sim::native_identity::native_identity_cursor;
 use crate::sim::native_identity::next_native_runtime_id;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::lifecycle::remove_entity_occupancy;
 use crate::sim::world::sim_frame_upkeep::spawn_wakes_for_frame;
 use crate::sim::world::sim_object_admission::admit_death_debris;
 use crate::sim::world::sim_object_admission::debug_assert_logic_membership_consistent;
@@ -271,20 +269,7 @@ fn a_drive_tube_turn_omits_the_wake_even_when_it_finishes_on_water() {
         vec![tube],
     ));
     crate::sim::arena_fixture::supply_native_map(&mut sim);
-    remove_entity_occupancy(
-        sim.playfield_bounds(),
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.session,
-        &mut sim.lifecycle_test_events,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        sim.bridge_state.as_ref(),
-        &mut sim.overlay_grid,
-        id,
-    );
+    sim.remove_entity_occupancy(id);
     let actor = sim.substrate.entities.get_mut(id).unwrap();
     actor.position.put_location(DriveCoord::cell(1, 0, 0));
     actor.low_bridge_tube_state = Some(LowBridgeTubeMovementState::for_test(

@@ -9,8 +9,6 @@ use super::*;
 use crate::sim::docking::building_dock::try_pending_entry;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::lifecycle::remove_entity_occupancy;
 use crate::sim::world::object_entry::foot_can_enter;
 
 fn waiter_corpus() -> &'static Value {
@@ -126,20 +124,7 @@ fn native_marked_foundation_entry_parking_and_retry_match_shared_owners() {
                 "native Unit73F0A0 {at}"
             );
         }
-        remove_entity_occupancy(
-            marked.sim.playfield_bounds(),
-            &mut marked.sim.substrate,
-            &marked.sim.interner,
-            &marked.sim.session,
-            &mut marked.sim.lifecycle_test_events,
-            &mut marked.sim.zone_grid,
-            &mut marked.sim.path_grid,
-            &mut marked.sim.structure_navigation_cells,
-            &mut marked.sim.resolved_terrain,
-            marked.sim.bridge_state.as_ref(),
-            &mut marked.sim.overlay_grid,
-            marked.depot,
-        );
+        marked.sim.remove_entity_occupancy(marked.depot);
         for cell in case["removal"]["after"].as_array().unwrap() {
             let at = &cell["cell"];
             assert_eq!(

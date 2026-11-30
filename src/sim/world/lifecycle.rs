@@ -61,8 +61,6 @@ pub(crate) use logic_objects::reveal_voxel_anim;
 pub(crate) use logic_objects::unregister_live_object;
 pub(crate) use logic_objects::unregister_non_entity_object;
 pub(crate) use placement::base_reservation_house_index;
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) use placement::remove_entity_occupancy;
 pub(crate) use placement::unmark_entity_remove;
 pub(crate) use pointer_expiry::lose_projectile_targets;
 pub(crate) use pointer_expiry::notify_anim_pointer_expired;

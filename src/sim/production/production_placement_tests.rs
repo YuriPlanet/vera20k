@@ -38,8 +38,6 @@ use crate::sim::world::cost_of;
 use crate::sim::world::install_fixture_path_grid;
 use crate::sim::world::intern_rule_type_ids;
 #[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::lifecycle::remove_entity_occupancy;
-#[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::overlay_cell_mut_for_test;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::owned_object_counts;
@@ -3074,25 +3072,6 @@ fn owned_wall_replacement_rechecks_building_admission_after_removal() {
     );
 }
 
-/// Building Unmark's occupancy removal ([`remove_entity_occupancy`]) on a
-/// fixture.
-fn remove_occupancy(sim: &mut Simulation, id: u64) {
-    remove_entity_occupancy(
-        sim.playfield_bounds(),
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.session,
-        &mut sim.lifecycle_test_events,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        sim.bridge_state.as_ref(),
-        &mut sim.overlay_grid,
-        id,
-    );
-}
-
 #[test]
 fn place_ready_building_requires_base_normal_provider_within_adjacent_range() {
     let rules = placement_radius_rules();
@@ -3102,7 +3081,7 @@ fn place_ready_building_requires_base_normal_provider_within_adjacent_range() {
     // Display4A8FC5 queries the actually marked Building in each ring cell.
     // The raw helper starts with a 1x1 footprint; install fixed ART before
     // remarking the provider, as construction does before Building Mark.
-    remove_occupancy(&mut sim, 1);
+    sim.remove_entity_occupancy(1);
     stamp_type_foundation(&mut sim, &rules, 1);
     assert!(sim.mark_entity_put(1, crate::sim::world::UninitContext::new(&rules)));
     assert_eq!(
@@ -3121,7 +3100,7 @@ fn place_ready_building_requires_base_normal_provider_within_adjacent_range() {
 
     let mut far_sim = placement_sim();
     spawn_structure(&mut far_sim, &rules, 1, "Americans", "GACNST", 10, 10);
-    remove_occupancy(&mut far_sim, 1);
+    far_sim.remove_entity_occupancy(1);
     stamp_type_foundation(&mut far_sim, &rules, 1);
     assert!(far_sim.mark_entity_put(1, crate::sim::world::UninitContext::new(&rules)));
     ready_building(&mut far_sim, &rules, "Americans", "GAPOWR");
@@ -3141,7 +3120,7 @@ fn base_normal_false_structures_do_not_extend_build_area() {
     // only GAGAP could cover (12,10).
     spawn_structure(&mut sim, &rules, 2, "Americans", "GACNST", 50, 50);
     for provider in [1, 2] {
-        remove_occupancy(&mut sim, provider);
+        sim.remove_entity_occupancy(provider);
         stamp_type_foundation(&mut sim, &rules, provider);
         assert!(sim.mark_entity_put(provider, crate::sim::world::UninitContext::new(&rules)));
     }
@@ -3173,7 +3152,7 @@ fn build_off_ally_lends_an_eligible_allied_provider_only_while_enabled() {
         spawn_structure(&mut sim, &rules, 2, "Americans", "GACNST", 50, 50);
         mark_allied(&mut sim, "Americans", "Alliance");
         for provider in [1, 2] {
-            remove_occupancy(&mut sim, provider);
+            sim.remove_entity_occupancy(provider);
             stamp_type_foundation(&mut sim, &rules, provider);
             assert!(sim.mark_entity_put(provider, crate::sim::world::UninitContext::new(&rules)));
         }
@@ -3207,7 +3186,7 @@ fn build_off_ally_asks_the_providers_house_about_the_placer() {
             .or_default()
             .insert(other.to_ascii_uppercase());
         for provider in [1, 2] {
-            remove_occupancy(&mut sim, provider);
+            sim.remove_entity_occupancy(provider);
             stamp_type_foundation(&mut sim, &rules, provider);
             assert!(sim.mark_entity_put(provider, crate::sim::world::UninitContext::new(&rules)));
         }
@@ -3859,7 +3838,7 @@ fn sell_player_built_garrisoned_building_demolishes_and_ejects_alive() {
     // The legacy structure helper writes active/occupation state directly.
     // Admit this integration fixture through complete Techno Unlimbo before
     // adding its occupant, rather than inventing the retained +508 value.
-    remove_occupancy(&mut sim, 30);
+    sim.remove_entity_occupancy(30);
     sim.substrate
         .entities
         .get_mut(30)

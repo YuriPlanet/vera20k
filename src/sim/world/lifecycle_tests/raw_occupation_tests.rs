@@ -3,8 +3,6 @@
 //! limbo, takeoff and landing.
 
 use super::*;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::lifecycle::remove_entity_occupancy;
 
 #[test]
 fn gsi_04_12_common_raw_occupation_ground_unit_links_marks_then_unlinks_clears() {
@@ -878,20 +876,7 @@ fn gsi_05_05_object_raw_occupation_uses_exact_sloped_ground_z_for_put_and_remove
         .set_on_bridge(true);
     let _ = sim.try_reveal_entity(1, common_raw_request(3, 4, 0, 64, 192));
     assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(3, 4), 0x40);
-    remove_entity_occupancy(
-        sim.playfield_bounds(),
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.session,
-        &mut sim.lifecycle_test_events,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        sim.bridge_state.as_ref(),
-        &mut sim.overlay_grid,
-        1,
-    );
+    sim.remove_entity_occupancy(1);
     assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(3, 4), 0);
 
     // Level 1 plus slope 1 at local X=64 produces exact ground Z 130.
@@ -907,20 +892,7 @@ fn gsi_05_05_object_raw_occupation_uses_exact_sloped_ground_z_for_put_and_remove
     sim.add_entity_occupancy(1);
     assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(3, 4), 0x40);
     assert_eq!(sim.substrate.raw_cell_occupation.deck_bits(3, 4), 0);
-    remove_entity_occupancy(
-        sim.playfield_bounds(),
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.session,
-        &mut sim.lifecycle_test_events,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        sim.bridge_state.as_ref(),
-        &mut sim.overlay_grid,
-        1,
-    );
+    sim.remove_entity_occupancy(1);
     assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(3, 4), 0);
 
     sim.substrate
@@ -932,20 +904,7 @@ fn gsi_05_05_object_raw_occupation_uses_exact_sloped_ground_z_for_put_and_remove
     sim.add_entity_occupancy(1);
     assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(3, 4), 0);
     assert_eq!(sim.substrate.raw_cell_occupation.deck_bits(3, 4), 0x40);
-    remove_entity_occupancy(
-        sim.playfield_bounds(),
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.session,
-        &mut sim.lifecycle_test_events,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &mut sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        sim.bridge_state.as_ref(),
-        &mut sim.overlay_grid,
-        1,
-    );
+    sim.remove_entity_occupancy(1);
     assert_eq!(sim.substrate.raw_cell_occupation.deck_bits(3, 4), 0);
 }
 

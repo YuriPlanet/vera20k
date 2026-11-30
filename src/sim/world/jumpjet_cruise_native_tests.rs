@@ -26,8 +26,6 @@ use crate::sim::house_state::HouseState;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId};
 use crate::sim::movement::facing_class::FacingClass;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::movement::foot_mark::foot_mark_remove_for_test;
 use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::movement::jumpjet_movement::jumpjet_flight;
 use crate::sim::movement::locomotor::MovementLayer;
@@ -335,20 +333,7 @@ fn supplied_world(
     }
     assert!(sim.foot_mark_put(id, rules, Some(registry)));
     if state["marked"] == 0 {
-        assert!(foot_mark_remove_for_test(
-            sim.playfield_bounds(),
-            &mut sim.substrate,
-            &sim.interner,
-            &mut sim.lifecycle_test_events,
-            &mut sim.zone_grid,
-            &mut sim.path_grid,
-            &sim.structure_navigation_cells,
-            &mut sim.resolved_terrain,
-            &mut sim.overlay_grid,
-            id,
-            rules,
-            Some(registry)
-        ));
+        assert!(sim.foot_mark_remove_for_test(id, rules, Some(registry)));
     } else {
         assert_eq!(state["marked"], 1);
     }

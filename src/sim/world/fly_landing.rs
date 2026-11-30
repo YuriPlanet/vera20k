@@ -1238,20 +1238,7 @@ mod tests {
             let owner = e.owner();
             let occupant = input["occupant"].as_str();
             if occupant == Some("self") {
-                crate::sim::world::lifecycle::remove_entity_occupancy(
-                    sim.playfield_bounds(),
-                    &mut sim.substrate,
-                    &sim.interner,
-                    &sim.session,
-                    &mut sim.lifecycle_test_events,
-                    &mut sim.zone_grid,
-                    &mut sim.path_grid,
-                    &mut sim.structure_navigation_cells,
-                    &mut sim.resolved_terrain,
-                    sim.bridge_state.as_ref(),
-                    &mut sim.overlay_grid,
-                    1,
-                );
+                sim.remove_entity_occupancy(1);
                 sim.add_entity_occupancy(1);
             } else if occupant.is_some() || input.get("reservation").is_some() {
                 let type_ref = sim.interner.intern("BLOCKER");

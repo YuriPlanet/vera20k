@@ -4,8 +4,6 @@
 
 use super::{FrameEffects, LifecycleTestEvent, Simulation};
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet, terrain_rules::LandType};
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::movement::foot_mark::foot_mark_remove_for_test;
 use crate::sim::world::bridge_orchestrator::blow_up_bridge_cell_fallout;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::lifecycle::clear_lifecycle_test_events_for_test;
@@ -136,20 +134,7 @@ fn boarded_transport(sim: &mut Simulation, rules: &RuleSet, kind: &str) -> (u64,
 /// Supplied intact-deck scene; the ordinary Mark owner relayers the transport
 /// around its initial Location. Collapse below will use the real producer.
 fn put_on_deck(sim: &mut Simulation, rules: &RuleSet, id: u64, water: bool) {
-    foot_mark_remove_for_test(
-        sim.playfield_bounds(),
-        &mut sim.substrate,
-        &sim.interner,
-        &mut sim.lifecycle_test_events,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        &mut sim.overlay_grid,
-        id,
-        rules,
-        None,
-    );
+    sim.foot_mark_remove_for_test(id, rules, None);
     let terrain = sim.resolved_terrain.as_mut().unwrap();
     if water {
         // A Water tile under the deck: the Recalc(-1) the landing's

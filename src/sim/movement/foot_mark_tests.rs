@@ -94,16 +94,7 @@ fn a_tethered_foot_marks_before_radio13_and_changes_its_list_after_the_receiver(
     assert!(sim.substrate.occupancy.contains_entity(4, 4, 1));
     assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(4, 4), 0x80);
 
-    assert!(foot_mark_remove_for_test(
-        sim.playfield_bounds(),
-        &mut sim.substrate,
-        &sim.interner,
-        &mut sim.lifecycle_test_events,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        &mut sim.overlay_grid,
+    assert!(sim.foot_mark_remove_for_test(
         1,
         crate::rules::ruleset::RuleSet::empty_for_test(),
         None
@@ -185,16 +176,7 @@ fn foot_mark_refresh_is_immediate_and_does_not_reenter_techno_mark() {
 fn a_refused_mark_and_a_null_first_contact_do_not_emit_radio13() {
     use crate::sim::radio;
     let mut sim = tethered_infantry();
-    assert!(!foot_mark_remove_for_test(
-        sim.playfield_bounds(),
-        &mut sim.substrate,
-        &sim.interner,
-        &mut sim.lifecycle_test_events,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        &mut sim.overlay_grid,
+    assert!(!sim.foot_mark_remove_for_test(
         1,
         crate::rules::ruleset::RuleSet::empty_for_test(),
         None
@@ -277,20 +259,7 @@ fn mark_writes_the_unit_and_aircraft_raw_bits_and_never_an_infantrymans() {
                 .count_on_layer(4, 4, MovementLayer::Ground),
             1
         );
-        foot_mark_remove_for_test(
-            sim.playfield_bounds(),
-            &mut sim.substrate,
-            &sim.interner,
-            &mut sim.lifecycle_test_events,
-            &mut sim.zone_grid,
-            &mut sim.path_grid,
-            &sim.structure_navigation_cells,
-            &mut sim.resolved_terrain,
-            &mut sim.overlay_grid,
-            1,
-            crate::rules::ruleset::RuleSet::empty_for_test(),
-            None,
-        );
+        sim.foot_mark_remove_for_test(1, crate::rules::ruleset::RuleSet::empty_for_test(), None);
         assert!(!sim.substrate.occupancy.contains_entity(4, 4, 1));
         assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(4, 4), 0);
         assert!(
@@ -327,16 +296,7 @@ fn an_airborne_fly_object_is_marked_without_joining_its_cell() {
     );
     assert!(!sim.substrate.occupancy.contains_entity(4, 4, 1));
     assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(4, 4), 0);
-    assert!(foot_mark_remove_for_test(
-        sim.playfield_bounds(),
-        &mut sim.substrate,
-        &sim.interner,
-        &mut sim.lifecycle_test_events,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        &mut sim.overlay_grid,
+    assert!(sim.foot_mark_remove_for_test(
         1,
         crate::rules::ruleset::RuleSet::empty_for_test(),
         None
@@ -371,16 +331,7 @@ fn a_cruising_jumpjet_clears_the_deck_bit_on_remove_and_joins_nothing_on_put() {
         .set_cell_marked_for_test(true);
     sim.substrate.raw_cell_occupation.mark_ground(4, 4, 0x20);
     sim.substrate.raw_cell_occupation.mark_deck(4, 4, 0x20);
-    assert!(foot_mark_remove_for_test(
-        sim.playfield_bounds(),
-        &mut sim.substrate,
-        &sim.interner,
-        &mut sim.lifecycle_test_events,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        &mut sim.overlay_grid,
+    assert!(sim.foot_mark_remove_for_test(
         1,
         crate::rules::ruleset::RuleSet::empty_for_test(),
         None
@@ -479,20 +430,7 @@ fn put_receiver_observes_mark_and_link_before_raw_and_can_change_live_enable() {
     assert!(called);
     assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(4, 4), 0);
     assert!(sim.substrate.occupancy.contains_entity(4, 4, 1));
-    foot_mark_remove_for_test(
-        sim.playfield_bounds(),
-        &mut sim.substrate,
-        &sim.interner,
-        &mut sim.lifecycle_test_events,
-        &mut sim.zone_grid,
-        &mut sim.path_grid,
-        &sim.structure_navigation_cells,
-        &mut sim.resolved_terrain,
-        &mut sim.overlay_grid,
-        1,
-        crate::rules::ruleset::RuleSet::empty_for_test(),
-        None,
-    );
+    sim.foot_mark_remove_for_test(1, crate::rules::ruleset::RuleSet::empty_for_test(), None);
     assert!(!sim.substrate.occupancy.contains_entity(4, 4, 1));
 }
 
