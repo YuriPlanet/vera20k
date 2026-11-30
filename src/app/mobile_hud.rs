@@ -41,6 +41,11 @@ Y=6
 Parts=Messages,Timers,Banner,Powers
 ";
 
+/// Where the chat and EVA lines go, in the overlay's pixels: above its bottom
+/// bar, right of its stick, clear of the radar and the top row it covers the
+/// top left with, and short of its production column.
+const MESSAGES_DESIGN: [f64; 4] = [120.0, 56.0, 560.0, 110.0];
+
 /// The overlay's own layout size: it scales itself to the canvas by the
 /// smaller of the two ratios, kept within `0.75..=1.8` (`touchHud.ts`).
 const DESIGN_W: f64 = 844.0;
@@ -88,11 +93,24 @@ pub(crate) fn gestures(state: &AppState) -> bool {
 
 /// The match layout while the overlay is mounted, in place of the mod's and
 /// the player's.
-pub(crate) fn layout() -> Option<crate::ui::match_layout::MatchLayoutFile> {
+pub(crate) fn layout(
+    platform: &crate::app::PlatformState,
+) -> Option<crate::ui::match_layout::MatchLayoutFile> {
     if !active() {
         return None;
     }
-    let ini = crate::rules::ini_parser::IniFile::from_bytes(LAYOUT.as_bytes()).ok()?;
+    // The messages' box in screen pixels: the overlay's at its scale.
+    let window = platform.window.inner_size();
+    let dpr = platform.window.scale_factor().max(0.5);
+    let scale = (f64::from(window.width.max(1)) / dpr / DESIGN_W)
+        .min(f64::from(window.height.max(1)) / dpr / DESIGN_H)
+        .clamp(0.75, 1.8)
+        * dpr;
+    let [x, y, w, h] = MESSAGES_DESIGN.map(|value| (value * scale).round() as i64);
+    let text = format!(
+        "{LAYOUT}\n[TouchHud.Messages]\nHold=BottomLeft\nX={x}\nY={y}\nWidth={w}\nHeight={h}\n"
+    );
+    let ini = crate::rules::ini_parser::IniFile::from_bytes(text.as_bytes()).ok()?;
     Some(crate::ui::match_layout::MatchLayoutFile::from_ini(&ini))
 }
 
@@ -155,7 +173,10 @@ enum Command {
     Event,
     Menu,
     Diplomacy,
-    Chat,
+    /// Send `text` as a chat line, as the chat edit and Enter do.
+    Chat {
+        text: String,
+    },
     Repair,
     Sell,
     Scroll {
@@ -382,9 +403,7 @@ fn apply(state: &mut AppState, command: Command) {
         Command::Event => dispatch_hud_hotkey(state, HotkeyCommand::CenterOnRadarEvent),
         Command::Menu => dispatch_hud_hotkey(state, HotkeyCommand::Options),
         Command::Diplomacy => sidebar(state, SidebarAction::OpenDiplomacy),
-        Command::Chat => {
-            crate::app::input::chat::open_touch_edit(state);
-        }
+        Command::Chat { text } => crate::app::input::chat::send_line(state, &text),
         Command::Repair => sidebar(state, SidebarAction::ToggleRepairMode),
         Command::Sell => sidebar(state, SidebarAction::ToggleSellMode),
         Command::Confirm => {

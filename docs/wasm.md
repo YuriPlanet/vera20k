@@ -419,7 +419,8 @@ in place of the sidebar and the command bar. The engine offers four calls:
   `infantry`, `vehicle` or `aircraft`), `group` (`n`,
   optional `assign`),
   `selectType` (`id`), `deselect`, `base`, `event`,
-  `menu`, `diplomacy`, `chat`, `repair`, `sell`, `scroll` (`up`) and `pan`
+  `menu`, `diplomacy`, `chat` (`text`: a whole line, sent as the chat edit and
+  Enter send it), `repair`, `sell`, `scroll` (`up`) and `pan`
   (`dx`, `dy`: move the camera by that many CSS pixels of the screen, sent
   each frame a stick is held). Each goes through the input the sidebar, the
   command bar or its key uses.
