@@ -714,7 +714,13 @@ fn build_shell_message_box_overlay(state: &AppState) -> Option<shell_paint::Moda
     // updater's Red Alert 2's. The others draw gamemd's.
     let background = match message_box.purpose {
         ShellMessageBoxPurpose::ShellMenu(_) => {
-            atlas.mode_two_dialog_background(Some(crate::ui::sidebar::SidebarTheme::Allied))
+            atlas.stock_dialog_background(Some(crate::ui::sidebar::SidebarTheme::Allied))
+        }
+        // The campaign 120/CE prompts reach 5D3490 at 6860E5/5ADDCF
+        // before native Session+30D8 clears. Their Rust route is MainMenu.
+        ShellMessageBoxPurpose::CampaignReplay(_) | ShellMessageBoxPurpose::CampaignVictory(_) => {
+            let side = crate::app::frontend::skirmish_shell_render::scenario_dialog_theme(state);
+            atlas.mode_two_dialog_background(side)
         }
         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
         ShellMessageBoxPurpose::UpdateOffer(_)

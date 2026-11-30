@@ -256,6 +256,20 @@ fn process_owner(ini: &str) -> crate::rules::process_owner::NativeRulesProcessOw
 }
 
 #[test]
+fn builtin_side_dialog_background_keeps_the_scenario_pair_with_ares_off() {
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    let rules = format!(
+        "{TYPES}{GENERAL}[Sides]\nGDI=x\nNod=x\nThirdSide=x\nFourth=x\n\
+         [Fourth]\nDialogBackground.Image=MOD.SHP\nDialogBackground.Palette=MOD.PAL\n\
+         [Nod]\nDialogBackground.Image=ONLY.SHP\n"
+    );
+    let owner = process_owner(&rules);
+    assert!(!owner.reads_ares_way());
+    assert_eq!(owner.side_dialog_background(3), Some(("MOD.SHP", "MOD.PAL")));
+    assert_eq!(owner.side_dialog_background(1), None);
+}
+
+#[test]
 fn ares_side_dialog_background_needs_both_files() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let owner = process_owner(&format!(

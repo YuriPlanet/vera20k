@@ -14,8 +14,16 @@ pub(crate) fn render_network_failure(
 ) -> anyhow::Result<()> {
     let (width, height) = (state.render_width(), state.render_height());
     let (body, button) = labels(state);
+    let local_body = vera_body(state);
+    // 64CD0C and the 6480E7..6481D6 network exits call ShellMessageBox
+    // 5D3490 (CE mode 2), before the native scenario is released.
+    let side = if local_body.is_none() {
+        super::scenario_dialog_theme(state)
+    } else {
+        None
+    };
     let shell_box = crate::ui::shell::modal::ShellBox::notice(
-        vera_body(state).unwrap_or_else(|| state.csf_label(body.0, body.1)),
+        local_body.unwrap_or_else(|| state.csf_label(body.0, body.1)),
         state.csf_label(button.0, button.1),
     )
     .on_screen();
@@ -46,7 +54,7 @@ pub(crate) fn render_network_failure(
         );
     }
     let look =
-        super::BoxLook::skirmish(atlas.and_then(|atlas| atlas.mode_two_dialog_background(None)));
+        super::BoxLook::skirmish(atlas.and_then(|atlas| atlas.mode_two_dialog_background(side)));
     let size = (width as i32, height as i32);
     let (controls_out, texts_out) = (Some(&mut controls), Some((&mut texts, false)));
     super::shell_box::push_skirmish_box(

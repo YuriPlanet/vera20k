@@ -1108,6 +1108,7 @@ impl RulesPassProcessor {
                         key,
                         "HunterSeeker" | "ParaDrop.Aircraft" | "ParaDrop.Types" | "ParaDrop.Num"
                             | "ToolTipColor" | "GraphicalText.Image" | "GraphicalText.Palette"
+                            | "DialogBackground.Image" | "DialogBackground.Palette"
                     )
                 }) {
                     continue;
@@ -1128,6 +1129,7 @@ impl RulesPassProcessor {
                 super::ares_house_state::read_side_paradrop(&mut side.fields, section, &side_types);
                 super::ares_house_state::read_side_tooltip_color(&mut side.fields, section);
                 super::ares_house_state::read_side_graphical_text(&mut side.fields, section);
+                super::ares_house_state::read_side_dialog_background(&mut side.fields, section);
                 self.family_mut(RulesTypeFamily::Side)[index].ares_side = Some(side);
             }
         }

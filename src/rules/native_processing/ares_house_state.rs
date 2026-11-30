@@ -250,25 +250,11 @@ impl AresSideState {
                     "MultiplayerScore.LoseTheme",
                     &mut fields.multiplayer_score_lose_theme,
                 ),
-                (
-                    "DialogBackground.Image",
-                    &mut fields.dialog_background_image,
-                ),
-                (
-                    "DialogBackground.Palette",
-                    &mut fields.dialog_background_palette,
-                ),
             ] {
-                // AresFixedString<0x20> (`0x1002E5D0..`): ReadString(0x800)
-                // returning 0 retains, `none`/`<none>` clears, anything else
-                // copies its first 0x1F bytes.
-                if let Some(value) = section.read_name(key, 0x800) {
-                    *target = (!is_native_none_type_name(value)).then(|| {
-                        crate::rules::ini_value::truncate_native_bytes(value, 0x1f).to_owned()
-                    });
-                }
+                read_side_fixed_string(section, key, target);
             }
             read_side_graphical_text(fields, section);
+            read_side_dialog_background(fields, section);
         }
         self.phase = 2;
     }
@@ -364,12 +350,35 @@ pub(super) fn read_side_graphical_text(
         ("GraphicalText.Image", &mut fields.graphical_text_image),
         ("GraphicalText.Palette", &mut fields.graphical_text_palette),
     ] {
-        if let Some(value) = section.read_name(key, 0x800) {
-            *target = (!is_native_none_type_name(value)).then(|| {
-                crate::rules::ini_value::truncate_native_bytes(value, 0x1f).to_owned()
-            });
-        }
+        read_side_fixed_string(section, key, target);
     }
+}
+
+fn read_side_fixed_string(section: &IniSection, key: &str, target: &mut Option<String>) {
+    // AresFixedString<0x20>: ReadString(0x800) returning zero retains the
+    // previous value; none clears it, otherwise copy at most 0x1F bytes.
+    if let Some(value) = section.read_name(key, 0x800) {
+        *target = (!is_native_none_type_name(value))
+            .then(|| crate::rules::ini_value::truncate_native_bytes(value, 0x1f).to_owned());
+    }
+}
+
+/// Ares 3.0p1 SideExt `0x1002F510/0x1002F550`: the image then palette
+/// at +0x238/+0x258, using the same fixed-string reader in both Rules paths.
+pub(super) fn read_side_dialog_background(
+    fields: &mut crate::rules::ares_side_extension::AresSideExtension,
+    section: &IniSection,
+) {
+    read_side_fixed_string(
+        section,
+        "DialogBackground.Image",
+        &mut fields.dialog_background_image,
+    );
+    read_side_fixed_string(
+        section,
+        "DialogBackground.Palette",
+        &mut fields.dialog_background_palette,
+    );
 }
 
 /// SideExt 1002E450 binds the HunterSeeker fallback through UnitType::Find.

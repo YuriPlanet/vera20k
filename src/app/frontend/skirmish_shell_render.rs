@@ -42,6 +42,20 @@ pub(crate) use text::{
     skirmish_selected_map_name,
 };
 
+/// Native mode-2 WM_PAINT at `0x622223` uses Scenario.Side, not the
+/// observed House's sidebar. Its active callers can use the retained
+/// scenario after their current room or match page has closed.
+pub(crate) fn scenario_dialog_theme(state: &AppState) -> Option<crate::ui::sidebar::SidebarTheme> {
+    use crate::ui::sidebar::SidebarTheme;
+
+    let runtime = state.match_state.sim_runtime.runtime()?;
+    Some(match runtime.simulation.session().scenario_side() {
+        0 => SidebarTheme::Allied,
+        1 => SidebarTheme::Soviet,
+        _ => SidebarTheme::Yuri,
+    })
+}
+
 /// The IME candidate anchor follows the search text and any active preedit.
 pub(crate) fn choose_map_search_ime_area(
     state: &AppState,

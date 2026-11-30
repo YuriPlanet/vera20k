@@ -275,22 +275,18 @@ pub(crate) fn install_world_presentation(
     });
     state.match_state.match_presentation.ares_status_texts = ares_status_texts;
     state.match_state.match_presentation.end_game_banner = assets.end_game_banner;
-    // `Game_LoadUI_LoadSideData` resolves the dialog background pair once per
-    // game load. The shell chrome atlas carries the three side slots, so a
-    // changed pair drops it and the next paint rebuilds with the side's art;
-    // the process-lifetime slot 0 (`PUDLGBGN`) is not part of the hook, which
-    // runs only when Ares plays in the game (`RuleSet::ares`).
-    if state.rules().is_some_and(|rules| rules.ares()) {
-        let side = state
-            .match_state
-            .sim_runtime
-            .runtime()
-            .map_or(-1, |runtime| runtime.simulation.session().scenario_side());
-        let pair = state.process_assets.side_dialog_background(side);
-        if state.frontend.shell_dialog_background != pair {
-            state.frontend.shell_dialog_background = pair;
-            state.frontend.skirmish_shell_chrome = None;
-        }
+    // P1 Game_LoadUI_LoadSideData `0x53534C -> 0x1002FFE0` calls the side
+    // cache loader `0x1002F800`; it releases both previous slots before
+    // looking up Scenario.Side (+0x34B8) and loading the new pair.
+    let side = state
+        .match_state
+        .sim_runtime
+        .runtime()
+        .map_or(-1, |runtime| runtime.simulation.session().scenario_side());
+    let pair = state.process_assets.side_dialog_background(side);
+    if state.frontend.shell_dialog_background != pair {
+        state.frontend.shell_dialog_background = pair;
+        state.frontend.skirmish_shell_chrome = None;
     }
     // GAME.FNT is process artwork, so retain the established process fallback
     // when optional font preparation did not produce a replacement, and keep
@@ -448,16 +444,14 @@ pub(crate) fn install_world_presentation(
             rules,
         );
     }
-    // Ares `IvanBomb.Image` SHPs, retained once per match like the
-    // WeaponTypeExt's SHPStruct pointers, when the Rules were read the Ares
-    // way: the bomb clock draws them then (`techno_extras_for_parent`).
+    // Retain the authored IvanBomb.Image SHPs once per match, like P1's
+    // WeaponTypeExt SHP pointers, for the shared Extras draw.
     if let Some(assets) = state.process_assets.manager()
         && let Some(rules) = state
             .match_state
             .sim_runtime
             .runtime()
             .map(|runtime| &runtime.resources.rules)
-        && rules.ares_form()
         && let Some(overlay) = state
             .match_state
             .match_presentation
