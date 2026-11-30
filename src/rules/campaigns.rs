@@ -6,9 +6,11 @@
 //! The native corpus is `tools/input_oracle/campaign_start.json`.
 //! `DebugOnly=` (`0x0046CD5E`) and `Description=` (`0x0046CD7B`, or
 //! `0x0046CDA3` when DebugOnly) are not read: nothing displays a campaign
-//! description yet.
+//! description yet. Ares's CampaignExt adds `HoverSound=`, which only its
+//! campaign menu plays; its `DebugOnly=` and `Summary=` belong to the list
+//! mode VERA does not show (residual R1, docs/ares-sidebar-ui-hooks.md).
 
-use crate::rules::ini_parser::IniFile;
+use crate::rules::ini_parser::{IniFile, IniSection, is_native_none_type_name};
 use crate::rules::movies::MovieRegistry;
 use crate::rules::native_processing::abstract_type_stored_id;
 
@@ -19,6 +21,9 @@ pub struct CampaignDefinition {
     scenario: String,
     final_movie: i32,
     enabled: bool,
+    /// Ares `CampaignExt::HoverSound` (`AresFixedString<0x20>`): `None` until
+    /// a read finds the campaign's section, where the extension initializes.
+    hover_sound: Option<String>,
 }
 
 impl CampaignDefinition {
@@ -30,6 +35,7 @@ impl CampaignDefinition {
             scenario: String::new(),
             final_movie: -1,
             enabled: true,
+            hover_sound: None,
         }
     }
 
@@ -51,6 +57,37 @@ impl CampaignDefinition {
 
     pub fn final_movie(&self) -> i32 {
         self.final_movie
+    }
+
+    /// Ares's hover sound for the campaign menu; empty for none.
+    pub fn hover_sound(&self) -> &str {
+        self.hover_sound.as_deref().unwrap_or_default()
+    }
+
+    /// Ares CampaignExt (hook 0x46CD56, Ares.dll 1001B050, past ReadINI's
+    /// section check): its first load initializes the sound by ID
+    /// (`Initialize`, `strcmpi`), then `HoverSound=` replaces it and `none`
+    /// or `<none>` clears it (`AresFixedString<0x20>::Read`). Every game
+    /// reads it; only the Ares campaign menu plays it.
+    fn read_ares_hover_sound(&mut self, section: &IniSection) {
+        let id = &self.id;
+        let sound = self.hover_sound.get_or_insert_with(|| {
+            [
+                ("ALL1", "AlliedCampaignSelect"),
+                ("SOV1", "SovietCampaignSelect"),
+                ("TUT1", "BootCampSelect"),
+            ]
+            .into_iter()
+            .find(|(campaign, _)| id.eq_ignore_ascii_case(campaign))
+            .map_or_else(String::new, |(_, sound)| sound.to_owned())
+        });
+        if let Some(value) = section.read_name("HoverSound", 0x20) {
+            *sound = if is_native_none_type_name(value) {
+                String::new()
+            } else {
+                value.to_owned()
+            };
+        }
     }
 }
 
@@ -76,6 +113,7 @@ impl CampaignRegistry {
                     scenario: mission.scenario.clone(),
                     final_movie: movies.find_index(&mission.final_movie),
                     enabled: mission.enabled,
+                    hover_sound: None,
                 })
                 .collect(),
             client_catalog: true,
@@ -110,6 +148,7 @@ impl CampaignRegistry {
             entry.final_movie = section.read_movie("FinalMovie", entry.final_movie, movies);
             entry.scenario = section.read_string("Scenario", &entry.scenario, 512);
             entry.scenario.make_ascii_uppercase();
+            entry.read_ares_hover_sound(section);
         }
     }
 
@@ -131,5 +170,34 @@ impl CampaignRegistry {
 
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+}
+
+#[cfg(all(test, tests_rules_a_n))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ares_hover_sounds_start_from_the_id_and_follow_the_section() {
+        // The loader drops an empty value, and with it a section left
+        // empty: `[TUT1]` keeps `CD` so that it is there.
+        let ini = IniFile::from_str(
+            "[Battles]\n1=ALL1\n2=sov1\n3=YURI1\n4=TUT1\n5=NOBODY\n\
+             [ALL1]\nScenario=ALL01SMD.MAP\n[sov1]\nHoverSound=none\n\
+             [YURI1]\nHoverSound=YuriCampaignSelect\n[TUT1]\nCD=1\nHoverSound=\n",
+        );
+        let mut campaigns = CampaignRegistry::default();
+        campaigns.apply_ini(&ini, &MovieRegistry::default());
+        let sound = |id| {
+            campaigns
+                .get(campaigns.find_index(id).unwrap())
+                .unwrap()
+                .hover_sound()
+        };
+        assert_eq!(sound("ALL1"), "AlliedCampaignSelect");
+        assert_eq!(sound("SOV1"), "", "none clears the ID's sound");
+        assert_eq!(sound("YURI1"), "YuriCampaignSelect");
+        assert_eq!(sound("TUT1"), "BootCampSelect", "an empty value keeps it");
+        assert_eq!(sound("NOBODY"), "", "no section, no extension load");
     }
 }

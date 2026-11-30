@@ -120,7 +120,6 @@ every key they read is covered.
 |---|---|---|---|
 | `0x46C41C` | `10019840` | BulletTypeClass_LoadFromINI | `Ext/BulletType/Body.cpp` |
 | `0x46C429` | `10019840` | BulletTypeClass_LoadFromINI | `Ext/BulletType/Body.cpp` |
-| `0x46CD56` | `1001B050` | CampaignClass_LoadFromINI | `Ext/Campaign/Body.cpp` |
 | `0x6CEE50` | `100345B0` | SuperWeaponTypeClass_LoadFromINI | `Ext/SWType/Body.cpp` |
 | `0x75DEAF` | `10052EC0` | WarheadTypeClass_LoadFromINI | `Ext/WarheadType/Body.cpp` |
 

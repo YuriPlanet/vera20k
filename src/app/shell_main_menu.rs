@@ -1341,13 +1341,15 @@ impl App {
     ) -> Option<u16> {
         let layout = page.layout(gpu);
         let enabled = page.enabled(&frontend.single_player_shell_state);
+        // `0x94` routes its pointer itself (`shell_campaign`), with its menu.
+        let stock = crate::ui::campaign_shell::CampaignMenu::Stock;
         Self::screen_page_pointer(
             frontend,
             match_state,
             process_assets,
             sfx_player,
             page.dialog(),
-            || page.nodes(),
+            || page.nodes(&stock),
             |id| layout.button_rect(id),
             enabled.as_slice(),
             down,
@@ -2278,9 +2280,11 @@ impl App {
                 Self::open_load_saved_game_page(state)
             }
             Action::LoadSavedGame => {}
-            Action::NewCampaign => {
-                Self::open_campaign_page(&mut state.frontend, &state.persistence.options_profile)
-            }
+            Action::NewCampaign => Self::open_campaign_page(
+                &mut state.frontend,
+                &state.persistence.options_profile,
+                &state.process_assets,
+            ),
         }
     }
 
