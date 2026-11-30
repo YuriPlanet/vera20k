@@ -36,13 +36,21 @@ use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::LandType;
 use crate::rules::tiberium_type::{TiberiumType, TiberiumTypeId};
 use crate::sim::anim_class::spawn_named_anim;
+use crate::sim::bridge_state::BridgeRuntimeState;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::components::DriveCoord;
+use crate::sim::crates::RuntimeOverlayError;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::StringInterner;
 use crate::sim::miner::CargoBale;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::world::StructureNavigationCells;
 use crate::sim::world::house_by_country_index;
+use crate::sim::world::publish_tiberium_cells;
 use crate::sim::world::{FrameEffects, PlacementEvidence, Simulation};
 use crate::util::native_x87::MaskedX87Chop53 as X87;
 
@@ -435,7 +443,7 @@ impl Simulation {
         }
         let storage = object.storage;
         let max = storage.min(9);
-        let mut value = if storage > 0 {
+        let value = if storage > 0 {
             X87::ftol_i32_low_masked(X87::mul(
                 X87::div(X87::load_i32(stored), X87::load_i32(storage)),
                 X87::load_i32(max),
@@ -448,27 +456,56 @@ impl Simulation {
         else {
             return;
         };
-        self.ares_increase_tiberium_cells(rules, |sim, placed| {
-            for direction in [9, 2, 7, 1, 4, 3, 0, 5, 6] {
-                let amount = sim.scenario_rng.next_range_i32_inclusive(0, 2);
-                placed.extend(
-                    crate::sim::tiberium::place_tiberium(
-                        sim,
-                        rules,
-                        rules.overlay_registry(),
-                        neighbour_cell(center, direction),
-                        TiberiumTypeId(0),
-                        amount as u8,
-                    )?
-                    .map(|placement| placement.cell()),
-                );
-                value -= amount;
-                if value <= 0 {
-                    break;
-                }
+        if !ares_tiberium_batch_ready(self.resolved_terrain.as_ref(), self.overlay_grid.as_ref()) {
+            return;
+        }
+        let mut placed = Vec::new();
+        let result = self.ares_spill_tiberium_cells(center, value, rules, &mut placed);
+        finish_ares_tiberium_batch(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &self.substrate.entities,
+            &self.interner,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &mut self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            self.bridge_state.as_ref(),
+            &mut self.overlay_grid,
+            &mut self.dirty_cells,
+            rules,
+            &placed,
+            result,
+        );
+    }
+
+    /// [`Self::ares_spill_tiberium`]'s placements, until `value` is spent.
+    fn ares_spill_tiberium_cells(
+        &mut self,
+        center: (i32, i32),
+        mut value: i32,
+        rules: &RuleSet,
+        placed: &mut Vec<(u16, u16)>,
+    ) -> Result<(), RuntimeOverlayError> {
+        for direction in [9, 2, 7, 1, 4, 3, 0, 5, 6] {
+            let amount = self.scenario_rng.next_range_i32_inclusive(0, 2);
+            placed.extend(
+                crate::sim::tiberium::place_tiberium(
+                    self,
+                    rules,
+                    rules.overlay_registry(),
+                    neighbour_cell(center, direction),
+                    TiberiumTypeId(0),
+                    amount as u8,
+                )?
+                .map(|placement| placement.cell()),
+            );
+            value -= amount;
+            if value <= 0 {
+                break;
             }
-            Ok(())
-        });
+        }
+        Ok(())
     }
 }
 
@@ -506,50 +543,106 @@ impl Simulation {
         else {
             return;
         };
-        self.ares_increase_tiberium_cells(rules, |sim, placed| {
-            for direction in (0..10).step_by(2) {
-                let amount = sim.scenario_rng.next_range_i32_inclusive(0, 2);
-                placed.extend(
-                    crate::sim::tiberium::place_tiberium(
-                        sim,
-                        rules,
-                        rules.overlay_registry(),
-                        neighbour_cell(center, direction),
-                        TiberiumTypeId(0),
-                        amount as u8,
-                    )?
-                    .map(|placement| placement.cell()),
-                );
-            }
-            Ok(())
-        });
-    }
-
-    /// One Ares batch of `CellClass::IncreaseTiberium @ 0x00487190` calls
-    /// ([`crate::sim::tiberium::place_tiberium`] on the scenario RNG): `body`
-    /// records each placed cell, which then publish together, as the crate
-    /// arm's do. A world without terrain or an overlay grid has no Cell to
-    /// write: `body` does not run and nothing is drawn. A malformed Image
-    /// stops the batch; earlier placements remain and still publish.
-    pub(crate) fn ares_increase_tiberium_cells(
-        &mut self,
-        rules: &RuleSet,
-        body: impl FnOnce(
-            &mut Self,
-            &mut Vec<(u16, u16)>,
-        ) -> Result<(), crate::sim::crates::RuntimeOverlayError>,
-    ) {
-        if self.resolved_terrain.is_none() || self.overlay_grid.is_none() {
+        if !ares_tiberium_batch_ready(self.resolved_terrain.as_ref(), self.overlay_grid.as_ref()) {
             return;
         }
         let mut placed = Vec::new();
-        let result = body(self, &mut placed);
-        self.publish_tiberium_cells(rules, rules.overlay_registry(), &placed);
-        if let Err(error) = result {
-            log::error!("Ares tiberium placement stopped: {error}");
-        }
+        let result = self.ares_tiberium_remains_cells(center, rules, &mut placed);
+        finish_ares_tiberium_batch(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &self.substrate.entities,
+            &self.interner,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &mut self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            self.bridge_state.as_ref(),
+            &mut self.overlay_grid,
+            &mut self.dirty_cells,
+            rules,
+            &placed,
+            result,
+        );
     }
 
+    /// [`Self::ares_tiberium_remains`]'s placements.
+    fn ares_tiberium_remains_cells(
+        &mut self,
+        center: (i32, i32),
+        rules: &RuleSet,
+        placed: &mut Vec<(u16, u16)>,
+    ) -> Result<(), RuntimeOverlayError> {
+        for direction in (0..10).step_by(2) {
+            let amount = self.scenario_rng.next_range_i32_inclusive(0, 2);
+            placed.extend(
+                crate::sim::tiberium::place_tiberium(
+                    self,
+                    rules,
+                    rules.overlay_registry(),
+                    neighbour_cell(center, direction),
+                    TiberiumTypeId(0),
+                    amount as u8,
+                )?
+                .map(|placement| placement.cell()),
+            );
+        }
+        Ok(())
+    }
+}
+
+/// Whether one Ares batch of `CellClass::IncreaseTiberium @ 0x00487190`
+/// calls ([`crate::sim::tiberium::place_tiberium`] on the scenario RNG)
+/// can run. A world without terrain or an overlay grid has no Cell to
+/// write: its caller places nothing and draws nothing.
+pub(crate) fn ares_tiberium_batch_ready(
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
+) -> bool {
+    terrain.is_some() && overlays.is_some()
+}
+
+/// The end of one Ares batch: the cells it `placed` publish together, as
+/// the crate arm's do. A malformed Image stopped the batch (`result`);
+/// earlier placements remain and still publish.
+pub(crate) fn finish_ares_tiberium_batch(
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &mut StructureNavigationCells,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    bridge_state: Option<&BridgeRuntimeState>,
+    overlay_grid: &mut Option<crate::sim::overlay_grid::OverlayGrid>,
+    dirty_cells: &mut DirtyCells,
+    rules: &RuleSet,
+    placed: &[(u16, u16)],
+    result: Result<(), RuntimeOverlayError>,
+) {
+    publish_tiberium_cells(
+        playfield_bounds,
+        entities,
+        interner,
+        object_placement_scope_depth,
+        &mut *zone_grid_slot,
+        &mut *path_grid_slot,
+        &mut *structure_navigation_cells,
+        &mut *resolved_terrain,
+        bridge_state,
+        &mut *overlay_grid,
+        &mut *dirty_cells,
+        rules,
+        rules.overlay_registry(),
+        placed,
+    );
+    if let Err(error) = result {
+        log::error!("Ares tiberium placement stopped: {error}");
+    }
+}
+
+impl Simulation {
     /// Ares 3.0 1004BD90 (hook 0x738749), in place of stock's dead sum
     /// (`0x00738749..0x007387C4`): with `[CombatDamage] TiberiumExplosive`
     /// and no HarvesterImmune, a dying unit holding tiberium deals the sum

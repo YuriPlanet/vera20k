@@ -86,6 +86,7 @@ use crate::sim::house_threat::house_threat_at_cell;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::find_blocking_object;
+use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::OccupancyGrid;
@@ -2429,7 +2430,26 @@ impl Simulation {
                         frame_effects,
                     );
                 }
-                self.foot_mark_put(member, rules, registry);
+                foot_mark_put(
+                    self.playfield_bounds(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.session,
+                    &self.fog,
+                    &mut self.lifecycle_test_events,
+                    &mut self.houses,
+                    &mut self.zone_grid,
+                    &mut self.path_grid,
+                    &self.structure_navigation_cells,
+                    &mut self.resolved_terrain,
+                    &mut self.overlay_grid,
+                    &mut self.power_states,
+                    &self.trigger_runtime,
+                    member,
+                    rules,
+                    registry,
+                );
                 if placeable {
                     self.team_member_set_destination(member, None, rules, frame_effects);
                     self.team_member_clear_target(member, rules);

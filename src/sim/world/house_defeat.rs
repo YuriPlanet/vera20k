@@ -99,6 +99,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::follow_ups::has_world_follow_ups;
+use crate::sim::world::shroud_refresh::reveal_entire_map;
 use crate::sim::world::shroud_refresh::update_initial_house_sight;
 use crate::sim::world::sim_frame_upkeep::update_house_anger_and_activation;
 use crate::sim::world::sim_house_ownership::house_by_country_index;
@@ -742,7 +743,25 @@ impl Simulation {
             self.session.current_house() == Some(owner)
         };
         if represented_view {
-            self.reveal_entire_map(Some(owner), context.reborrow());
+            reveal_entire_map(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &mut self.substrate.discovery_follow_ups,
+                &self.interner,
+                &self.session,
+                &mut self.fog,
+                &mut self.houses,
+                self.resolved_terrain.as_ref(),
+                &mut self.native_allocated_cell_cursor,
+                &mut self.dirty_cells,
+                &mut self.power_states,
+                &self.trigger_runtime,
+                Some(owner),
+                context.reborrow(),
+            );
             self.power_states
                 .house_mut(owner)
                 .set_tactical_map_available();

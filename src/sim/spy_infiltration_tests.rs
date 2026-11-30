@@ -14,6 +14,7 @@ use crate::sim::intern::InternedId;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::power_system::PowerState;
 use crate::sim::spy_infiltration::InfiltrationEffect;
+use crate::sim::spy_infiltration::infiltrate_building;
 use crate::sim::superweapon::SuperWeaponInstance;
 use crate::sim::world::infiltrator_building_action;
 use crate::sim::world::intern_rule_type_ids;
@@ -33,7 +34,7 @@ pub fn rows() -> Vec<Value> {
 /// that only watches.
 pub const HOUSES: [(&str, &str); 3] = [("owner", "H0"), ("infiltrator", "H1"), ("bystander", "H2")];
 
-/// A row after [`Simulation::infiltrate_building`].
+/// A row after [`crate::sim::spy_infiltration::infiltrate_building`].
 pub struct Replay {
     pub sim: Simulation,
     pub rules: RuleSet,
@@ -178,7 +179,29 @@ pub fn replay(row: &Value) -> Replay {
         house.take_tech_recheck();
         assert!(!house.tech_recheck_pending());
     }
-    sim.infiltrate_building(building, spy, &rules);
+    infiltrate_building(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &mut sim.super_weapons,
+        &sim.trigger_runtime,
+        building,
+        spy,
+        &rules,
+    );
     Replay {
         sim,
         rules,

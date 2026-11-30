@@ -975,7 +975,7 @@ struct PresentedSystems {
     /// frames it draws, takes either ([`ParticleSystemStore::system_and_rng_mut`]).
     rng: Forked<SimRng>,
     /// The damage smoke each owner has, by owner: the presentation's side of
-    /// `TechnoClass+0x310` (`Simulation::maintain_damage_smoke_after_receive`).
+    /// `TechnoClass+0x310` (`crate::sim::particles::spawn::maintain_damage_smoke_after_receive`).
     /// Like that slot, which the smoke's own Limbo clears, it names the smoke
     /// until the smoke ends, also after the smoke has let go of its owner.
     damage_smoke: BTreeMap<u64, u64>,
@@ -987,7 +987,7 @@ struct PresentedSystems {
     /// expiry reaches it ([`ParticleSystemStore::presented_pointer_expired`]).
     names: BTreeSet<(u64, u64)>,
     /// Set while presentation particles are made or run
-    /// ([`Simulation::present_particles`]).
+    /// ([`crate::sim::particles::spawn::begin_presenting_particles`]).
     running: bool,
     /// The systems a frame's walk visits, lent by [`ParticleSystemStore::take_presented_walk`].
     walk: Vec<u64>,
@@ -1221,13 +1221,13 @@ impl ParticleSystemStore {
     }
 
     /// Whether presentation particles are being made or run
-    /// ([`Simulation::present_particles`]).
+    /// ([`crate::sim::particles::spawn::begin_presenting_particles`]).
     pub(crate) fn presenting(&self) -> bool {
         self.presented.running
     }
 
     /// Start or end a run of presentation particles, answering whether one
-    /// was already going ([`Simulation::present_particles`]).
+    /// was already going ([`crate::sim::particles::spawn::begin_presenting_particles`]).
     pub(crate) fn set_presenting(&mut self, running: bool) -> bool {
         std::mem::replace(&mut self.presented.running, running)
     }
@@ -1323,7 +1323,7 @@ impl ParticleSystemStore {
     }
 
     /// The presentation damage smoke `owner` has
-    /// ([`Simulation::maintain_damage_smoke_after_receive`]).
+    /// ([`crate::sim::particles::spawn::maintain_damage_smoke_after_receive`]).
     pub(crate) fn presented_damage_smoke(&self, owner: u64) -> Option<u64> {
         self.presented.damage_smoke.get(&owner).copied()
     }
@@ -1647,7 +1647,19 @@ mod tests {
         crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
         crate::sim::anim_class::present_effect_anims(&mut sim.effect_anims);
         for name in ["PuffSys", "PuffSparks"] {
-            sim.spawn_effect_particle_system(
+            crate::sim::particles::spawn::spawn_effect_particle_system(
+                &mut sim.substrate,
+                &sim.interner,
+                &mut sim.terrain_objects,
+                &mut sim.native_unique_ids,
+                &mut sim.lifecycle_test_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &sim.effect_anims,
+                sim.resolved_terrain.as_ref(),
+                &sim.shared_cell_dummy,
+                sim.smudge_grid.as_ref(),
+                &mut sim.alpha_shapes,
                 rules.ps_type_id_by_name(name).unwrap(),
                 IVec3::new(0x880, 0x880, 0),
                 None,

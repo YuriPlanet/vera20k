@@ -4,6 +4,7 @@
 
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::world::foot_can_enter;
 use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::{EngineerBuildingAction, FrameEffects, Simulation};
@@ -78,7 +79,22 @@ fn arrive(sim: &mut Simulation, rules: &RuleSet, building: u64, selected: bool) 
         .navigation
         .set_nav_com_for_test(Some(NavTargetRef::Object { id: building }));
     let (rx, ry) = origin(sim, building);
-    sim.foot_set_location_marked(
+    foot_set_location_marked(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
         engineer,
         DriveCoord {
             x: i32::from(rx) * 256 + 128,

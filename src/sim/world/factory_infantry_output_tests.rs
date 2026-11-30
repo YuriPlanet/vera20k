@@ -27,6 +27,7 @@ use crate::sim::combat::TargetKind;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::components::NavTargetRef;
 use crate::sim::house_state::{HouseDifficulty, HouseState};
+use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::ground_pose;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::production::ProductionCategory;
@@ -263,7 +264,26 @@ fn ground_command_fixture(
         &rules,
         &sim.interner,
     );
-    assert!(sim.foot_mark_put(id, &rules, Some(&registry)));
+    assert!(foot_mark_put(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.houses,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        id,
+        &rules,
+        Some(&registry)
+    ));
     if unit && state["target"] != 0 {
         // Recreate the observed admitted GAPOWR TarCom prior. The owner label
         // maps its native pointer identity; it supplies no acquisition history.
