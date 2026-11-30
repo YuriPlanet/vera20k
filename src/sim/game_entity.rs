@@ -1445,13 +1445,11 @@ impl GameEntity {
 
     /// UnitClass::Reload736CA0, reached at UnitAI736689 only. MobileFire=no
     /// uses ILocomotion+10; a moving positive clock is re-anchored, not paused.
-    /// The inherited Techno Reload6FB010 then adds at most one round, or
-    /// Ares' amount when Ares plays (`ares`, see [`Self::reload_techno_ammo`]).
+    /// The inherited Techno Reload6FB010 then uses the type's reload amount.
     pub(crate) fn reload_unit_ammo(
         &mut self,
         object: &crate::rules::object_type::ObjectType,
         now: i32,
-        ares: bool,
     ) -> Result<(), String> {
         if !object.mobile_fire {
             let moving = crate::sim::movement::motion_query::is_moving(self).ok_or_else(|| {
@@ -1464,7 +1462,7 @@ impl GameEntity {
                     .start(now, remaining.wrapping_add(1));
             }
         }
-        self.reload_techno_ammo(object, now, ares);
+        self.reload_techno_ammo(object, now);
         Ok(())
     }
 
@@ -1483,7 +1481,7 @@ impl GameEntity {
     }
 
     /// Whether [`Self::reload_techno_ammo`] reloads a round at `now`.
-    fn techno_ammo_reloads(
+    pub(in crate::sim) fn techno_ammo_reloads(
         &self,
         object: &crate::rules::object_type::ObjectType,
         now: i32,
@@ -1494,27 +1492,20 @@ impl GameEntity {
     }
 
     /// gamemd.exe TechnoClass::Reload0x006FB010, shared by Unit's override
-    /// and Ares InfantryClass_Update_Reload10047980 (gamemd51BCB2). When
-    /// Ares plays (`ares`, [`RuleSet::ares`]), its ReloadAmount (10047A70,
-    /// hook 0x6FB05B) sets the rounds in place of one.
-    ///
-    /// [`RuleSet::ares`]: crate::rules::ruleset::RuleSet::ares
+    /// and Ares 3.0p1 InfantryClass_Update_Reload100485D0 (gamemd51BCB2).
+    /// 6FB05B -> 100486C0 uses ReloadAmount (default 1), or the authored
+    /// EmptyReloadAmount at zero, then rejoins at 6FB061 to mark and re-arm.
     pub(crate) fn reload_techno_ammo(
         &mut self,
         object: &crate::rules::object_type::ObjectType,
         now: i32,
-        ares: bool,
     ) {
         if self.techno_ammo_reloads(object, now) {
             let ammo = self.ammo_mut().unwrap();
-            if ares {
-                ammo.reload_rounds(
-                    object.techno_combat().ammo().reload_amount(ammo.current()),
-                    object.ammo,
-                );
-            } else {
-                ammo.reload_round();
-            }
+            ammo.reload_rounds(
+                object.techno_combat().ammo().reload_amount(ammo.current()),
+                object.ammo,
+            );
             // Foot/Unit Mark(2)4D3780 returns immediately, before any
             // callback or spatial write. No redraw event is synthesized.
             self.start_reloading_ammo(object, now);
@@ -3074,7 +3065,7 @@ impl GameEntity {
 mod tests {
     use super::*;
 
-    /// Ares ReloadAmount/EmptyReloadAmount (Ares.dll 10047A70, hook
+    /// Ares 3.0p1 ReloadAmount/EmptyReloadAmount (100486C0, hook
     /// 0x6FB05B): Reload adds `EmptyReloadAmount` to an empty count, else
     /// `ReloadAmount`, capped by `Ammo=`; a negative amount stops at zero.
     #[test]
@@ -3092,7 +3083,7 @@ mod tests {
             let mut ammo = TechnoAmmo::new(5);
             ammo.set_current_for_test(from);
             entity.install_ammo_for_test(Some(ammo));
-            entity.reload_techno_ammo(object, 0, rules.ares());
+            entity.reload_techno_ammo(object, 0);
             entity.ammo().unwrap().current()
         };
         assert_eq!(

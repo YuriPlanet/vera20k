@@ -730,6 +730,21 @@ impl Default for AmmoTypeRules {
 }
 
 impl AmmoTypeRules {
+    pub(crate) fn no_ammo_weapon_rule(&self) -> Option<(i32, i32)> {
+        (self.no_ammo_weapon >= 0).then_some((self.no_ammo_amount, self.no_ammo_weapon))
+    }
+
+    pub(crate) fn reload_amount_override(&self) -> Option<(i32, Option<i32>)> {
+        (self.reload_amount != 1 || self.empty_reload_amount.is_some())
+            .then_some((self.reload_amount, self.empty_reload_amount))
+    }
+
+    /// A full Ares game visits its shared reload path. In stock-form rules,
+    /// authored ammo extension settings opt just this type into that path.
+    pub(crate) fn uses_timed_reload(&self, ares: bool) -> bool {
+        ares || self.reload_amount_override().is_some() || self.no_ammo_weapon_rule().is_some()
+    }
+
     /// The minutes between a docked aircraft's reloads at its airfield
     /// (BuildingClass_MissionRepair_Reload, Ares.dll 10014190, hook
     /// 0x44C844): `ReloadRate`, else `[General] ReloadRate`.
@@ -739,7 +754,7 @@ impl AmmoTypeRules {
     }
 
     /// The rounds one `TechnoClass::Reload` adds (TechnoClass_Reload_
-    /// ReloadAmount, Ares.dll 10047A70, hook 0x6FB05B): `ReloadAmount`, or
+    /// ReloadAmount, Ares 3.0p1 100486C0, hook 0x6FB05B): `ReloadAmount`, or
     /// `EmptyReloadAmount` when set and the count is zero.
     pub(crate) fn reload_amount(&self, ammo: i32) -> i32 {
         match self.empty_reload_amount {
@@ -750,9 +765,10 @@ impl AmmoTypeRules {
 
     /// The weapon index `What_Weapon_Should_I_Use` answers once the count is
     /// at or below `NoAmmoAmount` (TechnoClass_SelectWeapon_NoAmmoWeapon,
-    /// Ares.dll 10047AE0, hook 0x6F3410); the caller tests `Ammo= >= 0`.
+    /// Ares 3.0p1 10048730, hook 0x6F3410); the caller tests `Ammo= >= 0`.
     pub(crate) fn no_ammo_weapon(&self, ammo: i32) -> Option<i32> {
-        (self.no_ammo_weapon >= 0 && ammo <= self.no_ammo_amount).then_some(self.no_ammo_weapon)
+        let (threshold, slot) = self.no_ammo_weapon_rule()?;
+        (ammo <= threshold).then_some(slot)
     }
 }
 
@@ -1113,11 +1129,7 @@ impl AresTechnoTypeRules {
         }
         let ammo = &mut self.ammo;
         ammo.reload_rate = section.read_ares_nullable_double_bits("ReloadRate", ammo.reload_rate);
-        ammo.reload_amount = section.read_ares_int("ReloadAmount", ammo.reload_amount);
-        ammo.empty_reload_amount =
-            section.read_ares_nullable_int("EmptyReloadAmount", ammo.empty_reload_amount);
-        ammo.no_ammo_amount = section.read_ares_int("NoAmmoAmount", ammo.no_ammo_amount);
-        ammo.no_ammo_weapon = section.read_ares_int("NoAmmoWeapon", ammo.no_ammo_weapon);
+        self.read_weapon_ammo(section);
         // After Saboteur.
         let combat = &mut self.combat;
         combat.can_passive_acquire_guard =
@@ -1255,6 +1267,17 @@ impl AresTechnoTypeRules {
 
     pub(crate) fn ammo(&self) -> &AmmoTypeRules {
         &self.ammo
+    }
+
+    /// Ares 3.0p1 1003FB14..1003FB67 reads the reload amounts before the
+    /// empty-magazine weapon rule, retaining the prior values on misses.
+    pub(crate) fn read_weapon_ammo(&mut self, section: &IniSection) {
+        let ammo = &mut self.ammo;
+        ammo.reload_amount = section.read_ares_int("ReloadAmount", ammo.reload_amount);
+        ammo.empty_reload_amount =
+            section.read_ares_nullable_int("EmptyReloadAmount", ammo.empty_reload_amount);
+        ammo.no_ammo_amount = section.read_ares_int("NoAmmoAmount", ammo.no_ammo_amount);
+        ammo.no_ammo_weapon = section.read_ares_int("NoAmmoWeapon", ammo.no_ammo_weapon);
     }
 
     pub(crate) fn combat(&self) -> &CombatTypeRules {

@@ -1194,11 +1194,15 @@ pub(super) fn gattling_idle(
     };
     let now = session.binary_frame() as i32;
     let refills = !obj.hospital && !obj.armory();
-    // Only a Gattling type, or an empty count it refills, changes anything.
-    // Ares reloads by its own clock, so there every refilling type is taken.
+    let timed_reload = obj.techno_combat().ammo().uses_timed_reload(rules.ares());
     let Some(entity) = substrate.entities.get_mut_if(id, |entity| {
         obj.is_gattling
-            || (refills && (rules.ares() || entity.ammo().is_some_and(TechnoAmmo::is_empty)))
+            || (refills
+                && if timed_reload {
+                    entity.techno_ammo_reloads(obj, now)
+                } else {
+                    entity.ammo().is_some_and(TechnoAmmo::is_empty)
+                })
     }) else {
         return;
     };
@@ -1208,12 +1212,12 @@ pub(super) fn gattling_idle(
     // Building Update43FE8E..43FEB8: after TechnoAI/mission and the first
     // Gattling step, exactly zero refills from the live type. No timer or
     // rearm mutation; Hospital/Armory retain their depleted count.
-    // Ares 3.0 BuildingClass_Update_Reload (100478E0, hook 0x43FE8E) calls
+    // Ares 3.0p1 BuildingClass_Update_Reload (10048530, hook 0x43FE8E) calls
     // TechnoClass::Reload (vt+0x424) there instead, with its clock and
     // `ReloadAmount`.
     if refills {
-        if rules.ares() {
-            entity.reload_techno_ammo(obj, now, rules.ares());
+        if timed_reload {
+            entity.reload_techno_ammo(obj, now);
         } else if let Some(ammo) = entity.ammo_mut() {
             ammo.refill_empty_from_type(obj.ammo);
         }

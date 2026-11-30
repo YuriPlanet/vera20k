@@ -229,6 +229,45 @@ fn finite_infantry_reloads_and_resumes_fire_only_with_ares() {
     );
 }
 
+#[test]
+fn builtin_empty_reload_amount_uses_the_infantry_reload_clock() {
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    let Some(mut scene) = Scene::new(
+        "[E1]\nAmmo=4\nInitialAmmo=4\nReload=180\nEmptyReload=12\nEmptyReloadAmount=3\n\
+         CanPassiveAquire=no\n",
+    ) else {
+        return;
+    };
+    let target = scene.spawn("GACNST", "Russians", (16, 16));
+    let infantry = scene.spawn("E1", "Americans", (16, 20));
+    scene.command(
+        "Americans",
+        Command::Attack {
+            attacker_id: infantry,
+            target_id: target,
+        },
+    );
+    assert!(!scene.0.resources.rules.ares());
+    for remaining in (1..4).rev() {
+        scene.shot(infantry, target);
+        assert_eq!(scene.count(infantry), remaining);
+    }
+    let last = scene.shot(infantry, target);
+    assert_eq!(scene.count(infantry), 0);
+    scene.command(
+        "Americans",
+        Command::Stop {
+            entity_id: infantry,
+        },
+    );
+    while scene.now() < last + 12 {
+        scene.frame();
+        assert_eq!(scene.count(infantry), 0);
+    }
+    scene.frame();
+    assert_eq!(scene.count(infantry), 3);
+}
+
 /// Infantry5200E1..520105 refills only on a positive-fear turn that reaches
 /// zero. Stock E1's unlimited count bypasses it; the native Scenario reader
 /// admits this finite-magazine map override without an extension.
@@ -483,7 +522,7 @@ fn finite_building_fires_a_rapid_pair_refills_zero_and_keeps_last_round_rearm() 
     assert_eq!(scene.count(gun), 1);
 }
 
-/// Ares 3.0 BuildingClass_Update_Reload (100478E0, hook 0x43FE8E): a
+/// Ares 3.0p1 BuildingClass_Update_Reload (10048530, hook 0x43FE8E): a
 /// building other than a Hospital or Armory reloads through
 /// TechnoClass::Reload, by `ReloadAmount` on its reload clock, where the
 /// stock visit refills an empty magazine at once.

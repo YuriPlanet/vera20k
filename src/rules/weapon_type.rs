@@ -72,9 +72,8 @@ pub struct WeaponType {
     /// Number of rapid shots per attack cycle (default 1).
     /// After the full burst, the ROF cooldown begins.
     pub burst: i32,
-    /// Ares WeaponTypeExt constructor100549B4 and reader10055898 (+D0).
-    /// Valueable<int> retains failed/missing reads; default one round, which
-    /// a stock-way read keeps.
+    /// Ares 3.0p1 WeaponTypeExt reader 1005654E (+D0). The signed field
+    /// retains failed/missing reads and defaults to one round.
     ares_ammo_cost: i32,
     /// Ares WeaponTypeExt rad beam, bolt and wave visuals and
     /// `IsDetachedRailgun` ([`crate::rules::ares_weapon`]).
@@ -484,13 +483,9 @@ impl WeaponType {
             report: sound_list(section, "Report"),
             down_report: Vec::new(),
             burst: section.read_int("Burst", 1),
-            // `ammo_cost` and `fire_damage_zeroed` run in every build, so
-            // these two Ares reads happen only the Ares way.
-            ares_ammo_cost: if crate::rules::ares_switch::ares_way() {
+            ares_ammo_cost: crate::rules::ares_switch::not_ares_read(|| {
                 section.read_ares_int("Ammo", 1)
-            } else {
-                1
-            },
+            }),
             ares_visuals: crate::rules::ares_weapon::AresWeaponVisuals::read(
                 section,
                 crate::rules::ares_switch::ares_read(|| section.read_bool("IsMagBeam", false)),
@@ -683,7 +678,7 @@ mod tests {
     }
 
     #[test]
-    fn weapon_ammo_cost_uses_ares_retained_integer_reader_only_when_enabled() {
+    fn weapon_ammo_cost_uses_the_retained_integer_reader_in_both_modes() {
         use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
         use crate::rules::ruleset::RuleSet;
         for ares_way in [false, true] {
@@ -696,14 +691,8 @@ mod tests {
                 IniFile::from_str("[PAIR]\nAmmo=invalid\n"),
             );
             let rules = RuleSet::from_rules_layers(&layers).unwrap();
-            assert_eq!(
-                rules.weapon("PAIR").unwrap().ammo_cost(),
-                if ares_way { 2 } else { 1 }
-            );
-            assert_eq!(
-                rules.weapon("FREE").unwrap().ammo_cost(),
-                if ares_way { 0 } else { 1 }
-            );
+            assert_eq!(rules.weapon("PAIR").unwrap().ammo_cost(), 2);
+            assert_eq!(rules.weapon("FREE").unwrap().ammo_cost(), 0);
         }
     }
 

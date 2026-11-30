@@ -712,6 +712,32 @@ impl RuleSet {
                 protected_drivers.hash(&mut hasher);
             }
         }
+        if !self.ares {
+            let weapon_costs =
+                Self::by_upper_id(self.weapon_entries().filter_map(|(id, weapon)| {
+                    let cost = weapon.ammo_cost();
+                    (cost != 1).then_some((id, cost))
+                }));
+            if !weapon_costs.is_empty() {
+                b"builtin-weapon-ammo-v1".hash(&mut hasher);
+                weapon_costs.hash(&mut hasher);
+            }
+            let ammo_rules = self
+                .object_list
+                .iter()
+                .filter(|object| object.ammo >= 0)
+                .filter_map(|object| {
+                    let ammo = object.techno_combat().ammo();
+                    let rule = (ammo.no_ammo_weapon_rule(), ammo.reload_amount_override());
+                    (rule != (None, None))
+                        .then(|| ((object.category, object.id.to_ascii_uppercase()), rule))
+                })
+                .collect::<BTreeMap<_, _>>();
+            if !ammo_rules.is_empty() {
+                b"builtin-techno-ammo-v1".hash(&mut hasher);
+                ammo_rules.hash(&mut hasher);
+            }
+        }
         if self.ares {
             let aircraft_crash_overrides = self
                 .object_list

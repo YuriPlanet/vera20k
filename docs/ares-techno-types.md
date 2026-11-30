@@ -1,8 +1,8 @@
 # Optional Ares TechnoType combat and movement keys
 
-When a game plays Ares ([Ares](ares.md)), every build plays the keys below.
-Other games ignore them and keep the stock rocket, reload, crush, targeting,
-smoke and crash paths.
+The low-ammo weapon keys and per-weapon ammo costs work in Base-for-modders
+with Ares disabled. The remaining extension keys below follow the game's
+[Ares setting](ares.md).
 
 ```ini
 [MyRocket]                       ; rulesmd.ini AircraftType
@@ -70,10 +70,17 @@ read, so an unregistered one puffs nothing.
 
 ## Ammo, gattlings and combat
 
-Reload adds `ReloadAmount` (or `EmptyReloadAmount` to an empty count) clamped to
-zero and `Ammo=` (10047A70, hook 0x6FB05B), for the Unit and Infantry reloads.
+Reload adds `ReloadAmount` (or `EmptyReloadAmount` to an empty count), clamped
+to zero and `Ammo=` (Ares 3.0p1 0x6FB05B → 0x100486C0). With Ares disabled,
+an empty-magazine weapon rule or a non-default reload amount opts the type
+into the shared timed Infantry or Building reload. Vehicle reload uses the
+same authors' reload amounts.
 `NoAmmoWeapon` answers What_Weapon_Should_I_Use right after its open-topped arm
-(10047AE0, 0x6F3410). Ares' gattling hook (1004B6C0, 0x70DEBA) makes the stage
+(Ares 3.0p1 0x6F3410 → 0x10048730). A non-gattling multi-turret unit has
+already returned its current gunner slot by that point. Set `Ammo=0` on the
+fallback weapon to fire it with an empty magazine
+(Ares 3.0p1 0x6FCA0D → 0x10048600).
+Ares' gattling hook (1004B6C0, 0x70DEBA) makes the stage
 test read the charged value, so in a game that plays Ares every gattling steps up one
 charge earlier, and restarts a `Gattling.Cycle` type at the cap. Crushing a
 Techno makes the crusher receive its `CrushDamage` (1004BCE0, 0x7418AA). A
@@ -177,9 +184,9 @@ roll register holding the frame. `IsBomb` raises IsABomb at the paradrop
 canopy (10047C60, 0x5F5ADD). A `Drain.Local` plant or drainer subtracts the
 limited drain from the House output in place of zeroing it, which then never
 stays negative (10024690/10024760, hooks 0x508D32/0x508D4A). A building
-other than a Hospital or Armory reloads through TechnoClass::Reload (100478E0,
-hook 0x43FE8E), so `ReloadAmount` and the reload clock reach it where the
-stock visit refills an empty magazine at once.
+other than a Hospital or Armory reloads through TechnoClass::Reload (Ares
+3.0p1 0x43FE8E → 0x10048530) when using timed reload. Its clock and reload
+amount apply to every reload step up to the magazine limit.
 
 ## Where VERA20K owns part 2
 
