@@ -49,7 +49,10 @@ class StylusInput(
         val tool = event.getToolType(0)
         val mouse = source and InputDevice.SOURCE_MOUSE == InputDevice.SOURCE_MOUSE
         val touchpad = source and InputDevice.SOURCE_TOUCHPAD == InputDevice.SOURCE_TOUCHPAD
-        val stylus = source and InputDevice.SOURCE_STYLUS == InputDevice.SOURCE_STYLUS ||
+        // A pen-capable screen reports its fingers from the stylus source
+        // too: a finger stays a touch, so two-finger pan keeps working there.
+        val stylus = (source and InputDevice.SOURCE_STYLUS == InputDevice.SOURCE_STYLUS &&
+            tool != MotionEvent.TOOL_TYPE_FINGER) ||
             tool == MotionEvent.TOOL_TYPE_STYLUS ||
             tool == MotionEvent.TOOL_TYPE_ERASER
         return mouse || touchpad || stylus || tool == MotionEvent.TOOL_TYPE_MOUSE
