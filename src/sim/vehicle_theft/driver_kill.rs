@@ -243,6 +243,18 @@ impl Simulation {
         }
     }
 
+    /// Map action 147 and team script 66 pass the same live Foot gates
+    /// before CanKillDriver, at 0x1003A1F6 and 0x1003A74E respectively.
+    pub(crate) fn live_driver_can_be_removed(&self, id: u64, rules: &RuleSet) -> bool {
+        self.substrate.entities.get(id).is_some_and(|foot| {
+            foot.health.current() > 0
+                && foot.lifecycle.object_alive()
+                && foot.lifecycle.cell_marked()
+                && !foot.lifecycle.in_limbo()
+                && !foot.driver_killed()
+        }) && self.ares_can_kill_driver(id, NativeF64Bits::ONE, rules)
+    }
+
     /// Ares 3.0p1 CanKillDriver10043FA0: live class/radio/type/XP/health facts. Cell
     /// lookup is canonical here (runtime), unlike cursor-only admission.
     pub(crate) fn ares_can_kill_driver(

@@ -348,7 +348,7 @@
 <section class="category-card kind-supported" id="ares-index-already-supported" aria-labelledby="category-already-supported">
 <div class="category-card-heading">
 <h3 id="category-already-supported"><a href="#ares-already-supported">二、已支持或等效</a></h3>
-<span class="category-count">453 项 · 453 项已核</span>
+<span class="category-count">454 项 · 454 项已核</span>
 </div>
 <p>条目所述的游戏效果已可获得，也包括由 VERA 原生功能提供的等效效果。</p>
 <details class="category-directory"><summary>浏览已支持或等效条目</summary>
@@ -806,13 +806,14 @@
 <li><a class="entry-link kind-supported" href="#ares-entry-partially-supported-001"><code>[TechnoType]</code>：军衔的精神攻击免疫</a></li>
 <li><a class="entry-link kind-supported" href="#ares-entry-partially-supported-006">寄生者的心灵控制</a></li>
 <li><a class="entry-link kind-supported" href="#ares-entry-already-supported-158">地图触发动作：辅助电力、驾驶员、EVA 和小队分组</a></li>
+<li><a class="entry-link kind-supported" href="#ares-entry-not-supported-038">小队脚本：动作 65、66、69、70</a></li>
 </ul>
 </details>
 </section>
 <section class="category-card kind-partial" id="ares-index-partially-supported" aria-labelledby="category-partially-supported">
 <div class="category-card-heading">
 <h3 id="category-partially-supported"><a href="#ares-partially-supported">三、部分实现</a></h3>
-<span class="category-count">43 项 · 43 项已核</span>
+<span class="category-count">42 项 · 42 项已核</span>
 </div>
 <p>已有能实际生效的部分，另有特定对象、条件、配置键或流程尚未接通。</p>
 <details class="category-directory"><summary>浏览部分实现条目</summary>
@@ -859,7 +860,6 @@
 <li><a class="entry-link kind-partial" href="#ares-entry-not-supported-028"><code>[General]</code>：矿仓警告文字</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-not-supported-029"><code>[InfantryType]</code>：对自身的区域警戒</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-not-supported-030"><code>[TechnoType]</code>：自定义受伤粒子列表</a></li>
-<li><a class="entry-link kind-partial" href="#ares-entry-not-supported-038">小队脚本：动作 65、66、69、70</a></li>
 </ul>
 </details>
 </section>
@@ -2194,14 +2194,14 @@
 <details>
 <summary>新增的脚本</summary>
 <ul>
-<li><a class="entry-link kind-partial" href="#ares-entry-not-supported-038"><code>65,&lt;电力&gt;</code></a>（<span class="status-label kind-partial">部分实现</span>：小队脚本：动作 65、66、69、70 · 辅助电力动作已内置）</li>
-<li><a class="entry-link kind-partial" href="#ares-entry-not-supported-038"><code>66,0</code></a>（<span class="status-label kind-partial">部分实现</span>：小队脚本：动作 65、66、69、70 · 此动作尚未实现）</li>
+<li><a class="entry-link kind-supported" href="#ares-entry-not-supported-038"><code>65,&lt;电力&gt;</code></a>（<span class="status-label kind-supported">已支持或等效</span>：小队脚本：动作 65、66、69、70 · 辅助电力动作已内置）</li>
+<li><a class="entry-link kind-supported" href="#ares-entry-not-supported-038"><code>66,0</code></a>（<span class="status-label kind-supported">已支持或等效</span>：移除小队成员的驾驶员）</li>
 <li><a class="entry-link kind-supported" href="#ares-entry-already-supported-213"><code>67,0</code></a>（<span class="status-label kind-supported">已支持或等效</span>：小队脚本：劫车（67））</li>
 <li class="index-reference"><code>[InfantryType]►</code><a href="#ares-entry-already-supported-213"><code>CanDrive=yes</code></a>（<span class="reference-label">关联条件</span>：小队脚本：劫车（67））</li>
 <li class="index-reference"><code>[InfantryType]►</code><a href="#ares-entry-already-supported-213"><code>VehicleThief=yes</code></a>（<span class="reference-label">关联条件</span>：小队脚本：劫车（67））</li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-061"><code>68,0</code></a>（<span class="status-label kind-partial">部分实现</span>：[TechnoType]：变形后的状态）</li>
-<li><a class="entry-link kind-partial" href="#ares-entry-not-supported-038"><code>69,&lt;帧数&gt;</code></a>（<span class="status-label kind-partial">部分实现</span>：小队脚本：动作 65、66、69、70 · 此动作尚未实现）</li>
-<li><a class="entry-link kind-partial" href="#ares-entry-not-supported-038"><code>70,&lt;帧数&gt;</code></a>（<span class="status-label kind-partial">部分实现</span>：小队脚本：动作 65、66、69、70 · 此动作尚未实现）</li>
+<li><a class="entry-link kind-supported" href="#ares-entry-not-supported-038"><code>69,&lt;帧数&gt;</code></a>（<span class="status-label kind-supported">已支持或等效</span>：设置小队成员的声呐计时）</li>
+<li><a class="entry-link kind-supported" href="#ares-entry-not-supported-038"><code>70,&lt;帧数&gt;</code></a>（<span class="status-label kind-supported">已支持或等效</span>：设置小队成员的武器禁用计时）</li>
 </ul>
 </details>
 </details>
@@ -15707,6 +15707,59 @@ Ares 支持最多 127 套炮塔和炮管模型。</p>
 及<a href="../../src/sim/trigger_runtime_ares.rs">触发动作处理</a>。</p>
 </details>
 <p><a href="#ares-index-already-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
+<p><a id="ares-entry-not-supported-038"></a></p>
+<h3 id="section-100" class="entry-heading kind-supported"><span class="status-label kind-supported">已支持或等效</span> 小队脚本：动作 65、66、69、70</h3>
+<p class="dll-evidence" data-dll-kind="verified" data-audit-version="3.0"><strong>Ares 3.0p1 DLL 指令</strong> <code>0x6E9443</code>→<code>0x1003AD90</code> 的脚本分派将 65、66、69、70 分别送到 <code>0x1003A6F6</code>、<code>0x1003A721</code>、<code>0x1003A847</code>、<code>0x1003A8BA</code>。66 将符合条件的小队成员移交给 Special，易主后重扫队伍。69、70 写入各自的成员计时器。隐形判定在 <code>0x1004463B</code> 检查 69 的状态，开火判定 <code>0x6FC0D3</code>→<code>0x1004AB00</code> 检查 70 的状态。</p>
+<p><strong>VERA 现状</strong> 小队脚本 65、66、69、70 均无需开启 Ares。65 增减阵营的辅助电力，66 移除符合条件的驾驶员并保留受保护的单位，69 阻止隐形，70 阻止开火。69 和 70 的参数以逻辑帧计。正数只延长剩余时间，零清除，负数保持原值。四种动作执行后都会推进脚本。</p>
+<p><strong>核对范围</strong> 地图 <code>[Events]</code> 的<a href="#ares-entry-difference-022">事件 69、70</a>仍由独立的事件分派处理。小队脚本 66 重用<a href="#ares-entry-already-supported-158">触发动作 147</a>的驾驶员处理。</p>
+<p>对应源码 <a href="../../src/sim/team_script_vm/actions.rs" title="src/sim/team_script_vm/actions.rs">actions.rs 第 137 行</a> · <a href="../../src/sim/team_script_vm/actions.rs" title="src/sim/team_script_vm/actions.rs">actions.rs 第 496 行</a></p>
+<details class="prior-description"><summary>V2.0 旧记录</summary>
+<details class="dll-evidence" data-prior-evidence><summary>相关 DLL 钩子已定位，行为待核</summary>
+<p>下列钩子见条目所链的 VERA 模块，在 DLL 的挂钩表中有对应项。</p>
+<p><code>0x6EF8A1 → 0x1003ACF0</code> <code>TeamClass_GatherAtEnemyBase_Distance</code>。见<a href="../../src/sim/team_script_vm/actions.rs">关联源码</a>。</p>
+<p><code>0x6EFB69 → 0x1003AD20</code> <code>TeamClass_GatherAtFriendlyBase_Distance</code>。见<a href="../../src/sim/team_script_vm/actions.rs">关联源码</a>。</p>
+</details>
+
+<p><strong>旧版对照：</strong></p>
+<p>在 AI 脚本的动作槽中使用，格式为 <code>&lt;动作编号&gt;,&lt;参数&gt;</code>；这些编号与地图触发动作编号互不相同。</p>
+
+<p><strong>VERA 旧记录：</strong></p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="可横向滚动的表格"><table>
+<thead>
+<tr>
+<th>动作</th>
+<th>旧版 Ares 对照</th>
+<th>VERA 旧记录</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>65,&lt;电力&gt;</code></td>
+<td>改变小队所属阵营的辅助电力，可为负数，多次执行时累计。</td>
+<td>不会执行。</td>
+</tr>
+<tr>
+<td><code>66,0</code></td>
+<td>杀死小队成员载具的驾驶员并将载具转给 <code>Special</code>；受驾驶员保护与铁幕等机制限制。</td>
+<td>不会执行。</td>
+</tr>
+<tr>
+<td><code>69,&lt;帧数&gt;</code></td>
+<td>暂时使小队成员无法隐形；参数为 <code>0</code> 时结束声呐显形。</td>
+<td>不会执行。</td>
+</tr>
+<tr>
+<td><code>70,&lt;帧数&gt;</code></td>
+<td>暂时使小队成员无法开火；参数为 <code>0</code> 时结束武器禁用。</td>
+<td>不会执行。</td>
+</tr>
+</tbody>
+</table></div>
+<p>小队执行到这些动作时会停在该步。可参见已接入的<a href="#ares-entry-already-supported-213">劫车脚本</a>和<a href="#ares-entry-partially-supported-061">脚本变形</a>。
+见<a href="https://ares-developers.github.io/Ares-docs/new/scripts.html">官方小队脚本说明</a>
+及<a href="../../src/sim/team_script_vm/actions.rs">小队脚本调度</a>。</p>
+</details>
+<p><a href="#ares-index-already-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
 <p><a id="ares-partially-supported"></a></p>
 <h2 id="section-78" class="section-heading kind-partial">三、部分实现</h2>
 <p><a id="ares-entry-difference-168"></a></p>
@@ -16992,59 +17045,6 @@ VERA 会在移动单位缺少操作者时将其停用。建筑的普通开火判
 <p>VERA 不会使用这两个列表。
 见<a href="https://ares-developers.github.io/Ares-docs/new/damageparticlesystems.html">官方受伤粒子说明</a>
 及<a href="../../src/sim/particles/spawn.rs">粒子生成处理</a>。</p>
-</details>
-<p><a href="#ares-index-partially-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
-<p><a id="ares-entry-not-supported-038"></a></p>
-<h3 id="section-100" class="entry-heading kind-partial"><span class="status-label kind-partial">部分实现</span> 小队脚本：动作 65、66、69、70</h3>
-<p class="dll-evidence" data-dll-kind="verified" data-audit-version="2.5"><strong>Ares 3.0p1 DLL 指令</strong> 队伍入口 <code>0x6E9443</code>→<code>0x1003AD90</code>→<code>0x1003A6B0</code> 的 <code>0x1003A938</code> 表把 65、66、69、70 分到 <code>0x1003A6F6</code>、<code>0x1003A721</code>、<code>0x1003A847</code>、<code>0x1003A8BA</code>。65 写阵营扩展与电力重算位，66 扫描小队成员并走杀驾驶员/易主。69、70 写不同成员扩展状态槽并推进动作。</p>
-<p><strong>VERA现状</strong> 小队脚本动作 <code>65,&lt;电力&gt;</code> 已内置。有符号参数会增减小队所属阵营的辅助电力，随后队伍推进到下一步。写入该脚本动作即可生效，Ares 关闭时也可用。</p>
-<p><strong>核对范围</strong> 小队脚本动作 66、69 和 70 仍未实现。地图 <code>[Events]</code> 的<a href="#ares-entry-difference-022">事件 69、70</a> 使用独立的事件分派。</p>
-<p>对应源码 <a href="../../src/sim/team_script_vm/actions.rs" title="src/sim/team_script_vm/actions.rs">actions.rs 第 137 行</a> · <a href="../../src/sim/team_script_vm/actions.rs" title="src/sim/team_script_vm/actions.rs">actions.rs 第 496 行</a></p>
-<details class="prior-description"><summary>V2.0 旧记录</summary>
-<details class="dll-evidence" data-prior-evidence><summary>相关 DLL 钩子已定位，行为待核</summary>
-<p>下列钩子见条目所链的 VERA 模块，在 DLL 的挂钩表中有对应项。</p>
-<p><code>0x6EF8A1 → 0x1003ACF0</code> <code>TeamClass_GatherAtEnemyBase_Distance</code>。见<a href="../../src/sim/team_script_vm/actions.rs">关联源码</a>。</p>
-<p><code>0x6EFB69 → 0x1003AD20</code> <code>TeamClass_GatherAtFriendlyBase_Distance</code>。见<a href="../../src/sim/team_script_vm/actions.rs">关联源码</a>。</p>
-</details>
-
-<p><strong>旧版对照：</strong></p>
-<p>在 AI 脚本的动作槽中使用，格式为 <code>&lt;动作编号&gt;,&lt;参数&gt;</code>；这些编号与地图触发动作编号互不相同。</p>
-
-<p><strong>VERA 旧记录：</strong></p>
-<div class="table-scroll" tabindex="0" role="region" aria-label="可横向滚动的表格"><table>
-<thead>
-<tr>
-<th>动作</th>
-<th>旧版 Ares 对照</th>
-<th>VERA 旧记录</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>65,&lt;电力&gt;</code></td>
-<td>改变小队所属阵营的辅助电力，可为负数，多次执行时累计。</td>
-<td>不会执行。</td>
-</tr>
-<tr>
-<td><code>66,0</code></td>
-<td>杀死小队成员载具的驾驶员并将载具转给 <code>Special</code>；受驾驶员保护与铁幕等机制限制。</td>
-<td>不会执行。</td>
-</tr>
-<tr>
-<td><code>69,&lt;帧数&gt;</code></td>
-<td>暂时使小队成员无法隐形；参数为 <code>0</code> 时结束声呐显形。</td>
-<td>不会执行。</td>
-</tr>
-<tr>
-<td><code>70,&lt;帧数&gt;</code></td>
-<td>暂时使小队成员无法开火；参数为 <code>0</code> 时结束武器禁用。</td>
-<td>不会执行。</td>
-</tr>
-</tbody>
-</table></div>
-<p>小队执行到这些动作时会停在该步。可参见已接入的<a href="#ares-entry-already-supported-213">劫车脚本</a>和<a href="#ares-entry-partially-supported-061">脚本变形</a>。
-见<a href="https://ares-developers.github.io/Ares-docs/new/scripts.html">官方小队脚本说明</a>
-及<a href="../../src/sim/team_script_vm/actions.rs">小队脚本调度</a>。</p>
 </details>
 <p><a href="#ares-index-partially-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
 <p><a id="ares-not-supported"></a></p>

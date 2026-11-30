@@ -407,19 +407,9 @@ impl Simulation {
             let mut changed = false;
             let mut ordinal = 0;
             while let Some(id) = self.substrate.entities.foot_registry_at(ordinal) {
-                let eligible = self.substrate.entities.get(id).is_some_and(|foot| {
-                    foot.health.current() > 0
-                        && foot.lifecycle.object_alive()
-                        && foot.lifecycle.cell_marked()
-                        && !foot.lifecycle.in_limbo()
-                        && !foot.driver_killed()
-                }) && self
+                let eligible = self
                     .tag_contains_live_trigger(super::TagAttachment::Object(id), live)
-                    && self.ares_can_kill_driver(
-                        id,
-                        crate::util::native_x87::NativeF64Bits::ONE,
-                        rules,
-                    );
+                    && self.live_driver_can_be_removed(id, rules);
                 if eligible {
                     any = true;
                     if self.ares_replace_driver(

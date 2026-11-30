@@ -278,8 +278,7 @@ impl<'a> FireSubject<'a> {
             warped_out: firer.is_warped_out(),
             warping_in: firer.is_warping_in(),
             robot_offline: firer.deactivated.is_offline(),
-            weapons_disabled: self.rules.ares()
-                && firer.seldom.ares.ares_disable_weapons.start_frame()
+            weapons_disabled: firer.seldom.ares.ares_disable_weapons.start_frame()
                     != crate::sim::timer::PAUSED_START_FRAME
                 && firer
                     .seldom

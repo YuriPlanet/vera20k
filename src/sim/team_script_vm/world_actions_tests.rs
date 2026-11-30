@@ -68,6 +68,101 @@ fn run(sim: &mut Simulation, rules: &RuleSet, team: u64) {
 const SCRIPTS: &str = "[ScriptTypes]\n0=RUN\n1=IDLE\n[IDLE]\n0=5,9\n";
 
 #[test]
+fn builtin_script_66_replaces_the_teams_unprotected_drivers() {
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    let (mut sim, rules, owner) = scene_with(
+        &format!("{SCRIPTS}[RUN]\n0=66,999\n1=29,0\n"),
+        "[Countries]\n2=Special\n[Special]\nMultiplayPassive=yes\n\
+         [TRUCKB]\nVeteranAbilities=PROTECTED_DRIVER\n",
+    );
+    assert!(!rules.ares());
+    let special = sim.interner.intern("Special");
+    sim.houses
+        .register(crate::sim::house_state::HouseState::new(
+            special,
+            2,
+            Some(special),
+            false,
+            0,
+            10,
+        ));
+    let truck = |sim: &mut Simulation, kind, x| {
+        sim.spawn_object(kind, "Americans", x, 8, 0, &rules)
+            .unwrap()
+    };
+    let (first, second, protected) = (
+        truck(&mut sim, "TRUCKA", 8),
+        truck(&mut sim, "TRUCKA", 10),
+        truck(&mut sim, "TRUCKB", 12),
+    );
+    sim.substrate
+        .entities
+        .get_mut(protected)
+        .unwrap()
+        .veterancy
+        .set_veteran();
+    let team_id = team(&mut sim, owner, &[first, protected, second]);
+    run(&mut sim, &rules, team_id);
+    for id in [first, second] {
+        let vehicle = sim.entities().get(id).unwrap();
+        assert_eq!(vehicle.owner(), special);
+        assert!(vehicle.driver_killed());
+    }
+    assert_eq!(sim.entities().get(protected).unwrap().owner(), owner);
+    run(&mut sim, &rules, team_id);
+    assert!(sim.houses[&owner].ai_activation().production);
+}
+
+#[test]
+fn builtin_script_effects_extend_and_clear_the_member_timers() {
+    use crate::sim::combat::{TargetKind, fire_error::FireError, fire_error_world::FireSubject};
+
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    let (mut sim, rules, owner) = scene_with(
+        &format!("{SCRIPTS}[RUN]\n0=69,30\n1=69,1\n2=70,18\n3=70,-4\n4=70,0\n5=69,0\n"),
+        "[TRUCKA]\nPrimary=TESTGUN\nCloakable=yes\n\
+         [TESTGUN]\nDamage=10\nRange=5\nProjectile=Invisible\nWarhead=TESTWH\n\
+         [TESTWH]\nVerses=100%\n",
+    );
+    assert!(!rules.ares());
+    let member = sim
+        .spawn_object("TRUCKA", "Americans", 8, 8, 0, &rules)
+        .unwrap();
+    let target = sim
+        .spawn_object("TRUCKB", "Russians", 10, 8, 0, &rules)
+        .unwrap();
+    let team_id = team(&mut sim, owner, &[member]);
+    let timers = |sim: &Simulation| {
+        let ext = &sim.entities().get(member).unwrap().seldom.ares;
+        [
+            ext.sonar_timer.duration(),
+            ext.ares_disable_weapons.duration(),
+        ]
+    };
+    let can_fire = |sim: &Simulation| {
+        FireSubject {
+            world: sim,
+            rules: &rules,
+            fog: None,
+            firer: sim.entities().get(member).unwrap(),
+            obj: rules.object("TRUCKA").unwrap(),
+            target: Some(TargetKind::Entity(target)),
+            weapon_index: 0,
+        }
+        .fire_error(false)
+    };
+    assert_ne!(can_fire(&sim), FireError::Rearm);
+    for (step, durations) in [[30, 0], [30, 0], [30, 18], [30, 18], [30, 0], [0, 0]]
+        .into_iter()
+        .enumerate()
+    {
+        run(&mut sim, &rules, team_id);
+        assert_eq!(timers(&sim), durations, "script line {step}");
+        assert_eq!(can_fire(&sim) == FireError::Rearm, durations[1] != 0);
+    }
+}
+
+#[test]
 fn ares_team_script_67_drives_using_explicit_rules() {
     use crate::sim::components::NavTargetRef;
     use crate::sim::runtime::{SimResources, SimRuntime};

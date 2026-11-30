@@ -934,10 +934,10 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     if kind == FireTargetKind::None || firer.enslaved {
         return Illegal;
     }
-    // Ares TechnoClass_CanFire_DisableWeapons (hook 0x6FC0D3, installed
-    // 10049EA0): `DisableWeapons.Duration` answers Rearm (0x6FC0DF) ahead of
+    // Ares 3.0p1 TechnoClass_CanFire_DisableWeapons (0x6FC0D3 ->
+    // 0x1004AB00): the running timer answers Rearm (0x6FC0DF) ahead of
     // the warping test.
-    if facts.ares && firer.weapons_disabled {
+    if firer.weapons_disabled {
         return Rearm;
     }
     if firer.warping_in || firer.locomotor_target == Link::Target {

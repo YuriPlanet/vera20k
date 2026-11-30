@@ -146,27 +146,24 @@ fn stock_cloak_tick_facts(
     } else {
         !driver_killed && (is_cloakable || intrinsic_cloak || rank_cloak)
     };
-    // CloakDisallowed10043A40 also refuses while the SonarTimer runs.
-    let sonar_active = rules.ares()
-        && entity.seldom.ares.sonar_timer.start_frame() != -1
-        && entity
-            .seldom.ares
-            .sonar_timer
-            .remaining(sim.session.binary_frame() as i32)
-            > 0;
-    let ares_admission = !rules.ares()
-        || (object.cloak_allowed()
-            && entity.parachute_animation().is_none()
-            && !emp_active
-            && !paralyzed
-            && !chrono_active
-            && !sonar_active);
-    let state_zero_head_allows = if rules.ares() {
-        ares_admission && active_cloak
-    } else {
-        !driver_killed
-            && (is_cloakable && !emp_active && !paralyzed && !chrono_active || rank_cloak)
-    };
+    // Ares 3.0p1 CloakDisallowed 0x1004463B refuses while SonarTimer runs.
+    let sonar = entity.seldom.ares.sonar_timer;
+    let sonar_active = sonar.start_frame() != crate::sim::timer::PAUSED_START_FRAME
+        && sonar.remaining(sim.session.binary_frame() as i32) > 0;
+    let ares_admission = !sonar_active
+        && (!rules.ares()
+            || (object.cloak_allowed()
+                && entity.parachute_animation().is_none()
+                && !emp_active
+                && !paralyzed
+                && !chrono_active));
+    let state_zero_head_allows = ares_admission
+        && if rules.ares() {
+            active_cloak
+        } else {
+            !driver_killed
+                && (is_cloakable && !emp_active && !paralyzed && !chrono_active || rank_cloak)
+        };
 
     // CloakingTick's pre-CanAuto destination exclusion is Contact_With_Whom(0)
     // resolving to a WeaponsFactory building (naval-yard repair contact), not
@@ -271,7 +268,7 @@ fn stock_cloak_tick_facts(
     };
     // `ShouldNotBeCloaked_Wrapper`: a passing object still reports
     // should-uncloak while an active effect forces the decloak.
-    let should_uncloak = should_uncloak || entity.phobos_force_decloak();
+    let should_uncloak = sonar_active || should_uncloak || entity.phobos_force_decloak();
     Some(crate::sim::cloak_disguise::CloakTickFacts::new(
         current_frame,
         // CloakingTick6FB7FD..6FB823 applies this contact exclusion before
