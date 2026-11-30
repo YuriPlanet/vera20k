@@ -256,8 +256,8 @@ pub(crate) enum CallFollowUp {
     /// returns, so nothing runs between.
     Tag(crate::sim::trigger_runtime::TagNote),
     /// The rest of `TechnoClass::Select @ 0x006FBFA0` after its Tag event 33
-    /// (`0x006FBFCE`), for the object `id` it selected: VoiceSelect
-    /// (`0x006FBFF4..0x006FC018`) as the frame's voice latch admits it, then
+    /// (`0x006FBFD0..0x006FBFE4`), for the object `id` it selected: VoiceSelect
+    /// (`0x006FBFE9..0x006FC018`) as the frame's voice latch admits it, then
     /// the planning-node add (`0x006FC020`).
     SelectTail { id: u64 },
     /// The rest of a surviving building's hit response after
@@ -358,6 +358,23 @@ impl CallFollowUps {
 
     fn take(&mut self) -> Vec<CallFollowUp> {
         std::mem::take(&mut self.0)
+    }
+
+    /// Put what applying one note left at the front of `pending`, in the
+    /// order it was left, keeping this queue's allocation.
+    fn move_to_front_of(&mut self, pending: &mut VecDeque<CallFollowUp>) {
+        for nested in self.0.drain(..).rev() {
+            pending.push_front(nested);
+        }
+    }
+
+    /// Take back an applied queue's emptied buffer, so the notes left after
+    /// it reuse its allocation instead of allocating per drain.
+    fn reuse(&mut self, buffer: VecDeque<CallFollowUp>) {
+        debug_assert!(buffer.is_empty());
+        if self.0.is_empty() && buffer.capacity() > self.0.capacity() {
+            self.0 = Vec::from(buffer);
+        }
     }
 }
 
@@ -482,10 +499,11 @@ impl Simulation {
                     );
                 }
             }
-            for nested in self.substrate.call_follow_ups.take().into_iter().rev() {
-                pending.push_front(nested);
-            }
+            self.substrate
+                .call_follow_ups
+                .move_to_front_of(&mut pending);
         }
+        self.substrate.call_follow_ups.reuse(pending);
     }
 
     /// Commit one damage call a callee left ([`DamageNote`]). Its frame

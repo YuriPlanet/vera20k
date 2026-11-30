@@ -2005,7 +2005,7 @@ fn selection_ejects_partner_passenger(power_loss: bool) {
 }
 
 /// `TechnoClass::Select @ 0x006FBFA0`: the object's Tag hears event 33
-/// (`0x006FBFCE`) before VoiceSelect (`0x006FBFF4`), so a Selected-by-player
+/// (`0x006FBFE4`) before VoiceSelect (`0x006FC018`), so a Selected-by-player
 /// Trigger's EVA speech (TAction 21) is asked for before the voice. Select
 /// leaves both for its caller ([`crate::sim::world::CallFollowUp::SelectTail`]).
 #[test]
