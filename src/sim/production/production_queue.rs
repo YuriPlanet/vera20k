@@ -29,6 +29,7 @@ use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::movement::ground_pose::set_object_z;
+use crate::sim::movement::queue_navigation_list;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
@@ -1169,7 +1170,7 @@ fn infantry_exit_tail(
             log::debug!("{spawned} factory exit destination: {cause}");
         }
     }
-    infantry_exit_post(sim, rules, producer_id, spawned, overlay_registry, effects);
+    infantry_exit_post(sim, rules, producer_id, spawned, effects);
     // Ares BuildingClass_KickOutUnit_Infantry (hook 0x00444DBC -> 10041660)
     // clones before the HELLO, with the A8E7AC scope lowered around them.
     if rules.ares_form() {
@@ -1222,7 +1223,6 @@ fn infantry_exit_post(
     rules: &RuleSet,
     producer_id: u64,
     spawned: u64,
-    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     effects: &mut FrameEffects<'_>,
 ) {
     let Some(producer) = ExitProducer::of(
@@ -1257,7 +1257,15 @@ fn infantry_exit_post(
         &producer,
         spawned,
     ) {
-        sim.queue_navigation_list(spawned, post, rules, overlay_registry, effects);
+        queue_navigation_list(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.interner,
+            spawned,
+            post,
+            rules,
+        );
+        sim.apply_call_follow_ups(rules, effects);
     }
 }
 

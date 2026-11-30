@@ -22,6 +22,7 @@ use crate::sim::houses::Houses;
 use crate::sim::movement::foot_stop_driver;
 use crate::sim::movement::infantry_action::infantry_do_action;
 use crate::sim::movement::infantry_action::infantry_fire_refused_action;
+use crate::sim::movement::scatter_target_cell_from;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::occupancy::OccupancyGrid;
@@ -3618,7 +3619,6 @@ fn infantry_fire_tail(
     world: &mut Simulation,
     id: u64,
     rules: &RuleSet,
-    overlay_registry: Option<&OverlayTypeRegistry>,
     effects: &mut FrameEffects<'_>,
 ) {
     let Some(actor) = world.substrate.entities.get(id) else {
@@ -3650,10 +3650,20 @@ fn infantry_fire_tail(
     if !slow {
         return;
     }
-    if let Err(cause) = world.scatter_target_cell_from(id, target, rules, overlay_registry, effects)
-    {
-        log::debug!("infantry {id} target cell Scatter failed: {cause}");
-    }
+    scatter_target_cell_from(
+        &world.substrate.occupancy,
+        &world.substrate.entities,
+        &mut world.substrate.call_follow_ups,
+        &world.substrate.voxel_anims,
+        &world.interner,
+        &world.terrain_objects,
+        &world.houses,
+        &world.resolved_terrain,
+        id,
+        target,
+        rules,
+    );
+    world.apply_call_follow_ups(rules, effects);
 }
 
 /// One inline receiver transaction for both class and mission FireAt callers.
@@ -3820,7 +3830,7 @@ pub(crate) fn visit_fire(
             .expect("FireAt target receiver remains retained");
     }
     if let Some(id) = infantry_tail {
-        infantry_fire_tail(world, id, rules, overlay_registry, run.effects());
+        infantry_fire_tail(world, id, rules, run.effects());
     }
     if let Some((id, fire_error, fire_hull)) = unit_tail {
         unit_fire_tail(

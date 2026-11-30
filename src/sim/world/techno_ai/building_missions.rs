@@ -139,6 +139,7 @@ use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::movement::force_track;
+use crate::sim::movement::scatter_cell_objects;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::ore_growth::OreGrowthConfig;
@@ -880,17 +881,19 @@ fn clear_factory_exit_bib(
     // The neighbours' source: the head Cell's centre at Z 0
     // (`0x004495AD..0x004495D6`), not the track coordinate.
     let centre = crate::sim::components::DriveCoord::cell(cell.0, cell.1, 0);
-    if let Err(error) = sim.scatter_cell_objects(
+    scatter_cell_objects(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.interner,
+        &sim.houses,
         cell,
         MovementLayer::Ground,
         None,
         flags,
         rules,
-        ctx.overlay_registry,
-        &mut ctx.effects,
-    ) {
-        log::warn!("factory {producer} bib Scatter failed: {error}");
-    }
+    );
+    sim.apply_call_follow_ups(rules, &mut ctx.effects);
     for (dx, dy) in crate::util::direction::DIRECTION_DELTAS {
         let Some(neighbour) = busy(
             sim,
@@ -901,17 +904,19 @@ fn clear_factory_exit_bib(
         ) else {
             continue;
         };
-        if let Err(error) = sim.scatter_cell_objects(
+        scatter_cell_objects(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.interner,
+            &sim.houses,
             neighbour,
             MovementLayer::Ground,
             Some(centre),
             flags,
             rules,
-            ctx.overlay_registry,
-            &mut ctx.effects,
-        ) {
-            log::warn!("factory {producer} bib neighbour Scatter failed: {error}");
-        }
+        );
+        sim.apply_call_follow_ups(rules, &mut ctx.effects);
     }
     true
 }

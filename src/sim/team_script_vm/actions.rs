@@ -2434,7 +2434,6 @@ impl Simulation {
                     let _ = crate::sim::build_site::flush_for_placement(
                         self,
                         rules,
-                        registry,
                         building,
                         cell,
                         owner,

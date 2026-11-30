@@ -11,6 +11,7 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{KillCallback, KillSource};
 use crate::sim::components::DriveCoord;
+use crate::sim::movement::scatter_cell_objects;
 use crate::sim::movement::{ScatterFlags, ground_pose, locomotor::MovementLayer, walk_head};
 use crate::sim::passenger::clear_all_in_open_transport;
 use crate::sim::passenger::{DepartureRoute, depart_cargo_head};
@@ -176,15 +177,19 @@ impl Simulation {
                 cell,
             );
             if self.substrate.raw_cell_occupation.bits_at(key, layer) & 0x1c == 0x1c {
-                let _ = self.scatter_cell_objects(
+                scatter_cell_objects(
+                    &self.substrate.occupancy,
+                    &self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.interner,
+                    &self.houses,
                     (retained.0 as u16, retained.1 as u16),
                     layer,
                     None,
                     ScatterFlags::new(true, true),
                     rules,
-                    registry,
-                    effects,
                 );
+                self.apply_call_follow_ups(rules, effects);
             }
         } else {
             let _ = self.scatter(

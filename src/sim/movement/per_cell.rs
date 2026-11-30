@@ -37,8 +37,10 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::foot_range_stop::foot_per_cell_range_stop;
 use crate::sim::movement::infantry_scatter::set_infantry_null_destination;
 use crate::sim::movement::locomotion::power::locomotor_power_off;
+use crate::sim::movement::scatter::scatter_cell_objects;
 use crate::sim::movement::track_host::track_survives;
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
@@ -1061,7 +1063,13 @@ impl Simulation {
                     );
                 }
             }
-            self.unit_per_cell_building_scatter(id, rules, registry, effects);
+            unit_per_cell_building_scatter(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                id,
+            );
+            self.apply_call_follow_ups(rules, effects);
             return;
         }
         let Some(unit) = self.substrate.entities.get(id) else {
@@ -1085,7 +1093,13 @@ impl Simulation {
                     effects,
                 );
             }
-            self.unit_per_cell_building_scatter(id, rules, registry, effects);
+            unit_per_cell_building_scatter(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                id,
+            );
+            self.apply_call_follow_ups(rules, effects);
             return;
         }
         let Some(object) = self.object_type(unit.type_ref(), rules) else {
@@ -1139,60 +1153,60 @@ impl Simulation {
                 );
             }
         }
-        self.unit_per_cell_building_scatter(id, rules, registry, effects);
-    }
-
-    /// `0x0073AB6C..0x0073ABD0`, where every arm of the clearance above
-    /// ends: a Unit still on a Building (Map565730 -> Cell47C520, the first
-    /// ground Building of its Location's Cell) with no NavCom, an empty
-    /// navigation list (`+0x5BC`) and an empty NavQueue (`+0x598`) scatters
-    /// (vt+0x174(NULL, 1, 1)).
-    ///
-    /// A war factory clears its product on its own foundation (location
-    /// +(4,1), where the exit track ends) with a null NavCom. So a harvester
-    /// or Slave Miner leaving it scatters here, and so does a computer
-    /// product whose post is the zero Cell. A post or a rally sets a NavCom,
-    /// and an order given during the exit is listed
-    /// ([`crate::sim::movement::track_path::unit_factory_exit_arm`]); either
-    /// skips this call. A human product without a rally has already scattered
-    /// (NULL, 1, 0), so this call, with no-kidding set, only retries when that
-    /// one set no NavCom.
-    fn unit_per_cell_building_scatter(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(unit) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let position = position_world_coord(&unit.position);
-        let cell = (
-            (position.x / 256) as i16 as u16,
-            (position.y / 256) as i16 as u16,
+        unit_per_cell_building_scatter(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            id,
         );
-        let on_building = self
-            .substrate
-            .occupancy
-            .first_building_on_layer(cell.0, cell.1, MovementLayer::Ground)
-            .is_some();
-        if on_building
-            && unit.navigation.nav_com().is_none()
-            && unit.navigation.nav_list().is_empty()
-            && unit.navigation.nav_queue().is_empty()
-        {
-            let _ = self.scatter(
-                id,
-                None,
-                super::scatter::ScatterFlags::new(true, true),
-                rules,
-                registry,
-                effects,
-            );
-        }
+        self.apply_call_follow_ups(rules, effects);
     }
+}
 
+/// `0x0073AB6C..0x0073ABD0`, where every arm of the clearance above
+/// ends: a Unit still on a Building (Map565730 -> Cell47C520, the first
+/// ground Building of its Location's Cell) with no NavCom, an empty
+/// navigation list (`+0x5BC`) and an empty NavQueue (`+0x598`) scatters
+/// (vt+0x174(NULL, 1, 1)).
+///
+/// A war factory clears its product on its own foundation (location
+/// +(4,1), where the exit track ends) with a null NavCom. So a harvester
+/// or Slave Miner leaving it scatters here, and so does a computer
+/// product whose post is the zero Cell. A post or a rally sets a NavCom,
+/// and an order given during the exit is listed
+/// ([`crate::sim::movement::track_path::unit_factory_exit_arm`]); either
+/// skips this call. A human product without a rally has already scattered
+/// (NULL, 1, 0), so this call, with no-kidding set, only retries when that
+/// one set no NavCom. The Scatter is the clearance's last act: left for
+/// its caller ([`crate::sim::world::CallFollowUp::Scatter`]), which makes
+/// it right after this returns.
+fn unit_per_cell_building_scatter(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    id: u64,
+) {
+    let Some(unit) = entities.get(id) else {
+        return;
+    };
+    let position = position_world_coord(&unit.position);
+    let cell = (
+        (position.x / 256) as i16 as u16,
+        (position.y / 256) as i16 as u16,
+    );
+    let on_building = occupancy
+        .first_building_on_layer(cell.0, cell.1, MovementLayer::Ground)
+        .is_some();
+    if on_building
+        && unit.navigation.nav_com().is_none()
+        && unit.navigation.nav_list().is_empty()
+        && unit.navigation.nav_queue().is_empty()
+    {
+        call_follow_ups.scatter(id, None, super::scatter::ScatterFlags::new(true, true));
+    }
+}
+
+impl Simulation {
     /// `0x0073AA0D..0x0073AA9C`: a computer House's unit cleared by its war
     /// factory takes a post near its base, House500200 (`0x0073AA19`,
     /// [`Self::house_return_cell`], two Scenario draws). The post queues Move
@@ -1406,7 +1420,7 @@ impl Simulation {
             } else {
                 Default::default()
             };
-            let mut bridge_state_changed = entry.bridge_state_changed || c4.bridge_state_changed;
+            let bridge_state_changed = entry.bridge_state_changed || c4.bridge_state_changed;
             if c4.returns {
                 return Ok(bridge_state_changed);
             }
@@ -1451,8 +1465,19 @@ impl Simulation {
                     effects.flush_sound(|| self.client_world(), rules);
                 }
                 if let Some(cell) = entry_cell {
-                    bridge_state_changed |=
-                        self.infantry_full_cell_scatter(id, cell, rules, registry, effects)?;
+                    infantry_full_cell_scatter(
+                        &self.substrate.occupancy,
+                        &self.substrate.raw_cell_occupation,
+                        &self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &self.interner,
+                        &self.houses,
+                        self.resolved_terrain.as_ref(),
+                        id,
+                        cell,
+                        rules,
+                    );
+                    self.apply_call_follow_ups(rules, effects);
                 }
             }
             if reason == PerCellReason::Arrival {
@@ -1518,64 +1543,67 @@ impl Simulation {
         }
         Ok(entry.bridge_state_changed)
     }
+}
 
-    /// `0x0051A84F..0x0051A886`, inside the tether gate after radio 8: when
-    /// all three infantry spots of the entry `cell` are taken (the deck byte
-    /// `+0x128` on a bridge, else the ground byte `+0x124`; `& 0x1C ==
-    /// 0x1C`), `CellClass::Scatter_Objects(null, 1, 1, OnBridge)`
-    /// (`0x00481670`, [`Self::scatter_cell_objects`]) scatters that list. A
-    /// Walk arriver's raw spot counts (FindSubCellDest re-marks it,
-    /// `0x0075BE18`), but he is lifted from the list until his Mark after
-    /// this call, so only the men already there scatter. A barracks product
-    /// is tethered until its first arrival, so the third man reaching a door
-    /// cell clears it. Each admitted infantryman takes his own Scenario draw
-    /// in Scatter's null arm.
-    /// Answers whether a Scatter's immediate Process changed bridge state.
-    fn infantry_full_cell_scatter(
-        &mut self,
-        id: u64,
-        cell: (u16, u16),
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) -> Result<bool, FrameAdvanceError> {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return Ok(false);
-        };
-        let layer = if entity.on_bridge() {
-            MovementLayer::Bridge
-        } else {
-            MovementLayer::Ground
-        };
-        let key = self.resolved_terrain.as_ref().map_or(
-            crate::sim::occupancy::RawCellKey::Real(cell.0, cell.1),
-            |terrain| {
-                crate::sim::occupancy::RawCellKey::from_native(
-                    terrain,
-                    terrain.native_cell_identity((cell.0 as i16, cell.1 as i16)),
-                )
-            },
-        );
-        if self.substrate.raw_cell_occupation.bits_at(key, layer) & 0x1C != 0x1C {
-            return Ok(false);
-        }
-        self.scatter_cell_objects(
-            cell,
-            layer,
-            None,
-            super::ScatterFlags::new(true, true),
-            rules,
-            registry,
-            effects,
-        )
-        .map_err(|cause| FrameAdvanceError {
-            tick: self.session.tick(),
-            binary_frame: self.session.binary_frame(),
-            entity_id: id,
-            cause,
-        })
+/// `0x0051A84F..0x0051A886`, inside the tether gate after radio 8: when
+/// all three infantry spots of the entry `cell` are taken (the deck byte
+/// `+0x128` on a bridge, else the ground byte `+0x124`; `& 0x1C ==
+/// 0x1C`), `CellClass::Scatter_Objects(null, 1, 1, OnBridge)`
+/// (`0x00481670`, [`Self::scatter_cell_objects`]) scatters that list. A
+/// Walk arriver's raw spot counts (FindSubCellDest re-marks it,
+/// `0x0075BE18`), but he is lifted from the list until his Mark after
+/// this call, so only the men already there scatter. A barracks product
+/// is tethered until its first arrival, so the third man reaching a door
+/// cell clears it. Each admitted infantryman takes his own Scenario draw
+/// in Scatter's null arm. The Scatters are left for the caller, which
+/// makes them right after this returns.
+fn infantry_full_cell_scatter(
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    cell: (u16, u16),
+    rules: &RuleSet,
+) {
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    let layer = if entity.on_bridge() {
+        MovementLayer::Bridge
+    } else {
+        MovementLayer::Ground
+    };
+    let key = resolved_terrain.map_or(
+        crate::sim::occupancy::RawCellKey::Real(cell.0, cell.1),
+        |terrain| {
+            crate::sim::occupancy::RawCellKey::from_native(
+                terrain,
+                terrain.native_cell_identity((cell.0 as i16, cell.1 as i16)),
+            )
+        },
+    );
+    if raw_occupation.bits_at(key, layer) & 0x1C != 0x1C {
+        return;
     }
+    scatter_cell_objects(
+        occupancy,
+        entities,
+        call_follow_ups,
+        interner,
+        houses,
+        cell,
+        layer,
+        None,
+        super::ScatterFlags::new(true, true),
+        rules,
+    );
+}
 
+impl Simulation {
     /// `0x0051A88B..0x0051A8C5`, for every arrival that reaches it: with no
     /// queued mission (`+0xB4`), NavCom, Target or radio contact
     /// (`RadioClass::In_Radio_Contact @ 0x0065AE30`), `Enter_Idle_Mode(0, 1)`

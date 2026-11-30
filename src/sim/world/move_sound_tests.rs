@@ -494,7 +494,8 @@ fn retail_idle_squid_production_frames_match_native_counter_and_sound_cadence() 
 }
 
 /// Foot4DAA01 precedes idle Scatter4DAE59, whose Infantry receiver51D478
-/// can synchronously produce a Walk head. The next Foot visit hears it.
+/// can synchronously produce a Walk head. The next Foot visit hears it; the
+/// same turn's Movement_Actions, after FootAI, already walks.
 #[test]
 fn retail_yuri_idle_scatter_does_not_start_move_sound_until_the_next_foot_visit() {
     use std::cell::{Cell, RefCell};
@@ -580,6 +581,11 @@ fn retail_yuri_idle_scatter_does_not_start_move_sound_until_the_next_foot_visit(
         "the real synchronous Walk Process produced motion"
     );
     assert_ne!(sim.scenario_rng.native_state_hex(), scenario);
+    assert_eq!(
+        entity.mission_leaf.as_infantry().map(|leaf| leaf.doing()),
+        Some(crate::sim::movement::infantry_action::DO_WALK),
+        "the Scatter came before the same turn's Movement_Actions"
+    );
     assert!(!entity.move_sound.is_active());
     assert_eq!(sim.main_rng.native_state_hex(), main);
     assert_eq!(

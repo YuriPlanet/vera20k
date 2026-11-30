@@ -1139,7 +1139,7 @@ impl Simulation {
             return Ok(());
         }
         if found != FindPathResult::Failed {
-            return self.hover_found_path(id, rules, registry, effects);
+            return self.hover_found_path(id, rules, effects);
         }
         self.hover_failed_path(id, rules, registry, effects)
     }
@@ -1149,7 +1149,6 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> Result<(), FrameAdvanceError> {
         let Some(entity) = self.substrate.entities.get(id) else {
@@ -1186,7 +1185,7 @@ impl Simulation {
                 direction,
                 rules,
             )? == 6
-                && self.hover_ally_cell(id, cell, rules, registry, effects)?
+                && self.hover_ally_cell(id, cell, rules, effects)?
             {
                 return Ok(());
             }
@@ -1206,7 +1205,6 @@ impl Simulation {
         id: u64,
         cell: (i32, i32),
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> Result<bool, FrameAdvanceError> {
         let Some(terrain) = self.resolved_terrain.as_ref() else {
@@ -1262,16 +1260,7 @@ impl Simulation {
             self.assign_null_destination(id, rules, effects);
             return Ok(true);
         }
-        self.scatter_blocked_track_cell(
-            id,
-            (cell.0 as i16, cell.1 as i16),
-            rules,
-            registry,
-            effects,
-        )
-        .map_err(|cause| {
-            hover_error(self.session.binary_frame(), self.session.tick(), id, cause)
-        })?;
+        self.scatter_blocked_track_cell(id, (cell.0 as i16, cell.1 as i16), rules, effects);
         Ok(false)
     }
 
@@ -1753,10 +1742,7 @@ impl Simulation {
                     return Ok(7);
                 }
                 //515902..5159E1: scatter the head cell; the head drops.
-                self.scatter_blocked_track_cell(id, cell, rules, registry, effects)
-                    .map_err(|cause| {
-                        hover_error(self.session.binary_frame(), self.session.tick(), id, cause)
-                    })?;
+                self.scatter_blocked_track_cell(id, cell, rules, effects);
                 if let Some(hover) = self.substrate.hover_mut(id) {
                     hover.head = None;
                 }

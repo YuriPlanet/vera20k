@@ -32,6 +32,7 @@ use crate::sim::movement::foot_path::foot_path_zone_precheck;
 use crate::sim::movement::mech::mech_crush_ahead;
 use crate::sim::movement::path_batch::batched_code2_urgency;
 use crate::sim::movement::track_fresh::find_blocking_object;
+use crate::sim::movement::track_fresh::scatter_cell_contacts;
 use crate::sim::movement::track_fresh::track_stop_band;
 use crate::sim::movement::walk_head::walk_find_sub_cell_dest;
 use crate::sim::movement::walk_path::walk_stop_moving;
@@ -359,7 +360,7 @@ impl Simulation {
                 if request.allows_retry() {
                     return Self::walk_retry_admission(&self.session, &mut self.substrate, request);
                 }
-                self.walk_scatter_or_stop(id, cell, rules, registry, frame_effects)?;
+                self.walk_scatter_or_stop(id, cell, rules, frame_effects)?;
                 Ok(None)
             }
             7 => Self::walk_retry_admission(&self.session, &mut self.substrate, request),
@@ -509,6 +510,7 @@ impl Simulation {
                 rules,
             )? {
                 self.walk_failed_path_receiver(id, rules, frame_effects)?;
+                self.apply_call_follow_ups(rules, frame_effects);
             } else {
                 self.assign_null_destination(id, rules, frame_effects);
             }
@@ -523,7 +525,6 @@ impl Simulation {
         id: u64,
         cell: NativeCellIdentity,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), String> {
         let actor = self
@@ -605,7 +606,19 @@ impl Simulation {
             .wrapping_abs()
                 > 2;
         let at = cells.coord(cell);
-        self.scatter_cell_contacts(at, deck, true, rules, registry, frame_effects)
+        scatter_cell_contacts(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.interner,
+            &self.houses,
+            at,
+            deck,
+            true,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, frame_effects);
+        Ok(())
     }
 
     fn walk_override_blocker(
@@ -688,7 +701,10 @@ impl Simulation {
     /// Foot4DC030 (Infantry521DD0 prefix, Unit+4F4): Hunt alone clears
     /// TarCom then calls the class NULL destination setter. Original gamemd.exe
     /// InfantryClass +4F4 @00521DD0 only queries and discards the locomotor's
-    /// GetClassID afterward; it adds no conversion, RNG or timer writes.
+    /// GetClassID afterward; it adds no conversion, RNG or timer writes. The
+    /// setter is the receiver's last act: left for the caller
+    /// ([`crate::sim::world::CallFollowUp::NullDestination`]), which makes it
+    /// right after this returns.
     pub(super) fn walk_failed_path_receiver(
         &mut self,
         id: u64,
@@ -703,7 +719,7 @@ impl Simulation {
         if actor.mission.effective().raw() == 15 {
             self.assign_target_represented(id, None, rules, frame_effects)
                 .map_err(|error| format!("{error:?}"))?;
-            self.assign_null_destination(id, rules, frame_effects);
+            self.substrate.call_follow_ups.null_destination(id);
         }
         Ok(())
     }

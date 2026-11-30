@@ -84,6 +84,7 @@ use crate::sim::movement::foot_path::foot_path_zone_precheck;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::path_batch::answered_recursion;
 use crate::sim::movement::path_batch::batched_code2_urgency;
+use crate::sim::movement::scatter::scatter_cell_objects;
 use crate::sim::movement::track_host::leave_crate_pickup;
 use crate::sim::movement::track_path::track_owner_alive;
 use crate::sim::occupancy::OccupancyGrid;
@@ -95,6 +96,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
@@ -667,13 +669,7 @@ impl Simulation {
                     }
                 } else {
                     //4B38B3..4B393A: Scatter_Objects(Null, 1, 1, deck).
-                    self.scatter_blocked_track_cell(
-                        id,
-                        cell,
-                        rules,
-                        Some(call.rules.overlay_registry()),
-                        &mut call.frame_effects,
-                    )?;
+                    self.scatter_blocked_track_cell(id, cell, rules, &mut call.frame_effects);
                 }
                 self.substrate.track_first_rejected_tail(id);
                 Ok(false)
@@ -1145,9 +1141,8 @@ impl Simulation {
                         id,
                         second_cell,
                         rules,
-                        Some(call.rules.overlay_registry()),
                         &mut call.frame_effects,
-                    )?;
+                    );
                 }
                 let refused = track_second_refused(
                     self.playfield_bounds(),
@@ -1544,29 +1539,27 @@ impl Simulation {
         id: u64,
         cell: (i16, i16),
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<(), String> {
-        self.scatter_blocked_track_list(id, cell, cell, rules, registry, frame_effects)
+    ) {
+        self.scatter_blocked_track_list(id, cell, cell, rules, frame_effects);
     }
 
     /// The same call with the deck flag read from `deck_cell` and the
     /// objects taken from `list_cell`, which only the chain arm separates
-    /// (`0x004B1EC0..0x004B1F43`).
+    /// (`0x004B1EC0..0x004B1F43`). The Scatters are made before this returns.
     pub(super) fn scatter_blocked_track_list(
         &mut self,
         id: u64,
         deck_cell: (i16, i16),
         list_cell: (i16, i16),
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<(), String> {
+    ) {
         let Some(terrain) = self.resolved_terrain.as_ref() else {
-            return Ok(());
+            return;
         };
         let Some(actor) = self.substrate.entities.get(id) else {
-            return Ok(());
+            return;
         };
         let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
         let native = cells.lookup(deck_cell);
@@ -1577,53 +1570,66 @@ impl Simulation {
                 || (location.z / GROUND_LEVEL_HEIGHT_LEPTONS - level).abs() > 2,
                 |deck_z| location.z >= deck_z,
             );
-        self.scatter_cell_contacts(list_cell, deck, true, rules, registry, frame_effects)
-    }
-
-    /// `CellClass::Scatter_Objects(null, 1, no_kidding, deck)` on `cell`
-    /// ([`Self::scatter_cell_objects`]); also the computer's site clearing
-    /// (`sim::build_site::flush_for_placement`). The receivers' bridge-state
-    /// answer is dropped: only an Engineer arriving at a BridgeRepairHut cell
-    /// sets it, and a receiver's one Process walks toward a cell FNPC or the
-    /// neighbour search found passable, which a hut cell is not.
-    pub(crate) fn scatter_cell_contacts(
-        &mut self,
-        cell: (i16, i16),
-        deck: bool,
-        no_kidding: bool,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<(), String> {
-        #[cfg(test)]
-        if super::fresh_oracle_seam::substitute(
-            super::fresh_oracle_seam::FreshCallRecord::Scatter {
-                cell,
-                no_kidding,
-                deck,
-            },
-        ) {
-            return Ok(());
-        }
-        if cell.0 < 0 || cell.1 < 0 {
-            return Ok(());
-        }
-        self.scatter_cell_objects(
-            (cell.0 as u16, cell.1 as u16),
-            if deck {
-                MovementLayer::Bridge
-            } else {
-                MovementLayer::Ground
-            },
-            None,
-            super::ScatterFlags::new(true, no_kidding),
+        scatter_cell_contacts(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.interner,
+            &self.houses,
+            list_cell,
+            deck,
+            true,
             rules,
-            registry,
-            frame_effects,
-        )?;
-        Ok(())
+        );
+        self.apply_call_follow_ups(rules, frame_effects);
     }
+}
 
+/// `CellClass::Scatter_Objects(null, 1, no_kidding, deck)` on `cell`
+/// ([`Self::scatter_cell_objects`]); also the computer's site clearing
+/// (`sim::build_site::flush_for_placement`). Each Scatter is left for the
+/// world caller, which makes them right after this returns.
+pub(crate) fn scatter_cell_contacts(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    houses: &Houses,
+    cell: (i16, i16),
+    deck: bool,
+    no_kidding: bool,
+    rules: &RuleSet,
+) {
+    #[cfg(test)]
+    if super::fresh_oracle_seam::substitute(super::fresh_oracle_seam::FreshCallRecord::Scatter {
+        cell,
+        no_kidding,
+        deck,
+    }) {
+        return;
+    }
+    if cell.0 < 0 || cell.1 < 0 {
+        return;
+    }
+    scatter_cell_objects(
+        occupancy,
+        entities,
+        call_follow_ups,
+        interner,
+        houses,
+        (cell.0 as u16, cell.1 as u16),
+        if deck {
+            MovementLayer::Bridge
+        } else {
+            MovementLayer::Ground
+        },
+        None,
+        super::ScatterFlags::new(true, no_kidding),
+        rules,
+    );
+}
+
+impl Simulation {
     /// Unit+534(cell, 1) = 0x7416A0 with its second argument set: a Crusher
     /// (Type+D28 or ability 0x11) scatters a Cell holding infantry (raw
     /// +124/+128 & 0x1F) without force. The deck list applies on a structural
@@ -1670,14 +1676,18 @@ impl Simulation {
         ) & 0x1F
             != 0;
         if infantry {
-            self.scatter_cell_contacts(
+            scatter_cell_contacts(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.houses,
                 cell,
                 deck,
                 false,
                 call.rules,
-                Some(call.rules.overlay_registry()),
-                &mut call.frame_effects,
-            )?;
+            );
+            self.apply_call_follow_ups(call.rules, &mut call.frame_effects);
         }
         Ok(())
     }

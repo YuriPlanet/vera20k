@@ -1393,7 +1393,7 @@ pub(crate) fn exit_building(
         ty,
         node,
     );
-    match flush_for_placement(sim, rules, registry, ty, site, owner, effects) {
+    match flush_for_placement(sim, rules, ty, site, owner, effects) {
         Flush::Scattered => {
             // `0x00445237..0x004452C3`.
             if let Some(index) = node

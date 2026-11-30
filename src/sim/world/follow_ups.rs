@@ -267,6 +267,26 @@ pub(crate) enum CallFollowUp {
     /// Ares' grinder refund for the hijacker of the ground `vehicle` it ate,
     /// after the grinder's Tag events (Ares.dll 100498D0 / 1004C460).
     HijackerRefund { vehicle: u64, grinder: u64 },
+    /// `TechnoClass::Scatter(source, flags)` (vtable `+0x174`,
+    /// [`Simulation::scatter`]) its callee asked of `id` as its last act, or
+    /// in a walk of a list it selected first. The world caller makes it right
+    /// after the call returns; a bridge change the Infantry's immediate
+    /// Process answers reaches the frame's navigation requests, as the
+    /// callers' bridge answers did. A receiver error (malformed live state)
+    /// is logged and leaves that receiver in place; the frame goes on.
+    Scatter {
+        id: u64,
+        source: Option<crate::sim::components::DriveCoord>,
+        flags: crate::sim::movement::ScatterFlags,
+    },
+    /// `Enter_Idle_Mode` (vtable `+0x484`,
+    /// [`crate::sim::world::enter_idle_mode`]) its callee made on `id` as its
+    /// last act, whose answer it did not read.
+    Idle { id: u64 },
+    /// `Assign_Destination(NULL)` (vtable `+0x480`,
+    /// [`Simulation::assign_null_destination`]) its callee made on `id` as
+    /// its last act.
+    NullDestination { id: u64 },
 }
 
 /// One damage call a callee leaves for its world caller
@@ -342,6 +362,27 @@ impl CallFollowUps {
     /// Leave a Tag raise for the world caller ([`CallFollowUp::Tag`]).
     pub(crate) fn tag(&mut self, note: crate::sim::trigger_runtime::TagNote) {
         self.push(CallFollowUp::Tag(note));
+    }
+
+    /// Leave `id`'s Scatter for the world caller ([`CallFollowUp::Scatter`]).
+    pub(crate) fn scatter(
+        &mut self,
+        id: u64,
+        source: Option<crate::sim::components::DriveCoord>,
+        flags: crate::sim::movement::ScatterFlags,
+    ) {
+        self.push(CallFollowUp::Scatter { id, source, flags });
+    }
+
+    /// Leave `id`'s idle entry for the world caller ([`CallFollowUp::Idle`]).
+    pub(crate) fn idle(&mut self, id: u64) {
+        self.push(CallFollowUp::Idle { id });
+    }
+
+    /// Leave `id`'s null destination for the world caller
+    /// ([`CallFollowUp::NullDestination`]).
+    pub(crate) fn null_destination(&mut self, id: u64) {
+        self.push(CallFollowUp::NullDestination { id });
     }
 
     /// How many wait: compared around a call, whether it left any.
@@ -497,6 +538,32 @@ impl Simulation {
                         grinder,
                         rules,
                     );
+                }
+                CallFollowUp::Scatter { id, source, flags } => {
+                    match self.scatter(
+                        id,
+                        source,
+                        flags,
+                        rules,
+                        Some(rules.overlay_registry()),
+                        frame_effects,
+                    ) {
+                        Ok(true) => self.navigation_requests.bridge_changed(),
+                        Ok(false) => {}
+                        Err(cause) => log::warn!("{id} did not scatter: {cause}"),
+                    }
+                }
+                CallFollowUp::Idle { id } => {
+                    super::enter_idle_mode(
+                        self,
+                        id,
+                        rules,
+                        Some(rules.overlay_registry()),
+                        frame_effects,
+                    );
+                }
+                CallFollowUp::NullDestination { id } => {
+                    self.assign_null_destination(id, rules, frame_effects);
                 }
             }
             self.substrate

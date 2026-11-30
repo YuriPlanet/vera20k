@@ -982,9 +982,19 @@ impl Simulation {
             // `0x0071A90E` retest jumps to the common tail, which clears and
             // idles again (`0x0071AAE7..0x0071AB02`).
             self.substrate.temporal_clear_fields(head);
-            self.temporal_owner_idle(head, rules, effects);
+            temporal_owner_idle(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                head,
+            );
+            self.apply_call_follow_ups(rules, effects);
             self.substrate.temporal_clear_fields(head);
-            self.temporal_owner_idle(head, rules, effects);
+            temporal_owner_idle(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                head,
+            );
+            self.apply_call_follow_ups(rules, effects);
             return;
         };
         // 0x0071A8BD..0x0071A909: WarpAway at the target's Location. Ares
@@ -1151,9 +1161,19 @@ impl Simulation {
             && weapon.ares_abductor.temporal
             && self.ares_conduct_abduction(head, target, weapon, rules, registry, effects)
         {
-            self.temporal_owner_idle(head, rules, effects);
+            temporal_owner_idle(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                head,
+            );
+            self.apply_call_follow_ups(rules, effects);
             self.substrate.temporal_clear_fields(head);
-            self.temporal_owner_idle(head, rules, effects);
+            temporal_owner_idle(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                head,
+            );
+            self.apply_call_follow_ups(rules, effects);
             return;
         }
         if category == EntityCategory::Structure {
@@ -1218,9 +1238,19 @@ impl Simulation {
         }
         // 0x0071AAD5..0x0071AB02: idle, clear, idle again (the UnInit's
         // pointer expiry already cleared the link and idled once).
-        self.temporal_owner_idle(head, rules, effects);
+        temporal_owner_idle(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            head,
+        );
+        self.apply_call_follow_ups(rules, effects);
         self.substrate.temporal_clear_fields(head);
-        self.temporal_owner_idle(head, rules, effects);
+        temporal_owner_idle(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            head,
+        );
+        self.apply_call_follow_ups(rules, effects);
     }
 }
 
@@ -1362,34 +1392,25 @@ fn temporal_veterancy(
     }
 }
 
-impl Simulation {
-    /// `Enter_Idle_Mode(0, 1)` (vtable `+0x484`) on an attacker. Every stock
-    /// Temporal firer is a Foot; a building or aircraft firer has no VERA
-    /// idle selector.
-    fn temporal_owner_idle(
-        &mut self,
-        attacker: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        #[cfg(any(test, feature = "test-support"))]
-        IDLE_TRACE.with(|trace| trace.borrow_mut().push(attacker));
-        if self.substrate.entities.get(attacker).is_some_and(|entity| {
-            matches!(
-                entity.category(),
-                EntityCategory::Unit | EntityCategory::Infantry
-            )
-        }) {
-            crate::sim::world::enter_idle_mode(
-                self,
-                attacker,
-                rules,
-                Some(rules.overlay_registry()),
-                effects,
-            );
-        }
+/// `Enter_Idle_Mode(0, 1)` (vtable `+0x484`) on an attacker. Every stock
+/// Temporal firer is a Foot; a building or aircraft firer has no VERA
+/// idle selector. Left for the caller
+/// ([`crate::sim::world::CallFollowUp::Idle`]), which makes it right after
+/// this returns.
+fn temporal_owner_idle(entities: &EntityStore, call_follow_ups: &mut CallFollowUps, attacker: u64) {
+    #[cfg(any(test, feature = "test-support"))]
+    IDLE_TRACE.with(|trace| trace.borrow_mut().push(attacker));
+    if entities.get(attacker).is_some_and(|entity| {
+        matches!(
+            entity.category(),
+            EntityCategory::Unit | EntityCategory::Infantry
+        )
+    }) {
+        call_follow_ups.idle(attacker);
     }
+}
 
+impl Simulation {
     /// The `if (+0x274 && +0x274->Target) LetGo()` every release site
     /// shares: retargeting, idle mode (`0x00709A43..0x00709A54`), the cell
     /// entry tail (`0x006F50A3..0x006F50B4`) and CaptureManager's
@@ -1511,7 +1532,12 @@ impl Simulation {
             self.temporal_clear_linked_list(prev, rules, effects);
         }
         self.substrate.temporal_clear_fields(attacker);
-        self.temporal_owner_idle(attacker, rules, effects);
+        temporal_owner_idle(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            attacker,
+        );
+        self.apply_call_follow_ups(rules, effects);
     }
 
     /// `0x0071AD40`, the house blow-up's release of the chain warping one of
@@ -1584,7 +1610,12 @@ impl Simulation {
             );
         } else if target == Some(expired) {
             self.substrate.temporal_clear_fields(listener);
-            self.temporal_owner_idle(listener, rules, effects);
+            temporal_owner_idle(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                listener,
+            );
+            self.apply_call_follow_ups(rules, effects);
         }
     }
 
