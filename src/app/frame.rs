@@ -1484,6 +1484,18 @@ impl App {
         // arming the 0xE2 first-paint owner.
         Self::drive_shell_exit(state);
         Self::maintain_main_menu_intro(&state.frontend, &state.process_assets, &mut state.audio);
+        state.frontend.wide_menus = state.persistence.options_profile.wide_main_menu;
+        if let Some(visit) = state.frontend.wol.as_mut() {
+            visit.wide_menus = state.frontend.wide_menus;
+        }
+        // The entry slide it may start has the wide Skirmish page's buttons.
+        if crate::app::frontend::shell_layout::shows_skirmish_pages(state.frontend.shell_route) {
+            crate::app::frontend::shell_layout::sync_skirmish_wide(
+                &state.renderer,
+                &mut state.frontend,
+                &state.persistence.options_profile,
+            );
+        }
         let entry_completed = crate::app::frontend::shell_transition::drive_shell_entry(
             &state.renderer,
             &mut state.frontend,

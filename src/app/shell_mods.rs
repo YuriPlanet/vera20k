@@ -126,7 +126,7 @@ impl App {
     /// new instance builds with the row in use selected and in view (a hover
     /// target for status help, never a button press); the layout.
     fn mods_sync(gpu: &GpuContext, frontend: &mut FrontendState) -> ModsLayout {
-        let layout = mods_layout(gpu);
+        let layout = mods_layout(gpu, frontend.wide_menus);
         let mods = &frontend.mods;
         let in_use = mods.page.as_ref().map(|rows| {
             let selected = rows.iter().position(|row| mods.in_use(row));
@@ -1223,7 +1223,7 @@ impl App {
         let Some(atlas) = frontend.skirmish_shell_chrome.as_ref() else {
             return;
         };
-        let scale = mods_layout(&renderer.gpu).page.scale;
+        let scale = mods_layout(&renderer.gpu, frontend.wide_menus).page.scale;
         let parts = Self::name_dialog_parts(&renderer.gpu, frontend);
         let mut sprites = Vec::new();
         if let Some(art) = atlas.ra2_dialog_background {

@@ -222,6 +222,61 @@ pub(super) fn push_choose_map_background_instances(
     }
 }
 
+/// VERA: the darker grounds of the wide chooser's search box and lists, over
+/// the picture drawn under this batch in place of its background.
+pub(super) fn push_wide_choose_map_list_shades(
+    out: &mut Vec<SpriteInstance>,
+    atlas: &SkirmishShellChromeAtlas,
+    layout: &ChooseMapModalLayout,
+) {
+    let windows = [layout.mode_list, layout.map_search, layout.map_list];
+    push_wide_shades(out, atlas, &windows);
+}
+
+/// VERA: a wide page's darker grounds, `windows`, over its picture.
+pub(super) fn push_wide_shades(
+    out: &mut Vec<SpriteInstance>,
+    atlas: &SkirmishShellChromeAtlas,
+    windows: &[RectPx],
+) {
+    let Some(pixel) = atlas.white_pixel else {
+        return;
+    };
+    for &window in windows {
+        out.push(crate::render::shell_paint::wide_list_shade(
+            pixel,
+            window,
+            SHELL_PARENT_BACKGROUND_DEPTH,
+        ));
+    }
+}
+
+/// VERA: the same ground behind the wide chooser's headings and the author's
+/// name, each as wide as its words.
+pub(super) fn push_wide_choose_map_text_shades(
+    out: &mut Vec<SpriteInstance>,
+    atlas: &SkirmishShellChromeAtlas,
+    bit_font: &crate::render::bit_font::BitFont,
+    controller: &crate::ui::shell::controller::DialogController,
+    layout: &ChooseMapModalLayout,
+) {
+    use crate::ui::skirmish_shell::choose_map_page;
+    let Some(pixel) = atlas.white_pixel else {
+        return;
+    };
+    let factor = layout.scale.factor();
+    for (text, rect, centred) in choose_map_page::shown_texts(controller, layout) {
+        let lines = bit_font.wrap_layout(text, (rect.w as f32 / factor).max(1.0) as u32);
+        let size = [lines.width, lines.height].map(|side| (side as f32 * factor).ceil() as i32);
+        let window = choose_map_page::text_shade(rect, (size[0], size[1]), centred, layout.scale);
+        out.push(crate::render::shell_paint::wide_list_shade(
+            pixel,
+            window,
+            SHELL_PARENT_BACKGROUND_DEPTH,
+        ));
+    }
+}
+
 /// Choose Map's own art beside its widgets ([`super::text::choose_map_paint`]):
 /// while no slide runs, the preview static's outline (validate-only while
 /// one does, `0x00606800`).

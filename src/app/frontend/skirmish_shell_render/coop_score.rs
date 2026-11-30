@@ -18,8 +18,13 @@ use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
 use crate::render::hud_paint::Material;
+use crate::render::movie_backdrop::WidePage;
 use crate::ui::campaign_score_shell::campaign_score_background_rect;
 use crate::ui::coop_score_shell::*;
+use crate::ui::shell::geom::RectPx;
+
+/// SCRBK's place on the 800x600 page.
+const WIDE_SCORE_PLACE: RectPx = RectPx::new(0, 0, 632, 568);
 
 pub(crate) fn render_coop_score(
     platform: &mut PlatformState,
@@ -46,7 +51,7 @@ pub(crate) fn render_coop_score(
         return Ok(false);
     };
     crate::app::input::coop_score::update_geometry(renderer, frontend, match_state, process_assets);
-    let layout = crate::app::input::coop_score::layout(&renderer.gpu);
+    let layout = crate::app::input::coop_score::layout(&renderer.gpu, frontend.wide_menus);
     let scale = layout.page.scale;
     let (width, height) = (
         renderer.render_width(&frontend.screen),
@@ -90,9 +95,14 @@ pub(crate) fn render_coop_score(
 
     // Paint mode 1: RightPanel__Draw, the dialog background, then D5/D6.
     let chrome_layout = crate::ui::skirmish_shell::compute_layout_on(scale, width, height);
+    let wide = layout.page.is_wide();
     let mut art = Vec::new();
-    push_right_panel_base_instances(&mut art, atlas, &chrome_layout, false);
-    push_lower_strip_instance(&mut art, atlas, &chrome_layout);
+    if wide {
+        art = super::launcher_options::wide_panel_instances(atlas, &chrome_layout);
+    } else {
+        push_right_panel_base_instances(&mut art, atlas, &chrome_layout, false);
+        push_lower_strip_instance(&mut art, atlas, &chrome_layout);
+    }
     push_steady_optional_chrome_instances(
         &mut art,
         atlas,
@@ -105,7 +115,10 @@ pub(crate) fn render_coop_score(
         } else {
             (width as i32, height as i32)
         };
-        let rect = scale.scale_rect(campaign_score_background_rect(aw, ah));
+        let rect = match wide {
+            true => layout.page.wide_content(WIDE_SCORE_PLACE),
+            false => scale.scale_rect(campaign_score_background_rect(aw, ah)),
+        };
         let mut sprites = Vec::with_capacity(1);
         crate::render::shell_paint::push_entry_sized(
             &mut sprites,
@@ -251,6 +264,10 @@ pub(crate) fn render_coop_score(
     let mut texts = body.texts;
     let mut overlay = ShellFrameOverlay {
         score_backdrop,
+        wide_score: wide.then(|| {
+            let place = layout.page.wide_content(WIDE_SCORE_PLACE);
+            (WidePage::campaign_score(model.side), place)
+        }),
         ..Default::default()
     };
     if let (Some(preview), Some(rect)) = (

@@ -80,6 +80,10 @@ pub(crate) struct FrontendState {
     /// Set by each status-screen draw and taken by the frame's cursor owner:
     /// the card has no retail art, so the window's own cursor shows over it.
     pub(crate) status_screen_drawn: bool,
+    /// `[VERA] WideMainMenu=` as this frame and the input up to the next one
+    /// have it, which the pages that take no profile paint and hit-test
+    /// with (Campaign, Load Saved Game, Keyboard, Mods, the LAN lobby).
+    pub(crate) wide_menus: bool,
     /// Active shell first-paint controls-reveal slide (presentation only). gamemd
     /// plays this on the first paint of every shell dialog (menu / single-player /
     /// skirmish); the wave swaps each owner-draw button's SDBTNANM frame index.

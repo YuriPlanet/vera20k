@@ -199,6 +199,15 @@ pub(crate) struct RetailOptionsProfile {
     /// art through the smooth shader (`BatchRenderer::draw_chrome`). Off by
     /// default; presentation only.
     pub(crate) smooth_online_menus: bool,
+    /// `[VERA] WideMainMenu=`: the main menu, Single Player, Movies & Credits, the offline
+    /// Skirmish page and Options fill a window wide enough for each (their
+    /// `wide` layouts).
+    /// Named for the first of them. Off by default; presentation only.
+    pub(crate) wide_main_menu: bool,
+    /// `[VERA] SkirmishPanelMap=`: the wide Skirmish page has its map preview
+    /// in the right panel, not large under the player rows. Its Switch Layout
+    /// button sets it. Off by default; presentation only.
+    pub(crate) skirmish_panel_map: bool,
     /// `[VERA] VSync=`: the window presents in step with the display
     /// (`GpuContext::set_vsync`). On by default; untick it for lower input
     /// latency, with tearing. Presentation only.
@@ -470,6 +479,8 @@ impl Default for RetailOptionsProfile {
             hd_radar: false,
             smooth_sidebar: false,
             smooth_online_menus: false,
+            wide_main_menu: false,
+            skirmish_panel_map: false,
             vsync: true,
             render_interpolation: true,
             high_refresh_rate_in_battle: false,
@@ -525,7 +536,7 @@ pub(crate) struct FormattedProfileSections {
     pub(crate) audio: [(&'static str, String); 7],
     pub(crate) network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub(crate) vera: [(&'static str, String); 52],
+    pub(crate) vera: [(&'static str, String); 54],
 }
 
 impl RetailOptionsLoad {
@@ -768,6 +779,9 @@ impl RetailOptionsProfile {
             self.smooth_sidebar = vera.read_bool("SmoothSidebar", self.smooth_sidebar);
             self.smooth_online_menus =
                 vera.read_bool("SmoothOnlineMenus", self.smooth_online_menus);
+            self.wide_main_menu = vera.read_bool("WideMainMenu", self.wide_main_menu);
+            self.skirmish_panel_map =
+                vera.read_bool("SkirmishPanelMap", self.skirmish_panel_map);
             self.vsync = vera.read_bool("VSync", self.vsync);
             self.render_interpolation =
                 vera.read_bool("RenderInterpolation", self.render_interpolation);
@@ -1016,6 +1030,11 @@ impl RetailOptionsProfile {
                 (
                     "SmoothOnlineMenus",
                     format_bool(self.smooth_online_menus).to_string(),
+                ),
+                ("WideMainMenu", format_bool(self.wide_main_menu).to_string()),
+                (
+                    "SkirmishPanelMap",
+                    format_bool(self.skirmish_panel_map).to_string(),
                 ),
                 ("VSync", format_bool(self.vsync).to_string()),
                 (
@@ -2016,10 +2035,12 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         let unset = load_snapshot(&startup, &output).retained_profile;
         // The lock starts off, its icon is the red star, the radar is native
         // and the sidebar and online menus sharp, and map previews are VERA's
-        // own; all six round-trip.
+        // own, and the main menu 4:3 and wide Skirmish's map large; all
+        // eight round-trip.
         assert!(!unset.lock_cursor && !unset.vera_icon);
         assert!(!unset.hd_radar && !unset.smooth_sidebar && unset.hd_map_previews);
-        assert!(!unset.smooth_online_menus);
+        assert!(!unset.smooth_online_menus && !unset.wide_main_menu);
+        assert!(!unset.skirmish_panel_map);
         assert_eq!(unset.graphics_api, GraphicsApi::Auto);
         let changed = RetailOptionsProfile {
             lock_cursor: true,
@@ -2028,6 +2049,8 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
             hd_radar: true,
             smooth_sidebar: true,
             smooth_online_menus: true,
+            wide_main_menu: true,
+            skirmish_panel_map: true,
             hd_map_previews: false,
             ..RetailOptionsProfile::default()
         }
@@ -2035,7 +2058,8 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         let changed = load_snapshot(&startup, &changed).retained_profile;
         assert!(changed.lock_cursor && changed.vera_icon);
         assert!(changed.hd_radar && changed.smooth_sidebar && !changed.hd_map_previews);
-        assert!(changed.smooth_online_menus);
+        assert!(changed.smooth_online_menus && changed.wide_main_menu);
+        assert!(changed.skirmish_panel_map);
         assert_eq!(changed.graphics_api, GraphicsApi::DirectX12);
         // A hand-typed key reads in any case and spelling the player may use;
         // nonsense means auto.

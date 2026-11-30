@@ -1492,6 +1492,20 @@ impl MultiplayerSetupLayout {
         layout
     }
 
+    /// VERA: the one ground of the room's columns over a wide page's picture:
+    /// from over the roster's labels to under the chat's edit line and the
+    /// team bar.
+    pub(crate) fn wide_ground(&self) -> RectPx {
+        let pad = (4.0 * self.page.scale.factor()).round() as i32;
+        let (area, log, edit) = (self.roster_area, self.chat_log, self.chat);
+        let labels = self.labels.iter().map(|(_, rect)| rect.y);
+        let y = labels.chain([area.y]).min().unwrap_or(area.y) - pad;
+        let bar = self.team_bar.map_or(0, |bar| bar.y + bar.h);
+        let bottom = (area.y + area.h).max(edit.y + edit.h).max(bar) + pad;
+        let x = area.x - pad;
+        RectPx::new(x, y, log.x + log.w + pad - x, bottom - y)
+    }
+
     /// The layout with VERA's send key beside the room's chat edit.
     pub(crate) fn with_touch_send(mut self, on: bool) -> Self {
         self.touch_send = on;
@@ -3739,5 +3753,30 @@ mod tests {
             }
         }
         assert_eq!(SetupColumn::decode(0x6A9), None);
+    }
+
+    /// VERA's room has one ground behind both its columns, clear of the panel
+    /// and the lower strip.
+    #[test]
+    fn the_rooms_ground_holds_its_columns() {
+        let dialog = SetupDialog {
+            host: true,
+            flavor: SetupFlavor::Lan,
+            modern: true,
+        };
+        for (w, h) in [(1280, 720), (1920, 1080), (1920, 1200), (3440, 1440)] {
+            let layout = MultiplayerSetupLayout::new(dialog, w, h, true);
+            let ground = layout.wide_ground();
+            let mut parts = vec![layout.roster_area, layout.chat_log, layout.chat];
+            parts.extend(layout.team_bar);
+            parts.extend(layout.labels.iter().map(|(_, rect)| *rect));
+            for part in parts {
+                assert!(ground.contains(part.x, part.y), "{part:?} at {w}x{h}");
+                assert!(ground.contains(part.x + part.w - 1, part.y + part.h - 1));
+            }
+            assert!(ground.x >= 0, "{w}x{h}");
+            assert!(ground.x + ground.w <= layout.page.right_panel.top.x);
+            assert!(ground.y + ground.h <= layout.page.lower_strip.y, "{w}x{h}");
+        }
     }
 }

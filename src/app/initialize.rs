@@ -1430,6 +1430,7 @@ impl App {
                 main_menu_shell_error,
                 startup_files,
                 status_screen_drawn: false,
+                wide_menus: false,
                 shell_first_paint_slide: None,
                 shell_slide_active_shell: None,
                 shell_monitor: Default::default(),

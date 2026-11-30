@@ -3261,6 +3261,10 @@ pub(crate) fn ensure_native_loading_atlas(
         variant,
         background,
     };
+    let wide_picture = (frontend.wide_menus)
+        .then(|| art.background_name(width))
+        .flatten()
+        .and_then(|name| wide_loading_picture(renderer, assets, &name));
     let atlas = build_loading_screen_atlas_with_composition(
         &renderer.gpu,
         &renderer.batch_renderer,
@@ -3270,7 +3274,11 @@ pub(crate) fn ensure_native_loading_atlas(
         &progress_ramp,
         composition_input,
         &participant_art,
-    );
+    )
+    .map(|atlas| LoadingScreenAtlas {
+        wide_picture,
+        ..atlas
+    });
     if let Some(native) = frontend
         .loading_session
         .as_mut()
@@ -3759,6 +3767,34 @@ fn normalize_rgb(rgb: [u8; 3]) -> [f32; 3] {
         rgb[1] as f32 / 255.0,
         rgb[2] as f32 / 255.0,
     ]
+}
+
+/// VERA: the wide picture for the loading screen that draws `art`, in a window
+/// that shows it: the selected mod's, or else the player's own. A mod
+/// folder's own art is another picture than the player's.
+fn wide_loading_picture(
+    renderer: &crate::app::renderer_state::RendererState,
+    assets: &AssetManager,
+    art: &str,
+) -> Option<crate::render::movie_backdrop::MovieBackdrop> {
+    if !render::is_wide(loading_scale(&renderer.gpu)) {
+        return None;
+    }
+    let folder = match crate::render::movie_backdrop::mod_picture_folder() {
+        Some(folder) => folder,
+        None if assets.from_mod_folder(art) => return None,
+        None => {
+            let config = crate::util::config::GameConfig::load().ok()?;
+            config.paths.settings_dir().to_path_buf()
+        }
+    };
+    crate::render::movie_backdrop::MovieBackdrop::loading(
+        &renderer.gpu,
+        &renderer.batch_renderer,
+        &folder,
+        art,
+        crate::util::ra2_launch::enabled(),
+    )
 }
 
 /// The mapping the loading screen composes and paints in: gamemd's centered,

@@ -226,6 +226,10 @@ fn new_wave(
         }),
     };
     let mut column = kind.column(rows, page);
+    // VERA's wide page has Switch Layout under Setups.
+    if kind == ShellSlideKind::Skirmish && frontend.skirmish_shell_state.is_wide() {
+        column.top_buttons += 1;
+    }
     if kind == ShellSlideKind::Options
         && let Some(dialog) = frontend.options_dialog.as_ref()
         && let Some((top_buttons, button_above_back)) =

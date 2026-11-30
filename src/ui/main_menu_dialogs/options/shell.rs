@@ -402,6 +402,59 @@ impl LauncherOptionsLayout {
         Self::build(width, height, scale, category)
     }
 
+    /// VERA's wide launcher page (`[VERA] WideMainMenu=`): the right panel at
+    /// the window's right edge and the main page's settings in three columns
+    /// beside it. Enhancements and Extensions keep their rows where the 4:3
+    /// page has them, the middle of that space, so only the panel moves. All
+    /// three pages go wide together. None in a window that cannot hold the
+    /// columns, and for a page the launcher does not show.
+    pub(crate) fn wide(width: i32, height: i32, category: Category) -> Option<Self> {
+        launcher_slide_column(category)?;
+        let scale = crate::ui::shell::geom::shell_scale(width, height).anchored_right();
+        let docked = scale.dialog_rect().x;
+        let spare = (docked as f32 / scale.factor()).floor() as i32;
+        let columns = launcher_pages::WideColumns::new(spare)?;
+        // Whole authored pixels, so every control keeps its authored size.
+        let dx = match category {
+            Category::LauncherMain => 0,
+            _ => -(spare / 2),
+        };
+        let panel = menu_page::compute_layout_on(&OPTIONS_PAGE, scale);
+        let controls = launcher_pages::controls(category, &panel, Some(&columns), |rect| {
+            scale.scale_rect(rect.translate(dx, 0))
+        })?;
+        let size = (width.max(0) as u32, height.max(0) as u32);
+        Some(Self {
+            category,
+            title: panel.title,
+            warning: panel.warning_monitor,
+            status_help: panel.status_help.translate(-docked, 0),
+            controls,
+            scale,
+            screen: size,
+            battle_frame: size,
+            surface: OptionsSurface::Launcher,
+        })
+    }
+
+    /// Whether this is [`Self::wide`]'s: no other page stands off centre.
+    pub(crate) fn is_wide(&self) -> bool {
+        self.scale != self.scale.centred()
+    }
+
+    /// Where the wide main page rules a line under each section's heading.
+    pub(crate) fn wide_heading_lines(&self) -> impl Iterator<Item = RectPx> + '_ {
+        let px = |authored: f32| (authored * self.scale.factor()).round().max(1.0) as i32;
+        let thick = px(1.0);
+        let gap = px(4.0);
+        self.controls
+            .iter()
+            .filter(|(control, _)| {
+                self.is_wide() && matches!(control, Control::Label(PageLabel::Section(_)))
+            })
+            .map(move |&(_, rect)| RectPx::new(rect.x, rect.y + rect.h + gap, rect.w, thick))
+    }
+
     /// The same dialog scaled to fit the window.
     pub(crate) fn responsive(width: i32, height: i32, category: Category) -> Self {
         let scale = crate::ui::shell::geom::shell_scale(width, height);
@@ -424,7 +477,7 @@ impl LauncherOptionsLayout {
         } else {
             menu_page::compute_layout(&OPTIONS_PAGE, width as u32, height as u32)
         };
-        if let Some(controls) = launcher_pages::controls(category, &panel, px) {
+        if let Some(controls) = launcher_pages::controls(category, &panel, None, px) {
             let size = (width.max(0) as u32, height.max(0) as u32);
             return Self {
                 category,
@@ -716,8 +769,9 @@ impl LauncherOptionsLayout {
 /// Where the Output Device list opens: twice the face's width, so a device's
 /// full name keeps one row, and above the face when the face sits in the
 /// screen's lower half (the launcher page's Audio band), so the list stays
-/// clear of the status line. VERA's own list; retail's lists hang under
-/// their face at its width.
+/// clear of the status line. On the wide page, whose Audio column is beside
+/// the right panel, it opens to the left. VERA's own list; retail's lists
+/// hang under their face at its width.
 fn audio_output_popup(face: RectPx, layout: &LauncherOptionsLayout, rows: usize) -> Option<RectPx> {
     if rows == 0 {
         return None;
@@ -730,7 +784,12 @@ fn audio_output_popup(face: RectPx, layout: &LauncherOptionsLayout, rows: usize)
     } else {
         face.y + face.h + 1
     };
-    Some(RectPx::new(face.x, y, face.w * 2, h))
+    let x = if layout.is_wide() {
+        face.x - face.w
+    } else {
+        face.x
+    };
+    Some(RectPx::new(x, y, face.w * 2, h))
 }
 
 /// A list's rows on a layout, the row and text its face shows, and what a pick
@@ -806,7 +865,8 @@ impl OptionsDialogState {
         Some(self.shell.gui.combo_drop_down(node)?.popup.rect)
     }
 
-    /// The launcher volume captions center over their tracks. Slider step
+    /// The launcher volume captions center over their tracks on the 4:3
+    /// page, where they stand side by side. Slider step
     /// names align to the right, and other labels align to the left.
     fn page_label(
         &self,
@@ -820,7 +880,9 @@ impl OptionsDialogState {
                 self.game_speed_caption.as_str().into()
             }
             PageLabel::Caption(setting @ Setting::Slider(id))
-                if layout.category == Category::LauncherMain && id.is_audio() =>
+                if layout.category == Category::LauncherMain
+                    && !layout.is_wide()
+                    && id.is_audio() =>
             {
                 return (self.text(setting.text().0), ShellAlign::H_CENTER);
             }
@@ -1618,6 +1680,128 @@ mod tests {
                     dialog.drain_output().result,
                     Some(LauncherParentResult::Mods)
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn the_wide_pages_dock_the_panel_and_keep_every_control_at_its_size() {
+        use crate::render::skirmish_shell_chrome::trackbar_frame_slot;
+        let pages = [
+            Category::LauncherMain,
+            Category::Enhancements,
+            Category::Extensions,
+        ];
+        for (w, h) in [(1280, 720), (1280, 800), (1366, 768), (1920, 1080)]
+            .into_iter()
+            .chain([(1920, 1200), (2560, 1440), (3440, 1440), (3840, 2160)])
+        {
+            for category in pages {
+                let at = format!("{category:?} {w}x{h}");
+                let wide = LauncherOptionsLayout::wide(w, h, category).expect(&at);
+                let page = LauncherOptionsLayout::responsive(w, h, category);
+                assert!(wide.is_wide() && !page.is_wide(), "{at}");
+                // The same controls, each once, whatever this build leaves out.
+                for &(control, _) in &page.controls {
+                    let count = |layout: &LauncherOptionsLayout| {
+                        layout.controls.iter().filter(|(c, _)| *c == control).count()
+                    };
+                    assert_eq!(count(&wide), count(&page), "{control:?} {at}");
+                }
+                assert_eq!(wide.controls.len(), page.controls.len(), "{at}");
+
+                let back = wide.controls.iter().find_map(|&(control, rect)| {
+                    matches!(control, Control::Button(id) if !id.on_page()).then_some(rect)
+                });
+                assert_eq!(back.map(|rect| rect.x + rect.w), Some(w), "{at}");
+                let panel = menu_page::compute_layout_on(&OPTIONS_PAGE, wide.scale)
+                    .right_panel
+                    .top;
+                assert!(wide.status_help.x >= 0);
+                let rows: Vec<_> = wide
+                    .controls
+                    .iter()
+                    .filter(|(control, _)| !matches!(control, Control::Button(id) if !id.on_page()))
+                    .map(|&(control, rect)| (control, rect))
+                    .collect();
+                for (index, &(control, rect)) in rows.iter().enumerate() {
+                    assert!(rect.x >= 0 && rect.x + rect.w <= panel.x, "{control:?} {at}");
+                    assert!(rect.y + rect.h <= wide.status_help.y, "{control:?} {at}");
+                    if category == Category::LauncherMain {
+                        for &(other, taken) in &rows[index + 1..] {
+                            assert!(disjoint(rect, taken), "{control:?} on {other:?} {at}");
+                        }
+                    } else {
+                        // Its place on the 4:3 page, but for rounding.
+                        let old = page.rect(control).unwrap();
+                        assert!((rect.x - old.x).abs() <= 4 && rect.y == old.y, "{control:?} {at}");
+                    }
+                }
+                for (id, rect) in trackbars(&wide) {
+                    let base = wide.scale.base_rect(rect);
+                    assert!(
+                        trackbar_frame_slot(id.plaque_reserve() > 0, base.w, base.h).is_some(),
+                        "{id:?} is {}x{} {at}",
+                        base.w,
+                        base.h
+                    );
+                }
+                if let Some(face) = wide.combo_rect(LauncherComboId::AudioOutput) {
+                    let popup = audio_output_popup(face, &wide, 8).unwrap();
+                    assert!(popup.x >= 0 && popup.x + popup.w <= panel.x, "{at}");
+                    assert!(popup.y + popup.h <= wide.status_help.y, "{at}");
+                }
+                for (id, rect) in combos(&wide) {
+                    let base = wide.scale.base_rect(rect);
+                    assert_eq!((base.w, base.h), (180, COMBO_FACE_H), "{id:?} {at}");
+                }
+            }
+        }
+        for (w, h) in [(640, 480), (800, 600), (1024, 768), (1500, 1000)] {
+            for category in pages {
+                assert!(LauncherOptionsLayout::wide(w, h, category).is_none());
+            }
+        }
+        assert!(LauncherOptionsLayout::wide(1920, 1080, Category::Display).is_none());
+    }
+
+    #[test]
+    fn the_wide_main_page_takes_clicks_where_it_draws_its_controls() {
+        use LauncherCheckboxId as Check;
+        let layout = LauncherOptionsLayout::wide(1920, 1080, Category::LauncherMain).unwrap();
+        let mut dialog = state();
+        dialog.select_category(Category::LauncherMain);
+        for id in [Check::LockCursor, Check::BuildingProductionQueue] {
+            let rect = checkbox(&layout, id);
+            dialog.shell_mouse_down(rect.x + 4, rect.y + rect.h / 2, &layout);
+            dialog.shell_mouse_up(rect.x + 4, rect.y + rect.h / 2, &layout);
+            let events = dialog.drain_output().events;
+            assert!(
+                matches!(events.as_slice(), [LauncherOptionsEvent::Toggled(got, _)] if *got == id),
+                "{id:?}: {events:?}"
+            );
+        }
+        let voice = layout.trackbar_rect(LauncherTrackbarId::Voice).unwrap();
+        let thumb = dialog.shell_trackbar_thumb_left(LauncherTrackbarId::Voice, voice, layout.scale);
+        dialog.shell_mouse_down(voice.x + thumb + 5, voice.y + voice.h - 3, &layout);
+        assert_eq!(
+            dialog.shell_trackbar_hold(),
+            Some((LauncherTrackbarId::Voice, true))
+        );
+        dialog.shell_mouse_up(voice.x + thumb + 5, voice.y + voice.h - 3, &layout);
+        dialog.drain_output();
+
+        let zoom = layout.combo_rect(LauncherComboId::Zoom).unwrap();
+        dialog.shell_mouse_down(zoom.x + 4, zoom.y + zoom.h / 2, &layout);
+        let popup = dialog.shell_popup(&layout).expect("the list opens");
+        assert_eq!(popup.combo, LauncherComboId::Zoom);
+        assert!(popup.row_rect(0).y >= zoom.y + zoom.h - 2);
+        // Four sections, each with its line clear of the row under it.
+        let lines: Vec<_> = layout.wide_heading_lines().collect();
+        assert_eq!(lines.len(), 4);
+        for line in lines {
+            for &(control, rect) in &layout.controls {
+                assert!(disjoint(line, rect), "a line crosses {control:?}");
             }
         }
     }

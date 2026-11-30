@@ -13,6 +13,7 @@ use anyhow::Result;
 
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::shell_capture::PresentedShell;
+use crate::app::frontend::main_menu_shell_render as main_menu;
 use crate::app::frontend::menu_page_render::{PanelStatic, paint_panel_statics};
 use crate::app::frontend::shell_pass::{
     ShellComposition, TexturedDraw, encode_shell_pass, software_cursor,
@@ -33,7 +34,9 @@ use crate::app::renderer_state::RendererState;
 use crate::app::shell_wol::WolPage;
 use crate::app::shell_wol::WolVisit;
 use crate::app::state::PlatformState;
+use crate::render::gpu::GpuContext;
 use crate::render::hud_paint::{HudPaint, Material};
+use crate::render::movie_backdrop::WidePage;
 use crate::render::shell_paint::{self, CURSOR_DEPTH, PARENT_BACKGROUND_DEPTH, push_entry_scaled};
 use crate::ui::shell::descriptor::DialogResourceId;
 use crate::ui::shell::geom::RectPx;
@@ -160,6 +163,34 @@ impl Painted {
             .into_iter()
             .find(|kind| kind.dialog_id() == self.dialog);
         kind.expect("every painted WOL page slides")
+    }
+
+    /// VERA: whose picture the page shows where it is wide.
+    fn wide_page(&self) -> WidePage {
+        match self.dialog {
+            crate::ui::wol_login::DIALOG => WidePage::OnlineLogin,
+            crate::ui::wol_lobby::DIALOG => WidePage::OnlineLobby,
+            crate::ui::wol_options::DIALOG => WidePage::OnlineOptions,
+            crate::ui::wol_quick_match::DIALOG => WidePage::OnlineQuickMatch,
+            _ => WidePage::OnlineWait,
+        }
+    }
+
+    /// VERA: the one ground behind its controls where it is wide; the entry
+    /// chooser's box needs none.
+    fn wide_ground(&self, frontend: &FrontendState, gpu: &GpuContext) -> Option<RectPx> {
+        let scale = self.page.scale;
+        match &self.body {
+            Body::Login(layout) => layout.rects.wide_ground(scale),
+            Body::Lobby(layout) => layout.rects.wide_ground(scale),
+            Body::QuickMatch(layout) => layout.rects.wide_ground(scale),
+            Body::Widgets if self.dialog == crate::ui::wol_options::DIALOG => {
+                let wol = frontend.wol.as_ref();
+                let layout = crate::app::shell_wol::options::layout(wol, gpu);
+                layout.rects.wide_ground(scale)
+            }
+            _ => None,
+        }
     }
 
     /// The heading's key: `0x113` keeps its own; `0x122` has none.
@@ -301,7 +332,7 @@ fn painted(
         }
         wol_quick_match::DIALOG => {
             quick_match::sync(frontend, renderer);
-            let layout = quick_match::layout(&renderer.gpu);
+            let layout = quick_match::layout(frontend.wol.as_ref(), &renderer.gpu);
             let spec = &wol_quick_match::PAGE;
             painted(
                 layout.page.clone(),
@@ -351,7 +382,10 @@ pub(crate) fn render_wol_page(
     let page = match &painted {
         Some(painted) => painted.page.clone(),
         // The right panel's geometry is the family's on every WOL page.
-        None => crate::app::frontend::shell_layout::wol_welcome_layout(&renderer.gpu).page,
+        None => {
+            let wide = crate::app::shell_wol::wide_pages(frontend.wol.as_ref());
+            crate::app::frontend::shell_layout::wol_backdrop_page(&renderer.gpu, wide)
+        }
     };
     let screen_w = page.screen.w;
     let screen_h = page.screen.h;
@@ -362,7 +396,9 @@ pub(crate) fn render_wol_page(
     // The box over the page, on its widgets before they paint.
     let open = message.or(wait.map(|wait| wait.shell_box));
     let box_parts = open.as_ref().map(|shell_box| {
-        let parts = shell_box.parts(screen_w, screen_h, scale);
+        // The boxes stay centred where the page is wide, as the pointer has
+        // them (`shell_layout::shell_box_parts`).
+        let parts = shell_box.parts(screen_w, screen_h, scale.centred());
         let controller = &mut frontend.shell_controller;
         crate::ui::shell::menu_page::sync_box(controller, shell_box, &parts);
         parts
@@ -446,10 +482,19 @@ pub(crate) fn render_wol_page(
         .as_ref()
         .and_then(|painted| crate::app::shell_wol::leaf::art(&frontend.wol_art, painted.dialog));
     let mut sprites = Vec::new();
+    // VERA: a wide page's picture, or its blurred background, takes the
+    // place of the background below.
+    let wide_page = painted.as_ref().map_or(WidePage::OnlineWait, Painted::wide_page);
+    let wide = main_menu::wide_still_draws(renderer, frontend, &page, wide_page);
+    let is_wide = wide.is_some();
+    let ground = (painted.as_ref())
+        .filter(|_| is_wide && page_statics)
+        .and_then(|painted| painted.wide_ground(frontend, &renderer.gpu));
     // The dialog's own background exists only at 800 wide; elsewhere, and
     // behind the boxes, the empty shell backdrop shows (`0x0052FEC0`).
     let mut background_sprites = Vec::new();
     match art.and_then(|art| art.background) {
+        _ if is_wide => {}
         // The background canvas is the authored 800x600 dialog; a scaled
         // page scales it with the dialog, as the parent backdrop does.
         Some(entry) => push_entry_scaled(
@@ -469,9 +514,17 @@ pub(crate) fn render_wol_page(
     sprites.extend(shell_paint::paint_chrome(
         chrome,
         page.right_panel,
-        Some(page.lower_strip),
+        (!is_wide).then_some(page.lower_strip),
         screen_w,
     ));
+    if is_wide {
+        sprites.extend(shell_paint::paint_wide_lower_strip(
+            chrome.lower_side_large_lwscrnl,
+            page.lower_strip,
+            scale,
+            shell_paint::CHROME_DEPTH,
+        ));
+    }
     if top_panel {
         let art = match &wave {
             Some(wave) => wave.panel_art(),
@@ -676,7 +729,7 @@ pub(crate) fn render_wol_page(
         Some(Body::Lobby(layout)) => {
             crate::app::shell_wol::player_card::view(frontend, process_assets, &renderer.gpu).map(
                 |view| {
-                    let scale = layout.page.scale;
+                    let scale = layout.page.scale.centred();
                     (
                         view.layout.dialog,
                         crate::app::frontend::skirmish_shell_render::paint_wol_player_card(
@@ -899,7 +952,8 @@ pub(crate) fn render_wol_page(
 
     // Draw order is paint order: the dialog background, the backdrop and
     // chrome, the icons, the buttons, the login's controls, then the boxes.
-    let mut draws = Vec::new();
+    let mut draws = wide.unwrap_or_default();
+    draws.extend(ground.and_then(|ground| main_menu::wide_grounds(frontend, &[ground])));
     if let Some(art) = art {
         draws.push(TexturedDraw {
             texture: &art.texture,

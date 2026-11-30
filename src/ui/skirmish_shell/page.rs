@@ -30,7 +30,7 @@ pub const DIALOG: DialogResourceId = DialogResourceId(0x0102);
 
 /// The page's fixed controls by resource id, in paint order. VERA's two
 /// right-panel buttons take ids gamemd's dialog has none of.
-const CONTROLS: [(u16, Target); 18] = [
+const CONTROLS: [(u16, Target); 19] = [
     (0x54E, Target::Checkbox(SkirmishCheckboxId::ShortGame0x54e)),
     (0x693, Target::Checkbox(SkirmishCheckboxId::McvRepacks0x693)),
     (
@@ -61,6 +61,10 @@ const CONTROLS: [(u16, Target); 18] = [
         Target::OwnerDrawButton(OwnerDrawButton::ChooseMap0x5aa),
     ),
     (0x7102, Target::OwnerDrawButton(OwnerDrawButton::Setups)),
+    (
+        super::layout::LAYOUT_SWITCH,
+        Target::OwnerDrawButton(OwnerDrawButton::SwitchLayout),
+    ),
     (0x5C0, Target::OwnerDrawButton(OwnerDrawButton::Back0x5c0)),
     (0x6A0, Target::PlayerName0x6a0),
     (0x468, Target::MapPreview0x468),
@@ -92,6 +96,14 @@ const NUMBER_EMPTY: Value = Value::Rgba(Rgba(0x9F, 0, 0, 0xFF));
 /// The row slots' combos: `COMBO + kind * 0x20 + slot`, kind 0 the computer
 /// type, then Side, Color, Start and Team.
 const COMBO: u16 = 0x7200;
+
+/// Whether control `id` is a row slot's Start or Team combo, whose short
+/// captions VERA's wide page centres as its game room does.
+pub(crate) fn is_start_or_team(id: i32) -> bool {
+    let first = i32::from(COMBO);
+    (first + 3 * 0x20..first + 5 * 0x20).contains(&id)
+        && (id - first) % 0x20 < SKIRMISH_LONG_ROW_COUNT as i32
+}
 
 fn control(id: u16) -> Option<Target> {
     CONTROLS
@@ -172,7 +184,7 @@ pub struct SkirmishLabels {
     pub random_country: String,
     pub menus: [String; 2],
     pub checkboxes: [String; 5],
-    pub buttons: [String; 5],
+    pub buttons: [String; 6],
     pub headings: [String; 8],
 }
 
@@ -582,6 +594,7 @@ fn handle(
                         OwnerDrawButton::ChooseMap0x5aa => SkirmishShellAction::ChooseMap,
                         OwnerDrawButton::GameOptions => SkirmishShellAction::GameOptions,
                         OwnerDrawButton::Setups => SkirmishShellAction::Setups,
+                        OwnerDrawButton::SwitchLayout => SkirmishShellAction::SwitchLayout,
                         OwnerDrawButton::Back0x5c0 => SkirmishShellAction::BackOrExit,
                     });
                 }
@@ -941,6 +954,22 @@ mod tests {
         match number_prop(slot, first_opponent, rows, |_| {}, Prop::Text)? {
             Value::Text(text) => Some(text),
             _ => None,
+        }
+    }
+
+    #[test]
+    fn only_the_start_and_team_combos_centre_on_the_wide_page() {
+        let state = SkirmishShellState::default();
+        for (slot, kind) in (0..SKIRMISH_LONG_ROW_COUNT).flat_map(|s| (0..5).map(move |k| (s, k))) {
+            let id = i32::from(COMBO + kind * 0x20) + slot as i32;
+            let start_or_team = matches!(
+                combo_id(&state, kind, slot),
+                Some(SkirmishComboId::Start(_) | SkirmishComboId::Team(_))
+            );
+            assert_eq!(is_start_or_team(id), start_or_team, "kind {kind} slot {slot}");
+        }
+        for id in [TEAM_MENU, SEAT_MENU, PLAYER_NAME, ROW_NUMBER, OPPONENT_SCROLL] {
+            assert!(!is_start_or_team(i32::from(id)), "{id:#x}");
         }
     }
 

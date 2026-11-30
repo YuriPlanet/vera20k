@@ -63,6 +63,8 @@ const CHECKPOINT_SKIRMISH_0X102_STEADY: &str = "skirmish-0x102-steady";
 /// VERA's Game Options box, opened over the settled `0x102` by its button.
 const CHECKPOINT_SKIRMISH_0X102_GAME_OPTIONS: &str = "skirmish-0x102-game-options";
 const CHECKPOINT_SKIRMISH_0X102_SETUPS: &str = "skirmish-0x102-setups";
+const CHECKPOINT_SKIRMISH_0X102_SETUPS_BOX: &str = "skirmish-0x102-setups-box";
+const CHECKPOINT_SKIRMISH_0X102_SWITCH_LAYOUT: &str = "skirmish-0x102-switch-layout";
 const CHECKPOINT_MOVIES_0X101_STEADY: &str = "movies-0x101-steady";
 const CHECKPOINT_MAIN_MENU_0XE2_EXIT_CONFIRM: &str = "main-menu-0xe2-exit-confirm";
 const CHECKPOINT_MOVIE_LIST_0X129_STEADY: &str = "movie-list-0x129-steady";
@@ -70,6 +72,10 @@ const CHECKPOINT_MOVIE_LIST_0X129_SELECTED: &str = "movie-list-0x129-selected";
 const CHECKPOINT_MOVIE_LIST_0X129_FULL: &str = "movie-list-0x129-full";
 const CHECKPOINT_MOVIE_LIST_0X129_FULL_DOWN2: &str = "movie-list-0x129-full-down2";
 const CHECKPOINT_MOVIE_LIST_0X129_BACK_FIRST_FRAME: &str = "movie-list-0x129-back-first-frame";
+/// Options' Keyboard page, settled, and with its category list open. Neither
+/// presses a button, so no binding is written.
+const CHECKPOINT_KEYBOARD_0XA3_STEADY: &str = "keyboard-0xa3-steady";
+const CHECKPOINT_KEYBOARD_0XA3_LIST: &str = "keyboard-0xa3-list";
 /// VERA's Mods page (`ui::mods_shell`), settled, with what the run plays
 /// selected. `--mod <folder>` before `--shell-capture` gives the run a mod.
 const CHECKPOINT_MODS_STEADY: &str = "mods-steady";
@@ -119,6 +125,7 @@ const CHECKPOINT_CAMPAIGN_ALL1_OPENING_TICK_PREFIX: &str = "campaign-all1-openin
 const CHECKPOINT_CAMPAIGN_SOV1_OPENING_TICK_PREFIX: &str = "campaign-sov1-opening-tick-";
 const CHECKPOINT_CAMPAIGN_BACK_RETURN: &str = "campaign-back-return";
 const CHECKPOINT_LOAD_SAVED_GAME_0XB7_STEADY: &str = "load-saved-game-0xb7-steady";
+const CHECKPOINT_LOAD_SAVED_GAME_0XB7_BOX: &str = "load-saved-game-0xb7-box";
 const CHECKPOINT_LOAD_SAVED_GAME_0XB7_ENTRY_PREFIX: &str = "load-saved-game-0xb7-entry-tick-";
 const CHECKPOINT_OPTIONS_0XD5_STEADY: &str = "options-0xd5-steady";
 /// A page's column button pressed on the settled `0xD5`: that page showing.
@@ -184,6 +191,8 @@ const CHECKPOINT_SKIRMISH_0X105_ENTRY_PREFIX: &str = "skirmish-0x105-entry-tick-
 const CHECKPOINT_SKIRMISH_0X105_CANCEL_PREFIX: &str = "skirmish-0x105-cancel-tick-";
 const CHECKPOINT_SKIRMISH_0X105_CANCEL_STEADY: &str = "skirmish-0x105-cancel-steady";
 const CHECKPOINT_SKIRMISH_0X105_USE_MAP: &str = "skirmish-0x105-use-map";
+const CHECKPOINT_SKIRMISH_0X105_SEED_BROWSER_BOX: &str = "skirmish-0x105-seed-browser-box";
+const CHECKPOINT_SKIRMISH_0X105_SEED_BROWSER: &str = "skirmish-0x105-seed-browser";
 const CHECKPOINT_SKIRMISH_0X105_SEED_BROWSER_RETURN: &str = "skirmish-0x105-seed-browser-return";
 /// Terrain Type's list open with the pointer below it on Map Size's face; the
 /// status line keeps Terrain Type's help (`ej-list-off.png`).
@@ -232,6 +241,7 @@ const SKIRMISH_IN_GAME_MENU_CHECKPOINTS: [(&str, skirmish::InGameMenuTarget); 5]
 ];
 const CHECKPOINT_SCORE_0X108_STEADY: &str = "score-0x108-steady";
 const CHECKPOINT_CAMPAIGN_SCORE_0X103_STEADY: &str = "campaign-score-0x103-steady";
+const CHECKPOINT_CAMPAIGN_END_0XBC7_STEADY: &str = "campaign-end-0xbc7-steady";
 const CHECKPOINT_CAMPAIGN_SCORE_0X103_ANIMATION_SEQUENCE: &str =
     "campaign-score-0x103-animation-sequence";
 const CHECKPOINT_SCORE_0X108_ENTRY_PREFIX: &str = "score-0x108-entry-tick-";
@@ -271,6 +281,10 @@ pub enum ShellCaptureCheckpoint {
     Skirmish0x102GameOptions,
     /// VERA's Setups page, opened through its button.
     Skirmish0x102Setups,
+    /// The wide page (`--wide-main-menu`) after VERA's Switch Layout.
+    Skirmish0x102SwitchLayout,
+    /// VERA's Setups under its missing-name box, which saves nothing.
+    Skirmish0x102SetupsBox,
     MoviesPage0x101Steady,
     /// Exit Game on `0xE2`: after the teardown slide, the confirmation over
     /// the empty shell backdrop (state 6).
@@ -284,6 +298,10 @@ pub enum ShellCaptureCheckpoint {
     /// Back on the movie list: the first frame after its teardown slide,
     /// which must already be the recreated `0x101`'s entry slide at tick 0.
     MovieList0x129BackFirstFrame,
+    /// Main Menu -> Options -> Keyboard: `0xA3` settled.
+    Keyboard0xA3Steady,
+    /// Then its category list open.
+    Keyboard0xA3List,
     /// Main Menu -> Options -> Mods: VERA's Mods page settled.
     ModsSteady,
     /// The Mods page's restart question, after a row and Use This Mod.
@@ -324,6 +342,8 @@ pub enum ShellCaptureCheckpoint {
     /// Single Player -> Load Saved Game: `0xB7` settled. Needs a readable
     /// save in the saves directory.
     LoadSavedGame0xB7Steady,
+    /// The same page under a message box, which loads nothing.
+    LoadSavedGame0xB7Box,
     /// Load a skirmish save after an aborted match and check both sidebar dialogs.
     LoadSavedGameSidebarButtons,
     /// Its entry slide held at one tick
@@ -388,6 +408,10 @@ pub enum ShellCaptureCheckpoint {
     /// Save Map on `0x105` opens the seed browser over it; the browser's
     /// Back uncovers `0x105`, which settles without an entry slide.
     Skirmish0x105SeedBrowserReturn,
+    /// The same route's seed browser, still open.
+    Skirmish0x105SeedBrowser,
+    /// The same browser under its missing-name box, which saves nothing.
+    Skirmish0x105SeedBrowserBox,
     /// Terrain Type's list open on `0x105`, the pointer resting on a row.
     Skirmish0x105ListOpen,
     /// Use Map on `0x105` asks to eject AI players; the answer's dialog
@@ -437,6 +461,8 @@ pub enum ShellCaptureCheckpoint {
     /// Synthetic, settled rendering of the production campaign victory page
     /// `0x103`; fixture strings do not establish native parity.
     CampaignScore0x103Steady,
+    /// Synthetic, settled rendering of the co-op campaign end `0xBC7`.
+    CampaignEnd0xBC7Steady,
     /// Synthetic production-renderer sequence sampling visible `0x103` art
     /// frames, then exercising Continue close/reopen lifecycle. This is not
     /// native execution or parity evidence.
@@ -658,12 +684,16 @@ impl ShellCaptureCheckpoint {
             CHECKPOINT_SKIRMISH_0X102_STEADY => Ok(Self::Skirmish0x102Steady),
             CHECKPOINT_SKIRMISH_0X102_GAME_OPTIONS => Ok(Self::Skirmish0x102GameOptions),
             CHECKPOINT_SKIRMISH_0X102_SETUPS => Ok(Self::Skirmish0x102Setups),
+            CHECKPOINT_SKIRMISH_0X102_SWITCH_LAYOUT => Ok(Self::Skirmish0x102SwitchLayout),
+            CHECKPOINT_SKIRMISH_0X102_SETUPS_BOX => Ok(Self::Skirmish0x102SetupsBox),
             CHECKPOINT_SKIRMISH_0X6B_STEADY => Ok(Self::Skirmish0x6BSteady),
             CHECKPOINT_SKIRMISH_0X105_STEADY => Ok(Self::Skirmish0x105Steady),
             CHECKPOINT_SKIRMISH_0X105_CANCEL_STEADY => Ok(Self::Skirmish0x105CancelSteady),
             CHECKPOINT_SKIRMISH_0X105_USE_MAP => Ok(Self::Skirmish0x105UseMap),
             CHECKPOINT_SKIRMISH_0X105_LIST_OPEN => Ok(Self::Skirmish0x105ListOpen),
             CHECKPOINT_SKIRMISH_0X105_EJECT_BOX => Ok(Self::Skirmish0x105EjectBox),
+            CHECKPOINT_SKIRMISH_0X105_SEED_BROWSER => Ok(Self::Skirmish0x105SeedBrowser),
+            CHECKPOINT_SKIRMISH_0X105_SEED_BROWSER_BOX => Ok(Self::Skirmish0x105SeedBrowserBox),
             CHECKPOINT_SKIRMISH_0X105_SEED_BROWSER_RETURN => {
                 Ok(Self::Skirmish0x105SeedBrowserReturn)
             }
@@ -683,6 +713,7 @@ impl ShellCaptureCheckpoint {
             CHECKPOINT_SKIRMISH_DIPLOMACY => Ok(Self::SkirmishDiplomacy),
             CHECKPOINT_SCORE_0X108_STEADY => Ok(Self::Score0x108Steady),
             CHECKPOINT_CAMPAIGN_SCORE_0X103_STEADY => Ok(Self::CampaignScore0x103Steady),
+            CHECKPOINT_CAMPAIGN_END_0XBC7_STEADY => Ok(Self::CampaignEnd0xBC7Steady),
             CHECKPOINT_CAMPAIGN_SCORE_0X103_ANIMATION_SEQUENCE => {
                 Ok(Self::CampaignScore0x103AnimationSequence)
             }
@@ -695,6 +726,8 @@ impl ShellCaptureCheckpoint {
             CHECKPOINT_MOVIE_LIST_0X129_FULL => Ok(Self::MovieList0x129Full),
             CHECKPOINT_MOVIE_LIST_0X129_FULL_DOWN2 => Ok(Self::MovieList0x129FullDown2),
             CHECKPOINT_MOVIE_LIST_0X129_BACK_FIRST_FRAME => Ok(Self::MovieList0x129BackFirstFrame),
+            CHECKPOINT_KEYBOARD_0XA3_STEADY => Ok(Self::Keyboard0xA3Steady),
+            CHECKPOINT_KEYBOARD_0XA3_LIST => Ok(Self::Keyboard0xA3List),
             CHECKPOINT_MODS_STEADY => Ok(Self::ModsSteady),
             CHECKPOINT_MODS_RESTART_QUESTION => Ok(Self::ModsRestartQuestion),
             CHECKPOINT_MODS_CHECK_FILES => Ok(Self::ModsCheckFiles),
@@ -831,6 +864,7 @@ impl ShellCaptureCheckpoint {
             )),
             CHECKPOINT_CAMPAIGN_BACK_RETURN => Ok(Self::CampaignBackReturn),
             CHECKPOINT_LOAD_SAVED_GAME_0XB7_STEADY => Ok(Self::LoadSavedGame0xB7Steady),
+            CHECKPOINT_LOAD_SAVED_GAME_0XB7_BOX => Ok(Self::LoadSavedGame0xB7Box),
             "load-saved-game-sidebar-buttons" => Ok(Self::LoadSavedGameSidebarButtons),
             CHECKPOINT_OPTIONS_0XD5_STEADY => Ok(Self::Options0xD5Steady),
             CHECKPOINT_MAIN_MENU_0XE2_NETWORK_BOUNCE => Ok(Self::MainMenu0xE2NetworkBounce),
@@ -881,6 +915,8 @@ impl ShellCaptureCheckpoint {
             Self::Skirmish0x102Steady => CHECKPOINT_SKIRMISH_0X102_STEADY,
             Self::Skirmish0x102GameOptions => CHECKPOINT_SKIRMISH_0X102_GAME_OPTIONS,
             Self::Skirmish0x102Setups => CHECKPOINT_SKIRMISH_0X102_SETUPS,
+            Self::Skirmish0x102SwitchLayout => CHECKPOINT_SKIRMISH_0X102_SWITCH_LAYOUT,
+            Self::Skirmish0x102SetupsBox => CHECKPOINT_SKIRMISH_0X102_SETUPS_BOX,
             Self::MoviesPage0x101Steady => CHECKPOINT_MOVIES_0X101_STEADY,
             Self::MainMenu0xE2ExitConfirm => CHECKPOINT_MAIN_MENU_0XE2_EXIT_CONFIRM,
             Self::MovieList0x129Steady => CHECKPOINT_MOVIE_LIST_0X129_STEADY,
@@ -888,6 +924,8 @@ impl ShellCaptureCheckpoint {
             Self::MovieList0x129Full => CHECKPOINT_MOVIE_LIST_0X129_FULL,
             Self::MovieList0x129FullDown2 => CHECKPOINT_MOVIE_LIST_0X129_FULL_DOWN2,
             Self::MovieList0x129BackFirstFrame => CHECKPOINT_MOVIE_LIST_0X129_BACK_FIRST_FRAME,
+            Self::Keyboard0xA3Steady => CHECKPOINT_KEYBOARD_0XA3_STEADY,
+            Self::Keyboard0xA3List => CHECKPOINT_KEYBOARD_0XA3_LIST,
             Self::ModsSteady => CHECKPOINT_MODS_STEADY,
             Self::ModsRestartQuestion => CHECKPOINT_MODS_RESTART_QUESTION,
             Self::ModsCheckFiles => CHECKPOINT_MODS_CHECK_FILES,
@@ -1048,6 +1086,7 @@ impl ShellCaptureCheckpoint {
             }
             Self::CampaignBackReturn => CHECKPOINT_CAMPAIGN_BACK_RETURN,
             Self::LoadSavedGame0xB7Steady => CHECKPOINT_LOAD_SAVED_GAME_0XB7_STEADY,
+            Self::LoadSavedGame0xB7Box => CHECKPOINT_LOAD_SAVED_GAME_0XB7_BOX,
             Self::LoadSavedGameSidebarButtons => "load-saved-game-sidebar-buttons",
             Self::LoadSavedGame0xB7Entry(_) => "load-saved-game-0xb7-entry",
             Self::Options0xD5Steady => CHECKPOINT_OPTIONS_0XD5_STEADY,
@@ -1093,6 +1132,8 @@ impl ShellCaptureCheckpoint {
             Self::Skirmish0x105CancelEntry(_) => "skirmish-0x105-cancel",
             Self::Skirmish0x105CancelSteady => CHECKPOINT_SKIRMISH_0X105_CANCEL_STEADY,
             Self::Skirmish0x105UseMap => CHECKPOINT_SKIRMISH_0X105_USE_MAP,
+            Self::Skirmish0x105SeedBrowser => CHECKPOINT_SKIRMISH_0X105_SEED_BROWSER,
+            Self::Skirmish0x105SeedBrowserBox => CHECKPOINT_SKIRMISH_0X105_SEED_BROWSER_BOX,
             Self::Skirmish0x105SeedBrowserReturn => CHECKPOINT_SKIRMISH_0X105_SEED_BROWSER_RETURN,
             Self::Skirmish0x105ListOpen => CHECKPOINT_SKIRMISH_0X105_LIST_OPEN,
             Self::Skirmish0x105EjectBox => CHECKPOINT_SKIRMISH_0X105_EJECT_BOX,
@@ -1119,6 +1160,7 @@ impl ShellCaptureCheckpoint {
                 .expect("every in-game menu target has a checkpoint name"),
             Self::Score0x108Steady => CHECKPOINT_SCORE_0X108_STEADY,
             Self::CampaignScore0x103Steady => CHECKPOINT_CAMPAIGN_SCORE_0X103_STEADY,
+            Self::CampaignEnd0xBC7Steady => CHECKPOINT_CAMPAIGN_END_0XBC7_STEADY,
             Self::CampaignScore0x103AnimationSequence => {
                 CHECKPOINT_CAMPAIGN_SCORE_0X103_ANIMATION_SEQUENCE
             }
@@ -1138,6 +1180,8 @@ impl ShellCaptureCheckpoint {
             Self::MovieList0x129Full => movies::MoviesTarget::FullList { down_presses: 0 },
             Self::MovieList0x129FullDown2 => movies::MoviesTarget::FullList { down_presses: 2 },
             Self::MovieList0x129BackFirstFrame => movies::MoviesTarget::ListBackFirstFrame,
+            Self::Keyboard0xA3Steady => movies::MoviesTarget::Keyboard0xA3 { list: false },
+            Self::Keyboard0xA3List => movies::MoviesTarget::Keyboard0xA3 { list: true },
             Self::ModsSteady => movies::MoviesTarget::Mods {
                 press: movies::ModsPress::Nothing,
             },
@@ -1220,14 +1264,22 @@ impl ShellCaptureCheckpoint {
             Self::LoadSavedGame0xB7Steady => movies::MoviesTarget::LoadSavedGame0xB7 {
                 entry_tick: None,
                 check_sidebar: false,
+                browser_box: false,
+            },
+            Self::LoadSavedGame0xB7Box => movies::MoviesTarget::LoadSavedGame0xB7 {
+                entry_tick: None,
+                check_sidebar: false,
+                browser_box: true,
             },
             Self::LoadSavedGame0xB7Entry(tick) => movies::MoviesTarget::LoadSavedGame0xB7 {
                 entry_tick: Some(tick),
                 check_sidebar: false,
+                browser_box: false,
             },
             Self::LoadSavedGameSidebarButtons => movies::MoviesTarget::LoadSavedGame0xB7 {
                 entry_tick: None,
                 check_sidebar: true,
+                browser_box: false,
             },
             Self::MainMenu0xE2NetworkBounce => movies::MoviesTarget::NetworkBounce,
             Self::Wol0x10ESteady => movies::MoviesTarget::WolWelcome {
@@ -1315,6 +1367,17 @@ pub struct ShellCaptureRequest {
     /// `--language <tag>`: VERA's interface language, such as `zh-CN` or the
     /// pseudo-language `qps-ploc`; English otherwise, whatever the system's.
     language: Option<String>,
+    /// `--wide-main-menu`: `[VERA] WideMainMenu=yes`, which a capture cannot
+    /// read from VERA.INI. Off otherwise.
+    wide_main_menu: bool,
+    /// `--skirmish-panel-map`: `[VERA] SkirmishPanelMap=yes`, likewise.
+    skirmish_panel_map: bool,
+    /// `--player-country`: the player's in a Start Game route, by its index,
+    /// instead of the side's.
+    player_country: Option<u16>,
+    /// `--score-side` (also the player's in a skirmish's in-game menu),
+    /// `--score-rows`, `--score-hold-tick` and `--score-emblem`.
+    score_fixture: score::ScoreFixture,
 }
 
 /// Nonsecret username and match inputs for an ordinary online UI run.
@@ -1408,7 +1471,7 @@ impl ShellCaptureRequest {
                 ..
             }) => true,
             Some(movies::MoviesTarget::Lan(target)) => {
-                !target.live() && target != movies::LanTarget::ModernHostLeft
+                !target.live() && !target.modern()
             }
             _ => false,
         }
@@ -1508,6 +1571,11 @@ where
     let mut online_mass = false;
     let mut profile_check = false;
     let mut language = None;
+    let mut wide_main_menu = false;
+    let mut skirmish_panel_map = false;
+    let mut player_country = None;
+    let (mut score_side, mut score_rows) = (None, None);
+    let (mut score_hold_tick, mut score_emblem) = (None, None);
 
     while let Some(flag) = args.next() {
         let flag = flag
@@ -1671,6 +1739,30 @@ where
                 next_utf8(&mut args, "value after --language")?,
                 "--language",
             )?,
+            "--wide-main-menu" => {
+                ensure!(!wide_main_menu, "duplicate --wide-main-menu");
+                wide_main_menu = true;
+            }
+            "--skirmish-panel-map" => {
+                ensure!(!skirmish_panel_map, "duplicate --skirmish-panel-map");
+                skirmish_panel_map = true;
+            }
+            "--player-country" => {
+                let value = next_utf8(&mut args, "value after --player-country")?;
+                let country = parse_u32(value, "--player-country")?;
+                ensure!(country < 10, "--player-country takes 0 to 9");
+                set_once(&mut player_country, country as u16, "--player-country")?;
+            }
+            "--score-side" | "--score-rows" | "--score-hold-tick" | "--score-emblem" => {
+                let value = parse_u32(next_utf8(&mut args, "value after a score option")?, &flag)?;
+                let slot = match flag.as_str() {
+                    "--score-side" => &mut score_side,
+                    "--score-rows" => &mut score_rows,
+                    "--score-hold-tick" => &mut score_hold_tick,
+                    _ => &mut score_emblem,
+                };
+                set_once(slot, value, &flag)?;
+            }
             "--online-latency" => {
                 ensure!(!online_latency, "duplicate --online-latency");
                 online_latency = true;
@@ -1683,6 +1775,8 @@ where
                 ensure!(!online_quick_match, "duplicate --online-quick-match");
                 online_quick_match = true;
             }
+            // Startup has read it (`util::ra2_launch::configure`).
+            "-ra2" => {}
             _ => bail!("unknown shell-capture option {flag:?}"),
         }
     }
@@ -1695,12 +1789,88 @@ where
 
     // The settled main menu also captures in any larger window, to compare
     // its scaled drawing, with the pointer resting at the window's centre.
-    // VERA's room, Create Game form, and WOL options also follow the window scale.
-    let scaled = (checkpoint == ShellCaptureCheckpoint::MainMenu0xE2Steady
+    // VERA's room, Create Game form, and WOL options also follow the window scale,
+    // and so do Single Player (as the campaign page's Back returns to it),
+    // Campaign, Load Saved Game, Keyboard, Mods, the LAN lobby, VERA's LAN
+    // host room with its map pages,
+    // Movies & Credits with its movie list, Options' pages and the offline
+    // Skirmish page with its two VERA dialogs, Choose Map and Create Random
+    // Map, the score pages, and a skirmish's loading screen and in-game menu
+    // dialogs.
+    let scaled = (matches!(
+        checkpoint,
+        ShellCaptureCheckpoint::MainMenu0xE2Steady
+            | ShellCaptureCheckpoint::Skirmish0x102Steady
+            | ShellCaptureCheckpoint::Skirmish0x102GameOptions
+            | ShellCaptureCheckpoint::Skirmish0x102Setups
+            | ShellCaptureCheckpoint::Skirmish0x102SwitchLayout
+            | ShellCaptureCheckpoint::Skirmish0x102SetupsBox
+            | ShellCaptureCheckpoint::Skirmish0x102Entry(_)
+            | ShellCaptureCheckpoint::Skirmish0x102ChooseMapReturn
+            | ShellCaptureCheckpoint::Skirmish0x6BSteady
+            | ShellCaptureCheckpoint::Skirmish0x6BEntry(_)
+            | ShellCaptureCheckpoint::Skirmish0x6BEjectBox
+            | ShellCaptureCheckpoint::Skirmish0x105Steady
+            | ShellCaptureCheckpoint::Skirmish0x105Entry(_)
+            | ShellCaptureCheckpoint::Skirmish0x105SeedBrowser
+            | ShellCaptureCheckpoint::Skirmish0x105SeedBrowserBox
+            | ShellCaptureCheckpoint::Skirmish0x105SeedBrowserReturn
+            | ShellCaptureCheckpoint::Score0x108Steady
+            | ShellCaptureCheckpoint::Score0x108Entry(_)
+            | ShellCaptureCheckpoint::Score0x108HoverContinue
+            | ShellCaptureCheckpoint::Score0x108SlideOut(_)
+            | ShellCaptureCheckpoint::CampaignScore0x103Steady
+            | ShellCaptureCheckpoint::CampaignEnd0xBC7Steady
+            | ShellCaptureCheckpoint::SkirmishDiplomacy
+            | ShellCaptureCheckpoint::SkirmishInGameMenu(_)
+            | ShellCaptureCheckpoint::SkirmishLoadingFirstFrame
+    )
+        || matches!(
+            checkpoint.movies_target(),
+            Some(
+                movies::MoviesTarget::Options0xD5 { hover: None, .. }
+                    | movies::MoviesTarget::CampaignBack
+                    | movies::MoviesTarget::Campaign0x94 {
+                        hold_over: None,
+                        ..
+                    }
+                    | movies::MoviesTarget::LoadSavedGame0xB7 {
+                        check_sidebar: false,
+                        ..
+                    }
+                    | movies::MoviesTarget::Keyboard0xA3 { .. }
+                    | movies::MoviesTarget::Mods { .. }
+                    | movies::MoviesTarget::Lan(
+                        movies::LanTarget::Lobby
+                            | movies::LanTarget::Chat
+                            | movies::LanTarget::JoinDenied
+                            | movies::LanTarget::ModernCreate
+                            | movies::LanTarget::ModernHost
+                            | movies::LanTarget::ModernChooseMap
+                            | movies::LanTarget::ModernRandomMap
+                            | movies::LanTarget::ModernSeedBrowser
+                            | movies::LanTarget::CoopResult
+                            | movies::LanTarget::CoopHostGo
+                            | movies::LanTarget::HostObserverGo,
+                    )
+                    | movies::MoviesTarget::Page0x101
+                    | movies::MoviesTarget::List0x129
+                    | movies::MoviesTarget::List0x129Selected
+                    | movies::MoviesTarget::FullList { .. }
+            )
+        )
         || matches!(
             checkpoint.movies_target(),
             Some(movies::MoviesTarget::Wol(
                 movies::WolTarget::ModernCreate
+                    | movies::WolTarget::ModernLoginPage
+                    | movies::WolTarget::ModernLogin
+                    | movies::WolTarget::ModernCreateAccount
+                    | movies::WolTarget::ModernMessage
+                    | movies::WolTarget::ModernLobby
+                    | movies::WolTarget::ModernPlayerCard
+                    | movies::WolTarget::ModernChangeCountry
+                    | movies::WolTarget::ModernQuickMatch
                     | movies::WolTarget::ModernTeams
                     | movies::WolTarget::ModernLobbySummary { .. }
                     | movies::WolTarget::ModernOptions
@@ -2056,6 +2226,15 @@ where
         live_lan,
         live_online,
         language,
+        wide_main_menu,
+        skirmish_panel_map,
+        player_country,
+        score_fixture: score::ScoreFixture {
+            side: score_side.unwrap_or(0) as i32,
+            rows: score_rows.map(|rows| rows as usize),
+            hold_tick: score_hold_tick,
+            emblem_frame: score_emblem.map(|frame| frame as usize),
+        },
     }))
 }
 
@@ -2182,8 +2361,11 @@ impl MainMenuCaptureSnapshot {
                 .is_some_and(|identity| identity.base() == MainMenuMovieBase::Ra2tsL),
             movie_base_matches_layout: movie_identity.is_some_and(|identity| {
                 identity.base()
-                    == crate::app::frontend::shell_layout::main_menu_layout(&renderer.gpu)
-                        .movie_base
+                    == crate::app::frontend::shell_layout::main_menu_layout(
+                        &renderer.gpu,
+                        persistence.options_profile.wide_main_menu,
+                    )
+                    .movie_base
             }),
             chrome_loaded: frontend.main_menu_shell_chrome.is_some(),
             software_cursor_active: crate::app::state::use_software_cursor(
@@ -2354,12 +2536,18 @@ impl ShellCaptureSession {
         let entry_sequence = (request.checkpoint
             == ShellCaptureCheckpoint::MainMenu0xE2EntrySequence)
             .then(EntrySequenceState::default);
-        let skirmish = match request.checkpoint {
+        let mut skirmish = match request.checkpoint {
             ShellCaptureCheckpoint::Skirmish0x102Steady => {
                 Some(skirmish::SkirmishCapture::default())
             }
             ShellCaptureCheckpoint::Skirmish0x102GameOptions => {
                 Some(skirmish::SkirmishCapture::game_options())
+            }
+            ShellCaptureCheckpoint::Skirmish0x102SetupsBox => {
+                Some(skirmish::SkirmishCapture::setups().with_browser_box())
+            }
+            ShellCaptureCheckpoint::Skirmish0x102SwitchLayout => {
+                Some(skirmish::SkirmishCapture::switch_layout())
             }
             ShellCaptureCheckpoint::Skirmish0x102Setups => {
                 Some(skirmish::SkirmishCapture::setups())
@@ -2426,6 +2614,13 @@ impl ShellCaptureSession {
             ShellCaptureCheckpoint::Skirmish0x105UseMap => Some(
                 skirmish::SkirmishCapture::random_map(skirmish::RandomMapTarget::UseMap),
             ),
+            ShellCaptureCheckpoint::Skirmish0x105SeedBrowserBox => Some(
+                skirmish::SkirmishCapture::random_map(skirmish::RandomMapTarget::SeedBrowser)
+                    .with_browser_box(),
+            ),
+            ShellCaptureCheckpoint::Skirmish0x105SeedBrowser => Some(
+                skirmish::SkirmishCapture::random_map(skirmish::RandomMapTarget::SeedBrowser),
+            ),
             ShellCaptureCheckpoint::Skirmish0x105SeedBrowserReturn => Some(
                 skirmish::SkirmishCapture::random_map(skirmish::RandomMapTarget::SeedBrowserReturn),
             ),
@@ -2440,6 +2635,10 @@ impl ShellCaptureSession {
             ),
             _ => None,
         };
+        if let Some(skirmish) = skirmish.as_mut() {
+            skirmish.in_window(request.width, request.height);
+            skirmish.on_side(request.score_fixture.side, request.player_country);
+        }
         let movies = request.checkpoint.movies_target().map(|target| {
             movies::MoviesCapture::new(
                 target,
@@ -2462,11 +2661,14 @@ impl ShellCaptureSession {
             }
             _ => None,
         }
-        .map(score::ScoreCapture::new);
+        .map(|target| score::ScoreCapture::new(target, request.score_fixture));
         let campaign_score = match request.checkpoint {
-            ShellCaptureCheckpoint::CampaignScore0x103Steady => {
-                Some(score::CampaignScoreCapture::new())
-            }
+            ShellCaptureCheckpoint::CampaignScore0x103Steady => Some(
+                score::CampaignScoreCapture::new(false, request.score_fixture),
+            ),
+            ShellCaptureCheckpoint::CampaignEnd0xBC7Steady => Some(
+                score::CampaignScoreCapture::new(true, request.score_fixture),
+            ),
             ShellCaptureCheckpoint::CampaignScore0x103AnimationSequence => {
                 Some(score::CampaignScoreCapture::animation_sequence())
             }
@@ -2523,7 +2725,10 @@ impl ShellCaptureSession {
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
         process_assets: &mut ProcessAssets,
+        persistence: &mut PersistenceState,
     ) {
+        persistence.options_profile.wide_main_menu = self.request.wide_main_menu;
+        persistence.options_profile.skirmish_panel_map = self.request.skirmish_panel_map;
         match_state.input.cursor_x = self.request.cursor_x as f32;
         match_state.input.cursor_y = self.request.cursor_y as f32;
         frontend.native_shell_ui = self.request.native_shell_ui();

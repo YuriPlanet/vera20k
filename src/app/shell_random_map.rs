@@ -1726,7 +1726,7 @@ impl App {
         // Reuse the modal helper: it upserts the single sentinel, honours the
         // mode's random-map admission, and refreshes the filtered record list.
         let chooser_layout =
-            crate::app::frontend::shell_layout::choose_map_layout(renderer, &frontend.screen);
+            crate::app::frontend::shell_layout::choose_map_layout(renderer, frontend);
         let Some(modal) = frontend.skirmish_shell_state.choose_map_modal.as_mut() else {
             return Ok(());
         };
@@ -1782,7 +1782,7 @@ impl App {
         sfx_player: &mut Option<SfxPlayer>,
         at: Pointer,
     ) -> Option<crate::ui::skirmish_shell::RandomMapSetupControl> {
-        let layout = random_map_setup_layout(renderer, &frontend.screen);
+        let layout = random_map_setup_layout(renderer, frontend);
         let (x, y) = match_state.input.cursor_px();
         let modal = frontend
             .skirmish_shell_state
