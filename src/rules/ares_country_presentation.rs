@@ -27,6 +27,13 @@ pub struct AresCountryPresentation {
     pub observer_flag: Option<String>,
     /// `+0x1B8` `File.ObserverFlagAltPalette=`.
     pub observer_flag_alt_palette: bool,
+    /// An authored observer setting or a one-shot ParentCountry copy.
+    #[serde(default)]
+    pub(crate) observer_override: bool,
+    #[serde(default)]
+    pub(crate) observer_background_pcx: bool,
+    #[serde(default)]
+    pub(crate) observer_flag_pcx: bool,
     /// `+0x12C` `ListIndex=`; a negative value hides the country.
     pub list_index: i32,
     /// `+0x120` `RandomSelectionWeight=`.
@@ -64,6 +71,9 @@ impl AresCountryPresentation {
             observer_background: observer.map(|(background, _, _)| background.to_owned()),
             observer_flag: observer.map(|(_, flag, _)| flag.to_owned()),
             observer_flag_alt_palette: observer.is_some_and(|(_, _, alt)| alt),
+            observer_override: false,
+            observer_background_pcx: false,
+            observer_flag_pcx: false,
             list_index: 100,
             random_weight: 1,
             ai_random_weight: None,
@@ -81,8 +91,7 @@ impl AresCountryPresentation {
     /// file (`0x10003950`).
     /// - `File.Flag` (`0x1001C79D..0x1001C7E5`): the first 31 bytes,
     ///   lowercased (`0x10076470`).
-    /// - Observer files (`0x1001B940`): the first 31 bytes. The native SHP
-    ///   vs `.pcx` split has no consumer and is not modeled.
+    /// - Observer files use P1 `0x1001BF50` and the separate observer reader.
     /// - `File.Taunt` (0x20 fixed string, `0x1001C8A1`): the first 31 bytes.
     /// - `MenuText.Status` (CSF label `0x10076510`): the first 31 bytes;
     ///   `none` is an ordinary label.
@@ -97,23 +106,39 @@ impl AresCountryPresentation {
         if let Some(flag) = Self::read_flag(section) {
             self.flag = flag;
         }
-        for (key, target) in [
-            ("File.ObserverFlag", &mut self.observer_flag),
-            ("File.ObserverBackground", &mut self.observer_background),
-            ("File.Taunt", &mut self.taunt),
-        ] {
-            if let Some(value) = section.read_name(key, 0x800) {
-                *target = (!is_native_none_type_name(value))
-                    .then(|| truncate_native_bytes(value, 0x1f).to_owned());
-            }
+        self.read_observer_art(section);
+        if let Some(value) = section.read_name("File.Taunt", 0x800) {
+            self.taunt = (!is_native_none_type_name(value))
+                .then(|| truncate_native_bytes(value, 0x1f).to_owned());
         }
         if let Some(value) = section.read_name("MenuText.Status", 0x800) {
             self.status = Some(truncate_native_bytes(value, 0x1f).to_owned());
         }
-        self.observer_flag_alt_palette = section.read_ares_bool(
-            "File.ObserverFlagAltPalette",
-            self.observer_flag_alt_palette,
-        );
+    }
+
+    /// P1 1001CD9B/1001CDB7 call 1001BF50. The case-sensitive `.pcx`
+    /// uses the 31-byte name slot, while SHP uses the full read buffer.
+    pub(crate) fn read_observer_art(&mut self, section: &crate::rules::ini_parser::IniSection) {
+        for (key, target, is_pcx) in [
+            ("File.ObserverFlag", &mut self.observer_flag, &mut self.observer_flag_pcx),
+            ("File.ObserverBackground", &mut self.observer_background, &mut self.observer_background_pcx),
+        ] {
+            if let Some(value) = section.read_name(key, 0x800) {
+                self.observer_override = true;
+                *is_pcx = value.contains(".pcx");
+                *target = (!crate::rules::ini_parser::is_native_none_type_name(value)).then(|| {
+                    if *is_pcx {
+                        crate::rules::ini_value::truncate_native_bytes(value, 0x1f).to_owned()
+                    } else {
+                        value.to_owned()
+                    }
+                });
+            }
+        }
+        if let Some(alt) = section.read_ares_nullable_bool("File.ObserverFlagAltPalette", None) {
+            self.observer_flag_alt_palette = alt;
+            self.observer_override = true;
+        }
     }
 
     /// Ares 3.0p1 `0x1001CD33..0x1001CD65`: an absent or empty read
@@ -144,10 +169,17 @@ impl AresCountryPresentation {
         self.flag = parent.flag.clone();
         self.status = parent.status.clone();
         self.taunt = parent.taunt.clone();
+        self.inherit_observer_art(parent);
+        self.list_index = parent.list_index.wrapping_add(1);
+        self.random_weight = parent.random_weight;
+    }
+
+    pub(crate) fn inherit_observer_art(&mut self, parent: &Self) {
         self.observer_background = parent.observer_background.clone();
         self.observer_flag = parent.observer_flag.clone();
         self.observer_flag_alt_palette = parent.observer_flag_alt_palette;
-        self.list_index = parent.list_index.wrapping_add(1);
-        self.random_weight = parent.random_weight;
+        self.observer_background_pcx = parent.observer_background_pcx;
+        self.observer_flag_pcx = parent.observer_flag_pcx;
+        self.observer_override = true;
     }
 }

@@ -91,11 +91,30 @@ impl RulesPassProcessor {
                         crate::rules::ruleset::STOCK_UNKNOWN_INSIGNIA.to_owned()
                     }));
                 }
+                if primary_rules && let Some(section) = section {
+                    self.family_mut(RulesTypeFamily::Country)[index]
+                        .country_veterancy
+                        .ares
+                        .presentation
+                        .read_observer_art(section);
+                }
+                if let Some(section) = section {
+                    use crate::rules::country_loading::AresCountryLoading;
+                    let country = &self.families[&RulesTypeFamily::Country][index];
+                    if primary_rules && AresCountryLoading::has_loading_keys(section) {
+                        let mut loading = country.country_veterancy.ares.loading.clone();
+                        loading.initialize_color(country.country_side_index, |name| self.loading_color_index(name));
+                        loading.read_primary(section);
+                        self.family_mut(RulesTypeFamily::Country)[index].country_veterancy.ares.loading = loading;
+                    }
+                }
                 if let Some(parent) = self.country_extension_parent(index) {
                     if let Some(parent) = parent {
                         let countries = &self.families[&RulesTypeFamily::Country];
                         let parent = &countries[parent];
                         let inherited = parent.country_veterancy.ares.paradrop.clone();
+                        let observer = parent.country_veterancy.ares.presentation.clone();
+                        let loading = parent.country_veterancy.ares.loading.clone();
                         let flag = parent.country_veterancy.builtin_flag.clone().or_else(|| {
                             countries[index].country_veterancy.builtin_flag.as_ref()?;
                             Some(
@@ -111,6 +130,8 @@ impl RulesPassProcessor {
                         let current = &mut self.family_mut(RulesTypeFamily::Country)[index]
                             .country_veterancy;
                         current.ares.paradrop.inherit_from(&inherited);
+                        current.ares.presentation.inherit_observer_art(&observer);
+                        current.ares.loading.inherit_authored_loading(&loading);
                         current.builtin_flag = flag;
                     }
                     self.family_mut(RulesTypeFamily::Country)[index]
@@ -119,6 +140,13 @@ impl RulesPassProcessor {
                         .parent_initialized = true;
                 }
                 if let Some(section) = section {
+                    use crate::rules::country_loading::AresCountryLoading;
+                    let country = &self.families[&RulesTypeFamily::Country][index];
+                    if AresCountryLoading::has_loading_keys(section) {
+                        let mut loading = country.country_veterancy.ares.loading.clone();
+                        loading.read_color(section, |name| self.loading_color_index(name));
+                        self.family_mut(RulesTypeFamily::Country)[index].country_veterancy.ares.loading = loading;
+                    }
                     self.read_country_paradrop(index, section);
                     self.family_mut(RulesTypeFamily::Country)[index]
                         .country_veterancy

@@ -36,17 +36,21 @@ pub struct ObserverArt<T> {
     pub backgrounds: [Option<T>; 3],
     /// The flags by country index + 3 ([`FLAG_NAMES`]).
     pub flags: [Option<T>; 13],
+    countries: std::collections::BTreeMap<i32, [Option<T>; 2]>,
 }
 
 impl<T> ObserverArt<T> {
     pub fn entries(&self) -> impl Iterator<Item = &T> {
-        self.backgrounds.iter().chain(&self.flags).flatten()
+        self.backgrounds.iter().chain(&self.flags).chain(self.countries.values().flatten()).flatten()
     }
 
     pub fn map<U>(&self, mut f: impl FnMut(&T) -> U) -> ObserverArt<U> {
         ObserverArt {
             backgrounds: self.backgrounds.each_ref().map(|e| e.as_ref().map(&mut f)),
             flags: self.flags.each_ref().map(|e| e.as_ref().map(&mut f)),
+            countries: self.countries.iter().map(|(&index, pictures)| {
+                (index, pictures.each_ref().map(|e| e.as_ref().map(&mut f)))
+            }).collect(),
         }
     }
 
@@ -63,9 +67,19 @@ impl<T> ObserverArt<T> {
             .get(usize::try_from(country.checked_add(3)?).ok()?)?
             .as_ref()
     }
+
+    pub fn for_house(&self, side: i32, country: i32) -> [Option<&T>; 2] {
+        self.countries.get(&country).map_or_else(
+            || [self.background(side), self.flag(country)],
+            |pictures| pictures.each_ref().map(Option::as_ref),
+        )
+    }
 }
 
-pub(super) fn load(route: SidebarThemeRoute<'_>) -> ObserverArt<RenderedChromeEntry> {
+pub(super) fn load(
+    route: SidebarThemeRoute<'_>,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+) -> ObserverArt<RenderedChromeEntry> {
     let palette = |name: &str| route.palette(name).map(|(palette, _)| palette);
     let (observer, yuri) = (palette("OBSERVER.PAL"), palette("YRII.PAL"));
     let picture = |name: &str, palette: Option<&Palette>| {
@@ -75,7 +89,26 @@ pub(super) fn load(route: SidebarThemeRoute<'_>) -> ObserverArt<RenderedChromeEn
             render_shp(&shp, palette, 0)
         })
     };
+    // P1 6AA0CA -> 1001EA30 and 6AA164 -> 1001EAB0 draw one
+    // format per slot. PCX blit 6BA5EF..6BA600 uses the source dimensions.
+    let custom_picture = |image: Option<(&str, bool)>, palette: Option<&Palette>| {
+        let (name, is_pcx) = image?;
+        if !is_pcx {
+            return picture(name, palette);
+        }
+        let pcx = crate::render::sidebar_cameo_atlas::load_native_pcx(route.assets, name)?;
+        Some(RenderedChromeEntry { rgba: pcx.rgba, indices: Vec::new(), width: pcx.width, height: pcx.height })
+    };
+    let countries = rules.into_iter().flat_map(|rules| rules.observer_country_art())
+        .map(|(index, [background, flag], use_yuri_palette)| {
+            let flag_palette = if use_yuri_palette { yuri.as_ref() } else { observer.as_ref() };
+            (index, [
+                custom_picture(background, observer.as_ref()),
+                custom_picture(flag, flag_palette),
+            ])
+        }).collect();
     ObserverArt {
+        countries,
         backgrounds: ["OBSALLI.SHP", "OBSSOVI.SHP", "OBSYURI.SHP"]
             .map(|name| picture(name, observer.as_ref())),
         flags: std::array::from_fn(|slot| {

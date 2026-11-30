@@ -176,6 +176,22 @@ impl RuleSet {
         }
     }
 
+    /// The observer strip's country-specific bindings. A row with two empty
+    /// assets still uses the country hook after an explicit clear.
+    pub fn observer_country_art(&self) -> impl Iterator<Item = (i32, [Option<(&str, bool)>; 2], bool)> {
+        self.country_ids.iter().enumerate().filter_map(|(index, id)| {
+            let presentation = &self.country_rules(id)?.presentation;
+            (self.ares_form() || presentation.observer_override).then_some((
+                index as i32,
+                [
+                    presentation.observer_background.as_deref().map(|name| (name, presentation.observer_background_pcx)),
+                    presentation.observer_flag.as_deref().map(|name| (name, presentation.observer_flag_pcx)),
+                ],
+                presentation.observer_flag_alt_palette,
+            ))
+        })
+    }
+
     /// Ares `File.ObserverBackground=` (PCX or SHP), when retained.
     pub fn country_observer_background(&self, id: &str) -> Option<&str> {
         self.country_rules(id)?

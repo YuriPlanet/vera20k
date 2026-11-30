@@ -511,6 +511,7 @@ impl SidebarChromeSet {
         gpu: &GpuContext,
         batch: &BatchRenderer,
         asset_manager: &AssetManager,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
     ) {
         if self.ares {
             return;
@@ -534,6 +535,7 @@ impl SidebarChromeSet {
                 archive,
                 SidebarArtNames::for_yuri(yuri),
                 false,
+                rules,
             ) {
                 Some(atlas) => self.atlases.push((stock_theme_side(theme), atlas)),
                 None => self.missing.push(theme),
@@ -749,6 +751,7 @@ pub fn build_sidebar_chrome_set(
             primary,
             SidebarArtNames::for_yuri(yuri_names),
             true,
+            Some(rules),
         )
         .ok_or_else(|| crate::assets::error::AssetError::AssetNotFound {
             name: format!("required sidebar shapes or palettes for side {side_index} in {primary}"),
@@ -764,7 +767,7 @@ pub fn build_sidebar_chrome_set(
         missing: Vec::new(),
         ares: false,
     };
-    set.ensure_side(local_side, gpu, batch, asset_manager);
+    set.ensure_side(local_side, gpu, batch, asset_manager, Some(rules));
     Ok((!set.atlases.is_empty()).then_some(set))
 }
 
@@ -966,6 +969,7 @@ fn build_theme_atlas(
     mix_name: &str,
     names: SidebarArtNames,
     ares: bool,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> Option<SidebarChromeAtlas> {
     let palette_name = names.radar_palette;
     let radar_name = names.radar;
@@ -991,7 +995,7 @@ fn build_theme_atlas(
     let command_bar_art = command_bar::load(side_route, &generic_palette);
     let in_game_shell_art = in_game_shell::load(side_route, &generic_palette);
     let layout_art_rendered = layout_art::load(side_route, &generic_palette);
-    let observer_art_rendered = observer_art::load(theme_route);
+    let observer_art_rendered = observer_art::load(theme_route, rules);
     log::debug!(
         "{theme:?} generic sidebar palette resolved from {}",
         generic_palette_source

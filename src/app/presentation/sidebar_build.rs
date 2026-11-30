@@ -962,10 +962,11 @@ pub(crate) fn build_observer_strip_instances(
     let mut out = Vec::new();
     for house in houses {
         let [x, y] = house.origin;
-        if let Some(&background) = art.background(house.side) {
+        let [background, flag] = art.for_house(house.side, house.country);
+        if let Some(&background) = background {
             push_chrome(&mut out, background, x, y, OBSERVER_BACKGROUND_DEPTH, co);
         }
-        if let Some(&flag) = art.flag(house.country) {
+        if let Some(&flag) = flag {
             push_chrome(&mut out, flag, x + 70.0, y + 70.0, OBSERVER_FLAG_DEPTH, co);
         }
     }

@@ -2329,6 +2329,8 @@ fn project_country_side_registry<'a>(
             if crate::rules::ares_switch::ares_way() {
                 fields.presentation = veteran.presentation().clone();
                 fields.power_plants = veteran.power_plants().to_vec();
+            } else if veteran.presentation().observer_override {
+                fields.presentation.inherit_observer_art(veteran.presentation());
             }
             fields
         });

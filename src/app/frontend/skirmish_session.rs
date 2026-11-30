@@ -83,14 +83,13 @@ enum HandleSource {
 
 /// Direct launch adapters bypass PrepareSession52E11E/123. Share its Country
 /// allocation/body #1 without cached shell settings or the PortPool RNG draw.
-/// Only Ares' Country loading screen reads that Country before Full_Init
-/// (`loading::pump`), so this runs only when the Rules are read the Ares way;
-/// any other game keeps the direct launch as it was.
+/// `loading::pump` uses the retained Country before Full_Init when the
+/// current Rules select Country-specific loading art.
 pub(crate) fn prepare_external_skirmish_countries(
     assets: &mut crate::app::process_assets::ProcessAssets,
     session: &SkirmishLaunchSession,
 ) {
-    if !assets.reads_ares_way() {
+    if !assets.native_rules().is_some_and(|rules| rules.uses_country_loading_art()) {
         return;
     }
     assets.read_multiplayer_country(

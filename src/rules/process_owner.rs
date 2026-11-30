@@ -631,6 +631,18 @@ impl NativeRulesProcessOwner {
         self.sources.ships_ares
     }
 
+    /// A cold launch only needs its early Country picture when this root
+    /// will provide the extension settings (P1 1001CB46).
+    pub fn uses_country_loading_art(&self) -> bool {
+        if self.reads_ares_way() {
+            return true;
+        }
+        let root = self.scenario_root();
+        root.section_names().into_iter().any(|name| {
+            root.section(name).is_some_and(crate::rules::country_loading::AresCountryLoading::has_loading_keys)
+        })
+    }
+
     /// Ares loading hooks read the actual retained Country before Full_Init
     /// destroys the registry. Consumers clone this view once per loading attempt.
     pub fn country_loading(
@@ -643,7 +655,10 @@ impl NativeRulesProcessOwner {
             .registry_state()
             .country_projection()
             .nth(usize::from(index.0))
-            .map(|(_, _, _, side, _, country)| (country.loading(), side))
+            .and_then(|(_, _, _, side, _, country)| {
+                let loading = country.loading();
+                (self.reads_ares_way() || loading.authored()).then_some((loading, side))
+            })
     }
 
     /// Ares1002FB80 reads the retained Country's Side then Country directly

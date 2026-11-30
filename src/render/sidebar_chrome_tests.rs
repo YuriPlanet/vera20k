@@ -366,7 +366,7 @@ fn retail_observer_art_finds_every_background_and_flag() {
         mix,
         mix_name: "sidec01.mix",
         ares: false,
-    });
+    }, None);
     for side in 0..3 {
         assert!(art.background(side).is_some(), "side {side}");
     }
@@ -374,6 +374,27 @@ fn retail_observer_art_finds_every_background_and_flag() {
         assert!(art.flag(country).is_some(), "flag {country}");
     }
     assert!(art.flag(-1).is_none());
+}
+
+#[test]
+fn observer_country_draw_uses_retained_alt_palette_without_ares() {
+    let _built_in = crate::rules::ares_switch::read_ares_way(false);
+    let rules = crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+        "[Countries]\n0=Americans\n[Americans]\nFile.ObserverBackground=none\nFile.ObserverFlag=YRII.SHP\nFile.ObserverFlagAltPalette=yes\n"
+    )).unwrap();
+    assert!(!rules.ares());
+    let assets = AssetManager::new(&retail_ra2_dir(), MediaArchiveMode::STOCK_DIGITAL).unwrap();
+    let route = SidebarThemeRoute {
+        assets: &assets,
+        mix: assets.archive("sidec01.mix").unwrap(),
+        mix_name: "sidec01.mix",
+        ares: false,
+    };
+    let art = super::observer_art::load(route, Some(&rules));
+    let country = i32::from(rules.country_index("Americans").unwrap().0);
+    let [background, flag] = art.for_house(0, country);
+    assert!(background.is_none());
+    assert_eq!(flag.unwrap().rgba, art.flag(9).unwrap().rgba);
 }
 
 #[test]

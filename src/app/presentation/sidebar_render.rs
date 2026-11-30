@@ -1011,12 +1011,14 @@ pub(crate) fn ensure_current_sidebar_chrome(state: &mut AppState) {
     let Some(assets) = state.process_assets.manager() else {
         return;
     };
+    let rules = state.match_state.sim_runtime.presentation().map(|rt| &rt.resources.rules);
     if let Some(set) = state.match_state.match_presentation.sidebar_chrome.as_mut() {
         set.ensure_side(
             side,
             &state.renderer.gpu,
             &state.renderer.batch_renderer,
             assets,
+            rules,
         );
     }
 }

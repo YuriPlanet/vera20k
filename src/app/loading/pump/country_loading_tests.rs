@@ -122,6 +122,7 @@ fn ares_country_loading_attempt_freezes_early_palette_color_and_binds_late_text(
         Some(&mut outgoing),
         prepared,
         session.native.as_mut().unwrap(),
+        session.job.asset_manager.as_ref().unwrap(),
     )
     .unwrap();
     assert!(
@@ -186,6 +187,7 @@ fn ares_country_loading_attempt_freezes_absent_palette_without_aborting_prefix()
             None,
             prepared,
             session.native.as_mut().unwrap(),
+            session.job.asset_manager.as_ref().unwrap(),
         )
         .unwrap();
         let native = session.native.as_ref().unwrap();
@@ -220,6 +222,7 @@ fn ares_country_loading_attempt_failures_cancel_pending_prefix_and_preserve_actu
             None,
             prepared,
             session.native.as_mut().unwrap(),
+            session.job.asset_manager.as_ref().unwrap(),
         )
         .unwrap();
         let mut slot = Some(session);
@@ -252,7 +255,7 @@ fn ares_country_loading_attempt_failures_cancel_pending_prefix_and_preserve_actu
 }
 
 #[test]
-fn network_replays_skip_outgoing_country_prefix_rules() {
+fn network_replays_use_the_admitted_country_without_outgoing_rules() {
     use crate::app::match_runtime::session::SessionMode;
 
     let _ares = crate::rules::ares_switch::read_ares_way(true);
@@ -300,24 +303,17 @@ fn network_replays_skip_outgoing_country_prefix_rules() {
             Some(&mut outgoing),
             prepared,
             session.native.as_mut().unwrap(),
+            session.job.asset_manager.as_ref().unwrap(),
         )
         .unwrap();
         assert_eq!(outgoing.session().started(), mode.is_network(), "{mode:?}");
-        assert_eq!(
-            prepared.rules_prefix.is_none(),
-            mode.is_network(),
-            "{mode:?}"
-        );
-        assert_eq!(
-            session
-                .native
-                .as_ref()
-                .unwrap()
-                .early_country_loading
-                .is_none(),
-            mode.is_network(),
-            "{mode:?}"
-        );
+        assert!(prepared.rules_prefix.is_some(), "{mode:?}");
+        let native = session.native.as_ref().unwrap();
+        let early = native.early_country_loading.as_ref().unwrap();
+        let late = native.late_country_loading.as_ref().unwrap();
+        assert_eq!(early.palette_name, "parent.pal", "{mode:?}");
+        assert_eq!(early.palette.as_ref().unwrap().color(1), Color::rgb(48, 48, 48), "{mode:?}");
+        assert_eq!(late.files(), ("child.shp", "child.pal"), "{mode:?}");
         session.retire(&mut assets);
     }
 }
