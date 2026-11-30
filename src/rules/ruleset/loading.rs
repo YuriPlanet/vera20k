@@ -2131,6 +2131,7 @@ impl RuleSet {
             builtin_operator: false,
             builtin_tiberium_storage: false,
             builtin_prism_forwarding: false,
+            cloak_generator_mask_width: None,
             phobos: false,
             reads_ares_way: false,
             ares_global_controls: processed.ares_global_controls().clone(),

@@ -1106,6 +1106,15 @@ impl RuleSet {
                 support_weapons.hash(&mut hasher);
             }
         }
+        if let Some(width) = self.cloak_generator_mask_width() {
+            b"building-cloak-field-config-v1".hash(&mut hasher);
+            width.hash(&mut hasher);
+            Self::by_upper_id(self.object_list.iter().filter_map(|object| {
+                (object.category == ObjectCategory::Building && object.cloak_generator)
+                    .then_some((&object.id, object.cloak_radius_in_cells))
+            })).hash(&mut hasher);
+            self.ares_cloak_power().cloak_height(self.general.hover_height).hash(&mut hasher);
+        }
         // These current-default inputs survive a process registry handoff.
         self.general.ion_cannon_damage.hash(&mut hasher);
         self.general.spotlight.hash(&mut hasher);

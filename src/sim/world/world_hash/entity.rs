@@ -594,6 +594,10 @@ pub(super) fn hash_entity_owed(
         b"gap-operational-v144".hash(hasher);
         entity.building.gap_generator.hash(hasher);
     }
+    if entity.building.cloak_generator != crate::sim::world::CloakGeneratorRuntime::default() {
+        b"building-cloak-field-runtime-v1".hash(hasher);
+        entity.building.cloak_generator.hash(hasher);
+    }
 
     {
         // Preserve schema160's original four-field order. Deriving

@@ -726,22 +726,9 @@ fn build_native_mask_atlas() -> Vec<u8> {
 }
 
 pub(crate) fn fill_midpoint_circle(surface: &mut [u8], radius: i32, intensity: u8) {
-    let mut x = 0;
-    let mut y = radius;
-    let mut decision = 3 - radius * 2;
-    while y >= x {
-        draw_span(surface, 128 + x, 128 - y, 128 + y, intensity);
-        draw_span(surface, 128 + y, 128 - x, 128 + x, intensity);
-        draw_span(surface, 128 - x, 128 - y, 128 + y, intensity);
-        draw_span(surface, 128 - y, 128 - x, 128 + x, intensity);
-        if decision < 0 {
-            decision += 4 * x + 6;
-        } else {
-            decision += 4 * (x - y) + 10;
-            y -= 1;
-        }
-        x += 1;
-    }
+    crate::util::direction::midpoint_circle_spans(radius, |y, left, right| {
+        draw_span(surface, 128 + y, 128 + left, 128 + right, intensity);
+    });
 }
 
 fn draw_span(surface: &mut [u8], y: i32, x0: i32, x1: i32, intensity: u8) {

@@ -149,7 +149,7 @@ impl Simulation {
     /// OccupancyGrid's ground list is that authoritative order. A callback
     /// changes the world, so the list is copied into `residents` first; the
     /// caller passes one buffer for every cell of its circle.
-    fn sensor_reevaluate_residents(
+    pub(crate) fn sensor_reevaluate_residents(
         &mut self,
         cell: (u16, u16),
         residents: &mut Vec<u64>,

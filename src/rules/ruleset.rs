@@ -983,6 +983,7 @@ pub struct RuleSet {
     builtin_tiberium_storage: bool,
     /// A reached BuildingType configures Prism forwarding.
     builtin_prism_forwarding: bool,
+    cloak_generator_mask_width: Option<u8>,
     /// Whether Phobos plays in this game, decided once from its Rules
     /// projection by `rules::phobos_switch`. Read through [`Self::phobos`].
     phobos: bool,

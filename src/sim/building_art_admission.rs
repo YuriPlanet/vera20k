@@ -46,6 +46,9 @@ impl Simulation {
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| object.gap_generator);
         self.lighting_sources.set_building_light_active(id, enabled);
+        if !enabled {
+            self.disable_cloak_generator(id, rules);
+        }
         if !enabled && gap {
             Self::remove_building_gap(
                 &self.interner,

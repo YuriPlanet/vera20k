@@ -584,6 +584,7 @@ impl Simulation {
                 Some(rules.overlay_registry()),
             );
         }
+        self.clear_cloak_generator(building_id, rules, Some(rules.overlay_registry()), effects);
         let Some(entity) = self.substrate.entities.get(building_id) else {
             return;
         };

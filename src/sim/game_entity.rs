@@ -485,6 +485,9 @@ pub struct BuildingPart {
     building_upgrades: crate::sim::building_upgrades::BuildingUpgrades,
     /// Building43FB20 operational edge and Techno6FB170/6FB470 deposit latch.
     pub(crate) gap_generator: crate::sim::world::GapGeneratorRuntime,
+    /// Building+6EB/+6EC, the ordered cloak-field direction and radius.
+    #[serde(default)]
+    pub(crate) cloak_generator: crate::sim::world::CloakGeneratorRuntime,
     /// A building's repair byte (`BuildingClass+0x6E8`), a [`RepairByte`]
     /// that `production::production_repair` owns.
     ///

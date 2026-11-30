@@ -565,6 +565,18 @@ impl RuleSet {
     /// ordered Rules pass the warheads' debris), and when a copy takes its
     /// own serial.
     pub(super) fn resolve_handles(&mut self) {
+        // 0x46546A..0x4654AB uses the greatest signed BuildingType+1707,
+        // not just active emitters' radii. Stock need not allocate the mask.
+        let buildings = || self.object_list.iter().filter(|object| object.category == ObjectCategory::Building);
+        self.cloak_generator_mask_width = if buildings().any(|object| object.cloak_generator) {
+            buildings()
+                .filter_map(|object| u8::try_from(object.cloak_radius_in_cells).ok())
+                .max()
+                .filter(|&radius| radius != 0)
+                .map(|radius| radius + 16)
+        } else {
+            None
+        };
         let resolve = |id: Option<&str>| id.and_then(|id| self.weapon_handle(id));
         let resolved: Vec<TypeWeapons> = self
             .object_list
@@ -855,6 +867,10 @@ impl RuleSet {
     #[inline]
     pub fn operators_enabled(&self) -> bool {
         self.builtin_operator
+    }
+
+    pub(crate) fn cloak_generator_mask_width(&self) -> Option<u8> {
+        self.cloak_generator_mask_width
     }
 
     pub(crate) fn prism_forwarding_enabled(&self) -> bool {

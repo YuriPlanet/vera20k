@@ -261,3 +261,24 @@ mod tests {
         }
     }
 }
+
+/// Filled midpoint circle `0x7BB920`, in coordinates relative to its center.
+/// The caller owns clipping against its destination surface or cell map.
+pub fn midpoint_circle_spans(radius: i32, mut emit: impl FnMut(i32, i32, i32)) {
+    let mut x = 0;
+    let mut y = radius;
+    let mut decision = 3 - radius * 2;
+    while y >= x {
+        emit(x, -y, y);
+        emit(y, -x, x);
+        emit(-x, -y, y);
+        emit(-y, -x, x);
+        if decision < 0 {
+            decision += 4 * x + 6;
+        } else {
+            decision += 4 * (x - y) + 10;
+            y -= 1;
+        }
+        x += 1;
+    }
+}

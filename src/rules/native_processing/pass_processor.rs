@@ -475,12 +475,9 @@ impl RulesPassProcessor {
             self.ares_global_controls
                 .bounty
                 .read_after_type_data(pass, enablers);
-            //1002A800 reads CloakHeight right after DecloakSound, which the
-            // fixed-catalog sound binder owns.
-            self.ares_global_controls
-                .cloak_power
-                .read_after_type_data(pass);
         }
+        // The fixed sound binder owns the earlier DecloakSound read.
+        self.ares_global_controls.cloak_power.read_after_type_data(pass);
 
         // ReadDifficulty66D270 skips an absent section. Once present, each
         // absent key receives its literal default, rather than a prior-pass

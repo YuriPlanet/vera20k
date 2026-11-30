@@ -591,6 +591,7 @@ impl Simulation {
             self.ares_sensor_array_dispatch(stable_id, false, rules, registry);
         }
         if category == EntityCategory::Structure {
+            self.clear_cloak_generator(stable_id, rules, registry, effects);
             //448260: gap removal precedes ordinary sight release and owner
             //swap. This order differs from Techno Limbo's sight-then-gap.
             // `ReReveal(0, 0, 0, 0)` (`0x00448BD9`) releases the old owner's
@@ -1009,6 +1010,9 @@ impl Simulation {
         // Foot4DBF81 samples the live type, new owner and current cell only
         // after Techno/leave-team/history callbacks. High flight keeps +55C.
         self.add_unit_sensors_at_current(stable_id, rules, registry);
+        if category == EntityCategory::Structure && on_map {
+            self.restart_captured_cloak_generator(stable_id, rules);
+        }
         self.reapply_building_gap_after_owner_change(stable_id, rules);
         self.relink_docked_after_owner_change(stable_id, &taken_along, rules, effects);
         // Building449267/449284: old House then new House, after lists,

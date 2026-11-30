@@ -169,13 +169,13 @@ impl CloakPowerGlobalRules {
     /// LoadAfterTypeData1002A800: General's Nullable<int>10008CC0, after
     /// the AudioVisual DecloakSound that the sound binder owns.
     pub(crate) fn read_after_type_data(&mut self, pass: &IniFile) {
-        let _ares = crate::rules::ares_switch::ares_reads();
+        let _builtin = crate::rules::ares_switch::not_ares_reads();
         if let Some(section) = pass.section("General") {
             self.cloak_height = section.read_ares_nullable_int("CloakHeight", self.cloak_height);
         }
     }
 
-    /// CloakHeight, else `[General]HoverHeight` (CloakDisallowed10043A40).
+    /// P1 0x100445FA uses CloakHeight when present; 0x10044604 uses HoverHeight otherwise.
     pub(crate) fn cloak_height(&self, hover_height: i32) -> i32 {
         self.cloak_height.unwrap_or(hover_height)
     }

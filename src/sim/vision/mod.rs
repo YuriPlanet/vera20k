@@ -1643,9 +1643,7 @@ impl FogState {
         self.disguise_detect_by_house.clear();
     }
 
-    /// Recreate the serialized CellClass cloak-owner words for current map
-    /// bounds without inventing a cloak-generator mask producer.
-    #[cfg(any(test, feature = "test-support"))]
+    /// Recreate the CellClass cloak-owner words for the current map bounds.
     pub fn reset_cloaked_by_houses(&mut self) {
         self.cloaked_by_houses.clear();
         self.cloaked_by_houses
@@ -1653,7 +1651,6 @@ impl FogState {
     }
 
     /// Native `FUN_00487110 (unlabelled; name not a symbol)`.
-    #[cfg(any(test, feature = "test-support"))]
     pub fn set_cloaked_by_house(&mut self, house_index: u8, rx: u16, ry: u16) -> bool {
         let Some(word) = self.cloak_word_mut(rx, ry) else {
             return false;
@@ -1661,11 +1658,13 @@ impl FogState {
         let bit = 1_u32 << (u32::from(house_index) & 31);
         let changed = *word & bit == 0;
         *word |= bit;
+        if changed {
+            self.note_shared_write();
+        }
         changed
     }
 
     /// Native `FUN_00487130 (unlabelled; name not a symbol)`.
-    #[cfg(any(test, feature = "test-support"))]
     pub fn clear_cloaked_by_house(&mut self, house_index: u8, rx: u16, ry: u16) -> bool {
         let Some(word) = self.cloak_word_mut(rx, ry) else {
             return false;
@@ -1673,6 +1672,9 @@ impl FogState {
         let bit = 1_u32 << (u32::from(house_index) & 31);
         let changed = *word & bit != 0;
         *word &= !bit;
+        if changed {
+            self.note_shared_write();
+        }
         changed
     }
 
@@ -1691,13 +1693,9 @@ impl FogState {
     /// sets `CloakGenerator=`** (`grep -c '^CloakGenerator' ini/rulesmd.ini`
     /// is zero), so gamemd itself never sets the bit in an ordinary skirmish.
     ///
-    /// VERA therefore keeps this plane write-dead ON PURPOSE — that is parity,
-    /// not a gap. Its three consumers (`TechnoClass::ShouldUncloak @
-    /// 0x006FBDA2`, `CanAutoCloak @ 0x006FBE90`, and the vt+0x420 cloak-field
-    /// entry hook at `0x006F4F46`) all read a constantly-false bit in stock,
-    /// and VERA's counterparts must read this and not cell visibility.
-    /// `cloaked_by_houses` is folded into the world hash, so wiring a producer
-    /// (a mod with a cloak generator) would shift every golden.
+    /// `ShouldUncloak` (0x006FBDA2), `CanAutoCloak` (0x006FBE90), and
+    /// the cell callback at 0x006F4F46 read the same field. The world hash
+    /// and snapshot already retain these cell words.
     pub fn is_cloaked_by_house(&self, house_index: u8, rx: u16, ry: u16) -> bool {
         let Some(word) = self.cloak_word(rx, ry) else {
             return false;
@@ -1714,7 +1712,6 @@ impl FogState {
         self.cloaked_by_houses.get(index).copied()
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     fn cloak_word_mut(&mut self, rx: u16, ry: u16) -> Option<&mut u32> {
         if rx >= self.width || ry >= self.height {
             return None;

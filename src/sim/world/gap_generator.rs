@@ -272,6 +272,7 @@ impl Simulation {
                 self.update_ares_sensor_array(id, rules, registry);
             }
         }
+        self.set_cloak_generator_operational(id, operational, rules);
         if let Some((_, radius)) = self.gap_operational_state(id, rules) {
             // `0x00454B91..0x00454BEB`: the off edge's removal (`+0x269` set)
             // also drops a super-charge.
