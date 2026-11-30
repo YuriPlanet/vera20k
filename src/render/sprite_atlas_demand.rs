@@ -46,8 +46,6 @@ pub(crate) struct AnimDemand {
     pub(crate) match_types: Option<HashSet<String>>,
     /// The types of the AnimClass objects the world holds, as interned.
     pub(crate) live: BTreeSet<String>,
-    /// How many `DeploysInto=` buildings map load left to growth.
-    pub(crate) deferred_deploy_targets: usize,
 }
 
 impl AnimDemand {
@@ -69,17 +67,14 @@ impl AnimDemand {
             return Self {
                 match_types: None,
                 live,
-                deferred_deploy_targets: 0,
             };
         };
         let match_types = sim_match_object_types(sim, rules);
-        let before = deploy_targets.len();
         deploy_targets.retain(|target| {
             match_types.contains(&target.to_ascii_uppercase())
                 || !building_drawn_from_pictures(rules, target)
         });
         Self {
-            deferred_deploy_targets: before - deploy_targets.len(),
             match_types: Some(match_types),
             live,
         }
@@ -138,15 +133,7 @@ pub(crate) fn match_object_types<'a>(
     types.extend(
         rules
             .all_objects()
-            .filter(|object| {
-                // `Owner=` as the countries' House-type bits (the rules crate
-                // keeps its projected mask to itself); a wider pick only
-                // renders more up front.
-                let owner_mask = object.owner.iter().fold(0u32, |mask, country| {
-                    mask | rules.country_owner_mask(country)
-                });
-                object.tech_level >= 0 && owner_mask & owners != 0
-            })
+            .filter(|object| object.tech_level >= 0 && object.owner_mask(rules) & owners != 0)
             .map(|object| object.id.to_ascii_uppercase()),
     );
     let mut pending: Vec<String> = types.iter().cloned().collect();

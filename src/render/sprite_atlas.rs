@@ -696,6 +696,10 @@ impl ShpPalettes {
 /// World-effect and parachute animations, registered once per match by the
 /// map-load build; refreshes reuse them instead of re-reading the rules.
 #[derive(Default)]
+#[cfg_attr(
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+    derive(Clone)
+)]
 struct EffectRegistry {
     /// Each registered name as the rules spell it and its resident frame count,
     /// including shadow companions, by upper-case name. Remaps expand through it.
@@ -727,16 +731,8 @@ impl EffectRegistry {
     /// This registry with `grown` added, for a growth's palette and remap
     /// choices before it publishes.
     fn merged(&self, grown: &EffectRegistry) -> EffectRegistry {
-        let mut merged = EffectRegistry {
-            frames: self.frames.clone(),
-            type_ids: self.type_ids.clone(),
-            deferred: HashMap::new(),
-        };
-        merged.absorb(EffectRegistry {
-            frames: grown.frames.clone(),
-            type_ids: grown.type_ids.clone(),
-            deferred: grown.deferred.clone(),
-        });
+        let mut merged = self.clone();
+        merged.absorb(grown.clone());
         merged
     }
 

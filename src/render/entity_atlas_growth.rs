@@ -197,7 +197,6 @@ impl EntityAtlasGrowth {
         // Map load collects the same coverage (`prepare_presentation_manifest`).
         let coverage =
             sprite_atlas::EntityAtlasCoverage::collect(sim, source.rules, source.house_colors);
-        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         if sprite_atlas::atlas_covers_world(
             sprite_atlas,
             sim.entities(),
@@ -210,25 +209,15 @@ impl EntityAtlasGrowth {
             &coverage.frozen_keys,
             source.rules,
         ) {
-            return;
-        }
-        // Browser build: the live AnimTypes too (`sprite_atlas_demand`).
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        if sprite_atlas::atlas_covers_world(
-            sprite_atlas,
-            sim.entities(),
-            source.house_colors,
-            &coverage.extra_types,
-            &coverage.anim_remap_keys,
-            Some(sim.interner()),
-        ) && sprite_atlas::atlas_covers_sprite_keys(
-            sprite_atlas,
-            &coverage.frozen_keys,
-            source.rules,
-        ) && sprite_atlas::atlas_covers_anim_types(
-            sprite_atlas,
-            coverage.anim_demand.live.iter().map(String::as_str),
-        ) {
+            // Browser build: the live AnimTypes too (`sprite_atlas_demand`).
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            if sprite_atlas::atlas_covers_anim_types(
+                sprite_atlas,
+                coverage.anim_demand.live.iter().map(String::as_str),
+            ) {
+                return;
+            }
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
             return;
         }
         // Growth pages must key on the palettes the load-time pages used.

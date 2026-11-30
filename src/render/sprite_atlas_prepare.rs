@@ -578,10 +578,9 @@ pub(crate) fn prepare_sprite_atlas(
     // world meets first (`sprite_atlas_demand`). SHP AnimTypes are all
     // planned here, as on the desktop.
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    let (effect_names, demand_report) = browser_effect_names(
+    let (effect_names, deferred_effects) = browser_effect_names(
         effect_names,
         rules,
-        art,
         previous_atlas,
         &new_objects,
         cell_drawer_type_ids,
@@ -686,7 +685,7 @@ pub(crate) fn prepare_sprite_atlas(
     // build.
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     {
-        registered_effects.deferred = demand_report.deferred;
+        registered_effects.deferred = deferred_effects;
     }
 
     // Step 1e: Pre-load the General canopy fallbacks. NPSE Paradrop
@@ -868,17 +867,6 @@ pub(crate) fn prepare_sprite_atlas(
         new_keys.len(),
         needed.len(),
     );
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    if previous_atlas.is_none() {
-        log::info!(
-            "Sprite atlas (browser): {} keys up front; about {} more frames of {} AnimTypes \
-             and {} deploy targets left to first use",
-            needed.len(),
-            demand_report.deferred_frames,
-            demand_report.deferred_types,
-            anim_demand.deferred_deploy_targets,
-        );
-    }
 
     // Load anim.pal for world effect SHPs. Anim types (explosions, warp flashes,
     // etc.) are drawn with anim.pal, not unit.pal. Init_Game 0x0052BA60
@@ -1301,58 +1289,41 @@ fn key_house_remap(key: &ShpSpriteKey, palette_choice: SpritePaletteChoice) -> b
     }
 }
 
-/// Browser build: what [`browser_effect_names`] left out, for the map-load
-/// log, and the picture AnimTypes left to growth once this build is done.
-#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-#[derive(Default)]
-struct DemandReport {
-    deferred_types: usize,
-    deferred_frames: usize,
-    /// Upper-case name to the name as the rules spell it.
-    deferred: HashMap<String, String>,
-}
-
 /// Browser build: the world-effect names this build registers
-/// ([`crate::render::sprite_atlas_demand`]). Map load takes the desktop
-/// build's `names` without the picture AnimTypes only object types outside
-/// the match name, unless one is live already or a terrain cell drawer; an
-/// AnimType drawn from an SHP is always taken, as on the desktop. A growth
-/// takes, of the AnimTypes map load left out, those of the world's live
-/// AnimClass objects and those its new object types name. A build with no
-/// match (`match_types` None) takes `names` as they are.
+/// ([`crate::render::sprite_atlas_demand`]), and the picture AnimTypes left
+/// to growth once it is done (upper-case name to the name as the rules
+/// spell it). Map load takes the desktop build's `names` without the
+/// picture AnimTypes only object types outside the match name, unless one
+/// is live already or a terrain cell drawer; an AnimType drawn from an SHP
+/// is always taken, as on the desktop. A growth takes, of the AnimTypes map
+/// load left out, those of the world's live AnimClass objects and those its
+/// new object types name. A build with no match (`match_types` None) takes
+/// `names` as they are.
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
 fn browser_effect_names(
     names: Vec<(String, ShpImageKind)>,
     rules: Option<&RuleSet>,
-    art: Option<&ArtRegistry>,
     previous_atlas: Option<&SpriteAtlas>,
     new_objects: &HashSet<(String, HouseColorIndex)>,
     cell_drawer_type_ids: &HashSet<String>,
     demand: &crate::render::sprite_atlas_demand::AnimDemand,
-) -> (Vec<(String, ShpImageKind)>, DemandReport) {
-    let mut report = DemandReport {
-        deferred: previous_atlas
-            .map(|atlas| atlas.effects.deferred.clone())
-            .unwrap_or_default(),
-        ..DemandReport::default()
-    };
+) -> (Vec<(String, ShpImageKind)>, HashMap<String, String>) {
+    let mut left_to_growth = previous_atlas
+        .map(|atlas| atlas.effects.deferred.clone())
+        .unwrap_or_default();
     let (Some(rules), Some(match_types)) = (rules, demand.match_types.as_ref()) else {
-        return (names, report);
+        return (names, left_to_growth);
     };
     let Some(atlas) = previous_atlas else {
         let mut deferred = crate::render::sprite_atlas_demand::deferred_anims(
             rules,
             match_types,
             // A cell drawer is required (a missing one abandons the build),
-            // a name that is also an object type may draw through the
-            // effect palette as that type, and only a picture is left out:
-            // an AnimType the effect loop below reads from its SHP is
-            // planned here as on the desktop.
-            |name| {
-                cell_drawer_type_ids.contains(name)
-                    || rules.object(name).is_some()
-                    || !art.is_some_and(|art| art.declares_picture(name))
-            },
+            // and a name that is also an object type may draw through the
+            // effect palette as that type. Only a picture is left out
+            // (`deferred_anims`): an AnimType the effect loop below reads
+            // from its SHP is planned here as on the desktop.
+            |name| cell_drawer_type_ids.contains(name) || rules.object(name).is_some(),
         );
         for live in &demand.live {
             deferred.remove(&live.to_ascii_uppercase());
@@ -1363,19 +1334,12 @@ fn browser_effect_names(
                 let upper = name.to_ascii_uppercase();
                 let keep = *kind != ShpImageKind::Animation || !deferred.contains(&upper);
                 if !keep {
-                    report.deferred_types += 1;
-                    report.deferred_frames += rules
-                        .art()
-                        .anim_runtime_config(name)
-                        .and_then(|config| config.raw_shp_frame_count)
-                        .and_then(|count| usize::try_from(count).ok())
-                        .unwrap_or(0);
-                    report.deferred.insert(upper, name.clone());
+                    left_to_growth.insert(upper, name.clone());
                 }
                 keep
             })
             .collect();
-        return (names, report);
+        return (names, left_to_growth);
     };
     let new_types: std::collections::BTreeSet<&str> = new_objects
         .iter()
@@ -1395,9 +1359,9 @@ fn browser_effect_names(
             continue;
         }
         // Looked for now, found or not: it asks for no growth again.
-        if let Some(spelled) = report.deferred.remove(&name.to_ascii_uppercase()) {
+        if let Some(spelled) = left_to_growth.remove(&name.to_ascii_uppercase()) {
             grown.push((spelled, ShpImageKind::Animation));
         }
     }
-    (grown, report)
+    (grown, left_to_growth)
 }
