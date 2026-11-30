@@ -656,7 +656,6 @@ impl Simulation {
                     return false;
                 };
                 self.house_cheer(owner, rules, frame_effects);
-                self.apply_stop_follow_ups(rules, frame_effects);
             }
             52 => {
                 //Execute6DEFBC..6DF04E: forward live Building array; no House filter.

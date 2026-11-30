@@ -570,9 +570,7 @@ impl Simulation {
         if !crate::sim::movement::motion_query::is_moving(actor).unwrap_or(false) {
             // A deploy the Wasm module `DeployAllowed` refuses leaves him
             // standing; the next Approach asks again.
-            let answer = self.infantry_request_deploy(id, false, rules, frame_effects);
-            self.apply_stop_follow_ups(rules, frame_effects);
-            if let Err(cause) = answer {
+            if let Err(cause) = self.infantry_request_deploy(id, false, rules, frame_effects) {
                 log::debug!("infantry {id} Approach deploy: {cause}");
             }
             return;

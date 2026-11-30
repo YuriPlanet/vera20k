@@ -173,7 +173,9 @@ impl Simulation {
 /// chain does after the stop on its way out runs first. Foot's null
 /// destination and Fly's Power_Off leave their own tails behind the stop's
 /// follow-ups, so they keep their order; the other callers do nothing after
-/// the stop, but on owners no retail type gives these:
+/// the stop, but on owners no retail type gives these. Walk's pending deploy
+/// waits only while a Wasm module decides `DeployAllowed` (VERA's own
+/// feature, asked with the world); without one it runs in the stop.
 /// - RESIDUAL: a Tunnel infantryman whose accepted action at Health 0
 ///   re-enters Stop_Driver (`0x0051DAF0`) finishes Do_Action before his
 ///   stop's self-destruct.
@@ -205,6 +207,11 @@ pub(crate) enum StopFollowUp {
     /// base flag write (`0x0055A910`), after the re-target's Move_To, which
     /// refuses an unpowered owner.
     PowerOffTail { id: u64 },
+    /// Walk's pending deploy (Stop callback `0x00521B40`) while a Wasm
+    /// module decides `DeployAllowed`: the unforced Do_Action(Deploy) the
+    /// module is asked about first ([`Simulation::infantry_request_deploy`]),
+    /// for an owner still stored. The callback has dropped the pending byte.
+    PendingDeploy { id: u64 },
 }
 
 /// What a stop's self-destruct writes on the owner's locomotor after the
@@ -336,6 +343,14 @@ impl Simulation {
                             fly.clear_fall();
                         }
                         locomotor.power_off();
+                    }
+                }
+                StopFollowUp::PendingDeploy { id } => {
+                    if self.substrate.entities.contains(id)
+                        && let Err(cause) =
+                            self.infantry_request_deploy(id, false, rules, frame_effects)
+                    {
+                        log::debug!("infantry {id} pending deploy: {cause}");
                     }
                 }
             }

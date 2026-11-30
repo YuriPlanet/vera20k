@@ -19,7 +19,7 @@ use vera20k_wasm_ext::triggers::{
     EVENT_PROMOTED, EVENT_TARGET_CHANGED, EVENT_TRANSPORT_EXITED,
 };
 
-use super::decide_tests::{REFUSE, ground_unit, install_decider};
+use super::decide_tests::{IGNORE, REFUSE, ground_unit, install_decider};
 use super::event_tests::{Ev, def, first_record, installed, module};
 use super::house_ref;
 use super::trigger_tests::{memory, received, scenario, sturdy_object};
@@ -965,6 +965,79 @@ fn a_deploy_allowed_refusal_keeps_a_standing_gi_standing() {
         .effective()
         .known();
     assert_ne!(mission, Some(MissionType::Unload), "the Unload ended");
+}
+
+fn walking(scene: &HeadlessScenario, id: u64) -> bool {
+    scene
+        .sim()
+        .entities()
+        .get(id)
+        .is_some_and(|entity| crate::sim::movement::motion_query::is_moving(entity) == Some(true))
+}
+
+/// A walking GI whose deploy is pending asks `DeployAllowed` once the Walk
+/// stop that runs his Stop callback (`0x00521B40`) has returned: with a
+/// decider that leaves the answer alone he deploys where he stops, with one
+/// that refuses he stands there, the pending byte dropped either way.
+#[test]
+fn a_walking_gis_pending_deploy_asks_deploy_allowed_after_its_stop() {
+    use crate::sim::command::Command;
+    let walk_and_stop = |key: i32| {
+        let (mut scene, gi) = lone_gi()?;
+        install_decider(&mut scene, EVENT_DEPLOY_ALLOWED, key, gi as i64);
+        let (x, y) = {
+            let entity = scene.sim().entities().get(gi)?;
+            (entity.position.rx(), entity.position.ry())
+        };
+        let order = Command::Move {
+            entity_id: gi,
+            target_rx: x + 3,
+            target_ry: y,
+        };
+        order_until(&mut scene, order, 30, |scene| walking(scene, gi));
+        assert!(walking(&scene, gi), "the GI walks");
+        scene
+            .runtime
+            .simulation
+            .substrate
+            .entities
+            .get_mut(gi)?
+            .mission_leaf
+            .set_infantry_pending_deploy(1);
+        for _ in 0..150 {
+            scene.tick();
+            if !walking(&scene, gi) {
+                break;
+            }
+        }
+        assert!(!walking(&scene, gi), "the GI stops");
+        let m = memory(&scene);
+        assert_eq!(
+            i32::from_le_bytes(m[512 + 4..512 + 8].try_into().expect("4 bytes")),
+            EVENT_DEPLOY_ALLOWED,
+            "the pending deploy was asked"
+        );
+        assert_eq!(
+            i64::from_le_bytes(m[512 + 24..512 + 32].try_into().expect("8 bytes")),
+            gi as i64,
+            "`subject` the GI"
+        );
+        let pending = scene
+            .sim()
+            .entities()
+            .get(gi)?
+            .mission_leaf
+            .as_infantry()?
+            .pending_deploy();
+        assert_eq!(pending, 0, "the Stop callback dropped the pending byte");
+        Some(deploying(&scene, gi))
+    };
+    let Some(allowed) = walk_and_stop(IGNORE) else {
+        return;
+    };
+    assert!(allowed, "allowed: he deploys where he stopped");
+    let refused = walk_and_stop(REFUSE).expect("second scene");
+    assert!(!refused, "refused: he stands where he stopped");
 }
 
 /// A GI duel scene with an American Grizzly east of the Russian GI and the

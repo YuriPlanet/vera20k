@@ -447,7 +447,11 @@ impl Simulation {
         }
         //51D939/51D981: the admitted Deploy/Undeploy sound observes the
         // previous Doing and Stage. Refused actions do not emit this cue.
-        let previous_sound_count = self.sound_events.len();
+        // Sim-scale deviation: 51D94F..51D9CA submits PlayAt before the
+        // Doing store. The cue carries its sound and location, so it waits
+        // in the frame's sound facts for the next synchronous delivery or the
+        // frame tail, behind the same facts and ahead of the same later ones:
+        // the same sound plays at the same place in the same order.
         Self::emit_deploy_action_sound(
             &mut self.interner,
             &self.substrate,
@@ -457,10 +461,6 @@ impl Simulation {
             requested,
             rules,
         )?;
-        if self.sound_events.len() != previous_sound_count {
-            // DoAction51D94F..51D9CA submits PlayAt before the Doing store.
-            effects.flush_sound(self, rules);
-        }
         //51DA4A..51DA84: the random first stage reads the stored action's
         // signed count (Type+0xE3C record +4), at least 1, and draws once
         // from Scenario+0x218 (no draw for a single frame).

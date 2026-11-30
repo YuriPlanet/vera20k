@@ -511,9 +511,13 @@ pub(crate) fn dispatch_foot_mission(
             Some(mission @ (MissionType::Guard | MissionType::Sticky | MissionType::AreaGuard)),
         ) if !input.infantry_deployed_do_type => {
             infantry_guard_handled = true;
-            let delay = infantry_automatic_guard_delay(sim, id, rules, mission, &mut ctx.effects);
-            sim.apply_stop_follow_ups(rules, &mut ctx.effects);
-            MissionHandlerEvaluation::cadence(delay)
+            MissionHandlerEvaluation::cadence(infantry_automatic_guard_delay(
+                sim,
+                id,
+                rules,
+                mission,
+                &mut ctx.effects,
+            ))
         }
         // Guard/Sticky51F620 and AreaGuard51F640 first call521320.
         // Its deployed special arms return signed sequence COUNT, without
@@ -682,9 +686,7 @@ pub(crate) fn dispatch_foot_mission(
         // existing class owner performs action/weapon/AssignGuard/NULLNav
         // effects synchronously; its signed return reaches this epilogue.
         (EntityCategory::Infantry, Some(MissionType::Unload)) => {
-            let unload = sim.infantry_mission_unload(id, rules, &mut ctx.effects);
-            sim.apply_stop_follow_ups(rules, &mut ctx.effects);
-            let Ok(delay) = unload else {
+            let Ok(delay) = sim.infantry_mission_unload(id, rules, &mut ctx.effects) else {
                 return Ok(bridge_changed);
             };
             MissionHandlerEvaluation::cadence(delay)
@@ -1226,7 +1228,9 @@ fn infantry_automatic_guard_delay(
     }
     // Stock GI/GGI use Walk. Stop75ADA0 retains a paid head; with no head
     // it synchronously invokes521B40 before this producer writes6E4=1.
-    if sim.walk_stop_moving(id, rules, effects).is_err() {
+    let stopped = sim.walk_stop_moving(id, rules, effects);
+    sim.apply_stop_follow_ups(rules, effects);
+    if stopped.is_err() {
         return -1;
     }
     sim.substrate

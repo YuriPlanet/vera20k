@@ -64,6 +64,7 @@ impl Simulation {
                 .is_some_and(|entity| entity.owner() == owner)
             {
                 self.infantry_cheer(id, false, rules, effects);
+                self.apply_stop_follow_ups(rules, effects);
             }
         }
         //50C905/50C90B: centered cue follows every member callback, even

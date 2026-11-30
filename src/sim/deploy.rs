@@ -19,6 +19,7 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::StopFollowUp;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 /// Techno `+0x2A4`, a deployed infantryman's crush immunity, which the crush
@@ -532,7 +533,8 @@ impl Simulation {
     /// An infantryman's deploy request, Do_Action(Deploy 0x1B) with
     /// `force`, asked of the Wasm module `DeployAllowed` first (veto,
     /// `ext_modules::control`). Every infantry deploy goes through it: the
-    /// pending deploy's Stop callback (`0x00521B40`), Mission_Unload
+    /// pending deploy's Stop callback (`0x00521B40`) once its stop has
+    /// returned ([`StopFollowUp::PendingDeploy`]), Mission_Unload
     /// (`0x0051F6E0`), the computer's automatic deploy in Guard
     /// (`0x00521631`) and the Approach deploy arm (`0x00522472`). `None`
     /// when a module refused: nothing was requested and the caller leaves
@@ -547,18 +549,23 @@ impl Simulation {
         if !self.module_allows_deploy(rules, id) {
             return Ok(None);
         }
-        self.infantry_do_action(
+        let answer = self.infantry_do_action(
             id,
             crate::sim::movement::infantry_action::DO_DEPLOY,
             force,
             rules,
             effects,
-        )
-        .map(Some)
+        );
+        self.apply_stop_follow_ups(rules, effects);
+        answer.map(Some)
     }
 
     /// Infantry vtable+54C = Stop callback521B40. Clear6E4 BEFORE calling
     /// unforced Do_Action27: a zero-health action may re-enter Stop_Driver.
+    /// A module deciding `DeployAllowed` is asked with the world, so then
+    /// the request waits for the stop to return
+    /// ([`StopFollowUp::PendingDeploy`]); without one nothing refuses it
+    /// and Do_Action runs in the stop, as in gamemd.
     pub(crate) fn infantry_pending_deploy_stop_callback(
         &mut self,
         id: u64,
@@ -585,7 +592,19 @@ impl Simulation {
             .take_infantry_pending_deploy();
         // A refused deploy (`DeployAllowed`) leaves the pending byte dropped
         // and the infantryman as he is.
-        self.infantry_request_deploy(id, false, rules, effects)?;
+        if crate::sim::ext_modules::module_decides_deploy(&self.trigger_runtime) {
+            self.substrate
+                .stop_follow_ups
+                .push(StopFollowUp::PendingDeploy { id });
+            return Ok(());
+        }
+        self.infantry_do_action(
+            id,
+            crate::sim::movement::infantry_action::DO_DEPLOY,
+            false,
+            rules,
+            effects,
+        )?;
         Ok(())
     }
 
@@ -674,7 +693,9 @@ impl Simulation {
         let mut delay = -1;
         if (27..=30).contains(&doing) {
             if object.undeploy_delay <= -1 {
-                self.infantry_do_action(id, 31, true, rules, effects)?;
+                let undeploy = self.infantry_do_action(id, 31, true, rules, effects);
+                self.apply_stop_follow_ups(rules, effects);
+                undeploy?;
             }
             // Ares 3.0 InfantryClass_Mi_Unload_Undeploy (1005CD20, hook
             // 0x51F716): this arm returns 1 after Guard instead of reaching
