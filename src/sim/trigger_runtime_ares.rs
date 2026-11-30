@@ -17,10 +17,10 @@ use crate::sim::intern::InternedId;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
 pub(super) const fn event_hooks_enabled(kind: i32, ares: bool) -> bool {
-    // Vehicle capture publishes its explicit attached events for Script67
-    // as well as for the existing Ares input paths. Ares 3.0p1
+    // Ares 3.0p1 ReplaceDriver 0x10046240 and vehicle capture 0x10045B60
+    // publish the attached driver events used by the built-in map commands.
     // 0x1005062B/0x10050678 evaluate the built-in SuperWeapon House events.
-    ares || matches!(kind, 69 | 70 | 75..=77)
+    ares || matches!(kind, 67..=70 | 75..=77)
 }
 
 impl Simulation {
@@ -350,7 +350,8 @@ impl Simulation {
             }
             149 => {
                 // The triggering object's Group (TechnoClass+0x214) becomes
-                // Value; Execute passes no object once it is dead.
+                // Value. P1 1003A2D3 -> 1003A366/1003A36C returns handled
+                // and successful when Execute passes no live object.
                 let Some(value) = value else {
                     return Some(false);
                 };

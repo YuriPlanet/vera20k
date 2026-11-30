@@ -503,26 +503,60 @@ fn an_abduction_raises_its_events_on_both_objects() {
 /// them to the House Value names).
 #[test]
 fn ares_actions_write_power_group_voice_and_drivers() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let (mut sim, rules, _overlays, houses) = event_ingress_fixture_with_rules("");
+    check_map_controls(true);
+}
+
+#[test]
+fn builtin_map_actions_write_power_group_voice_and_drivers_without_ares() {
+    check_map_controls(false);
+}
+
+fn check_map_controls(ares_way: bool) {
+    let _ares = crate::rules::ares_switch::read_ares_way(ares_way);
+    let mut extra = String::from(
+        "VeteranAbilities=PROTECTED_DRIVER\n[InfantryTypes]\n0=DRIVER\n\
+         [DRIVER]\nStrength=100\nCanDrive=yes\nSpeedType=Foot\n\
+         Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n",
+    );
+    if !ares_way {
+        extra.push_str("[Country7]\nMultiplayPassive=yes\n");
+    }
+    let (mut sim, rules, overlays, houses) = event_ingress_fixture_with_rules(&extra);
+    assert_eq!(rules.ares(), ares_way);
     let actor = spawn_event_ingress_unit(&mut sim, &rules, houses[0], (15, 15));
     let other = spawn_event_ingress_unit(&mut sim, &rules, houses[0], (17, 15));
     let untagged = spawn_event_ingress_unit(&mut sim, &rules, houses[0], (19, 15));
+    let protected = spawn_event_ingress_unit(&mut sim, &rules, houses[0], (21, 15));
+    sim.substrate
+        .entities
+        .get_mut(protected)
+        .unwrap()
+        .veterancy
+        .set_veteran();
+    let event = if ares_way { 83 } else { 8 };
     install_event_ingress_map(
         &mut sim,
         &rules,
-        "[Triggers]\nT=Country0,<none>,T,0,1,1,1,0\n[Tags]\nTAG=2,Tag,T\n\
-         [Events]\nT=1,83,0,0\n\
+        &format!(
+            "[Triggers]\nT=Country0,<none>,T,0,1,1,1,0\n[Tags]\nTAG=2,Tag,T\n\
+         [Events]\nT=1,{event},0,0\n\
          [Actions]\nT=4,146,11,0,0,0,0,0,25,149,0,4,0,0,0,0,A,148,0,5,0,0,0,0,A,\
-         147,0,7,0,0,0,0,A\n",
+         147,0,7,0,0,0,0,A\n"
+        ),
     );
-    for id in [actor, other] {
+    for id in [actor, other, protected] {
         sim.attach_object_trigger_tag(id, Some("TAG"));
     }
+    assert!(sim.can_be_perma_mind_controlled(actor, &rules));
     sim.drain_trigger_effects();
-    sim.dispatch_object_tag_event(actor, 83, Some(actor), None, UninitContext::new(&rules));
+    sim.dispatch_object_tag_event(actor, event, Some(actor), None, UninitContext::new(&rules));
     sim.assess_power_for_test(&rules);
-    assert_eq!(sim.power_states[&houses[0]].total_output(), 25);
+    assert_eq!(
+        sim.power_states
+            .get(&houses[0])
+            .map_or(0, |state| state.total_output()),
+        25
+    );
     assert_eq!(sim.entities().get(actor).unwrap().object_group(), 4);
     assert_eq!(
         sim.drain_trigger_effects(),
@@ -530,9 +564,47 @@ fn ares_actions_write_power_group_voice_and_drivers() {
     );
     let owner = |id| sim.entities().get(id).unwrap().owner();
     assert_eq!(
-        [owner(actor), owner(other), owner(untagged)],
-        [houses[1], houses[1], houses[0]]
+        [
+            owner(actor),
+            owner(other),
+            owner(untagged),
+            owner(protected)
+        ],
+        [houses[1], houses[1], houses[0], houses[0]]
     );
+    assert_eq!(
+        sim.entities().get(actor).unwrap().driver_killed(),
+        !ares_way
+    );
+    assert_eq!(sim.can_be_perma_mind_controlled(actor, &rules), ares_way);
+    if !ares_way {
+        sim.attach_object_trigger_tag(actor, None);
+        let driver_house = sim.interner.resolve(houses[0]).to_owned();
+        let driver = sim
+            .spawn_object_at_height("DRIVER", &driver_house, 14, 15, 0, 0, &rules)
+            .unwrap();
+        let infantry = sim.substrate.entities.get_mut(driver).unwrap();
+        infantry.mission.set_current_for_test(
+            crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Capture),
+            0,
+        );
+        infantry
+            .navigation
+            .store_nav_com(Some(crate::sim::components::NavTargetRef::object(actor)));
+        infantry.position.set_rx_for_test(15);
+        assert!(rules.country_can_be_driven("Country7"));
+        sim.per_cell_process(
+            driver,
+            crate::sim::movement::PerCellReason::Arrival,
+            &rules,
+            Some(&overlays),
+            &mut FrameEffects::default(),
+        )
+        .unwrap();
+        let vehicle = sim.entities().get(actor).unwrap();
+        assert_eq!(vehicle.owner(), houses[0]);
+        assert!(!vehicle.driver_killed());
+    }
 }
 
 /// PlayAudioAtRandomWP's replacement (10039B60, hook 0x6E1780) draws only

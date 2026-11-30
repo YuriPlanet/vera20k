@@ -555,8 +555,8 @@ pub(super) fn can_acquire_target(sim: &Simulation, id: u64, rules: &RuleSet) -> 
     if entity.temporal.is_warping_someone() {
         return false;
     }
-    // Ares7091D6 ->10049F70 returns70927D before the remaining passive gates.
-    if rules.ares() && entity.driver_killed() {
+    // Ares 3.0p1 7091D6 ->1004ABD0 returns70927D before the remaining passive gates.
+    if entity.driver_killed() {
         return false;
     }
     if entity.seldom.slave.owner().is_some() {

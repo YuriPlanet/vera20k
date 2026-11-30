@@ -2689,7 +2689,7 @@ pub(crate) fn scale_pip_draws<'a>(
 ) -> &'a [ScalePipDraw] {
     // Ares6F6A58 ->1004A260 skips mobile scale pips to6F6AB6. The health
     // strip itself still draws; it has a separate admission path. Runs in
-    // every game: only Ares code (when `RuleSet::ares`) kills a driver.
+    // every game, including a driver removed by the built-in trigger action.
     if entity.driver_killed() {
         return &[];
     }

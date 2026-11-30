@@ -260,9 +260,9 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
         // Ares 3.0p1 TActionExt::Execute (0x6DD8D7 -> 0x1003A4A0) runs the
-        // explicitly authored Firestorm actions before the stock switch.
+        // explicitly authored Firestorm and map-control actions before the stock switch.
         let ares = rules.ares_form();
-        if (ares || matches!(action.entry.kind, 92 | 93))
+        if (ares || matches!(action.entry.kind, 92 | 93 | 146..=149))
             && let Some(handled) = self.ares_execute_action(
                 action,
                 context,

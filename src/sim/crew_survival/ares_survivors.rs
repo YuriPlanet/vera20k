@@ -217,13 +217,14 @@ impl Simulation {
         self.discard_constructed_limbo(id, rules, effects);
     }
 
-    /// An extended capture records both an InfantryType and the captor's
-    /// saved state. The vehicle keeps that survivor path after Script67.
+    /// Ares 3.0p1 10047030 skips crew for a driverless hull. The same survivor
+    /// path can restore the InfantryType and saved state of an earlier captor.
     pub(crate) fn uses_ares_vehicle_survivors(&self, unit_id: u64, rules: &RuleSet) -> bool {
         rules.ares()
             || self.substrate.entities.get(unit_id).is_some_and(|unit| {
-                unit.seldom.capture_infantry_type_index.get() >= 0
-                    && unit.seldom.ares.vehicle_driver.captured().owner().is_some()
+                unit.driver_killed()
+                    || (unit.seldom.capture_infantry_type_index.get() >= 0
+                        && unit.seldom.ares.vehicle_driver.captured().owner().is_some())
             })
     }
 

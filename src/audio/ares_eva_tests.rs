@@ -55,6 +55,22 @@ fn probe(registry: &EvaRegistry) -> VoxNode {
 }
 
 #[test]
+fn map_action_can_select_an_authored_eva_voice_without_ares() {
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    let registry = EvaRegistry::from_ini(&IniFile::from_str(
+        "[EVATypes]\n0=Custom\n[DialogList]\n0=EVA_TEST\n\
+         [EVA_TEST]\nAllied=allied\nCustom=custom01\n",
+    ));
+    let mut queue = VoxQueue::new();
+    let event = probe(&registry);
+    assert_eq!(queue.sample_for(&event, &registry), Some("allied"));
+    queue.set_trigger_voice(3, &registry);
+    assert_eq!(queue.sample_for(&event, &registry), Some("custom01"));
+    queue.set_trigger_voice(4, &registry);
+    assert_eq!(queue.sample_for(&event, &registry), Some("custom01"));
+}
+
+#[test]
 fn ares_binding_and_filename_match_native_controls() {
     // The EVA registry and the Rules are both read the Ares way.
     let _ares = crate::rules::ares_switch::read_ares_way(true);

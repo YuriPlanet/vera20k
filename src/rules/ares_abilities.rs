@@ -19,7 +19,8 @@ impl PromotionAbilities {
         // Ares 3.0p1 TypeExt1003F15A/1003F170 -> ReadAbilities10041260. An absent or
         // empty ReadString2048 keeps the tier. A nonempty value clears all
         // seven bytes before comma-only tokenization and table lookup.
-        // EMP and psionics immunity are consumed in either rules mode.
+        // EMP immunity, driver protection and psionics immunity are consumed
+        // in either rules mode.
         Self::read_tier(section, "VeteranAbilities", &mut self.veteran, ares_way);
         Self::read_tier(section, "EliteAbilities", &mut self.elite, ares_way);
     }
@@ -41,7 +42,7 @@ impl PromotionAbilities {
         ]; // 3.0p1 ability string pointer table 1009DE54.
         if let Some(tokens) = section.read_list(key, 2048) {
             for (index, (flag, name)) in flags.iter_mut().zip(NAMES).enumerate() {
-                if ares_way || matches!(index, 0 | 5) {
+                if ares_way || matches!(index, 0 | 2 | 5) {
                     *flag = tokens.iter().any(|token| token.eq_ignore_ascii_case(name));
                 }
             }
@@ -52,10 +53,14 @@ impl PromotionAbilities {
         rank >= 100 && self.veteran[0] || rank >= 200 && self.elite[0]
     }
 
-    /// CanKillDriver1004358F..100435CE samples the raw binary32 XP, not the
-    /// cached rank. Above two, either tier protects; below one neither does.
+    /// Ares 3.0p1 CanKillDriver10044070..100440AE uses raw binary32 XP.
+    /// From two either tier protects, and from one the veteran tier does.
     pub(crate) fn driver_protected(&self, experience: NativeF32Bits) -> bool {
         self.has_at(2, experience)
+    }
+
+    pub(crate) fn driver_protection_tiers(&self) -> (bool, bool) {
+        (self.veteran[2], self.elite[2])
     }
 
     /// `PSIONICSIMMUNE` (TypeExt+131/+138) by the same raw-XP test, as

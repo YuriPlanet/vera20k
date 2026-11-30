@@ -110,7 +110,7 @@ impl VoxQueue {
         }
     }
 
-    /// Ares trigger action 148 (TActionExt::Execute 100396C0) stores its
+    /// Ares 3.0p1 trigger action 148 (TActionExt::Execute 1003A290) stores its
     /// value, at least -1, in the process cache when it is below the voice
     /// count; a larger value leaves the cache alone.
     pub fn set_trigger_voice(&mut self, index: i32, registry: &EvaRegistry) {

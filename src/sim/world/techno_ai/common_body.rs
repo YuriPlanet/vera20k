@@ -551,7 +551,9 @@ pub(super) fn techno_common_steps(
     }
     if rules.ares() {
         sim.update_ares_radar_jammer(id, rules);
-        sim.update_ares_driver_killed_mission(id, rules, effects);
+    }
+    sim.update_ares_driver_killed_mission(id, rules, effects);
+    if rules.ares() {
         // Ares1004B64B..1004B658 follows the extension updates and precedes
         // the original common head, consuming a ready displayed bounty sum.
         sim.flush_bounty_display(id, rules, effects, false);

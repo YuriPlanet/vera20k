@@ -133,17 +133,18 @@ fn stock_cloak_tick_facts(
     // caller. Ares's Bullet hook is a separate, established producer.
     let emp_active = entity.is_under_emp();
     let paralyzed = entity.parasite.is_paralyzed(sim.session.binary_frame());
-    // Ares ShouldNotCloak10043A40 applies the same blockers to rank cloak
+    let driver_killed = entity.driver_killed();
+    // Ares 3.0p1 ShouldNotCloak10044520 applies the same blockers to rank cloak
     // and raw ability, and rejects parachutes and deactivated self-cloakers.
     let active_cloak = if rules.ares() {
-        // ShouldNotCloak10043A97 falls back to the generator-cell test at
-        //10043B04 when driverless; it does not reject generator cloak.
+        // 10044577 falls back to the generator-cell test at 100445E4
+        // when driverless.
         (is_cloakable || rank_cloak)
             && !entity.deactivated.is_offline()
-            && !entity.driver_killed()
+            && !driver_killed
             && ares_self_cloak_condition_holds(sim, id, object, rules)
     } else {
-        is_cloakable || intrinsic_cloak || rank_cloak
+        !driver_killed && (is_cloakable || intrinsic_cloak || rank_cloak)
     };
     // CloakDisallowed10043A40 also refuses while the SonarTimer runs.
     let sonar_active = rules.ares()
@@ -163,7 +164,8 @@ fn stock_cloak_tick_facts(
     let state_zero_head_allows = if rules.ares() {
         ares_admission && active_cloak
     } else {
-        is_cloakable && !emp_active && !paralyzed && !chrono_active || rank_cloak
+        !driver_killed
+            && (is_cloakable && !emp_active && !paralyzed && !chrono_active || rank_cloak)
     };
 
     // CloakingTick's pre-CanAuto destination exclusion is Contact_With_Whom(0)
@@ -258,8 +260,9 @@ fn stock_cloak_tick_facts(
     let should_uncloak = if rules.ares() {
         !ares_admission || !(active_cloak || cloaked_by_own_house)
     } else {
-        if ((is_cloakable || intrinsic_cloak) && !emp_active && !paralyzed && !chrono_active)
-            || rank_cloak
+        if !driver_killed
+            && (((is_cloakable || intrinsic_cloak) && !emp_active && !paralyzed && !chrono_active)
+                || rank_cloak)
         {
             false
         } else {

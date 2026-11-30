@@ -125,7 +125,8 @@ impl Simulation {
         // The cursor hook asks the target's vt+0x80 before capture admission.
         // The shared admission already asks it for other classes, but accepts
         // Units with NonVehicle=yes for scripted capture.
-        if !control.can_order(actor.owner())
+        if (!rules.ares() && !target.driver_killed())
+            || !control.can_order(actor.owner())
             || (target.category() == EntityCategory::Unit
                 && self
                     .entity_object_type(target, rules)

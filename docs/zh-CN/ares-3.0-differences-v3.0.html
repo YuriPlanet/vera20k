@@ -348,7 +348,7 @@
 <section class="category-card kind-supported" id="ares-index-already-supported" aria-labelledby="category-already-supported">
 <div class="category-card-heading">
 <h3 id="category-already-supported"><a href="#ares-already-supported">二、已支持或等效</a></h3>
-<span class="category-count">452 项 · 452 项已核</span>
+<span class="category-count">453 项 · 453 项已核</span>
 </div>
 <p>条目所述的游戏效果已可获得，也包括由 VERA 原生功能提供的等效效果。</p>
 <details class="category-directory"><summary>浏览已支持或等效条目</summary>
@@ -805,13 +805,14 @@
 <li><a class="entry-link kind-supported" href="#ares-entry-partially-supported-025">磁电牵引时抑制移动声音</a></li>
 <li><a class="entry-link kind-supported" href="#ares-entry-partially-supported-001"><code>[TechnoType]</code>：军衔的精神攻击免疫</a></li>
 <li><a class="entry-link kind-supported" href="#ares-entry-partially-supported-006">寄生者的心灵控制</a></li>
+<li><a class="entry-link kind-supported" href="#ares-entry-already-supported-158">地图触发动作：辅助电力、驾驶员、EVA 和小队分组</a></li>
 </ul>
 </details>
 </section>
 <section class="category-card kind-partial" id="ares-index-partially-supported" aria-labelledby="category-partially-supported">
 <div class="category-card-heading">
 <h3 id="category-partially-supported"><a href="#ares-partially-supported">三、部分实现</a></h3>
-<span class="category-count">44 项 · 44 项已核</span>
+<span class="category-count">43 项 · 43 项已核</span>
 </div>
 <p>已有能实际生效的部分，另有特定对象、条件、配置键或流程尚未接通。</p>
 <details class="category-directory"><summary>浏览部分实现条目</summary>
@@ -821,7 +822,6 @@
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-035"><code>[Weapon]</code>：16 向和 32 向开火动画</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-068">飞行航母发射子机</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-already-supported-139">原版问题：建筑和战役</a></li>
-<li><a class="entry-link kind-partial" href="#ares-entry-already-supported-158">地图触发动作：辅助电力、驾驶员、EVA 和小队分组</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-005">悬浮单位持续斜向移动时的跨崖边界</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-007">原版问题的相关处理</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-008"><code>[Warhead]</code>：毒气弹头斩杀树木</a></li>
@@ -15654,6 +15654,59 @@ Ares 支持最多 127 套炮塔和炮管模型。</p>
 <a href="../../src/sim/capture_manager.rs">控制线判断</a>和<a href="../../src/sim/combat/world_receiver.rs">弹头命中处理</a>。</p>
 </details>
 <p><a href="#ares-index-already-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
+<p><a id="ares-entry-already-supported-158"></a></p>
+<h3 id="eva-2" class="entry-heading kind-supported"><span class="status-label kind-supported">已支持或等效</span> 地图触发动作：辅助电力、驾驶员、EVA 和小队分组</h3>
+<p class="dll-evidence" data-dll-kind="verified" data-audit-version="3.0"><strong>Ares 3.0p1 DLL 指令</strong> 动作入口 <code>0x6DD8D7</code>→<code>0x1003A4A0</code>→<code>0x1003A140</code>。<code>0x1003A3F4</code> 为 147、149 返回对象关联标志。146 写辅助供电，147 改变符合条件的关联单位的所有权并在易主后重扫，148 检查 EVA 编号，149 有对象才写分组。无对象时 <code>0x1003A366</code> 返回 <code>0x0101</code>，表示动作已处理且成功。</p>
+<p><strong>VERA 现状</strong> 四个动作无需开启 Ares。147 遵守驾驶员保护与军衔。车辆转给被动阵营后按无驾驶员状态处理，符合条件的步兵可接管。148 可选 <code>[EVATypes]</code> 注册的语音，超限保留原选择。149 缺少活动对象时成功结束且不写分组。</p>
+<p><strong>核对范围</strong> 已验证关闭 Ares 时的地图触发、受保护单位、无驾驶员载具的接管和永久心控限制，以及客户端的语音样本选择。</p>
+<p>对应源码 <a href="../../src/sim/trigger_runtime_ares.rs" title="src/sim/trigger_runtime_ares.rs">trigger_runtime_ares.rs 第 309 行</a> · <a href="../../src/sim/trigger_runtime_ares.rs" title="src/sim/trigger_runtime_ares.rs">trigger_runtime_ares.rs 第 344 行</a> · <a href="../../src/sim/trigger_runtime_ares.rs" title="src/sim/trigger_runtime_ares.rs">trigger_runtime_ares.rs 第 370 行</a> · <a href="../../src/audio/vox.rs" title="src/audio/vox.rs">vox.rs</a></p>
+<details class="prior-description"><summary>V2.0 旧记录</summary>
+<details class="dll-evidence" data-prior-evidence><summary>相关 DLL 钩子已定位，行为待核</summary>
+<p>下列钩子见条目所链的 VERA 模块，在 DLL 的挂钩表中有对应项。</p>
+<p><code>0x6DD8D7 → 0x1003A4A0</code> <code>TActionClass_Execute</code>。见<a href="../../src/sim/trigger_runtime_ares.rs">关联源码</a>。</p>
+<p><code>0x71E949 → 0x10051090</code> <code>TEventClass_HasOccured</code>。见<a href="../../src/sim/trigger_runtime_ares.rs">关联源码</a>。</p>
+</details>
+
+<p><strong>旧版对照：</strong> 说明书提供以下地图触发动作。</p>
+
+<p><strong>VERA 旧记录：</strong> 各动作的处理如下。</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="可横向滚动的表格"><table>
+<thead>
+<tr>
+<th>动作</th>
+<th>旧版 Ares 对照</th>
+<th>VERA 旧记录</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>146,11,&lt;阵营编号&gt;,0,0,0,0,&lt;电力&gt;</code></td>
+<td>增减指定阵营的辅助电力，可累计且可为负数。中文版说明书的动作介绍另写为增加建筑供电需求。</td>
+<td>为指定阵营增减辅助电力：正数增加供电，负数增加耗电。</td>
+</tr>
+<tr>
+<td><code>147,0,&lt;阵营编号&gt;,0,0,0,0,A</code></td>
+<td>杀死所有关联该触发器的载具的驾驶员并转给指定阵营；编号 <code>-1</code> 转交给 <code>Special</code>。受驾驶员保护与铁幕等机制限制。</td>
+<td>对符合条件的关联载具及飞机杀死驾驶员并转交；编号为 <code>-1</code> 或找不到指定所属方时转交给 <code>Special</code>。机场绑定飞机和设置了 <code>Dock</code> 的飞机除外。</td>
+</tr>
+<tr>
+<td><code>148,0,&lt;EVA 编号&gt;,0,0,0,0,A</code></td>
+<td>设置玩家的 EVA 类型；<code>0</code>、<code>1</code>、<code>2</code> 对应盟军、苏军、尤里，<code>-1</code> 表示关闭，<code>3</code> 起可指定自定义 EVA。</td>
+<td>更改玩家的 EVA 语音类型；小于 <code>-1</code> 按 <code>-1</code> 关闭，超出已注册类型的编号保持原语音。</td>
+</tr>
+<tr>
+<td><code>149,0,&lt;组号&gt;,0,0,0,0,A</code></td>
+<td>设置触发对象的分组编号，以供小队招募，类似玩家使用数字键编队。</td>
+<td>更改触发对象的分组编号及其数字编队编号。</td>
+</tr>
+</tbody>
+</table></div>
+<p>动作 146 可多次触发并累计电力，数值可为负数；动作 147 仍受铁幕和驾驶员保护等条件限制。
+中文版说明书对动作 148 的原版语音编号有两种写法：编辑器条目写 <code>0</code> 盟军、<code>1</code> 苏军、<code>2</code> 尤里，动作介绍写 <code>0</code> 苏军、<code>1</code> 盟军、<code>2</code> 尤里。英文官方说明书与 VERA 使用前一种，<code>-1</code> 关闭。
+见<a href="https://ares-developers.github.io/Ares-docs/new/triggeractions.html">官方触发动作说明</a>
+及<a href="../../src/sim/trigger_runtime_ares.rs">触发动作处理</a>。</p>
+</details>
+<p><a href="#ares-index-already-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
 <p><a id="ares-partially-supported"></a></p>
 <h2 id="section-78" class="section-heading kind-partial">三、部分实现</h2>
 <p><a id="ares-entry-difference-168"></a></p>
@@ -15878,59 +15931,6 @@ VERA 直接使用指定色盘的颜色，
 </table></div>
 <p>相关处理见<a href="../../src/sim/passenger.rs">驻军条件</a>、<a href="../../src/app/presentation/ui_overlays.rs">建筑维修标记</a>
 和<a href="../../src/sim/production/production_sell.rs">建筑出售</a>。</p>
-</details>
-<p><a href="#ares-index-partially-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
-<p><a id="ares-entry-already-supported-158"></a></p>
-<h3 id="eva-2" class="entry-heading kind-partial"><span class="status-label kind-partial">部分实现</span> 地图触发动作：辅助电力、驾驶员、EVA 和小队分组</h3>
-<p class="dll-evidence" data-dll-kind="verified" data-audit-version="2.5"><strong>Ares 3.0p1 DLL 指令</strong> 动作入口 <code>0x6DD8D7</code>→<code>0x1003A4A0</code>→<code>0x1003A140</code>；146 写 House 的辅助供电，147 检索符合条件的 Tag 关联单位并在易主时重扫，148 在 <code>0x1003A2A7</code> 拒绝超出 EVA 类型总数且最低为 -1，149 在 <code>0x1003A2CE</code> 检查对象有效才写 +<code>0x214</code>。</p>
-<p><strong>VERA现状</strong> 四个动作的交互效果均已接入。动作 149 没有活动对象时不写分组，但 Rust 返回成功；DLL 在无对象时走失败。EVA 超限由下游客户端声音所有者过滤。</p>
-<p><strong>核对范围</strong> 动作 149 在缺少活动对象时的成功返回与 DLL 不同。</p>
-<p>对应源码 <a href="../../src/sim/trigger_runtime_ares.rs" title="src/sim/trigger_runtime_ares.rs">trigger_runtime_ares.rs 第 309 行</a> · <a href="../../src/sim/trigger_runtime_ares.rs" title="src/sim/trigger_runtime_ares.rs">trigger_runtime_ares.rs 第 344 行</a> · <a href="../../src/sim/trigger_runtime_ares.rs" title="src/sim/trigger_runtime_ares.rs">trigger_runtime_ares.rs 第 370 行</a> · <a href="../../src/audio/vox.rs" title="src/audio/vox.rs">vox.rs</a></p>
-<details class="prior-description"><summary>V2.0 旧记录</summary>
-<details class="dll-evidence" data-prior-evidence><summary>相关 DLL 钩子已定位，行为待核</summary>
-<p>下列钩子见条目所链的 VERA 模块，在 DLL 的挂钩表中有对应项。</p>
-<p><code>0x6DD8D7 → 0x1003A4A0</code> <code>TActionClass_Execute</code>。见<a href="../../src/sim/trigger_runtime_ares.rs">关联源码</a>。</p>
-<p><code>0x71E949 → 0x10051090</code> <code>TEventClass_HasOccured</code>。见<a href="../../src/sim/trigger_runtime_ares.rs">关联源码</a>。</p>
-</details>
-
-<p><strong>旧版对照：</strong> 说明书提供以下地图触发动作。</p>
-
-<p><strong>VERA 旧记录：</strong> 各动作的处理如下。</p>
-<div class="table-scroll" tabindex="0" role="region" aria-label="可横向滚动的表格"><table>
-<thead>
-<tr>
-<th>动作</th>
-<th>旧版 Ares 对照</th>
-<th>VERA 旧记录</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>146,11,&lt;阵营编号&gt;,0,0,0,0,&lt;电力&gt;</code></td>
-<td>增减指定阵营的辅助电力，可累计且可为负数。中文版说明书的动作介绍另写为增加建筑供电需求。</td>
-<td>为指定阵营增减辅助电力：正数增加供电，负数增加耗电。</td>
-</tr>
-<tr>
-<td><code>147,0,&lt;阵营编号&gt;,0,0,0,0,A</code></td>
-<td>杀死所有关联该触发器的载具的驾驶员并转给指定阵营；编号 <code>-1</code> 转交给 <code>Special</code>。受驾驶员保护与铁幕等机制限制。</td>
-<td>对符合条件的关联载具及飞机杀死驾驶员并转交；编号为 <code>-1</code> 或找不到指定所属方时转交给 <code>Special</code>。机场绑定飞机和设置了 <code>Dock</code> 的飞机除外。</td>
-</tr>
-<tr>
-<td><code>148,0,&lt;EVA 编号&gt;,0,0,0,0,A</code></td>
-<td>设置玩家的 EVA 类型；<code>0</code>、<code>1</code>、<code>2</code> 对应盟军、苏军、尤里，<code>-1</code> 表示关闭，<code>3</code> 起可指定自定义 EVA。</td>
-<td>更改玩家的 EVA 语音类型；小于 <code>-1</code> 按 <code>-1</code> 关闭，超出已注册类型的编号保持原语音。</td>
-</tr>
-<tr>
-<td><code>149,0,&lt;组号&gt;,0,0,0,0,A</code></td>
-<td>设置触发对象的分组编号，以供小队招募，类似玩家使用数字键编队。</td>
-<td>更改触发对象的分组编号及其数字编队编号。</td>
-</tr>
-</tbody>
-</table></div>
-<p>动作 146 可多次触发并累计电力，数值可为负数；动作 147 仍受铁幕和驾驶员保护等条件限制。
-中文版说明书对动作 148 的原版语音编号有两种写法：编辑器条目写 <code>0</code> 盟军、<code>1</code> 苏军、<code>2</code> 尤里，动作介绍写 <code>0</code> 苏军、<code>1</code> 盟军、<code>2</code> 尤里。英文官方说明书与 VERA 使用前一种，<code>-1</code> 关闭。
-见<a href="https://ares-developers.github.io/Ares-docs/new/triggeractions.html">官方触发动作说明</a>
-及<a href="../../src/sim/trigger_runtime_ares.rs">触发动作处理</a>。</p>
 </details>
 <p><a href="#ares-index-partially-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
 <p><a id="ares-entry-partially-supported-005"></a></p>

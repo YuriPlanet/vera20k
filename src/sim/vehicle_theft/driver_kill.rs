@@ -14,7 +14,7 @@ use crate::util::native_x87::{
 };
 
 impl Simulation {
-    /// TechnoClass_Update1004B65D..1004B6A6 keeps a driverless hull harmless
+    /// Ares 3.0p1 TechnoClass_Update1004C2BD..1004C306 keeps a driverless hull harmless
     /// on every AI visit. Foot+6AD is the locomotor swap, not ordinary motion.
     pub(crate) fn update_ares_driver_killed_mission(
         &mut self,
@@ -243,7 +243,7 @@ impl Simulation {
         }
     }
 
-    /// CanKillDriver100434C0: live class/radio/type/XP/health facts. Cell
+    /// Ares 3.0p1 CanKillDriver10043FA0: live class/radio/type/XP/health facts. Cell
     /// lookup is canonical here (runtime), unlike cursor-only admission.
     pub(crate) fn ares_can_kill_driver(
         &self,
@@ -331,11 +331,11 @@ impl Simulation {
         X::compare(actor.health.ratio(kind.strength), X::load_f64(limit)) != Ordering::Greater
     }
 
-    /// TechnoExt::KillDriver100456D0: the admitted vehicle changes driver,
+    /// Ares 3.0p1 TechnoExt::ReplaceDriver10046240: the admitted vehicle changes driver,
     /// preserving the distinct operator-death, ejection and cleanup order.
     /// `invoker` is the killer (none for trigger action 147). Answers whether
     /// the owner changed: a vehicle already owned by `owner` only takes the
-    /// DriverKilled byte (100456F1..10045708).
+    /// DriverKilled byte (10046258..10046275).
     pub(crate) fn ares_replace_driver(
         &mut self,
         target: u64,

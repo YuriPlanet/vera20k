@@ -684,6 +684,21 @@ impl RuleSet {
             b"ares-driver-rules-v1".hash(&mut hasher);
             drivers.hash(&mut hasher);
         }
+        if !self.ares {
+            let protected_drivers = self
+                .object_list
+                .iter()
+                .filter_map(|object| {
+                    let tiers = object.promotion_abilities()?.driver_protection_tiers();
+                    (tiers != (false, false))
+                        .then(|| ((object.category, object.id.to_ascii_uppercase()), tiers))
+                })
+                .collect::<BTreeMap<_, _>>();
+            if !protected_drivers.is_empty() {
+                b"driver-rank-protection-v1".hash(&mut hasher);
+                protected_drivers.hash(&mut hasher);
+            }
+        }
         if self.ares {
             let aircraft_crash_overrides = self
                 .object_list

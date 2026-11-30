@@ -1020,14 +1020,19 @@ impl Simulation {
             // Ares 3.0p1 0x519675 -> 0x1004A480: Capture only, with exact
             // NavCom equality for the first Unit, Aircraft or vehicle-like Building.
             let capture_target = self.substrate.entities.get(id).and_then(|actor| {
-                if actor.mission.current().known() != Some(MissionType::Capture)
-                    || (!rules.ares_form() && !self.following_script_vehicle_capture(actor, rules))
-                {
+                if actor.mission.current().known() != Some(MissionType::Capture) {
                     return None;
                 }
                 let NavTargetRef::Object { id: target } = actor.navigation.nav_com()? else {
                     return None;
                 };
+                let entity = self.substrate.entities.get(target)?;
+                if !rules.ares_form()
+                    && !entity.driver_killed()
+                    && !self.following_script_vehicle_capture(actor, rules)
+                {
+                    return None;
+                }
                 let layer = if actor.on_bridge() {
                     MovementLayer::Bridge
                 } else {
@@ -1037,7 +1042,6 @@ impl Simulation {
                 if candidate != target {
                     return None;
                 }
-                let entity = self.substrate.entities.get(candidate)?;
                 if entity.category() == EntityCategory::Structure
                     && !self
                         .entity_object_type(entity, rules)

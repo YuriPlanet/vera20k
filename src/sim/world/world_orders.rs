@@ -299,7 +299,12 @@ impl Simulation {
         let Some(nav @ NavTargetRef::Object { id: target_id }) = actor.navigation.nav_com() else {
             return Ok(VehicleCaptureOutcome::default());
         };
-        let ares_capture = rules.ares() || self.following_script_vehicle_capture(actor, rules);
+        let Some(target) = self.substrate.entities.get(target_id) else {
+            return Ok(VehicleCaptureOutcome::default());
+        };
+        let ares_capture = rules.ares()
+            || target.driver_killed()
+            || self.following_script_vehicle_capture(actor, rules);
         if !self.entity_object_type(actor, rules).is_some_and(|ty| {
             if ares_capture {
                 // Ares 3.0p1 0x5202F9 -> 0x1004A5D0 admits VehicleThief
@@ -311,9 +316,6 @@ impl Simulation {
         }) {
             return Ok(VehicleCaptureOutcome::default());
         }
-        let Some(target) = self.substrate.entities.get(target_id) else {
-            return Ok(VehicleCaptureOutcome::default());
-        };
         if target.category() != EntityCategory::Unit
             || crate::sim::combat::combat_weapon::is_ally_by_object(
                 Some(&self.house_alliances),

@@ -477,8 +477,8 @@ pub(crate) struct CaptureVictimFacts {
 
 impl CaptureVictimFacts {
     /// `frame` evaluates gate 7 (vt+0x160, an active Iron Curtain or Force
-    /// Shield). `ares` is the game's `RuleSet::ares_form`.
-    pub(crate) fn of(target: &GameEntity, target_obj: &ObjectType, frame: u32, ares: bool) -> Self {
+    /// Shield).
+    pub(crate) fn of(target: &GameEntity, target_obj: &ObjectType, frame: u32) -> Self {
         // 3: `ImmuneToPsionics=` (`+0xD35`); 4: a Unit in a tank bunker
         // (`+0x2E4`); 5: already controlled; 6: a trigger transfer (+0x2CC,
         // 471CF0); 7: the Iron Curtain; 9: Selling or Construction.
@@ -500,8 +500,8 @@ impl CaptureVictimFacts {
                 target.mission.current().known(),
                 Some(MissionType::Construction | MissionType::Selling)
             );
-        // Ares CanCapture10048FB8 refuses a killed driver for every consumer.
-        let refused = refused || (ares && target.driver_killed());
+        // Ares 3.0p1 10049C02..10049C1B refuses a killed driver for every consumer.
+        let refused = refused || target.driver_killed();
         #[cfg(feature = "phobos")]
         let mind_control_size = target_obj.mind_control_size;
         #[cfg(not(feature = "phobos"))]
@@ -780,12 +780,7 @@ impl Simulation {
         };
         can_capture(
             controller,
-            CaptureVictimFacts::of(
-                target,
-                target_obj,
-                self.session.binary_frame(),
-                rules.ares_form(),
-            ),
+            CaptureVictimFacts::of(target, target_obj, self.session.binary_frame()),
         )
     }
 
@@ -1002,7 +997,7 @@ impl Simulation {
         // Ares 3.0p1 TechnoClass_CanBePermaMC (53C450 -> 1004AA00)
         // checks rank immunity at 1004AA5E..1004AA9F and tests the
         // driverless byte at 1004AAB4.
-        if rules.ares_form() && object.driver_killed() {
+        if object.driver_killed() {
             return false;
         }
         if object.category() == EntityCategory::Structure {
