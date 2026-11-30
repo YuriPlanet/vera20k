@@ -106,22 +106,11 @@ pub(crate) fn build_overlay_presentation(
     // type's rubble would draw nothing; no match makes one (a building is
     // on the map or a playing house builds it).
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    let rubble_arts: Vec<_> = {
-        let every = rules.building_rubble_arts().count();
-        let arts: Vec<_> = rules
-            .building_rubble_arts_by_type()
-            .filter(|(id, art)| {
-                crate::render::sprite_atlas_demand::keeps_rubble(id, art, match_types)
-            })
-            .map(|(_, art)| art.clone())
-            .collect();
-        log::info!(
-            "Rubble art: {} of {every} building types, every SHP one and the pictures of \
-             those this match fields",
-            arts.len()
-        );
-        arts
-    };
+    let rubble_arts: Vec<_> = rules
+        .building_rubble_arts_by_type()
+        .filter(|(id, art)| crate::render::sprite_atlas_demand::keeps_rubble(id, art, match_types))
+        .map(|(_, art)| art.clone())
+        .collect();
 
     // Every registered type is named: a cell draws whichever identity it holds,
     // whether the map authored it or the simulation wrote it after load.

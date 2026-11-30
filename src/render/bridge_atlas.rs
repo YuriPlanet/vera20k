@@ -306,6 +306,13 @@ pub fn build_bridge_atlas(
         return None;
     }
 
+    // The browser build's pack takes the sprites, to free each one's
+    // buffers once its texels are on the atlas.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    {
+        Some(pack_bridge_sprites(device, queue, batch, rendered))
+    }
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     Some(pack_bridge_sprites(device, queue, batch, &rendered))
 }
 
@@ -446,10 +453,16 @@ fn render_bridge_picture(
             }
             // The browser build's: the frame's drawn rectangle as the picture
             // crops it, placed where it lies on the canvas, instead of the
-            // whole canvas around it, which is transparent and draws nothing
-            // (see [`crop_body`]). A whole bridge picture's canvases would
+            // whole canvas around it. A whole bridge picture's canvases would
             // otherwise wait for the pack together, and wasm memory never
-            // shrinks.
+            // shrinks. Every texel left out is index 0 and alpha 0, which the
+            // body's blitters discard (`zsprite_shader.wgsl` `fs_write`,
+            // `terrain_edit.wgsl` `own_pixel`), and a body walks its Z with
+            // the flat gradient, one step a row from the screen row itself,
+            // so its first row seeds nothing the crop changes
+            // (`native_z.wgsl` `native_row_z`, entry 0). The original's
+            // CC_Draw_Shape draws an SHP frame's stored rectangle the same
+            // way.
             #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
             sprites.push(RenderedBridge {
                 key: BridgeAtlasKey {
@@ -608,9 +621,10 @@ fn pack_bridge_sprites(
 /// overlay types draw (a high bridge's two directions can name one file)
 /// once for each. The atlas is as large as what it holds, and its RGBA, its
 /// indices and their upload copies were all held at once. Here a picture
-/// body is cropped to its drawn texels ([`crop_body`]) and a picture sprite
-/// whose texels another picture sprite already has is drawn from that one's
-/// place, so neither the sprites nor the atlas hold those texels.
+/// body is its frame's drawn rectangle (`render_bridge_picture`) and a
+/// picture sprite whose texels another picture sprite already has is drawn
+/// from that one's place, so neither the sprites nor the atlas hold those
+/// texels.
 ///
 /// SHP sprites ([`Self::push`]) are held and packed as the desktop build
 /// holds them: whole-canvas bodies, each sprite its own texels. Picture
@@ -623,10 +637,8 @@ fn pack_bridge_sprites(
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 #[derive(Default)]
 struct BridgeSprites {
-    /// The sprites the atlas holds, in the order they came. A cell, as the
-    /// pack takes them from a shared borrow, which the native tail call of
-    /// `build_bridge_atlas` passes.
-    packed: std::cell::RefCell<Vec<RenderedBridge>>,
+    /// The sprites the atlas holds, in the order they came.
+    packed: Vec<RenderedBridge>,
     /// The picture keys drawn from a packed picture sprite of the same
     /// texels: each key, its own offsets and the packed sprite's place in
     /// `packed`.
@@ -644,12 +656,11 @@ struct BridgeSprites {
 impl BridgeSprites {
     /// An SHP sprite, held as the desktop build holds it.
     fn push(&mut self, sprite: RenderedBridge) {
-        self.packed.get_mut().push(sprite);
+        self.packed.push(sprite);
     }
 
-    /// Picture sprites (docs/picture-model-art.md): bodies cropped to their
-    /// drawn texels, and each drawn from a packed picture sprite of the same
-    /// texels when there is one.
+    /// Picture sprites (docs/picture-model-art.md), each drawn from a packed
+    /// picture sprite of the same texels when there is one.
     fn extend(&mut self, sprites: impl IntoIterator<Item = RenderedBridge>) {
         for sprite in sprites {
             self.push_picture(sprite);
@@ -657,12 +668,6 @@ impl BridgeSprites {
     }
 
     fn push_picture(&mut self, sprite: RenderedBridge) {
-        let sprite = match sprite.key.kind {
-            BridgeFrameKind::Body => crop_body(sprite),
-            // A shadow stencil is the stored frame's rectangle already, and
-            // its rectangle seeds its Z walk; it is never cropped.
-            BridgeFrameKind::Shadow => sprite,
-        };
         let hash = {
             use std::hash::{Hash, Hasher};
             let mut hasher = std::hash::DefaultHasher::new();
@@ -671,7 +676,7 @@ impl BridgeSprites {
             sprite.source_indices.hash(&mut hasher);
             hasher.finish()
         };
-        let packed = self.packed.get_mut();
+        let packed = &mut self.packed;
         let same = self.by_texels.get(&hash).and_then(|candidates| {
             candidates.iter().copied().find(|&index| {
                 let other = &packed[index];
@@ -693,79 +698,7 @@ impl BridgeSprites {
     }
 
     fn is_empty(&self) -> bool {
-        self.packed.borrow().is_empty()
-    }
-}
-
-/// The browser build's: picture body `sprite` cut down to the rectangle of
-/// its drawn texels (index or alpha not zero), the cut carried into its offsets, so it
-/// lands on the same screen pixels. Every texel cut away is index 0 and alpha
-/// 0, which the body's blitters discard (`zsprite_shader.wgsl` `fs_write`,
-/// `terrain_edit.wgsl` `own_pixel`), and a body walks its Z with the flat
-/// gradient, one step a row from the screen row itself, so its first row
-/// seeds nothing the cut changes (`native_z.wgsl` `native_row_z`, entry 0).
-/// The original's CC_Draw_Shape draws an SHP frame's stored rectangle the
-/// same way. One that draws nothing keeps one transparent texel, so its key
-/// is still found.
-#[cfg(any(
-    all(test, feature = "wasm"),
-    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-))]
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-fn crop_body(sprite: RenderedBridge) -> RenderedBridge {
-    let (width, height) = (sprite.width as usize, sprite.height as usize);
-    let drawn = |x: usize, y: usize| {
-        let at = y * width + x;
-        sprite
-            .source_indices
-            .get(at)
-            .is_some_and(|&index| index != 0)
-            || sprite.rgba.get(at * 4 + 3).is_some_and(|&alpha| alpha != 0)
-    };
-    let mut bounds: Option<[usize; 4]> = None;
-    for y in 0..height {
-        for x in 0..width {
-            if drawn(x, y) {
-                let [left, top, right, bottom] = bounds.get_or_insert([x, y, x, y]);
-                *left = (*left).min(x);
-                *top = (*top).min(y);
-                *right = (*right).max(x);
-                *bottom = (*bottom).max(y);
-            }
-        }
-    }
-    let [left, top, right, bottom] = bounds.unwrap_or([0, 0, 0, 0]);
-    if bounds.is_some() && [left, top, right + 1, bottom + 1] == [0, 0, width, height] {
-        return sprite;
-    }
-    let (cropped_width, cropped_height) = (right + 1 - left, bottom + 1 - top);
-    let mut rgba = Vec::new();
-    let mut indices = Vec::with_capacity(cropped_width * cropped_height);
-    if bounds.is_some() {
-        if !sprite.rgba.is_empty() {
-            rgba.reserve_exact(cropped_width * cropped_height * 4);
-        }
-        for y in top..=bottom {
-            let row = y * width;
-            indices.extend_from_slice(&sprite.source_indices[row + left..=row + right]);
-            if !sprite.rgba.is_empty() {
-                rgba.extend_from_slice(&sprite.rgba[(row + left) * 4..(row + right + 1) * 4]);
-            }
-        }
-    } else {
-        indices.push(0);
-        if !sprite.rgba.is_empty() {
-            rgba.extend_from_slice(&[0; 4]);
-        }
-    }
-    RenderedBridge {
-        key: sprite.key,
-        rgba,
-        source_indices: indices,
-        width: cropped_width as u32,
-        height: cropped_height as u32,
-        offset_x: sprite.offset_x + left as f32,
-        offset_y: sprite.offset_y + top as f32,
+        self.packed.is_empty()
     }
 }
 
@@ -777,10 +710,9 @@ fn pack_bridge_sprites(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     batch: &BatchRenderer,
-    sprites: &BridgeSprites,
+    sprites: BridgeSprites,
 ) -> BridgeAtlas {
-    let mut packed: Vec<Option<RenderedBridge>> =
-        sprites.packed.take().into_iter().map(Some).collect();
+    let mut packed: Vec<Option<RenderedBridge>> = sprites.packed.into_iter().map(Some).collect();
     let max_texture_dim: u32 = device.limits().max_texture_dimension_2d;
     let sizes: Vec<[u32; 2]> = packed
         .iter()
@@ -970,39 +902,6 @@ mod tests {
 
     #[cfg(feature = "wasm")]
     #[test]
-    fn a_browser_body_is_cropped_to_its_drawn_texels_on_the_same_screen_pixels() {
-        // A 4x3 canvas drawing two texels, at (1, 1) and (2, 2).
-        #[rustfmt::skip]
-        let canvas = [
-            0, 0, 0, 0,
-            0, 5, 0, 0,
-            0, 0, 7, 0,
-        ];
-        let cropped = crop_body(body("BRIDGE1", &canvas, 4, [-2.0, -17.0]));
-        assert_eq!((cropped.width, cropped.height), (2, 2));
-        assert_eq!(cropped.source_indices, [5, 0, 0, 7]);
-        assert_eq!(&cropped.rgba[..4], &[5, 5, 5, 255]);
-        assert_eq!(&cropped.rgba[12..], &[7, 7, 7, 255]);
-        // Its top-left texel lands where the canvas's (1, 1) did.
-        assert_eq!((cropped.offset_x, cropped.offset_y), (-1.0, -16.0));
-
-        // An alpha-only texel counts as drawn too (an RGBA source pixel).
-        let mut alpha_only = body("BRIDGE1", &[0, 0, 0, 0], 2, [0.0, 0.0]);
-        alpha_only.rgba[7] = 255;
-        let cropped = crop_body(alpha_only);
-        assert_eq!(
-            (cropped.width, cropped.height, cropped.offset_x),
-            (1, 1, 1.0)
-        );
-
-        // A frame drawing nothing keeps its key with one transparent texel.
-        let empty = crop_body(body("BRIDGE1", &[0; 6], 3, [4.0, 4.0]));
-        assert_eq!((empty.width, empty.height), (1, 1));
-        assert_eq!((empty.source_indices, empty.rgba), (vec![0], vec![0; 4]));
-    }
-
-    #[cfg(feature = "wasm")]
-    #[test]
     fn browser_picture_bodies_of_the_same_texels_are_packed_once_with_their_own_offsets() {
         let mut sprites = BridgeSprites::default();
         sprites.extend([
@@ -1012,7 +911,7 @@ mod tests {
             body("BRIDGEB1", &[0, 3, 0, 5], 2, [0.0, 0.0]),
         ]);
         assert!(!sprites.is_empty());
-        let packed = sprites.packed.borrow();
+        let packed = &sprites.packed;
         assert_eq!(
             packed
                 .iter()
@@ -1024,23 +923,8 @@ mod tests {
             panic!("one shared key: {:?}", sprites.shared.len());
         };
         assert_eq!((key.name.as_str(), *index), ("BRIDGE2", 0));
-        // Cropped by the column it does not draw, as BRIDGE1 is.
-        assert_eq!(*offsets, [1.0, -15.0]);
-        assert_eq!((packed[0].offset_x, packed[0].offset_y), (1.0, 0.0));
-    }
-
-    #[cfg(feature = "wasm")]
-    #[test]
-    fn a_browser_picture_shadow_stencil_keeps_its_stored_rectangle() {
-        // Its rectangle seeds the shadow's Z walk, so it is never cut.
-        let mut shadow = body("TROCK05", &[0, 0, 0, 1], 2, [-1.0, -1.0]);
-        shadow.key.kind = BridgeFrameKind::Shadow;
-        shadow.rgba.clear();
-        let mut sprites = BridgeSprites::default();
-        sprites.extend([shadow]);
-        let packed = sprites.packed.borrow();
-        assert_eq!((packed[0].width, packed[0].height), (2, 2));
-        assert_eq!((packed[0].offset_x, packed[0].offset_y), (-1.0, -1.0));
+        assert_eq!(*offsets, [0.0, -15.0]);
+        assert_eq!((packed[0].offset_x, packed[0].offset_y), (0.0, 0.0));
     }
 
     #[cfg(feature = "wasm")]
@@ -1057,7 +941,7 @@ mod tests {
         sprites.push(body("BRIDGE2", &canvas, 2, [-1.0, -16.0]));
         sprites.push(shadow);
         assert!(sprites.shared.is_empty(), "no SHP sprite borrows texels");
-        let packed = sprites.packed.borrow();
+        let packed = &sprites.packed;
         assert_eq!(packed.len(), 3);
         for body in &packed[..2] {
             assert_eq!((body.width, body.height), (2, 2), "not cropped");

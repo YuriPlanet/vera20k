@@ -1562,7 +1562,7 @@ impl ObjectType {
 
     /// `Owner=` (`+0x6CC`) as a House-type mask: `Get_Ownable @ 0x00711EC0`
     /// answers it outside `DoubleOwned=`.
-    pub(crate) fn owner_mask(&self, rules: &crate::rules::ruleset::RuleSet) -> u32 {
+    pub fn owner_mask(&self, rules: &crate::rules::ruleset::RuleSet) -> u32 {
         self.house_masks(rules).owner
     }
 

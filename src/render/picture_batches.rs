@@ -146,13 +146,15 @@ impl PictureBatch {
                 continue;
             };
             // The browser build draws a frame again from its file once the
-            // picture budget emptied its page (`sprite_atlas_budget.rs`).
+            // picture budget emptied its page (`sprite_atlas_budget.rs`), and
+            // streams none at its own resolution.
             #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
             result.redraw.push((
-                (file.file.clone(), size),
-                file.bytes.clone(),
+                (file.file, size),
+                file.bytes,
                 file.source.decl.size.map(|s| s.map(i32::unsigned_abs)),
             ));
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
             if let Some(hd) = decoded.hd_source() {
                 result.hd_sources.push(((file.file, size), hd));
             }

@@ -696,6 +696,10 @@ impl ShpPalettes {
 /// World-effect and parachute animations, registered once per match by the
 /// map-load build; refreshes reuse them instead of re-reading the rules.
 #[derive(Default)]
+#[cfg_attr(
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+    derive(Clone)
+)]
 struct EffectRegistry {
     /// Each registered name as the rules spell it and its resident frame count,
     /// including shadow companions, by upper-case name. Remaps expand through it.
@@ -727,16 +731,8 @@ impl EffectRegistry {
     /// This registry with `grown` added, for a growth's palette and remap
     /// choices before it publishes.
     fn merged(&self, grown: &EffectRegistry) -> EffectRegistry {
-        let mut merged = EffectRegistry {
-            frames: self.frames.clone(),
-            type_ids: self.type_ids.clone(),
-            deferred: HashMap::new(),
-        };
-        merged.absorb(EffectRegistry {
-            frames: grown.frames.clone(),
-            type_ids: grown.type_ids.clone(),
-            deferred: grown.deferred.clone(),
-        });
+        let mut merged = self.clone();
+        merged.absorb(grown.clone());
         merged
     }
 
@@ -947,19 +943,15 @@ impl SpriteAtlas {
             redraw,
         } = pictures;
         let max_side = device.limits().max_texture_dimension_2d;
-        // The browser build streams nothing at its own resolution: it keeps
-        // each file to draw its frames again from once the picture budget
-        // emptied their page.
-        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         for (file, source) in hd_sources {
             self.picture_stream.add_file(file, source, max_side);
         }
+        // The browser build streams nothing at its own resolution (its
+        // `hd_sources` are empty): it keeps each file to draw its frames
+        // again from once the picture budget emptied their page.
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        {
-            let _ = (hd_sources, max_side);
-            for (file, bytes, canvas) in redraw {
-                self.picture_budget.add_source(file, bytes, canvas);
-            }
+        for (file, bytes, canvas) in redraw {
+            self.picture_budget.add_source(file, bytes, canvas);
         }
         for frame in empty {
             self.picture_frames.insert(frame, None);
