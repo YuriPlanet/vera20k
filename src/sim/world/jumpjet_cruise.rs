@@ -40,7 +40,10 @@ use crate::sim::movement::jumpjet_movement::jumpjet_flight::{
     STATE_TRANSLATE,
 };
 use crate::sim::movement::jumpjet_movement::jumpjet_stop_moving;
-use crate::sim::movement::jumpjet_movement::with_owner_call;
+use crate::sim::movement::jumpjet_movement::{
+    installed_jumpjet_runtime, publish_owner_runtime, reclaim_owner_runtime,
+    reinstall_jumpjet_runtime,
+};
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::RawCellKey;
 use crate::sim::scenario_session::ScenarioSession;
@@ -194,9 +197,9 @@ impl JumpjetFlightHost for CruiseHost<'_> {
         ) {
             let context =
                 super::UninitContext::new(self.rules).with_effects(&mut self.frame_effects);
-            with_owner_call(runtime, self.sim, id, |sim| {
-                sim.discover_techno(id, player, context);
-            });
+            publish_owner_runtime(&mut self.sim.substrate.entities, id, runtime);
+            self.sim.discover_techno(id, player, context);
+            reclaim_owner_runtime(&self.sim.substrate.entities, id, runtime);
             if !self.has_installed_jumpjet() {
                 break;
             }
@@ -405,9 +408,10 @@ impl JumpjetFlightHost for CruiseHost<'_> {
         let rules = self.rules;
         let registry = Some(self.rules.overlay_registry());
         let frame_effects = &mut self.frame_effects;
-        with_owner_call(runtime, self.sim, id, |sim| {
-            sim.release_locomotor(holder, true, rules, registry, frame_effects);
-        });
+        publish_owner_runtime(&mut self.sim.substrate.entities, id, runtime);
+        self.sim
+            .release_locomotor(holder, true, rules, registry, frame_effects);
+        reclaim_owner_runtime(&self.sim.substrate.entities, id, runtime);
     }
     fn simple_deployer(&self) -> bool {
         self.object_type()
@@ -529,17 +533,17 @@ impl JumpjetFlightHost for CruiseHost<'_> {
         let id = self.stable_id;
         let rules = self.rules;
         let frame_effects = &mut self.frame_effects;
-        with_owner_call(runtime, self.sim, id, |sim| {
-            let _ = sim.assign_destination_represented(
-                id,
-                Some(crate::sim::components::NavTargetRef::cell(
-                    cell.0 as u16,
-                    cell.1 as u16,
-                )),
-                rules,
-                frame_effects,
-            );
-        });
+        publish_owner_runtime(&mut self.sim.substrate.entities, id, runtime);
+        let _ = self.sim.assign_destination_represented(
+            id,
+            Some(crate::sim::components::NavTargetRef::cell(
+                cell.0 as u16,
+                cell.1 as u16,
+            )),
+            rules,
+            frame_effects,
+        );
+        reclaim_owner_runtime(&self.sim.substrate.entities, id, runtime);
     }
     fn can_enter_cell(&self, cell: (i16, i16)) -> i32 {
         let answer = mover_can_enter(
@@ -593,26 +597,27 @@ impl JumpjetFlightHost for CruiseHost<'_> {
         let id = self.stable_id;
         let rules = self.rules;
         let frame_effects = &mut self.frame_effects;
-        with_owner_call(runtime, self.sim, id, |sim| {
-            jumpjet_stop_moving(
-                sim.playfield_bounds(),
-                sim.playfield_size_height(),
-                sim.object_placement_scope_depth(),
-                &mut sim.substrate,
-                &sim.interner,
-                &sim.terrain_objects,
-                &mut sim.scenario_rng,
-                &sim.houses,
-                sim.zone_grid.as_ref(),
-                &sim.path_grid,
-                &sim.resolved_terrain,
-                sim.overlay_grid.as_ref(),
-                sim.session.binary_frame(),
-                id,
-                rules,
-            );
-            sim.apply_locomotor_follow_ups(rules, frame_effects);
-        });
+        publish_owner_runtime(&mut self.sim.substrate.entities, id, runtime);
+        let sim = &mut *self.sim;
+        jumpjet_stop_moving(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.terrain_objects,
+            &mut sim.scenario_rng,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            sim.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
+            id,
+            rules,
+        );
+        sim.apply_locomotor_follow_ups(rules, frame_effects);
+        reclaim_owner_runtime(&self.sim.substrate.entities, id, runtime);
         runtime.phase()
     }
     fn factory_contact_notify(&mut self, runtime: &mut JumpjetRuntime) {
@@ -639,9 +644,10 @@ impl JumpjetFlightHost for CruiseHost<'_> {
         let id = self.stable_id;
         let registry = Some(self.rules.overlay_registry());
         let frame_effects = &mut self.frame_effects;
-        with_owner_call(runtime, self.sim, id, |sim| {
-            sim.jumpjet_lift_off_notify(id, rules, registry, frame_effects);
-        });
+        publish_owner_runtime(&mut self.sim.substrate.entities, id, runtime);
+        self.sim
+            .jumpjet_lift_off_notify(id, rules, registry, frame_effects);
+        reclaim_owner_runtime(&self.sim.substrate.entities, id, runtime);
     }
     fn cell_high_bridge_at(&self, cell: (i16, i16)) -> bool {
         self.terrain().is_some_and(|terrain| {
@@ -688,17 +694,18 @@ impl JumpjetFlightHost for CruiseHost<'_> {
         let rules = self.rules;
         let registry = Some(self.rules.overlay_registry());
         let frame_effects = &mut self.frame_effects;
-        let result = with_owner_call(runtime, self.sim, id, |sim| {
-            let changed = sim.per_cell_process(
-                id,
-                crate::sim::movement::PerCellReason::Arrival,
-                rules,
-                registry,
-                frame_effects,
-            )?;
-            sim.assign_null_destination(id, rules, frame_effects);
-            Ok(changed)
-        });
+        publish_owner_runtime(&mut self.sim.substrate.entities, id, runtime);
+        let result = self.sim.per_cell_process(
+            id,
+            crate::sim::movement::PerCellReason::Arrival,
+            rules,
+            registry,
+            frame_effects,
+        );
+        if result.is_ok() {
+            self.sim.assign_null_destination(id, rules, frame_effects);
+        }
+        reclaim_owner_runtime(&self.sim.substrate.entities, id, runtime);
         match result {
             Ok(changed) => self.bridge_state_changed |= changed,
             Err(error) => {
@@ -764,9 +771,11 @@ impl JumpjetFlightHost for CruiseHost<'_> {
         let frame_effects = &mut self.frame_effects;
         // Publish phase0 before the crate's synchronous receivers, then keep
         // their runtime writes. Native does not repeat the alive gate here.
-        with_owner_call(runtime, self.sim, id, |sim| {
-            let _ = sim.pickup_crate_at(id, here, rules, registry, frame_effects);
-        });
+        publish_owner_runtime(&mut self.sim.substrate.entities, id, runtime);
+        let _ = self
+            .sim
+            .pickup_crate_at(id, here, rules, registry, frame_effects);
+        reclaim_owner_runtime(&self.sim.substrate.entities, id, runtime);
         if !self.has_installed_jumpjet() {
             return;
         }
@@ -853,9 +862,9 @@ impl JumpjetFlightHost for CruiseHost<'_> {
         let id = self.stable_id;
         let registry = Some(self.rules.overlay_registry());
         let frame_effects = &mut self.frame_effects;
-        let impact = with_owner_call(runtime, self.sim, id, |sim| {
-            sim.dropped_impact(id, rules, registry, frame_effects)
-        });
+        publish_owner_runtime(&mut self.sim.substrate.entities, id, runtime);
+        let impact = self.sim.dropped_impact(id, rules, registry, frame_effects);
+        reclaim_owner_runtime(&self.sim.substrate.entities, id, runtime);
         self.bridge_state_changed |= impact.bridge_state_changed;
         impact.crash
     }
@@ -895,17 +904,17 @@ impl JumpjetFlightHost for CruiseHost<'_> {
         let id = self.stable_id;
         let registry = Some(self.rules.overlay_registry());
         let frame_effects = &mut self.frame_effects;
-        with_owner_call(runtime, self.sim, id, |sim| {
-            sim.dropped_sink(id, rules, registry, frame_effects);
-        });
+        publish_owner_runtime(&mut self.sim.substrate.entities, id, runtime);
+        self.sim.dropped_sink(id, rules, registry, frame_effects);
+        reclaim_owner_runtime(&self.sim.substrate.entities, id, runtime);
     }
     fn null_destination(&mut self, runtime: &mut JumpjetRuntime) {
         let id = self.stable_id;
         let rules = self.rules;
         let frame_effects = &mut self.frame_effects;
-        with_owner_call(runtime, self.sim, id, |sim| {
-            sim.assign_null_destination(id, rules, frame_effects);
-        });
+        publish_owner_runtime(&mut self.sim.substrate.entities, id, runtime);
+        self.sim.assign_null_destination(id, rules, frame_effects);
+        reclaim_owner_runtime(&self.sim.substrate.entities, id, runtime);
     }
     /// The Jumpjet crash state `0x0054CA90`'s clear of `+0x428`/`+0x42C`
     /// (`0x0054CFEE..0x0054CFF7`).
@@ -1092,45 +1101,59 @@ impl Simulation {
         {
             return Ok(None);
         }
-        let frame = self.session.binary_frame();
-        let trig = TrigTable::embedded();
-        let stats = self.with_jumpjet_process(stable_id, |runtime, sim| {
-            let entry_state = runtime.phase();
-            let mut host = CruiseHost {
-                sim,
-                frame,
-                trig,
-                rules,
-                frame_effects: frame_effects.reborrow(),
-                stable_id,
-                touched_down: false,
-                impact: false,
-                crash_latched: false,
-                bridge_state_changed: false,
-                per_cell_error: None,
-            };
-            let state = jumpjet_flight::process(runtime, &mut host);
-            if let Some(error) = host.per_cell_error {
-                return Err(error);
-            }
-            let ended_cruise =
-                entry_state == STATE_TRANSLATE && matches!(state, STATE_HOLD | STATE_DESCEND);
-            if host.crash_latched
-                && host.has_installed_jumpjet()
-                && host.owner_kind() == FlightOwnerKind::Infantry
-                && let Err(cause) = host.start_air_death()
-            {
-                log::debug!("infantry {stable_id} AirDeathStart: {cause}");
-            }
-            Ok(AirMovementTickStats {
-                arrivals: u32::from(host.touched_down || ended_cruise),
-                impact: host.impact,
-                touched_down: host.touched_down,
-                bridge_state_changed: host.bridge_state_changed,
-            })
-        });
-        stats.transpose()
+        let Some(mut runtime) = installed_jumpjet_runtime(&self.substrate.entities, stable_id)
+        else {
+            return Ok(None);
+        };
+        let stats = cruise_process(self, &mut runtime, stable_id, rules, frame_effects);
+        reinstall_jumpjet_runtime(&mut self.substrate.entities, stable_id, runtime);
+        stats.map(Some)
     }
+}
+
+/// One Jumpjet Process (`0x0054AEC0`) on the working copy of `stable_id`'s
+/// installed instance ([`installed_jumpjet_runtime`]).
+fn cruise_process(
+    sim: &mut Simulation,
+    runtime: &mut JumpjetRuntime,
+    stable_id: u64,
+    rules: &RuleSet,
+    frame_effects: &mut FrameEffects<'_>,
+) -> Result<AirMovementTickStats, super::FrameAdvanceError> {
+    let frame = sim.session.binary_frame();
+    let entry_state = runtime.phase();
+    let mut host = CruiseHost {
+        sim,
+        frame,
+        trig: TrigTable::embedded(),
+        rules,
+        frame_effects: frame_effects.reborrow(),
+        stable_id,
+        touched_down: false,
+        impact: false,
+        crash_latched: false,
+        bridge_state_changed: false,
+        per_cell_error: None,
+    };
+    let state = jumpjet_flight::process(runtime, &mut host);
+    if let Some(error) = host.per_cell_error {
+        return Err(error);
+    }
+    let ended_cruise =
+        entry_state == STATE_TRANSLATE && matches!(state, STATE_HOLD | STATE_DESCEND);
+    if host.crash_latched
+        && host.has_installed_jumpjet()
+        && host.owner_kind() == FlightOwnerKind::Infantry
+        && let Err(cause) = host.start_air_death()
+    {
+        log::debug!("infantry {stable_id} AirDeathStart: {cause}");
+    }
+    Ok(AirMovementTickStats {
+        arrivals: u32::from(host.touched_down || ended_cruise),
+        impact: host.impact,
+        touched_down: host.touched_down,
+        bridge_state_changed: host.bridge_state_changed,
+    })
 }
 
 #[cfg(all(test, tests_sim_world_c_o))]
@@ -1406,11 +1429,11 @@ mod tests {
     fn a_jumpjet_callback_can_remove_its_owner() {
         let mut sim = hovering_jumpjet(0x40);
         let result = sim.with_jumpjet_process(1, |runtime, sim| {
-            with_owner_call(runtime, sim, 1, |sim| {
-                sim.uninit(1);
-                sim.process_pending_delete();
-                "callback completed"
-            })
+            publish_owner_runtime(&mut sim.substrate.entities, 1, runtime);
+            sim.uninit(1);
+            sim.process_pending_delete();
+            reclaim_owner_runtime(&sim.substrate.entities, 1, runtime);
+            "callback completed"
         });
 
         assert_eq!(result, Some("callback completed"));

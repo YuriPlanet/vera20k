@@ -423,7 +423,7 @@ impl Simulation {
         // The pair scopes the entry question to the candidate Cell. When that
         // Cell is not the one the mark holds, nothing reads the unmarked
         // state, so the pair's two Recalcs only round-trip
-        // (`foot_mark_query_scope`).
+        // (`foot_mark_query_lift`, `foot_mark_query_restore`).
         let code = if coord_cell(location) == cell {
             foot_mark_remove(
                 self.playfield_bounds(),
@@ -465,31 +465,33 @@ impl Simulation {
             self.foot_mark_put(id, rules, Some(call.rules.overlay_registry()));
             code
         } else {
-            self.foot_mark_query_scope(id, rules, Some(call.rules.overlay_registry()), |sim| {
-                track_can_enter(
-                    sim.playfield_bounds(),
-                    sim.object_placement_scope_depth(),
-                    &sim.substrate.occupancy,
-                    &sim.substrate.raw_cell_occupation,
-                    &sim.substrate.entities,
-                    &sim.interner,
-                    &sim.terrain_objects,
-                    &sim.session,
-                    &sim.debug_tools,
-                    &sim.fog,
-                    &sim.house_alliances,
-                    &sim.team_script_vm,
-                    &sim.houses,
-                    sim.resolved_terrain.as_ref(),
-                    sim.overlay_grid.as_ref(),
-                    &sim.ares_firestorm,
-                    id,
-                    rules,
-                    cell,
-                    direction,
-                    height,
-                )
-            })?
+            let registry = Some(call.rules.overlay_registry());
+            let marked = self.foot_mark_query_lift(id, rules, registry);
+            let code = track_can_enter(
+                self.playfield_bounds(),
+                self.object_placement_scope_depth(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.debug_tools,
+                &self.fog,
+                &self.house_alliances,
+                &self.team_script_vm,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                &self.ares_firestorm,
+                id,
+                rules,
+                cell,
+                direction,
+                height,
+            );
+            self.foot_mark_query_restore(id, rules, registry, marked);
+            code?
         };
         let object = track_object(&self.substrate.entities, &self.interner, id, rules)?;
         let overlay = track_overlay(

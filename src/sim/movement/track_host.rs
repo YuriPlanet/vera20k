@@ -1079,10 +1079,8 @@ impl Simulation {
         if let Some(marked) = saved_marked {
             self.substrate.replace_foot_marked_byte(id, marked);
         }
-        if crossing {
-            self.foot_mark_put_observed(id, rules, registry, &mut |sim, id| {
-                observe(sim, id, TrackWorldEvent::MarkPut)
-            });
+        if crossing && self.foot_mark_put(id, rules, registry) {
+            observe(self, id, TrackWorldEvent::MarkPut);
         }
         if let Some(target) = pre_entry_cell {
             // Drive4B1999..4B1A58, after Mark(DOWN)4B1993 and before

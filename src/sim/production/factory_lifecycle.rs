@@ -1435,51 +1435,51 @@ pub(in crate::sim) fn detach_building_production(
         else {
             continue;
         };
-        sim.with_factory_building_in_limbo(building, |sim| {
-            let selection = sim
-                .interner
-                .object_type_in_category(type_id, category.object_category(), rules)
-                .filter(|object| {
-                    find_factory(
-                        &sim.substrate.entities,
-                        &sim.interner,
-                        &sim.type_tech_levels,
-                        &sim.production,
-                        &sim.session,
-                        &sim.debug_tools,
-                        &sim.houses,
-                        &sim.trigger_runtime,
-                        &sim.ext_modules,
-                        rules,
-                        owner,
-                        object,
-                        true,
-                        false,
-                        false,
-                    )
-                    .is_none()
-                })
-                .and_then(|object| {
-                    // Detach44EE9E..44EEC3 uses the held type's array index,
-                    // the producer's Factory RTTI, and literal Naval0/all0.
-                    // Keep that selector out of the broad-name Type adapter.
-                    Some(super::ProductionSelection {
-                        rtti: factory_rtti,
-                        type_index: rules.type_array_index(object.category, &object.id)?,
-                        naval: false,
-                    })
-                });
-            if let Some(selection) = selection {
-                let _ = cancel_production_for_owner(
-                    sim,
+        let prior = sim.raise_factory_building_limbo(building);
+        let selection = sim
+            .interner
+            .object_type_in_category(type_id, category.object_category(), rules)
+            .filter(|object| {
+                find_factory(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.type_tech_levels,
+                    &sim.production,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &sim.houses,
+                    &sim.trigger_runtime,
+                    &sim.ext_modules,
                     rules,
                     owner,
-                    ProductionCancellation::Selected(selection),
+                    object,
+                    true,
                     false,
-                    effects,
-                );
-            }
-        });
+                    false,
+                )
+                .is_none()
+            })
+            .and_then(|object| {
+                // Detach44EE9E..44EEC3 uses the held type's array index,
+                // the producer's Factory RTTI, and literal Naval0/all0.
+                // Keep that selector out of the broad-name Type adapter.
+                Some(super::ProductionSelection {
+                    rtti: factory_rtti,
+                    type_index: rules.type_array_index(object.category, &object.id)?,
+                    naval: false,
+                })
+            });
+        if let Some(selection) = selection {
+            let _ = cancel_production_for_owner(
+                sim,
+                rules,
+                owner,
+                ProductionCancellation::Selected(selection),
+                false,
+                effects,
+            );
+        }
+        sim.restore_factory_building_limbo(building, prior);
     }
 }
 

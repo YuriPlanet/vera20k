@@ -1302,14 +1302,23 @@ impl Simulation {
         // visits find their types through handles (VERA-only, answers
         // unchanged).
         self.interner.cover_types(rules);
-        let walked = self.try_for_each_live_object::<super::FrameAdvanceError>(|sim, stable_id| {
+        // A failed visit stops the pass before the next object; the writes
+        // of the visits before it remain (this is not a rollback).
+        let mut walked = Ok(());
+        let mut walk = super::sim_object_admission::LiveObjectWalk::default();
+        while let Some(stable_id) = self.next_live_object(&mut walk) {
+            #[cfg(any(test, feature = "test-support"))]
+            let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
             // The slot's visit, and everything it calls, draws from its
             // object's own stream (`world::turn_streams`).
-            enter_turn_stream(&mut sim.scenario_rng, *sim.turn_streams, stable_id);
-            let visited = visit_live_object(sim, stable_id, rules, &mut object_ctx, &mut outcome);
-            leave_turn_stream(&mut sim.scenario_rng, *sim.turn_streams, stable_id);
-            visited
-        });
+            enter_turn_stream(&mut self.scenario_rng, *self.turn_streams, stable_id);
+            let visited = visit_live_object(self, stable_id, rules, &mut object_ctx, &mut outcome);
+            leave_turn_stream(&mut self.scenario_rng, *self.turn_streams, stable_id);
+            if let Err(error) = visited {
+                walked = Err(error);
+                break;
+            }
+        }
         self.fog.settle_plane_writes();
         self.reveal_viewers.end();
         self.civilian_house_memo.end();

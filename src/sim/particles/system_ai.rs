@@ -261,60 +261,57 @@ pub(super) fn move_in_place(
     true
 }
 
-/// The Move and destroy walk AI_Smoke (`0x0062EDE0`) and AI_Gas
-/// (`0x0062E6D0`) end with: over the first `count` children, last first, an
-/// unmarked child takes [`move_dispatch`] and a marked one `destroy`, which
-/// adds its successors, takes it out of the system and retires it. Children
-/// added during the walk wait for the next visit.
+/// One step of the Move and destroy walk AI_Smoke (`0x0062EDE0`) and AI_Gas
+/// (`0x0062E6D0`) end with: over the first `count` children, last first
+/// (`index` starts at `count`), an unmarked child takes [`move_dispatch`],
+/// and the step answers the next marked one for its caller to destroy: add
+/// its successors, take it out of the system and retire it. `None` ends the
+/// walk. Children added during the walk wait for the next visit.
 ///
 /// VERA-only, results unchanged: the system is found once for each run of
 /// unmarked children, which move where they are stored. A marked child, and
 /// an unmarked Fire one, takes a copy, and the system is found again after
 /// it.
-pub(super) fn move_or_destroy_children(
+pub(super) fn next_marked_child(
     sim: &mut Simulation,
     rules: &RuleSet,
     system: u64,
-    count: usize,
-    mut destroy: impl FnMut(&mut Simulation, &super::Particle),
-) {
+    index: &mut usize,
+) -> Option<super::Particle> {
     let frame = sim.session.binary_frame();
-    let mut index = count;
-    while index > 0 {
-        let Some(sys) = sim.substrate.particle_systems.get_mut(system) else {
-            return;
-        };
+    while *index > 0 {
+        let sys = sim.substrate.particle_systems.get_mut(system)?;
         let terrain = sim.resolved_terrain.as_ref();
-        while index > 0
-            && let Some(p) = sys.particles.get_mut(index - 1)
+        while *index > 0
+            && let Some(p) = sys.particles.get_mut(*index - 1)
         {
             if p.marked_for_deletion || !move_in_place(p, rules, frame, terrain) {
                 break;
             }
-            index -= 1;
+            *index -= 1;
         }
-        if index == 0 {
-            return;
+        if *index == 0 {
+            return None;
         }
-        index -= 1;
-        let Some(mut p) = sys.particles.get(index).cloned() else {
+        *index -= 1;
+        let Some(mut p) = sys.particles.get(*index).cloned() else {
             continue;
         };
         if p.marked_for_deletion {
-            destroy(sim, &p);
-        } else {
-            move_dispatch(
-                &mut p,
-                sim.resolved_terrain.as_ref(),
-                &sim.shared_cell_dummy,
-                sim.session.binary_frame(),
-                rules,
-            );
-            sim.substrate
-                .particle_systems
-                .commit_particle_tick(system, index, p);
+            return Some(p);
         }
+        move_dispatch(
+            &mut p,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.session.binary_frame(),
+            rules,
+        );
+        sim.substrate
+            .particle_systems
+            .commit_particle_tick(system, *index, p);
     }
+    None
 }
 
 /// Dispatch one particle-system object at its current LogicVector slot.

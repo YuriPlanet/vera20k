@@ -193,7 +193,8 @@ pub(super) fn tick_system(
     else {
         return;
     };
-    super::system_ai::move_or_destroy_children(sim, rules, system, count, |sim, p| {
+    let mut index = count;
+    while let Some(p) = super::system_ai::next_marked_child(sim, rules, system, &mut index) {
         let pt = rules.particle_type(p.type_id);
         if let Some(next) = pt.next_particle {
             let coords = offset(p.coords, pt.next_particle_offset);
@@ -227,7 +228,7 @@ pub(super) fn tick_system(
         if let Some(parent) = parent {
             sim.retire_particle(parent, rules);
         }
-    });
+    }
 }
 
 /// Complete Gas body; the dispatcher separately owns its word-EC tail.

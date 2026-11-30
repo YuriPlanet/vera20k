@@ -368,16 +368,16 @@ impl Simulation {
         let spy = object.infiltration_rules();
         let mut arms = AresInfiltrationArms::default();
         let frame = self.session.binary_frame();
-        let spy_sat = |sim: &Self| {
-            sim.houses
+        let spy_sat = |houses: &Houses| {
+            houses
                 .get(&owner)
                 .is_some_and(|house| house.spy_sat_active())
         };
         if spy.reset_radar {
-            if !spy_sat(self) {
+            if !spy_sat(&self.houses) {
                 self.reset_shroud_for_owner(owner, rules);
             }
-            arms.radar_reset = Some(spy_sat(self));
+            arms.radar_reset = Some(spy_sat(&self.houses));
         }
         if spy.power_outage_duration > 0 {
             self.power_states

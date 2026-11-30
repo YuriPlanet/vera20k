@@ -236,7 +236,8 @@ pub(super) fn ares_launch(
         if width < 0.0 {
             // 10075024..100750CB uses the shared Reset/Next allocated-cell
             // cursor, so discoveries may affect its next step.
-            sim.for_each_allocated_map_cell(&mut context, |sim, cell, context| {
+            let mut cells = sim.allocated_map_cells(&context);
+            while let Some(cell) = sim.next_allocated_map_cell_of(&mut cells, &context) {
                 ares_reveal_cell(
                     sim.object_placement_scope_depth(),
                     &sim.substrate.occupancy,
@@ -251,13 +252,13 @@ pub(super) fn ares_launch(
                     &mut sim.power_states,
                     &sim.trigger_runtime,
                     cell,
-                    context,
+                    &mut context,
                     size,
                     excluded,
                     &viewers,
                     final_pass,
                 );
-            });
+            }
         } else {
             let (cx, cy) = (i32::from(center.0), i32::from(center.1));
             // 10074E40: a positive truncated width and height form a

@@ -470,7 +470,7 @@ pub(crate) fn spawn_particle_system(
     // Original62DC50 calls Abstract410230 -> Scenario68BCB0 before
     // registration. The native numeric identity is not the Rust handle.
     // Executed constructor/CRC: procedural_drawing_oracle/electric_bolt.
-    // A presentation system takes its own ([`Simulation::present_particles`]).
+    // A presentation system takes its own ([`Simulation::begin_presenting_particles`]).
     let (native_unique_id, stable_id) =
         next_particle_identity(&mut *substrate, &mut *native_unique_ids_slot);
     // 62DD90..62DE14: a supplied target provides GetCoords; a Cell on
@@ -598,7 +598,7 @@ impl Simulation {
     /// Display and gives it and each of its particles a unique id, announces
     /// each particle's end to the pointer-expiry listeners and draws their
     /// AI from the Scenario stream. A presentation system does none of it
-    /// ([`Self::present_particles`]), which changes the unique ids later
+    /// ([`Self::begin_presenting_particles`]), which changes the unique ids later
     /// objects take, the Scenario draws and the state hash and sync checksum
     /// with them. It runs in each frame but outside the lockstep state: no
     /// save keeps it, so after a load a damaged object has no smoke until a
@@ -617,27 +617,27 @@ impl Simulation {
         if effect_anims_presented(&self.effect_anims)
             && rules.particle_system_presentation_only(type_id)
         {
-            self.present_particles(|sim| {
-                spawn_particle_system(
-                    &mut sim.substrate,
-                    &sim.interner,
-                    &mut sim.terrain_objects,
-                    &mut sim.native_unique_ids,
-                    &mut sim.lifecycle_test_events,
-                    &mut sim.projectiles,
-                    &mut sim.waves,
-                    sim.resolved_terrain.as_ref(),
-                    sim.smudge_grid.as_ref(),
-                    &mut sim.alpha_shapes,
-                    type_id,
-                    coords,
-                    target,
-                    owner_entity,
-                    target_coords,
-                    owner_house,
-                    rules,
-                );
-            });
+            let presentation = self.begin_presenting_particles();
+            spawn_particle_system(
+                &mut self.substrate,
+                &self.interner,
+                &mut self.terrain_objects,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                self.resolved_terrain.as_ref(),
+                self.smudge_grid.as_ref(),
+                &mut self.alpha_shapes,
+                type_id,
+                coords,
+                target,
+                owner_entity,
+                target_coords,
+                owner_house,
+                rules,
+            );
+            self.end_presenting_particles(presentation);
         } else {
             spawn_particle_system(
                 &mut self.substrate,
@@ -661,25 +661,43 @@ impl Simulation {
         }
     }
 
-    /// Run `work` as the presentation particles' world: the systems and
-    /// particles it makes take presentation ids, unique ids and no Logic or
-    /// Display slot ([`Self::next_particle_identity`]), its draws take their
-    /// own stream ([`Self::particle_rng`]), and its cell lookups stamp a copy
-    /// of the shared dummy cell only it sees (`SharedCellDummy::detached`).
-    /// Nothing it does reaches the simulation; it only reads it.
-    pub(crate) fn present_particles<R>(&mut self, work: impl FnOnce(&mut Self) -> R) -> R {
+    /// Begin making presentation particles, until
+    /// [`Self::end_presenting_particles`]: the systems and particles made
+    /// meanwhile take presentation ids, unique ids and no Logic or Display
+    /// slot ([`next_particle_identity`]), their draws take their own stream
+    /// ([`particle_rng`]), and their cell lookups stamp a copy of the shared
+    /// dummy cell only they see (`SharedCellDummy::detach`). Nothing they do
+    /// reaches the simulation; they only read it.
+    pub(crate) fn begin_presenting_particles(&mut self) -> ParticlePresentation {
         let dummy =
             effective_shared_cell_dummy(self.resolved_terrain.as_ref(), &self.shared_cell_dummy);
         let outer = self.substrate.particle_systems.set_presenting(true);
-        let result = dummy.detached(|| work(self));
-        self.substrate.particle_systems.set_presenting(outer);
-        result
+        ParticlePresentation {
+            outer,
+            dummy: dummy.detach(),
+        }
     }
+
+    /// End [`Self::begin_presenting_particles`]: the dummy cell's shared
+    /// word and the store's presenting state are as they were before.
+    pub(crate) fn end_presenting_particles(&mut self, presentation: ParticlePresentation) {
+        let ParticlePresentation { outer, dummy } = presentation;
+        drop(dummy);
+        self.substrate.particle_systems.set_presenting(outer);
+    }
+}
+
+/// An open [`Simulation::begin_presenting_particles`].
+#[must_use = "end it with Simulation::end_presenting_particles"]
+pub(crate) struct ParticlePresentation {
+    /// The store's presenting state before it began.
+    outer: bool,
+    dummy: crate::map::resolved_terrain::DetachedRun,
 }
 
 /// A new particle's or system's unique id (Abstract410230 ->
 /// Scenario68BCB0) and stable id, or while presentation particles are
-/// made ([`Self::present_particles`]) a presentation pair, which leaves the
+/// made ([`Simulation::begin_presenting_particles`]) a presentation pair, which leaves the
 /// shared counters as they were.
 pub(crate) fn next_particle_identity(
     substrate: &mut ObjectSubstrate,
@@ -716,16 +734,16 @@ impl Simulation {
     pub(crate) fn advance_presented_particle_systems(&mut self, rules: &RuleSet) {
         let walk = self.substrate.particle_systems.take_presented_walk();
         if !walk.is_empty() {
-            self.present_particles(|sim| {
-                for &id in &walk {
-                    super::system_ai::tick_particle_system(
-                        sim,
-                        rules,
-                        id,
-                        crate::sim::world::UninitContext::new(rules),
-                    );
-                }
-            });
+            let presentation = self.begin_presenting_particles();
+            for &id in &walk {
+                super::system_ai::tick_particle_system(
+                    self,
+                    rules,
+                    id,
+                    crate::sim::world::UninitContext::new(rules),
+                );
+            }
+            self.end_presenting_particles(presentation);
         }
         self.substrate.particle_systems.return_presented_walk(walk);
     }
@@ -917,35 +935,35 @@ impl Simulation {
                 .iter()
                 .all(|&kind| rules.particle_system_presentation_only(kind))
         {
-            self.present_particles(|sim| {
-                let selected =
-                    particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng)
-                        .next_range_u32_inclusive(0, system_types.len().saturating_sub(1) as u32)
-                        as usize;
-                if let Some(system) = spawn_particle_system(
-                    &mut sim.substrate,
-                    &sim.interner,
-                    &mut sim.terrain_objects,
-                    &mut sim.native_unique_ids,
-                    &mut sim.lifecycle_test_events,
-                    &mut sim.projectiles,
-                    &mut sim.waves,
-                    sim.resolved_terrain.as_ref(),
-                    sim.smudge_grid.as_ref(),
-                    &mut sim.alpha_shapes,
-                    system_types[selected],
-                    coords,
-                    None,
-                    Some(owner_entity),
-                    IVec3::ZERO,
-                    None,
-                    rules,
-                ) {
-                    sim.substrate
-                        .particle_systems
-                        .link_presented_damage_smoke(owner_entity, system);
-                }
-            });
+            let presentation = self.begin_presenting_particles();
+            let selected =
+                particle_rng(&mut self.substrate.particle_systems, &mut self.scenario_rng)
+                    .next_range_u32_inclusive(0, system_types.len().saturating_sub(1) as u32)
+                    as usize;
+            if let Some(system) = spawn_particle_system(
+                &mut self.substrate,
+                &self.interner,
+                &mut self.terrain_objects,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                self.resolved_terrain.as_ref(),
+                self.smudge_grid.as_ref(),
+                &mut self.alpha_shapes,
+                system_types[selected],
+                coords,
+                None,
+                Some(owner_entity),
+                IVec3::ZERO,
+                None,
+                rules,
+            ) {
+                self.substrate
+                    .particle_systems
+                    .link_presented_damage_smoke(owner_entity, system);
+            }
+            self.end_presenting_particles(presentation);
             return;
         }
         let selected = self

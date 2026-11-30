@@ -962,17 +962,15 @@ pub(crate) fn visit_without_target(
     rules: &RuleSet,
     effects: &mut FrameEffects<'_>,
 ) -> bool {
-    let holds_target = |world: &Simulation, id: u64| {
-        world
-            .substrate
-            .entities
+    let holds_target = |entities: &EntityStore, id: u64| {
+        entities
             .get(id)
             .is_some_and(|actor| shot_target(actor, None).is_some())
     };
     match *visit {
         FireVisit::UnitTarget(id) => {
             if unit_fire_visit_admitted(&world.substrate.entities, id) {
-                if holds_target(world, id) {
+                if holds_target(&world.substrate.entities, id) {
                     return false;
                 }
                 unit_fire_tail(world, id, None, None, rules, effects);
@@ -980,7 +978,7 @@ pub(crate) fn visit_without_target(
             true
         }
         FireVisit::InfantryTarget(id) => {
-            if holds_target(world, id) {
+            if holds_target(&world.substrate.entities, id) {
                 return false;
             }
             infantry_fire_without_target(&mut world.substrate.entities, id);

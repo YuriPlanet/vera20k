@@ -76,28 +76,23 @@ impl Simulation {
     }
 
     /// BuildingDetach44EE7F/44EEC8 temporarily excludes only this building
-    /// while the held type queries FindFactory and HouseAbandon runs. Restore
-    /// the old byte after synchronous callbacks; no stored producer binding.
-    pub(crate) fn with_factory_building_in_limbo<R>(
-        &mut self,
-        stable_id: u64,
-        callback: impl FnOnce(&mut Self) -> R,
-    ) -> R {
-        let prior = self
-            .substrate
-            .entities
-            .get(stable_id)
-            .map(|entity| entity.lifecycle.in_limbo);
-        if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
-            entity.lifecycle.in_limbo = true;
-        }
-        let result = callback(self);
+    /// while the held type queries FindFactory and HouseAbandon runs: raise
+    /// its InLimbo byte, answering the old one, which
+    /// [`Self::restore_factory_building_limbo`] puts back after the
+    /// synchronous callbacks. No stored producer binding.
+    pub(crate) fn raise_factory_building_limbo(&mut self, stable_id: u64) -> Option<bool> {
+        let entity = self.substrate.entities.get_mut(stable_id)?;
+        Some(std::mem::replace(&mut entity.lifecycle.in_limbo, true))
+    }
+
+    /// The end of [`Self::raise_factory_building_limbo`]: the building, if
+    /// it still exists, gets back the byte it had.
+    pub(crate) fn restore_factory_building_limbo(&mut self, stable_id: u64, prior: Option<bool>) {
         if let Some(prior) = prior
             && let Some(entity) = self.substrate.entities.get_mut(stable_id)
         {
             entity.lifecycle.in_limbo = prior;
         }
-        result
     }
 
     pub(super) fn object_conceal_with_context(

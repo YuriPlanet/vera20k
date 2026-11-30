@@ -775,41 +775,57 @@ impl Simulation {
             self.playfield_size_height(),
             self.resolved_terrain.as_ref(),
         );
-        self.ares_increase_tiberium_cells(rules, |sim, placed| {
-            for (slot, bales) in removed.into_iter().enumerate() {
-                for _ in 0..bales.max(0) {
-                    let distance = sim.scenario_rng.next_range_i32_inclusive(256, 768);
-                    let (x, y) = crate::sim::combat::inviso_scatter::random_direction_coord(
-                        grid,
-                        &mut sim.scenario_rng,
-                        location.x,
-                        location.y,
-                        distance,
-                        crate::sim::combat::inviso_scatter::RandomDirectionSnap::CellCenter,
-                    );
-                    let cell = (
-                        crate::util::lepton::lepton_to_cell(x)
-                            .try_into()
-                            .unwrap_or(u16::MAX),
-                        crate::util::lepton::lepton_to_cell(y)
-                            .try_into()
-                            .unwrap_or(u16::MAX),
-                    );
-                    placed.extend(
-                        crate::sim::tiberium::place_tiberium(
-                            sim,
-                            rules,
-                            rules.overlay_registry(),
-                            cell,
-                            TiberiumTypeId(slot as u8),
-                            1,
-                        )?
-                        .map(|placement| placement.cell()),
-                    );
-                }
+        if !self.ares_tiberium_batch_ready() {
+            return;
+        }
+        let mut placed = Vec::new();
+        let result = self.ares_refinery_spill_cells(removed, grid, location, rules, &mut placed);
+        self.finish_ares_tiberium_batch(rules, &placed, result);
+    }
+
+    /// [`Self::ares_destroy_refinery_storage`]'s placements: one tiberium of
+    /// its slot per `removed` unit.
+    fn ares_refinery_spill_cells(
+        &mut self,
+        removed: [i32; STORAGE_SLOTS],
+        grid: crate::map::cell_index::CellGrid,
+        location: crate::sim::components::DriveCoord,
+        rules: &RuleSet,
+        placed: &mut Vec<(u16, u16)>,
+    ) -> Result<(), crate::sim::crates::RuntimeOverlayError> {
+        for (slot, bales) in removed.into_iter().enumerate() {
+            for _ in 0..bales.max(0) {
+                let distance = self.scenario_rng.next_range_i32_inclusive(256, 768);
+                let (x, y) = crate::sim::combat::inviso_scatter::random_direction_coord(
+                    grid,
+                    &mut self.scenario_rng,
+                    location.x,
+                    location.y,
+                    distance,
+                    crate::sim::combat::inviso_scatter::RandomDirectionSnap::CellCenter,
+                );
+                let cell = (
+                    crate::util::lepton::lepton_to_cell(x)
+                        .try_into()
+                        .unwrap_or(u16::MAX),
+                    crate::util::lepton::lepton_to_cell(y)
+                        .try_into()
+                        .unwrap_or(u16::MAX),
+                );
+                placed.extend(
+                    crate::sim::tiberium::place_tiberium(
+                        self,
+                        rules,
+                        rules.overlay_registry(),
+                        cell,
+                        TiberiumTypeId(slot as u8),
+                        1,
+                    )?
+                    .map(|placement| placement.cell()),
+                );
             }
-            Ok(())
-        });
+        }
+        Ok(())
     }
 }
 

@@ -987,7 +987,7 @@ struct PresentedSystems {
     /// expiry reaches it ([`ParticleSystemStore::presented_pointer_expired`]).
     names: BTreeSet<(u64, u64)>,
     /// Set while presentation particles are made or run
-    /// ([`Simulation::present_particles`]).
+    /// ([`Simulation::begin_presenting_particles`]).
     running: bool,
     /// The systems a frame's walk visits, lent by [`ParticleSystemStore::take_presented_walk`].
     walk: Vec<u64>,
@@ -1221,13 +1221,13 @@ impl ParticleSystemStore {
     }
 
     /// Whether presentation particles are being made or run
-    /// ([`Simulation::present_particles`]).
+    /// ([`Simulation::begin_presenting_particles`]).
     pub(crate) fn presenting(&self) -> bool {
         self.presented.running
     }
 
     /// Start or end a run of presentation particles, answering whether one
-    /// was already going ([`Simulation::present_particles`]).
+    /// was already going ([`Simulation::begin_presenting_particles`]).
     pub(crate) fn set_presenting(&mut self, running: bool) -> bool {
         std::mem::replace(&mut self.presented.running, running)
     }
