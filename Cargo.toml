@@ -58,7 +58,7 @@ render-a-r = [
     "render::o", "render::p", "render::q", "render::r",
 ]
 render-s-z = ["render"]
-root = ["i18n", "web", "entry", "architecture_guards", "browser_"]
+root = ["i18n", "web", "entry", "architecture_guards", "browser_", "touch_hud"]
 ui = ["ui"]
 
 [features]

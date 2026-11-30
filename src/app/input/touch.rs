@@ -82,18 +82,27 @@ pub(crate) struct TouchOutput {
     /// this much so the map follows the fingers. The caller divides by the
     /// current zoom to reach world pixels. `None` outside a two-finger pan.
     pub pan: Option<(f32, f32)>,
+    /// Android HUD scale change around the two-finger centroid.
+    #[cfg(target_os = "android")]
+    pub pinch: Option<f32>,
     /// The touch HUD's long press, the finger resting where it landed: the
     /// caller shows what is under it or starts the select box there
     /// ([`TouchMouseMapper::begin_held_box`]). Never without the HUD.
     #[cfg_attr(
-        not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
-        expect(dead_code, reason = "only the browser touch HUD reads it")
+        not(any(
+            target_os = "android",
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        )),
+        expect(dead_code, reason = "only the touch HUD reads it")
     )]
     pub held: bool,
     /// The touch HUD's tap: a lone finger's quick release that clicked.
     #[cfg_attr(
-        not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
-        expect(dead_code, reason = "only the browser touch HUD reads it")
+        not(any(
+            target_os = "android",
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        )),
+        expect(dead_code, reason = "only the touch HUD reads it")
     )]
     pub tapped: bool,
 }
@@ -122,7 +131,11 @@ enum Gesture {
     /// A synthesized left-button drag: the select box, or a slider/list drag.
     Drag,
     /// Two-finger camera pan; `last` is the previous centroid.
-    Pan { last: PhysicalPosition<f64> },
+    Pan {
+        last: PhysicalPosition<f64>,
+        #[cfg(target_os = "android")]
+        span: f64,
+    },
     /// The touch HUD's long press, waiting for the caller: it shows what is
     /// under the finger, or turns the press into the select box.
     Held,
@@ -171,8 +184,11 @@ impl TouchMouseMapper {
     /// Whether the next touch plays the browser touch HUD's gestures; the
     /// caller sets it as that finger lands.
     #[cfg_attr(
-        not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
-        expect(dead_code, reason = "only the browser touch HUD sets it")
+        not(any(
+            target_os = "android",
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        )),
+        expect(dead_code, reason = "only the touch HUD sets it")
     )]
     pub(crate) fn set_touch_hud(&mut self, hud: bool) {
         self.hud = hud;
@@ -182,8 +198,11 @@ impl TouchMouseMapper {
     /// where the finger landed: press the left button there, as a drag does.
     /// Anything else ends the press ([`Self::end_held`]).
     #[cfg_attr(
-        not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
-        expect(dead_code, reason = "only the browser touch HUD sets it")
+        not(any(
+            target_os = "android",
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        )),
+        expect(dead_code, reason = "only the touch HUD sets it")
     )]
     pub(crate) fn begin_held_box(&mut self, device_id: DeviceId) -> TouchSynthetics {
         if self.gesture != Gesture::Held {
@@ -206,8 +225,11 @@ impl TouchMouseMapper {
     /// where the finger landed once the press is long enough, as
     /// [`TouchOutput::held`] does.
     #[cfg_attr(
-        not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
-        expect(dead_code, reason = "only the browser touch HUD sets it")
+        not(any(
+            target_os = "android",
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        )),
+        expect(dead_code, reason = "only the touch HUD sets it")
     )]
     pub(crate) fn poll_held(&mut self, now: Instant) -> Option<PhysicalPosition<f64>> {
         let due = self.hud
@@ -226,8 +248,11 @@ impl TouchMouseMapper {
     /// The touch HUD's long press was answered otherwise: the rest of the
     /// touch does nothing.
     #[cfg_attr(
-        not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
-        expect(dead_code, reason = "only the browser touch HUD sets it")
+        not(any(
+            target_os = "android",
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        )),
+        expect(dead_code, reason = "only the touch HUD sets it")
     )]
     pub(crate) fn end_held(&mut self) {
         if self.gesture == Gesture::Held {
@@ -338,6 +363,15 @@ impl TouchMouseMapper {
         PhysicalPosition::new(sum.0 / count, sum.1 / count)
     }
 
+    #[cfg(target_os = "android")]
+    fn finger_span(&self) -> f64 {
+        let mut pair = self.fingers.iter().flatten();
+        match (pair.next(), pair.next()) {
+            (Some(a), Some(b)) => distance(a.pos, b.pos),
+            _ => 0.0,
+        }
+    }
+
     /// Put the oldest surviving finger back into the pending state, so a drag
     /// can continue naturally after a multi-finger gesture ends. The excluded
     /// finger is the one being lifted and may still be in the table.
@@ -407,7 +441,11 @@ impl TouchMouseMapper {
                 Gesture::Pending | Gesture::Pan { .. } | Gesture::Held | Gesture::Done => None,
             };
             let centroid = self.centroid();
-            self.gesture = Gesture::Pan { last: centroid };
+            self.gesture = Gesture::Pan {
+                last: centroid,
+                #[cfg(target_os = "android")]
+                span: self.finger_span(),
+            };
             [
                 release,
                 Some(Self::cursor_at(touch.device_id, centroid)),
@@ -471,12 +509,30 @@ impl TouchMouseMapper {
             Gesture::Drag => TouchOutput::events([Some(Self::cursor_moved(touch)), None, None]),
             // The camera follows the fingers: the map moves with the hand, so
             // the camera moves against it.
-            Gesture::Pan { last } => {
+            Gesture::Pan {
+                last,
+                #[cfg(target_os = "android")]
+                span,
+            } => {
                 let centroid = self.centroid();
-                self.gesture = Gesture::Pan { last: centroid };
+                #[cfg(target_os = "android")]
+                let current_span = self.finger_span();
+                #[cfg(target_os = "android")]
+                let (span, pinch) = if self.hud {
+                    zoom::pinch_step(span, current_span, scale)
+                } else {
+                    (current_span, None)
+                };
+                self.gesture = Gesture::Pan {
+                    last: centroid,
+                    #[cfg(target_os = "android")]
+                    span,
+                };
                 TouchOutput {
                     events: [Some(Self::cursor_at(touch.device_id, centroid)), None, None],
                     pan: Some(((last.x - centroid.x) as f32, (last.y - centroid.y) as f32)),
+                    #[cfg(target_os = "android")]
+                    pinch,
                     ..TouchOutput::default()
                 }
             }
@@ -609,6 +665,9 @@ fn drag_threshold(scale: f64) -> f64 {
 fn distance(a: PhysicalPosition<f64>, b: PhysicalPosition<f64>) -> f64 {
     (a.x - b.x).hypot(a.y - b.y)
 }
+
+#[cfg(any(target_os = "android", all(test, tests_app_input_d_z)))]
+mod zoom;
 
 #[cfg(all(test, tests_app_input_d_z))]
 mod tests {

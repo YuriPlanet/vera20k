@@ -176,6 +176,8 @@ pub(super) fn controls(
                 Check::CustomEndGameBanner,
                 Check::CustomEndGameScore,
                 Check::CustomEndGameMovie,
+                #[cfg(target_os = "android")]
+                Check::TouchControls,
             ]
             .into_iter()
             .enumerate()

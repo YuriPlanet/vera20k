@@ -1000,6 +1000,10 @@ pub(crate) enum LauncherCheckboxId {
     Ra2Mode,
     /// The wheel changes battle view distance.
     MouseWheelZoom,
+    /// Android's battles play with touch buttons in place of the sidebar and
+    /// the command bar, from the next battle (`[VERA] TouchControls=`).
+    #[cfg(target_os = "android")]
+    TouchControls,
     /// Alternative controls: left selects, right commands.
     RightClickOrders,
     /// In Place Beacon mode a left click on the radar places the beacon there.
@@ -1251,6 +1255,8 @@ pub(crate) const ROWS: &[Row] = {
         row!(Controls, Checkbox(RightClickOrders), "RightClickOrders"),
         row!(Controls, Checkbox(MinimapBeacons), "MinimapBeacons"),
         row!(Controls, Checkbox(MouseWheelZoom), "MouseWheelZoom"),
+        #[cfg(target_os = "android")]
+        row!(Controls, Checkbox(TouchControls), "TouchControls"),
         row!(Controls, Checkbox(LockCursor), "LockCursor"),
         row!(General, List(Language), "Language"),
         // VERA's HD art switch; Display is full at 640x480.
@@ -1479,6 +1485,8 @@ impl Default for LauncherOptionsValues {
             C::RenderInterpolation,
             C::HdMapPreviews,
             C::CommanderFeedback,
+            #[cfg(target_os = "android")]
+            C::TouchControls,
         ] {
             checks[on as usize] = true;
         }

@@ -432,8 +432,9 @@ touchpad translation.
 
 ## Touch chat
 
-The in-match chat opens with a long press on the message lane (the touch mapper's
-own right click) and sends with a tap on the lane. Text itself comes from the
+With [Touch Controls](#touch-controls) on, tap **Chat**, type a line and tap
+**Send**. With them off, a long press on the message lane opens its edit and a
+tap on the lane sends. That edit's text comes from the
 platform input method through `util::android_ime`: winit 0.30's Android backend
 delivers no `WindowEvent::Ime`, so the bridge reads the platform's text state each
 frame, seeds it from the focused edit and hands its changes to that screen's own
@@ -520,7 +521,7 @@ panel uses the shell scale plus the same insets so one panel reads the same size
 in both places. Everywhere else the hooks stay uninstalled and the insets are
 zero.
 
-A long press elsewhere on the battlefield is the touch mapper's right click
+With Touch Controls off, a long press elsewhere on the battlefield is the touch mapper's right click
 (`app::input::touch`, 400 ms), so it cancels whatever a right click cancels —
 including a pending placement. Over the message lane the long press opens the
 chat instead, and in an offline skirmish it opens it as the `ChatTarget::Skirmish`
@@ -539,7 +540,8 @@ Residuals:
   in, white, no prefix, gone after ten seconds) and spends `[Android]
   ChatHint=no` the way `[Intro] Play` is spent (`app::persistence::chat_hint`,
   per profile). One attempt per match, then an hour's backoff
-  (`match_state.input.chat_hint_due`); offline matches never trigger it, and
+  (`match_state.input.chat_hint_due`); offline matches and matches played with
+  Touch Controls (which have a Chat button) never trigger it, and
   later matches stay silent until a fresh install. The key is translated in
   every shipped language file.
 - The soft keyboard is not kept out of the way. On a phone it covers the online
@@ -554,6 +556,44 @@ Residuals:
   for a password field, not the app's editor info, so it stays as it is; if
   another input method shows a full-width secure keyboard on the tablet, this
   residual can be dropped.
+
+## Touch Controls
+
+The Options page's **Touch Controls** box (`[VERA] TouchControls=` in
+`VERA.INI`, on by default; Controls page, or the VERA20k list under
+Extensions) plays battles with touch buttons in place of the sidebar and the
+command bar. The game reads the box as each battle begins
+(`loading::transitions::install_world_presentation` calls
+`touch_hud::set_enabled`), so a change made during a battle applies from the
+next one. Off, battles keep the original sidebar and command bar and the
+touch mapper above. The overlay is `TouchHud.kt` over the activity; what it
+shows and what its buttons do is the browser's touch HUD (`app::mobile_hud`,
+[wasm.md](wasm.md#touch-hud-experiment)).
+
+With it on, the battlefield fills the window and the radar floats in the
+corner. Tap **Build** to open or close the production drawer. Tap a card to
+queue it, or hold it to pause or cancel as you would with a right click. When a
+building or superweapon is ready, tap the desired spot and then **Confirm**.
+
+Drag one finger across the battlefield to box-select, double-tap one of your
+units to select the visible units of its type, or hold a unit to inspect it.
+Drag two fingers to move the map and pinch to zoom; the pinch zooms whether or
+not Mouse Wheel Zoom is on. The stick in the lower left also moves the camera
+without changing the selection. Open **Teams**: hold a team number to assign
+the current selection, then tap to recall it.
+
+**Orders** offers attack move, force fire and the other keyboard orders;
+hold attack move or force fire to leave it armed. Tap **Base** or **Alert**
+to centre the map. The touch controls step aside for the in-game menu, and
+mouse and stylus still keep their existing battlefield input.
+
+Residuals:
+
+- The command bar's beacon, planning mode and cheer buttons have no touch
+  button: with Touch Controls on they need a keyboard.
+- While a finger holds the camera stick, a second finger on the battlefield
+  does nothing: the window gives a touch to the view its first finger landed
+  on, so that a pinch keeps both fingers.
 
 ## Windows local-build gotchas
 

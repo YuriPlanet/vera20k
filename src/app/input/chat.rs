@@ -412,7 +412,10 @@ pub(crate) fn open_touch_edit(state: &mut AppState) -> bool {
 /// The browser touch HUD's chat: a whole line from the page's own text box
 /// (the phone's keyboard and input methods are the page's), sent as Enter
 /// sends the edit.
-#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+#[cfg(any(
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
 pub(crate) fn send_line(state: &mut AppState, text: &str) {
     let editing = state.match_state.match_presentation.message_list.editing();
     if text.trim().is_empty() || (!editing && !open_touch_edit(state)) {

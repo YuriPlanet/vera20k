@@ -1,0 +1,606 @@
+package org.vera20k
+
+import android.app.AlertDialog
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.TextView
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.roundToInt
+
+/** Android's window layer; the engine still owns selection, orders and the radar. */
+internal class TouchHud(
+    context: Context,
+    private val readState: () -> String?,
+    private val sendCommand: (String) -> Unit,
+    private val readPicture: (String) -> IntArray?,
+) : FrameLayout(context) {
+    private enum class Panel { Build, Orders, Teams, Units, Powers }
+
+    private val main = Handler(Looper.getMainLooper())
+    private var foreground = false
+    private var state = JSONObject()
+    private var lastWire = ""
+    private var playing = false
+    private var panel: Panel? = null
+    private var activeTab = 0
+    private var chatDialog: AlertDialog? = null
+    private var hardwarePress = false
+    private val cutout = Rect()
+    private val hitRect = Rect()
+    private val bitmaps = mutableMapOf<String, Bitmap?>()
+    private val waitingPictures = mutableSetOf<String>()
+    private val panelKeys = mutableListOf<String>()
+    private var rowViews = emptyList<HudRow>()
+    private var renderedPanel: Panel? = null
+    private var renderedTab = -1
+
+    private val stats = text()
+    private val chat = button(R.string.hud_chat, ::openChat)
+    private val top = row().apply {
+        addView(stats, wrap())
+        addView(chat, wrap())
+        addView(button(R.string.hud_menu, ::requestMenu), wrap())
+    }
+    private val event = button(R.string.hud_alert) { command("event") }
+    private val mapTools = row().apply {
+        addView(button(R.string.hud_base) { command("base") }, wrap())
+        addView(event, wrap())
+    }
+    private val build = toggle(R.string.hud_build, Panel.Build)
+    private val orders = toggle(R.string.hud_orders, Panel.Orders)
+    private val teams = toggle(R.string.hud_teams, Panel.Teams)
+    private val units = toggle(R.string.hud_units, Panel.Units)
+    private val powers = toggle(R.string.hud_powers, Panel.Powers)
+    private val dock = row().apply {
+        listOf(build, orders, teams, units, powers).forEach { addView(it, wrap()) }
+    }
+    private val tabs = row()
+    private val list = column()
+    private val scroll = ScrollView(context).apply { addView(list) }
+    private val drawer = column().apply {
+        background = hudBackground(PanelColor)
+        setPadding(dp(4), dp(3), dp(4), dp(3))
+        addView(tabs, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        addView(scroll, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+    }
+    private val aim = row().apply {
+        addView(button(R.string.hud_confirm) { command("confirm") }, wrap())
+        addView(button(R.string.hud_cancel) { command("cancelAim") }, wrap())
+    }
+    private val infoName = text()
+    private val infoType = button(R.string.hud_select_all_type) {
+        state.optJSONObject("info")?.let { command("selectAllType", "id" to it.optString("type")) }
+    }
+    private val infoSelect = button(R.string.hud_select) {
+        state.optJSONObject("info")?.let { command("selectObject", "id" to it.optLong("id")) }
+    }
+    private val info = column().apply {
+        background = hudBackground(PanelColor)
+        addView(infoName, wrap())
+        addView(row().apply {
+            addView(infoSelect, wrap())
+            addView(infoType, wrap())
+            addView(button(R.string.hud_close) { command("closeInfo") }, wrap())
+        }, wrap())
+    }
+    private val camera = HudCamera(context, ::panCamera)
+    private val controls get() = listOf(top, mapTools, dock, drawer, aim, info, camera)
+
+    private val poll = object : Runnable {
+        override fun run() {
+            if (!foreground) return
+            val wire = readState().orEmpty()
+            if (wire != lastWire) {
+                lastWire = wire
+                state = if (wire.isEmpty()) JSONObject() else JSONObject(wire)
+                val nowPlaying = state.optInt("v") == 1 && state.optBoolean("inGame")
+                if (playing && !nowPlaying) resetMatch()
+                playing = nowPlaying
+                render()
+            } else if (drawer.isShown && waitingPictures.isNotEmpty() &&
+                (panel == Panel.Build || panel == Panel.Powers)
+            ) {
+                panel?.let(::renderPanel)
+            }
+            main.postDelayed(this, if (playing) 100L else 250L)
+        }
+    }
+
+    init {
+        visibility = GONE
+        isMotionEventSplittingEnabled = false
+        controls.forEach { addView(it) }
+        listOf(R.string.hud_structures, R.string.hud_defences, R.string.hud_infantry, R.string.hud_vehicles)
+            .forEachIndexed { index, label ->
+                tabs.addView(button(label) {
+                    activeTab = index
+                    command("tab", "tab" to index)
+                    render()
+                }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            }
+        setOnApplyWindowInsetsListener { _, insets ->
+            if (Build.VERSION.SDK_INT >= 28) {
+                val display = insets.displayCutout
+                cutout.set(
+                    display?.safeInsetLeft ?: 0, display?.safeInsetTop ?: 0,
+                    display?.safeInsetRight ?: 0, display?.safeInsetBottom ?: 0,
+                )
+                placeControls()
+            }
+            insets
+        }
+    }
+
+    fun setForeground(resumed: Boolean) {
+        foreground = resumed
+        main.removeCallbacks(poll)
+        if (resumed) {
+            lastWire = ""
+            main.post(poll)
+        } else {
+            visibility = GONE
+            camera.release()
+            chatDialog?.dismiss()
+            hardwarePress = false
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        setForeground(false)
+        super.onDetachedFromWindow()
+    }
+
+    /** A mouse or stylus keeps its native path unless its press started on a control. */
+    fun ownsHardwarePress(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            hardwarePress = isShown && (event.buttonState and MotionEvent.BUTTON_SECONDARY) == 0 &&
+                (event.buttonState and MotionEvent.BUTTON_TERTIARY) == 0 && controls.any { child ->
+                    child.isShown && child.getGlobalVisibleRect(hitRect) &&
+                        hitRect.contains(event.rawX.toInt(), event.rawY.toInt())
+                }
+        }
+        val owned = hardwarePress
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+            hardwarePress = false
+        }
+        return owned
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        placeControls()
+    }
+
+    private fun placeControls() {
+        if (width <= 0 || height <= 0) return
+        val margin = dp(6)
+        val start = cutout.left + margin
+        val end = cutout.right + margin
+        val upper = cutout.top + margin
+        val lower = cutout.bottom + margin
+        val radar = state.optJSONArray("radar")
+        val radarBottom = if (radar != null && radar.length() >= 4) {
+            ((radar.optDouble(1, 0.0) + radar.optDouble(3, 0.0)) * height).roundToInt()
+        } else {
+            dp(108)
+        }
+        val mapTop = (radarBottom + margin).coerceIn(upper, maxOf(upper, height - lower - dp(128)))
+        val drawerWidth = minOf(width - start - end - dp(92), (width * 0.44f).roundToInt()
+            .coerceIn(dp(228), dp(360))).coerceAtLeast(dp(128))
+        place(top, Gravity.TOP or Gravity.RIGHT, right = end, top = upper)
+        place(mapTools, Gravity.TOP or Gravity.LEFT, left = start, top = mapTop)
+        place(dock, Gravity.BOTTOM or Gravity.RIGHT, right = end, bottom = lower)
+        place(camera, Gravity.BOTTOM or Gravity.LEFT, dp(76), dp(76), left = start, bottom = lower)
+        place(info, Gravity.BOTTOM or Gravity.LEFT, left = start, bottom = lower + dp(80))
+        place(aim, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, bottom = lower + dp(49))
+        place(drawer, Gravity.TOP or Gravity.RIGHT, drawerWidth,
+            (height - upper - lower - dp(98)).coerceAtLeast(dp(58)),
+            right = end, top = upper + dp(48))
+    }
+
+    private fun place(
+        view: View, gravity: Int, w: Int = LayoutParams.WRAP_CONTENT,
+        h: Int = LayoutParams.WRAP_CONTENT, left: Int = 0, top: Int = 0,
+        right: Int = 0, bottom: Int = 0,
+    ) {
+        val old = view.layoutParams as? LayoutParams
+        if (old != null && old.width == w && old.height == h && old.gravity == gravity &&
+            old.leftMargin == left && old.topMargin == top && old.rightMargin == right &&
+            old.bottomMargin == bottom
+        ) return
+        view.layoutParams = LayoutParams(w, h, gravity).apply { setMargins(left, top, right, bottom) }
+    }
+
+    private fun render() {
+        val visible = foreground && playing && !state.optBoolean("menu")
+        show(visible)
+        if (!visible) {
+            camera.release()
+            return
+        }
+        val power = state.optJSONObject("power")
+        stats.text = if (power == null) money(state.optInt("credits")) else {
+            money(state.optInt("credits")) + "\n" +
+                context.getString(R.string.hud_power_values, power.optInt("out"), power.optInt("drain"))
+        }
+        stats.setTextColor(if (power?.optBoolean("low") == true) WarningColor else TextColor)
+        val replay = state.optBoolean("replay")
+        val observer = state.optBoolean("observer") || replay
+        chat.show(!replay)
+        val aiming = !state.isNull("aim")
+        val alert = state.optJSONArray("alert")
+        event.show(alert != null)
+        aim.show(aiming && !observer)
+        build.show(!observer)
+        orders.show(!observer)
+        teams.show(!observer)
+        units.show(!observer)
+        powers.show(state.optJSONArray("supers").objects().isNotEmpty() && !observer)
+        val displayed = panel?.takeIf { !observer && !aiming }
+        drawer.show(displayed != null)
+        listOf(build, orders, teams, units, powers).forEachIndexed { i, button ->
+            button.background = hudBackground(if (displayed?.ordinal == i) ActiveColor else PanelColor)
+        }
+        if (displayed != null) renderPanel(displayed)
+        renderInfo(state.optJSONObject("info").takeUnless { aiming })
+        placeControls()
+    }
+
+    private fun renderPanel(panel: Panel) {
+        tabs.show(panel == Panel.Build)
+        val jsonTabs = state.optJSONArray("tabs")
+        if (panel == Panel.Build) {
+            for (index in 0 until tabs.childCount) {
+                val tab = tabs.getChildAt(index)
+                tab.isEnabled = jsonTabs?.optJSONObject(index)?.optBoolean("disabled") != true
+                tab.alpha = if (tab.isEnabled) 1f else 0.4f
+                tab.background = hudBackground(if (index == activeTab) ActiveColor else PanelColor)
+            }
+        }
+        val data = when (panel) {
+            Panel.Build -> buildRows()
+            Panel.Orders -> orderRows()
+            Panel.Teams -> teamRows()
+            Panel.Units -> unitRows()
+            Panel.Powers -> powerRows()
+        }.ifEmpty { listOf(Row("empty", context.getString(R.string.hud_empty), enabled = false)) }
+        val keys = data.map { it.key }
+        if (panel != renderedPanel || activeTab != renderedTab || keys != panelKeys) {
+            list.removeAllViews()
+            rowViews = data.map {
+                HudRow(context).also { view ->
+                    list.addView(view, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(49)))
+                }
+            }
+            if (panel != renderedPanel || activeTab != renderedTab) scroll.scrollTo(0, 0)
+            panelKeys.clear()
+            panelKeys.addAll(keys)
+            renderedPanel = panel
+            renderedTab = activeTab
+        }
+        data.zip(rowViews).forEach { (row, view) ->
+            view.bind(row, row.picture?.let(::picture))
+        }
+    }
+
+    private fun buildRows(): List<Row> = state.optJSONArray("items").objects()
+        .filter { it.optInt("tab") == activeTab }
+        .map { item ->
+            val id = item.optString("id")
+            val count = item.optInt("queued")
+            val busy = item.optBoolean("building")
+            val hold = item.optBoolean("hold")
+            val ready = item.optBoolean("ready")
+            val status = when {
+                ready -> context.getString(R.string.hud_ready)
+                hold -> context.getString(R.string.hud_held)
+                else -> money(item.optInt("cost"))
+            }
+            Row(id, item.optString("name", id), status + if (count > 0) "  ×$count" else "",
+                picture = id, progress = if (busy || hold) progress(item) else null,
+                enabled = item.optBoolean("enabled") || ready || busy || hold || count > 0,
+                tap = { command("cameo", "id" to id) },
+                hold = { command("cameo", "id" to id, "right" to true) })
+        }
+
+    private fun orderRows(): List<Row> {
+        fun order(id: String, label: Int, lockable: Boolean = false): Row {
+            val lock = state.optString("orderLock") == id
+            val active = state.optBoolean(id)
+            return Row(id, context.getString(label),
+                when {
+                    lock -> context.getString(R.string.hud_locked)
+                    active -> context.getString(R.string.hud_armed)
+                    else -> ""
+                },
+                tap = { command("order", "order" to id) },
+                hold = if (lockable) ({ command("order", "order" to id, "lock" to !lock) }) else null)
+        }
+        val building = state.optJSONObject("building")
+        val actions = if (building != null) {
+            val options = mutableListOf(
+                Row("repairBuilding", context.getString(R.string.hud_repair_selected),
+                    tap = { command("building", "action" to "repair") }),
+                Row("sellBuilding", context.getString(R.string.hud_sell_selected),
+                    tap = { command("building", "action" to "sell") }),
+            )
+            if (building.optBoolean("factory")) options.add(
+                Row("primary", context.getString(R.string.hud_primary),
+                    tap = { command("building", "action" to "primary") }),
+            )
+            options
+        } else emptyList()
+        return listOf(
+            order("attackMove", R.string.hud_attack_move, true),
+            order("forceFire", R.string.hud_force_fire, true),
+            order("stop", R.string.hud_stop), order("guard", R.string.hud_guard),
+            order("deploy", R.string.hud_deploy), order("scatter", R.string.hud_scatter),
+            order("follow", R.string.hud_follow), order("formation", R.string.hud_formation),
+            Row("repair", context.getString(R.string.hud_repair), mode("repair"), tap = { command("repair") }),
+            Row("sell", context.getString(R.string.hud_sell), mode("sell"), tap = { command("sell") }),
+        ) + actions
+    }
+
+    private fun teamRows(): List<Row> = (1..5).map { team ->
+        val size = state.optJSONArray("groups")?.optInt(team - 1) ?: 0
+        Row("team$team", context.getString(R.string.hud_team_number, team),
+            context.getString(R.string.hud_team_size, size),
+            tap = { command("group", "n" to team) },
+            hold = { command("group", "n" to team, "assign" to true) })
+    }
+
+    private fun unitRows(): List<Row> {
+        fun combat(key: String, label: Int) = Row(key, context.getString(label), tap = {
+            if (key == "all") command("combat") else command("combat", "kind" to key)
+        })
+        val selected = state.optJSONArray("selection").objects().map { selected ->
+            val id = selected.optString("id")
+            val count = selected.optInt("count")
+            val hp = (selected.optDouble("hp", 0.0) * 100).roundToInt()
+            Row("selected:$id", selected.optString("name", id),
+                context.getString(R.string.hud_selection_status, count, hp),
+                tap = { command("selectType", "id" to id) },
+                hold = { command("selectAllType", "id" to id) })
+        }
+        return selected + listOf(
+            combat("all", R.string.hud_combatants), combat("infantry", R.string.hud_infantry),
+            combat("vehicle", R.string.hud_vehicles), combat("aircraft", R.string.hud_aircraft),
+            Row("deselect", context.getString(R.string.hud_deselect), tap = { command("deselect") }),
+        )
+    }
+
+    private fun powerRows(): List<Row> = state.optJSONArray("supers").objects().map { power ->
+        val section = power.optString("section")
+        val online = power.optBoolean("online")
+        val ready = power.optBoolean("ready")
+        val status = when {
+            power.optBoolean("armed") -> R.string.hud_armed
+            !online -> R.string.hud_held
+            ready -> R.string.hud_ready
+            else -> R.string.hud_charging
+        }
+        Row(section, power.optString("name", section), context.getString(status),
+            picture = section, enabled = online && ready, progress = progress(power),
+            tap = { command("super", "section" to section) })
+    }
+
+    private fun renderInfo(objectInfo: JSONObject?) {
+        info.show(objectInfo != null)
+        if (objectInfo == null) return
+        val name = objectInfo.optString("name", objectInfo.optString("type"))
+        val cost = if (objectInfo.isNull("cost")) "" else " · " + money(objectInfo.optInt("cost"))
+        infoName.text = name + "\n" + context.getString(
+            R.string.hud_health_values, objectInfo.optInt("hp"), objectInfo.optInt("max"),
+        ) + cost
+        val mine = objectInfo.optBoolean("mine")
+        infoSelect.show(mine)
+        infoType.show(mine)
+    }
+
+    private fun picture(id: String): Bitmap? {
+        if (bitmaps.containsKey(id)) return bitmaps[id]
+        val data = readPicture(id)
+        if (data == null) {
+            waitingPictures.add(id)
+            return null
+        }
+        waitingPictures.remove(id)
+        val w = data.getOrNull(0) ?: 0
+        val h = data.getOrNull(1) ?: 0
+        val bitmap = if (w > 0 && h > 0 && w.toLong() * h == data.size.toLong() - 2L) {
+            Bitmap.createBitmap(data, 2, w, w, h, Bitmap.Config.ARGB_8888)
+        } else null
+        bitmaps[id] = bitmap
+        return bitmap
+    }
+
+    private fun command(name: String, vararg params: Pair<String, Any>) {
+        if (!foreground || !playing || state.optBoolean("menu")) return
+        val json = JSONObject().put("c", name)
+        params.forEach { (key, value) -> json.put(key, value) }
+        sendCommand(json.toString())
+    }
+
+    private fun panCamera(dx: Float, dy: Float) {
+        command("pan", "dx" to dx.toDouble(), "dy" to dy.toDouble())
+    }
+
+    private fun requestMenu() {
+        camera.release()
+        command("menu")
+    }
+
+    private fun openChat() {
+        if (chatDialog != null) return
+        val input = EditText(context).apply {
+            setSingleLine(true)
+            imeOptions = EditorInfo.IME_ACTION_SEND
+        }
+        val dialog = AlertDialog.Builder(context).setTitle(R.string.hud_chat).setView(input)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.hud_send) { _, _ -> sendChat(input) }.create()
+        input.setOnEditorActionListener { _, id, _ ->
+            if (id != EditorInfo.IME_ACTION_SEND) false else {
+                sendChat(input)
+                dialog.dismiss()
+                true
+            }
+        }
+        dialog.setOnDismissListener { chatDialog = null }
+        chatDialog = dialog
+        dialog.show()
+        input.requestFocus()
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+    }
+
+    private fun sendChat(input: EditText) {
+        val line = input.text.toString().trim()
+        if (line.isNotEmpty()) command("chat", "text" to line)
+    }
+
+    private fun resetMatch() {
+        camera.release()
+        panel = null
+        activeTab = 0
+        renderedPanel = null
+        bitmaps.clear()
+        waitingPictures.clear()
+        chatDialog?.dismiss()
+    }
+
+    private fun toggle(label: Int, destination: Panel) = button(label) {
+        panel = if (panel == destination) null else destination
+        render()
+    }
+
+    private fun money(amount: Int) = context.getString(R.string.hud_money, amount)
+    private fun mode(key: String) = if (state.optBoolean(key)) context.getString(R.string.hud_armed) else ""
+    private fun progress(item: JSONObject) = (100 * item.optDouble("progress", 0.0)).coerceIn(0.0, 100.0).roundToInt()
+
+    private fun row() = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
+    private fun column() = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private fun wrap() = LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
+
+    private fun text() = TextView(context).apply {
+        setTextColor(TextColor)
+        setTextSize(12f)
+        setPadding(dp(8), dp(4), dp(8), dp(4))
+        background = hudBackground(PanelColor)
+        gravity = Gravity.CENTER_VERTICAL
+        minHeight = dp(44)
+    }
+
+    private fun button(label: Int, action: () -> Unit) = text().apply {
+        setText(label)
+        gravity = Gravity.CENTER
+        minWidth = dp(44)
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        setOnClickListener { action() }
+    }
+
+    private fun View.show(visible: Boolean) {
+        val next = if (visible) VISIBLE else GONE
+        if (visibility != next) visibility = next
+    }
+}
+
+private fun JSONArray?.objects(): List<JSONObject> =
+    if (this == null) emptyList() else (0 until length()).mapNotNull(::optJSONObject)
+
+internal val TextColor = Color.rgb(234, 245, 246)
+internal val WarningColor = Color.rgb(255, 200, 105)
+internal val PanelColor = Color.argb(225, 19, 36, 46)
+internal val ActiveColor = Color.argb(245, 34, 79, 79)
+
+internal fun hudBackground(color: Int) = GradientDrawable().apply {
+    setColor(color)
+    setStroke(1, Color.argb(150, 112, 165, 170))
+    cornerRadius = 9f
+}
+
+internal data class Row(
+    val key: String, val title: String, val detail: String = "", val picture: String? = null,
+    val enabled: Boolean = true, val progress: Int? = null,
+    val tap: (() -> Unit)? = null, val hold: (() -> Unit)? = null,
+)
+
+/** Reused while the game updates a queue so progress never steals a pending long press. */
+internal class HudRow(context: Context) : LinearLayout(context) {
+    private var current: Row? = null
+    private val icon = ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+    private val title = TextView(context).apply {
+        setTextColor(TextColor)
+        textSize = 13f
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+    }
+    private val detail = TextView(context).apply {
+        setTextColor(WarningColor)
+        textSize = 11f
+        maxLines = 1
+    }
+    private val bar = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal)
+
+    init {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(5), 0, dp(5), 0)
+        addView(icon, LayoutParams(dp(49), dp(36)))
+        addView(LinearLayout(context).apply {
+            orientation = VERTICAL
+            setPadding(dp(5), 0, dp(2), 0)
+            addView(title)
+            addView(detail)
+            addView(bar, LayoutParams(LayoutParams.MATCH_PARENT, dp(5)))
+        }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        setOnClickListener { current?.tap?.invoke() }
+        setOnLongClickListener {
+            val action = current?.hold ?: return@setOnLongClickListener false
+            action()
+            true
+        }
+    }
+
+    fun bind(row: Row, bitmap: Bitmap?) {
+        current = row
+        title.text = row.title
+        detail.text = row.detail
+        detail.visibility = if (row.detail.isEmpty()) GONE else VISIBLE
+        icon.visibility = if (bitmap == null) GONE else VISIBLE
+        if (bitmap != null && (icon.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap != bitmap) {
+            icon.setImageBitmap(bitmap)
+        }
+        bar.visibility = if (row.progress == null) GONE else VISIBLE
+        bar.progress = row.progress ?: 0
+        isEnabled = row.enabled && row.tap != null
+        isLongClickable = row.hold != null
+        alpha = if (isEnabled) 1f else 0.55f
+        contentDescription = if (row.detail.isBlank()) row.title else row.title + ", " + row.detail
+    }
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
+}

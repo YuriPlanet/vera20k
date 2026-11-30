@@ -607,8 +607,11 @@ impl ClientRadarEvents {
     /// The cell of the newest live base- or harvester-under-attack event:
     /// what the browser touch HUD points to when it is off the screen.
     #[cfg_attr(
-        not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
-        expect(dead_code, reason = "only the browser touch HUD reads it")
+        not(any(
+            target_os = "android",
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        )),
+        expect(dead_code, reason = "only the touch HUD reads it")
     )]
     pub(crate) fn newest_attack_cell(&self) -> Option<(u16, u16)> {
         self.events

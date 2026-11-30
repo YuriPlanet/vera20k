@@ -232,6 +232,15 @@ pub(crate) fn install_world_presentation(
     match_state.match_presentation.bridge_atlas = assets.bridge_atlas;
     match_state.match_presentation.sidebar_cameo_atlas = assets.sidebar_cameo_atlas;
     match_state.match_presentation.sidebar_chrome = assets.sidebar_chrome;
+    // Android's Touch Controls box as the battle begins: the touch overlay,
+    // or the original sidebar and command bar, for the whole battle, so the
+    // layout never changes under the player. The overlay's battlefield fills
+    // the window; the original keeps the Options page's shape.
+    #[cfg(target_os = "android")]
+    {
+        crate::touch_hud::set_enabled(persistence.options_profile.touch_controls);
+        crate::app::App::sync_zoom_pass(platform, renderer, &persistence.options_profile);
+    }
     // The side's layout, the mod's with the player's own over it, sizes the
     // sidebar, and with it the battlefield, from the world's first frame.
     crate::app::presentation::player_layout::install(
