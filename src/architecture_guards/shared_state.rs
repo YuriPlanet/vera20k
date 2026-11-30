@@ -337,6 +337,13 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
         "a process-unique serial per RuleSet, never hashed or saved",
     ),
     (
+        "rules/voxel_asset_catalog/lazy_model.rs",
+        4,
+        "the browser build's decode cache of one declared model: admission's \
+         skeleton until binding ends, then the full decode its first draw makes; \
+         the digest and sizes the simulation reads are fixed at binding",
+    ),
+    (
         "sim/frame_profile.rs",
         4,
         "the opt-in frame profiler's clock for the running object pass; wall time \
@@ -440,6 +447,11 @@ const DEREF_TYPES: &[(&str, &str, &str)] = &[
         "UdpWriteGuard",
         "net/udp.rs",
         "a projection of the LAN I/O owner's mutex guard; its drop wakes the I/O worker",
+    ),
+    (
+        "LazyModel",
+        "rules/voxel_asset_catalog/lazy_model.rs",
+        "the browser build's lazily decoded model, read as `Model` as a `LazyLock` is",
     ),
     (
         "StashedLocomotor",

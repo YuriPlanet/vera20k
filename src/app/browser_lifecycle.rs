@@ -140,10 +140,6 @@ impl App {
             if let Some(sfx) = state.audio.sfx_player.as_mut() {
                 sfx.stop_all();
             }
-            let _ = state
-                .platform
-                .window
-                .set_cursor_grab(winit::window::CursorGrabMode::None);
             state.platform.window.set_cursor_visible(true);
         }
         self.pending_initialization = None;

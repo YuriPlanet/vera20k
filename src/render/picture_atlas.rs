@@ -33,6 +33,8 @@ use crate::assets::picture_file::{FrameStream, PictureError, check_picture_stora
 
 #[path = "picture_batches.rs"]
 mod batches;
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+pub(crate) use batches::BROWSER_PAGE_SIDE;
 pub(crate) use batches::{BufferedPictureFrames, PictureBatch};
 
 /// A house colour ramp's entries, palette indices 16–31
@@ -545,6 +547,68 @@ pub(crate) fn hd_page_sprite(
     crop_page_sprite(rgba, class, canvas[0] * scale, scale, origin, size, house)
 }
 
+/// The browser build's: the page sprites of frames `wanted` (frame and
+/// whether it is drawn [`HouseColor::Deferred`], in frame order) of the
+/// picture `bytes` holds, shrunk to `canvas` as [`GamePictureFrames::stream`]
+/// shrinks it, as [`GamePictureFrames::page_sprite`] crops them, empty house
+/// layers dropped ([`drop_empty_house_layer`]); None for a frame that draws
+/// nothing or is past the end. The file is read a frame at a time up to the
+/// last frame wanted, and only the wanted frames are shrunk: the picture
+/// budget draws frames again this way once their page was emptied
+/// (`sprite_atlas_budget.rs`).
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+pub(crate) fn redraw_page_sprites(
+    bytes: &PictureBytes,
+    canvas: Option<[u32; 2]>,
+    wanted: &[(usize, bool)],
+) -> Result<Vec<Option<PageSprite>>, PictureArtError> {
+    let mut stream = PictureFrameStream::new(bytes)?;
+    let size = stream.size();
+    let canvas = canvas.unwrap_or(size);
+    let scale = size[0] / canvas[0].max(1);
+    if scale == 0 || scale > PICTURE_SCALE_MAX || size != [canvas[0] * scale, canvas[1] * scale] {
+        return Err(PictureArtError::Scale {
+            picture: size,
+            canvas,
+        });
+    }
+    let mut sprites: Vec<Option<PageSprite>> = Vec::with_capacity(wanted.len());
+    let mut index = 0;
+    while sprites.len() < wanted.len() {
+        let Some(frame) = stream.next_frame() else {
+            break;
+        };
+        let (rgba, mask) = frame?;
+        let mut shrunk: Option<GamePictureFrames> = None;
+        while let Some(&(want, deferred)) = wanted.get(sprites.len())
+            && want <= index
+        {
+            let frames = shrunk.get_or_insert_with(|| GamePictureFrames {
+                canvas,
+                frames: vec![shrink_frame(rgba, mask, size[0], canvas, scale)],
+                scale,
+                bytes: bytes.clone(),
+            });
+            let house = if deferred {
+                HouseColor::Deferred
+            } else {
+                HouseColor::Own
+            };
+            // A frame asked for out of order draws nothing.
+            let mut sprite = (want == index)
+                .then(|| frames.page_sprite(0, house))
+                .flatten();
+            if let Some(sprite) = &mut sprite {
+                drop_empty_house_layer(sprite);
+            }
+            sprites.push(sprite);
+        }
+        index += 1;
+    }
+    sprites.resize(wanted.len(), None);
+    Ok(sprites)
+}
+
 /// The page sprite of the rectangle `origin`, `size` (game pixels) of a frame
 /// `width` pixels wide at `scale` pixels per game pixel, each pixel's mask
 /// class from `class_at` (by pixel index): a pixel is drawn when at least
@@ -797,6 +861,12 @@ pub(crate) struct PreparedPictures {
     /// The files of `frames` above 1x art, by [`PictureFrameId`]'s file and
     /// size.
     pub hd_sources: Vec<(PictureFile, HdSource)>,
+    /// The browser build's: every file of `frames`, with the canvas it is
+    /// shrunk to (`PictureSize=`), which [`redraw_page_sprites`] draws
+    /// frames from again once the picture budget emptied their page
+    /// (`sprite_atlas_budget.rs`).
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub redraw: Vec<(PictureFile, PictureBytes, Option<[u32; 2]>)>,
 }
 
 /// Where an atlas key's frames are drawn from: the art section that declares
@@ -1108,6 +1178,7 @@ fn report_decoded(
 /// once, side by side on the worker pool (each is a whole building body),
 /// then logged and reported in `arts`' order. All None, and no pool work,
 /// when none declares a picture.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) fn rubble_pictures(
     arts: &[crate::rules::building_rubble::RubbleArt],
     asset_manager: &crate::assets::asset_manager::AssetManager,
@@ -1150,6 +1221,37 @@ pub(crate) fn rubble_pictures(
             report_decoded(&source, &art.shp, decoded)
         })
         .collect()
+}
+
+/// [`rubble_pictures`] in the browser build: the same pictures, each file
+/// decoded only when its art is reached and kept only until an art of
+/// another file is. Decoding a map's every rubble picture up front held a
+/// whole building body's frames for each (hundreds of MiB with an HD art
+/// pack) until the atlas was packed, and wasm memory never shrinks; one
+/// file's frames are held at a time instead, while the caller draws from
+/// them. A file named again by a later art is decoded again.
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+pub(crate) fn rubble_pictures<'a>(
+    arts: &'a [crate::rules::building_rubble::RubbleArt],
+    asset_manager: &'a crate::assets::asset_manager::AssetManager,
+) -> impl Iterator<Item = Option<std::sync::Arc<GamePictureFrames>>> + 'a {
+    let mut last: Option<(PictureFile, DecodedFile)> = None;
+    arts.iter().map(move |art| {
+        let decl = art.picture.as_ref()?;
+        let key = (art.shp.clone(), decl.size);
+        if last.as_ref().is_none_or(|(file, _)| *file != key) {
+            // The previous file's frames go before the next file's come.
+            last = None;
+            let bytes = asset_manager.get_shared(&art.shp)?;
+            last = Some((key, decode_file(&art.shp, bytes, decl, asset_manager)));
+        }
+        let (_, decoded) = last.as_ref()?;
+        let source = PictureSource {
+            section: art.shp.clone(),
+            decl: decl.clone(),
+        };
+        report_decoded(&source, &art.shp, decoded)
+    })
 }
 
 /// `plane`, `size` texels of `channels` bytes at `from` texels per game
@@ -1298,14 +1400,38 @@ impl PicturePage {
     }
 }
 
+/// Drop `sprite`'s house layer when it holds no house-colour texel. A frame
+/// drawn [`HouseColor::Deferred`] has a layer whatever its mask marks, and a
+/// page with one such frame uploads a layer for all its texels; an empty
+/// layer draws exactly as the zeroed placeholder bound for a page without
+/// one (`BatchRenderer::create_picture_hd_binding`): `sprite_source.wgsl`
+/// adds the owner's colour only where the layer's coverage is above 0, and a
+/// house-colour texel's coverage is 255.
+#[cfg(any(
+    all(test, tests_render_a_r),
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub(crate) fn drop_empty_house_layer(sprite: &mut PageSprite) {
+    if sprite
+        .house
+        .as_ref()
+        .is_some_and(|layer| layer.iter().all(|&byte| byte == 0))
+    {
+        sprite.house = None;
+    }
+}
+
 /// A packed picture page and the frames on it, each at its game-pixel
-/// corner.
+/// corner. The browser build packs no pages: its frames go onto the picture
+/// budget's pages one at a time (`sprite_atlas_budget.rs`).
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) struct PackedPicturePage {
     pub page: PicturePage,
     pub frames: Vec<(PagedFrame, [u32; 2])>,
 }
 
 /// A frame on a page: what an atlas entry drawn from it needs.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) struct PagedFrame {
     pub id: PictureFrameId,
     pub canvas: [u32; 2],
@@ -1347,6 +1473,7 @@ fn mip_chain(level0: &[u8], size: [u32; 2], channels: usize, levels: u32) -> Vec
 ///
 /// Art of each page scale packs onto pages of its own, a page side of at
 /// most `max_side / scale` game pixels.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) fn pack_picture_pages(
     frames: Vec<(PictureFrameId, PictureFrame)>,
     max_side: u32,
@@ -1386,6 +1513,7 @@ pub(crate) fn pack_picture_pages(
 }
 
 /// [`pack_picture_pages`] for frames of one page `scale`.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 fn pack_scale(
     mut frames: Vec<(PictureFrameId, PictureFrame)>,
     max_side: u32,
@@ -1948,5 +2076,54 @@ mod tests {
         assert_eq!(first.rgba, RED.repeat(16));
         assert_eq!((second.origin, second.texel_size), ([1, 0], [4, 4]));
         assert_eq!(second.rgba, BLUE.repeat(16));
+    }
+
+    /// A frame drawn [`HouseColor::Deferred`]: [`plain_frame`] with a house
+    /// layer, house-coloured at its first texel when `house_texel`.
+    fn deferred_frame(
+        frame: usize,
+        size: [u32; 2],
+        house_texel: bool,
+    ) -> (PictureFrameId, PictureFrame) {
+        let (mut id, mut frame) = plain_frame(frame, size, 50);
+        id.deferred = true;
+        let mut layer = vec![0; (size[0] * size[1] * 2) as usize];
+        if house_texel {
+            layer[..2].copy_from_slice(&[9 * HOUSE_LAYER_STEP, 255]);
+        }
+        frame.sprite.house = Some(layer);
+        (id, frame)
+    }
+
+    /// A house layer without a house-colour texel is dropped, as it draws as
+    /// no layer; one with a house-colour texel is kept.
+    #[test]
+    fn empty_house_layers_are_dropped() {
+        let mut empty = deferred_frame(0, [4, 4], false).1.sprite;
+        drop_empty_house_layer(&mut empty);
+        assert!(empty.house.is_none());
+        let mut house = deferred_frame(0, [4, 4], true).1.sprite;
+        drop_empty_house_layer(&mut house);
+        assert!(house.house.is_some());
+    }
+
+    /// The browser build's buffer holds no frame back: each batch's frames
+    /// go on the atlas as they are drawn, their empty house layers dropped.
+    #[test]
+    fn the_browser_buffer_hands_out_every_frame_at_once() {
+        let mut buffered = batches::BrowserPictureFrames;
+        let mut drawn = PreparedPictures {
+            frames: vec![
+                plain_frame(0, [8, 8], 50),
+                deferred_frame(1, [8, 8], true),
+                deferred_frame(2, [8, 8], false),
+            ],
+            ..Default::default()
+        };
+        buffered.coalesce(&mut drawn, false);
+        let numbers: Vec<usize> = drawn.frames.iter().map(|(id, _)| id.frame).collect();
+        assert_eq!(numbers, [0, 1, 2]);
+        assert!(drawn.frames[1].1.sprite.house.is_some());
+        assert!(drawn.frames[2].1.sprite.house.is_none());
     }
 }

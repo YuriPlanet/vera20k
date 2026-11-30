@@ -179,6 +179,10 @@ impl PictureStream {
 
     /// Take frame `id`, drawn in `origin`, `size` (game pixels) on the
     /// atlas's pages, as streamable when its file is ([`Self::add_file`]).
+    #[cfg_attr(
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+        allow(dead_code)
+    )]
     pub(crate) fn add_frame(&mut self, id: &PictureFrameId, origin: [u32; 2], size: [u32; 2]) {
         if self.slot_index.contains_key(id) {
             return;
@@ -214,6 +218,10 @@ impl PictureStream {
 
     /// Take atlas key `key`, drawn from `frame` with the game-pixel entry
     /// `entry`, when the frame streams ([`Self::add_frame`]).
+    #[cfg_attr(
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+        allow(dead_code)
+    )]
     pub(crate) fn add_key(
         &mut self,
         key: &ShpSpriteKey,
@@ -627,7 +635,7 @@ impl PictureStream {
 /// The game pixels a frame of `size` takes on an HD page: its rectangle,
 /// [`PAGE_GAP`] around it, rounded up to whole texels of the last mip level
 /// so every level's rectangle is whole.
-fn tile_extent(size: [u32; 2]) -> [u32; 2] {
+pub(crate) fn tile_extent(size: [u32; 2]) -> [u32; 2] {
     size.map(|side| (side + 2 * PAGE_GAP).next_multiple_of(1 << ZOOM_OUT_LEVELS))
 }
 
@@ -967,7 +975,7 @@ impl PagePool {
 
 /// Shelf placement in game pixels on a square page `side` wide: rows left
 /// to right, a new row under the tallest of the last.
-struct Shelf {
+pub(crate) struct Shelf {
     side: u32,
     x: u32,
     y: u32,
@@ -975,7 +983,7 @@ struct Shelf {
 }
 
 impl Shelf {
-    fn new(side: u32) -> Self {
+    pub(crate) fn new(side: u32) -> Self {
         Self {
             side,
             x: 0,
@@ -984,7 +992,7 @@ impl Shelf {
         }
     }
 
-    fn alloc(&mut self, [width, height]: [u32; 2]) -> Option<[u32; 2]> {
+    pub(crate) fn alloc(&mut self, [width, height]: [u32; 2]) -> Option<[u32; 2]> {
         if width > self.side || height > self.side {
             return None;
         }

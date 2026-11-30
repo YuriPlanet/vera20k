@@ -3123,7 +3123,11 @@ fn decode_index_clip(
     index: &crate::assets::audio_bag::AudioIndex,
 ) -> Option<DecodedAudio> {
     let (entry, data) = index.get(filename)?;
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     let bag_audio = crate::assets::audio_bag::decode_bag_audio(entry, data)?;
+    // The browser build reads the sample from the bag for this decode alone.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let bag_audio = crate::assets::audio_bag::decode_bag_audio(entry, &data)?;
     let mut stereo = Vec::new();
     upmix_i16_to_f32_stereo(&mut stereo, &bag_audio.samples_i16, bag_audio.channels);
     Some(DecodedAudio {

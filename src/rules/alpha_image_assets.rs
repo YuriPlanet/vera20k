@@ -242,9 +242,16 @@ impl AlphaImageCatalog {
                 // art section declares `Picture=` is read from the picture;
                 // its SHP is never opened.
                 if let Some((section, decl)) = rules.art().resolve_declared_picture(&name, "") {
+                    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
                     let found = rules
                         .art()
                         .find_picture(section, decl, "", |file| assets.get_ref(file));
+                    // The browser build's: read for its image alone, not
+                    // kept by its archive in wasm memory, which never shrinks.
+                    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+                    let found = rules
+                        .art()
+                        .find_picture(section, decl, "", |file| assets.get_shared(file));
                     let image = found
                         .as_ref()
                         .and_then(|(_, bytes)| {

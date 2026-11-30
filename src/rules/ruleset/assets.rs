@@ -517,6 +517,15 @@ impl RuleSet {
         self.rubble_assets.iter()
     }
 
+    /// The browser build's [`Self::building_rubble_arts`] with each art's
+    /// upper-case building type id.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub fn building_rubble_arts_by_type(
+        &self,
+    ) -> impl Iterator<Item = (&str, &crate::rules::building_rubble::RubbleArt)> {
+        self.rubble_assets.iter_by_type()
+    }
+
     /// Install one building type's rubble art (fixtures without assets).
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_building_rubble_art_for_test(

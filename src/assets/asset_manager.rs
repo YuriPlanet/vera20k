@@ -73,9 +73,9 @@ impl LooseAsset {
         };
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         {
-            let bytes = crate::util::file_system::read_shared(&self.path)?;
-            check_asset_read_limit(bytes.len() as u64, maximum)?;
-            Ok(bytes)
+            crate::util::file_system::read_shared_admitted(&self.path, |len| {
+                check_asset_read_limit(len, maximum)
+            })
         }
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         {
@@ -249,6 +249,32 @@ impl<'a> ResolvedAssetFile<'a> {
     fn entry(self) -> AssetResolutionRef<'a> {
         match self {
             Self::Loose { entry, .. } | Self::Mix(entry) => entry,
+        }
+    }
+}
+
+/// The browser build's [`ResolvedAssetFile`] for a one-shot reader (a map
+/// read for its metadata): a MIX member read for this caller alone, so its
+/// archive does not keep it in wasm memory, which never shrinks
+/// ([`AssetManager::resolve_file_unkept_with_limit`]).
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+pub(crate) enum UnkeptAssetFile<'a> {
+    /// A loose winner, as borrowed: the manager's snapshot holds it anyway.
+    Loose(ResolvedAssetFile<'a>),
+    Mix {
+        bytes: SharedBytes,
+        source_archive: &'a str,
+        entry_id: i32,
+    },
+}
+
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+impl<'a> UnkeptAssetFile<'a> {
+    /// The archive or loose source that holds the file.
+    pub(crate) fn source_archive(&self) -> &'a str {
+        match *self {
+            Self::Loose(file) => file.entry().source_archive,
+            Self::Mix { source_archive, .. } => source_archive,
         }
     }
 }
@@ -1081,6 +1107,7 @@ impl AssetManager {
     /// mounts at 0x0052C59C. `CCFile::Open @ 0x00473D10` chooses loose before registered
     /// MIXes; missing pair members must not become available from later mounts.
     fn select_audio_pair(&mut self) {
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         let select = |name: &str| {
             let file = self.resolve_file(name)?;
             let entry = file.entry();
@@ -1089,6 +1116,29 @@ impl AssetManager {
                 entry_id: entry.entry_id,
                 loose_name: matches!(file, ResolvedAssetFile::Loose { .. })
                     .then(|| name.to_owned()),
+            })
+        };
+        // The browser build picks the same winner without reading a MIX
+        // member: a read only to learn where the bag lies grew wasm memory,
+        // which never shrinks, by the whole bag. An entry that cannot be
+        // read is told when the pair loads (`load_reread_audio_pair`).
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let select = |name: &str| {
+            if let Some(loose) = self.loose_asset(name)
+                && loose.bytes().is_some()
+            {
+                return Some(SelectedAudioFile {
+                    source_archive: loose.source_name.clone(),
+                    entry_id: mix_hash(name),
+                    loose_name: Some(name.to_owned()),
+                });
+            }
+            let (named, entry_id) = self.lookup_asset_entry(name)?;
+            named.archive.get_reread_by_id(entry_id)?;
+            Some(SelectedAudioFile {
+                source_archive: named.name.clone(),
+                entry_id,
+                loose_name: None,
             })
         };
         // Installed hook4011C0 -> Audio_Load1005ADD0: audio, ares, audio01..99.
@@ -1111,6 +1161,7 @@ impl AssetManager {
             .collect();
     }
 
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     fn selected_audio_ref<'a>(
         &'a self,
         selected: &'a SelectedAudioFile,
@@ -1129,6 +1180,82 @@ impl AssetManager {
             bytes,
             source_archive: &selected.source_archive,
             entry_id: selected.entry_id,
+        })
+    }
+
+    /// The browser build's [`Self::selected_audio_ref`]: the same file where
+    /// it lies, read nothing now and kept by no archive, so an audio bag
+    /// (100 MiB and more in the retail archives) never stays in wasm memory,
+    /// which never shrinks, whole.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    fn selected_audio_reread(
+        &self,
+        selected: &SelectedAudioFile,
+    ) -> Option<crate::assets::mix_archive::Reread> {
+        if let Some(name) = selected.loose_name.as_deref() {
+            return self.loose_asset(name)?.snapshot().clone().map(Into::into);
+        }
+        self.archives
+            .iter()
+            .chain(self.archive_catalog.iter())
+            .find(|archive| archive.name == selected.source_archive)?
+            .archive
+            .get_reread_by_id(selected.entry_id)
+    }
+
+    /// The browser build's [`load_audio_index_pair`] of a selected pair, with
+    /// the same sources and the same outcomes: the index read once and
+    /// parsed, the bag read a piece at a time for its length and SHA-256 (the
+    /// identity the desktop hashes from the whole bag), then a sample at a
+    /// time as sounds decode. An error names a file that cannot be read, as
+    /// `missing` does in [`Self::load_audio_index`], or is that pair's
+    /// `ParseError` for an index that does not parse.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    fn load_reread_audio_pair(
+        &self,
+        idx: &SelectedAudioFile,
+        bag: &SelectedAudioFile,
+        layout_ares: bool,
+        missing: impl Fn(&SelectedAudioFile) -> AssetError,
+    ) -> Result<LoadedAudioIndex, AssetError> {
+        let idx_bytes = self
+            .selected_audio_reread(idx)
+            .and_then(|file| file.read())
+            .ok_or_else(|| missing(idx))?;
+        let bag_file = self
+            .selected_audio_reread(bag)
+            .ok_or_else(|| missing(bag))?;
+        let mut digest = crate::util::sha256::Sha256::new();
+        if !bag_file.read_chunks(|piece| digest.update(piece)) {
+            return Err(missing(bag));
+        }
+        let sources = AudioIndexSources {
+            idx: AudioSourceIdentity {
+                source_archive: idx.source_archive.clone(),
+                entry_id: idx.entry_id,
+                payload_len: idx_bytes.len(),
+                source_sha256: crate::util::sha256::sha256_hex(&idx_bytes),
+            },
+            bag: AudioSourceIdentity {
+                source_archive: bag.source_archive.clone(),
+                entry_id: bag.entry_id,
+                payload_len: bag_file.len(),
+                source_sha256: crate::util::sha256::digest_hex(digest.finalize()),
+            },
+        };
+        let index = if layout_ares {
+            AudioIndex::from_ares_idx_reread(&idx_bytes, bag_file)
+        } else {
+            AudioIndex::from_idx_reread(&idx_bytes, bag_file)
+        };
+        let index = index.ok_or_else(|| AssetError::ParseError {
+            format: "audio.idx".to_owned(),
+            detail: format!("unsupported or truncated index from {}", idx.source_archive),
+        })?;
+        Ok(LoadedAudioIndex {
+            index,
+            sources,
+            additional_sources: Vec::new(),
         })
     }
 
@@ -1152,9 +1279,17 @@ impl AssetManager {
             let (Some(idx), Some(bag)) = (&pair.idx, &pair.bag) else {
                 return Ok(None);
             };
-            let idx_bytes = self.selected_audio_ref(idx).ok_or_else(|| missing(idx))?;
-            let bag_bytes = self.selected_audio_ref(bag).ok_or_else(|| missing(bag))?;
-            return load_audio_index_pair(idx_bytes, bag_bytes).map(Some);
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+            {
+                let idx_bytes = self.selected_audio_ref(idx).ok_or_else(|| missing(idx))?;
+                let bag_bytes = self.selected_audio_ref(bag).ok_or_else(|| missing(bag))?;
+                return load_audio_index_pair(idx_bytes, bag_bytes).map(Some);
+            }
+            // The browser build's: as `load_audio_index_pair`, the bag not held.
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            return self
+                .load_reread_audio_pair(idx, bag, false, &missing)
+                .map(Some);
         }
         {
             let mut indexes = Vec::new();
@@ -1163,27 +1298,44 @@ impl AssetManager {
                 let (Some(idx), Some(bag)) = (&pair.idx, &pair.bag) else {
                     continue;
                 };
-                let Some(idx_bytes) = self.selected_audio_ref(idx) else {
-                    log::warn!("Ares audio pair skipped: {}", missing(idx));
-                    continue;
-                };
-                let Some(bag_bytes) = self.selected_audio_ref(bag) else {
-                    log::warn!("Ares audio pair skipped: {}", missing(bag));
-                    continue;
-                };
-                // Open1005AA00 rejects only this pair on short reads. The outer
-                // append loop continues, including when audio itself is absent.
-                let Some(index) =
-                    AudioIndex::from_ares_idx_bag(idx_bytes.bytes, bag_bytes.bytes.to_vec())
-                else {
-                    log::warn!(
+                // The browser build's: the same pair and outcomes, the bag
+                // not held (`load_reread_audio_pair`).
+                #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+                match self.load_reread_audio_pair(idx, bag, true, &missing) {
+                    Ok(loaded) => {
+                        sources.push(loaded.sources);
+                        indexes.push(loaded.index);
+                    }
+                    Err(AssetError::ParseError { .. }) => log::warn!(
                         "Ares audio pair skipped: malformed index from {}",
-                        idx_bytes.source_archive
-                    );
-                    continue;
-                };
-                sources.push(audio_index_sources(idx_bytes, bag_bytes));
-                indexes.push(index);
+                        idx.source_archive
+                    ),
+                    Err(error) => log::warn!("Ares audio pair skipped: {error}"),
+                }
+                #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+                {
+                    let Some(idx_bytes) = self.selected_audio_ref(idx) else {
+                        log::warn!("Ares audio pair skipped: {}", missing(idx));
+                        continue;
+                    };
+                    let Some(bag_bytes) = self.selected_audio_ref(bag) else {
+                        log::warn!("Ares audio pair skipped: {}", missing(bag));
+                        continue;
+                    };
+                    // Open1005AA00 rejects only this pair on short reads. The outer
+                    // append loop continues, including when audio itself is absent.
+                    let Some(index) =
+                        AudioIndex::from_ares_idx_bag(idx_bytes.bytes, bag_bytes.bytes.to_vec())
+                    else {
+                        log::warn!(
+                            "Ares audio pair skipped: malformed index from {}",
+                            idx_bytes.source_archive
+                        );
+                        continue;
+                    };
+                    sources.push(audio_index_sources(idx_bytes, bag_bytes));
+                    indexes.push(index);
+                }
             }
             let mut sources = sources.into_iter();
             let Some(first) = sources.next() else {
@@ -1205,6 +1357,14 @@ impl AssetManager {
         }
         let (named, entry_id) = self.lookup_asset_entry(name)?;
         log::trace!("Found '{}' in {}", name, named.name);
+        // The browser build copies from a share: an entry of an archive read
+        // on demand is then not kept beside the caller's own copy (a theater
+        // load reads every TMP of the theater this way). A failed read is
+        // remembered, so the lookup below reads nothing again.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        if let Some(data) = named.archive.get_shared_by_id(entry_id) {
+            return Some(data.to_vec());
+        }
         named.archive.get_by_id(entry_id).map(|data| data.to_vec())
     }
 
@@ -1230,6 +1390,22 @@ impl AssetManager {
         }
         let (named, entry_id) = self.lookup_asset_entry(name)?;
         named.archive.get_shared_by_id(entry_id)
+    }
+
+    /// The browser build's: [`Self::get_shared`]'s file as a
+    /// [`crate::assets::mix_archive::Reread`], for a reader that reads it
+    /// again later without keeping it in wasm memory, which never shrinks,
+    /// meanwhile (a declared model decoded when first drawn).
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub fn get_reread(&self, name: &str) -> Option<crate::assets::mix_archive::Reread> {
+        if let Some(bytes) = self
+            .loose_asset(name)
+            .and_then(|loose| loose.snapshot().clone())
+        {
+            return Some(bytes.into());
+        }
+        let (named, entry_id) = self.lookup_asset_entry(name)?;
+        named.archive.get_reread_by_id(entry_id)
     }
 
     /// Registered archive fallback for mutable loose-file owners. These callers
@@ -1366,6 +1542,47 @@ impl AssetManager {
         })))
     }
 
+    /// The browser build's [`Self::resolve_file_with_limit`]: the same winner
+    /// and the same bytes, a MIX member's read as a share its archive does
+    /// not keep (an entry kept already is that share).
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub(crate) fn resolve_file_unkept_with_limit(
+        &self,
+        name: &str,
+        maximum: Option<usize>,
+    ) -> Result<Option<UnkeptAssetFile<'_>>, AssetError> {
+        if let Some(loose) = self.loose_asset(name) {
+            let bytes = match maximum {
+                Some(maximum) => loose.bytes_bounded(maximum)?,
+                None => loose.bytes(),
+            };
+            if let Some(bytes) = bytes {
+                return Ok(Some(UnkeptAssetFile::Loose(ResolvedAssetFile::Loose {
+                    path: &loose.path,
+                    entry: AssetResolutionRef {
+                        bytes,
+                        source_archive: &loose.source_name,
+                        entry_id: mix_hash(name),
+                    },
+                })));
+            }
+        }
+        let Some((named, entry_id)) = self.lookup_asset_entry(name) else {
+            return Ok(None);
+        };
+        let Some(bytes) = named.archive.get_shared_by_id(entry_id) else {
+            return Ok(None);
+        };
+        if let Some(maximum) = maximum {
+            check_asset_read_limit(bytes.len() as u64, maximum)?;
+        }
+        Ok(Some(UnkeptAssetFile::Mix {
+            bytes,
+            source_archive: &named.name,
+            entry_id,
+        }))
+    }
+
     /// Load through retail's `LoadFileFromMIX @ 0x005B40B0` boundary.
     /// Retail provenance: Sticky CRC file cache — `LoadFileFromMIX` @ `0x005B40B0`.
     /// Retail provenance: Availability probing — `CCFileClass__IsAvailable_MixThenRaw` @ `0x00473C50`.
@@ -1394,7 +1611,13 @@ impl AssetManager {
         } else {
             let (named, entry_id) = self.lookup_asset_entry(name)?;
             MixFileLoad {
+                #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
                 bytes: Arc::from(named.archive.get_by_id(entry_id)?),
+                // The browser build caches the share itself: an entry of an
+                // archive read on demand is then held once, here, not also
+                // kept by the archive for borrowed lookups.
+                #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+                bytes: named.archive.get_shared_by_id(entry_id)?.into_arc(),
                 source_archive: Arc::from(named.name.as_str()),
                 #[cfg(test)]
                 entry_id,
