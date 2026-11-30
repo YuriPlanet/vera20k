@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+use crate::sim::world::sim_construction::resolve_type_handles;
 
 /// A tank and a power plant of one house on the flat arena.
 fn scene() -> (Simulation, RuleSet, u64, u64) {
@@ -18,7 +19,7 @@ fn scene() -> (Simulation, RuleSet, u64, u64) {
     let plant = sim
         .spawn_object("GAPOWR", "Americans", 16, 16, 0, &rules)
         .expect("power plant");
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     (sim, rules, tank, plant)
 }
 
@@ -36,13 +37,55 @@ fn lookups_during(sim: &mut Simulation, turn: impl FnOnce(&mut Simulation)) -> (
 fn a_turn_finds_its_own_object_without_the_id_index() {
     let (mut sim, rules, tank, _) = scene();
     let (lookups, hashed) = lookups_during(&mut sim, |sim| {
-        sim.advance_live_object_turn(tank, &rules, techno_ai::ObjectAiCtx::default())
+        sim.advance_live_object_turn(tank, &rules, &mut techno_ai::ObjectAiCtx::default())
             .unwrap();
     });
+    // An idle tank's turn took 126 lookups when this ceiling was set: the
+    // ground-unit tail asks its category once and skips the aircraft-only
+    // helpers, each of which looked the object up to learn it was no
+    // aircraft. A turn may take fewer.
+    assert!(
+        lookups <= 126,
+        "an idle tank's turn took {lookups} lookups, more than its ceiling of 126"
+    );
     assert!(
         hashed <= 8,
         "the id index answered {hashed} of the turn's {lookups} lookups"
     );
+}
+
+/// Walk and Mech have no Drive/Ship slope state, so their Process must not
+/// take the sampler's second entity lookup.
+#[test]
+fn walk_and_mech_skip_the_drive_ship_slope_lookup() {
+    use crate::map::resolved_terrain::{ResolvedTerrainCell, test_grid};
+    use crate::rules::locomotor_type::LocomotorKind;
+    use crate::sim::game_entity::GameEntity;
+    use crate::sim::movement::locomotor::LocomotorState;
+
+    for kind in [LocomotorKind::Walk, LocomotorKind::Mech] {
+        let mut sim = Simulation::new();
+        let mut entity = GameEntity::test_default(1, "WALK", "Americans", 0, 0);
+        entity.locomotor = Some(LocomotorState::for_test_kind(kind));
+        sim.substrate.entities.insert(entity);
+        *sim.resolved_terrain = Some(test_grid(1, 1, |rx, ry| {
+            ResolvedTerrainCell::clear_for_test(rx, ry)
+        }));
+        sim.substrate.entities.focus(1);
+
+        let before = sim.substrate.entities.lookups();
+        sample_ground_locomotor_slope(
+            &mut sim.substrate.entities,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            1,
+        );
+        assert_eq!(
+            sim.substrate.entities.lookups().0 - before.0,
+            1,
+            "{kind:?} took the Drive/Ship slope sampler"
+        );
+    }
 }
 
 /// A tank's turn writes none of the state only a Building holds, so its
@@ -54,7 +97,7 @@ fn a_tanks_turn_and_a_load_store_no_building_state() {
     use crate::util::save_codec;
     let (mut sim, rules, tank, plant) = scene();
     for id in [tank, plant] {
-        sim.advance_live_object_turn(id, &rules, techno_ai::ObjectAiCtx::default())
+        sim.advance_live_object_turn(id, &rules, &mut techno_ai::ObjectAiCtx::default())
             .unwrap();
     }
     let reloaded = |id| {
@@ -81,6 +124,11 @@ fn a_tanks_turn_and_a_load_store_no_building_state() {
 /// part. A new field that pushes either past its ceiling belongs behind a
 /// pointer or in the other part. The object's Ares state is one such
 /// pointer, so moving it into every build costs the seldom part 8 bytes.
+/// Tiberian Sun's limpets are another 8 there: every vehicle's speed query
+/// would read them each step, so a byte in the main part's padding
+/// (`FootSpeedState::limpeted`) says when to. Tiberian Sun's web timer sits
+/// there too, and a byte in `InfantryRuntime`'s padding says when to read it.
+/// The Wasm module modifier cache is another 8 in the seldom part.
 #[cfg(all(
     target_pointer_width = "64",
     not(any(feature = "phobos", feature = "debug-tools"))
@@ -93,7 +141,7 @@ fn the_object_record_stays_under_its_ceiling() {
         std::mem::size_of::<Seldom>(),
     );
     assert!(
-        main <= 1208 && seldom <= 824,
+        main <= 1208 && seldom <= 840,
         "GameEntity is {main} bytes and Seldom {seldom}"
     );
 }
@@ -107,7 +155,12 @@ struct Heard {
 }
 
 impl crate::sim::world::SoundBoundary for Heard {
-    fn consume(&self, _: &Simulation, _: &RuleSet, events: &[crate::sim::world::SimSoundEvent]) {
+    fn consume(
+        &mut self,
+        _: crate::sim::world::ClientWorld<'_>,
+        _: &RuleSet,
+        events: &[crate::sim::world::SimSoundEvent],
+    ) {
         self.delivered.set(events.len());
     }
 
@@ -116,8 +169,8 @@ impl crate::sim::world::SoundBoundary for Heard {
     }
 
     fn update_looping_sound(
-        &self,
-        _: &Simulation,
+        &mut self,
+        _: crate::sim::world::ClientWorld<'_>,
         owner: u64,
         _: crate::sim::anim_class::AnimWorldCoord,
     ) {
@@ -137,32 +190,33 @@ fn a_buildings_turn_keeps_its_deliveries_and_takes_no_foot_tail() {
         let (mut sim, rules, _, plant) = scene();
         let mut smudges = crate::sim::smudge_grid::SmudgeGrid::new(32, 32);
         smudges.test_force_set(3, 4, Default::default());
-        sim.smudge_grid = Some(smudges);
+        *sim.smudge_grid = Some(smudges);
         sim.dirty_cells.clear_tactical_for_test();
         (sim, rules, plant)
     };
     let pending = |sim: &mut Simulation| sim.smudge_grid.as_mut().unwrap().drain_dirty();
 
     let (mut ai_only, rules, plant) = prepared();
-    let heard = Heard::default();
-    let ctx = techno_ai::ObjectAiCtx {
-        effects: crate::sim::world::FrameEffects::for_sound(&heard),
+    let mut heard = Heard::default();
+    let mut ctx = techno_ai::ObjectAiCtx {
+        effects: crate::sim::world::FrameEffects::for_sound(&mut heard),
         overlay_registry: None,
     };
     let (ai_lookups, _) = lookups_during(&mut ai_only, |sim| {
-        sim.object_ai_visit_one_with_effects(plant, &rules, ctx);
+        sim.object_ai_visit_one_with_effects(plant, &rules, &mut ctx);
     });
     assert!(heard.updated.borrow().is_empty());
     assert_eq!(pending(&mut ai_only), [(3, 4)]);
 
     let (mut sim, rules, plant) = prepared();
-    let heard = Heard::default();
-    let ctx = techno_ai::ObjectAiCtx {
-        effects: crate::sim::world::FrameEffects::for_sound(&heard),
+    let mut heard = Heard::default();
+    let mut ctx = techno_ai::ObjectAiCtx {
+        effects: crate::sim::world::FrameEffects::for_sound(&mut heard),
         overlay_registry: None,
     };
     let (turn_lookups, _) = lookups_during(&mut sim, |sim| {
-        sim.advance_live_object_turn(plant, &rules, ctx).unwrap();
+        sim.advance_live_object_turn(plant, &rules, &mut ctx)
+            .unwrap();
     });
     assert_eq!(*heard.updated.borrow(), [plant]);
     assert_eq!(heard.delivered.get(), sim.sound_events.len());
@@ -194,7 +248,7 @@ fn a_fire_visit_without_a_target_keeps_its_deliveries() {
     let man = sim
         .spawn_object("E1", "Americans", 14, 14, 0, &rules)
         .expect("infantryman");
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     sim.substrate
         .entities
         .get_mut(man)
@@ -207,13 +261,13 @@ fn a_fire_visit_without_a_target_keeps_its_deliveries() {
     ] {
         let mut smudges = crate::sim::smudge_grid::SmudgeGrid::new(32, 32);
         smudges.test_force_set(cell.0, cell.1, Default::default());
-        sim.smudge_grid = Some(smudges);
+        *sim.smudge_grid = Some(smudges);
         sim.dirty_cells.clear_tactical_for_test();
         let receipt = sim.commit_fire_visit(
             visit,
             &rules,
             None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
         assert!(!receipt.bridge_state_changed && !receipt.structure_destroyed);
         assert!(sim.smudge_grid.as_mut().unwrap().drain_dirty().is_empty());
@@ -232,7 +286,7 @@ fn an_idle_turn_hands_its_object_out_only_on_a_due_timer() {
     let (mut sim, rules, tank, plant) = scene();
     let mut turn = |sim: &mut Simulation, id| {
         let before = sim.substrate.entities.hand_outs();
-        sim.advance_live_object_turn(id, &rules, techno_ai::ObjectAiCtx::default())
+        sim.advance_live_object_turn(id, &rules, &mut techno_ai::ObjectAiCtx::default())
             .unwrap();
         sim.substrate.entities.hand_outs() - before
     };

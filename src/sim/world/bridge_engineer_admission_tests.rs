@@ -10,6 +10,7 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId};
 use crate::sim::occupancy::CellListInsertion;
+use crate::sim::world::sim_construction::resolve_type_handles;
 use serde_json::Value;
 
 const INFANTRY: u64 = 70;
@@ -36,7 +37,7 @@ fn fixture(input: &Value, other_flags: &str) -> (Simulation, RuleSet) {
     )))
     .unwrap();
     let mut sim = Simulation::with_seed(31);
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     for (id, name, owner, category) in [
         (INFANTRY, "ENGINEER", "Americans", EntityCategory::Infantry),
         (HUT, "CABHUT", "Neutral", EntityCategory::Structure),
@@ -125,7 +126,13 @@ fn ordinary_per_cell_prefix_matches_original_effective_mission_and_ground_target
             sim.main_rng.logical_state(),
             sim.mapgen_rng.logical_state(),
         );
-        let actual = sim.infantry_per_cell_building_admission(infantry, &rules);
+        let actual = infantry_per_cell_building_admission(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            infantry,
+            &rules,
+        );
         let expected = match output["outcome"].as_str().unwrap() {
             "mission_not_admitted" => InfantryPerCellBuildingAdmission::MissionNotAdmitted,
             "no_matching_first_ground_building" => {
@@ -168,7 +175,10 @@ fn one_cell_undeploy_navcom_stays_at_the_separate_conversion_boundary() {
         .lifecycle
         .set_cell_marked_for_test(false);
     assert_eq!(
-        sim.infantry_per_cell_building_admission(
+        infantry_per_cell_building_admission(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
             sim.substrate.entities.get(INFANTRY).unwrap(),
             &rules
         ),
@@ -179,7 +189,7 @@ fn one_cell_undeploy_navcom_stays_at_the_separate_conversion_boundary() {
             INFANTRY,
             &rules,
             None,
-            crate::sim::world::FrameEffects::default()
+            &mut crate::sim::world::FrameEffects::default()
         )
         .unwrap()
         .bridge_state_changed

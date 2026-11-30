@@ -9,6 +9,7 @@ use crate::map::entities::EntityCategory;
 use crate::map::playfield::PlayfieldBounds;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::aircraft::leave_map::aircraft_may_leave_map;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::NavTargetRef;
 use crate::sim::game_entity::GameEntity;
@@ -80,11 +81,11 @@ fn world(row: &Value) -> Simulation {
     });
     plane.set_in_playfield(flag(row, "in_playfield"));
     if flag(row, "mission_only") {
-        plane.mission_only.mark();
+        plane.seldom.mission_only.mark();
     }
     let mut sim = Simulation::with_seed(0);
     sim.substrate.entities.insert(plane);
-    sim.interner = crate::sim::intern::test_interner();
+    *sim.interner = crate::sim::intern::test_interner();
     let playfield = &row["playfield"];
     sim.set_playfield_bounds_for_test(Some(PlayfieldBounds {
         base: int(&playfield["base"]),
@@ -96,7 +97,14 @@ fn world(row: &Value) -> Simulation {
     sim.set_playfield_size_height_for_test(Some(int(&row["size_height"])));
     if !row["team"].is_null() {
         // A team with no script action: `0x006EC300` answers false.
-        crate::sim::team_script_vm::join_team_for_test(&mut sim, &[1], false, false);
+        crate::sim::team_script_vm::join_team_for_test(
+            &sim.substrate.entities,
+            &mut sim.interner,
+            &mut sim.team_script_vm,
+            &[1],
+            false,
+            false,
+        );
     }
     sim
 }
@@ -113,12 +121,8 @@ fn removal_past_the_map_matches_native() {
             continue;
         }
         let mut sim = world(&row);
-        let removed = sim.remove_aircraft_off_map(
-            1,
-            &rules,
-            None,
-            crate::sim::world::FrameEffects::default(),
-        );
+        let removed =
+            sim.remove_aircraft_off_map(1, &rules, &mut crate::sim::world::FrameEffects::default());
         assert_eq!(removed, flag(&row, "removed"), "{row}");
         // UnInit: dead, and deleted at the frame's end.
         let alive = sim
@@ -162,12 +166,19 @@ fn removal_releases_the_planes_sounds() {
     plane.position = position;
     plane.set_in_playfield(flag(&row, "in_playfield"));
     plane.move_sound = crate::sim::world::MoveSoundState::from_raw_for_test(true, 3);
-    assert!(sim.aircraft_may_leave_map(1));
+    assert!(aircraft_may_leave_map(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.team_script_vm,
+        sim.resolved_terrain.as_ref(),
+        1
+    ));
     assert!(sim.remove_aircraft_off_map(
         1,
         &rules,
-        None,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default(),
     ));
     assert!(
         sim.sound_events
@@ -240,7 +251,7 @@ fn dummy_cleanup_uses_allocation_identity_and_does_not_stamp_the_dummy() {
             .as_ref()
             .unwrap()
             .stamp_dummy_cell_requested_coord(700, 701);
-        sim.cleanup_aircraft_dummy_cells(plane, &rules, None, Default::default());
+        sim.cleanup_aircraft_dummy_cells(plane, &rules, &mut Default::default());
         let entity = sim.substrate.entities.get(plane).unwrap();
         assert_eq!(entity.navigation.nav_com(), pointer);
         assert_eq!(entity.attack_target.target(), pointer.map(TargetKind::from));
@@ -271,7 +282,7 @@ fn dummy_cleanup_uses_allocation_identity_and_does_not_stamp_the_dummy() {
         .unwrap()
         .navigation
         .set_nav_com_for_test(Some(NavTargetRef::cell(20, 20)));
-    sim.cleanup_aircraft_dummy_cells(plane, &rules, None, Default::default());
+    sim.cleanup_aircraft_dummy_cells(plane, &rules, &mut Default::default());
     let entity = sim.substrate.entities.get(plane).unwrap();
     assert_eq!(entity.navigation.nav_com(), None);
     assert_eq!(entity.attack_target.target(), None);
@@ -301,9 +312,10 @@ fn dummy_cleanup_rereads_the_target_after_idle_restores_a_mission() {
         .navigation
         .set_suspended_nav_com_for_test(Some(NavTargetRef::cell(16, 15)));
     entity
+        .seldom
         .suspended_attack_target
         .set_for_test(Some(TargetKind::Cell(701, 701)));
-    sim.cleanup_aircraft_dummy_cells(plane, &rules, None, Default::default());
+    sim.cleanup_aircraft_dummy_cells(plane, &rules, &mut Default::default());
     let entity = sim.substrate.entities.get(plane).unwrap();
     assert_eq!(entity.mission.current(), mission);
     assert_eq!(entity.mission.suspended(), MissionId::NONE);

@@ -35,7 +35,7 @@ fn scene(damage: i32, firepower: u64) -> (Simulation, RuleSet) {
             HouseDifficulty::Normal,
             &general,
             CountryDifficultyBiases::default(),
-            false,
+            crate::rules::rule_policy::RulePolicy::stock_campaign(),
             index as i32,
             0,
         );
@@ -48,6 +48,7 @@ fn scene(damage: i32, firepower: u64) -> (Simulation, RuleSet) {
         // The estimator fixture's retained raw rank is2.0 (40000000).
         entity.veterancy.set_rank_for_test(200);
         entity
+            .seldom
             .crate_multipliers
             .set_firepower_multiplier_for_test(NativeF64Bits::from_bits(if id == 1 {
                 1f64.to_bits()
@@ -55,6 +56,7 @@ fn scene(damage: i32, firepower: u64) -> (Simulation, RuleSet) {
                 19f64.to_bits()
             }));
         entity
+            .seldom
             .crate_multipliers
             .set_armor_multiplier_for_test(NativeF64Bits::from_bits(if id == 1 {
                 1f64.to_bits()
@@ -107,7 +109,8 @@ fn fire_at_uses_house_firepower_before_the_existing_native_fold() {
         );
         snap.veterancy = 0;
         let actual = super::fireat_damage(
-            &sim,
+            &sim.substrate.entities,
+            &sim.houses,
             &rules,
             &snap,
             rules.object("MTNK").unwrap(),
@@ -137,7 +140,16 @@ fn threat_estimate_uses_the_attacking_house_firepower() {
     .unwrap();
     let (sim, rules) = scene(row["input"]["weapon_damage"].as_i64().unwrap() as i32, bits);
     assert_eq!(
-        super::super::estimated_damage_on(&sim, &rules, 1, 2, rules.weapon("Gun").unwrap()),
+        super::super::estimated_damage_on(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            &rules,
+            1,
+            2,
+            rules.weapon("Gun").unwrap()
+        ),
         row["result_i32"].as_i64().unwrap() as i32
     );
 }

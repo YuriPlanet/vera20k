@@ -16,14 +16,31 @@
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
 use crate::map::resolved_terrain::NativeCellQuery;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::MovementZone;
 use crate::rules::overlay_types::{OverlayTypeRegistry, TiberiumImageError};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::LandType;
+use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::movement::foot_navigation_coordinate;
 use crate::sim::movement::ground_pose;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::pathfinding::zone_map::ZoneQueryCell;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
+use crate::sim::world::foot_can_enter;
+use crate::sim::world::gated::DebugTools;
 
 /// A `[General]` harvester value one of Ares' `Hooks.Harvester.cpp` hooks
 /// replaces with a TechnoTypeExt `Harvester.*` key of the type it names
@@ -77,18 +94,17 @@ pub(crate) fn scan_cells(leptons: i32) -> i32 {
 /// `Land=`, the value `CellClass::RecalcAttributes @ 0x0047D2B0` writes for a
 /// tiberium overlay (`NoUseTileLandType` is set).
 pub(crate) fn cell_is_tiberium_land(
-    sim: &Simulation,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
     overlay_registry: Option<&OverlayTypeRegistry>,
     cell: (u16, u16),
 ) -> bool {
-    if let Some(terrain) = sim.resolved_terrain.as_ref() {
+    if let Some(terrain) = resolved_terrain {
         return terrain
             .cell(cell.0, cell.1)
             .is_some_and(|cell| cell.land_type == LandType::Tiberium.as_index());
     }
-    let overlay = sim
-        .overlay_grid
-        .as_ref()
+    let overlay = overlays
         .filter(|grid| cell.0 < grid.width() && cell.1 < grid.height())
         .and_then(|grid| grid.cell(cell.0, cell.1).overlay_id);
     overlay
@@ -100,12 +116,12 @@ pub(crate) fn cell_is_tiberium_land(
 /// `CellClass::Get_Tiberium_Value @ 0x00485020`: the overlay's tiberium
 /// `Value=` times `OverlayData + 1`, or 0 without a tiberium overlay.
 fn tiberium_value(
-    sim: &Simulation,
+    overlays: Option<&OverlayGrid>,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
     cell: (u16, u16),
 ) -> Result<i32, TiberiumImageError> {
-    match (sim.overlay_grid.as_ref(), overlay_registry) {
+    match (overlays, overlay_registry) {
         (Some(grid), Some(registry)) => Ok(crate::sim::tiberium::tiberium_cell_view(
             grid,
             registry,
@@ -128,7 +144,7 @@ pub(crate) fn search_for_tiberium_and_move(
     overlay_registry: Option<&OverlayTypeRegistry>,
     id: u64,
     range: i32,
-    frame_effects: FrameEffects<'_>,
+    frame_effects: &mut FrameEffects<'_>,
 ) -> Result<bool, TiberiumImageError> {
     let Some(entity) = sim.substrate.entities.get(id) else {
         return Ok(false);
@@ -143,14 +159,7 @@ pub(crate) fn search_for_tiberium_and_move(
     if cell == own {
         return Ok(true);
     }
-    super::miner_system::assign_miner_cell_destination(
-        sim,
-        rules,
-        id,
-        cell,
-        overlay_registry,
-        frame_effects,
-    );
+    super::miner_system::assign_miner_cell_destination(sim, rules, id, cell, frame_effects);
     Ok(false)
 }
 
@@ -170,10 +179,45 @@ pub(crate) fn scan_for_tiberium(
     let Some(entity) = sim.substrate.entities.get(id) else {
         return Ok(None);
     };
-    if entity.category() == crate::map::entities::EntityCategory::Structure {
-        return techno_scan_for_tiberium(sim, rules, overlay_registry, id, range);
-    }
-    foot_scan_for_tiberium(sim, rules, overlay_registry, id, range)
+    let native = if entity.category() == crate::map::entities::EntityCategory::Structure {
+        techno_scan_for_tiberium(
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            rules,
+            overlay_registry,
+            id,
+            range,
+        )?
+    } else {
+        foot_scan_for_tiberium(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            rules,
+            overlay_registry,
+            id,
+            range,
+        )?
+    };
+    // Wasm module `HarvestCell` on the scan's answer (`ext_modules::control`).
+    Ok(sim.module_harvest_cell(rules, id, native))
 }
 
 /// `FootClass::Scan_For_Tiberium @ 0x004DD0A0`: the mover's own cell when
@@ -181,28 +225,75 @@ pub(crate) fn scan_for_tiberium(
 /// Is_Cell_Harvestable admits. `None` is the `(0,0)` no-cell answer
 /// (`0x008B3D88`).
 fn foot_scan_for_tiberium(
-    sim: &mut Simulation,
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
     id: u64,
     range: i32,
 ) -> Result<Option<(u16, u16)>, TiberiumImageError> {
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some(entity) = entities.get(id) else {
         return Ok(None);
     };
     let own = (entity.position.rx(), entity.position.ry());
-    if cell_is_tiberium_land(sim, overlay_registry, own) {
+    if cell_is_tiberium_land(terrain, overlays, overlay_registry, own) {
         return Ok(Some(own));
     }
-    best_in_rings(sim, own, range, |sim, candidate| {
-        let Some(cell) = is_cell_harvestable(sim, rules, overlay_registry, id, candidate) else {
-            return Ok(None);
-        };
-        Ok(Some((
-            cell,
-            tiberium_value(sim, rules, overlay_registry, cell)?,
-        )))
-    })
+    let checks_player_shroud = session.uses_local_player_shroud();
+    best_in_rings(
+        terrain,
+        overlays,
+        own,
+        range,
+        |resolved_terrain, overlays, candidate| {
+            let Some(cell) = is_cell_harvestable(
+                playfield_bounds,
+                playfield_size_height,
+                object_placement_scope_depth,
+                occupancy,
+                raw_occupation,
+                entities,
+                interner,
+                terrain_objects,
+                session,
+                debug_tools,
+                fog,
+                alliances,
+                teams,
+                houses,
+                zone_grid,
+                resolved_terrain,
+                overlays,
+                ares_firestorm,
+                rules,
+                id,
+                candidate,
+                checks_player_shroud,
+            ) else {
+                return Ok(None);
+            };
+            Ok(Some((
+                cell,
+                tiberium_value(overlays, rules, overlay_registry, cell)?,
+            )))
+        },
+    )
 }
 
 /// `TechnoClass::Scan_For_Tiberium @ 0x0070F8F0`, a Building's: the same
@@ -211,34 +302,46 @@ fn foot_scan_for_tiberium(
 /// LandType 5 (`0x00487DF0`, `0x0070F9C3`): no playfield, zone or occupancy
 /// test. `None` is the `(0,0)` no-cell answer (`0x00B0EA50`).
 fn techno_scan_for_tiberium(
-    sim: &mut Simulation,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
     id: u64,
     range: i32,
 ) -> Result<Option<(u16, u16)>, TiberiumImageError> {
-    let Some((x, y, _, _)) =
-        crate::sim::combat::resolve_target_coords(&crate::sim::combat::TargetKind::Entity(id), sim)
-    else {
+    let Some((x, y, _, _)) = crate::sim::combat::resolve_target_coords(
+        &crate::sim::combat::TargetKind::Entity(id),
+        entities,
+        terrain_objects,
+        terrain,
+    ) else {
         return Ok(None);
     };
     let own = (x, y);
-    if cell_is_tiberium_land(sim, overlay_registry, own) {
+    if cell_is_tiberium_land(terrain, overlays, overlay_registry, own) {
         return Ok(Some(own));
     }
-    best_in_rings(sim, own, range, |sim, (cx, cy)| {
-        let (Ok(cx), Ok(cy)) = (u16::try_from(cx), u16::try_from(cy)) else {
-            return Ok(None);
-        };
-        let cell = (cx, cy);
-        if !cell_is_tiberium_land(sim, overlay_registry, cell) {
-            return Ok(None);
-        }
-        Ok(Some((
-            cell,
-            tiberium_value(sim, rules, overlay_registry, cell)?,
-        )))
-    })
+    best_in_rings(
+        terrain,
+        overlays,
+        own,
+        range,
+        |resolved_terrain, overlays, (cx, cy)| {
+            let (Ok(cx), Ok(cy)) = (u16::try_from(cx), u16::try_from(cy)) else {
+                return Ok(None);
+            };
+            let cell = (cx, cy);
+            if !cell_is_tiberium_land(resolved_terrain, overlays, overlay_registry, cell) {
+                return Ok(None);
+            }
+            Ok(Some((
+                cell,
+                tiberium_value(overlays, rules, overlay_registry, cell)?,
+            )))
+        },
+    )
 }
 
 /// The ring walk both Scan_For_Tiberium bodies share: rings `r = 1..range`
@@ -249,11 +352,13 @@ fn techno_scan_for_tiberium(
 /// (strictly, so ties keep the earlier cell) becomes the best, and the first
 /// ring with a hit ends the scan.
 fn best_in_rings(
-    sim: &mut Simulation,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
     own: (u16, u16),
     range: i32,
     mut value_at: impl FnMut(
-        &mut Simulation,
+        Option<&ResolvedTerrainGrid>,
+        Option<&OverlayGrid>,
         (i32, i32),
     ) -> Result<Option<((u16, u16), i32)>, TiberiumImageError>,
 ) -> Result<Option<(u16, u16)>, TiberiumImageError> {
@@ -263,12 +368,8 @@ fn best_in_rings(
     // Ordinary scans keep their visits (including native Dummy lookups).
     // A radius larger than any supported grid cannot find additional ore.
     let range = if range > i32::from(crate::map::cell_index::MAX_CELL_SIDE) {
-        let (width, height) = sim.resolved_terrain.as_ref().map_or_else(
-            || {
-                sim.overlay_grid
-                    .as_ref()
-                    .map_or((0, 0), |grid| (grid.width(), grid.height()))
-            },
+        let (width, height) = resolved_terrain.map_or_else(
+            || overlays.map_or((0, 0), |grid| (grid.width(), grid.height())),
             |terrain| (terrain.width(), terrain.height()),
         );
         range.min(crate::map::cell_index::square_rings_covering_rect(
@@ -286,7 +387,7 @@ fn best_in_rings(
                 (x - r, y + i),
                 (x + r, y + i),
             ] {
-                let Some((cell, value)) = value_at(sim, candidate)? else {
+                let Some((cell, value)) = value_at(resolved_terrain, overlays, candidate)? else {
                     continue;
                 };
                 if value > best_value {
@@ -322,12 +423,14 @@ impl HarvestReach {
     /// bridge and no fringe shortcut. None without zone topology.
     pub(crate) fn reaches(
         &self,
-        sim: &Simulation,
+        playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+        playfield_size_height: Option<i32>,
+        zone_grid: Option<&ZoneGrid>,
         cells: &NativeCellQuery,
         destination: (i16, i16),
     ) -> Option<bool> {
-        let bounds = sim.playfield_bounds()?;
-        sim.zone_grid.as_ref()?.can_reach_native(
+        let bounds = playfield_bounds?;
+        zone_grid?.can_reach_native(
             cells,
             ZoneQueryCell::Copied((self.source.0 as i16, self.source.1 as i16)),
             ZoneQueryCell::Copied(destination),
@@ -336,23 +439,29 @@ impl HarvestReach {
             false,
             false,
             bounds,
-            (bounds.base, sim.playfield_size_height()?),
+            (bounds.base, playfield_size_height?),
         )
     }
 }
 
-pub(crate) fn harvest_reach(sim: &Simulation, rules: &RuleSet, id: u64) -> Option<HarvestReach> {
-    let entity = sim.substrate.entities.get(id)?;
+pub(crate) fn harvest_reach(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
+    rules: &RuleSet,
+    id: u64,
+) -> Option<HarvestReach> {
+    let entity = entities.get(id)?;
     // `CDQ; AND EDX,0xFF; ADD; SAR 8` (`0x004DCF3E..0x004DCF5D`).
     let cell = crate::util::lepton::lepton_to_cell_packed;
-    let navigation = sim.foot_navigation_coordinate(id).ok()?;
+    let navigation = foot_navigation_coordinate(entities, terrain, id).ok()?;
     let source = (i32::from(cell(navigation.x)), i32::from(cell(navigation.y)));
-    let cells = NativeCellQuery::canonical(sim.resolved_terrain.as_ref()?);
+    let cells = NativeCellQuery::canonical(terrain?);
     // Original4DCF6F queries the source layer for each admitted probe. These
     // ground lookups can stamp shared Dummy; caching OnBridge per scan loses
     // both the head-height decision and the query order.
     let current = ground_pose::position_world_coord(&entity.position);
-    let in_tube = entity.low_bridge_tube_state.is_some();
+    let in_tube = entity.active_tube().is_some();
     let source_on_bridge = ground_pose::navigation_should_be_on_bridge(
         &cells,
         if in_tube { current } else { navigation },
@@ -363,7 +472,7 @@ pub(crate) fn harvest_reach(sim: &Simulation, rules: &RuleSet, id: u64) -> Optio
     .ok()?;
     Some(HarvestReach {
         source,
-        movement_zone: sim
+        movement_zone: interner
             .object_type(entity.type_ref(), rules)
             .map(|object| object.movement_zone)
             .filter(|&zone| zone != MovementZone::Invalid),
@@ -381,16 +490,33 @@ pub(crate) fn harvest_reach(sim: &Simulation, rules: &RuleSet, id: u64) -> Optio
 /// order: candidate playfield, campaign/current-player ground/shroud gate,
 /// source coordinate/layer, zone reach, LandType, then the class entry receiver.
 fn is_cell_harvestable(
-    sim: &Simulation,
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
     rules: &RuleSet,
-    overlay_registry: Option<&OverlayTypeRegistry>,
     id: u64,
     candidate: (i32, i32),
+    checks_player_shroud: bool,
 ) -> Option<(u16, u16)> {
-    let terrain = sim.resolved_terrain.as_ref();
+    let terrain = resolved_terrain;
     if !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
         candidate,
-        sim.playfield_bounds(),
+        playfield_bounds,
         terrain,
     ) {
         return None;
@@ -399,14 +525,9 @@ fn is_cell_harvestable(
     // owner byte query the current client's shroud. The caller constructs
     // its packed candidate's centre, samples Map578080's floor (no bridge
     // rise), then calls Map586360 before even asking for the source zone.
-    if !sim.session.game_mode_nonzero()
-        && sim
-            .substrate
-            .entities
-            .get(id)?
-            .discovery
-            .owned_by_current_house()
-        && let Some(viewer) = sim.session.current_house()
+    if checks_player_shroud
+        && entities.get(id)?.seldom.discovery.owned_by_current_house()
+        && let Some(viewer) = session.current_house()
     {
         let cells = NativeCellQuery::canonical(terrain?);
         let centre = crate::sim::cell_kernel::cell_center(
@@ -422,13 +543,19 @@ fn is_cell_harvestable(
             z: 0,
         };
         point.z = ground_pose::query_ground_height(&cells, point).ok()?;
-        if crate::sim::vision::point_is_shrouded(&sim.fog, &cells, viewer, point) {
+        if crate::sim::vision::point_is_shrouded(fog, &cells, viewer, point) {
             return None;
         }
     }
-    let reach = harvest_reach(sim, rules, id)?;
-    let cells = NativeCellQuery::canonical(sim.resolved_terrain.as_ref()?);
-    if !reach.reaches(sim, &cells, (candidate.0 as i16, candidate.1 as i16))? {
+    let reach = harvest_reach(entities, interner, resolved_terrain, rules, id)?;
+    let cells = NativeCellQuery::canonical(resolved_terrain?);
+    if !reach.reaches(
+        playfield_bounds,
+        playfield_size_height,
+        zone_grid,
+        &cells,
+        (candidate.0 as i16, candidate.1 as i16),
+    )? {
         return None;
     }
     // Original4DCF9B resolves the packed candidate again before reading
@@ -439,15 +566,29 @@ fn is_cell_harvestable(
         return None;
     }
     let cell = (packed.0 as u16, packed.1 as u16);
-    let code = sim
-        .foot_can_enter(
-            id,
-            native_cell,
-            crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
-            rules,
-            overlay_registry,
-        )
-        .ok()?;
+    let code = foot_can_enter(
+        playfield_bounds,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        resolved_terrain,
+        overlays,
+        ares_firestorm,
+        id,
+        native_cell,
+        crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
+        rules,
+    )
+    .ok()?;
     (code == 0).then_some(cell)
 }
 
@@ -473,13 +614,20 @@ mod tests {
             let input = &row["input"];
             let terrain = native::terrain(input);
             let mut sim = Simulation::new();
-            sim.zone_grid = Some(native::zones(&terrain, row).into());
-            sim.resolved_terrain = Some(terrain);
+            *sim.zone_grid = Some(native::zones(&terrain, row).into());
+            *sim.resolved_terrain = Some(terrain);
             sim.substrate
                 .entities
                 .insert(native::candidate(input, 1, "MINER"));
-            sim.interner = crate::sim::intern::test_interner();
-            let reach = harvest_reach(&sim, &rules, 1).unwrap();
+            *sim.interner = crate::sim::intern::test_interner();
+            let reach = harvest_reach(
+                &sim.substrate.entities,
+                &sim.interner,
+                sim.resolved_terrain.as_ref(),
+                &rules,
+                1,
+            )
+            .unwrap();
             assert_eq!(
                 serde_json::json!([reach.source.0, reach.source.1]),
                 row["output"]["source_cell"],

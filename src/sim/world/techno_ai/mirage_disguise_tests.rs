@@ -3,9 +3,13 @@
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::locomotor_type::LocomotorKind;
+use crate::sim::cloak_disguise::update_unit_disguise;
 use crate::sim::components::DriveCoord;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::locomotor::LocomotorState;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_object_admission::set_logic_order_for_test;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 
 fn mirage(destination: Option<DriveCoord>) -> (Simulation, RuleSet) {
     let mut rules = RuleSet::from_ini(&IniFile::from_str(
@@ -14,7 +18,7 @@ fn mirage(destination: Option<DriveCoord>) -> (Simulation, RuleSet) {
     .expect("rules");
     rules.general.default_mirage_disguises = vec!["TREE01".to_string()];
     let mut sim = Simulation::new();
-    sim.resolved_terrain = Some(crate::map::resolved_terrain::test_flat_ground_grid(16));
+    *sim.resolved_terrain = Some(crate::map::resolved_terrain::test_flat_ground_grid(16));
     let mut entity = GameEntity::test_default(1, "MGTK", "Americans", 5, 5);
     entity.set_category_for_test(EntityCategory::Unit);
     entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
@@ -29,7 +33,7 @@ fn mirage(destination: Option<DriveCoord>) -> (Simulation, RuleSet) {
             ))
     );
     sim.substrate.entities.insert(entity);
-    sim.interner = crate::sim::intern::test_interner();
+    *sim.interner = crate::sim::intern::test_interner();
     (sim, rules)
 }
 
@@ -37,7 +41,7 @@ fn disguised(sim: &Simulation) -> bool {
     sim.substrate
         .entities
         .get(1)
-        .and_then(|entity| entity.disguise.as_ref())
+        .and_then(|entity| entity.seldom.disguise.as_ref())
         .is_some_and(|disguise| disguise.is_disguised())
 }
 
@@ -53,18 +57,50 @@ fn an_idle_retail_mirage_retains_its_disguise_without_another_scenario_draw() {
     assert!(retail.rules.general.default_mirage_disguises.len() > 1);
     let (mut sim, _) = mirage(None);
     sim.session.set_binary_frame_for_test(100);
-    sim.update_unit_disguise(1, &retail.rules).unwrap();
+    update_unit_disguise(
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        1,
+        &retail.rules,
+    )
+    .unwrap();
     assert!(disguised(&sim));
-    let initial = sim.substrate.entities.get(1).unwrap().disguise.clone();
+    let initial = sim
+        .substrate
+        .entities
+        .get(1)
+        .unwrap()
+        .seldom
+        .disguise
+        .clone();
     let scenario = sim.scenario_rng.logical_state();
     sim.session.set_binary_frame_for_test(101);
-    sim.update_unit_disguise(1, &retail.rules).unwrap();
+    update_unit_disguise(
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        1,
+        &retail.rules,
+    )
+    .unwrap();
     assert_eq!(
         sim.scenario_rng.logical_state(),
         scenario,
         "an already-disguised idle visit must not choose another tree"
     );
-    assert_eq!(sim.substrate.entities.get(1).unwrap().disguise, initial);
+    assert_eq!(
+        sim.substrate.entities.get(1).unwrap().seldom.disguise,
+        initial
+    );
 }
 
 /// Original746A72/746A78 acquire a terrain type and NULL disguise house;
@@ -76,7 +112,18 @@ fn an_idle_retail_mirage_hides_from_an_ordinary_enemy_observer() {
     };
     let (mut sim, _) = mirage(None);
     let enemy = sim.interner.intern("Russians");
-    sim.update_unit_disguise(1, &retail.rules).unwrap();
+    update_unit_disguise(
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        1,
+        &retail.rules,
+    )
+    .unwrap();
     let entity = sim.substrate.entities.get(1).unwrap();
     assert!(entity.is_disguised_to(enemy, None, None, &sim.interner,));
 }
@@ -90,11 +137,23 @@ fn a_disguised_mirage_whose_drive_has_a_destination_drops_its_disguise() {
     let tree = sim.interner.intern("TREE01");
     let entity = sim.substrate.entities.get_mut(1).expect("mirage");
     entity
+        .seldom
         .disguise
         .get_or_insert_with(Default::default)
         .acquire(0, Some(tree), None);
     assert!(disguised(&sim));
-    sim.update_unit_disguise(1, &rules).unwrap();
+    update_unit_disguise(
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        1,
+        &rules,
+    )
+    .unwrap();
     assert!(!disguised(&sim));
 }
 
@@ -205,7 +264,17 @@ fn whole_unit_fixture(
     *terrain.cell_mut_for_test(rx, ry).unwrap() = represented;
     let identity = terrain.native_cell_identity((rx as i16, ry as i16));
     terrain.write_native_cell_flags(identity, cell["flags"].as_u64().unwrap() as u32);
-    fixture.sim.install_resolved_terrain_for_new_map(terrain);
+    install_resolved_terrain_for_new_map(
+        &mut fixture.sim.terrain_objects,
+        &mut fixture.sim.houses,
+        &mut fixture.sim.movement_pass_cache,
+        &mut fixture.sim.resolved_terrain,
+        &mut fixture.sim.shared_cell_dummy,
+        &mut fixture.sim.real_cell_bridge_flags_0x1180,
+        &mut fixture.sim.dynamic_terrain_cells,
+        &mut fixture.sim.ice_cracks,
+        terrain,
+    );
 
     let frame = initial["constructor_prior"]["frame"].as_u64().unwrap() as u32;
     for (role, category) in [
@@ -288,10 +357,11 @@ fn whole_unit_fixture(
                 signed(&foot["body_facing_words"][0]) as u16,
                 signed(&foot["body_facing_words"][2]) as u32,
             );
-            entity.disguise = Some(crate::sim::cloak_disguise::mirage_tests::state_from_native(
-                &mut fixture.sim,
-                &first["before"],
-            ));
+            entity.seldom.disguise =
+                Some(crate::sim::cloak_disguise::mirage_tests::state_from_native(
+                    &mut fixture.sim,
+                    &first["before"],
+                ));
             for key in ["archive", "target", "nav", "aux"] {
                 assert_eq!(
                     foot[key], "0x0",
@@ -351,7 +421,14 @@ fn whole_unit_fixture(
         sorted(native_order("ground_display")),
         "independent Display membership"
     );
-    fixture.sim.set_logic_order_for_test(native_order("logic"));
+    set_logic_order_for_test(
+        &mut fixture.sim.substrate,
+        &mut fixture.sim.terrain_objects,
+        &mut fixture.sim.projectiles,
+        &mut fixture.sim.waves,
+        fixture.sim.smudge_grid.as_ref(),
+        native_order("logic"),
+    );
     for (role, before) in actors.as_object().unwrap() {
         let id = pointers[roles[role].as_str().unwrap()];
         let entity = fixture.sim.substrate.entities.get(id).unwrap();
@@ -366,7 +443,7 @@ fn whole_unit_fixture(
             "{role}: Limbo"
         );
         assert_eq!(
-            entity.in_logic_vector.is_member(),
+            entity.seldom.in_logic_vector.is_member(),
             before["logic_registered"] != 0,
             "{role}: Logic registration"
         );
@@ -377,14 +454,13 @@ fn whole_unit_fixture(
         .set_binary_frame_for_test(first["frame"].as_u64().unwrap() as u32);
     // Setup is a supplied-state boundary. Restore the recorded complete streams
     // after constructor/registration transport; none of their draws is modeled.
-    fixture.sim.scenario_rng = crate::sim::rng::SimRng::from_native_state_hex_for_test(
+    *fixture.sim.scenario_rng = crate::sim::rng::SimRng::from_native_state_hex_for_test(
         first["rng_before"]["scenario"].as_str().unwrap(),
     );
-    fixture.sim.main_rng = crate::sim::rng::SimRng::from_native_state_hex_for_test(
+    *fixture.sim.main_rng = crate::sim::rng::SimRng::from_native_state_hex_for_test(
         first["rng_before"]["main"].as_str().unwrap(),
-    )
-    .into();
-    fixture.sim.mapgen_rng = crate::sim::rng::SimRng::from_native_state_hex_for_test(
+    );
+    *fixture.sim.mapgen_rng = crate::sim::rng::SimRng::from_native_state_hex_for_test(
         first["rng_before"]["mapgen"].as_str().unwrap(),
     );
     fixture
@@ -527,7 +603,7 @@ fn native_whole_unit_ai_preserves_foot_then_mirage_rng_order_and_retention() {
         assert_whole_unit_state(&fixture, row, "before");
         fixture
             .sim
-            .advance_live_object_turn(fixture.actor, &rules, ObjectAiCtx::default())
+            .advance_live_object_turn(fixture.actor, &rules, &mut ObjectAiCtx::default())
             .unwrap();
         assert_whole_unit_state(&fixture, row, "after");
     }

@@ -57,15 +57,34 @@ pub fn launch(
     target_rx: u16,
     target_ry: u16,
     sw_type: InternedId,
-    frame_effects: FrameEffects<'_>,
+    frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
     let general = &rules.general;
     let frame = sim.session.binary_frame();
 
     // `0x006CD07D..0x006CD130`: the anim 5 leptons over the deck coordinate.
-    let deck @ [x, y, z] = super::deck_coords(sim, (target_rx, target_ry));
+    let deck @ [x, y, z] =
+        super::deck_coords(sim.resolved_terrain.as_ref(), (target_rx, target_ry));
     let _ = super::spawn_super_anim(
-        sim,
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
         rules,
         &general.force_shield_invoke_anim,
         [x, y, z.wrapping_add(super::INVOKE_ANIM_Z_LIFT_LEPTONS)],

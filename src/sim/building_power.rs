@@ -2,6 +2,7 @@
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::world::house_is_human_player;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 
 /// Building43B882 initializes this latch to one. It is independent of
@@ -67,13 +68,14 @@ impl GameEntity {
     }
 
     /// Phobos `TechnoExt::IsActive` (`src/Ext/Techno/Body.cpp`) plus the power
-    /// plant enhancer loops' `HasPower` (Building+660) gate. Temporal
-    /// targeting and warping are both covered by `is_warped_out`.
+    /// plant enhancer loops' `HasPower` (Building+660) gate. Phobos tests
+    /// TemporalTargetingMe and IsBeingWarpedOut independently.
     #[cfg(feature = "phobos")]
     pub fn is_power_plant_enhancer_active(&self) -> bool {
         self.is_active()
             && self.health.current() > 0
             && !self.lifecycle.in_limbo()
+            && self.temporal.chain_head().is_none()
             && !self.is_warped_out()
             && !self.deactivated.is_offline()
             && self.emp_remaining() <= 0
@@ -93,7 +95,7 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &RuleSet,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) -> bool {
         let Some(entity) = self.substrate.entities.get(id) else {
             return false;
@@ -104,9 +106,7 @@ impl Simulation {
         let Some(object) = self.object_type(entity.type_ref(), rules) else {
             return false;
         };
-        if crate::sim::power_system::native_building_power_drain(object.power) <= 0
-            && !object.powered
-        {
+        if object.power_drain() <= 0 && !object.powered {
             return false;
         }
         let owner = entity.owner();
@@ -122,7 +122,7 @@ impl Simulation {
         self.houses.request_house_tech_tree_recheck(owner);
         self.set_building_stuff_enabled(id, false, rules);
         //4523DE speaks before509140; the online arm reverses that order.
-        if self.house_is_human_player(owner) {
+        if house_is_human_player(&self.session, &self.houses, owner) {
             self.sound_events.emit(SimSoundEvent::HouseEva {
                 event: "EVA_BuildingOffLine",
                 owner,
@@ -141,7 +141,7 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &RuleSet,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) -> bool {
         let Some(entity) = self.substrate.entities.get(id) else {
             return false;
@@ -169,7 +169,7 @@ impl Simulation {
         if let Some(category) = factory {
             crate::sim::production::update_factory_queue(self, rules, owner, category, effects);
         }
-        if self.house_is_human_player(owner) {
+        if house_is_human_player(&self.session, &self.houses, owner) {
             self.sound_events.emit(SimSoundEvent::HouseEva {
                 event: "EVA_BuildingOnLine",
                 owner,
@@ -194,7 +194,7 @@ impl Simulation {
     pub(crate) fn ares_refresh_temporal_factories(
         &mut self,
         rules: &RuleSet,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) {
         for id in self.substrate.take_ares_temporal_factory_refresh() {
             self.ares_update_factory_queues(id, rules, effects);
@@ -212,7 +212,7 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &RuleSet,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) {
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
@@ -293,7 +293,7 @@ mod ares_tests {
             ));
         let off = sim.spawn_object("DRAIN", "A", 10, 10, 0, &rules).unwrap();
         let on = sim.spawn_object("DRAIN", "A", 14, 10, 0, &rules).unwrap();
-        assert!(sim.go_building_offline(off, &rules, FrameEffects::default()));
+        assert!(sim.go_building_offline(off, &rules, &mut FrameEffects::default()));
         for id in [off, on] {
             sim.substrate
                 .set_building_online_for_temporal(id, false, rules.ares_form());
@@ -303,7 +303,7 @@ mod ares_tests {
         let online = |sim: &Simulation, id| sim.entities().get(id).unwrap().building_online();
         assert!(!online(&sim, off));
         assert!(online(&sim, on));
-        assert!(sim.go_building_online(off, &rules, FrameEffects::default()));
+        assert!(sim.go_building_online(off, &rules, &mut FrameEffects::default()));
         sim.substrate
             .set_building_online_for_temporal(off, false, rules.ares_form());
         sim.substrate

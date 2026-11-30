@@ -17,6 +17,14 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
+/// Whether a recorded stock-start command script (`tools/map_observation.*`)
+/// still names the objects it meant. NPatch (#2971): un-owned tech buildings
+/// skip their opening anims, which take IDs from the shared counter, so later
+/// objects get other IDs.
+/// Goldens recorded from the stock game: the NPatch arms never overwrite
+/// them, so every build starts from the same IDs.
+pub const RECORDED_STOCK_START_IDS: bool = true;
+
 /// The checkout root that fixture paths start from. This crate's manifest
 /// sits in `src/`, and Cargo runs its tests from there, so tests name checkout
 /// files from this root, never from the working directory.
@@ -195,6 +203,28 @@ where
         Arc::clone(by_key.entry((key, ares_way)).or_default())
     };
     slot.get_or_init(load).clone()
+}
+
+/// The stack of the threads the game loads and plays on: its main thread has
+/// 8 MiB on every platform (`build.rs` links `/STACK` on Windows), as the
+/// simulation thread has (`SimWorker::spawn`).
+pub use crate::util::GAME_STACK_BYTES;
+
+/// Run a test's body on a thread with the game's stack instead of libtest's
+/// 2 MiB one, under the test's name, and pass its panic on. Unoptimized, the
+/// frames of a map or save load hold whole copies of the rules, the snapshot
+/// and the simulation, more than 2 MiB together; the game runs them on
+/// [`GAME_STACK_BYTES`].
+pub fn on_game_stack(body: impl FnOnce() + Send + 'static) {
+    let name = std::thread::current().name().unwrap_or("test").to_owned();
+    let thread = std::thread::Builder::new()
+        .name(name)
+        .stack_size(GAME_STACK_BYTES)
+        .spawn(body)
+        .expect("start the test's thread");
+    if let Err(panic) = thread.join() {
+        std::panic::resume_unwind(panic);
+    }
 }
 
 #[cfg(all(test, tests_scenario))]

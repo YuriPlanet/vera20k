@@ -9,6 +9,7 @@ use crate::sim::projectile::{
     ProjectileTarget,
 };
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
 
 /// Two rival houses on the flat arena; `sections` appends further type bodies
 /// (`[CRITWH]`, ...) and `warheads` the extra `[Warheads]` registry rows.
@@ -22,7 +23,6 @@ fn scene(
     scene_with_firer(warheads, wh_ini, target_ini, sections, "", target_house)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn scene_with_firer(
     warheads: &str,
     wh_ini: &str,
@@ -44,7 +44,7 @@ fn scene_with_firer(
     )))
     .expect("rules");
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_1E);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let firer = sim
         .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
@@ -288,8 +288,20 @@ AnimList=NORMAL
     let warhead = rules.warhead("WH").expect("warhead");
     let coordinate = ProjectileCoord::new(22 * 256 + 128, 20 * 256 + 128, 0);
     let selected = |sim: &mut Simulation, crit_active: bool| {
-        super::detonation_anim::select(sim, &rules, warhead, 10, 0, coordinate, crit_active)
-            .map(|id| sim.interner.resolve(id).to_owned())
+        super::detonation_anim::select(
+            &mut sim.interner,
+            &mut sim.scenario_rng,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            &sim.lightning_storm,
+            &rules,
+            warhead,
+            10,
+            0,
+            coordinate,
+            crit_active,
+        )
+        .map(|id| sim.interner.resolve(id).to_owned())
     };
     assert_eq!(
         selected(&mut sim, false),
@@ -411,7 +423,7 @@ fn direct_area_damage_applies_the_warhead_attach_effects() {
         warhead,
         false,
         (firer, None, warhead_ref),
-        crate::sim::world::FrameEffects::empty(),
+        &mut crate::sim::world::FrameEffects::empty(),
     );
     let attached = sim
         .entities()
@@ -438,8 +450,20 @@ fn crit_anim_list_shows_without_an_anim_list() {
     let warhead = rules.warhead("WH").expect("warhead");
     let coordinate = ProjectileCoord::new(22 * 256 + 128, 20 * 256 + 128, 0);
     let mut selected = |damage: i32| {
-        super::detonation_anim::select(&mut sim, &rules, warhead, damage, 0, coordinate, true)
-            .map(|id| sim.interner.resolve(id).to_owned())
+        super::detonation_anim::select(
+            &mut sim.interner,
+            &mut sim.scenario_rng,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            &sim.lightning_storm,
+            &rules,
+            warhead,
+            damage,
+            0,
+            coordinate,
+            true,
+        )
+        .map(|id| sim.interner.resolve(id).to_owned())
     };
     assert_eq!(
         selected(30),
@@ -666,8 +690,20 @@ fn crit_affected_target_anims_keep_the_ordinary_damage_animation() {
     let warhead = rules.warhead("WH").expect("warhead");
     let coordinate = ProjectileCoord::new(22 * 256 + 128, 20 * 256 + 128, 0);
     assert_eq!(
-        super::detonation_anim::select(&mut sim, &rules, warhead, 10, 0, coordinate, true)
-            .map(|id| sim.interner.resolve(id).to_owned()),
+        super::detonation_anim::select(
+            &mut sim.interner,
+            &mut sim.scenario_rng,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            &sim.lightning_storm,
+            &rules,
+            warhead,
+            10,
+            0,
+            coordinate,
+            true
+        )
+        .map(|id| sim.interner.resolve(id).to_owned()),
         Some("NORMAL".to_owned()),
         "the crit list belongs to the affected targets"
     );

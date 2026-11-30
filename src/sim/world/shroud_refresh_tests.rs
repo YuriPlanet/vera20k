@@ -3,11 +3,22 @@ use super::*;
 use crate::map::entities::EntityCategory;
 use crate::sim::combat::Health;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::house_diplomacy::make_enemy;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::CellListInsertion;
+use crate::sim::trigger_runtime::attach_object_trigger_tag;
+use crate::sim::trigger_runtime::classify_map_triggers;
+use crate::sim::trigger_runtime::initialize_trigger_definitions;
 use crate::sim::vision::{assert_native_cell_history, discovery_corpus, native_map_cell_fixture};
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::lifecycle::techno_discovered_by_viewer;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_frame_upkeep::install_fixture_path_grid;
+use crate::sim::world::sim_map_services::install_playfield_from_map_header;
+use crate::sim::world::sim_state_access::effective_shared_cell_dummy;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::sim::world::{FrameEffects, TechnoDiscoveryHistory};
 use crate::util::save_codec;
 use serde_json::{Value, json};
@@ -21,7 +32,7 @@ fn fixture(topology: &Value) -> (Simulation, InternedId, InternedId) {
     let mut sim = Simulation::with_seed(31);
     // The native fixture explicitly seeds all three streams with31;
     // production Simulation::with_seed leaves MapGen at its own default.
-    sim.mapgen_rng = crate::sim::rng::SimRng::new(31);
+    *sim.mapgen_rng = crate::sim::rng::SimRng::new(31);
     let player = sim.interner.intern("Player");
     let other = sim.interner.intern("Other");
     sim.session.set_current_house_for_test(Some(player));
@@ -36,8 +47,18 @@ fn fixture(topology: &Value) -> (Simulation, InternedId, InternedId) {
         );
     }
     let (fog, terrain) = native_map_cell_fixture(topology, player);
-    sim.install_resolved_terrain_for_new_map(terrain);
-    sim.fog = fog;
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        terrain,
+    );
+    *sim.fog = fog;
     (sim, player, other)
 }
 
@@ -79,6 +100,7 @@ fn actor(
     // The corpus executes original6F322F before the callback corridor.
     // This is its declared constructor prestate, not an alternative producer.
     entity
+        .seldom
         .discovery
         .set_owned_by_current_house_for_test(Some(owner) == sim.session.current_house());
     sim.substrate.entities.insert(entity)
@@ -101,7 +123,7 @@ fn put(sim: &mut Simulation, id: u64, cell: (u16, u16), upper: bool) {
 }
 
 fn discovery(sim: &Simulation, id: u64) -> Value {
-    let h = sim.substrate.entities.get(id).unwrap().discovery;
+    let h = sim.substrate.entities.get(id).unwrap().seldom.discovery;
     json!([
         u8::from(h.owned_by_current_house()),
         u8::from(h.discovered_by_current_house()),
@@ -135,7 +157,19 @@ fn reveal_cell(sim: &mut Simulation, viewer: InternedId, cell: (u16, u16), final
         )
     };
     if let Some(notification) = notification {
-        sim.notify_cell_change(
+        notify_cell_change(
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &mut sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
             notification.cell,
             viewer,
             notification.fresh,
@@ -208,17 +242,22 @@ fn native_trigger_conceal_circle_and_immediate_two_pass_sweep_match_original() {
         let topology = conceal_topology(&corpus, input);
         let (mut sim, player, _) = fixture(&topology);
         sim.session.set_binary_frame_for_test(119); // Action101 must not wait for the120 rung.
-        sim.install_playfield_from_map_header(&crate::map::map_file::MapHeader {
-            theater: "TEMPERATE".into(),
-            fill: "Clear".into(),
-            level: 0,
-            width: 4,
-            height: 4,
-            local_left: 0,
-            local_top: 0,
-            local_width: 4,
-            local_height: 4,
-        });
+        install_playfield_from_map_header(
+            &mut sim.playfield_bounds,
+            &mut sim.playfield_size_height,
+            &mut sim.playfield_revision,
+            &crate::map::map_file::MapHeader {
+                theater: "TEMPERATE".into(),
+                fill: "Clear".into(),
+                level: 0,
+                width: 4,
+                height: 4,
+                local_left: 0,
+                local_top: 0,
+                local_width: 4,
+                local_height: 4,
+            },
+        );
         sim.session.install_waypoints(
             &[(
                 7,
@@ -242,9 +281,7 @@ fn native_trigger_conceal_circle_and_immediate_two_pass_sweep_match_original() {
         }
         assert_eq!(rng_hashes(&sim), row["rng_before"], "{}", input["name"]);
         let ((returned, trace), draws) = crate::sim::rng::trace_draws(|| {
-            trace_reveal_calls(|| {
-                sim.trigger_conceal_at_waypoint(7, UninitContext::with_rules(&rules))
-            })
+            trace_reveal_calls(|| sim.trigger_conceal_at_waypoint(7, UninitContext::new(&rules)))
         });
         assert_eq!(returned, row["result"] == 1, "{}", input["name"]);
         let expected_walk: Vec<_> = row["conceal_probes"]
@@ -319,17 +356,22 @@ fn periodic_conceal_shares_the_full_sweep_and_preserves_viewer_planes() {
         .unwrap();
     let topology = conceal_topology(&corpus, &row["input"]);
     let (mut sim, player, other) = fixture(&topology);
-    sim.install_playfield_from_map_header(&crate::map::map_file::MapHeader {
-        theater: "TEMPERATE".into(),
-        fill: "Clear".into(),
-        level: 0,
-        width: 4,
-        height: 4,
-        local_left: 0,
-        local_top: 0,
-        local_width: 4,
-        local_height: 4,
-    });
+    install_playfield_from_map_header(
+        &mut sim.playfield_bounds,
+        &mut sim.playfield_size_height,
+        &mut sim.playfield_revision,
+        &crate::map::map_file::MapHeader {
+            theater: "TEMPERATE".into(),
+            fill: "Clear".into(),
+            level: 0,
+            width: 4,
+            height: 4,
+            local_left: 0,
+            local_top: 0,
+            local_width: 4,
+            local_height: 4,
+        },
+    );
     let clear = conceal_topology(&corpus, &json!({}));
     let (other_fog, _) = native_map_cell_fixture(&clear, other);
     sim.fog
@@ -430,10 +472,14 @@ fn native_trigger_reveal_cell_put_then_discovery_matches_original_owner_historie
             false,
         );
         let restored: TechnoDiscoveryHistory = save_codec::deserialize(
-            &save_codec::serialize(&sim.substrate.entities.get(id).unwrap().discovery).unwrap(),
+            &save_codec::serialize(&sim.substrate.entities.get(id).unwrap().seldom.discovery)
+                .unwrap(),
         )
         .unwrap();
-        assert_eq!(restored, sim.substrate.entities.get(id).unwrap().discovery);
+        assert_eq!(
+            restored,
+            sim.substrate.entities.get(id).unwrap().seldom.discovery
+        );
     }
 }
 
@@ -459,7 +505,24 @@ fn native_trigger_reveal_nearest_resident_and_diagonal_height_consumers_match_or
             put(&mut sim, id, (9, 10), input["upper"] == true);
             actors.insert(input["name"].as_str().unwrap(), id);
         }
-        sim.notify_cell_change((9, 10), player, true, UninitContext::default());
+        notify_cell_change(
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &mut sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            (9, 10),
+            player,
+            true,
+            UninitContext::default(),
+        );
         for expected in row["actors"].as_array().unwrap() {
             assert_eq!(
                 discovery(&sim, actors[expected["name"].as_str().unwrap()]),
@@ -490,7 +553,19 @@ fn native_trigger_reveal_nearest_resident_and_diagonal_height_consumers_match_or
             put(&mut sim, id, cell, false);
             actors.insert(name, id);
         }
-        sim.notify_cell_change(
+        notify_cell_change(
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &mut sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
             source,
             player,
             input["fresh"] != 0,
@@ -682,10 +757,10 @@ fn discovery_building(sim: &mut Simulation, owner: InternedId, input: &Value) ->
     };
     entity.mission.apply_test_fixture(fixture);
     if let Some(contacts) = input["contacts"].as_array() {
-        entity.radio_contacts.set_capacity(contacts.len());
+        entity.seldom.radio_contacts.set_capacity(contacts.len());
         for (slot, contact) in contacts.iter().enumerate() {
             if contact != &json!(0) {
-                entity.radio_contacts.set_slot(slot, 99);
+                entity.seldom.radio_contacts.set_slot(slot, 99);
             }
         }
     }
@@ -713,7 +788,7 @@ fn native_trigger_reveal_building_owner_entry_and_virtual_override_match_origina
             "[BuildingTypes]\n0=GTGCAN\n[GTGCAN]\nStrength=100\n",
         ))
         .unwrap();
-    let context = UninitContext::with_rules(&rules);
+    let mut context = UninitContext::new(&rules);
     for row in corpus["building_placement_controls"].as_array().unwrap() {
         let input = &row["input"];
         let (mut sim, _, owner) = fixture(&input["topology"]);
@@ -734,7 +809,7 @@ fn native_trigger_reveal_building_owner_entry_and_virtual_override_match_origina
             crate::sim::building_art::trace_grand_opening_calls(|| {
                 sim.with_object_placement_scope(|sim| {
                     sim.with_object_placement_scope(|sim| {
-                        sim.discover_building_owner_after_unlimbo(id, context);
+                        sim.discover_building_owner_after_unlimbo(id, context.reborrow());
                     })
                 });
             })
@@ -754,12 +829,12 @@ fn native_trigger_reveal_building_owner_entry_and_virtual_override_match_origina
                 if history["stage"] == "ai_unlimbo_owner" {
                     sim.with_object_placement_scope(|sim| {
                         sim.with_object_placement_scope(|sim| {
-                            sim.discover_building_owner_after_unlimbo(id, context);
+                            sim.discover_building_owner_after_unlimbo(id, context.reborrow());
                         })
                     });
                     None
                 } else {
-                    Some(sim.discover_techno(id, player, context))
+                    Some(sim.discover_techno(id, player, context.reborrow()))
                 }
             })
         });
@@ -801,21 +876,26 @@ fn native_trigger_reveal_all_fifty_five_startup_actions_match_original_empty_res
         .unwrap();
     assert_eq!(json!(rules.reveal_trigger_radius()), row["input"]["radius"]);
     let size = &row["input"]["size"];
-    sim.install_playfield_from_map_header(&crate::map::map_file::MapHeader {
-        theater: "TEMPERATE".into(),
-        fill: "Clear".into(),
-        level: 0,
-        width: size[0].as_u64().unwrap() as u32,
-        height: size[1].as_u64().unwrap() as u32,
-        local_left: 0,
-        local_top: 0,
-        local_width: size[0].as_u64().unwrap() as u32,
-        local_height: size[1].as_u64().unwrap() as u32,
-    });
+    install_playfield_from_map_header(
+        &mut sim.playfield_bounds,
+        &mut sim.playfield_size_height,
+        &mut sim.playfield_revision,
+        &crate::map::map_file::MapHeader {
+            theater: "TEMPERATE".into(),
+            fill: "Clear".into(),
+            level: 0,
+            width: size[0].as_u64().unwrap() as u32,
+            height: size[1].as_u64().unwrap() as u32,
+            local_left: 0,
+            local_top: 0,
+            local_width: size[0].as_u64().unwrap() as u32,
+            local_height: size[1].as_u64().unwrap() as u32,
+        },
+    );
     let path = crate::sim::pathfinding::PathGrid::from_resolved_terrain(
         sim.resolved_terrain.as_ref().unwrap(),
     );
-    sim.install_fixture_path_grid(Some(&path));
+    install_fixture_path_grid(&mut sim.path_grid, Some(&path));
     let controls = row["controls"].as_array().unwrap();
     assert_eq!(controls.len(), 55);
     let waypoints = controls
@@ -838,9 +918,24 @@ fn native_trigger_reveal_all_fifty_five_startup_actions_match_original_empty_res
     let ((_, calls), draws) = crate::sim::rng::trace_draws(|| {
         trace_reveal_calls(|| {
             for control in controls {
-                let returned = sim.trigger_reveal_at_waypoint(
+                let returned = trigger_reveal_at_waypoint(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.occupancy,
+                    &mut sim.substrate.entities,
+                    &mut sim.substrate.discovery_follow_ups,
+                    &sim.interner,
+                    &sim.session,
+                    &mut sim.fog,
+                    &mut sim.houses,
+                    &sim.path_grid,
+                    sim.resolved_terrain.as_ref(),
+                    &mut sim.dirty_cells,
+                    &mut sim.power_states,
+                    &sim.trigger_runtime,
                     control["value"].as_i64().unwrap() as i32,
-                    UninitContext::with_rules(&rules),
+                    UninitContext::new(&rules),
                 );
                 assert_eq!(returned, control["returned"] == 1);
             }
@@ -909,23 +1004,38 @@ fn reveal_entire_map_walks_the_size_diamond_and_notifies_each_cell() {
     // at the first cell past it, as an allocated map does.
     let (width, height) = (6u32, 4u32);
     let side = (width + height) as u16;
-    sim.install_resolved_terrain_for_new_map(crate::map::resolved_terrain::test_grid(
-        side,
-        side,
-        crate::map::resolved_terrain::test_flat_cell,
-    ));
-    sim.fog = crate::sim::vision::FogState::new(side, side);
-    sim.install_playfield_from_map_header(&crate::map::map_file::MapHeader {
-        theater: "TEMPERATE".to_string(),
-        fill: "Clear".to_string(),
-        level: 0,
-        width,
-        height,
-        local_left: 0,
-        local_top: 0,
-        local_width: width,
-        local_height: height,
-    });
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        crate::map::resolved_terrain::test_grid(
+            side,
+            side,
+            crate::map::resolved_terrain::test_flat_cell,
+        ),
+    );
+    *sim.fog = crate::sim::vision::FogState::new(side, side);
+    install_playfield_from_map_header(
+        &mut sim.playfield_bounds,
+        &mut sim.playfield_size_height,
+        &mut sim.playfield_revision,
+        &crate::map::map_file::MapHeader {
+            theater: "TEMPERATE".to_string(),
+            fill: "Clear".to_string(),
+            level: 0,
+            width,
+            height,
+            local_left: 0,
+            local_top: 0,
+            local_width: width,
+            local_height: height,
+        },
+    );
     let walk: Vec<(u16, u16)> = sim
         .resolved_terrain
         .as_ref()
@@ -1056,19 +1166,34 @@ impl EdgeScript {
                     })
             })
             .collect();
-        sim.install_resolved_terrain_for_new_map(terrain);
-        sim.fog = crate::sim::vision::FogState::new(side, side);
-        sim.install_playfield_from_map_header(&crate::map::map_file::MapHeader {
-            theater: "TEMPERATE".to_string(),
-            fill: "Clear".to_string(),
-            level: 0,
-            width,
-            height,
-            local_left: 0,
-            local_top: 0,
-            local_width: width,
-            local_height: height,
-        });
+        install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.resolved_terrain,
+            &mut sim.shared_cell_dummy,
+            &mut sim.real_cell_bridge_flags_0x1180,
+            &mut sim.dynamic_terrain_cells,
+            &mut sim.ice_cracks,
+            terrain,
+        );
+        *sim.fog = crate::sim::vision::FogState::new(side, side);
+        install_playfield_from_map_header(
+            &mut sim.playfield_bounds,
+            &mut sim.playfield_size_height,
+            &mut sim.playfield_revision,
+            &crate::map::map_file::MapHeader {
+                theater: "TEMPERATE".to_string(),
+                fill: "Clear".to_string(),
+                level: 0,
+                width,
+                height,
+                local_left: 0,
+                local_top: 0,
+                local_width: width,
+                local_height: height,
+            },
+        );
         let residents = [walk[17], walk[60], walk[101], walk[140]]
             .into_iter()
             .enumerate()
@@ -1170,7 +1295,7 @@ fn scripted_edge_updates() -> Vec<Value> {
     let mut records = Vec::new();
     for round in 0..6u32 {
         if round == 3 {
-            script.sim.fog =
+            *script.sim.fog =
                 save_codec::deserialize(&save_codec::serialize(&script.sim.fog).unwrap()).unwrap();
         }
         script.write(round);
@@ -1244,7 +1369,9 @@ fn edge_updates_with_callbacks() -> Vec<Value> {
         let viewers = script.viewers.clone();
         for (index, &viewer) in viewers.iter().enumerate() {
             let other = viewers[(index + 1) % viewers.len()];
-            let mut callback = |sim: &mut Simulation, change: vision::MapCellNotification| {
+            let mut callback = |sim: &mut Simulation,
+                                change: vision::MapCellNotification,
+                                _: &mut UninitContext<'_>| {
                 count += 1;
                 let seen = |sim: &Simulation, nested: bool| {
                     json!([
@@ -1263,7 +1390,24 @@ fn edge_updates_with_callbacks() -> Vec<Value> {
                     ])
                 };
                 log.push(seen(sim, false));
-                sim.notify_cell_change(change.cell, viewer, change.fresh, UninitContext::default());
+                notify_cell_change(
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.occupancy,
+                    &mut sim.substrate.entities,
+                    &mut sim.substrate.discovery_follow_ups,
+                    &sim.interner,
+                    &sim.session,
+                    &mut sim.fog,
+                    &mut sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    &mut sim.dirty_cells,
+                    &mut sim.power_states,
+                    &sim.trigger_runtime,
+                    change.cell,
+                    viewer,
+                    change.fresh,
+                    UninitContext::default(),
+                );
                 if count % 3 == 0 {
                     for step in 0..3 {
                         let cell = walk[(count * 37 + step * 61) % walk.len()];
@@ -1277,9 +1421,21 @@ fn edge_updates_with_callbacks() -> Vec<Value> {
                         sim.update_shroud_edges_notifying(
                             nested,
                             UninitContext::default(),
-                            &mut |sim, change| {
+                            &mut |sim, change, _| {
                                 log.push(json!([change.cell, change.fresh, true]));
-                                sim.notify_cell_change(
+                                notify_cell_change(
+                                    sim.object_placement_scope_depth(),
+                                    &sim.substrate.occupancy,
+                                    &mut sim.substrate.entities,
+                                    &mut sim.substrate.discovery_follow_ups,
+                                    &sim.interner,
+                                    &sim.session,
+                                    &mut sim.fog,
+                                    &mut sim.houses,
+                                    sim.resolved_terrain.as_ref(),
+                                    &mut sim.dirty_cells,
+                                    &mut sim.power_states,
+                                    &sim.trigger_runtime,
                                     change.cell,
                                     nested,
                                     change.fresh,
@@ -1445,14 +1601,23 @@ fn a_network_shroud_deselect_probe_leaves_the_shared_dummy_alone() {
             .spawn_object_with_overlay_registry("ENGINEER", "Russians", 2, 2, 0, &rules, &registry)
             .unwrap();
         let entity = sim.substrate.entities.get_mut(enemy).unwrap();
-        entity.selection.set_selected_for_test(true);
+        entity.seldom.selection.set_selected_for_test(true);
         // Level 6 moves IsShrouded's Cell three west and north, to (-1, -1).
         entity.position.set_exact_z_leptons_for_test(Some(
             6 * crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS,
         ));
-        let dummy = sim.effective_shared_cell_dummy();
+        let dummy =
+            effective_shared_cell_dummy(sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy);
         dummy.stamp_coord(7, 9);
-        sim.deselect_over_player_shroud(enemy, |_, _| false);
+        deselect_over_player_shroud(
+            &mut sim.substrate.entities,
+            &sim.session,
+            &sim.fog,
+            &mut sim.lifecycle_outputs,
+            sim.resolved_terrain.as_ref(),
+            enemy,
+            |_, _, _, _, _, _| false,
+        );
         let expected = if network { (7, 9) } else { (-1, -1) };
         assert_eq!(dummy.snapshot().coord, expected, "network: {network}");
     }
@@ -1475,6 +1640,7 @@ fn a_campaign_enemy_jumpjet_is_discovered_flying_over_mapped_ground() {
             .entities
             .get(enemy)
             .unwrap()
+            .seldom
             .discovery
             .discovered_by_current_house()
     };
@@ -1507,7 +1673,7 @@ fn a_campaign_enemy_jumpjet_is_discovered_flying_over_mapped_ground() {
     let mut flew_over_shroud = false;
     let mut discovered_in_flight = false;
     for _ in 0..600 {
-        let due = sim.take_due_commands();
+        let due = take_due_commands(&sim.session, &mut sim.pending_commands);
         sim.advance_tick(&due, Some(&rules), grid.as_deref(), Some(&registry), 67);
         if !discovered(&sim) {
             assert!(
@@ -1530,6 +1696,249 @@ fn a_campaign_enemy_jumpjet_is_discovered_flying_over_mapped_ground() {
         discovered_in_flight,
         "the player discovers it in flight over mapped ground"
     );
+}
+
+/// A Foot's Place_Down (`0x005683C0`) in a campaign, whose CellPUT discovers
+/// it off the player's shroud (`0x0047E953..0x0047E9DC`), leaves its Tag's
+/// "discovered" event (4 at `0x006F4A18`) for the world
+/// ([`crate::sim::world::lifecycle::leave_foot_player_discovery`], sim-scale
+/// deviation): an enemy infantryman walking out of the shroud onto mapped
+/// ground raises it once, and its Set Local (56) runs in the frame that
+/// discovers him.
+#[test]
+fn a_campaign_enemy_walking_onto_mapped_ground_runs_its_discovered_tag_that_frame() {
+    use crate::sim::command::{Command, CommandEnvelope};
+    use crate::sim::trigger_runtime::{tag_dispatch_trace_for_test, trigger_local_is_set_for_test};
+    let (mut sim, rules, registry, _, enemy_house) = shroud_selection_fixture(false);
+    // The player keeps an object, so his house stays in the game.
+    sim.spawn_object_with_overlay_registry("ENGINEER", "Americans", 6, 12, 0, &rules, &registry)
+        .unwrap();
+    let enemy = sim
+        .spawn_object_with_overlay_registry("ENGINEER", "Russians", 30, 15, 0, &rules, &registry)
+        .unwrap();
+    let map = crate::map::map_file::MapFile::from_bytes(
+        "[Map]\nTheater=TEMPERATE\nSize=0,0,2,1\nLocalSize=0,0,2,1\n\
+         [IsoMapPack5]\n1=DwALABwBAAIA/////wAAABEAAA==\n[Basic]\nNewINIFormat=4\n\
+         [Triggers]\nFOUND=Russians,<none>,Found,0,1,1,1,0\n\
+         [Events]\nFOUND=1,4,0,0\n[Tags]\nTAG=0,Found,FOUND\n\
+         [Actions]\nFOUND=1,56,0,16,0,0,0,0,A\n"
+            .as_bytes(),
+    )
+    .unwrap();
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
+        &map,
+        &crate::rules::team_ai_ini::TeamAiIniRegistry::from_sources(
+            &crate::rules::ini_parser::IniFile::empty(),
+            &map.ini,
+            crate::rules::rule_policy::RulePolicy::stock_multiplayer(),
+        ),
+        None,
+        None,
+        None,
+    );
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        &rules,
+    );
+    attach_object_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        enemy,
+        Some("TAG"),
+    );
+    let discovered = |sim: &Simulation| {
+        sim.substrate
+            .entities
+            .get(enemy)
+            .unwrap()
+            .seldom
+            .discovery
+            .discovered_by_current_house()
+    };
+    let raised = |sim: &Simulation| {
+        tag_dispatch_trace_for_test(&sim.trigger_runtime)
+            .iter()
+            .filter(|&&(_, kind)| kind == 4)
+            .count()
+    };
+    let local_set = |sim: &Simulation| trigger_local_is_set_for_test(&sim.trigger_runtime, 16);
+    assert!(
+        !discovered(&sim),
+        "put down in the shroud, he is undiscovered"
+    );
+    let grid = sim.path_grid.clone();
+    let order = CommandEnvelope::new(
+        enemy_house,
+        sim.session.tick(),
+        Command::Move {
+            entity_id: enemy,
+            target_rx: 8,
+            target_ry: 15,
+        },
+    );
+    sim.advance_tick(&[order], Some(&rules), grid.as_deref(), Some(&registry), 67);
+    let mut discovered_at = None;
+    for frame in 0..4000 {
+        let due = take_due_commands(&sim.session, &mut sim.pending_commands);
+        sim.advance_tick(&due, Some(&rules), grid.as_deref(), Some(&registry), 67);
+        match discovered_at {
+            Some(at) if frame >= at + 30 => break,
+            Some(_) => {}
+            None if discovered(&sim) => {
+                assert!(local_set(&sim), "the Tag ran in the discovering frame");
+                discovered_at = Some(frame);
+            }
+            None => assert!(!local_set(&sim), "nothing ran before the discovery"),
+        }
+    }
+    assert!(discovered_at.is_some(), "he walked onto mapped ground");
+    assert_eq!(raised(&sim), 1, "the discovery raised the Tag once");
+}
+
+/// A Unit's cell arrival re-reveals its sight ([`Simulation::refresh_object_sight`],
+/// from `0x0073AC74`). The campaign player's first discovery of an enemy runs
+/// the enemy's Tag (event 4 at `0x006F4A18`), whose Create Crate action (108,
+/// `0x006DF69B`) places the crate from the match's overlay types, which the
+/// sight refresh reads from its rules.
+#[test]
+fn a_sight_discovery_runs_the_discovered_tags_create_crate_action() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("Hills.mmx")
+    else {
+        return;
+    };
+    let rules = retail.rules;
+    let mut sim = Simulation::with_seed(0x143);
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    sim.fog.set_width_for_test(32);
+    sim.fog.set_height_for_test(32);
+    // A campaign: a noncampaign CellPUT discovers every object as it is placed.
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Campaign);
+    for (index, name, human) in [(0, "Americans", true), (1, "French", false)] {
+        let owner = sim.interner.intern(name);
+        sim.houses.register(HouseState::new(
+            owner,
+            index,
+            Some(owner),
+            human,
+            10_000,
+            10,
+        ));
+    }
+    let player = sim.interner.get("Americans").unwrap();
+    sim.session.set_current_house_for_test(Some(player));
+    let enemy = sim
+        .spawn_object("GTGCAN", "French", 20, 10, 0, &rules)
+        .unwrap();
+    let scout = sim
+        .spawn_object("E1", "Americans", 4, 10, 0, &rules)
+        .unwrap();
+    let map = crate::map::map_file::MapFile::from_bytes(
+        "[Map]\nTheater=TEMPERATE\nSize=0,0,2,1\nLocalSize=0,0,2,1\n\
+         [IsoMapPack5]\n1=DwALABwBAAIA/////wAAABEAAA==\n[Basic]\nNewINIFormat=4\n\
+         [Triggers]\nFOUND=French,<none>,Found,0,1,1,1,0\n\
+         [Events]\nFOUND=1,4,0,0\n[Tags]\nTAG=0,Found,FOUND\n\
+         [Actions]\nFOUND=1,108,0,0,0,0,0,0,A\n[Waypoints]\n0=14014\n"
+            .as_bytes(),
+    )
+    .unwrap();
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
+        &map,
+        &crate::rules::team_ai_ini::TeamAiIniRegistry::from_sources(
+            &crate::rules::ini_parser::IniFile::empty(),
+            &map.ini,
+            crate::rules::rule_policy::RulePolicy::stock_multiplayer(),
+        ),
+        None,
+        None,
+        None,
+    );
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        &rules,
+    );
+    sim.session.install_waypoints(&map.waypoints);
+    attach_object_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        enemy,
+        Some("TAG"),
+    );
+    let crates = |sim: &Simulation| {
+        let grid = sim.overlay_grid.as_ref().unwrap();
+        (0..32u16)
+            .flat_map(|y| (0..32u16).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                grid.cell(x, y).overlay_id.is_some_and(|id| {
+                    rules
+                        .overlay_registry()
+                        .flags(id)
+                        .is_some_and(|flags| flags.crate_type)
+                })
+            })
+            .count()
+    };
+    assert!(!techno_discovered_by_viewer(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        enemy,
+        player
+    ));
+
+    // It arrives four cells from the enemy (E1 Sight=5).
+    let entity = sim.substrate.entities.get_mut(scout).unwrap();
+    entity.position.set_rx_for_test(16);
+    refresh_object_sight(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        scout,
+        &rules,
+        0,
+        &mut FrameEffects::default(),
+    );
+    assert!(techno_discovered_by_viewer(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        enemy,
+        player
+    ));
+    // The walk recorded the discovery and left its due Tag event for the
+    // world, which runs it after the walk's turn.
+    assert_eq!(crates(&sim), 0);
+    sim.apply_world_follow_ups(&rules, &mut FrameEffects::default());
+    assert_eq!(crates(&sim), 1, "the Discovered Tag's crate");
 }
 
 /// A skirmish (or campaign) scene whose player (Americans) has mapped the
@@ -1558,11 +1967,16 @@ fn shroud_selection_fixture(
     let player = sim.interner.get("Americans").unwrap();
     let enemy = sim.interner.get("Russians").unwrap();
     sim.session.set_current_house_for_test(Some(player));
-    sim.fog = FogState::new(33, 33);
+    *sim.fog = FogState::new(33, 33);
     sim.fog.ensure_viewer(player);
     // MapClass::RevealArea's final0/final1 pair maps the cells with no
     // sustained sight source.
-    let config = sim.sight_reveal_config(&rules);
+    let config = sight_reveal_config(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.houses,
+        &rules,
+    );
     for final_pass in [false, true] {
         let _ = sim.reveal_area(
             &[player],
@@ -1585,6 +1999,7 @@ fn selected(sim: &Simulation, id: u64) -> bool {
         .entities
         .get(id)
         .unwrap()
+        .seldom
         .selection
         .is_selected()
 }
@@ -1614,6 +2029,7 @@ fn move_east_selected(
             .entities
             .get_mut(id)
             .unwrap()
+            .seldom
             .selection
             .set_selected_for_test(true);
     }
@@ -1645,7 +2061,7 @@ fn move_east_selected(
         if tracks.iter().all(|track| track.reached_shroud) {
             break;
         }
-        let due = sim.take_due_commands();
+        let due = take_due_commands(&sim.session, &mut sim.pending_commands);
         sim.advance_tick(&due, Some(rules), grid.as_deref(), Some(registry), 67);
         for (index, &(id, ..)) in flights.iter().enumerate() {
             let rx = sim.substrate.entities.get(id).unwrap().position.rx();
@@ -1685,18 +2101,24 @@ fn no_edge_make_enemy_matches_native_human_source_controls() {
             crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
         );
         let computer = sim.interner.get("Russians").unwrap();
-        sim.fog = vision::FogState::new(64, 64);
+        *sim.fog = vision::FogState::new(64, 64);
         let id = sim
             .spawn_object("SPYP", "Americans", 40, 40, 0, &rules)
             .unwrap();
-        assert!(sim.entities().get(id).unwrap().sight.is_zero());
+        assert!(sim.entities().get(id).unwrap().seldom.sight.is_zero());
         // Supplied native camera cache, before its current position changes.
-        sim.refresh_object_sight(id, &rules, 6, crate::sim::world::FrameEffects::default());
+        sim.refresh_object_sight(
+            id,
+            &rules,
+            6,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
         assert!(sim.fog.sight_is_latched(id, player));
         let input = &row["inputs"];
         let entity = sim.substrate.entities.get_mut(id).unwrap();
         entity.position.set_rx_for_test(41);
         entity
+            .seldom
             .discovery
             .set_discovered_by_current_house_for_test(input["discovered"].as_bool().unwrap());
         entity
@@ -1708,12 +2130,30 @@ fn no_edge_make_enemy_matches_native_human_source_controls() {
             .unwrap()
             .set_multiplay_passive_for_test(input["passive"].as_bool().unwrap());
         let (_, calls) = trace_reveal_calls(|| {
-            sim.make_enemy(
+            make_enemy(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.session,
+                &mut sim.fog,
+                &mut sim.house_alliances,
+                &mut sim.sound_events,
+                &sim.projectiles,
+                &sim.team_script_vm,
+                &mut sim.houses,
+                &mut sim.reveal_viewers,
+                &sim.path_grid,
+                &sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.dirty_cells,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
                 computer,
                 player,
                 &rules,
-                None,
-                FrameEffects::default(),
+                &mut FrameEffects::default(),
                 false,
             );
         });
@@ -1769,7 +2209,7 @@ fn initial_house_sight_matches_original_update_tail() {
         )
         .expect("supplied source rules and art");
         let (rules, mut sim, player) = world_with(rules, 64, &[]);
-        sim.fog = vision::FogState::new(64, 64);
+        *sim.fog = vision::FogState::new(64, 64);
         let other = sim.interner.get("Russians").unwrap();
         sim.houses
             .get_mut(&other)
@@ -1781,19 +2221,42 @@ fn initial_house_sight_matches_original_update_tail() {
         sim.session.set_current_house_for_test(Some(player));
         if !input["pending"].as_bool().unwrap() {
             // Consume the first House visit before the supplied source exists.
-            sim.house_rung(&rules, None, false, FrameEffects::default(), None)
+            sim.house_rung(&rules, None, false, &mut FrameEffects::default(), None)
                 .expect("headless outcome waits complete synchronously");
         }
         let id = sim
             .spawn_object("SCOUT", "Americans", 40, 40, 0, &rules)
             .unwrap_or_else(|| panic!("source placement refused: {input}"));
-        sim.refresh_object_sight(id, &rules, 6, FrameEffects::default());
+        refresh_object_sight(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.houses,
+            &sim.reveal_viewers,
+            &sim.path_grid,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            id,
+            &rules,
+            6,
+            &mut FrameEffects::default(),
+        );
         if !input["latched"].as_bool().unwrap() {
             sim.fog.clear_sight_latch(id, player);
         }
         let entity = sim.substrate.entities.get_mut(id).unwrap();
         entity.position.set_rx_for_test(41);
         entity
+            .seldom
             .discovery
             .set_discovered_by_current_house_for_test(input["discovered"].as_bool().unwrap());
         entity
@@ -1819,10 +2282,13 @@ fn initial_house_sight_matches_original_update_tail() {
                         map_height: 64,
                         fill_silos: false,
                         rules: &rules,
+                        construction_rules:
+                            crate::rules::rule_policy::RulePolicy::stock_multiplayer(),
                         overlay_registry: &overlays,
                         house_roster: &roster,
                         skirmish_session: None,
                         campaign_map: None,
+                        stage_home_global: None,
                     },
                 )
                 .unwrap();
@@ -1842,7 +2308,7 @@ fn initial_house_sight_matches_original_update_tail() {
         }
         for visit in row["visits"].as_array().unwrap() {
             let (_, calls) = trace_reveal_calls(|| {
-                sim.house_rung(&rules, None, false, FrameEffects::default(), None)
+                sim.house_rung(&rules, None, false, &mut FrameEffects::default(), None)
                     .expect("headless outcome waits complete synchronously");
             });
             let events = visit["events"].as_array().unwrap();
@@ -1918,10 +2384,28 @@ fn initial_house_sight_pending_survives_snapshot_and_current_house_change() {
             .register(HouseState::new(owner, 0, None, true, 0, 10));
     }
     sim.session.set_current_house_for_test(Some(player));
-    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     for consumed in [false, true] {
         if consumed {
-            sim.update_initial_house_sight(player, UninitContext::default());
+            update_initial_house_sight(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.session,
+                &mut sim.fog,
+                &sim.house_alliances,
+                &mut sim.houses,
+                &sim.reveal_viewers,
+                &sim.path_grid,
+                &sim.resolved_terrain,
+                &mut sim.dirty_cells,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
+                player,
+                UninitContext::default(),
+            );
         }
         let before = sim.state_hash();
         let bytes = GameSnapshot::save(&sim, 0, 0, "initial-house-sight", 0);
@@ -1932,21 +2416,93 @@ fn initial_house_sight_pending_survives_snapshot_and_current_house_change() {
             !consumed
         );
         assert!(restored.houses[&other].initial_sight_refresh_pending());
-        restored.update_initial_house_sight(other, UninitContext::default());
+        update_initial_house_sight(
+            restored.playfield_bounds(),
+            restored.playfield_size_height(),
+            restored.object_placement_scope_depth(),
+            &mut restored.substrate,
+            &restored.interner,
+            &restored.session,
+            &mut restored.fog,
+            &restored.house_alliances,
+            &mut restored.houses,
+            &restored.reveal_viewers,
+            &restored.path_grid,
+            &restored.resolved_terrain,
+            &mut restored.dirty_cells,
+            &mut restored.power_states,
+            &restored.trigger_runtime,
+            other,
+            UninitContext::default(),
+        );
         assert_eq!(
             restored.state_hash(),
             before,
             "nonlocal House cannot consume its flag"
         );
-        restored.update_initial_house_sight(player, UninitContext::default());
+        update_initial_house_sight(
+            restored.playfield_bounds(),
+            restored.playfield_size_height(),
+            restored.object_placement_scope_depth(),
+            &mut restored.substrate,
+            &restored.interner,
+            &restored.session,
+            &mut restored.fog,
+            &restored.house_alliances,
+            &mut restored.houses,
+            &restored.reveal_viewers,
+            &restored.path_grid,
+            &restored.resolved_terrain,
+            &mut restored.dirty_cells,
+            &mut restored.power_states,
+            &restored.trigger_runtime,
+            player,
+            UninitContext::default(),
+        );
         if !consumed {
             assert_ne!(restored.state_hash(), before, "pending flag is hashed");
         }
         restored.session.set_current_house_for_test(Some(other));
-        restored.update_initial_house_sight(other, UninitContext::default());
+        update_initial_house_sight(
+            restored.playfield_bounds(),
+            restored.playfield_size_height(),
+            restored.object_placement_scope_depth(),
+            &mut restored.substrate,
+            &restored.interner,
+            &restored.session,
+            &mut restored.fog,
+            &restored.house_alliances,
+            &mut restored.houses,
+            &restored.reveal_viewers,
+            &restored.path_grid,
+            &restored.resolved_terrain,
+            &mut restored.dirty_cells,
+            &mut restored.power_states,
+            &restored.trigger_runtime,
+            other,
+            UninitContext::default(),
+        );
         assert!(!restored.houses[&other].initial_sight_refresh_pending());
         let after = restored.state_hash();
-        restored.update_initial_house_sight(other, UninitContext::default());
+        update_initial_house_sight(
+            restored.playfield_bounds(),
+            restored.playfield_size_height(),
+            restored.object_placement_scope_depth(),
+            &mut restored.substrate,
+            &restored.interner,
+            &restored.session,
+            &mut restored.fog,
+            &restored.house_alliances,
+            &mut restored.houses,
+            &restored.reveal_viewers,
+            &restored.path_grid,
+            &restored.resolved_terrain,
+            &mut restored.dirty_cells,
+            &mut restored.power_states,
+            &restored.trigger_runtime,
+            other,
+            UninitContext::default(),
+        );
         assert_eq!(restored.state_hash(), after, "repeat is inert");
     }
 }
@@ -1972,12 +2528,35 @@ fn a_rejected_owner_still_enters_the_client_map_once() {
             .register(HouseState::new(owner, 0, None, human, 0, 10));
     }
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-    sim.fog = crate::sim::vision::FogState::new(32, 32);
+    *sim.fog = crate::sim::vision::FogState::new(32, 32);
     let id = sim
         .spawn_object("TANK", "Enemy", 8, 8, 0, &rules)
         .expect("the computer house's tank");
     let ((), trace) = trace_reveal_calls(|| {
-        sim.reveal_uncached_object_sight(id, false, false, None, UninitContext::with_rules(&rules));
+        reveal_uncached_object_sight(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.houses,
+            &mut sim.reveal_viewers,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            id,
+            false,
+            false,
+            None,
+            UninitContext::new(&rules),
+        );
     });
     assert_eq!(trace.map_calls, 1, "the rejected call still happens");
     assert!(trace.notifications.is_empty(), "and writes no cell");
@@ -2011,7 +2590,7 @@ fn arrival_scene() -> (
             .register(HouseState::new(owner, 0, None, human, 0, 10));
     }
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-    sim.fog = crate::sim::vision::FogState::new(32, 32);
+    *sim.fog = crate::sim::vision::FogState::new(32, 32);
     let theirs = sim
         .spawn_object("TANK", "Enemy", 8, 8, 0, &rules)
         .expect("the computer house's tank");
@@ -2028,7 +2607,29 @@ fn an_arrival_reads_the_reveal_settings_once() {
     let (mut sim, rules, _, theirs, ours) = arrival_scene();
     for id in [theirs, ours] {
         let ((), trace) = trace_reveal_calls(|| {
-            sim.refresh_object_sight(id, &rules, 0, FrameEffects::default());
+            refresh_object_sight(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &mut sim.substrate.discovery_follow_ups,
+                &sim.interner,
+                &sim.session,
+                &mut sim.fog,
+                &sim.house_alliances,
+                &mut sim.houses,
+                &sim.reveal_viewers,
+                &sim.path_grid,
+                sim.resolved_terrain.as_ref(),
+                &mut sim.dirty_cells,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
+                id,
+                &rules,
+                0,
+                &mut FrameEffects::default(),
+            );
         });
         assert_eq!(trace.settings_reads, 1);
     }
@@ -2042,7 +2643,29 @@ fn an_arrival_derives_a_footprint_only_for_an_admitting_map() {
     let (mut sim, rules, player, theirs, ours) = arrival_scene();
     for (id, footprints) in [(theirs, 0), (ours, 1)] {
         let ((), trace) = trace_reveal_calls(|| {
-            sim.refresh_object_sight(id, &rules, 0, FrameEffects::default());
+            refresh_object_sight(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &mut sim.substrate.discovery_follow_ups,
+                &sim.interner,
+                &sim.session,
+                &mut sim.fog,
+                &sim.house_alliances,
+                &mut sim.houses,
+                &sim.reveal_viewers,
+                &sim.path_grid,
+                sim.resolved_terrain.as_ref(),
+                &mut sim.dirty_cells,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
+                id,
+                &rules,
+                0,
+                &mut FrameEffects::default(),
+            );
         });
         assert_eq!(trace.footprints, footprints);
         let source = sim.fog.source_sight(id, player).expect("a published cache");

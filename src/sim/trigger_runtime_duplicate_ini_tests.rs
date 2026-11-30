@@ -5,6 +5,7 @@ use super::*;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::scenario_session::ScenarioGameMode;
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::world::rng_state;
 
 #[test]
 fn duplicate_headers_read_the_crc_selected_value_on_every_physical_visit() {
@@ -35,7 +36,7 @@ fn duplicate_headers_read_the_crc_selected_value_on_every_physical_visit() {
     assert_eq!(
         root.events
             .iter()
-            .map(|event| (event.kind, event.value))
+            .map(|event| (event.condition.kind, event.condition.value))
             .collect::<Vec<_>>(),
         [(13, 3), (47, 0), (13, 3), (47, 0)]
     );
@@ -54,7 +55,11 @@ fn duplicate_random_timer_message_keeps_its_schedule_through_core_restore() {
     let rules = RuleSet::empty_for_test();
     let mut original = Simulation::with_seed(31);
     original.session.set_game_mode(ScenarioGameMode::Skirmish);
-    let before = original.rng_state();
+    let before = rng_state(
+        &original.scenario_rng,
+        &original.main_rng,
+        &original.mapgen_rng,
+    );
     install_event_ingress_map(
         &mut original,
         rules,
@@ -69,7 +74,11 @@ fn duplicate_random_timer_message_keeps_its_schedule_through_core_restore() {
     );
     // Original Seed31 draws3,5: the second51 overwrites the shared timer
     // from90 to120. The fixture's production map reader sets NewINIFormat4.
-    let after = original.rng_state();
+    let after = rng_state(
+        &original.scenario_rng,
+        &original.main_rng,
+        &original.mapgen_rng,
+    );
     assert_eq!(after.scenario.index_a, before.scenario.index_a + 2);
     assert_eq!(after.scenario.index_b, before.scenario.index_b + 2);
     assert_eq!((after.main, after.mapgen), (before.main, before.mapgen));
@@ -80,11 +89,11 @@ fn duplicate_random_timer_message_keeps_its_schedule_through_core_restore() {
         original.session.set_binary_frame_for_test(frame);
         assert!(
             original
-                .advance_triggers(rules, None, FrameEffects::default())
+                .advance_triggers(rules, None, &mut FrameEffects::default())
                 .is_empty()
         );
     }
-    assert!(!original.trigger_local_is_set_for_test(7));
+    assert!(!trigger_local_is_set_for_test(&original.trigger_runtime, 7));
     let bytes = GameSnapshot::save_validated(&original, 0, 0, "duplicate trigger", 0);
     let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
     restored.restore_after_snapshot_load().unwrap();
@@ -100,17 +109,23 @@ fn duplicate_random_timer_message_keeps_its_schedule_through_core_restore() {
     for frame in (72..=128).step_by(8) {
         original.session.set_binary_frame_for_test(frame);
         restored.session.set_binary_frame_for_test(frame);
-        let effects = original.advance_triggers(rules, None, FrameEffects::default());
+        let effects = original.advance_triggers(rules, None, &mut FrameEffects::default());
         assert_eq!(
-            restored.advance_triggers(rules, None, FrameEffects::default()),
+            restored.advance_triggers(rules, None, &mut FrameEffects::default()),
             effects
         );
         assert_eq!(
             restored.trigger_runtime.triggers,
             original.trigger_runtime.triggers
         );
-        assert_eq!(original.trigger_local_is_set_for_test(7), frame >= 120);
-        assert_eq!(restored.trigger_local_is_set_for_test(7), frame >= 120);
+        assert_eq!(
+            trigger_local_is_set_for_test(&original.trigger_runtime, 7),
+            frame >= 120
+        );
+        assert_eq!(
+            trigger_local_is_set_for_test(&restored.trigger_runtime, 7),
+            frame >= 120
+        );
         messages.extend(effects.into_iter().map(|effect| (frame, effect)));
     }
     assert_eq!(

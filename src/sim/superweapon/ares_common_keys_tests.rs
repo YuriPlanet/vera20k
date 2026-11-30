@@ -7,6 +7,10 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::native_processing::RulesLayerStack;
 use crate::sim::command::Command;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::assess_power_for_test;
+use crate::sim::world::building_operational_state;
+use crate::sim::world::intern_rule_type_ids;
 
 fn rules(extra: &str) -> RuleSet {
     let ini = crate::sim::arena_fixture::clear_ground_ini(&format!(
@@ -26,12 +30,20 @@ fn rules(extra: &str) -> RuleSet {
 
 fn scene(rules: &RuleSet, name: &str) -> (Simulation, InternedId, InternedId) {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 29);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let owner = sim.interner.get("Americans").unwrap();
     for house in ["Americans", "Russians"] {
         let house = sim.interner.get(house).unwrap();
-        construct_house_supers(&mut sim, rules, house, false);
+        construct_house_supers(
+            &mut sim.interner,
+            &mut sim.native_unique_ids,
+            &mut sim.super_weapons,
+            sim.session.binary_frame(),
+            rules,
+            house,
+            false,
+        );
     }
     let sw = sim.interner.get(name).unwrap();
     (sim, owner, sw)
@@ -54,7 +66,7 @@ fn grant(sim: &mut Simulation, rules: &RuleSet, owner: InternedId, sw: InternedI
 
 fn at(sim: &mut Simulation, rules: &RuleSet, owner: InternedId, frame: u32) {
     sim.session.set_binary_frame_for_test(frame);
-    tick_house_superweapon_instances(sim, rules, owner);
+    tick_house_superweapon_instances(sim, rules, owner, &mut Default::default());
 }
 
 fn fire(
@@ -65,7 +77,8 @@ fn fire(
     cell: (u16, u16),
 ) -> bool {
     let name = sim.interner.resolve(owner).to_owned();
-    sim.apply_command_with_overlays(
+    (sim.apply_command_with_overlays(
+        crate::sim::command::CommandSender::Player(None),
         &name,
         &Command::LaunchSuperWeapon {
             sw_type_id: sw,
@@ -74,8 +87,9 @@ fn fire(
         },
         rules,
         None,
-        FrameEffects::default(),
-    )
+        &mut FrameEffects::default(),
+    ))
+    .is_ok()
 }
 
 #[test]
@@ -102,7 +116,13 @@ fn battery_drains_by_its_ratio_lends_power_and_stops_when_drain_money_runs_out()
     let plant = sim
         .spawn_object("PLANT", "Americans", 8, 8, 0, &rules)
         .unwrap();
-    sim.assess_power_for_test(&rules);
+    assess_power_for_test(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &mut sim.power_states,
+        sim.session.binary_frame(),
+        &rules,
+    );
     assert!(sim.power_states[&owner].low_power());
     assert!(fire(&mut sim, &rules, owner, sw, (0, 0)));
     let instance = &sim.super_weapons[&owner][&sw];
@@ -113,7 +133,13 @@ fn battery_drains_by_its_ratio_lends_power_and_stops_when_drain_money_runs_out()
     );
     let power = &sim.power_states[&owner];
     assert!(power.has_battery() && power.keeps_online("PLANT") && power.overpowers("PLANT"));
-    sim.assess_power_for_test(&rules);
+    assess_power_for_test(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &mut sim.power_states,
+        sim.session.binary_frame(),
+        &rules,
+    );
     assert_eq!(
         (
             sim.power_states[&owner].total_output(),
@@ -123,7 +149,15 @@ fn battery_drains_by_its_ratio_lends_power_and_stops_when_drain_money_runs_out()
         "508C7F starts the counters from AuxPower"
     );
     assert!(
-        sim.building_operational_state(plant, &rules).unwrap(),
+        building_operational_state(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.power_states,
+            sim.session.binary_frame(),
+            plant,
+            &rules
+        )
+        .unwrap(),
         "4555D5: a KeepOnline type needs no power"
     );
     let view = superweapon_views_for_owner(&sim, &rules, &owner)
@@ -155,9 +189,25 @@ fn battery_drains_by_its_ratio_lends_power_and_stops_when_drain_money_runs_out()
             if *house == owner && *sw_type == sw)));
     let power = &sim.power_states[&owner];
     assert!(!power.has_battery() && !power.keeps_online("PLANT"));
-    sim.assess_power_for_test(&rules);
+    assess_power_for_test(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &mut sim.power_states,
+        sim.session.binary_frame(),
+        &rules,
+    );
     assert_eq!(sim.power_states[&owner].total_output(), 0);
-    assert!(!sim.building_operational_state(plant, &rules).unwrap());
+    assert!(
+        !building_operational_state(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.power_states,
+            sim.session.binary_frame(),
+            plant,
+            &rules
+        )
+        .unwrap()
+    );
 }
 
 #[test]
@@ -173,8 +223,17 @@ fn always_granted_needs_no_provider_but_keeps_availability_gates() {
     let plain = sim.interner.get("Plain").unwrap();
     let computer = sim.interner.get("Russians").unwrap();
     for house in [owner, computer] {
-        grant_provided_supers(&mut sim, &rules, house);
-        update_owned_supers(&mut sim, &rules, house);
+        grant_provided_supers(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            &sim.power_states,
+            &mut sim.super_weapons,
+            &rules,
+            house,
+        );
+        update_owned_supers(&mut sim, &rules, house, &mut Default::default());
     }
     assert!(sim.super_weapons[&owner][&strike].is_active());
     assert!(!sim.super_weapons[&owner][&plain].is_active());
@@ -198,8 +257,17 @@ fn show_cameo_hides_only_an_auto_fire_super_from_the_strip() {
          IsPowered=no\nSW.ShowCameo=no\n",
     );
     let (mut sim, owner, _) = scene(&rules, "Guard");
-    grant_provided_supers(&mut sim, &rules, owner);
-    update_owned_supers(&mut sim, &rules, owner);
+    grant_provided_supers(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        &sim.power_states,
+        &mut sim.super_weapons,
+        &rules,
+        owner,
+    );
+    update_owned_supers(&mut sim, &rules, owner, &mut Default::default());
     let mut shown: Vec<_> = superweapon_views_for_owner(&sim, &rules, &owner)
         .into_iter()
         .map(|view| (view.display_name, view.ares_show_cameo))
@@ -209,6 +277,55 @@ fn show_cameo_hides_only_an_auto_fire_super_from_the_strip() {
         shown,
         [("Guard".to_string(), false), ("Manual".to_string(), true)]
     );
+}
+
+#[test]
+fn iron_curtain_uses_the_ares_invoke_animation_for_vehicles_and_buildings() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let mut rules = rules(
+        "[General]\nIronCurtainInvokeAnim=FALLBACK\n\
+         [Animations]\n0=INVOKE\n1=FALLBACK\n\
+         [SuperWeaponTypes]\n0=Iron\n[Iron]\nType=IronCurtain\nIsPowered=no\n\
+         SW.Animation=INVOKE\nSW.AffectsHouse=team\nProtect.Duration=200\n",
+    );
+    let mut art = crate::rules::art_data::ArtRegistry::from_ini(&IniFile::from_str(
+        "[PLANT]\nFoundation=1x1\n[INVOKE]\nEnd=4\nRate=1\n[FALLBACK]\nEnd=4\nRate=1\n",
+    ));
+    for name in ["INVOKE", "FALLBACK"] {
+        art.bind_anim_frame_count_for_test(name, 4);
+    }
+    rules.install_art_data(art);
+    let (mut sim, owner, iron) = scene(&rules, "Iron");
+    let vehicle = sim
+        .spawn_object("TANK", "Americans", 10, 10, 0, &rules)
+        .unwrap();
+    let building = sim
+        .spawn_object("PLANT", "Americans", 11, 10, 0, &rules)
+        .unwrap();
+    grant(&mut sim, &rules, owner, iron);
+    sim.super_weapons
+        .instance_mut(&owner, &iron)
+        .unwrap()
+        .is_ready = true;
+    assert!(fire(&mut sim, &rules, owner, iron, (10, 10)));
+
+    let launched: Vec<_> = sim
+        .anims()
+        .map(|(_, anim)| sim.interner.resolve(anim.type_id()))
+        .collect();
+    assert_eq!(
+        launched,
+        ["INVOKE"],
+        "the selected art supplies its own Report sound"
+    );
+    for id in [vehicle, building] {
+        let entity = sim.substrate.entities.get(id).unwrap();
+        let remaining = entity
+            .invulnerability
+            .as_ref()
+            .map(|v| v.timer().remaining(sim.session.binary_frame() as i32));
+        assert_eq!(remaining, Some(200));
+    }
 }
 
 #[test]
@@ -303,6 +420,7 @@ fn sonar_pulse_marks_affected_enemies_in_range_and_whole_map_pulses_need_no_targ
             .entities
             .get(id)
             .unwrap()
+            .seldom
             .ares
             .sonar_timer
             .remaining(500)
@@ -341,7 +459,9 @@ fn ares_timer_visibility_hides_an_owner_only_timer_from_other_players() {
     let seen = |sim: &Simulation| {
         [mine, open, team].map(|sw| {
             ares_timer_visible(
-                sim,
+                &sim.interner,
+                &sim.session,
+                &sim.house_alliances,
                 &rules,
                 SuperTimerView::for_test(owner, sw, 0, false, 0, 0),
             )

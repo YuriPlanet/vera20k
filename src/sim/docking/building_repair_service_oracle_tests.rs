@@ -27,6 +27,13 @@ use crate::sim::radio::{self, RadioMessage, RadioPayload};
 use crate::sim::rng::SimRng;
 use crate::sim::stage::StageClass;
 use crate::sim::timer::CdTimer;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_frame_upkeep::install_fixture_path_grid;
+use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::sim::world::{ObjectAiCtx, Simulation};
 use crate::util::fixed_math::SimFixed;
 
@@ -207,10 +214,10 @@ impl Scene {
             "unit_nav_aux": self.nav(unit.navigation.nav_com_aux()),
             "unit_archive": self.nav(archive),
             "pending_entry": self.name(unit.pending_entry()),
-            "unit_contacts": (0..unit.radio_contacts.capacity()).map(|n| self.name(unit.radio_contacts.slot(n))).collect::<Vec<_>>(),
-            "building_contacts": (0..building.radio_contacts.capacity()).map(|n| self.name(building.radio_contacts.slot(n))).collect::<Vec<_>>(),
-            "unit_tether": u8::from(unit.tether.partner().is_some()),
-            "building_tether": u8::from(building.tether.partner().is_some()),
+            "unit_contacts": (0..unit.seldom.radio_contacts.capacity()).map(|n| self.name(unit.seldom.radio_contacts.slot(n))).collect::<Vec<_>>(),
+            "building_contacts": (0..building.seldom.radio_contacts.capacity()).map(|n| self.name(building.seldom.radio_contacts.slot(n))).collect::<Vec<_>>(),
+            "unit_tether": u8::from(unit.seldom.tether.partner().is_some()),
+            "building_tether": u8::from(building.seldom.tether.partner().is_some()),
             "building_mission": building.mission.current().raw(),
             "building_queued": building.mission.queued().raw(),
             "status": building.mission.handler_state(),
@@ -236,7 +243,7 @@ impl Scene {
             &mut self.sim,
             self.depot,
             &self.rules,
-            ObjectAiCtx::default(),
+            &mut ObjectAiCtx::default(),
             &mut false,
         );
     }
@@ -254,16 +261,23 @@ impl Scene {
             .unwrap()
             .repair_progress();
         let terrain = self.sim.resolved_terrain.as_ref().unwrap().clone();
-        let path = self.sim.path_grid_snapshot();
+        let path = path_grid_snapshot(&self.sim.path_grid);
         let bytes = GameSnapshot::save(&self.sim, 0, 0, "repair progress continuation", 0);
         let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
         restored.restore_after_snapshot_load().unwrap();
-        restored.rebuild_caches_after_load(
+        rebuild_caches_after_load(
+            &mut restored.interner,
+            &restored.terrain_objects,
+            &mut restored.resolved_terrain,
+            &restored.shared_cell_dummy,
+            &mut restored.bridge_explosions,
+            &mut restored.metallic_debris,
+            &mut restored.terrain_speed_config,
             terrain,
             crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
             &self.rules,
         );
-        restored.install_fixture_path_grid(path.as_deref());
+        install_fixture_path_grid(&mut restored.path_grid, path.as_deref());
         assert_eq!(
             *restored
                 .substrate
@@ -300,8 +314,8 @@ fn scene(golden: &Value, row: &Value) -> Scene {
     let mut sim = Simulation::new();
     sim.session
         .set_binary_frame_for_test(int(&before["frame"]) as u32);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     // The shared native source fixture supplies Map+F4/F8=16 and final
     // LocalSize [-16,-16,64,64] over its 32x32 allocated CellClass grid.
     // Unit's production Unlimbo requires this mode-one playfield authority.
@@ -311,8 +325,8 @@ fn scene(golden: &Value, row: &Value) -> Scene {
     let bounds = crate::map::playfield::PlayfieldBounds::from_normalized_local_size(
         16, local[0], local[1], local[2], local[3],
     );
-    sim.playfield_bounds = Some(bounds);
-    sim.playfield_size_height = Some(16);
+    *sim.playfield_bounds = Some(bounds);
+    *sim.playfield_size_height = Some(16);
     sim.session.set_map_width_for_test(16);
     sim.session.set_map_height_for_test(16);
     let mut terrain = test_flat_ground_grid(32);
@@ -324,18 +338,29 @@ fn scene(golden: &Value, row: &Value) -> Scene {
         }
     }
     let path = PathGrid::from_resolved_terrain(&terrain);
-    sim.zone_grid = Some(
+    *sim.zone_grid = Some(
         crate::sim::pathfinding::zone_map::ZoneGrid::build_with_native_map_context(
             &path,
             &terrain,
             &[],
             Some((16, 16)),
             Some(bounds),
-        ).into(),
+        )
+        .into(),
     );
-    sim.path_grid = Some(Arc::new(path));
-    sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
-    sim.install_resolved_terrain_for_new_map(terrain);
+    *sim.path_grid = Some(Arc::new(path));
+    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        terrain,
+    );
     // Native scenes supply an existing human House and empty storage before
     // either Techno is constructed. Install that same membership prerequisite.
     let owner = sim.interner.intern("Russians");
@@ -387,7 +412,17 @@ fn scene(golden: &Value, row: &Value) -> Scene {
         let identity = terrain.native_cell_identity((int(&cell[0]) as i16, int(&cell[1]) as i16));
         terrain
             .write_native_cell_flags(identity, row["raw_current_flags"].as_u64().unwrap() as u32);
-        sim.install_resolved_terrain_for_new_map(terrain);
+        install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.resolved_terrain,
+            &mut sim.shared_cell_dummy,
+            &mut sim.real_cell_bridge_flags_0x1180,
+            &mut sim.dynamic_terrain_cells,
+            &mut sim.ice_cracks,
+            terrain,
+        );
     }
     if case["spatial_startup"] == true {
         // The native waiter scene has admitted fields but only the depot
@@ -438,8 +473,9 @@ fn scene(golden: &Value, row: &Value) -> Scene {
         (depot, tank, "building_contacts", "building_tether"),
     ] {
         let entity = sim.substrate.entities.get_mut(id).unwrap();
-        entity.radio_contacts.clear_all();
+        entity.seldom.radio_contacts.clear_all();
         entity
+            .seldom
             .radio_contacts
             .set_capacity(before[contacts].as_array().unwrap().len());
         for value in before[contacts].as_array().unwrap() {
@@ -451,10 +487,11 @@ fn scene(golden: &Value, row: &Value) -> Scene {
                 Some(value) => panic!("unrepresented contact {value}"),
             };
             if let Some(target) = target {
-                entity.radio_contacts.insert(target);
+                entity.seldom.radio_contacts.insert(target);
             }
         }
         entity
+            .seldom
             .tether
             .set_for_test((int(&before[tether]) != 0).then_some(peer));
     }
@@ -572,7 +609,7 @@ fn scene(golden: &Value, row: &Value) -> Scene {
     house
         .economy_mut()
         .set_spent_for_test(int(&before["spent"]));
-    sim.scenario_rng = if let Some(hex) = row["rng_before"]["scenario"].as_str() {
+    *sim.scenario_rng = if let Some(hex) = row["rng_before"]["scenario"].as_str() {
         SimRng::from_native_state_hex_for_test(hex)
     } else {
         SimRng::new(case["seed"].as_u64().unwrap_or(1))
@@ -608,7 +645,8 @@ fn native_pending_entry_and_radio_lifecycle_use_shared_command_owners() {
         let mut scene = scene(&golden, row);
         {
             let unit = scene.sim.substrate.entities.get_mut(scene.tank).unwrap();
-            unit.setter_force_reassign
+            unit.seldom
+                .setter_force_reassign
                 .set_for_test(case["force"] == true);
         }
         {
@@ -641,7 +679,7 @@ fn native_pending_entry_and_radio_lifecycle_use_shared_command_owners() {
                     scene.tank,
                     &scene.rules,
                     None,
-                    crate::sim::world::FrameEffects::default(),
+                    &mut crate::sim::world::FrameEffects::default(),
                 );
             }
             "unit_cell" => {
@@ -650,7 +688,7 @@ fn native_pending_entry_and_radio_lifecycle_use_shared_command_owners() {
                     NavTargetRef::cell(13, 13),
                     &scene.rules,
                     true,
-                    crate::sim::world::FrameEffects::default(),
+                    &mut crate::sim::world::FrameEffects::default(),
                 );
             }
             "unit_idle" => {
@@ -658,7 +696,7 @@ fn native_pending_entry_and_radio_lifecycle_use_shared_command_owners() {
                     scene.tank,
                     &scene.rules,
                     false,
-                    crate::sim::world::FrameEffects::default(),
+                    &mut crate::sim::world::FrameEffects::default(),
                 );
             }
             "megamission_clear" => {
@@ -669,7 +707,7 @@ fn native_pending_entry_and_radio_lifecycle_use_shared_command_owners() {
                     None,
                     None,
                     &scene.rules,
-                    crate::sim::world::FrameEffects::default(),
+                    &mut crate::sim::world::FrameEffects::default(),
                 );
             }
             "idle_event_calls"
@@ -704,7 +742,7 @@ fn native_pending_entry_and_radio_lifecycle_use_shared_command_owners() {
                 .iter()
                 .any(|event| event["field"] == "other_contact_slot0" && event["value"] == 0);
             assert_eq!(
-                other.radio_contacts.is_empty(),
+                other.seldom.radio_contacts.is_empty(),
                 native_cleared,
                 "{name}: second contact reciprocal cleanup"
             );
@@ -919,7 +957,7 @@ fn native_unit_radio_repair_payment_heal_and_responses() {
             RadioMessage::RepairTick,
             RadioPayload::default(),
             &scene.rules,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
         let step = &row["steps"][0];
         assert_eq!(
@@ -944,7 +982,8 @@ fn native_unit_destination_power_tail_uses_raw_cell_and_shared_setters() {
         let flags = &row["setter_flags_before"];
         {
             let unit = scene.sim.substrate.entities.get_mut(scene.tank).unwrap();
-            unit.setter_force_reassign
+            unit.seldom
+                .setter_force_reassign
                 .set_for_test(int(&flags["force_reassign"]) != 0);
             unit.mission_leaf
                 .set_unit_deployed(int(&flags["deployed"]) as u8);
@@ -995,7 +1034,7 @@ fn native_unit_destination_power_tail_uses_raw_cell_and_shared_setters() {
                 scene.tank,
                 &scene.rules,
                 None,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             );
         } else {
             let destination = if row["input"]["target"] == "depot" {
@@ -1008,13 +1047,13 @@ fn native_unit_destination_power_tail_uses_raw_cell_and_shared_setters() {
                 destination,
                 &scene.rules,
                 row["input"]["flag"] != 0,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             );
         }
         scene.compare(&row["steps"][0]["after"], name);
         let unit = scene.sim.substrate.entities.get(scene.tank).unwrap();
         assert_eq!(
-            u8::from(unit.setter_force_reassign.is_raised()),
+            u8::from(unit.seldom.setter_force_reassign.is_raised()),
             int(&row["setter_flags_after"]["force_reassign"]) as u8,
             "{name}: force-reassign byte"
         );
@@ -1101,7 +1140,7 @@ fn native_ready_prerequisites_use_the_building_commence_owner() {
                         RadioMessage::DockNow,
                         RadioPayload::default(),
                         &scene.rules,
-                        crate::sim::world::FrameEffects::default(),
+                        &mut crate::sim::world::FrameEffects::default(),
                     );
                     assert_eq!(
                         u64::from(reply.code()),
@@ -1131,7 +1170,7 @@ fn native_paid_retry_full_release_histories_run_mission_dispatch_every_frame() {
                 RadioMessage::DockNow,
                 RadioPayload::default(),
                 &scene.rules,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             );
             let native = steps.next().unwrap();
             assert_eq!(

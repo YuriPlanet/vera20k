@@ -11,6 +11,7 @@ use super::refinery_dock_oracle_tests::{Scene, cell, sends};
 use crate::sim::combat::TargetKind;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::docking::building_dock;
+use crate::sim::mission::authority::mission_host_promote;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId};
 use crate::sim::radio::{self, RadioMessage, RadioPayload};
@@ -138,11 +139,10 @@ fn fixture(row: &Value) -> Scene {
     // Native OTHER is a supplied radio object, neither House-listed nor
     // foundation-placed. Use membership owners to reproduce that prestate.
     let owner = s.sim.substrate.entities.get(s.other).unwrap().owner();
-    crate::sim::world::Simulation::update_house_tracking(
+    crate::sim::house_tracking::HouseTracking::unregister_object(
         &mut s.sim.substrate,
         &mut s.sim.houses,
         s.other,
-        crate::sim::house_tracking::HouseTracking::remove_tracking,
     );
     s.sim.houses.leave_house_base_lists(s.other, owner);
     for y in 20..23 {
@@ -174,11 +174,13 @@ fn fixture(row: &Value) -> Scene {
         let contact = before[contact].as_str().map(|n| s.id(n));
         let peer = if id == s.miner { s.refinery } else { s.miner };
         let e = s.sim.substrate.entities.get_mut(id).unwrap();
-        e.radio_contacts.clear_all();
+        e.seldom.radio_contacts.clear_all();
         if let Some(contact) = contact {
-            e.radio_contacts.set_slot(0, contact);
+            e.seldom.radio_contacts.set_slot(0, contact);
         }
-        e.tether.set_for_test((before[tether] == 1).then_some(peer));
+        e.seldom
+            .tether
+            .set_for_test((before[tether] == 1).then_some(peer));
     }
     if let Some(slots) = case["actual_slots"].as_array() {
         // These native controls supply an actual vector independently of the
@@ -194,6 +196,7 @@ fn fixture(row: &Value) -> Scene {
             .entities
             .get_mut(s.refinery)
             .unwrap()
+            .seldom
             .radio_contacts = serde_json::from_value(json!({"slots": slots})).unwrap();
     }
     {
@@ -276,7 +279,7 @@ fn fixture(row: &Value) -> Scene {
     }
     if let Some(name) = before["pending_entry"].as_str() {
         let pending = s.id(name);
-        building_dock::set_pending_entry(&mut s.sim, s.miner, Some(pending));
+        building_dock::set_pending_entry(&mut s.sim.substrate.entities, s.miner, Some(pending));
         let e = s.sim.substrate.entities.get_mut(pending).unwrap();
         e.lifecycle
             .set_object_alive_for_test(case["pending_alive"] != false);
@@ -284,7 +287,7 @@ fn fixture(row: &Value) -> Scene {
             e.health.set_for_test(health as i32);
         }
     }
-    s.sim.scenario_rng = crate::sim::rng::SimRng::new(case["seed"].as_u64().unwrap_or(1));
+    *s.sim.scenario_rng = crate::sim::rng::SimRng::new(case["seed"].as_u64().unwrap_or(1));
     radio::take_transmit_log();
     s
 }
@@ -359,6 +362,7 @@ fn compare(s: &Scene, native: &Value, context: &str) {
                 .entities
                 .get(id)
                 .unwrap()
+                .seldom
                 .radio_contacts
                 .slot(0)
                 .map_or(Value::Null, |id| s.name(id)),
@@ -374,6 +378,7 @@ fn compare(s: &Scene, native: &Value, context: &str) {
                     .entities
                     .get(id)
                     .unwrap()
+                    .seldom
                     .tether
                     .partner()
                     .is_some()
@@ -415,18 +420,29 @@ fn step(s: &mut Scene, step: &Value, context: &str) {
                 .entities
                 .get(s.refinery)
                 .unwrap()
+                .seldom
                 .radio_contacts
                 .has_free_or(s.miner),
             step["returned"]["admitted"].as_bool().unwrap(),
             "{context}: actual-slot admission"
         ),
         "tick" => {
-            s.sim.mission_host_promote(s.miner, now, &s.rules);
+            mission_host_promote(
+                &s.sim.substrate.occupancy,
+                &mut s.sim.substrate.entities,
+                &s.sim.interner,
+                &s.sim.houses,
+                s.sim.resolved_terrain.as_ref(),
+                s.sim.session.binary_frame(),
+                s.miner,
+                now,
+                &s.rules,
+            );
             super::dispatch_foot_mission(
                 &mut s.sim,
                 s.miner,
                 &s.rules,
-                super::ObjectAiCtx {
+                &mut super::ObjectAiCtx {
                     overlay_registry: Some(registry()),
                     ..Default::default()
                 },
@@ -449,7 +465,7 @@ fn step(s: &mut Scene, step: &Value, context: &str) {
                 &s.rules,
                 None,
                 s.miner,
-                crate::sim::world::FrameEffects::default()
+                &mut crate::sim::world::FrameEffects::default()
             ),
             int(&step["returned"]),
             "{context}: delay"
@@ -459,7 +475,7 @@ fn step(s: &mut Scene, step: &Value, context: &str) {
                 &mut s.sim,
                 &s.rules,
                 s.miner,
-                crate::sim::world::FrameEffects::default()
+                &mut crate::sim::world::FrameEffects::default()
             ),
             int(&step["returned"]),
             "{context}: delay"
@@ -468,13 +484,24 @@ fn step(s: &mut Scene, step: &Value, context: &str) {
             let type_ref = s.sim.substrate.entities.get(s.miner).unwrap().type_ref();
             let dock_types = &s.sim.interner.object_type(type_ref, &s.rules).unwrap().dock;
             let found = crate::sim::miner::miner_system::find_docking_bay(
-                &mut s.sim,
+                s.sim.playfield_bounds(),
+                s.sim.playfield_size_height(),
+                &mut s.sim.substrate,
+                &s.sim.interner,
+                &s.sim.production,
+                &s.sim.terrain_objects,
+                &s.sim.session,
+                &s.sim.house_alliances,
+                &mut s.sim.lifecycle_test_events,
+                &s.sim.houses,
+                s.sim.zone_grid.as_ref(),
+                s.sim.resolved_terrain.as_ref(),
+                &s.sim.ares_tunnels,
                 &s.rules,
                 s.miner,
                 dock_types,
                 op["wide"] == 1,
                 op["bypass"] == 1,
-                crate::sim::world::FrameEffects::default(),
             );
             assert_eq!(
                 found.map_or(Value::Null, |id| s.name(id)),
@@ -503,7 +530,7 @@ fn step(s: &mut Scene, step: &Value, context: &str) {
                     message,
                     RadioPayload::default(),
                     &s.rules,
-                    crate::sim::world::FrameEffects::default()
+                    &mut crate::sim::world::FrameEffects::default()
                 )
                 .code() as i32,
                 int(&step["returned"]["reply"]),
@@ -517,7 +544,7 @@ fn step(s: &mut Scene, step: &Value, context: &str) {
                 s.miner,
                 &s.rules,
                 Some(registry()),
-                crate::sim::world::FrameEffects::default()
+                &mut crate::sim::world::FrameEffects::default()
             ),
             step["returned"]["early_return_before_unit_tail"]
                 .as_bool()
@@ -537,7 +564,7 @@ fn step(s: &mut Scene, step: &Value, context: &str) {
                 &mut s.sim,
                 &s.rules,
                 s.miner,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             );
         }
         "break_other_contact" => {
@@ -546,7 +573,7 @@ fn step(s: &mut Scene, step: &Value, context: &str) {
                 s.other,
                 RadioMessage::Break,
                 &s.rules,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             );
         }
         "arrival" => {
@@ -588,7 +615,7 @@ fn step(s: &mut Scene, step: &Value, context: &str) {
                 s.miner,
                 &s.rules,
                 Some(registry()),
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             );
             s.sim
                 .per_cell_process(
@@ -596,7 +623,7 @@ fn step(s: &mut Scene, step: &Value, context: &str) {
                     crate::sim::movement::PerCellReason::Arrival,
                     &s.rules,
                     Some(registry()),
-                    crate::sim::world::FrameEffects::default(),
+                    &mut crate::sim::world::FrameEffects::default(),
                 )
                 .unwrap();
         }
@@ -629,8 +656,7 @@ fn step(s: &mut Scene, step: &Value, context: &str) {
                 Some(owner),
                 PointerExpiryControl::Uninit,
                 &s.rules,
-                None,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             );
         }
         other => panic!("{context}: operation {other}"),
@@ -652,6 +678,7 @@ fn compare_contact_vector(s: &Scene, native: &Value, context: &str) {
         .entities
         .get(s.refinery)
         .unwrap()
+        .seldom
         .radio_contacts;
     let slots: Vec<_> = (0..contacts.capacity())
         .map(|index| contacts.slot(index).map_or(Value::Null, |id| s.name(id)))
@@ -750,7 +777,7 @@ fn independent_pending_entry_survives_save_load_and_changes_the_state_hash() {
     building.mission.set_handler_state(2);
     building.mission_leaf.start_building_repair_progress(200);
     let without_pending = s.sim.state_hash();
-    building_dock::set_pending_entry(&mut s.sim, s.miner, Some(s.other));
+    building_dock::set_pending_entry(&mut s.sim.substrate.entities, s.miner, Some(s.other));
     assert_ne!(
         s.sim.state_hash(),
         without_pending,
@@ -764,9 +791,9 @@ fn independent_pending_entry_survives_save_load_and_changes_the_state_hash() {
         .sim;
     let unit = restored.substrate.entities.get(s.miner).unwrap();
     assert_eq!(unit.pending_entry(), Some(s.other));
-    assert!(unit.radio_contacts.contains(s.refinery));
+    assert!(unit.seldom.radio_contacts.contains(s.refinery));
     let building = restored.substrate.entities.get(s.refinery).unwrap();
-    assert!(building.radio_contacts.contains(s.miner));
+    assert!(building.seldom.radio_contacts.contains(s.miner));
     assert_eq!(
         building.mission.current(),
         MissionId::from_known(crate::sim::mission::MissionType::Repair)

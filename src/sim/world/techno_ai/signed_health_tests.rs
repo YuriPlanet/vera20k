@@ -1,6 +1,8 @@
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::game_entity::GameEntity;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_object_admission::set_logic_order_for_test;
 
 // The stock pulse these executions record; Ares 3.0 hooks 0x70BE80
 // (1004B2F0) and 0x6FA743 (1004B820) replace it with GetSelfHealAmount
@@ -63,7 +65,7 @@ fn original_selfheal_tail_and_192_height_rows_retain_art_and_mark_smoke() {
             let mut cell = test_flat_cell(entity.position.rx(), entity.position.ry());
             cell.level = input["level"].as_u64().unwrap() as u8;
             cell.slope_type = input["slope"].as_u64().unwrap() as u8;
-            sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(8, 8, vec![cell]));
+            *sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(8, 8, vec![cell]));
         }
         sim.substrate.entities.insert(entity);
         sim.session.set_binary_frame_for_test(900);
@@ -82,6 +84,7 @@ fn original_selfheal_tail_and_192_height_rows_retain_art_and_mark_smoke() {
             .entities
             .get_mut(1)
             .unwrap()
+            .seldom
             .damage_smoke_system_id
             .set_for_test(Some(smoke_id));
         let before_rng = sim.scenario_rng.logical_state();
@@ -104,7 +107,10 @@ fn original_selfheal_tail_and_192_height_rows_retain_art_and_mark_smoke() {
             row["output"]["retained_flag"] == 1,
             "{row}"
         );
-        assert_eq!(entity.damage_smoke_system_id.system(), Some(smoke_id));
+        assert_eq!(
+            entity.seldom.damage_smoke_system_id.system(),
+            Some(smoke_id)
+        );
         assert_eq!(
             sim.particle_systems()
                 .get(smoke_id)
@@ -157,7 +163,14 @@ fn fixture(row: &serde_json::Value) -> (Simulation, RuleSet) {
     sim.substrate.entities.insert(entity);
     sim.session
         .set_binary_frame_for_test(input["frame"].as_u64().unwrap() as u32);
-    sim.set_logic_order_for_test(vec![1]);
+    set_logic_order_for_test(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        vec![1],
+    );
     (sim, rules)
 }
 

@@ -9,8 +9,12 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::sim::cloak_disguise::CloakRuntime;
 use crate::sim::combat::TargetKind;
+use crate::sim::combat::in_range::techno_can_fire_at_target;
 use crate::sim::rng::SimRng;
 use crate::sim::timer::CdTimer;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
+use crate::sim::world::sim_state_access::rng_state;
 use serde_json::{Value, json};
 
 fn signed(value: &Value) -> i32 {
@@ -198,8 +202,29 @@ fn original_can_auto_cloak_matches_retail_inputs_and_retained_target_controls() 
                         .unwrap() as u8;
             }
         }
-        sim.install_resolved_terrain_for_new_map(terrain);
-        assert!(sim.rebuild_dynamic_navigation(rules));
+        install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.resolved_terrain,
+            &mut sim.shared_cell_dummy,
+            &mut sim.real_cell_bridge_flags_0x1180,
+            &mut sim.dynamic_terrain_cells,
+            &mut sim.ice_cracks,
+            terrain,
+        );
+        assert!(rebuild_dynamic_navigation(
+            sim.playfield_bounds(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &mut sim.structure_navigation_cells,
+            sim.resolved_terrain.as_ref(),
+            sim.bridge_state.as_ref(),
+            sim.overlay_grid.as_ref(),
+            rules
+        ));
         for house in sim.houses.values_mut() {
             house.set_is_human_for_test(true);
         }
@@ -236,7 +261,7 @@ fn original_can_auto_cloak_matches_retail_inputs_and_retained_target_controls() 
         cloak["depth"] = input["progress"].clone();
         cloak["recloak_delay"] = json!({"start_frame": signed(&input["recloak"][0]), "duration": signed(&input["recloak"][1])});
         actor.cloak = Some(Box::new(serde_json::from_value(cloak).unwrap()));
-        actor.rearm_timer.set_for_test(CdTimer::from_raw(
+        actor.seldom.rearm_timer.set_for_test(CdTimer::from_raw(
             signed(&input["rearm"][0]),
             signed(&input["rearm"][1]),
         ));
@@ -247,15 +272,30 @@ fn original_can_auto_cloak_matches_retail_inputs_and_retained_target_controls() 
                 .then_some(TargetKind::Entity(target)),
         );
         let retained = actor.cloak.clone();
-        sim.scenario_rng =
+        *sim.scenario_rng =
             SimRng::from_native_state_hex_for_test(row["rng_before"]["scenario"].as_str().unwrap());
-        sim.main_rng =
-            SimRng::from_native_state_hex_for_test(row["rng_before"]["main"].as_str().unwrap())
-                .into();
-        sim.mapgen_rng =
+        *sim.main_rng =
+            SimRng::from_native_state_hex_for_test(row["rng_before"]["main"].as_str().unwrap());
+        *sim.mapgen_rng =
             SimRng::from_native_state_hex_for_test(row["rng_before"]["mapgen"].as_str().unwrap());
-        let rng = sim.rng_state();
-        let facts = super::stock_cloak_tick_facts(&sim, source, rules, None).unwrap();
+        let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
+        let facts = super::stock_cloak_tick_facts(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.power_states,
+            source,
+            rules,
+            None,
+        )
+        .unwrap();
         assert_eq!(
             facts.can_auto_cloak,
             row["can_auto"].as_bool().unwrap(),
@@ -263,7 +303,20 @@ fn original_can_auto_cloak_matches_retail_inputs_and_retained_target_controls() 
         );
         if let Some(expected) = row["can_fire_at_target"].as_bool() {
             assert_eq!(
-                sim.techno_can_fire_at_target(source, TargetKind::Entity(target), rules, None),
+                techno_can_fire_at_target(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.house_alliances,
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    sim.session.binary_frame(),
+                    source,
+                    TargetKind::Entity(target),
+                    rules,
+                    None
+                ),
                 expected,
                 "{label} original range"
             );
@@ -273,7 +326,11 @@ fn original_can_auto_cloak_matches_retail_inputs_and_retained_target_controls() 
             retained,
             "{label} no timer/cloak writes"
         );
-        assert_eq!(sim.rng_state(), rng, "{label} Rust query RNG");
+        assert_eq!(
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+            rng,
+            "{label} Rust query RNG"
+        );
         assert_eq!(
             json!({"scenario": sim.scenario_rng.native_state_hex(),
                 "main": sim.main_rng.native_state_hex(),

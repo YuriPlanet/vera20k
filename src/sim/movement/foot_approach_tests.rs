@@ -1,5 +1,6 @@
 //! Original candidate geometry observations, not a second search implementation.
 use super::*;
+use crate::sim::world::intern_rule_type_ids;
 use serde_json::Value;
 
 #[test]
@@ -126,7 +127,7 @@ fn retail_legionnaire_attacks_distant_object_after_teleport_recovery() {
         ("HTNK", 25, true),
     ] {
         let mut sim = Simulation::with_seed(11);
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         for (name, side) in [("Americans", 0), ("Russians", 1)] {
             let owner = sim.intern(name);
@@ -362,7 +363,12 @@ fn the_destroyable_cliff_redirect_takes_the_nearest_imaged_cell() {
         ((20, 20), (4, 8), (20, 20)),
     ] {
         assert_eq!(
-            sim.destroyable_cliff_nearest_cell(target, own),
+            destroyable_cliff_nearest_cell(
+                sim.playfield_bounds(),
+                sim.resolved_terrain.as_ref(),
+                target,
+                own
+            ),
             nearest,
             "{target:?} from {own:?}"
         );
@@ -387,7 +393,7 @@ fn approach_retargets_a_destroyable_cliff_cell_to_its_nearest_imaged_cell() {
         .attack_target
         .set_for_test(Some(combat::TargetKind::Cell(10, 10)));
 
-    sim.approach_target(tank, &rules, None, FrameEffects::default());
+    sim.approach_target(tank, &rules, None, &mut FrameEffects::default());
 
     let tank = sim.substrate.entities.get(tank).unwrap();
     assert_eq!(tank.attack_target.target(), Some(TargetKind::Cell(8, 10)));
@@ -420,7 +426,7 @@ fn approach_takes_the_first_queued_destination_of_any_kind() {
     actor.navigation.set_nav_queue_for_test(queued.to_vec());
 
     let answer = sim
-        .approach_foot_target(tank, &rules, None, FrameEffects::default())
+        .approach_foot_target(tank, &rules, None, &mut FrameEffects::default())
         .unwrap();
 
     let actor = sim.substrate.entities.get(tank).unwrap();

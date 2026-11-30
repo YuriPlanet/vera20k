@@ -1,6 +1,12 @@
 //! Trigger controls through the shared House activation and ordinary team owners.
 use super::*;
+use crate::rules::rule_policy::RulePolicy;
 use crate::sim::house_state::HouseAiActivationLatches;
+use crate::sim::trigger_runtime::lifecycle::shared_trigger_tag;
+use crate::sim::world::house_by_country_index;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::reconstruct_cellclass_dummy_for_map_resize;
+use crate::sim::world::rng_state;
 use crate::util::save_codec;
 
 #[test]
@@ -29,15 +35,30 @@ fn team_lookup_fixed_ai_uses_final_map_names_and_dependencies() {
          [Actions]\nT=1,7,1,LATE,0,0,0,0,A\n",
     ))
     .unwrap();
-    let registry = TeamAiIniRegistry::from_sources(&fixed, &map.ini, true);
+    let registry =
+        TeamAiIniRegistry::from_sources(&fixed, &map.ini, RulePolicy::stock_multiplayer());
     for prepared in [false, true] {
         let mut sim = Simulation::new();
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         if prepared {
-            sim.initialize_trigger_definitions(&map, &registry, None, None, None);
+            initialize_trigger_definitions(
+                &sim.session,
+                &mut sim.trigger_runtime,
+                &map,
+                &registry,
+                None,
+                None,
+                None,
+            );
         }
         let rng = sim.scenario_rng.native_state_hex();
-        let diagnostics = sim.install_team_ai_registry(&registry, &rules);
+        let diagnostics = install_team_ai_registry(
+            &mut sim.interner,
+            &mut sim.team_script_vm,
+            &mut sim.trigger_runtime,
+            &registry,
+            &rules,
+        );
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let trigger = sim.team_script_vm.ai_triggers_in_order().next().unwrap().0;
         assert_eq!(trigger.primary_team_type, sim.interner.get("FIRST"));
@@ -101,7 +122,7 @@ fn authored_ai_trigger_actions_change_only_the_selected_house_latch() {
             sim.main_rng.native_state_hex(),
             sim.mapgen_rng.native_state_hex(),
         );
-        let _ = sim.advance_triggers(&rules, Some(&registry), FrameEffects::default());
+        let _ = sim.advance_triggers(&rules, Some(&registry), &mut FrameEffects::default());
         for (index, owner) in houses.iter().enumerate() {
             let house = &sim.houses[owner];
             let wanted = HouseAiActivationLatches {
@@ -159,9 +180,10 @@ fn latches(value: &serde_json::Value) -> HouseAiActivationLatches {
 
 fn supply_rng(sim: &mut Simulation, states: &serde_json::Value) {
     use crate::sim::rng::SimRng;
-    sim.scenario_rng = SimRng::from_native_state_hex_for_test(states["scenario"].as_str().unwrap());
-    sim.main_rng = SimRng::from_native_state_hex_for_test(states["main"].as_str().unwrap()).into();
-    sim.mapgen_rng = SimRng::from_native_state_hex_for_test(states["mapgen"].as_str().unwrap());
+    *sim.scenario_rng =
+        SimRng::from_native_state_hex_for_test(states["scenario"].as_str().unwrap());
+    *sim.main_rng = SimRng::from_native_state_hex_for_test(states["main"].as_str().unwrap());
+    *sim.mapgen_rng = SimRng::from_native_state_hex_for_test(states["mapgen"].as_str().unwrap());
 }
 
 fn assert_rng(sim: &Simulation, states: &serde_json::Value, context: &str) {
@@ -272,7 +294,7 @@ fn run_native_action(
         .teams_in_order()
         .map(|team| save_codec::serialize(team).unwrap())
         .collect();
-    let rng_before = sim.rng_state();
+    let rng_before = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     let result = sim.apply_live_trigger_action(
         &action,
         TriggerActionContext {
@@ -283,7 +305,7 @@ fn run_native_action(
         &mut Vec::new(),
         rules,
         None,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     assert_eq!(result, number(&row["result"]) != 0, "{context}: AL");
     for (index, owner) in houses.iter().enumerate() {
@@ -297,7 +319,11 @@ fn run_native_action(
             "{context}: all other retained House state"
         );
     }
-    assert_eq!(sim.rng_state(), rng_before, "{context}: no draw");
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng_before,
+        "{context}: no draw"
+    );
     let teams_after: Vec<_> = sim
         .team_script_vm
         .teams_in_order()
@@ -502,7 +528,7 @@ fn ai_activation_replays_original_action_to_timer_selector_histories() {
                 &mut sim,
                 &rules,
                 owner,
-                FrameEffects::default(),
+                &mut FrameEffects::default(),
             );
             assert_eq!(
                 sim.scenario_rng.native_state_hex(),
@@ -622,13 +648,13 @@ fn retail_all05_elapsed_stop_keeps_explicit_teams_and_saved_activation() {
     let fixed_ai = crate::rules::retail_sources::select_ini(&assets, "AIMD.INI")
         .unwrap()
         .ini;
-    let teams = TeamAiIniRegistry::from_sources(&fixed_ai, &map.ini, false);
+    let teams = TeamAiIniRegistry::from_sources(&fixed_ai, &map.ini, RulePolicy::stock_campaign());
     let roster =
         crate::map::houses::parse_house_roster(&map.ini, &rules.color_schemes, Some(&rules));
     let mut sim = Simulation::with_seed(31);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(false));
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     crate::sim::scenario_bootstrap::initialize_map_roster_houses(
         &mut sim,
@@ -637,8 +663,22 @@ fn retail_all05_elapsed_stop_keeps_explicit_teams_and_saved_activation() {
         Some(&map.ini),
     );
     sim.session.install_waypoints(&map.waypoints);
-    sim.install_team_ai_registry(&teams, &rules);
-    sim.initialize_trigger_definitions(&map, &teams, None, None, None);
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &teams,
+        &rules,
+    );
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
+        &map,
+        &teams,
+        None,
+        None,
+        None,
+    );
     let targets: Vec<_> = retail["target_houses"]
         .as_array()
         .unwrap()
@@ -647,7 +687,7 @@ fn retail_all05_elapsed_stop_keeps_explicit_teams_and_saved_activation() {
             let country = crate::rules::ruleset::CountryIdx(
                 u16::try_from(number(&house["native_country"])).unwrap(),
             );
-            let id = sim.house_by_country_index(country, &rules).unwrap();
+            let id = house_by_country_index(&sim.interner, &sim.houses, country, &rules).unwrap();
             assert_eq!(sim.interner.resolve(id), house["name"].as_str().unwrap());
             id
         })
@@ -658,7 +698,12 @@ fn retail_all05_elapsed_stop_keeps_explicit_teams_and_saved_activation() {
         .definitions
         .tag_type("092A6E8C")
         .unwrap();
-    let stop_tag = sim.shared_trigger_tag(stop_type);
+    let stop_tag = shared_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        stop_type,
+    );
     let stop_live = sim.trigger_runtime.tag(stop_tag).unwrap().triggers[0];
     let stop_definition = sim.trigger_runtime.trigger(stop_live).unwrap().type_index;
     assert_eq!(
@@ -672,7 +717,12 @@ fn retail_all05_elapsed_stop_keeps_explicit_teams_and_saved_activation() {
         .definitions
         .tag_type("077A6CAC")
         .unwrap();
-    let begin_tag = sim.shared_trigger_tag(begin_type);
+    let begin_tag = shared_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        begin_type,
+    );
     let begin_live = sim.trigger_runtime.tag(begin_tag).unwrap().triggers[0];
     assert!(!sim.trigger_runtime.trigger(begin_live).unwrap().enabled);
     let begin_definition = sim.trigger_runtime.trigger(begin_live).unwrap().type_index;
@@ -702,7 +752,7 @@ fn retail_all05_elapsed_stop_keeps_explicit_teams_and_saved_activation() {
             &mut Vec::new(),
             &rules,
             None,
-            FrameEffects::default()
+            &mut FrameEffects::default()
         ));
     }
     assert!(
@@ -721,7 +771,7 @@ fn retail_all05_elapsed_stop_keeps_explicit_teams_and_saved_activation() {
         &mut Vec::new(),
         &rules,
         None,
-        FrameEffects::default()
+        &mut FrameEffects::default()
     ));
     assert!(
         targets
@@ -756,7 +806,7 @@ fn retail_all05_elapsed_stop_keeps_explicit_teams_and_saved_activation() {
             &mut Vec::new(),
             &rules,
             None,
-            FrameEffects::default()
+            &mut FrameEffects::default()
         ));
         assert_eq!(
             candidate
@@ -815,7 +865,7 @@ fn retail_all05_elapsed_stop_keeps_explicit_teams_and_saved_activation() {
             &mut Vec::new(),
             &rules,
             None,
-            FrameEffects::default()
+            &mut FrameEffects::default()
         ));
         assert!(candidate.team_script_vm.teams_in_order().count() > count);
         let frame = candidate.session.binary_frame() as i32;
@@ -829,7 +879,7 @@ fn retail_all05_elapsed_stop_keeps_explicit_teams_and_saved_activation() {
                 candidate,
                 &rules,
                 *id,
-                FrameEffects::default(),
+                &mut FrameEffects::default(),
             );
             let timer = candidate.houses[id].team_creation().timer();
             assert_eq!(
@@ -899,7 +949,7 @@ fn house_control_action(
         &mut Vec::new(),
         rules,
         None,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     )
 }
 
@@ -929,7 +979,7 @@ fn house_base_control_scene(
 ) -> (Simulation, crate::sim::intern::InternedId) {
     let mut sim = Simulation::with_seed(31);
     crate::sim::arena_fixture::flat_ground(&mut sim, rules);
-    sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
     let owner = sim.interner.intern("AIHouse");
     let country = sim.interner.intern("Americans");
     sim.houses
@@ -981,7 +1031,7 @@ fn house_trigger_base_low_byte_controls_keep_other_latches_and_restore_nested_sc
         ("257suffix", true),
     ] {
         let (mut sim, owner) = house_base_control_scene(&rules, "CON", true);
-        let rng = sim.rng_state();
+        let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         let timer = sim.houses[&owner].team_creation().timer();
         sim.with_object_placement_scope(|sim| {
             sim.with_object_placement_scope(|sim| {
@@ -1027,7 +1077,10 @@ fn house_trigger_base_low_byte_controls_keep_other_latches_and_restore_nested_sc
             assert_eq!(house.base_center(), Some((3, 4)));
             assert_eq!(house.base_plan_center(), (5, 6));
             assert!(house.base_plan().nodes().is_empty());
-            assert_eq!(sim.rng_state(), rng);
+            assert_eq!(
+                rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+                rng
+            );
         }
     }
 }
@@ -1048,12 +1101,15 @@ fn house_trigger_existing_plan_keeps_node_zero_and_empty_yard_vector_does_not_sk
         .base_plan_mut()
         .nodes_mut_for_test()
         .push(node);
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     assert!(house_control_action(&mut sim, &rules, Some(owner), 30, "1"));
     assert_eq!(sim.houses[&owner].base_center(), Some((12, 17)));
     assert_eq!(sim.houses[&owner].base_plan_center(), (12, 17));
     assert_eq!(sim.houses[&owner].base_plan().nodes(), vec![node]);
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
     // Declared native negative control: BuildConst vector empty while the
     // general Building list still contains the two supplied objects.
     let (mut sim, owner) = house_base_control_scene(&rules, "CON", true);
@@ -1067,12 +1123,15 @@ fn house_trigger_existing_plan_keeps_node_zero_and_empty_yard_vector_does_not_sk
     assert_eq!(sim.houses[&owner].base_plan_center(), (19, 21));
     assert!(!sim.houses[&owner].base_plan().nodes().is_empty());
     let (mut sim, owner) = house_base_control_scene(&rules, "CON", false);
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     assert!(house_control_action(&mut sim, &rules, Some(owner), 30, "1"));
     assert_eq!(sim.houses[&owner].base_center(), Some((3, 4)));
     assert_eq!(sim.houses[&owner].base_plan_center(), (5, 6));
     assert!(sim.houses[&owner].base_plan().nodes().is_empty());
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
 }
 
 #[test]
@@ -1110,15 +1169,15 @@ fn house_trigger_retail_base_plan_gate_and_anchor_survive_production_snapshot_re
     );
     // The existing early House update consumes the latch even at low IQ;
     // TAction30 itself does not co-enable its three sibling activation bytes.
-    sim.houses
-        .get_mut(&owner)
-        .unwrap()
-        .update_ai_activation(false, i32::MAX);
+    sim.houses.get_mut(&owner).unwrap().update_ai_activation(
+        crate::rules::rule_policy::RulePolicy::stock_campaign(),
+        i32::MAX,
+    );
     assert!(sim.houses[&owner].ai_activation().production);
     assert!(sim.houses[&owner].ai_activation().autocreate_allowed);
     assert!(!sim.houses[&owner].ai_activation().ai_triggers_active);
     let plan = sim.houses[&owner].base_plan().clone();
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     assert!(house_control_action(
         &mut sim,
         &rules,
@@ -1128,13 +1187,22 @@ fn house_trigger_retail_base_plan_gate_and_anchor_survive_production_snapshot_re
     ));
     assert!(!sim.houses[&owner].ai_activation().auto_base_building);
     assert_eq!(*sim.houses[&owner].base_plan(), plan);
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
     let saved = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "Disabled base", 0);
     let mut loaded = crate::sim::snapshot::GameSnapshot::load(&saved)
         .unwrap()
         .sim;
     loaded.bind_shared_cell_dummy(crate::map::resolved_terrain::SharedCellDummy::fresh());
-    loaded.reconstruct_cellclass_dummy_for_map_resize();
+    reconstruct_cellclass_dummy_for_map_resize(
+        &mut loaded.substrate.raw_cell_occupation,
+        &mut loaded.substrate.base_reservations,
+        loaded.resolved_terrain.as_ref(),
+        &loaded.shared_cell_dummy,
+        &mut loaded.trigger_runtime,
+    );
     loaded.restore_after_snapshot_load().unwrap();
     loaded.rebuild_caches_after_load(
         sim.resolved_terrain.as_ref().unwrap().clone(),
@@ -1149,7 +1217,7 @@ fn house_trigger_retail_base_plan_gate_and_anchor_survive_production_snapshot_re
     assert_eq!(*loaded.houses[&owner].base_plan(), plan);
     assert_eq!(loaded.houses[&owner].base_center(), Some((19, 21)));
     assert_eq!(loaded.houses[&owner].base_plan_center(), (19, 21));
-    let rng = loaded.rng_state();
+    let rng = rng_state(&loaded.scenario_rng, &loaded.main_rng, &loaded.mapgen_rng);
     assert!(house_control_action(
         &mut loaded,
         &rules,
@@ -1165,7 +1233,7 @@ fn house_trigger_retail_base_plan_gate_and_anchor_survive_production_snapshot_re
         "an existing plan is not regenerated or reanchored"
     );
     assert_eq!(
-        loaded.rng_state(),
+        rng_state(&loaded.scenario_rng, &loaded.main_rng, &loaded.mapgen_rng),
         rng,
         "the existing-plan path makes no draw"
     );
@@ -1232,7 +1300,7 @@ fn house_trigger_ratio_original_writer_and_due_selector_keep_signed_values_timer
             &mut sim,
             &rules,
             owner,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         );
         assert_rng(&sim, &corpus()["actions"]["rng_full_seed31"], "not yet due");
         sim.session.set_binary_frame_for_test(10);
@@ -1242,7 +1310,7 @@ fn house_trigger_ratio_original_writer_and_due_selector_keep_signed_values_timer
             &mut sim,
             &rules,
             owner,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         );
         // Original seed31: ratio request(1,100)->84 from raw2026076499;
         // admitted weight request(1,100)->22 from raw2287577493. The native
@@ -1346,11 +1414,11 @@ fn house_team_controls_ordered_tag_history_preserves_native_due_selection_and_sa
          [Tags]\nAITAG=0,AI,AI\n",
     );
     supply_rng(&mut sim, &corpus()["actions"]["rng_full_seed31"]);
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     let main_before = sim.main_rng.native_state_hex();
     let mapgen_before = sim.mapgen_rng.native_state_hex();
     let untouched = save_codec::serialize(&sim.houses[&houses[2]]).unwrap();
-    sim.advance_triggers(&rules, Some(&registry), FrameEffects::default());
+    sim.advance_triggers(&rules, Some(&registry), &mut FrameEffects::default());
     // Original consecutive Read/Execute13/77/78/79, Steam gamemd:
     // 13 selects Country7, while all three ratio actions use incoming House0.
     assert_eq!(
@@ -1374,7 +1442,10 @@ fn house_team_controls_ordered_tag_history_preserves_native_due_selection_and_sa
             .all(|id| sim.houses[id].team_creation().timer()
                 == crate::sim::timer::CdTimer::started(0, 10))
     );
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
     assert_eq!(sim.team_script_vm.teams_in_order().count(), 1);
 
     let saved = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "Team controls", 0);
@@ -1401,7 +1472,7 @@ fn house_team_controls_ordered_tag_history_preserves_native_due_selection_and_sa
         &mut sim,
         &rules,
         houses[0],
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     // Same original history: only the independent +565C/AITriggersActive
     // gate participates. Draws are (1,100)->84, then weight(1,100)->22;
@@ -1450,7 +1521,7 @@ fn house_team_controls_signed_reader_hash_and_null_house_keep_other_state() {
                 ));
             let before_hash = sim.state_hash();
             let before = serde_json::to_value(&sim.houses[&owner]).unwrap();
-            let rng = sim.rng_state();
+            let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
             assert!(house_control_action(
                 &mut sim,
                 &rules,
@@ -1472,7 +1543,10 @@ fn house_team_controls_signed_reader_hash_and_null_house_keep_other_state() {
                 hash,
                 "native null-House action succeeds without writes"
             );
-            assert_eq!(sim.rng_state(), rng);
+            assert_eq!(
+                rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+                rng
+            );
         }
     }
     // The shared 13 selector requires a live Trigger even for a valid Country.

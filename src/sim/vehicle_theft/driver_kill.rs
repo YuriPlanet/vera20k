@@ -2,12 +2,19 @@
 //! The transaction uses Cargo, control, team, spawning and House owners.
 
 use super::*;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ares_warhead::HouseSelector;
 use crate::rules::overlay_types::OverlayTypeRegistry;
+use crate::sim::capture_manager::clear_permanent_control_and_ring;
 use crate::sim::combat::damage::DamageState;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER};
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
 use crate::sim::movement::{ground_pose, locomotor::MovementLayer};
+use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::passenger::{DepartureRoute, depart_cargo_head};
+use crate::sim::world::entity_object_type;
+use crate::sim::world::house_kind;
 use crate::sim::world::{FrameEffects, UninitContext};
 use crate::util::native_x87::{
     MaskedX87Chop53 as X, MaskedX87Ordering as Ordering, NativeF32Bits, NativeF64Bits,
@@ -20,8 +27,7 @@ impl Simulation {
         &mut self,
         target: u64,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) {
         use crate::sim::mission::{MissionId, MissionType};
         let Some(actor) = self.substrate.entities.get(target) else {
@@ -33,8 +39,8 @@ impl Simulation {
         {
             return;
         }
-        let _ = self.assign_target_represented(target, None, rules, registry, effects);
-        let _ = self.assign_destination_represented(target, None, rules, registry, effects);
+        let _ = self.assign_target_represented(target, None, rules, effects);
+        let _ = self.assign_destination_represented(target, None, rules, effects);
         let _ = self.mission_queue_exact(
             target,
             MissionId::from_known(MissionType::Harmless),
@@ -58,7 +64,7 @@ impl Simulation {
         current_damage: i32,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) {
         //1004AB9C..1004ABC4: a nonzero result of an initially positive hit
         // starts SelfHealingCombatTimer (TechnoExt+5C) for a positive delay,
@@ -69,12 +75,12 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(event.target_id)
-                .and_then(|target| self.entity_object_type(target, rules))
+                .and_then(|target| entity_object_type(&self.interner, target, rules))
                 .map_or(0, |kind| kind.techno_combat().self_healing().combat_delay());
             if delay > 0
                 && let Some(target) = self.substrate.entities.get_mut(event.target_id)
             {
-                target.ares.ares_self_heal_combat.start(frame, delay);
+                target.seldom.ares.ares_self_heal_combat.start(frame, delay);
             }
         }
         let Some(warhead) = self.interner.warhead_type(event.warhead_ref, rules) else {
@@ -100,7 +106,7 @@ impl Simulation {
         let Some(target) = self.substrate.entities.get(event.target_id) else {
             return;
         };
-        let Some(kind) = self.entity_object_type(target, rules) else {
+        let Some(kind) = entity_object_type(&self.interner, target, rules) else {
             return;
         };
         //1004AC25: positive Verses cutoff, not an absolute-value test.
@@ -121,15 +127,16 @@ impl Simulation {
         let frame = self.session.binary_frame() as i32;
         if sonar > 0
             && let Some(target) = self.substrate.entities.get_mut(event.target_id)
-            && target.ares.sonar_timer.remaining(frame) < sonar
+            && target.seldom.ares.sonar_timer.remaining(frame) < sonar
         {
-            target.ares.sonar_timer.start(frame, sonar);
+            target.seldom.ares.sonar_timer.start(frame, sonar);
         }
         if disable_weapons > 0
             && let Some(target) = self.substrate.entities.get_mut(event.target_id)
-            && target.ares.ares_disable_weapons.remaining(frame) < disable_weapons
+            && target.seldom.ares.ares_disable_weapons.remaining(frame) < disable_weapons
         {
             target
+                .seldom
                 .ares
                 .ares_disable_weapons
                 .start(frame, disable_weapons);
@@ -163,7 +170,7 @@ impl Simulation {
         settings: &crate::rules::ares_warhead::AresWarheadRules,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) {
         let Some(target) = self.substrate.entities.get(event.target_id) else {
             return;
@@ -200,7 +207,12 @@ impl Simulation {
             same_owner,
             allied,
             warhead.affects_allies,
-        ) || !self.ares_can_kill_driver(
+        ) || !ares_can_kill_driver(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.interner,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
             event.target_id,
             settings.kill_driver().kill_below_percent(),
             rules,
@@ -217,19 +229,30 @@ impl Simulation {
         if X::compare(scaled, X::load_f64(settings.kill_driver().chance())) == Ordering::Greater {
             return;
         }
-        let owner = self
-            .house_kind(
-                settings.kill_driver().owner(),
+        let owner = house_kind(
+            &self.interner,
+            &self.houses,
+            settings.kill_driver().owner(),
+            None,
+            source_owner,
+            source_owner,
+            target_owner,
+            rules,
+            None,
+        )
+        .or_else(|| {
+            house_kind(
+                &self.interner,
+                &self.houses,
+                HouseSelector::Special,
                 None,
-                source_owner,
-                source_owner,
-                target_owner,
+                None,
+                None,
+                None,
                 rules,
                 None,
             )
-            .or_else(|| {
-                self.house_kind(HouseSelector::Special, None, None, None, None, rules, None)
-            });
+        });
         if let Some(owner) = owner {
             self.ares_replace_driver(
                 event.target_id,
@@ -242,95 +265,95 @@ impl Simulation {
             );
         }
     }
+}
 
-    /// CanKillDriver100434C0: live class/radio/type/XP/health facts. Cell
-    /// lookup is canonical here (runtime), unlike cursor-only admission.
-    pub(crate) fn ares_can_kill_driver(
-        &self,
-        id: u64,
-        threshold: NativeF64Bits,
-        rules: &RuleSet,
-    ) -> bool {
-        let Some(actor) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        let Some(kind) = self.entity_object_type(actor, rules) else {
-            return false;
-        };
-        //100434D8..100434F7 tests WhatAmI==2 (Aircraft41C180), not
-        // Unit746E20==1. AircraftType+E0D is AirportBound41CC61..41CC8A;
-        // UnitType's unrelated CrateGoodie happens to share that offset.
-        if !matches!(
-            actor.category(),
-            EntityCategory::Unit | EntityCategory::Aircraft
-        ) || actor.category() == EntityCategory::Aircraft
-            && (kind.airport_bound || !kind.dock.is_empty())
-            || actor.is_warped_out()
-            || crate::sim::superweapon::invulnerability::is_invulnerable(
-                actor.invulnerability.as_ref(),
-                self.session.binary_frame(),
-            )
+/// CanKillDriver100434C0: live class/radio/type/XP/health facts. Cell
+/// lookup is canonical here (runtime), unlike cursor-only admission.
+pub(crate) fn ares_can_kill_driver(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    id: u64,
+    threshold: NativeF64Bits,
+    rules: &RuleSet,
+) -> bool {
+    let Some(actor) = entities.get(id) else {
+        return false;
+    };
+    let Some(kind) = entity_object_type(interner, actor, rules) else {
+        return false;
+    };
+    //100434D8..100434F7 tests WhatAmI==2 (Aircraft41C180), not
+    // Unit746E20==1. AircraftType+E0D is AirportBound41CC61..41CC8A;
+    // UnitType's unrelated CrateGoodie happens to share that offset.
+    if !matches!(
+        actor.category(),
+        EntityCategory::Unit | EntityCategory::Aircraft
+    ) || actor.category() == EntityCategory::Aircraft
+        && (kind.airport_bound || !kind.dock.is_empty())
+        || actor.is_warped_out()
+        || crate::sim::superweapon::invulnerability::is_invulnerable(
+            actor.invulnerability.as_ref(),
+            binary_frame,
+        )
+    {
+        return false;
+    }
+    if actor.category() == EntityCategory::Unit {
+        //1004352A..1004355F compares the cell's building with RADIO
+        //slot0 (+E4 items[0]), not the head of its object list.
+        let building = resolved_terrain.and_then(|terrain| {
+            let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+            let cell = ground_pose::query_object_cell(
+                &cells,
+                ground_pose::object_location(actor, Some(terrain)),
+            );
+            let (rx, ry) = cells.coord(cell);
+            u16::try_from(rx)
+                .ok()
+                .zip(u16::try_from(ry).ok())
+                .and_then(|(rx, ry)| {
+                    occupancy.first_building_on_layer(rx, ry, MovementLayer::Ground)
+                })
+        });
+        if let Some(building) =
+            building.filter(|building| actor.seldom.radio_contacts.slot(0) == Some(*building))
+            && entities
+                .get(building)
+                .and_then(|building| entity_object_type(interner, building, rules))
+                .is_some_and(|kind| kind.weapons_factory && !kind.naval)
         {
             return false;
         }
-        if actor.category() == EntityCategory::Unit {
-            //1004352A..1004355F compares the cell's building with RADIO
-            //slot0 (+E4 items[0]), not the head of its object list.
-            let building = self.resolved_terrain.as_ref().and_then(|terrain| {
-                let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-                let cell = ground_pose::query_object_cell(
-                    &cells,
-                    ground_pose::object_location(actor, Some(terrain)),
-                );
-                let (rx, ry) = cells.coord(cell);
-                u16::try_from(rx)
-                    .ok()
-                    .zip(u16::try_from(ry).ok())
-                    .and_then(|(rx, ry)| {
-                        self.substrate.occupancy.first_building_on_layer(
-                            rx,
-                            ry,
-                            MovementLayer::Ground,
-                        )
-                    })
-            });
-            if let Some(building) =
-                building.filter(|building| actor.radio_contacts.slot(0) == Some(*building))
-                && self
-                    .substrate
-                    .entities
-                    .get(building)
-                    .and_then(|building| self.entity_object_type(building, rules))
-                    .is_some_and(|kind| kind.weapons_factory && !kind.naval)
-            {
-                return false;
-            }
-        }
-        if kind.natural
-            || kind.organic
-            || kind
-                .promotion_abilities()
-                .is_some_and(|abilities| abilities.driver_protected(actor.veterancy.raw()))
-        {
-            return false;
-        }
-        let protected = kind.driver_rules().protected_min_health().unwrap_or(
-            if kind.driver_rules().protected() {
+    }
+    if kind.natural
+        || kind.organic
+        || kind
+            .promotion_abilities()
+            .is_some_and(|abilities| abilities.driver_protected(actor.veterancy.raw()))
+    {
+        return false;
+    }
+    let protected =
+        kind.driver_rules()
+            .protected_min_health()
+            .unwrap_or(if kind.driver_rules().protected() {
                 NativeF64Bits::POSITIVE_ZERO
             } else {
                 NativeF64Bits::ONE
-            },
-        );
-        let limit =
-            if X::compare(X::load_f64(protected), X::load_f64(threshold)) == Ordering::Greater {
-                threshold
-            } else {
-                protected
-            };
-        //10044C60 is the existing Object5F5C60 ratio, including masked NaN.
-        X::compare(actor.health.ratio(kind.strength), X::load_f64(limit)) != Ordering::Greater
-    }
+            });
+    let limit = if X::compare(X::load_f64(protected), X::load_f64(threshold)) == Ordering::Greater {
+        threshold
+    } else {
+        protected
+    };
+    //10044C60 is the existing Object5F5C60 ratio, including masked NaN.
+    X::compare(actor.health.ratio(kind.strength), X::load_f64(limit)) != Ordering::Greater
+}
 
+impl Simulation {
     /// TechnoExt::KillDriver100456D0: the admitted vehicle changes driver,
     /// preserving the distinct operator-death, ejection and cleanup order.
     /// `invoker` is the killer (none for trigger action 147). Answers whether
@@ -344,7 +367,7 @@ impl Simulation {
         remove_veterancy: bool,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) -> bool {
         let Some(passive) = self.houses.get(&owner).map(|house| {
             rules.country_multiplay_passive(self.interner.resolve(house.house_type_id()))
@@ -354,61 +377,67 @@ impl Simulation {
         let Some(actor) = self.substrate.entities.get_mut(target) else {
             return false;
         };
-        actor.ares.vehicle_driver.set_killed_from_owner(passive);
+        actor
+            .seldom
+            .ares
+            .vehicle_driver
+            .set_killed_from_owner(passive);
         if actor.owner() == owner {
             return false;
         }
-        let context = UninitContext::new(rules, registry).with_effects(effects);
+        let mut context = UninitContext::new(rules).with_effects(effects);
         let operator = self
             .substrate
             .entities
             .get(target)
-            .and_then(|actor| self.entity_object_type(actor, rules))
-            .map(|kind| kind.driver_rules().operator().clone())
-            .unwrap_or_default();
-        let passengers = self
-            .substrate
-            .entities
-            .get(target)
-            .and_then(|actor| actor.passenger_role.cargo())
-            .map(|cargo| cargo.passengers().to_vec())
-            .unwrap_or_default();
+            .and_then(|actor| entity_object_type(&self.interner, actor, rules))
+            .map(|kind| kind.driver_rules().operator());
+        let passengers = || {
+            self.substrate
+                .entities
+                .get(target)
+                .and_then(|actor| actor.passenger_role().cargo())
+                .map_or(&[][..], |cargo| cargo.passengers())
+        };
         match operator {
             //1004572C..10045756: _ANY_ removes ONE operator, the head.
-            crate::rules::ares_driver::OperatorRequirement::Any if !passengers.is_empty() => {
+            Some(crate::rules::ares_driver::OperatorRequirement::Any)
+                if !passengers().is_empty() =>
+            {
                 let _ = depart_cargo_head(
                     self,
                     rules,
-                    registry,
                     target,
                     DepartureRoute::DeathEscape,
-                    |sim, id| {
-                        sim.record_kill_and_uninit(id, invoker, context);
+                    |sim, id, effects| {
+                        sim.record_kill_and_uninit(
+                            id,
+                            invoker,
+                            UninitContext::new(rules).with_effects(effects),
+                        );
                         Ok(())
                     },
-                    effects,
+                    context.effects(),
                 );
             }
-            crate::rules::ares_driver::OperatorRequirement::Types(types) => {
-                for passenger in passengers {
-                    if self
-                        .substrate
+            Some(crate::rules::ares_driver::OperatorRequirement::Types(types)) => {
+                //100457D0 falls through to100457D6 after the first
+                //matching operator; only nonmatches advance the list.
+                let matched = passengers().iter().copied().find(|&passenger| {
+                    self.substrate
                         .entities
                         .get(passenger)
-                        .and_then(|actor| self.entity_object_type(actor, rules))
+                        .and_then(|actor| entity_object_type(&self.interner, actor, rules))
                         .is_some_and(|kind| {
                             types.iter().any(|required| {
                                 required.category == kind.category
                                     && required.id.eq_ignore_ascii_case(&kind.id)
                             })
                         })
-                    {
-                        self.remove_cargo_passenger(target, Some(passenger), rules, effects);
-                        self.record_kill_and_uninit(passenger, invoker, context);
-                        //100457D0 falls through to100457D6 after the first
-                        //matching operator; only nonmatches advance the list.
-                        break;
-                    }
+                });
+                if let Some(passenger) = matched {
+                    self.remove_cargo_passenger(target, Some(passenger), rules, context.effects());
+                    self.record_kill_and_uninit(passenger, invoker, context.reborrow());
                 }
             }
             _ => {}
@@ -417,15 +446,14 @@ impl Simulation {
             .substrate
             .entities
             .get(target)
-            .map_or(0, |actor| actor.passenger_role.passenger_count());
+            .map_or(0, |actor| actor.passenger_role().passenger_count());
         for _ in 0..count {
             let result = depart_cargo_head(
                 self,
                 rules,
-                registry,
                 target,
                 DepartureRoute::DeathEscape,
-                |sim, id| {
+                |sim, id, effects| {
                     let point = sim
                         .substrate
                         .entities
@@ -434,20 +462,24 @@ impl Simulation {
                     if point.is_none_or(|point| {
                         !sim.place_ares_survivor(rules, registry, id, point, 128, false, effects)
                     }) {
-                        sim.record_kill_and_uninit(id, None, context);
+                        sim.record_kill_and_uninit(
+                            id,
+                            None,
+                            UninitContext::new(rules).with_effects(effects),
+                        );
                     }
                     // Shared placement owns successful carrier/+82 clearing
                     // (native100448A0 ->7104A0), including parachutes.
                     Ok(())
                 },
-                effects,
+                context.effects(),
             );
             if result.is_err() {
                 break;
             }
         }
         if let Some(actor) = self.substrate.entities.get_mut(target) {
-            actor.capture_infantry_type_index.record(-1);
+            actor.seldom.capture_infantry_type_index.record(-1);
             if remove_veterancy {
                 actor.veterancy.inherit_raw(NativeF32Bits::from_bits(0));
             }
@@ -456,20 +488,53 @@ impl Simulation {
             .substrate
             .entities
             .get(target)
-            .and_then(|actor| actor.mind_control.controller())
+            .and_then(|actor| actor.seldom.mind_control.controller())
         {
-            self.free_unit(controller, target, rules, registry, effects);
+            self.free_unit(controller, target, rules, registry, context.effects());
         }
-        self.clear_permanent_control_and_ring(target, rules);
+        clear_permanent_control_and_ring(
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.building_upgrade_art_names,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.fog,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.expiry_listeners,
+            &mut self.resolved_terrain,
+            &self.shared_cell_dummy,
+            &mut self.overlay_grid,
+            &mut self.smudge_grid,
+            &mut self.dirty_cells,
+            &self.power_states,
+            &mut self.alpha_shapes,
+            target,
+            rules,
+        );
         if let Some(actor) = self.substrate.entities.get_mut(target) {
-            actor.mind_control.clear_house_controller();
+            actor.seldom.mind_control.clear_house_controller();
         }
-        self.free_all_captures(target, rules, registry, effects);
-        self.leave_team(target, false, rules, effects);
-        crate::sim::spawn_manager::kill_all_spawns_with_context(self, target, context);
-        crate::sim::spawn_manager::clear_all_spawn_targets(self, target, rules, registry, effects);
-        self.free_slaves_for_driver_change(target, invoker, passive, rules, registry, effects);
-        self.change_owner_with_rules(target, owner, rules, registry, effects);
+        self.free_all_captures(target, rules, registry, context.effects());
+        self.leave_team(target, false, rules, context.effects());
+        crate::sim::spawn_manager::kill_all_spawns_with_context(self, target, context.reborrow());
+        crate::sim::spawn_manager::clear_all_spawn_targets(self, target, rules, context.effects());
+        self.free_slaves_for_driver_change(
+            target,
+            invoker,
+            passive,
+            rules,
+            registry,
+            context.effects(),
+        );
+        self.change_owner_with_rules(target, owner, rules, registry, context.effects());
         if passive {
             let _ = self.mission_queue_exact(
                 target,
@@ -481,10 +546,10 @@ impl Simulation {
                 &crate::sim::mission::authority::LiveReadyInputProvider { rules },
             );
         }
-        let _ = self.assign_target_represented(target, None, rules, registry, effects);
+        let _ = self.assign_target_represented(target, None, rules, context.effects());
         // ReplaceDriver10045995 passes mode 0; the later AI enforcement uses 1.
-        let _ = self.assign_destination_keeping_queue(target, None, rules, registry, effects);
-        self.dispatch_object_tag_event(target, 68, Some(target), invoker, context);
+        let _ = self.assign_destination_keeping_queue(target, None, rules, context.effects());
+        self.dispatch_object_tag_event(target, 68, Some(target), invoker, context.reborrow());
         if self
             .substrate
             .entities
@@ -559,7 +624,7 @@ mod tests {
                 host,
                 BoardingArm::InfantryTransport,
                 Some(&overlays),
-                Default::default()
+                &mut Default::default()
             ));
         }
         let invoker = sim
@@ -571,22 +636,34 @@ mod tests {
         let controller = sim
             .spawn_object_at_height("CONTROLLER", "French", 14, 16, 0, 0, &rules)
             .unwrap();
-        assert!(sim.can_capture(controller, host, &rules));
-        assert!(sim.can_be_perma_mind_controlled(host, &rules));
+        assert!(crate::sim::capture_manager::can_capture(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.session.binary_frame(),
+            controller,
+            host,
+            &rules
+        ));
+        assert!(crate::sim::capture_manager::can_be_perma_mind_controlled(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            host,
+            &rules
+        ));
         sim.assign_target_represented(
             host,
             Some(crate::sim::combat::TargetKind::Entity(invoker)),
             &rules,
-            Some(&overlays),
-            Default::default(),
+            &mut Default::default(),
         )
         .unwrap();
         sim.assign_destination_represented(
             host,
             Some(crate::sim::components::NavTargetRef::cell(18, 15)),
             &rules,
-            Some(&overlays),
-            Default::default(),
+            &mut Default::default(),
         )
         .unwrap();
         assert!(
@@ -624,13 +701,13 @@ mod tests {
                 arg6: false,
             },
         );
-        sim.commit_noncombat_aoe_hits(&rules, Some(&overlays), &[hit], Default::default());
+        sim.commit_noncombat_aoe_hits(&rules, Some(&overlays), &[hit], &mut Default::default());
         let vehicle = sim.entities().get(host).unwrap();
         assert_eq!(sim.interner.resolve(vehicle.owner()), "Special");
         assert!(vehicle.driver_killed());
         assert!(vehicle.attack_target.target().is_none());
         assert!(vehicle.navigation.nav_com().is_none());
-        assert_eq!(vehicle.passenger_role.passenger_count(), 0);
+        assert_eq!(vehicle.passenger_role().passenger_count(), 0);
         assert_eq!(vehicle.veterancy.raw(), NativeF32Bits::from_bits(0));
         assert!(
             sim.entities()
@@ -640,12 +717,26 @@ mod tests {
         );
         let passenger = sim.entities().get(rider).unwrap();
         assert!(
-            !passenger.lifecycle.in_limbo() && !passenger.passenger_role.is_inside_transport(),
+            !passenger.lifecycle.in_limbo() && !passenger.passenger_role().is_inside_transport(),
             "{operator_rule} ejects the other matching passenger alive"
         );
-        assert!(!sim.can_capture(controller, host, &rules));
-        assert!(!sim.can_be_perma_mind_controlled(host, &rules));
-        sim.update_ares_operator_operability(host, &rules, Default::default());
+        assert!(!crate::sim::capture_manager::can_capture(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.session.binary_frame(),
+            controller,
+            host,
+            &rules
+        ));
+        assert!(!crate::sim::capture_manager::can_be_perma_mind_controlled(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            host,
+            &rules
+        ));
+        sim.update_ares_operator_operability(host, &rules, &mut Default::default());
         assert!(sim.entities().get(host).unwrap().deactivated.is_offline());
         // A subsequent order cannot reactivate a driverless hull.
         let frame = sim.session.binary_frame();
@@ -656,7 +747,7 @@ mod tests {
             0,
         );
         assert_eq!(actor.mission.queued(), crate::sim::mission::MissionId::NONE);
-        sim.update_ares_driver_killed_mission(host, &rules, Some(&overlays), Default::default());
+        sim.update_ares_driver_killed_mission(host, &rules, &mut Default::default());
         assert_eq!(
             sim.entities().get(host).unwrap().mission.current().known(),
             Some(crate::sim::mission::MissionType::Harmless)
@@ -666,25 +757,53 @@ mod tests {
             crate::sim::mission::MissionId::NONE
         );
         assert_eq!(
-            crate::sim::radio::receive::unit_can_enter_radio(&sim, host, Some(driver), &rules),
+            crate::sim::radio::receive::unit_can_enter_radio(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.house_alliances,
+                host,
+                Some(driver),
+                &rules
+            ),
             crate::sim::radio::RadioResponse::None
         );
         let captured = sim
-            .ares_capture_vehicle(driver, host, &rules, Some(&overlays), Default::default())
+            .ares_capture_vehicle(
+                driver,
+                host,
+                &rules,
+                Some(&overlays),
+                &mut Default::default(),
+            )
             .unwrap();
         assert!(!captured.consumed);
         let vehicle = sim.entities().get(host).unwrap();
         assert_eq!(sim.interner.resolve(vehicle.owner()), "Americans");
         assert!(!vehicle.driver_killed());
-        assert_eq!(vehicle.passenger_role.passenger_count(), 1);
+        assert_eq!(vehicle.passenger_role().passenger_count(), 1);
         assert!(sim.entities().get(driver).unwrap().lifecycle.in_limbo());
-        assert!(sim.can_capture(controller, host, &rules));
-        assert!(sim.can_be_perma_mind_controlled(host, &rules));
+        assert!(crate::sim::capture_manager::can_capture(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.session.binary_frame(),
+            controller,
+            host,
+            &rules
+        ));
+        assert!(crate::sim::capture_manager::can_be_perma_mind_controlled(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            host,
+            &rules
+        ));
 
         // A generic driver satisfies _ANY_; a named operator requirement
         // still needs its matching passenger before either recovery caller
         // may power the hull back on.
-        sim.techno_reactivate(host, &rules, Default::default());
+        sim.techno_reactivate(host, &rules, &mut Default::default());
         assert_eq!(
             sim.entities().get(host).unwrap().deactivated.is_offline(),
             operator_rule == "OP"
@@ -700,10 +819,10 @@ mod tests {
                 host,
                 BoardingArm::InfantryTransport,
                 Some(&overlays),
-                Default::default(),
+                &mut Default::default(),
             ));
         }
-        sim.update_ares_operator_operability(host, &rules, Default::default());
+        sim.update_ares_operator_operability(host, &rules, &mut Default::default());
         assert!(!sim.entities().get(host).unwrap().deactivated.is_offline());
 
         // Chance zero still spends the native single draw after all gates.
@@ -722,7 +841,7 @@ mod tests {
             1,
             &rules,
             Some(&overlays),
-            Default::default(),
+            &mut Default::default(),
         );
         assert_eq!(sim.scenario_rng.logical_state(), expected.logical_state());
         assert!(!sim.entities().get(host).unwrap().driver_killed());
@@ -748,7 +867,16 @@ mod tests {
                 .spawn_object_at_height("HORNET", "Americans", 20, 15, 0, 0, &rules)
                 .unwrap();
             assert_eq!(
-                sim.ares_can_kill_driver(plane, NativeF64Bits::ONE, &rules),
+                ares_can_kill_driver(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    sim.resolved_terrain.as_ref(),
+                    sim.session.binary_frame(),
+                    plane,
+                    NativeF64Bits::ONE,
+                    &rules
+                ),
                 expected,
                 "AirportBound={airport_bound}, Dock={dock}"
             );
@@ -779,9 +907,11 @@ mod tests {
         let invoker = sim
             .spawn_object_at_height("OP", "Americans", 15, 15, 0, 0, &rules)
             .unwrap();
-        let house = sim
-            .base_reservation_house_index(sim.entities().get(invoker).unwrap().owner())
-            .unwrap();
+        let house = crate::sim::world::base_reservation_house_index(
+            &sim.houses,
+            sim.entities().get(invoker).unwrap().owner(),
+        )
+        .unwrap();
         let map = crate::map::map_file::MapFile::from_bytes(
             format!(
                 "[Map]\nTheater=TEMPERATE\nSize=0,0,2,1\nLocalSize=0,0,2,1\n\
@@ -800,25 +930,48 @@ mod tests {
             .as_bytes(),
         )
         .unwrap();
-        sim.initialize_trigger_definitions(&map, &Default::default(), None, None, None);
-        sim.attach_object_trigger_tag(host, Some("TAG"));
+        crate::sim::trigger_runtime::initialize_trigger_definitions(
+            &sim.session,
+            &mut sim.trigger_runtime,
+            &map,
+            &Default::default(),
+            None,
+            None,
+            None,
+        );
+        crate::sim::trigger_runtime::attach_object_trigger_tag(
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.trigger_runtime,
+            host,
+            Some("TAG"),
+        );
 
-        let context = UninitContext::new(&rules, None);
+        let mut context = UninitContext::new(&rules);
         for (kind, source) in [
             (68, Some(invoker)),
             (67, None),
             (70, Some(invoker)),
             (69, None),
         ] {
-            sim.dispatch_object_tag_event(host, kind, Some(host), source, context);
+            sim.dispatch_object_tag_event(host, kind, Some(host), source, context.reborrow());
         }
 
-        assert!(sim.trigger_local_is_set_for_test(0), "67");
         assert!(
-            sim.trigger_local_is_set_for_test(1),
+            crate::sim::trigger_runtime::trigger_local_is_set_for_test(&sim.trigger_runtime, 0),
+            "67"
+        );
+        assert!(
+            crate::sim::trigger_runtime::trigger_local_is_set_for_test(&sim.trigger_runtime, 1),
             "68 by the event's house"
         );
-        assert!(sim.trigger_local_is_set_for_test(2), "69");
-        assert!(!sim.trigger_local_is_set_for_test(3), "70 by another house");
+        assert!(
+            crate::sim::trigger_runtime::trigger_local_is_set_for_test(&sim.trigger_runtime, 2),
+            "69"
+        );
+        assert!(
+            !crate::sim::trigger_runtime::trigger_local_is_set_for_test(&sim.trigger_runtime, 3),
+            "70 by another house"
+        );
     }
 }

@@ -20,7 +20,7 @@ python3 tools/wasm/build.py
 
 The helper builds the client library as a `cdylib` with
 `--target wasm32-unknown-unknown --no-default-features --features wasm` and
-packages its bindings and an asset-free host into `target/wasm-dist/`. By default
+packages its bindings, host page, ice terrain and skirmish map into `target/wasm-dist/`. By default
 it uses the `wasm` profile, which players download: optimized for size, fat LTO,
 one codegen unit and no symbol names; it takes several times as long to build
 (on 2026-11-09 the single-player Wasm was 16.5 MB, 4.6 MB compressed with brotli, against 45.6 MB and 10.3 MB with `fast`). Use `--profile fast` while editing, or `--profile release`. It
@@ -34,12 +34,15 @@ The browser engine embeds none of the interface's bundled fonts. They (Noto Sans
 Noto Sans CJK and 19 script fonts, about 30 MB) and Unifont's CJK glyph table are
 copied with their licences to `pkg/fonts/`. The engine starts fetching Noto Sans
 and the glyph table, which draw GAME.FNT's missing letters, as soon as it
-loads, and `fonts_ready()` resolves once both have arrived: await it before
-`start_game` or `start_spawn`, which fail until then. It fetches each other font
-the first time text needs a character only that font draws, such as a Thai name
+loads. The host awaits `fonts_ready()` before calling `start_game` or `start_spawn`.
+It fetches each other font the first time text needs a character only that font draws, such as a Thai name
 in a chat. A host that serves the package must serve that folder too. Each URL
 carries its file's version, so a browser keeps the fonts across engine updates.
-The engine does not set a window icon in the browser build.
+Every host should also serve `pkg/Terrain/vera_ice.mix` and
+`pkg/Terrain/vera_ice_tiles.ini` beside the bindings. The same `fonts_ready()`
+promise waits for the engine to fetch them into `/Terrain/` before launch.
+Await it before probing a map with `VeraIce=yes` as well. Other maps can start
+if these files are missing. The engine does not set a window icon in the browser build.
 
 For the optional online build:
 
@@ -82,22 +85,29 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory target/wasm-dist
 
 Open `http://localhost:8000` in a browser with WebGPU or WebGL2. The page
 requires a secure context (HTTPS or localhost). Select an extracted retail
-Yuri's Revenge resource folder, then click Start. No game resources are included
-in the package. The single-player package uploads none; online play can share
-the selected map through the existing map-transfer protocol, while other retail
+Yuri's Revenge resource folder, then click Start. The single-player host reads these files locally.
+Online play can share the selected map through the existing map-transfer protocol, while other retail
 assets stay local. Audio is prepared in that click to satisfy browser autoplay
-policy. Resource bytes are held in memory, so large installations need
-substantial browser memory.
+policy. At each start the page copies the chosen files into its origin private
+file system and the engine reads them from there as the game asks
+([Game files](#game-files)), so an installation needs as much free disk space
+and no more memory than the game uses.
+
+The host installs `Maps/Arctic_Circle_16_Ice_Passages.map` into the browser
+profile on first use. Serve the `Maps/` folder beside the page. Players' edits
+and deletions persist across visits.
 
 The host restores and queues settings/save writes in IndexedDB for this origin.
 The page shows storage failures and pending writes. Engine writes complete in
 memory before the asynchronous storage transaction completes; wait for the
 saved status before closing. Clearing site data removes these copies. Persistence
-callbacks report only `/saves/`, which is what `restore_user_file` accepts. A host
-that wants replays registers `set_replay_callback((name, bytes) => ...)` before
-starting; it receives each segment a match or in-scenario load closes, and the
-engine keeps no copy. Without that callback, as on the supplied page, replays are
-discarded. Imported retail resources are not persisted; they are read again on every visit. Where the
+callbacks report only `/saves/`, which is what `restore_user_file` accepts. The
+supplied page also registers the separate `set_replay_callback((name, bytes) => ...)`
+and keeps only the latest closed diagnostic replay segment in a separate IndexedDB
+database on this origin. Download the latest from **Local diagnostic replays**;
+these files are never restored into the engine or uploaded. Normal exit waits
+for both queues. A custom host that does not register a replay callback discards
+these segments. The copied retail files are replaced at each start. Where the
 browser has the File System Access API (Chrome, Edge), the launcher keeps a read
 handle to the chosen folder in a separate `vera20k-wasm-launcher` database and
 offers one-click Continue on the next visit; other browsers ask for the folder again.
@@ -108,6 +118,8 @@ offers one-click Continue on the next visit; other browsers ask for the folder a
 parallel work on a Rayon pool of Web Workers. It combines with `--network` and
 `--lan`, and needs a pinned nightly, because the standard library has to be
 rebuilt with Wasm atomics. Desktop and default browser builds stay on stable.
+The option stays out of the [build check](Networking.md#build-check): a threaded
+package plays with the same package built without it.
 
 ```sh
 rustup toolchain install nightly-2026-10-15 --profile minimal --component rust-src --target wasm32-unknown-unknown
@@ -148,10 +160,11 @@ the desktop implementations. A browser build without `wasm` is rejected.
 
 - `util::time` re-exports the existing standard clocks on desktop and `web-time`
   in the browser; simulation tick and RNG algorithms remain unchanged.
-- `util::file_system` re-exports standard file operations on desktop. Browser
-  imports live under `/retail`, mods under `/mods/<folder>`, saves under `/saves`,
-  and profiles under `/saves/profile`; MIX archives share imported bytes instead of
-  memory mapping.
+- `util::file_system` re-exports standard file operations on desktop. In the
+  browser the retail files are mounted under `/retail` and read on demand
+  ([Game files](#game-files)); imported mods live under `/mods/<folder>`, saves under
+  `/saves`, and profiles under `/saves/profile`; MIX archives of imported files share
+  their bytes instead of memory mapping.
 - Browser work runs serially through the existing parallel-work interface.
   Native Rayon and worker-thread paths stay selected on desktop.
 - GPU acquisition yields through the existing initialization jobs. Rendering
@@ -161,9 +174,11 @@ the desktop implementations. A browser build without `wasm` is rejected.
   no storage buffers, compute or reinterpreting texture views,
   so the renderers that use them select render-target equivalents there
   (`render::webgl`, `gpu::webgl_fallback`); every other device keeps its path.
-  A native test translates its shaders to GLSL ES 3.00, and
-  `VERA20K_TEST_WEBGL_FALLBACK=1` runs the GPU goldens through its passes on
-  a native device.
+  The desktop's OpenGL compatibility mode asks for the same device, and so
+  does a Metal start whose shader compiler refuses storage arrays
+  (`gpu::storage_array_refusal`). A native test translates its shaders to
+  GLSL ES 3.00, and `VERA20K_TEST_WEBGL_FALLBACK=1` runs the GPU goldens
+  through its passes on a native device.
 - The browser entry supplies a canvas, status callback and storage callbacks;
   the existing App retains startup and match lifecycle ownership.
 
@@ -174,10 +189,12 @@ single-player package still returns an explicit unsupported error at network
 entry points. Browser LAN discovery and direct UDP connections are not supported.
 
 The Generate Map dialog, which generates on a thread of its own, and synchronous
-GPU screenshot/capture are also unavailable in the browser. A page makes a random
+GPU screenshot/capture are also unavailable in the browser. So are Choose Map's
+Online Maps row and the online login page's player counts, which the game reads
+from the lobby on threads of their own (`src/app/worker.rs`). A page makes a random
 map's file with `generate_map(input)` instead ([random maps](spawn.md#random-maps)):
-on the threaded package with its pool started it runs on a pool worker, otherwise
-on the page's thread.
+it runs on the page's thread, on the threaded package too, as only that thread
+reads the retail files ([Game files](#game-files)).
 Shifted punctuation shortcuts on non-US keyboard layouts
 are not fully mapped. Chat edits take input-method text through a hidden textarea
 that the engine adds to the page while one is active (`src/web/ime.rs`), so a host
@@ -189,6 +206,8 @@ still hold the browser event loop; runtime/performance validation is outstanding
 ```sh
 python3 -m unittest tools.tests.test_cargo_run
 python3 -m tools.cargo_run -- test -p vera20k-core --lib --features wasm util::file_system::tests
+python3 -m tools.cargo_run -- test -p vera20k-core --lib --features wasm assets::mix_archive::external::tests
+python3 -m tools.cargo_run -- test -p vera20k-core --lib --features wasm rules::voxel_asset_catalog::lazy_model::tests
 python3 -m tools.cargo_run -- test -p vera20k-core --lib --features wasm sim::parallel_web_tests
 python3 -m tools.cargo_run -- check -p vera20k --lib --bins
 python3 -m tools.cargo_run -- check -p vera20k --lib --bins --features wasm
@@ -200,7 +219,13 @@ python3 -m unittest tools.tests.test_wasm_build
 
 The memory-filesystem tests check nested resources, shared archive bytes, missing
 files, directory creation, exclusive save creation and restored modification
-times. The serial-work test compares ordered results against native execution.
+times, and mounted files read in ranges; the MIX tests check that an
+archive in a mounted file reads only its index when it opens and each entry once,
+as the same archive in memory reads; the declared-model tests check that binding
+admits a model from a skeleton with the full model's parts and bounds, and that
+its first draw decodes the file once and draws nothing when its bytes changed; the
+reader's own test (`tools/wasm/tests/retail_reader.test.cjs`) runs its worker
+protocol in a Node worker thread. The serial-work test compares ordered results against native execution.
 The separate manual Wasm workflow packages single-player and online builds without
 changing desktop workflows. Network checks cover transport boundaries and platform
 isolation; full browser/browser and browser/desktop matches, convergence,
@@ -260,12 +285,14 @@ A `start_spawn` launch skips the result-screen Continue button and campaign
 continuation. It freezes its result, completes the existing network finish/leave
 cleanup, delivers `match-ended`, and immediately requests engine shutdown;
 `engine-exited` follows. The old `spawn:finished:<json>` status notification is
-retained once for existing result consumers.
+retained once for existing result consumers. A launch refused for its `ExpectedRulesDigest` adds
+`"failure": "rules_mismatch"` and the game's `rules_parts` to that report
+([rules parts](spawn.md#rules-parts)).
 
 Once `engine-exited` has returned, the same page may call `start_spawn` again:
 import the next launch's files with `import_spawn_file`, call `prepare_audio` and
-pass a new canvas. The imported retail files stay, so `import_file` is refused
-and changing the game folder needs a new page; `restore_user_file`, `probe` and
+pass a new canvas. The mounted retail files stay; `mount_retail` may mount others
+between launches. `restore_user_file`, `version`, `probe` and
 `generate_map` work between launches, and each launch rereads the settings. The output
 `AudioContext` also stays, so a later launch needs no new user gesture. A launch's
 files under `/spawn` are removed when it exits. `can_start_spawn()` says whether
@@ -273,6 +300,42 @@ another launch can start. It stays false while a game runs, after `start_game`
 and after a panic, which all need a new page/instance. Linear memory never
 shrinks, so a host may also want a new page once `memory.buffer.byteLength`
 nears the 4 GiB limit.
+
+### Game files
+
+The engine never fetches retail assets and does not hold them in memory: the page
+keeps them in its origin private file system (OPFS) and the engine reads them as
+the game asks, as the desktop reads its memory-mapped archives.
+
+- `mount_retail(files)` takes an array of `[name, handle]` pairs, `name` a
+  relative resource path (`"ra2md.mix"`, `"Taunts/TAUAM05.WAV"`) and `handle` the
+  file's OPFS `FileSystemFileHandle`, and returns a Promise. It resolves once every
+  file is open and its size known. It rejects with an `Error` whose message starts
+  with `in_use:` when another page holds a file open (OPFS sync access handles are
+  exclusive: the game is open in another tab), otherwise with the browser's error.
+  A second call, before a start or after the engine exited, closes the files of
+  the one before first; while a game runs it is refused, and a start waits for no
+  mount (it is refused until the Promise settles). A file the player picked from
+  their own disk is not in OPFS: copy it there first, as the supplied page does.
+- The engine's snippet (`src/web/retail_reader.js`) starts one dedicated Worker
+  from an inline source (a Blob URL, so a page whose Content-Security-Policy limits
+  workers must allow `blob:` in `worker-src`) and hands it the handles; the worker
+  opens a sync access handle per file and serves each read through two
+  SharedArrayBuffers, so the page must be cross-origin isolated. The page's thread,
+  which may not wait, spins until the bytes are there (a 1 MiB read takes under a
+  millisecond); a read without an answer in 5 s fails as an I/O error. The files
+  close at `pagehide`, for another page to open; a page restored from the
+  back-forward cache reads no more of them and needs a reload.
+- A MIX archive in a mounted file reads its header and index when it opens and each
+  entry the first time the game asks for it, then keeps it for the archive's life;
+  an archive nested in it is read where it lies the same way. A share of an entry
+  not yet kept (a theme song, a movie) is read for that player alone and freed
+  after it. A loose file (an INI, a taunt) is read whole when asked for. The game
+  reads the same bytes as on the desktop, so rules digests and file hashes agree
+  with desktop players. A read that fails is logged once and the entry reads as
+  missing.
+- Only the page's thread reads these files: on the threaded package a pool or
+  simulation worker cannot, which is why `generate_map` runs on the page's thread.
 
 ### Mods and imports in parts
 
@@ -293,10 +356,10 @@ of the player's own, so it brings the mod a launch plays:
   sets the mod's map folder anew (`map::source::set_mod_dir`). The desktop's
   start record (`mod-start.txt`) is not kept: a start that dies ends the page.
 
-Any file can also arrive in parts, so a large one need not be held whole in the
+A launch or mod file can also arrive in parts, so a large one need not be held whole in the
 page as well as in the engine: `import_begin(kind, name, length)` sets the bytes
-aside in engine memory, with `kind` `"retail"`, `"spawn"` or `"mod:<folder>"`
-under the same rules as the three import calls; `import_part(bytes)` fills them in
+aside in engine memory, with `kind` `"spawn"` or `"mod:<folder>"`
+under the same rules as the two import calls; `import_part(bytes)` fills them in
 order and returns `true` once the last part has stored the file. A page can yield
 between parts, so its own progress display keeps drawing.
 
@@ -307,6 +370,6 @@ After `engine-exited`, an engine that had started also sends the status
 `Exited`. The supplied host uses that status: it hides the game, waits for
 pending IndexedDB writes and then tries to close the tab, keeping a warning
 visible if storage failed. A hosting website may instead return to its own
-lobby once storage completes. Reloading discards imported retail bytes. Browser audio
+lobby once storage completes. Reloading closes the mounted retail files. Browser audio
 pumping pauses on engine exit; stopping winit alone would leave WebAudio alive.
 Desktop startup, scores, process exit codes and result-file writes are unchanged.

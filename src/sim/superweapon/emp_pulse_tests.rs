@@ -9,6 +9,7 @@ use crate::sim::mission::MissionType;
 use crate::sim::projectile::ProjectileTarget;
 use crate::sim::superweapon::SuperWeaponInstance;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::intern_rule_type_ids;
 
 const RULES: &str = "\
 [SuperWeaponTypes]
@@ -82,7 +83,7 @@ fn rules(extra: &str) -> RuleSet {
 
 fn scene(rules: &RuleSet) -> (Simulation, InternedId) {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 17);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let owner = sim.interner.intern("Russians");
     for name in ["Pulse", "Volley"] {
@@ -108,7 +109,8 @@ fn building(sim: &mut Simulation, rules: &RuleSet, kind: &str, cell: (u16, u16))
 
 fn launch(sim: &mut Simulation, rules: &RuleSet, sw: &str, cell: (u16, u16)) -> bool {
     let sw_type_id = sim.interner.intern(sw);
-    sim.apply_command_with_overlays(
+    (sim.apply_command_with_overlays(
+        crate::sim::command::CommandSender::Player(None),
         "Russians",
         &Command::LaunchSuperWeapon {
             sw_type_id,
@@ -117,8 +119,9 @@ fn launch(sim: &mut Simulation, rules: &RuleSet, sw: &str, cell: (u16, u16)) -> 
         },
         rules,
         None,
-        FrameEffects::default(),
-    )
+        &mut FrameEffects::default(),
+    ))
+    .is_ok()
 }
 
 fn mission(sim: &Simulation, id: u64) -> Option<MissionType> {
@@ -233,7 +236,7 @@ fn ares_emp_cannon_pulses_then_fires_its_shell_at_the_cell() {
     assert!(velocity[0] > 0.0 && velocity[1] > 0.0 && velocity[2] > 0.0);
     assert!(sim.sound_events.iter().any(|event| matches!(
         event,
-        SimSoundEvent::VocAt { sound_id, .. } if sound_id == "PulseSound"
+        SimSoundEvent::VocAt { sound_id, .. } if sound_id.name_in(&rules) == "PulseSound"
     )));
     for _ in 0..3 {
         step(&mut sim, &rules);
@@ -314,9 +317,9 @@ fn ares_drop_pod_reads_its_handler_keys() {
     );
 }
 
-/// Mental Omega's Iron Guard shape: an auto-firing, self-targeting EMPulse
+/// A self-guarding super: an auto-firing, self-targeting EMPulse
 /// whose cannon's warhead curtains its House's nearby units.
-const IRON_GUARD: &str = "\
+const SELF_GUARD: &str = "\
 [VehicleTypes]
 0=TANK
 [TANK]
@@ -365,29 +368,37 @@ IronCurtain.Duration=125
 
 /// `SW.AITargeting=Self` picks the providing building's own cell
 /// (PickTarget 100389C9), so the human House's automatic launch fires the
-/// Iron Guard and its warhead curtains the tank beside it.
+/// guard and its warhead curtains the tank beside it.
 #[test]
 fn ares_self_targeting_auto_fire_curtains_the_tank_beside_its_building() {
-    assert_iron_guard_protects("GUARD", None);
+    assert_self_guard_protects("GUARD", None);
 }
 
 /// HasSuperWeapon, the House grant pass and IsLaunchSite all admit the
 /// installed upgrade when the cannon's base type has no Super of its own.
 #[test]
 fn ares_self_targeting_auto_fire_uses_a_super_from_an_installed_upgrade() {
-    assert_iron_guard_protects("TOWER", Some("COIL"));
+    assert_self_guard_protects("TOWER", Some("COIL"));
 }
 
-fn assert_iron_guard_protects(building: &str, upgrade: Option<&str>) {
+fn assert_self_guard_protects(building: &str, upgrade: Option<&str>) {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let ini = crate::sim::arena_fixture::clear_ground_ini(IRON_GUARD);
+    let ini = crate::sim::arena_fixture::clear_ground_ini(SELF_GUARD);
     let art = IniFile::from_str("[GUARD]\nFoundation=1x1\n[TOWER]\nFoundation=1x1\n");
     let rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let owner = sim.interner.intern("Americans");
-    super::construct_house_supers(&mut sim, &rules, owner, false);
+    super::construct_house_supers(
+        &mut sim.interner,
+        &mut sim.native_unique_ids,
+        &mut sim.super_weapons,
+        sim.session.binary_frame(),
+        &rules,
+        owner,
+        false,
+    );
     let sw = sim.interner.intern("GuardSpecial");
     let host = sim
         .spawn_object_at_height(building, "Americans", 12, 15, 0, 0, &rules)
@@ -406,17 +417,26 @@ fn assert_iron_guard_protects(building: &str, upgrade: Option<&str>) {
                 0,
                 0,
                 &rules,
-                FrameEffects::default(),
+                &mut FrameEffects::default(),
             )
             .unwrap();
         assert!(sim.try_install_building_upgrade(
             temporary,
             host,
             &rules,
-            crate::sim::world::UninitContext::with_rules(&rules),
+            crate::sim::world::UninitContext::new(&rules),
         ));
     } else {
-        super::grant_provided_supers(&mut sim, &rules, owner);
+        super::grant_provided_supers(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            &sim.power_states,
+            &mut sim.super_weapons,
+            &rules,
+            owner,
+        );
     }
     assert!(sim.super_weapons[&owner][&sw].is_ready());
     crate::sim::house_strategy::update_strategy(
@@ -424,7 +444,7 @@ fn assert_iron_guard_protects(building: &str, upgrade: Option<&str>) {
         &rules,
         owner,
         None,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     let tank = sim.substrate.entities.get(tank).unwrap();
     assert!(crate::sim::superweapon::invulnerability::is_invulnerable(

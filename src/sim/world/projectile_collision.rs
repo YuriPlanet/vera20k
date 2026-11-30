@@ -3,12 +3,16 @@
 //! read at each native receiver boundary; collision does not own a second map.
 
 use super::*;
-use crate::sim::cell_rect::{CellRef, get_cellclass_fallback, get_cellclass_fallback_leptons};
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::cell_rect::{CellRef, get_cellclass_fallback};
 use crate::sim::projectile::{
     ImpactLadderTarget, ImpactLadderWorld, ProjectileCollisionMotion, ProjectileCollisionPhase,
     ProjectileTarget, ProjectileTargetQuery, ProjectileTrajectory, ProjectileVelocity,
-    coord_distance, projectile_ground_z,
+    coord_distance, fixed_deck_z_for_cell_ref, is_structural_bridge_cell, projectile_cell_at,
+    projectile_ground_z, projectile_surface_z,
 };
+#[cfg(all(test, tests_sim_world_p_s))]
+use crate::sim::terrain_object::TerrainObjectStore;
 
 pub(super) struct ProjectileCollisionWorld<'a> {
     pub terrain: Option<&'a ResolvedTerrainGrid>,
@@ -20,7 +24,6 @@ pub(super) struct ProjectileCollisionWorld<'a> {
     pub interner: &'a crate::sim::intern::StringInterner,
     pub alliances: &'a HouseAlliances,
     pub overlays: Option<&'a crate::sim::overlay_grid::OverlayGrid>,
-    pub overlay_registry: Option<&'a crate::rules::overlay_types::OverlayTypeRegistry>,
     pub rules: &'a RuleSet,
     pub map_size: Option<(i32, i32)>,
     /// The Houses whose Ares firestorm is up (`sim::ares_firestorm`).
@@ -29,14 +32,7 @@ pub(super) struct ProjectileCollisionWorld<'a> {
 
 impl ProjectileCollisionWorld<'_> {
     fn cell(&self, coord: ProjectileCoord) -> CellRef<'_> {
-        if self.terrain.is_some() {
-            get_cellclass_fallback_leptons(self.terrain, coord.x, coord.y)
-        } else {
-            self.dummy.stamp_coord(coord.x / 256, coord.y / 256);
-            CellRef::Dummy {
-                cell: self.dummy.clone(),
-            }
-        }
+        projectile_cell_at(self.terrain, self.dummy, coord)
     }
 
     fn packed_cell(&self, coord: ProjectileCoord) -> CellRef<'_> {
@@ -310,10 +306,28 @@ impl ProjectileCollisionWorld<'_> {
         let mut impact = false;
         if !vertical {
             let floor = self.ground(candidate);
-            let deck = floor.wrapping_add(crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS);
+            // 0x00467494..0x00467778 tests the candidate Cell first. At the
+            // bridge exit the old Cell can still supply the crossing plane.
             let cell = self.cell(candidate);
-            let structural = cell.bridge_flags_0x1180() & 0x100 != 0
-                || self.cell(projectile.position()).bridge_flags_0x1180() & 0x100 != 0;
+            let previous_cell =
+                (!is_structural_bridge_cell(&cell)).then(|| self.cell(projectile.position()));
+            let structural_cell = previous_cell.as_ref().unwrap_or(&cell);
+            let structural = is_structural_bridge_cell(structural_cell);
+            let fixed_deck =
+                fixed_deck_z_for_cell_ref(self.terrain, structural_cell).filter(|&deck| {
+                    // At a stock bridge exit the candidate floor owns the
+                    // crossing threshold. Use the old cell only when its
+                    // retained deck really replaces its local ground + 4.
+                    previous_cell.is_none()
+                        || deck
+                            != crate::sim::movement::ground_pose::z_at_height(
+                                self.ground(projectile.position()),
+                                0,
+                                true,
+                            )
+                });
+            let deck = fixed_deck
+                .unwrap_or_else(|| crate::sim::movement::ground_pose::z_at_height(floor, 0, true));
             let crossing = if structural {
                 projectile_bridge_crossing(projectile.position().z, candidate.z, deck)
             } else {
@@ -330,7 +344,7 @@ impl ProjectileCollisionWorld<'_> {
                         crate::sim::cell_kernel::wall_connection_step(
                             self.overlay(&cell).0.map_or(-1, i32::from),
                             -1,
-                            self.overlay_registry,
+                            Some(self.rules.overlay_registry()),
                             self.rules.ares_form(),
                         ),
                         crate::sim::cell_kernel::WallConnectionStep::Return(true)
@@ -368,10 +382,16 @@ impl ProjectileCollisionWorld<'_> {
                         }
                         ProjectileBridgeCrossing::None => {}
                     }
-                    let slope = match self.cell(candidate) {
+                    let ground_slope = match self.cell(candidate) {
                         CellRef::Real(c) => c.slope_type,
                         CellRef::Dummy { cell } => cell.snapshot().slope_type,
                     };
+                    let slope =
+                        if fixed_deck.is_some() && crossing != ProjectileBridgeCrossing::None {
+                            0
+                        } else {
+                            ground_slope
+                        };
                     // The reflection refuses a result its f32 store cannot
                     // hold (an `Elasticity=` near 1e36 or not finite, which
                     // only a mod sets; native `0x00467666..0x00467778` just
@@ -427,11 +447,13 @@ impl ProjectileCollisionWorld<'_> {
         // `ObjectClass::GetHeight @ 0x005F5F40` on the pre-move coordinate,
         // from the bridge deck for an OnBridge bullet.
         let old_height = || {
-            crate::sim::movement::ground_pose::height_at_z(
-                projectile.position().z,
-                self.ground(projectile.position()),
+            let position = projectile.position();
+            position.z.wrapping_sub(projectile_surface_z(
+                self.terrain,
+                self.dummy,
+                position,
                 projectile.on_bridge(),
-            )
+            ))
         };
         if !vertical && same_cell && old_height() < 208 {
             impact = true;
@@ -518,23 +540,32 @@ impl ProjectileCollisionWorld<'_> {
         // 468C8A/468CF2 dispatch Object.GetHeight5F5F40 with the Bullet's
         // retained OnBridge byte. Keep these ground queries at their original
         // boundaries, including Flak's target-height prerequisite below.
-        let height = crate::sim::movement::ground_pose::height_at_z(
-            candidate.z,
-            self.ground(candidate),
-            projectile.on_bridge(),
-        );
-        if height <= -crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS {
+        let floor = self.ground(candidate);
+        let fixed_deck =
+            projectile.on_bridge() && fixed_deck_z_for_cell_ref(self.terrain, &cell).is_some();
+        // Native's OnBridge height <= -416 is a ground penetration check.
+        // With variable clearance, test the actual ground for that arm.
+        if if fixed_deck {
+            candidate.z.wrapping_sub(floor) <= 0
+        } else {
+            crate::sim::movement::ground_pose::height_at_z(
+                candidate.z,
+                floor,
+                projectile.on_bridge(),
+            ) <= -crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS
+        } {
             return true;
         }
         if projectile.collision().flak_scatter
             && self
                 .target_coordinate(projectile.target(), ProjectileTargetQuery::TargetAim)
                 .is_some_and(|target| candidate.z < target.z)
-            && crate::sim::movement::ground_pose::height_at_z(
-                candidate.z,
-                self.ground(candidate),
+            && candidate.z.wrapping_sub(projectile_surface_z(
+                self.terrain,
+                self.dummy,
+                candidate,
                 projectile.on_bridge(),
-            ) < 0
+            )) < 0
         {
             return true;
         }
@@ -616,7 +647,7 @@ impl ProjectileCollisionWorld<'_> {
         };
         let los = LineOfFireInputs {
             overlay_grid: self.overlays,
-            overlay_registry: self.overlay_registry,
+            overlay_registry: Some(self.rules.overlay_registry()),
             alliances: Some(self.alliances),
             // The walk itself answers on the switch; a game without Ares
             // never asks a cell for its buildings.
@@ -628,9 +659,9 @@ impl ProjectileCollisionWorld<'_> {
         let owner = self.entities.get(projectile.source_id());
         cell_blocks_line_of_fire(
             CellObstructionProbe {
-                source,
-                target,
-                previous,
+                source: &source,
+                target: &target,
+                previous: &previous,
                 sample: crate::sim::components::DriveCoord {
                     x: candidate.x,
                     y: candidate.y,
@@ -654,6 +685,7 @@ impl ProjectileCollisionWorld<'_> {
             self.interner,
             self.rules,
             &los,
+            self.terrain,
             |(x, y)| {
                 self.packed_cell(ProjectileCoord::new(
                     i32::from(x) * 256,
@@ -732,22 +764,20 @@ impl ProjectileCollisionWorld<'_> {
 /// `MapClass::CoordinatesLegal @ 0x00568350`: the lepton coordinate's cell
 /// (signed words) lies in the map's Size diamond.
 fn map_size_contains((width, height): (i32, i32), x: i32, y: i32) -> bool {
-    let x = i32::from((x / 256) as i16);
-    let y = i32::from((y / 256) as i16);
-    let sum = x.wrapping_add(y);
-    width < sum
-        && x.wrapping_sub(y) < width
-        && y.wrapping_sub(x) < width
-        && sum <= width.wrapping_add(height.wrapping_mul(2))
+    let cell = ((x / 256) as i16, (y / 256) as i16);
+    crate::map::playfield::size_diamond_contains(width, height, cell)
 }
 
-impl Simulation {
-    /// `MapClass::CoordinatesLegal @ 0x00568350` for a lepton coordinate; a
-    /// world without a map Size admits every coordinate.
-    pub(crate) fn map_coordinates_legal(&self, x: i32, y: i32) -> bool {
-        self.map_size_diamond()
-            .is_none_or(|map_size| map_size_contains(map_size, x, y))
-    }
+/// `MapClass::CoordinatesLegal @ 0x00568350` for a lepton coordinate; a
+/// world without a map Size admits every coordinate.
+pub(crate) fn map_coordinates_legal(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    x: i32,
+    y: i32,
+) -> bool {
+    map_size_diamond(playfield_bounds, playfield_size_height)
+        .is_none_or(|map_size| map_size_contains(map_size, x, y))
 }
 
 #[cfg(all(test, tests_sim_world_p_s))]
@@ -760,20 +790,36 @@ mod tests {
     use crate::util::fixed_math::SimFixed;
     use serde_json::Value;
 
-    fn world(sim: &Simulation) -> ProjectileCollisionWorld<'_> {
+    #[test]
+    fn coordinates_legal_divides_negative_leptons_before_packing() {
+        // CoordinatesLegal @ 0x00568350 truncates toward zero, then packs signed cell words.
+        assert!(map_size_contains((4, 4), -16_776_449, 512));
+        assert!(!map_size_contains((4, 4), -16_775_425, 1536));
+    }
+
+    fn world<'w>(
+        occupancy: &'w crate::sim::occupancy::OccupancyGrid,
+        entities: &'w crate::sim::entity_store::EntityStore,
+        interner: &'w crate::sim::intern::StringInterner,
+        terrain_objects: &'w TerrainObjectStore,
+        alliances: &'w crate::sim::house_diplomacy::HouseAlliances,
+        terrain: Option<&'w crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        shared_cell_dummy: &'w crate::map::resolved_terrain::SharedCellDummy,
+        overlays: Option<&'w crate::sim::overlay_grid::OverlayGrid>,
+        ares_firestorm: &'w crate::sim::ares_firestorm::FirestormHouses,
+    ) -> ProjectileCollisionWorld<'w> {
         ProjectileCollisionWorld {
-            terrain: sim.resolved_terrain.as_ref(),
-            dummy: &sim.shared_cell_dummy,
-            occupancy: &sim.substrate.occupancy,
-            entities: &sim.substrate.entities,
-            terrain_objects: sim.terrain_objects.objects(),
-            interner: &sim.interner,
-            alliances: &sim.house_alliances,
-            overlays: sim.overlay_grid.as_ref(),
-            overlay_registry: None,
+            terrain,
+            dummy: shared_cell_dummy,
+            occupancy,
+            entities,
+            terrain_objects: terrain_objects.objects(),
+            interner,
+            alliances,
+            overlays,
             rules: crate::rules::ruleset::RuleSet::empty_for_test(),
             map_size: Some((2, 3)),
-            ares_firestorm: &sim.ares_firestorm,
+            ares_firestorm,
         }
     }
 
@@ -812,14 +858,27 @@ mod tests {
             bridge_cell.has_bridge_deck = supplied.has_bridge_deck;
             bridge_cell.bridge_walkable = supplied.bridge_walkable;
             bridge_cell.bridge_deck_level = supplied.bridge_deck_level;
-            sim.bridge_state = Some(
+            *sim.bridge_state = Some(
                 crate::sim::bridge_state::BridgeRuntimeState::from_resolved_terrain(
                     sim.resolved_terrain.as_ref().unwrap(),
                     true,
                     1500,
                 ),
             );
-            assert!(sim.rebuild_dynamic_navigation(&rules));
+            assert!(
+                crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation(
+                    sim.playfield_bounds(),
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &mut sim.zone_grid,
+                    &mut sim.path_grid,
+                    &mut sim.structure_navigation_cells,
+                    sim.resolved_terrain.as_ref(),
+                    sim.bridge_state.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    &rules
+                )
+            );
             let mut actors = Vec::new();
             for (kind, owner, x, y, facing, on_bridge) in [
                 ("E1", "Americans", 10, 10, 64, firer_bridge),
@@ -834,7 +893,7 @@ mod tests {
                         facing,
                         0,
                         &rules,
-                        FrameEffects::default(),
+                        &mut FrameEffects::default(),
                     )
                     .unwrap();
                 // OnBridge is an explicit caller prior, as in the existing
@@ -856,7 +915,7 @@ mod tests {
                             PlacementEvidence::EvaluateMark,
                             &rules,
                             None,
-                            FrameEffects::default(),
+                            &mut FrameEffects::default(),
                         )
                         .is_some()
                     }),
@@ -874,9 +933,19 @@ mod tests {
                 target_bridge
             );
             let subject = crate::sim::combat::fire_error_world::FireSubject {
-                world: &sim,
+                occupancy: &sim.substrate.occupancy,
+                entities: &sim.substrate.entities,
+                voxel_anims: &sim.substrate.voxel_anims,
+                interner: &sim.interner,
+                terrain_objects: &sim.terrain_objects,
+                session: &sim.session,
+                alliances: &sim.house_alliances,
+                active_wave_links: &sim.active_wave_links,
+                houses: &sim.houses,
+                terrain: sim.resolved_terrain.as_ref(),
+                overlays: sim.overlay_grid.as_ref(),
+                power_states: &sim.power_states,
                 rules: &rules,
-                overlay_registry: None,
                 fog: None,
                 firer: sim.substrate.entities.get(firer).unwrap(),
                 obj: rules.object("E1").unwrap(),
@@ -900,7 +969,7 @@ mod tests {
                 },
                 &rules,
                 None,
-                FrameEffects::default(),
+                &mut FrameEffects::default(),
             );
             let bullet = sim
                 .projectiles
@@ -908,7 +977,17 @@ mod tests {
                 .find_map(|(_, p)| (p.source_id() == firer).then(|| p.clone()))
                 .expect("retail M60 FireAt admits a Bullet");
             assert_eq!(bullet.on_bridge(), target_bridge);
-            let collision = world(&sim);
+            let collision = world(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.house_alliances,
+                sim.resolved_terrain.as_ref(),
+                &sim.shared_cell_dummy,
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+            );
             // A deliberately supplied later committed position on clear
             // ground isolates GetHeight from the independent cliff admission
             // on the target's bridge anchor. No stock flight is claimed.
@@ -971,7 +1050,17 @@ mod tests {
             .cell_mut_for_test(10, 20)
             .unwrap()
             .level = 0;
-        let mut collision = world(&sim);
+        let mut collision = world(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.house_alliances,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+        );
         collision.rules = &rules;
         let target = ProjectileTarget::Terrain(id);
         for query in [
@@ -1023,7 +1112,17 @@ mod tests {
             let target = sim
                 .spawn_object(name, "Russians", 10, 20, 0, &rules)
                 .unwrap();
-            let mut collision = world(&sim);
+            let mut collision = world(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.house_alliances,
+                sim.resolved_terrain.as_ref(),
+                &sim.shared_cell_dummy,
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+            );
             collision.rules = &rules;
             let centre = collision.location(sim.substrate.entities.get(target).unwrap());
             let translate = |point: &Value| {
@@ -1183,7 +1282,18 @@ mod tests {
             }
             sim.projectiles.spawn(100, spawn);
             let projectile = sim.projectiles.get(100).unwrap();
-            let response = world(&sim).ordinary_tail(
+            let response = world(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.house_alliances,
+                sim.resolved_terrain.as_ref(),
+                &sim.shared_cell_dummy,
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+            )
+            .ordinary_tail(
                 projectile,
                 candidate,
                 projectile.velocity(),
@@ -1265,10 +1375,10 @@ mod tests {
             }
             let mut terrain = ResolvedTerrainGrid::from_cells(8, 8, cells);
             terrain.test_set_native_allocated_cells(&allocated);
-            terrain.bind_shared_cell_dummy(sim.shared_cell_dummy.clone());
+            terrain.bind_shared_cell_dummy((*sim.shared_cell_dummy).clone());
             terrain.set_projectile_water_set_base(row["water_base"].as_i64().unwrap_or(100) as i32);
-            sim.resolved_terrain = Some(terrain);
-            sim.overlay_grid = Some(overlays);
+            *sim.resolved_terrain = Some(terrain);
+            *sim.overlay_grid = Some(overlays);
             if row["source"].as_bool().unwrap_or(true) {
                 place(
                     &mut sim,
@@ -1298,7 +1408,6 @@ mod tests {
                 &IniFile::from_str(&format!("[BUILD]\nFoundation={dimensions}\n")),
             )
             .unwrap();
-            let registry = crate::rules::overlay_types::OverlayTypeRegistry::from_ini(&ini, None);
             let target = &row["target"];
             let mut spawn = gsi_05_02_projectile(1, None);
             if target.is_object() {
@@ -1330,6 +1439,7 @@ mod tests {
                 if category == EntityCategory::Structure {
                     // Construction stamps the type's ART `Foundation=`.
                     entity
+                        .seldom
                         .type_facts
                         .set_foundation_for_test(dimensions.clone().into());
                 }
@@ -1378,9 +1488,18 @@ mod tests {
                     })
                     .unwrap_or((1, 2)),
             );
-            let mut world = world(&sim);
+            let mut world = world(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.house_alliances,
+                sim.resolved_terrain.as_ref(),
+                &sim.shared_cell_dummy,
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+            );
             world.rules = &rules;
-            world.overlay_registry = Some(&registry);
             assert_eq!(
                 world.shared(&projectile, candidate),
                 row["admitted"].as_bool().unwrap(),
@@ -1457,7 +1576,17 @@ mod tests {
             let candidate = ProjectileCoord::new(4 * 256 + 128, 2 * 256 + 128, z);
             projectile.set_position_for_test(candidate);
             projectile.set_previous_cell_for_test((3, 2));
-            let mut world = world(&sim);
+            let mut world = world(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.house_alliances,
+                sim.resolved_terrain.as_ref(),
+                &sim.shared_cell_dummy,
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+            );
             world.rules = &rules;
             world.shared(&projectile, candidate)
         };
@@ -1484,15 +1613,53 @@ mod tests {
                 Some(sim.interner.intern(projectile_type)),
                 false,
             );
-            sim.admit_projectile(id, spawn);
+            crate::sim::world::sim_object_admission::admit_projectile(
+                &mut sim.substrate,
+                &mut sim.terrain_objects,
+                &mut sim.lifecycle_outputs,
+                &mut sim.lifecycle_test_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                sim.resolved_terrain.as_ref(),
+                &sim.shared_cell_dummy,
+                sim.smudge_grid.as_ref(),
+                sim.session.binary_frame(),
+                id,
+                spawn,
+            );
         };
         admit(100, "PROBE");
         admit(101, "NONE");
         assert_eq!(
-            sim.ares_inviso_obstacle(100, placement, &rules),
+            crate::sim::combat::ares_inviso_obstacle(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.house_alliances,
+                &sim.projectiles,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                100,
+                placement,
+                &rules
+            ),
             ProjectileCoord::new(4 * 256 + 128, 2 * 256 + 128, 0)
         );
-        assert_eq!(sim.ares_inviso_obstacle(101, placement, &rules), placement);
+        assert_eq!(
+            crate::sim::combat::ares_inviso_obstacle(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.house_alliances,
+                &sim.projectiles,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                101,
+                placement,
+                &rules
+            ),
+            placement
+        );
     }
 
     #[test]
@@ -1545,11 +1712,22 @@ mod tests {
             for entity in sim.substrate.entities.values_mut() {
                 if entity.category() == EntityCategory::Structure {
                     entity
+                        .seldom
                         .type_facts
                         .set_foundation_for_test(foundation.clone().into());
                 }
             }
-            let mut world = world(&sim);
+            let mut world = world(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.house_alliances,
+                sim.resolved_terrain.as_ref(),
+                &sim.shared_cell_dummy,
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+            );
             world.rules = &rules;
             let selected = world
                 .nearest(&world.cell(ProjectileCoord::new(384, 128, 0)))
@@ -1557,9 +1735,14 @@ mod tests {
             // New Walk priority shares the original ordered scalar, with
             // +48 coordinates. Reuse these executed47C3D0 vectors; no second
             // hand-authored nearest golden is needed for the repair query.
-            let shared = sim
-                .nearest_cell_object((1, 0), MovementLayer::Ground, None)
-                .map(|id| id - 1);
+            let shared = crate::sim::cell_kernel::nearest_cell_object(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                (1, 0),
+                MovementLayer::Ground,
+                None,
+            )
+            .map(|id| id - 1);
             assert_eq!(
                 shared,
                 row["selected"].as_u64(),
@@ -1599,9 +1782,17 @@ mod tests {
             cell.level = level as u8;
             cell.slope_type = slope;
             cell.bridge_facts.raw_flags = flags;
-            sim.install_resolved_terrain_for_new_map(ResolvedTerrainGrid::from_cells(
-                32, 32, cells,
-            ));
+            crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map(
+                &mut sim.terrain_objects,
+                &mut sim.houses,
+                &mut sim.movement_pass_cache,
+                &mut sim.resolved_terrain,
+                &mut sim.shared_cell_dummy,
+                &mut sim.real_cell_bridge_flags_0x1180,
+                &mut sim.dynamic_terrain_cells,
+                &mut sim.ice_cracks,
+                ResolvedTerrainGrid::from_cells(32, 32, cells),
+            );
             let target = if row["dummy"].as_bool().unwrap() {
                 sim.shared_cell_dummy
                     .stamp_coord(i32::from(cell_x), i32::from(cell_y));
@@ -1628,7 +1819,18 @@ mod tests {
             );
             admit_existing(&mut sim, shot);
             let projectile = sim.projectiles.get(100).unwrap();
-            let inputs = world(&sim).impact_ladder(projectile, location);
+            let inputs = world(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.house_alliances,
+                sim.resolved_terrain.as_ref(),
+                &sim.shared_cell_dummy,
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+            )
+            .impact_ladder(projectile, location);
             let actual = resolve_impact_coord(
                 &ImpactLadderBullet {
                     location,
@@ -1653,10 +1855,31 @@ mod tests {
     /// past it, so the frame's combat tail does not take it for a new shot.
     fn admit_existing(sim: &mut Simulation, shot: crate::sim::projectile::ProjectileSpawn) {
         sim.set_next_stable_object_id_for_test(sim.next_stable_object_id().max(101));
-        sim.admit_projectile(100, shot);
+        crate::sim::world::sim_object_admission::admit_projectile(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.lifecycle_outputs,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.smudge_grid.as_ref(),
+            sim.session.binary_frame(),
+            100,
+            shot,
+        );
     }
 
-    fn install_native_size_terrain(sim: &mut Simulation, width: u16, height: u16) {
+    fn install_native_size_terrain(
+        playfield_bounds: &mut Option<PlayfieldBounds>,
+        playfield_size_height: &mut Option<i32>,
+        resolved_terrain: &mut Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        shared_cell_dummy: &crate::map::resolved_terrain::SharedCellDummy,
+        playfield_revision: &mut u64,
+        width: u16,
+        height: u16,
+    ) {
         let header = crate::map::map_file::MapHeader {
             theater: "TEMPERATE".into(),
             fill: "Clear".into(),
@@ -1668,7 +1891,12 @@ mod tests {
             local_width: u32::from(width),
             local_height: u32::from(height),
         };
-        sim.install_playfield_from_map_header(&header);
+        crate::sim::world::sim_map_services::install_playfield_from_map_header(
+            playfield_bounds,
+            playfield_size_height,
+            playfield_revision,
+            &header,
+        );
         // Match the native Size allocation diamond, not an allocated
         // rectangular fixture: 565C10 and 568350 share these predicates.
         let extent = width.saturating_add(height).max(24);
@@ -1692,8 +1920,8 @@ mod tests {
             .collect::<Vec<_>>();
         let mut terrain = ResolvedTerrainGrid::from_cells(extent, extent, cells);
         terrain.test_set_native_allocated_cells(&allocated);
-        terrain.bind_shared_cell_dummy(sim.shared_cell_dummy.clone());
-        sim.resolved_terrain = Some(terrain);
+        terrain.bind_shared_cell_dummy((*shared_cell_dummy).clone());
+        *resolved_terrain = Some(terrain);
     }
 
     #[test]
@@ -1706,10 +1934,18 @@ mod tests {
         let art = IniFile::from_str("[WALL]\nDamageLevels=4\n");
         for (source_present, shared_wall) in [(false, false), (true, false), (true, true)] {
             let mut sim = Simulation::new();
-            install_native_size_terrain(&mut sim, 8, 8);
+            install_native_size_terrain(
+                &mut sim.playfield_bounds,
+                &mut sim.playfield_size_height,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.playfield_revision,
+                8,
+                8,
+            );
             let mut overlays = crate::sim::overlay_grid::OverlayGrid::new(24, 24);
             overlays.place_overlay(5, 5, 0, 0);
-            sim.overlay_grid = Some(overlays);
+            *sim.overlay_grid = Some(overlays);
             if source_present {
                 place(
                     &mut sim,
@@ -1734,15 +1970,14 @@ mod tests {
             );
             admit_existing(&mut sim, shot);
             let mut runtime = SimRuntime::from_simulation(sim);
-            runtime.resources_mut().rules = RuleSet::from_ini(&ini).unwrap();
-            runtime.resources_mut().overlay_registry =
-                crate::rules::overlay_types::OverlayTypeRegistry::from_ini(&ini, Some(&art));
+            runtime.resources_mut().rules =
+                RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
             let _ = runtime
                 .advance_frame(
                     &[],
                     16,
                     crate::sim::world::TickLane::Ordinary,
-                    crate::sim::world::FrameEffects::default(),
+                    &mut crate::sim::world::FrameEffects::default(),
                 )
                 .expect("fixture frame must complete");
             let detonate = !source_present || shared_wall;
@@ -1786,16 +2021,34 @@ mod tests {
             "[General]\nVeteranRatio=3.0\n[AudioVisual]\nGravity=6\n[VehicleTypes]\n0=TEST\n[TEST]\nStrength=100\n[Warheads]\n0=WALLWH\n[WALLWH]\nWall=yes\nCellSpread=0\nPercentAtMax=1\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n[OverlayTypes]\n0=WALL\n[WALL]\nWall=yes\nStrength=1\n",
         );
         let art = IniFile::from_str("[WALL]\nDamageLevels=4\n");
-        let make_rules = || RuleSet::from_ini(&ini).unwrap();
+        let make_rules = || RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
         for dropping in [false, true] {
             let mut sim = Simulation::new();
-            install_native_size_terrain(&mut sim, 16, 16);
+            install_native_size_terrain(
+                &mut sim.playfield_bounds,
+                &mut sim.playfield_size_height,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.playfield_revision,
+                16,
+                16,
+            );
             let terrain = sim.resolved_terrain.as_ref().unwrap().clone();
-            sim.install_resolved_terrain_for_new_map(terrain.clone());
+            crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map(
+                &mut sim.terrain_objects,
+                &mut sim.houses,
+                &mut sim.movement_pass_cache,
+                &mut sim.resolved_terrain,
+                &mut sim.shared_cell_dummy,
+                &mut sim.real_cell_bridge_flags_0x1180,
+                &mut sim.dynamic_terrain_cells,
+                &mut sim.ice_cracks,
+                terrain.clone(),
+            );
             let mut overlays =
                 crate::sim::overlay_grid::OverlayGrid::new(terrain.width(), terrain.height());
             overlays.place_overlay(12, 12, 0, 0);
-            sim.overlay_grid = Some(overlays);
+            *sim.overlay_grid = Some(overlays);
             let source = sim.substrate.allocate_stable_id();
             place(
                 &mut sim,
@@ -1825,17 +2078,28 @@ mod tests {
             shot.payload.warhead = sim.interner.intern("WALLWH");
             shot.payload.base_damage = 1;
             let id = sim.substrate.allocate_stable_id();
-            sim.admit_projectile(id, shot);
+            crate::sim::world::sim_object_admission::admit_projectile(
+                &mut sim.substrate,
+                &mut sim.terrain_objects,
+                &mut sim.lifecycle_outputs,
+                &mut sim.lifecycle_test_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                sim.resolved_terrain.as_ref(),
+                &sim.shared_cell_dummy,
+                sim.smudge_grid.as_ref(),
+                sim.session.binary_frame(),
+                id,
+                shot,
+            );
             let mut runtime = SimRuntime::from_simulation(sim);
             runtime.resources_mut().rules = make_rules();
-            runtime.resources_mut().overlay_registry =
-                crate::rules::overlay_types::OverlayTypeRegistry::from_ini(&ini, Some(&art));
             let _ = runtime
                 .advance_frame(
                     &[],
                     16,
                     TickLane::Ordinary,
-                    crate::sim::world::FrameEffects::default(),
+                    &mut crate::sim::world::FrameEffects::default(),
                 )
                 .expect("fixture frame must complete");
             let saved = runtime.simulation.projectiles.get(id).unwrap().clone();
@@ -1899,7 +2163,14 @@ mod tests {
                 .dropping = dropping;
             assert_eq!(restored.state_hash(), hash);
             assert!(restored.projectiles.get(id).unwrap().in_logic_vector());
-            restored.rebuild_caches_after_load(
+            crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load(
+                &mut restored.interner,
+                &restored.terrain_objects,
+                &mut restored.resolved_terrain,
+                &restored.shared_cell_dummy,
+                &mut restored.bridge_explosions,
+                &mut restored.metallic_debris,
+                &mut restored.terrain_speed_config,
                 terrain,
                 crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
                 &runtime.resources.rules,
@@ -1907,20 +2178,18 @@ mod tests {
             restored
                 .restore_map_authority_after_snapshot_load(
                     &make_rules(),
-                    &runtime.resources.overlay_registry,
+                    runtime.resources.rules.overlay_registry(),
                     None,
                 )
                 .unwrap();
             let mut resumed = SimRuntime::from_simulation(restored);
             resumed.resources_mut().rules = make_rules();
-            resumed.resources_mut().overlay_registry =
-                crate::rules::overlay_types::OverlayTypeRegistry::from_ini(&ini, Some(&art));
             let _ = runtime
                 .advance_frame(
                     &[],
                     16,
                     TickLane::Ordinary,
-                    crate::sim::world::FrameEffects::default(),
+                    &mut crate::sim::world::FrameEffects::default(),
                 )
                 .expect("fixture frame must complete");
             let _ = resumed
@@ -1928,7 +2197,7 @@ mod tests {
                     &[],
                     16,
                     TickLane::Ordinary,
-                    crate::sim::world::FrameEffects::default(),
+                    &mut crate::sim::world::FrameEffects::default(),
                 )
                 .expect("fixture frame must complete");
             assert!(
@@ -2001,7 +2270,15 @@ mod tests {
                 let ini = IniFile::from_str(&
                 "[General]\nVeteranRatio=3.0\n[VehicleTypes]\n0=TEST\n1=VICTIM\n[AircraftTypes]\n0=AIR\n[TEST]\nStrength=300\nPrimary=GUN\n[VICTIM]\nStrength=300\n[AIR]\nStrength=300\n[GUN]\nDamage=10\nROF=100\nRange=10\nSpeed=100\nProjectile=SHOT\nWarhead=WH\n[SHOT]\nArm=10\nRanged=yes\nAA=yes\nAG=yes\n[WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n".replace("Arm=10", &format!("Arm={arm}")));
                 let mut sim = Simulation::new();
-                install_native_size_terrain(&mut sim, 16, 16);
+                install_native_size_terrain(
+                    &mut sim.playfield_bounds,
+                    &mut sim.playfield_size_height,
+                    &mut sim.resolved_terrain,
+                    &sim.shared_cell_dummy,
+                    &mut sim.playfield_revision,
+                    16,
+                    16,
+                );
                 let source = sim.substrate.allocate_stable_id();
                 let target = sim.substrate.allocate_stable_id();
                 place(
@@ -2057,7 +2334,7 @@ mod tests {
                         &[],
                         16,
                         TickLane::Ordinary,
-                        crate::sim::world::FrameEffects::default(),
+                        &mut crate::sim::world::FrameEffects::default(),
                     )
                     .expect("fixture frame must complete");
                 assert_eq!(
@@ -2104,10 +2381,28 @@ mod tests {
                 .unwrap()
             };
             let mut sim = Simulation::new();
-            install_native_size_terrain(&mut sim, 16, 16);
+            install_native_size_terrain(
+                &mut sim.playfield_bounds,
+                &mut sim.playfield_size_height,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.playfield_revision,
+                16,
+                16,
+            );
             let terrain_template = sim.resolved_terrain.as_ref().unwrap().clone();
-            sim.install_resolved_terrain_for_new_map(terrain_template.clone());
-            sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(
+            crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map(
+                &mut sim.terrain_objects,
+                &mut sim.houses,
+                &mut sim.movement_pass_cache,
+                &mut sim.resolved_terrain,
+                &mut sim.shared_cell_dummy,
+                &mut sim.real_cell_bridge_flags_0x1180,
+                &mut sim.dynamic_terrain_cells,
+                &mut sim.ice_cracks,
+                terrain_template.clone(),
+            );
+            *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(
                 terrain_template.width(),
                 terrain_template.height(),
             ));
@@ -2171,7 +2466,7 @@ mod tests {
                     &[],
                     16,
                     TickLane::Ordinary,
-                    crate::sim::world::FrameEffects::default(),
+                    &mut crate::sim::world::FrameEffects::default(),
                 )
                 .expect("fixture frame must complete");
             assert_eq!(
@@ -2263,7 +2558,14 @@ mod tests {
             // overlay/Tiberium authority. Scenario RNG and Tiberium timers have
             // their own load resets, so compare the delivered Bullet state rather
             // than claiming whole-world identity across those resets.
-            restored.rebuild_caches_after_load(
+            crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load(
+                &mut restored.interner,
+                &restored.terrain_objects,
+                &mut restored.resolved_terrain,
+                &restored.shared_cell_dummy,
+                &mut restored.bridge_explosions,
+                &mut restored.metallic_debris,
+                &mut restored.terrain_speed_config,
                 terrain_template,
                 crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
                 &runtime.resources.rules,
@@ -2271,7 +2573,7 @@ mod tests {
             restored
                 .restore_map_authority_after_snapshot_load(
                     &make_rules(),
-                    &runtime.resources.overlay_registry,
+                    runtime.resources.rules.overlay_registry(),
                     None,
                 )
                 .unwrap();
@@ -2288,7 +2590,7 @@ mod tests {
                                 &[],
                                 16,
                                 TickLane::Ordinary,
-                                crate::sim::world::FrameEffects::default(),
+                                &mut crate::sim::world::FrameEffects::default(),
                             )
                             .expect("fixture frame must complete");
                     }
@@ -2336,7 +2638,15 @@ mod tests {
     fn vertical_projectile_keeps_post_ramp_velocity_across_runtime_visits() {
         use crate::sim::runtime::SimRuntime;
         let mut sim = Simulation::new();
-        install_native_size_terrain(&mut sim, 2, 3);
+        install_native_size_terrain(
+            &mut sim.playfield_bounds,
+            &mut sim.playfield_size_height,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.playfield_revision,
+            2,
+            3,
+        );
         let mut shot = gsi_05_02_projectile(999, None);
         // The supplied motion fixture has no BulletType or installed weapon.
         // Its warhead still uses a valid Simulation-owned symbol.
@@ -2377,7 +2687,7 @@ mod tests {
                     &[],
                     16,
                     TickLane::Ordinary,
-                    crate::sim::world::FrameEffects::default(),
+                    &mut crate::sim::world::FrameEffects::default(),
                 )
                 .expect("fixture frame must complete");
             let projectile = runtime
@@ -2412,6 +2722,71 @@ mod tests {
     }
 
     #[test]
+    fn ordinary_projectile_crosses_fixed_deck_when_leaving_the_span() {
+        use crate::map::bridge_facts::{BRIDGE_FLAG_ANCHOR_SELF, BRIDGE_FLAG_STRUCTURAL};
+        use crate::util::native_x87::NativeF64Bits;
+
+        let mut sim = Simulation::new();
+        install_common_raw_terrain(&mut sim, 8, 8, 0, None);
+        let terrain = sim.resolved_terrain.as_mut().unwrap();
+        let anchor = terrain.native_cell_identity((2, 2));
+        terrain.write_native_cell_flags(anchor, BRIDGE_FLAG_ANCHOR_SELF | BRIDGE_FLAG_STRUCTURAL);
+        terrain.set_authored_high_bridge_deck(anchor, 8);
+
+        place(
+            &mut sim,
+            1,
+            ProjectileCoord::new(384, 640, 0),
+            EntityCategory::Unit,
+        );
+        let mut shot = gsi_05_02_projectile(1, None);
+        shot.origin = ProjectileCoord::new(765, 640, 840);
+        sim.projectiles.spawn(100, shot);
+        let motion = ProjectileCollisionMotion {
+            candidate: [770.0f64, 640.0, 820.0].map(|v| NativeF64Bits::from_bits(v.to_bits())),
+            velocity: [5.0f64, 0.0, -20.0].map(|v| NativeF64Bits::from_bits(v.to_bits())),
+        };
+        let (resolved, impact) = world(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.house_alliances,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+        )
+        .ordinary_geometry(sim.projectiles.get(100).unwrap(), motion);
+        assert!(impact);
+        assert_eq!(
+            resolved.candidate_coord(),
+            ProjectileCoord::new(770, 640, 832)
+        );
+
+        let terrain = sim.resolved_terrain.as_mut().unwrap();
+        terrain.set_authored_high_bridge_deck(anchor, 4);
+        terrain.cell_mut_for_test(3, 2).unwrap().level = 4;
+        let (resolved, impact) = world(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.house_alliances,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+        )
+        .ordinary_geometry(sim.projectiles.get(100).unwrap(), motion);
+        assert!(impact);
+        assert_eq!(
+            resolved.candidate_coord(),
+            ProjectileCoord::new(770, 640, 832)
+        );
+    }
+
+    #[test]
     fn ordinary_geometry_uses_native_double_and_integer_boundaries() {
         use crate::util::native_x87::NativeF64Bits;
         let vectors: Value = serde_json::from_str(crate::test_fixture::text(
@@ -2433,7 +2808,7 @@ mod tests {
             if overlay >= 0 {
                 let mut grid = crate::sim::overlay_grid::OverlayGrid::new(8, 8);
                 grid.place_overlay(2, 2, overlay as u8, 0);
-                sim.overlay_grid = Some(grid);
+                *sim.overlay_grid = Some(grid);
             }
             if row["source"].as_bool().unwrap_or(true) {
                 place(
@@ -2493,7 +2868,17 @@ mod tests {
                 candidate,
                 velocity: [20.0f64, 3.0, -6.0].map(|v| NativeF64Bits::from_bits(v.to_bits())),
             };
-            let mut world = world(&sim);
+            let mut world = world(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.house_alliances,
+                sim.resolved_terrain.as_ref(),
+                &sim.shared_cell_dummy,
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+            );
             world.rules = &rules;
             let (actual, impact) =
                 world.ordinary_geometry(sim.projectiles.get(100).unwrap(), motion);

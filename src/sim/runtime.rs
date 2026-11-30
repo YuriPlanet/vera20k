@@ -1,7 +1,7 @@
 //! Construction and frame API around Simulation and its bound match resources.
 //!
 //! App, headless and replay execution use SimRuntime. SimResources binds the
-//! rules/art registry, overlay registry and base terrain template;
+//! rules (including ART and overlay types) and the base terrain template;
 //! advance_frame reads these without caller-substituted per-frame resources.
 //! Simulation owns live mutable terrain and gameplay state, including the
 //! trigger runtime's definitions, which it reads from the map once at
@@ -12,31 +12,44 @@
 //! audio/ or net/.
 
 use crate::map::resolved_terrain::TerrainTileAnimation;
+use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::scalar_delete_load_terrain_anims;
+use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::anim_class::{AnimDrawRuntime, AnimWorldCoord};
+use crate::sim::campaign_carry_over::restore_stage_carry_over;
 use crate::sim::components::AnimClassSpawnDescriptor;
+use crate::sim::native_identity::next_native_load_id;
+use crate::sim::native_identity::take_native_map_tubes_receipt;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::classify_map_triggers;
+use crate::sim::trigger_runtime::initialize_trigger_definitions;
+use crate::sim::trigger_runtime::install_authored_cell_trigger_tags;
+use crate::sim::trigger_runtime::trigger_definitions_prepared;
 use crate::sim::world::Simulation;
+use crate::sim::world::control_projection;
+use crate::sim::world::install_bridge_runtime;
+use crate::sim::world::install_control_grants;
+use crate::sim::world::install_smudge_grid;
 
 /// Per-match resource inputs bound at construction and read during frame advancement.
 pub struct SimResources {
-    /// Rules-semantic overlay registry for the loaded match.
-    pub overlay_registry: crate::rules::overlay_types::OverlayTypeRegistry,
     /// The immutable base resolved-terrain template: source-derived, used for
     /// static rendering and snapshot restore. Never the live runtime grid -
     /// the simulation owns and rebuilds its own live resolved terrain (F08
     /// naming, bound as an F07 cone).
     pub terrain_template: Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
-    /// The complete immutable match rules (including the sole ArtRegistry).
+    /// The complete immutable match rules, including their ART and overlay types.
     pub rules: crate::rules::ruleset::RuleSet,
 }
 
 impl SimResources {
-    /// Bind the immutable Overlay projection from the supplied RuleSet.
-    /// ProcessedRulesLayers owns its reader history; this cache cannot start
-    /// empty independently of the rules consumed by the same simulation.
+    /// Bind the Rules projection that owns the match's overlay types.
     pub fn new(rules: RuleSet) -> Self {
         Self {
-            overlay_registry: rules.overlay_registry().clone(),
             rules,
             terrain_template: None,
         }
@@ -71,11 +84,11 @@ const _: () = {
 };
 
 impl SimRuntime {
-    /// The host releases the frame's and presentation copy's resource references
-    /// before returning the live runtime for a Rules write.
+    /// The host releases the presentation copy's resource reference before
+    /// returning the live runtime for a Rules write.
     pub fn resources_mut(&mut self) -> &mut SimResources {
         std::sync::Arc::get_mut(&mut self.resources)
-            .expect("resources are shared only with a presentation frame the host drops first")
+            .expect("resources are shared only with a presentation copy the host drops first")
     }
 
     /// Test adapter for an existing simulation with empty resource inputs.
@@ -127,6 +140,10 @@ impl<'a> SimView<'a> {
 
     pub fn entities(&self) -> &'a crate::sim::entity_store::EntityStore {
         self.simulation.entities()
+    }
+
+    pub fn control_projection(&self) -> crate::sim::world::ControlProjection<'a> {
+        control_projection(&self.simulation.session, &self.simulation.houses)
     }
 
     pub fn session(&self) -> &'a crate::sim::scenario_session::ScenarioSession {
@@ -203,7 +220,7 @@ impl SimRuntime {
             commands,
             tick_ms,
             crate::sim::world::TickLane::Ordinary,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .map(|output| {
             output
@@ -222,61 +239,43 @@ impl SimRuntime {
         commands: &[crate::sim::command::CommandEnvelope],
         tick_ms: u32,
         lane: crate::sim::world::TickLane,
-        effects: crate::sim::world::FrameEffects<'_>,
+        effects: &mut crate::sim::world::FrameEffects<'_>,
     ) -> Result<crate::sim::world::SimFrameOutput, crate::sim::world::FrameAdvanceError> {
-        self.simulation.advance_app_frame(
-            commands,
-            &self.resources.rules,
-            Some(&self.resources.overlay_registry),
-            tick_ms,
-            lane,
-            effects,
-        )
+        self.simulation
+            .advance_app_frame(commands, &self.resources.rules, tick_ms, lane, effects)
     }
     pub fn resume_outcome_wait(
         &mut self,
-        effects: crate::sim::world::FrameEffects<'_>,
+        effects: &mut crate::sim::world::FrameEffects<'_>,
     ) -> Result<crate::sim::world::SimFrameOutput, crate::sim::world::FrameAdvanceError> {
-        self.simulation.resume_outcome_wait(
-            &self.resources.rules,
-            Some(&self.resources.overlay_registry),
-            effects,
-        )
+        self.simulation
+            .resume_outcome_wait(&self.resources.rules, effects)
     }
 
     /// Complete a frame suspended by a checksum modal, using the same bound
     /// resources and without re-entering Logic or synchronized dispatch.
     pub fn resume_after_network_failure(
         &mut self,
-        effects: crate::sim::world::FrameEffects<'_>,
+        effects: &mut crate::sim::world::FrameEffects<'_>,
     ) -> Result<crate::sim::world::SimFrameOutput, crate::sim::world::FrameAdvanceError> {
-        self.simulation.resume_after_network_failure(
-            &self.resources.rules,
-            Some(&self.resources.overlay_registry),
-            effects,
-        )
+        self.simulation
+            .resume_after_network_failure(&self.resources.rules, effects)
     }
 
     pub fn resume_network_wait(
         &mut self,
-        effects: crate::sim::world::FrameEffects<'_>,
+        effects: &mut crate::sim::world::FrameEffects<'_>,
     ) -> Result<crate::sim::world::SimFrameOutput, crate::sim::world::FrameAdvanceError> {
-        self.simulation.resume_network_wait(
-            &self.resources.rules,
-            Some(&self.resources.overlay_registry),
-            effects,
-        )
+        self.simulation
+            .resume_network_wait(&self.resources.rules, effects)
     }
 
     pub fn leave_network_wait(
         &mut self,
-        effects: crate::sim::world::FrameEffects<'_>,
+        effects: &mut crate::sim::world::FrameEffects<'_>,
     ) -> Result<crate::sim::world::SimFrameOutput, crate::sim::world::FrameAdvanceError> {
-        self.simulation.leave_network_wait(
-            &self.resources.rules,
-            Some(&self.resources.overlay_registry),
-            effects,
-        )
+        self.simulation
+            .leave_network_wait(&self.resources.rules, effects)
     }
 }
 
@@ -290,13 +289,16 @@ impl SimRuntime {
         owner: &str,
         command: &crate::sim::command::Command,
     ) -> bool {
-        self.simulation.apply_command_with_overlays(
-            owner,
-            command,
-            &self.resources.rules,
-            Some(&self.resources.overlay_registry),
-            crate::sim::world::FrameEffects::default(),
-        )
+        self.simulation
+            .apply_command_with_overlays(
+                crate::sim::command::CommandSender::Player(None),
+                owner,
+                command,
+                &self.resources.rules,
+                Some(self.resources.rules.overlay_registry()),
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+            .is_ok()
     }
 
     /// Replace a same-content restored simulation in place. Resource ownership
@@ -350,7 +352,7 @@ mod tests {
                     &[],
                     67,
                     TickLane::Ordinary,
-                    crate::sim::world::FrameEffects::default(),
+                    &mut crate::sim::world::FrameEffects::default(),
                 )
                 .expect("bound production frame")
                 .trigger_effects
@@ -474,7 +476,7 @@ mod tests {
     #[test]
     fn crate_regen_rung_runs_in_every_production_frame() {
         use crate::sim::crates::CrateSlot;
-        use crate::sim::crates::tests::{crate_registry, crate_ruleset, sim_with_grid};
+        use crate::sim::crates::tests::{crate_ruleset, sim_with_grid};
 
         let mut simulation = sim_with_grid(0x62);
         simulation.session.set_game_mode(
@@ -488,14 +490,13 @@ mod tests {
             cell_x: 15,
             cell_y: 15,
         };
-        *simulation.crate_authority.slot_mut_for_test(0) = due;
+        *simulation
+            .crate_authority_mut_for_test()
+            .slot_mut_for_test(0) = due;
 
-        let mut resources = SimResources::empty();
-        resources.rules = crate_ruleset("");
-        resources.overlay_registry = crate_registry();
         let mut runtime = SimRuntime {
             simulation,
-            resources: std::sync::Arc::new(resources),
+            resources: std::sync::Arc::new(SimResources::new(crate_ruleset(""))),
         };
 
         let _ = runtime
@@ -503,12 +504,12 @@ mod tests {
                 &[],
                 33,
                 crate::sim::world::TickLane::Ordinary,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .expect("fixture frame must complete");
 
         assert_ne!(
-            runtime.simulation.crate_authority.slots()[0],
+            runtime.simulation.crate_authority().slots()[0],
             due,
             "SimRuntime::advance_frame must reach the crate regeneration rung"
         );
@@ -605,9 +606,14 @@ mod tests {
         let mut sim = Simulation::from_descriptor(&descriptor);
         // Isolate the actual map-read reservation/constructor continuation;
         // the normal app launch capture covers selected Rules/House prefixes.
-        sim.native_unique_ids =
+        *sim.native_unique_ids =
             Some(build_noncampaign_fresh_id_prefix(0, 0, 0, 0, 0, 0, 40, 40).into_cursor());
-        sim.construct_native_map_tubes(&map.ini).unwrap();
+        crate::sim::native_identity::construct_native_map_tubes(
+            &mut sim.native_unique_ids,
+            &mut sim.native_map_tubes,
+            &map.ini,
+        )
+        .unwrap();
         let mut trace = RmgConstructionTrace::default();
         trace.push_emitted(
             RmgConstructionPhase::BridgeRepairHut,
@@ -615,11 +621,18 @@ mod tests {
             0,
             (30, 30),
         );
-        let inits = sim
-            .replay_staged_generated_construction_trace(&trace)
-            .unwrap();
-        let after_building = sim.native_identity_cursor().unwrap();
-        let before_population = sim.rng_state();
+        let inits = crate::sim::scenario_bootstrap::replay_staged_generated_construction_trace(
+            &mut sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &trace,
+        )
+        .unwrap();
+        let after_building =
+            crate::sim::native_identity::native_identity_cursor(sim.native_unique_ids.as_ref())
+                .unwrap();
+        let before_population =
+            crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         let terrain = crate::map::resolved_terrain::test_flat_ground_grid(80);
         assert!(terrain.tile_animations().is_empty());
         let mut grid = OverlayGrid::new(80, 80);
@@ -646,8 +659,15 @@ mod tests {
             },
         )
         .expect("production generated population");
-        assert_eq!(sim.rng_state().scenario, before_population.scenario);
-        assert_eq!(sim.rng_state().main, before_population.main);
+        assert_eq!(
+            crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng)
+                .scenario,
+            before_population.scenario
+        );
+        assert_eq!(
+            crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng).main,
+            before_population.main
+        );
         assert_eq!(
             sim.overlay_grid.as_ref().unwrap().cell(40, 40).overlay_id,
             Some(ore)
@@ -685,15 +705,7 @@ mod tests {
             ]
         );
         let unit = sim
-            .spawn_object_with_overlay_registry(
-                "MTNK",
-                "Neutral",
-                44,
-                40,
-                0,
-                &rules,
-                rules.overlay_registry(),
-            )
+            .spawn_object_with_map_overlays("MTNK", "Neutral", 44, 40, 0, &rules)
             .expect("later ordinary Unit constructor");
         assert_eq!(
             sim.entities().get(unit).unwrap().native_unique_id(),
@@ -717,7 +729,8 @@ mod tests {
             .map(|object| (object.stable_id(), object.native_unique_id()))
             .collect::<Vec<_>>();
         assert!(ids.iter().all(|(_, native)| native.is_some()));
-        let cursor = sim.native_identity_cursor();
+        let cursor =
+            crate::sim::native_identity::native_identity_cursor(sim.native_unique_ids.as_ref());
         let template = sim.resolved_terrain.as_ref().unwrap().clone();
         let bytes = GameSnapshot::save(&sim, 0, rules.simulation_config_hash(), "Terrain IDs", 0);
         let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
@@ -726,7 +739,12 @@ mod tests {
         restored
             .restore_map_authority_after_snapshot_load(&rules, rules.overlay_registry(), None)
             .unwrap();
-        assert_eq!(restored.native_identity_cursor(), cursor);
+        assert_eq!(
+            crate::sim::native_identity::native_identity_cursor(
+                restored.native_unique_ids.as_ref()
+            ),
+            cursor
+        );
         for &(id, native) in &ids {
             assert_eq!(
                 restored.terrain_objects.get(id).unwrap().native_unique_id(),
@@ -745,7 +763,7 @@ mod tests {
         let mut changed_id = original.clone();
         changed_id.set_native_unique_id_for_test(None);
         assert_ne!(hash(original), hash(&changed_id));
-        restored.uninit_with_context(doomed, UninitContext::with_rules(&rules));
+        restored.uninit_with_context(doomed, UninitContext::new(&rules));
         assert_eq!(
             restored
                 .terrain_objects
@@ -754,29 +772,17 @@ mod tests {
                 .native_unique_id(),
             ids[0].1
         );
-        restored.process_pending_delete_with(
-            &rules,
-            Some(rules.overlay_registry()),
-            Default::default(),
-            1,
-            true,
-        );
+        restored.process_pending_delete_with(&rules, &mut Default::default(), 1, true);
         assert!(restored.terrain_objects.get(doomed).is_none());
         assert_eq!(
-            restored.native_identity_cursor(),
+            crate::sim::native_identity::native_identity_cursor(
+                restored.native_unique_ids.as_ref()
+            ),
             cursor,
             "destruction cannot refund an ID"
         );
         let unit = restored
-            .spawn_object_with_overlay_registry(
-                "MTNK",
-                "Neutral",
-                44,
-                40,
-                0,
-                &rules,
-                rules.overlay_registry(),
-            )
+            .spawn_object_with_map_overlays("MTNK", "Neutral", 44, 40, 0, &rules)
             .expect("post-restore ordinary constructor");
         assert_eq!(
             restored.entities().get(unit).unwrap().native_unique_id(),
@@ -854,22 +860,57 @@ pub fn spawn_terrain_tile_animations(
             draw_runtime: AnimDrawRuntime::default(),
             owner: None,
         };
-        let id = sim
-            .spawn_anim_at_world(
-                rules,
-                descriptor,
-                AnimWorldCoord {
-                    x: tile.world_x,
-                    y: tile.world_y,
-                    z: tile.world_z,
-                },
-            )
-            .unwrap_or_else(|error| {
-                panic!(
-                    "resolved terrain animation [{}] must be bound before map spawn: {error}",
-                    tile.anim_name
-                )
-            });
+        let world = AnimWorldCoord {
+            x: tile.world_x,
+            y: tile.world_y,
+            z: tile.world_z,
+        };
+        // The loader binds every `Tile%02dAnim` name as a scheduler root, so
+        // the type resolves; construction can still refuse a mod's own ART
+        // for it, such as a `Bouncer=` launch outside the modelled x87
+        // domain. VERA then loads the map without this tile's producer write
+        // (VERA's choice: gamemd's constructor 0x00421EA0 has no refusal
+        // path); the refused launch removes the anim. The map plays on
+        // without a notice: only that tile's decoration is missing, and the
+        // log names the anim and cell for the modder.
+        let id = match spawn_anim_at_world(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            rules,
+            descriptor,
+            world,
+        ) {
+            Ok(id) => id,
+            Err(error) => {
+                log::warn!(
+                    "tile animation [{}] at ({}, {}) not spawned: {error}",
+                    tile.anim_name,
+                    tile.rx,
+                    tile.ry
+                );
+                continue;
+            }
+        };
+        // What the constructor left for the world lands before the
+        // producer's write, where gamemd's constructor ran it.
+        sim.apply_world_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
         assert!(
             sim.substrate
                 .set_terrain_anim_z_adjust_after_construction(id, tile.z_adjust),
@@ -904,7 +945,6 @@ pub fn populate_staged_generated_scenario<F>(
     resolved_terrain: &crate::map::resolved_terrain::ResolvedTerrainGrid,
     theater_name: &str,
     rules: &crate::rules::ruleset::RuleSet,
-    overlay_registry: &crate::rules::overlay_types::OverlayTypeRegistry,
     overlay_grid: crate::sim::overlay_grid::OverlayGrid,
     bridge_destroyability_mode: crate::map::basic::BridgeDestroyabilityMode,
     descriptor: &crate::sim::scenario_session::ScenarioDescriptor,
@@ -914,6 +954,7 @@ pub fn populate_staged_generated_scenario<F>(
 where
     F: FnOnce(&mut Simulation),
 {
+    let overlay_registry = rules.overlay_registry();
     populate_staged_scenario_inner(
         sim,
         map_data,
@@ -929,11 +970,16 @@ where
         |sim, _| initialize_houses_before_objects(sim),
     )?;
     crate::sim::tiberium_germinate::finish_generated_ore(
-        sim,
+        &sim.substrate.occupancy,
+        &sim.terrain_objects,
+        &mut sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.overlay_grid,
         rules,
         overlay_registry,
         &map_data.basic,
-        &map_data.special_flags,
         (map_data.header.width as u16, map_data.header.height as u16),
     )?;
     Ok(())
@@ -991,16 +1037,24 @@ where
     F: FnOnce(&mut Simulation, &RuleSet),
 {
     let rules = construction_rules.rules();
-    if !sim.trigger_definitions_prepared() {
+    if !trigger_definitions_prepared(&sim.trigger_runtime) {
         // Generated/compatibility callers have no process asset ingress.
         // Prepare their actual map definitions before the first attachment;
         // ordinary/headless loading already bound fixed AIMD and EVA here.
         let teams = crate::rules::team_ai_ini::TeamAiIniRegistry::from_sources(
             &crate::rules::ini_parser::IniFile::empty(),
             &map_data.ini,
-            descriptor.game_mode_nonzero,
+            descriptor.rule_policy,
         );
-        sim.initialize_trigger_definitions(map_data, &teams, None, None, None);
+        initialize_trigger_definitions(
+            &sim.session,
+            &mut sim.trigger_runtime,
+            map_data,
+            &teams,
+            None,
+            None,
+            None,
+        );
     }
     // Active YR `ScenarioClass__Full_Init @ 0x00686B20` calls
     // `ScenarioClass__Create_Houses @ 0x00687F10` before
@@ -1039,7 +1093,7 @@ where
     // Keep this same grid and its Cell+122 history through post-map
     // finalization. Compatibility fixtures may have no overlays.
     if let Some(grid) = overlay_grid {
-        sim.overlay_grid = Some(grid);
+        *sim.overlay_grid = Some(grid);
     }
     // Wire the cliff/slope coefficients from [General] into the live World config;
     // it otherwise holds compiled vanilla defaults and never sees a modded INI.
@@ -1048,7 +1102,13 @@ where
     // `MapClass::Set_Clipped_LocalSize @ 0x00567230`; every playfield consumer
     // then shares those stored fields and the same isometric-diamond test.
     sim.install_playfield_from_map_header(&map_data.header);
-    sim.install_authored_cell_trigger_tags(map_data);
+    install_authored_cell_trigger_tags(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.resolved_terrain,
+        &mut sim.trigger_runtime,
+        map_data,
+    );
     let bridge_destroyable = map_data
         .special_flags
         .effective_destroyable_bridges(bridge_destroyability_mode);
@@ -1083,7 +1143,8 @@ where
         sim,
         &map_data.terrain_objects,
         &mut construction_rules,
-        theater_name.eq_ignore_ascii_case("SNOW"),
+        crate::rules::object_image::ImageTheater::from_name(theater_name)
+            == crate::rules::object_image::ImageTheater::Snow,
         terrain_mode,
     )?;
     let rules = construction_rules.rules();
@@ -1093,9 +1154,14 @@ where
     if let Some(overlay_registry) = authored_overlay_registry {
         // Authored queues see the live grid after Terrain and before Technos.
         let stats = initialize_native_tiberium_queues(
-            sim,
+            &sim.substrate.occupancy,
+            &sim.terrain_objects,
+            &mut sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
             &map_data.basic,
-            &map_data.special_flags,
             rules,
             overlay_registry,
             (map_data.header.width as u16, map_data.header.height as u16),
@@ -1143,7 +1209,7 @@ where
             map_data.header.height as i32,
         );
         let bounds = crate::sim::scenario_bootstrap::NativeStartBounds::from_session(
-            sim,
+            sim.session(),
             sim.resolved_terrain.as_ref().expect("populated map cells"),
         );
         let terrain = sim.resolved_terrain.as_mut().expect("populated map cells");
@@ -1156,7 +1222,14 @@ where
                 .map(|(x, y)| (i32::from(x), i32::from(y))),
         );
     }
-    sim.classify_map_triggers(rules);
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        rules,
+    );
     Ok(())
 }
 
@@ -1171,9 +1244,14 @@ where
 /// rebuilding every TiberiumClass's queue from the current cell state.
 /// Returns `None` when no overlay grid exists (queues reset empty).
 pub(crate) fn initialize_native_tiberium_queues(
-    sim: &mut Simulation,
+    occupancy: &OccupancyGrid,
+    terrain_objects: &TerrainObjectStore,
+    ore_growth_config: &mut OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &crate::sim::scenario_session::ScenarioSession,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
     basic: &crate::map::basic::BasicSection,
-    special_flags: &crate::map::basic::SpecialFlagsSection,
     rules: &RuleSet,
     overlay_registry: &crate::rules::overlay_types::OverlayTypeRegistry,
     native_rect: (u16, u16),
@@ -1181,55 +1259,46 @@ pub(crate) fn initialize_native_tiberium_queues(
     Option<crate::sim::ore_growth::NativeTiberiumRebuildStats>,
     crate::rules::overlay_types::TiberiumImageError,
 > {
-    sim.ore_growth_config
-        .reload_for_scenario(basic, special_flags, &sim.session);
-    let overlay_grid = sim.overlay_grid.as_ref();
+    ore_growth_config.reload_for_scenario(basic, session);
+    let overlay_grid = overlays;
     let (width, height) = overlay_grid
         .map(|grid| (grid.width(), grid.height()))
-        .or_else(|| {
-            sim.resolved_terrain
-                .as_ref()
-                .map(|terrain| (terrain.width(), terrain.height()))
-        })
+        .or_else(|| resolved_terrain.map(|terrain| (terrain.width(), terrain.height())))
         .unwrap_or((0, 0));
-    sim.ore_growth_state.reset_for_cell_array(width, height);
+    ore_growth_state.reset_for_cell_array(width, height);
     // `CellClass+0xE4 FirstObject != 0` at this point: terrain objects plus
     // every ground-list Techno already constructed (none on an authored load,
     // the generator's own Technos on a generated one).
-    let mut source_object_cells = sim
-        .terrain_objects
+    let mut source_object_cells = terrain_objects
         .cell_index()
         .keys()
         .copied()
         .collect::<std::collections::BTreeSet<_>>();
     source_object_cells.extend(
-        sim.substrate
-            .occupancy
-            .occupied_cells_on_layer(crate::sim::movement::locomotor::MovementLayer::Ground),
+        occupancy.occupied_cells_on_layer(crate::sim::movement::locomotor::MovementLayer::Ground),
     );
     let Some(overlay_grid) = overlay_grid else {
         // No overlay grid: no stores to seed, but keep the `[Map] Size` rect
         // so a later snapshot restore rebuilds from it, not the storage dims.
-        sim.ore_growth_state.reset_native_tiberium_classes_for_rect(
+        ore_growth_state.reset_native_tiberium_classes_for_rect(
             native_rect,
             0,
-            sim.session.binary_frame(),
+            session.binary_frame(),
         );
         return Ok(None);
     };
     Ok(Some(
-        sim.ore_growth_state
-            .rebuild_native_tiberium_queues_from_overlays(
-                overlay_grid,
-                overlay_registry,
-                &rules.tiberium_types,
-                sim.resolved_terrain.as_ref(),
-                &source_object_cells,
-                sim.ore_growth_config.grows(),
-                sim.ore_growth_config.spreads(),
-                sim.session.binary_frame(),
-                native_rect,
-            )?,
+        ore_growth_state.rebuild_native_tiberium_queues_from_overlays(
+            overlay_grid,
+            overlay_registry,
+            &rules.tiberium_types,
+            resolved_terrain,
+            &source_object_cells,
+            ore_growth_config.grows(),
+            ore_growth_config.spreads(),
+            session.binary_frame(),
+            native_rect,
+        )?,
     ))
 }
 
@@ -1268,7 +1337,6 @@ pub fn finalize_and_populate_staged_authored_scenario<F>(
     assets: &crate::assets::asset_manager::AssetManager,
     rules: &mut RuleSet,
     rules_owner: &mut crate::rules::process_owner::NativeRulesProcessOwner,
-    overlay_registry: &crate::rules::overlay_types::OverlayTypeRegistry,
     overlay_shp_ids: &std::collections::BTreeSet<u8>,
     signed_new_ini_format: i32,
     lat_enabled: bool,
@@ -1286,14 +1354,15 @@ where
     // The updated map feeds the single Scenario waypoint table, camera and
     // later trigger/Team consumers below. Generated and saved worlds bypass it.
     map_data.initialize_authored_home_waypoint();
-    // Immutable load parameters, never republished as runtime owners. Only ART
-    // can change in the scoped hosts below; these small snapshots let Recalc
-    // retain its inputs across both sweeps while constructors borrow current
-    // rules. Copying RuleSet or ART would hide newly bound constructor metadata.
+    // Recalc holds the terrain, Tiberium and overlay inputs through both sweeps.
+    // Keep the overlay table by reference while constructors bind ART and
+    // register new TerrainTypes on the same Rules owner.
+    let overlay_types = rules.retain_overlay_registry();
+    let overlay_registry = overlay_types.as_ref();
     let terrain_rules = rules.terrain_rules.clone();
     let tiberium_types = rules.tiberium_types.clone();
     let mut terrain = terrain_fill.into_pending_grid();
-    let native_tubes = sim.take_native_map_tubes_receipt()?;
+    let native_tubes = take_native_map_tubes_receipt(&mut sim.native_map_tubes)?;
     terrain.bind_native_map_tubes(native_tubes)?;
     let mut recalc = crate::map::resolved_terrain::LoadCellRecalcState::for_authored_load(
         map_data,
@@ -1327,7 +1396,7 @@ where
             &tiberium_types,
             overlay_shp_ids,
             signed_new_ini_format,
-            descriptor.game_mode_nonzero,
+            descriptor.rule_policy.crates(),
             &mut host,
         )
         .run(packs)?
@@ -1366,7 +1435,7 @@ where
     // final-sweep cells.
     for entry in &map_data.smudges {
         if rules.smudge_types.find_by_name(&entry.type_name).is_some() {
-            let _native_unique_id = sim.next_native_load_id()?;
+            let _native_unique_id = next_native_load_id(&mut sim.native_unique_ids)?;
         }
     }
     sim.install_smudge_grid(crate::sim::smudge_grid::SmudgeGrid::from_map_entries(
@@ -1378,7 +1447,17 @@ where
         terrain.height(),
     ));
 
-    let removed = sim.scalar_delete_load_terrain_anims();
+    let removed = scalar_delete_load_terrain_anims(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.fog,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+    );
     if removed > 0 {
         log::info!("Scalar-deleted {removed} first-sweep terrain animations");
     }
@@ -1391,7 +1470,8 @@ where
     //568CDB..568DCA reads each retained CellTag before its Recalc. This
     //read-only definition decision spends no RNG/native IDs and only ORs
     //line bits that neither tiberium valuation nor Recalc changes.
-    let bounds = crate::sim::scenario_bootstrap::NativeStartBounds::from_session(sim, &terrain);
+    let bounds =
+        crate::sim::scenario_bootstrap::NativeStartBounds::from_session(sim.session(), &terrain);
     sim.trigger_runtime.initialize_cell_trigger_lines(
         bounds,
         &mut terrain,
@@ -1450,8 +1530,8 @@ where
 
     let final_terrain = terrain.clone();
     sim.install_resolved_terrain_for_new_map(terrain);
-    sim.overlay_grid = Some(overlay_grid);
-    sim.install_bridge_runtime(bridge_state);
+    *sim.overlay_grid = Some(overlay_grid);
+    install_bridge_runtime(&mut sim.bridge_state, bridge_state);
     Ok(final_terrain)
 }
 
@@ -1480,6 +1560,17 @@ pub fn map_wall_owner_candidate_from_building(
     }
 }
 
+/// Failure to finalize the initial world after its Houses have been built.
+#[derive(Debug, thiserror::Error)]
+pub enum ScenarioFinalizeError {
+    #[error(transparent)]
+    ControlGrants(#[from] crate::sim::control_authority::ControlGrantError),
+    #[error(transparent)]
+    Overlay(#[from] crate::sim::crates::RuntimeOverlayError),
+    #[error(transparent)]
+    StageCarryOver(#[from] crate::sim::campaign_carry_over::StageCarryOverError),
+}
+
 /// Post-funnel scenario finalization shared by the app loader and the
 /// headless loader (F09). The ordering is part of the construction contract:
 /// ore-spawner terrain seeding, map-wall owner reconstruction from the
@@ -1489,16 +1580,22 @@ pub fn finalize_constructed_scenario(
     sim: &mut Simulation,
     map_data: &crate::map::map_file::MapFile,
     rules: &RuleSet,
-    overlay_registry: &crate::rules::overlay_types::OverlayTypeRegistry,
     house_roster: &crate::map::houses::HouseRoster,
+    construction_rules: RulePolicy,
     skirmish_session: Option<&crate::sim::scenario_bootstrap::MatchLaunchDescriptor>,
-) -> Result<
-    crate::sim::scenario_post_map::ScenarioPostMapOutput,
-    crate::sim::crates::RuntimeOverlayError,
-> {
+    stage_carry_over: Option<&crate::sim::campaign_carry_over::StageCarryOver>,
+) -> Result<crate::sim::scenario_post_map::ScenarioPostMapOutput, ScenarioFinalizeError> {
+    if let Some(launch) = skirmish_session {
+        install_control_grants(
+            &mut sim.session,
+            &sim.houses,
+            launch.control_grants().to_vec(),
+        )?;
+    }
     // Read_INI_Basic @ 0x00689E90 reads TiberiumDeathToVisceroid over the
     // fresh Set_Defaults true (0x00683610); only Ares' visceroid reads it,
     // so a game without Ares keeps the default.
+    let overlay_registry = rules.overlay_registry();
     if rules.ares() {
         sim.session
             .read_map_tiberium_death_to_visceroid(map_data.basic.tiberium_death_to_visceroid);
@@ -1569,7 +1666,7 @@ pub fn finalize_constructed_scenario(
             grid_width,
             grid_height,
         );
-        sim.install_smudge_grid(smudges);
+        install_smudge_grid(&mut sim.smudge_grid, &mut sim.dirty_cells, smudges);
         log::info!(
             "Smudge grid initialized: {}x{}, {} entries",
             grid_width,
@@ -1579,11 +1676,7 @@ pub fn finalize_constructed_scenario(
     }
     // The caller submits one immutable initialization command; Simulation owns
     // every match-affecting write and Scenario RNG draw in the post-map tail.
-    let campaign_map = sim
-        .session
-        .campaign_mission_counter()
-        .filter(|_| !sim.session.game_mode_nonzero())
-        .map(|_| map_data);
+    let campaign_map = sim.session.campaign_mission_counter().map(|_| map_data);
     let output =
         sim.finalize_scenario_post_map(crate::sim::scenario_post_map::ScenarioPostMapInput {
             map_width: map_data.header.width as u16,
@@ -1592,13 +1685,25 @@ pub fn finalize_constructed_scenario(
             rules,
             overlay_registry,
             house_roster,
+            construction_rules,
             skirmish_session,
             campaign_map,
+            stage_home_global: stage_carry_over
+                .and_then(|record| record.globals())
+                .map(|globals| globals[0]),
         })?;
-    sim.initialize_fog_of_war(crate::sim::world::UninitContext::new(
-        rules,
-        Some(overlay_registry),
-    ));
+    sim.initialize_fog_of_war(crate::sim::world::UninitContext::new(rules));
+    if let Some(record) = stage_carry_over {
+        restore_stage_carry_over(
+            &sim.interner,
+            &mut sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.houses,
+            &mut sim.trigger_runtime,
+            record,
+            rules,
+        )?;
+    }
     // Fresh source changes and Anim intensity reads transfer together to the
     // lighting owner. Discarding this prefix loses pre-building CellAnim light.
     Ok(output)
@@ -1611,20 +1716,16 @@ fn finalization_keeps_populated_neighbor_counts() {
             b"[Map]\nTheater=TEMPERATE\nSize=0,0,4,4\nLocalSize=0,0,4,4\n[IsoMapPack5]\n1=CAAEABUAAAAAEQAA\n"
         ).unwrap();
     let rules = SimResources::empty().rules;
-    let registry = crate::rules::overlay_types::OverlayTypeRegistry::from_ini(
-        &crate::rules::ini_parser::IniFile::from_str(""),
-        None,
-    );
     let roster = crate::map::houses::parse_house_roster(&map.ini, &[], Some(&rules));
     let mut sim = Simulation::new();
-    sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(
+    *sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(
         8,
         8,
         (0..8)
             .flat_map(|y| (0..8).map(move |x| test_flat_cell(x, y)))
             .collect(),
     ));
-    sim.overlay_grid = Some(OverlayGrid::new(8, 8));
+    *sim.overlay_grid = Some(OverlayGrid::new(8, 8));
     sim.overlay_grid
         .as_mut()
         .unwrap()
@@ -1635,7 +1736,16 @@ fn finalization_keeps_populated_neighbor_counts() {
         .unwrap()
         .retained_neighbor_counts()
         .to_vec();
-    finalize_constructed_scenario(&mut sim, &map, &rules, &registry, &roster, None).unwrap();
+    finalize_constructed_scenario(
+        &mut sim,
+        &map,
+        &rules,
+        &roster,
+        RulePolicy::stock_campaign(),
+        None,
+        None,
+    )
+    .unwrap();
     assert_eq!(
         sim.overlay_grid
             .as_ref()

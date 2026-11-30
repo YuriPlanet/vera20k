@@ -1,5 +1,6 @@
 //! Browser host boundary. App remains the owner of the frontend and match lifecycle.
 pub(crate) mod ime;
+pub(crate) mod retail_reader;
 #[cfg(feature = "wasm-threads")]
 pub(crate) mod sim_worker;
 
@@ -11,6 +12,12 @@ use wasm_bindgen::prelude::*;
 #[cfg(feature = "wasm-threads")]
 pub use wasm_bindgen_rayon::init_thread_pool;
 
+// Thread-locals because the JS host reaches the game only through the
+// `#[wasm_bindgen]` exports below, free functions with no receiver, and the
+// values they hand over (the canvas, JS callbacks, the audio players built on
+// Web Audio nodes, the winit proxy) are `!Send` JS handles that live on the
+// browser's main thread, the only thread that runs these exports and `App`.
+// `App` and the audio code take them from here; nothing else holds them.
 thread_local! {
     static CANVAS: RefCell<Option<web_sys::HtmlCanvasElement>> = const { RefCell::new(None) };
     static STATUS: RefCell<Option<js_sys::Function>> = const { RefCell::new(None) };
@@ -38,6 +45,18 @@ pub(crate) fn canvas() -> web_sys::HtmlCanvasElement {
             .expect("browser canvas installed before App")
             .clone()
     })
+}
+
+#[wasm_bindgen(module = "/src/web/screenshot.js")]
+extern "C" {
+    #[wasm_bindgen(js_name = downloadCanvasScreenshot)]
+    fn download_canvas_screenshot(canvas: &web_sys::HtmlCanvasElement);
+}
+
+/// The Web equivalent of the retail screenshot hotkey: download the actual
+/// composed canvas as PNG; the desktop's synchronous PCX readback is separate.
+pub(crate) fn download_screenshot() {
+    download_canvas_screenshot(&canvas());
 }
 
 pub(crate) fn status(message: &str) {
@@ -180,8 +199,11 @@ pub fn initialize() {
     // The page's first status lines come before the engine reads its
     // settings: they follow the browser's languages until then.
     crate::i18n::init(None, None);
-    // Fetched while the player picks the game folder; `fonts_ready` waits.
-    let _ = crate::render::text_engine::web_fonts::preload();
+    // Pool workers share the files imported by the page. Fetch once while
+    // the player picks the game folder; the host awaits fonts_ready().
+    if web_sys::window().is_some() {
+        let _ = fonts_ready();
+    }
     crate::util::file_system::set_persistence_callbacks(
         |path, bytes, modified_ms| {
             WRITE.with(|slot| {
@@ -226,15 +248,46 @@ fn relative_path(name: &str) -> Result<(), JsValue> {
     Ok(())
 }
 
-/// Import user-selected bytes before starting. The engine never fetches retail assets.
+/// Where the retail files are, config.toml's `ra2_dir` (`config_text`).
+const RETAIL_DIRECTORY: &str = "/retail";
+
+/// Open the retail files the next games read, on demand, from the page's
+/// origin private file system. `files` is a JS array of `[name, handle]`
+/// pairs: `name` a relative resource path (e.g. "ra2md.mix",
+/// "Taunts/TAUAM05.WAV"), `handle` an OPFS `FileSystemFileHandle`. Resolves
+/// once every file is open and its size known; rejects with an Error whose
+/// message starts with "in_use:" when a file is held by another page (OPFS
+/// sync access handles are exclusive), else with the browser's error. A
+/// second call (before a start, or after the engine exited) closes the
+/// previous files first. Fails after the engine started. The engine never
+/// fetches retail assets.
 #[wasm_bindgen]
-pub fn import_file(name: &str, bytes: Vec<u8>) -> Result<(), JsValue> {
-    relative_path(name)?;
-    if LIFECYCLE.with(|slot| slot.borrow().started()) {
-        return Err(JsValue::from_str("Reload before replacing game resources"));
+pub fn mount_retail(files: js_sys::Array) -> js_sys::Promise {
+    let error = |error: JsValue| {
+        let message = error.as_string().unwrap_or_default();
+        js_sys::Promise::reject(&js_sys::Error::new(&message).into())
+    };
+    if let Err(refused) = idle("Mount game resources") {
+        return error(refused);
     }
-    crate::util::file_system::import_file(format!("/retail/{name}"), bytes);
-    Ok(())
+    let mut paths = Vec::with_capacity(files.length() as usize);
+    let handles = js_sys::Array::new();
+    for pair in files.iter() {
+        let Some((name, handle)) = pair
+            .dyn_ref::<js_sys::Array>()
+            .and_then(|pair| Some((pair.get(0).as_string()?, pair.get(1))))
+        else {
+            return error(JsValue::from_str("Expected [name, handle] pairs"));
+        };
+        if let Err(refused) = relative_path(&name) {
+            return error(refused);
+        }
+        paths.push(std::path::PathBuf::from(format!(
+            "{RETAIL_DIRECTORY}/{name}"
+        )));
+        handles.push(&handle);
+    }
+    retail_reader::mount(paths, handles)
 }
 
 /// Directory standing in for the desktop launcher's cwd: spawn.ini and the
@@ -333,8 +386,8 @@ struct PendingImport {
 const MAX_IMPORT_BYTES: f64 = 2_147_483_647.0;
 
 /// Begin importing a file in parts, so a large one need not be held whole in
-/// the page as well: `kind` is "retail" (as `import_file`), "spawn" (as
-/// `import_spawn_file`) or "mod:<folder>" (as `import_mod_file`). The engine
+/// the page as well: `kind` is "spawn" (as `import_spawn_file`) or
+/// "mod:<folder>" (as `import_mod_file`). The engine
 /// sets aside `length` bytes at once; `import_part` fills them in order and
 /// the last part stores the file. A new begin drops an unfinished one.
 #[wasm_bindgen]
@@ -344,12 +397,6 @@ pub fn import_begin(kind: &str, name: &str, length: f64) -> Result<(), JsValue> 
         return Err(JsValue::from_str("Expected a file length"));
     }
     let path = match kind {
-        "retail" => {
-            if LIFECYCLE.with(|slot| slot.borrow().started()) {
-                return Err(JsValue::from_str("Reload before replacing game resources"));
-            }
-            format!("/retail/{name}")
-        }
         "spawn" => {
             idle("Import launch files")?;
             format!("{SPAWN_DIRECTORY}/{name}")
@@ -357,13 +404,16 @@ pub fn import_begin(kind: &str, name: &str, length: f64) -> Result<(), JsValue> 
         _ => {
             let folder = kind
                 .strip_prefix("mod:")
-                .ok_or_else(|| JsValue::from_str("Expected retail, spawn or mod:<folder>"))?;
+                .ok_or_else(|| JsValue::from_str("Expected spawn or mod:<folder>"))?;
             mod_folder(folder)?;
             idle("Import mod files")?;
             mod_path(folder, name)
         }
     };
     PENDING.with(|slot| *slot.borrow_mut() = None);
+    if !crate::util::file_system::room_for_shared(length as usize) {
+        return Err(JsValue::from_str("Not enough memory for this file"));
+    }
     let pending = PendingImport {
         path,
         bytes: std::sync::Arc::new_uninit_slice(length as usize),
@@ -510,12 +560,55 @@ pub(crate) fn take_sfx_output() -> Option<crate::audio::sfx::SfxPlayer> {
     SFX.with(|slot| slot.borrow_mut().take())
 }
 
-/// Resolves once the fonts the engine's first text draws with have been
-/// fetched from `pkg/fonts/` (`render::text_engine::web_fonts`); rejects if
-/// one cannot be. Await it before `start_game` or `start_spawn`.
+// The snippet lives in pkg/snippets/<crate>-<hash>/. Resolve beside the
+// bindings even when a launcher serves its own page at another URL.
+#[wasm_bindgen(
+    inline_js = "export async function veraFetchPackageFile(path, revalidate) {
+    const url = new URL(`../../${path}`, import.meta.url);
+    const response = await fetch(url, revalidate ? {cache: 'no-cache'} : undefined);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return new Uint8Array(await response.arrayBuffer());
+}"
+)]
+extern "C" {
+    #[wasm_bindgen(js_name = veraFetchPackageFile)]
+    pub(crate) fn fetch_package_file(path: &str, revalidate: bool) -> js_sys::Promise;
+}
+
+/// Wait for launch resources, including the fonts used for the first draw
+/// and the packaged ice terrain. A missing font rejects the promise. A
+/// missing terrain file affects only a map that requests the ice tiles.
 #[wasm_bindgen]
 pub fn fonts_ready() -> js_sys::Promise {
-    crate::render::text_engine::web_fonts::preload()
+    use crate::assets::ice_pack::{DIRECTORY, FILE_NAMES};
+    use wasm_bindgen_futures::JsFuture;
+    thread_local! {
+        static READY: std::cell::OnceCell<js_sys::Promise> = const { std::cell::OnceCell::new() };
+    }
+    READY.with(|ready| {
+        ready
+            .get_or_init(|| {
+                let fonts = crate::render::text_engine::web_fonts::preload();
+                let terrain = FILE_NAMES.map(|name| {
+                    let path = format!("{DIRECTORY}/{name}");
+                    let response = JsFuture::from(fetch_package_file(&path, true));
+                    (path, response)
+                });
+                wasm_bindgen_futures::future_to_promise(async move {
+                    for (path, response) in terrain {
+                        match response.await {
+                            Ok(data) => crate::util::file_system::import_file(
+                                format!("/{path}"),
+                                data.unchecked_into::<js_sys::Uint8Array>().to_vec(),
+                            ),
+                            Err(error) => log::warn!("Could not fetch packaged {path}: {error:?}"),
+                        }
+                    }
+                    fonts.await
+                })
+            })
+            .clone()
+    })
 }
 
 #[wasm_bindgen]
@@ -571,8 +664,17 @@ fn read_spawn(
         .map_err(|error| JsValue::from_str(&format!("{error:#}")))
 }
 
+/// docs/spawn.md "Version": the same JSON line as desktop `vera20k --version`
+/// (the build's `version` and `build_identity`). It needs no retail files and
+/// no running engine.
+#[wasm_bindgen]
+pub fn version() -> String {
+    serde_json::to_string(&crate::app::spawn_probe::version_report())
+        .expect("a version report serializes")
+}
+
 /// docs/spawn.md "Probe": the same report as desktop `vera20k --probe`, as a
-/// JSON string, from the retail files imported with `import_file` and, when
+/// JSON string, from the retail files mounted with `mount_retail` and, when
 /// `map_name` is given, the launch file imported with `import_spawn_file`.
 /// It needs no running engine: call it before `start_game`/`start_spawn` or
 /// after exit. It loads the rules synchronously (seconds).
@@ -592,44 +694,38 @@ pub fn probe(map_name: Option<String>) -> Result<String, JsValue> {
         None => None,
     };
     let config = crate::util::config::GameConfig::load().map_err(error)?;
-    let personal_rules =
-        crate::app::spawn_probe::existing_personal_rules(config.paths.settings_dir())
-            .map_err(error)?;
+    let profile = crate::app::spawn_probe::existing_profile(config.paths.settings_dir());
+    let personal_rules = crate::app::spawn_probe::existing_personal_rules(&profile);
     let report = crate::app::spawn_probe::probe(
         &config,
         personal_rules,
         crate::app::frontend::startup_options::RetailStartupOptions::default().media_archive_mode,
         map.as_deref(),
         // The mod `set_mod` chose, as config.toml names it on the desktop.
-        crate::app::mods::launch_dir(&config.paths, None),
+        crate::app::mods::launch_mod(&config.paths, None)
+            .map_err(|message| JsValue::from_str(&message))?,
         // The Ares setting the browser's VERA.INI holds, as its start reads it.
-        crate::app::spawn_probe::existing_ares_setting(config.paths.settings_dir()),
+        profile.ares,
+        profile.kratos,
     )
     .map_err(error)?;
     serde_json::to_string(&report).map_err(|error| JsValue::from_str(&error.to_string()))
 }
 
 /// docs/spawn.md "Random maps": the random map a share code (`VR1-…`) or
-/// `.SED` text describes, made from the retail files imported with
-/// `import_file` (never a mod), as `{ report, bytes }`: `report` is the JSON
+/// `.SED` text describes, made from the retail files mounted with
+/// `mount_retail` (never a mod), as `{ report, bytes }`: `report` is the JSON
 /// line desktop `vera20k --generate-map` prints, `bytes` the map file. It
 /// rejects with an Error saying what is wrong. It needs no running engine.
-/// On the threaded package with its pool started it runs on a pool worker
-/// and the page's thread goes on; otherwise it runs here (seconds).
+/// It runs here (seconds), on the threaded package too: only the page's
+/// thread reads the retail files (`retail_reader`).
 #[wasm_bindgen(unchecked_return_type = "Promise<{ report: string; bytes: Uint8Array }>")]
 pub fn generate_map(input: String) -> js_sys::Promise {
     install_config();
-    let generate = move || {
-        let config = crate::util::config::GameConfig::load()?;
-        crate::app::random_map_file::generate_from_game(&config, None, &input)
-    };
-    #[cfg(feature = "wasm-threads")]
-    if sim_worker::pool_started() {
-        return wasm_bindgen_futures::future_to_promise(async move {
-            generated_map(on_pool(move || generate().map_err(|error| format!("{error:#}"))).await)
-        });
-    }
-    match generated_map(generate().map_err(|error| format!("{error:#}"))) {
+    let map = crate::util::config::GameConfig::load()
+        .and_then(|config| crate::app::random_map_file::generate_from_game(&config, None, &input))
+        .map_err(|error| format!("{error:#}"));
+    match generated_map(map) {
         Ok(map) => js_sys::Promise::resolve(&map),
         Err(error) => js_sys::Promise::reject(&error),
     }
@@ -652,42 +748,6 @@ fn generated_map(
     Ok(value.into())
 }
 
-/// Run `work` on the rayon pool and wait for it without blocking this
-/// thread, which traps when it waits on another: check every 20 ms.
-#[cfg(feature = "wasm-threads")]
-async fn on_pool(
-    work: impl FnOnce() -> Result<crate::app::random_map_file::RandomMapFile, String> + Send + 'static,
-) -> Result<crate::app::random_map_file::RandomMapFile, String> {
-    let (sender, receiver) = std::sync::mpsc::channel();
-    rayon::spawn(move || {
-        let _ = sender.send(work());
-    });
-    loop {
-        match receiver.try_recv() {
-            Ok(result) => return result,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                return Err("the map generation stopped".to_owned());
-            }
-            Err(std::sync::mpsc::TryRecvError::Empty) => {}
-        }
-        // A panic traps the worker before its sender drops.
-        if let Some(error) = sim_worker::worker_panic() {
-            return Err(format!("the map generation stopped: {error}"));
-        }
-        let pause = js_sys::Promise::new(&mut |resolve, _| {
-            let waited = web_sys::window().and_then(|window| {
-                window
-                    .set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, 20)
-                    .ok()
-            });
-            if waited.is_none() {
-                let _ = resolve.call0(&JsValue::NULL);
-            }
-        });
-        let _ = wasm_bindgen_futures::JsFuture::from(pause).await;
-    }
-}
-
 fn install_config() {
     crate::util::file_system::import_file("/config.toml", config_text().into_bytes());
 }
@@ -695,7 +755,7 @@ fn install_config() {
 /// The config.toml the next launch reads: the imported game folder, and the
 /// mod `set_mod` chose (its name holds nothing to escape: `mod_folder`).
 fn config_text() -> String {
-    let mut text = String::from("[paths]\nra2_dir = \"/retail\"\n");
+    let mut text = format!("[paths]\nra2_dir = \"{RETAIL_DIRECTORY}\"\n");
     if let Some(folder) = MOD.with(|slot| slot.borrow().clone()) {
         text.push_str(&format!("mod = \"{folder}\"\n"));
     }
@@ -716,6 +776,9 @@ fn run(
     }
     if !crate::render::text_engine::web_fonts::preloads_arrived() {
         return Err(JsValue::from_str("Await fonts_ready() before starting"));
+    }
+    if retail_reader::mounting() {
+        return Err(JsValue::from_str("Await mount_retail() before starting"));
     }
     let event_loop =
         winit::event_loop::EventLoop::new().map_err(|e| JsValue::from_str(&e.to_string()))?;

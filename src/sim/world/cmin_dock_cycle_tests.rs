@@ -10,6 +10,7 @@ use crate::sim::miner::{CargoBale, MinerState, ResourceType};
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::radio::{RadioMessage, RadioResponse, TransmitRecord};
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
 
 const PAD: (u16, u16) = (9, 10);
 
@@ -34,7 +35,7 @@ struct Sample {
 fn step(s: &mut Scene) -> Vec<TransmitRecord> {
     crate::sim::radio::take_transmit_log();
     let overlay = crate::sim::tiberium::test_support::overlay_registry();
-    let grid = s.sim.path_grid_snapshot();
+    let grid = path_grid_snapshot(&s.sim.path_grid);
     s.sim
         .advance_tick(&[], Some(&s.rules), grid.as_deref(), Some(overlay), 67);
     crate::sim::radio::take_transmit_log()
@@ -48,8 +49,8 @@ fn frame(s: &mut Scene) -> Sample {
     Sample {
         cell: (miner.position.rx(), miner.position.ry()),
         mission: miner.mission.current(),
-        contact: miner.radio_contacts.slot(0),
-        tethered: miner.tether.partner().is_some(),
+        contact: miner.seldom.radio_contacts.slot(0),
+        tethered: miner.seldom.tether.partner().is_some(),
         unloading: state.unload_active(),
         facing: miner.body_facing_current(s.sim.session.binary_frame()),
         ore: state
@@ -170,8 +171,11 @@ fn assert_whole_visit(s: &mut Scene, drives: bool) -> Vec<Sample> {
     assert_eq!(end.contact, None);
     assert_ne!(end.mission, MissionId::from_known(MissionType::Unload));
     let refinery = s.sim.substrate.entities.get(s.refinery).unwrap();
-    assert!(refinery.radio_contacts.is_empty(), "the slot is free again");
-    assert_eq!(refinery.tether.partner(), None);
+    assert!(
+        refinery.seldom.radio_contacts.is_empty(),
+        "the slot is free again"
+    );
+    assert_eq!(refinery.seldom.tether.partner(), None);
     samples
 }
 
@@ -226,6 +230,7 @@ fn tethered(s: &Scene, id: u64) -> bool {
         .entities
         .get(id)
         .unwrap()
+        .seldom
         .tether
         .partner()
         .is_some()
@@ -390,7 +395,7 @@ fn selling_the_refinery_mid_unload_hands_the_chrono_miner_to_harvest() {
     // The order stands for this frame's event (`EventClass::Execute`); the
     // frame's own Selling mission does not visit yet.
     let overlay = crate::sim::tiberium::test_support::overlay_registry();
-    let grid = s.sim.path_grid_snapshot();
+    let grid = path_grid_snapshot(&s.sim.path_grid);
     let tick = s.sim.advance_tick(
         &[sale_order],
         Some(&s.rules),
@@ -415,9 +420,9 @@ fn selling_the_refinery_mid_unload_hands_the_chrono_miner_to_harvest() {
     let miner = s.sim.substrate.entities.get(s.miner).unwrap();
     let state = miner.miner.as_ref().unwrap();
     assert!(!state.unload_active(), "RUN_AWAY dropped the latch");
-    assert!(miner.tether.partner().is_some());
+    assert!(miner.seldom.tether.partner().is_some());
     assert_eq!(
-        miner.radio_contacts.slot(0),
+        miner.seldom.radio_contacts.slot(0),
         Some(refinery),
         "RUN_AWAY keeps the contact"
     );
@@ -433,7 +438,11 @@ fn selling_the_refinery_mid_unload_hands_the_chrono_miner_to_harvest() {
     );
     step(&mut s);
     let miner = s.sim.substrate.entities.get(s.miner).unwrap();
-    assert_eq!(miner.tether.partner(), None, "OVER_OUT released the miner");
-    assert_eq!(miner.radio_contacts.slot(0), None);
+    assert_eq!(
+        miner.seldom.tether.partner(),
+        None,
+        "OVER_OUT released the miner"
+    );
+    assert_eq!(miner.seldom.radio_contacts.slot(0), None);
     assert_eq!(miner.miner.as_ref().unwrap().cargo().len(), before);
 }

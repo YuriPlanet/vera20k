@@ -6,9 +6,15 @@
 
 use super::*;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::anim_class::anim_absolute_coord;
+use crate::sim::anim_class::anim_owner_coords;
+use crate::sim::anim_class::destroy_anim;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::house_state::HouseState;
 use crate::sim::rng::SimRng;
+use crate::sim::world::can_undeploy_building_runtime;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::rng_state;
 
 const RULES: &str = "\
 [General]
@@ -199,24 +205,24 @@ fn victims(sim: &Simulation, controller: u64) -> Vec<u64> {
         .unwrap_or_default()
 }
 
-fn voc_sounds(sim: &Simulation) -> Vec<String> {
+fn voc_sounds(rules: &RuleSet, sim: &Simulation) -> Vec<String> {
     sim.sound_events
         .iter()
         .filter_map(|event| match event {
-            SimSoundEvent::VocAt { sound_id, .. } => Some(sound_id.clone()),
+            SimSoundEvent::VocAt { sound_id, .. } => Some(sound_id.name_in(rules).to_string()),
             _ => None,
         })
         .collect()
 }
 
 /// The `VocAt` sounds with the cell each plays at.
-fn voc_cells(sim: &Simulation) -> Vec<(String, u16, u16)> {
+fn voc_cells(rules: &RuleSet, sim: &Simulation) -> Vec<(String, u16, u16)> {
     sim.sound_events
         .iter()
         .filter_map(|event| match event {
             SimSoundEvent::VocAt {
                 sound_id, rx, ry, ..
-            } => Some((sound_id.clone(), *rx, *ry)),
+            } => Some((sound_id.name_in(rules).to_string(), *rx, *ry)),
             _ => None,
         })
         .collect()
@@ -247,7 +253,30 @@ fn native_mirage_ring_tail_uses_current_house_or_campaign_control_flags() {
         let context = row["name"].as_str().unwrap();
         let mut sim = sim(7);
         let target = spawn(&mut sim, &rules, "HTNK", "Americans", 12, 10);
-        sim.attach_control_ring(target, "MINDANIM", &rules);
+        attach_control_ring(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            target,
+            "MINDANIM",
+            &rules,
+        );
         let owner = sim.interner.get("Americans").unwrap();
         let viewer = if input["viewer"] == input["owner"] {
             owner
@@ -270,22 +299,27 @@ fn native_mirage_ring_tail_uses_current_house_or_campaign_control_flags() {
         }
         let tree = sim.interner.intern("TREE01");
         let entity = sim.substrate.entities.get_mut(target).unwrap();
-        let disguise = entity.disguise.as_mut().unwrap();
+        let disguise = entity.seldom.disguise.as_mut().unwrap();
         if input["raw_disguised"] == 1 {
             disguise.acquire(1, Some(tree), None);
         } else {
             disguise.clear_unit();
         }
-        let link = entity.mind_control;
+        let link = entity.seldom.mind_control;
         let ring = link.ring_anim.expect("existing owner attached the ring");
         let runtime = sim.anim(ring).unwrap().runtime().clone();
-        let coord = sim.anim_absolute_coord(ring);
-        let rng = sim.rng_state();
+        let coord = anim_absolute_coord(
+            &sim.substrate.entities,
+            &sim.substrate.anims,
+            sim.resolved_terrain.as_ref(),
+            ring,
+        );
+        let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         // Both input values ensure this is a write, not an accidentally
         // correct constructor default. Native used a nonzero poison byte.
         for initial_hidden in [false, true] {
             sim.substrate.set_anim_hidden(ring, initial_hidden);
-            sim.update_disguise_ring_visibility(target);
+            update_disguise_ring_visibility(&mut sim.substrate, &sim.session, &sim.houses, target);
             assert_eq!(
                 u8::from(sim.anim(ring).unwrap().draw_runtime().hidden),
                 row["hidden_after"].as_u64().unwrap() as u8,
@@ -297,16 +331,30 @@ fn native_mirage_ring_tail_uses_current_house_or_campaign_control_flags() {
                 "{context}: no second animation clock"
             );
             assert_eq!(
-                sim.anim_absolute_coord(ring),
+                anim_absolute_coord(
+                    &sim.substrate.entities,
+                    &sim.substrate.anims,
+                    sim.resolved_terrain.as_ref(),
+                    ring
+                ),
                 coord,
                 "{context}: no relocation"
             );
             assert_eq!(
-                sim.substrate.entities.get(target).unwrap().mind_control,
+                sim.substrate
+                    .entities
+                    .get(target)
+                    .unwrap()
+                    .seldom
+                    .mind_control,
                 link,
                 "{context}: existing ring ownership"
             );
-            assert_eq!(sim.rng_state(), rng, "{context}: no RNG draws");
+            assert_eq!(
+                rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+                rng,
+                "{context}: no RNG draws"
+            );
         }
     }
     assert_eq!(rows.len(), 7);
@@ -321,7 +369,30 @@ fn a_network_disguised_ring_is_hidden_per_viewer_whoever_is_local() {
     let ring_for = |local: &str| {
         let mut sim = sim(7);
         let target = spawn(&mut sim, &rules, "HTNK", "Americans", 12, 10);
-        sim.attach_control_ring(target, "MINDANIM", &rules);
+        attach_control_ring(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            target,
+            "MINDANIM",
+            &rules,
+        );
         sim.session
             .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Lan);
         sim.session
@@ -329,12 +400,13 @@ fn a_network_disguised_ring_is_hidden_per_viewer_whoever_is_local() {
         let tree = sim.interner.intern("TREE01");
         let entity = sim.substrate.entities.get_mut(target).unwrap();
         entity
+            .seldom
             .disguise
             .as_mut()
             .unwrap()
             .acquire(1, Some(tree), None);
-        let ring = entity.mind_control.ring_anim.unwrap();
-        sim.update_disguise_ring_visibility(target);
+        let ring = entity.seldom.mind_control.ring_anim.unwrap();
+        update_disguise_ring_visibility(&mut sim.substrate, &sim.session, &sim.houses, target);
         (sim, ring)
     };
     let (owner_client, ring) = ring_for("Americans");
@@ -363,13 +435,13 @@ fn capture_takes_the_target_and_records_its_house() {
         gi,
         &rules,
         None,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
     fate_draw(&mut replay);
 
     assert_eq!(owner(&sim, gi), "YuriCountry");
     let entity = sim.substrate.entities.get(gi).unwrap();
-    assert_eq!(entity.mind_control.controller(), Some(yuri));
+    assert_eq!(entity.seldom.mind_control.controller(), Some(yuri));
     assert_eq!(entity.health.current(), health);
     let manager = sim
         .substrate
@@ -385,12 +457,22 @@ fn capture_takes_the_target_and_records_its_house() {
         Some(sim.interner.get("Americans").unwrap())
     );
     // The ring is MINDANIM, attached to the captive, 0x8C above it.
-    let ring = entity.mind_control.ring_anim.expect("ring anim");
+    let ring = entity.seldom.mind_control.ring_anim.expect("ring anim");
     let anim = sim.anim(ring).expect("live ring");
     assert_eq!(sim.interner.resolve(anim.type_id()), "MINDANIM");
     assert_eq!(anim.owner_entity(), Some(gi));
     let location = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
-    assert_eq!(sim.anim_absolute_coord(ring).unwrap().z, location.z + 0x8C);
+    assert_eq!(
+        anim_absolute_coord(
+            &sim.substrate.entities,
+            &sim.substrate.anims,
+            sim.resolved_terrain.as_ref(),
+            ring
+        )
+        .unwrap()
+        .z,
+        location.z + 0x8C
+    );
     // Computer house: one RandomRanged(1, 100), and every stock choice hunts.
     assert_eq!(queued_mission(&sim, gi), Some(MissionType::Hunt));
     assert_eq!(sim.scenario_rng.state(), replay.state());
@@ -409,37 +491,114 @@ fn attached_animation_retirement_clears_only_the_matching_control_ring() {
         gi,
         &rules,
         None,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
     let first = sim
         .substrate
         .entities
         .get(gi)
         .unwrap()
+        .seldom
         .mind_control
         .ring_anim
         .unwrap();
-    sim.attach_control_ring(gi, "MINDANIM", &rules);
+    attach_control_ring(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        gi,
+        "MINDANIM",
+        &rules,
+    );
     let current = sim
         .substrate
         .entities
         .get(gi)
         .unwrap()
+        .seldom
         .mind_control
         .ring_anim
         .unwrap();
     assert_ne!(first, current);
-    sim.destroy_anim(first, &rules);
+    destroy_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        first,
+        &rules,
+    );
     let captive = sim.substrate.entities.get(gi).unwrap();
-    assert_eq!(captive.mind_control.ring_anim, Some(current));
+    assert_eq!(captive.seldom.mind_control.ring_anim, Some(current));
     assert!(
         captive.is_parachuted(),
         "the other attached Anim still counts"
     );
-    sim.destroy_anim(current, &rules);
+    destroy_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        current,
+        &rules,
+    );
     let captive = sim.substrate.entities.get(gi).unwrap();
-    assert_eq!(captive.mind_control.ring_anim, None);
-    assert_eq!(captive.mind_control.controller(), Some(yuri));
+    assert_eq!(captive.seldom.mind_control.ring_anim, None);
+    assert_eq!(captive.seldom.mind_control.controller(), Some(yuri));
     assert!(!captive.is_parachuted());
     assert_eq!(victims(&sim, yuri), [gi]);
 }
@@ -472,18 +631,30 @@ fn a_captured_buildings_ring_sits_height_levels_above_its_centre() {
         plant,
         &rules,
         None,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
     let entity = sim.substrate.entities.get(plant).unwrap();
-    let ring = entity.mind_control.ring_anim.expect("ring anim");
+    let ring = entity.seldom.mind_control.ring_anim.expect("ring anim");
     let north_west = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
-    let centre = sim.anim_owner_coords(plant).unwrap();
+    let centre = anim_owner_coords(
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        plant,
+    )
+    .unwrap();
     assert_eq!(
         (centre.x, centre.y),
         (north_west.x + 128, north_west.y + 128),
         "the 2x2 foundation centre"
     );
-    let at = sim.anim_absolute_coord(ring).unwrap();
+    let at = anim_absolute_coord(
+        &sim.substrate.entities,
+        &sim.substrate.anims,
+        sim.resolved_terrain.as_ref(),
+        ring,
+    )
+    .unwrap();
     assert_eq!((at.x, at.y, at.z), (centre.x, centre.y, centre.z + 3 * 104));
     assert_eq!(sim.anim(ring).unwrap().z_adjust(), -1024);
 }
@@ -523,15 +694,15 @@ fn mind_controlling_a_building_announces_its_capture_and_its_release() {
         sim.substrate
             .mission_assign_exact(plant, MissionId::from_known(MissionType::Guard), now);
 
-    assert!(sim.capture_unit(yuri, soldier, &rules, None, effects()));
+    assert!(sim.capture_unit(yuri, soldier, &rules, None, &mut effects()));
     assert_eq!(captures(&sim), [], "a unit's ChangeOwner announces nothing");
 
     // The single link frees the soldier first, silently, then takes the plant.
-    assert!(sim.capture_unit(yuri, plant, &rules, None, effects()));
+    assert!(sim.capture_unit(yuri, plant, &rules, None, &mut effects()));
     let taken = ("Americans".to_string(), "YuriCountry".to_string(), true);
     assert_eq!(captures(&sim), [taken.clone()]);
 
-    assert!(sim.free_unit(yuri, plant, &rules, None, effects()));
+    assert!(sim.free_unit(yuri, plant, &rules, None, &mut effects()));
     let returned = ("YuriCountry".to_string(), "Americans".to_string(), true);
     assert_eq!(captures(&sim), [taken, returned]);
 }
@@ -551,13 +722,14 @@ fn a_single_link_controller_releases_its_victim_first() {
         first,
         &rules,
         None,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
     let ring = sim
         .substrate
         .entities
         .get(first)
         .unwrap()
+        .seldom
         .mind_control
         .ring_anim
         .unwrap();
@@ -569,18 +741,18 @@ fn a_single_link_controller_releases_its_victim_first() {
         second,
         &rules,
         None,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
     fate_draw(&mut replay);
 
     assert_eq!(owner(&sim, first), "Americans");
     let released = sim.substrate.entities.get(first).unwrap();
-    assert!(!released.mind_control.is_mind_controlled());
-    assert!(released.mind_control.ring_anim.is_none());
+    assert!(!released.seldom.mind_control.is_mind_controlled());
+    assert!(released.seldom.mind_control.ring_anim.is_none());
     assert!(sim.anim(ring).is_none_or(|anim| {
         !anim.in_logic_vector() && sim.substrate.pending_delete.contains_object(&ring)
     }));
-    assert_eq!(voc_sounds(&sim), ["MindCleared"]);
+    assert_eq!(voc_sounds(&rules, &sim), ["MindCleared"]);
     assert_eq!(victims(&sim, yuri), [second]);
     assert_eq!(owner(&sim, second), "YuriCountry");
     assert_eq!(sim.scenario_rng.state(), replay.state());
@@ -606,7 +778,7 @@ fn an_infinite_single_link_controller_still_replaces_its_victim() {
             target,
             &rules,
             None,
-            crate::sim::world::FrameEffects::default()
+            &mut crate::sim::world::FrameEffects::default()
         ));
     }
     assert_eq!(victims(&sim, yuri), [second]);
@@ -626,9 +798,36 @@ fn can_capture_gates() {
     let dog = spawn(&mut sim, &rules, "DOG", "Americans", 12, 11);
     let gi = spawn(&mut sim, &rules, "E1", "Americans", 13, 11);
     let tank = spawn(&mut sim, &rules, "HTNK", "Russians", 14, 11);
-    assert!(!sim.can_capture(yuri, own, &rules), "own house");
-    assert!(!sim.can_capture(yuri, dog, &rules), "ImmuneToPsionics");
-    assert!(sim.can_capture(yuri, gi, &rules));
+    assert!(
+        !can_capture(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.session.binary_frame(),
+            yuri,
+            own,
+            &rules
+        ),
+        "own house"
+    );
+    assert!(
+        !can_capture(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.session.binary_frame(),
+            yuri,
+            dog,
+            &rules
+        ),
+        "ImmuneToPsionics"
+    );
+    assert!(can_capture(
+        &sim.substrate.entities,
+        &sim.interner,
+        sim.session.binary_frame(),
+        yuri,
+        gi,
+        &rules
+    ));
     // An ally is not refused: only the controller's own house is.
     sim.house_alliances_mut_for_test()
         .entry("YURICOUNTRY".to_string())
@@ -638,7 +837,17 @@ fn can_capture_gates() {
         .entry("RUSSIANS".to_string())
         .or_default()
         .insert("YURICOUNTRY".to_string());
-    assert!(sim.can_capture(yuri, tank, &rules), "an allied tank");
+    assert!(
+        can_capture(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.session.binary_frame(),
+            yuri,
+            tank,
+            &rules
+        ),
+        "an allied tank"
+    );
 
     crate::sim::superweapon::invulnerability::apply_invulnerability(
         sim.substrate.entities.get_mut(tank).unwrap(),
@@ -646,16 +855,36 @@ fn can_capture_gates() {
         100,
         crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain,
     );
-    assert!(!sim.can_capture(yuri, tank, &rules), "Iron Curtain");
+    assert!(
+        !can_capture(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.session.binary_frame(),
+            yuri,
+            tank,
+            &rules
+        ),
+        "Iron Curtain"
+    );
 
     assert!(sim.capture_unit(
         tower,
         gi,
         &rules,
         None,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
-    assert!(!sim.can_capture(yuri, gi, &rules), "already controlled");
+    assert!(
+        !can_capture(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.session.binary_frame(),
+            yuri,
+            gi,
+            &rules
+        ),
+        "already controlled"
+    );
     // A single-link Yuri with a victim still admits another.
     let other = spawn(&mut sim, &rules, "E1", "Americans", 15, 11);
     assert!(sim.capture_unit(
@@ -663,10 +892,17 @@ fn can_capture_gates() {
         other,
         &rules,
         None,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
     let third = spawn(&mut sim, &rules, "E1", "Americans", 16, 11);
-    assert!(sim.can_capture(yuri, third, &rules));
+    assert!(can_capture(
+        &sim.substrate.entities,
+        &sim.interner,
+        sim.session.binary_frame(),
+        yuri,
+        third,
+        &rules
+    ));
 
     // A finite manager at its limit is full.
     for x in 17..19 {
@@ -676,7 +912,7 @@ fn can_capture_gates() {
             extra,
             &rules,
             None,
-            crate::sim::world::FrameEffects::default()
+            &mut crate::sim::world::FrameEffects::default()
         ));
     }
     let manager = sim
@@ -688,7 +924,17 @@ fn can_capture_gates() {
         .as_ref()
         .unwrap();
     assert!(manager.is_full(manager.count()));
-    assert!(!sim.can_capture(tower, third, &rules), "full");
+    assert!(
+        !can_capture(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.session.binary_frame(),
+            tower,
+            third,
+            &rules
+        ),
+        "full"
+    );
 
     let seller = spawn(&mut sim, &rules, "E1", "Americans", 19, 12);
     let now = sim.session.binary_frame();
@@ -697,7 +943,17 @@ fn can_capture_gates() {
         MissionId::from_known(MissionType::Selling),
         now,
     );
-    assert!(!sim.can_capture(yuri, seller, &rules), "Selling");
+    assert!(
+        !can_capture(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.session.binary_frame(),
+            yuri,
+            seller,
+            &rules
+        ),
+        "Selling"
+    );
 }
 
 /// The controller's death frees every captive, newest node first, before its
@@ -715,14 +971,14 @@ fn the_controllers_death_frees_its_captives_newest_first() {
         human,
         &rules,
         None,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
     assert!(sim.capture_unit(
         mind,
         computer,
         &rules,
         None,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
     let mut replay = sim.scenario_rng.clone();
     sim.sound_events.clear_for_test();
@@ -744,7 +1000,7 @@ fn the_controllers_death_frees_its_captives_newest_first() {
         &rules,
         None,
         &[hit],
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     );
     // Newest first: the computer-house captive's fate draw, then none for the
     // human one.
@@ -757,13 +1013,14 @@ fn the_controllers_death_frees_its_captives_newest_first() {
             .entities
             .get(id)
             .unwrap()
+            .seldom
             .mind_control
             .is_mind_controlled()
     }));
     // Newest node first: the second captive's MindCleared plays first, at
     // its own cell.
     assert_eq!(
-        voc_cells(&sim),
+        voc_cells(&rules, &sim),
         [
             ("MindCleared".to_string(), 12, 12),
             ("MindCleared".to_string(), 12, 10),
@@ -784,12 +1041,12 @@ fn a_captives_death_drops_its_node_silently() {
         gi,
         &rules,
         None,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
     sim.sound_events.clear_for_test();
     sim.uninit_with_rules(gi, &rules);
     assert!(victims(&sim, tower).is_empty());
-    assert!(voc_sounds(&sim).is_empty());
+    assert!(voc_sounds(&rules, &sim).is_empty());
 }
 
 /// Foot UnInit (a crushed or removed controller) frees its captives first.
@@ -804,7 +1061,7 @@ fn a_removed_foot_controller_frees_its_captives() {
         gi,
         &rules,
         None,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
     sim.uninit_with_rules(yuri, &rules);
     assert_eq!(owner(&sim, gi), "Americans");
@@ -813,6 +1070,7 @@ fn a_removed_foot_controller_frees_its_captives() {
             .entities
             .get(gi)
             .unwrap()
+            .seldom
             .mind_control
             .is_mind_controlled()
     );
@@ -832,8 +1090,7 @@ fn a_computer_building_guards_without_a_fate_roll() {
         yuri,
         plant,
         &rules,
-        None,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     );
     let entity = sim.substrate.entities.get(plant).unwrap();
     assert!(
@@ -920,15 +1177,14 @@ fn native_decide_unit_fate_corpus() {
             .map_mut_for_test()
             .insert(russians, power_state);
         let seed = input["seed"].as_u64().unwrap();
-        sim.scenario_rng = SimRng::new(seed);
+        *sim.scenario_rng = SimRng::new(seed);
         assert_ne!(queued_mission(&sim, unit), Some(MissionType::Hunt));
 
         sim.decide_unit_fate(
             yuri,
             unit,
             rules,
-            None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
 
         let events = row["events"].as_array().unwrap();
@@ -954,7 +1210,14 @@ fn native_decide_unit_fate_corpus() {
             continue;
         }
         let health = crate::sim::combat::Health::new(int("health"));
-        let reason = sim.capture_reason(controller_house, health, strength, rules);
+        let reason = capture_reason(
+            &sim.houses,
+            &sim.power_states,
+            controller_house,
+            health,
+            strength,
+            rules,
+        );
         if let Some(table) = events.iter().find_map(|event| event["table"].as_str()) {
             let native = match table {
                 "low_money" => CaptureReason::LowMoney,
@@ -1009,19 +1272,19 @@ fn a_captive_sent_to_a_bio_reactor_does_not_hunt() {
         gi,
         &rules,
         None,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
     fate_draw(&mut replay);
 
     let entity = sim.substrate.entities.get(gi).unwrap();
     assert_eq!(queued_mission(&sim, gi), Some(MissionType::Enter));
-    assert!(entity.building_entry.should_enter_absorber());
+    assert!(entity.seldom.building_entry.should_enter_absorber());
     assert_eq!(
         entity.navigation.nav_com(),
         Some(crate::sim::components::NavTargetRef::object(reactor))
     );
     // The Infantry setter's Enter arm HELLOs the absorber (`0x0051ACD4`).
-    assert_eq!(entity.radio_contacts.slot(0), Some(reactor));
+    assert_eq!(entity.seldom.radio_contacts.slot(0), Some(reactor));
     assert_eq!(sim.scenario_rng.state(), replay.state());
 }
 
@@ -1038,7 +1301,13 @@ fn ai_grinder_choice_preserves_the_seek_and_its_single_decision_draw() {
         let grinder = has_grinder.then(|| spawn(&mut sim, &rules, "BIOR", "YuriCountry", 16, 10));
         let captive = spawn(&mut sim, &rules, kind, "Americans", 12, 10);
         let mut expected_rng = sim.scenario_rng.clone();
-        assert!(sim.capture_unit(controller, captive, &rules, None, FrameEffects::default()));
+        assert!(sim.capture_unit(
+            controller,
+            captive,
+            &rules,
+            None,
+            &mut FrameEffects::default()
+        ));
         fate_draw(&mut expected_rng);
         assert_eq!(sim.scenario_rng.state(), expected_rng.state());
         assert_eq!(
@@ -1154,7 +1423,7 @@ fn native_overload_update_corpus() {
         }
         let location = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
         let location = glam::IVec3::new(location.x, location.y, location.z);
-        sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap());
+        *sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap());
         let native_location = ints(
             &input
                 .get("location")
@@ -1188,7 +1457,7 @@ fn native_overload_update_corpus() {
                 mind,
                 rules,
                 None,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             );
 
             // Event checkpoints record the original manager after Update.
@@ -1242,11 +1511,13 @@ fn native_overload_update_corpus() {
                         sub_y,
                         world_z_leptons,
                         ..
-                    } if sound_id == "MasterMindOverloadVoice" => Some(glam::IVec3::new(
-                        i32::from(*rx) * 256 + sub_x.to_num::<i32>(),
-                        i32::from(*ry) * 256 + sub_y.to_num::<i32>(),
-                        *world_z_leptons,
-                    )),
+                    } if sound_id.name_in(&rules) == "MasterMindOverloadVoice" => {
+                        Some(glam::IVec3::new(
+                            i32::from(*rx) * 256 + sub_x.to_num::<i32>(),
+                            i32::from(*ry) * 256 + sub_y.to_num::<i32>(),
+                            *world_z_leptons,
+                        ))
+                    }
                     _ => None,
                 })
                 .collect();
@@ -1446,7 +1717,7 @@ fn native_joined_overload_preserves_constructor_rng_ids_and_rate_words() {
         let count = input["captives"].as_u64().unwrap();
         let through_techno = input["techno_order"].as_bool() == Some(true);
         let mut world = crate::sim::arena_fixture::rival_arena_with_size(&rules, 1, 64);
-        world.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut world.interner, &rules);
         world.resolve_type_handles(&rules);
         let mind = world
             .spawn_object("MIND", "Americans", 8, 8, 128, &rules)
@@ -1489,15 +1760,14 @@ fn native_joined_overload_preserves_constructor_rng_ids_and_rate_words() {
                 )
             );
         }
-        world.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
+        *world.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
             row["native_cursor_before"].as_u64().unwrap() as u32,
         ));
-        world.main_rng =
-            SimRng::from_native_state_hex_for_test(row["rng_before"]["main"].as_str().unwrap())
-                .into();
-        world.scenario_rng =
+        *world.main_rng =
+            SimRng::from_native_state_hex_for_test(row["rng_before"]["main"].as_str().unwrap());
+        *world.scenario_rng =
             SimRng::from_native_state_hex_for_test(row["rng_before"]["scenario"].as_str().unwrap());
-        world.mapgen_rng =
+        *world.mapgen_rng =
             SimRng::from_native_state_hex_for_test(row["rng_before"]["mapgen"].as_str().unwrap());
         compare_actor(&world, mind, &row["before"]);
         assert_eq!(rng_state(&world), row["rng_before"]);
@@ -1508,12 +1778,12 @@ fn native_joined_overload_preserves_constructor_rng_ids_and_rate_words() {
                 world.object_ai_visit_one(
                     mind,
                     Some(&rules),
-                    crate::sim::world::ObjectAiCtx::default(),
+                    &mut crate::sim::world::ObjectAiCtx::default(),
                 );
             } else {
                 for frame in 0..input["visits"].as_u64().unwrap() as u32 {
                     world.session.set_binary_frame_for_test(frame);
-                    world.capture_manager_update(mind, &rules, None, FrameEffects::default());
+                    world.capture_manager_update(mind, &rules, None, &mut FrameEffects::default());
                 }
             }
         });
@@ -1645,7 +1915,7 @@ fn overload_pip_counter_obeys_finite_and_non_damaging_update_gates() {
             controller,
             &rules,
             None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
         let manager = sim
             .substrate
@@ -1692,7 +1962,7 @@ fn mind_control_state_round_trips_and_is_hashed() {
         gi,
         &rules,
         None,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
     {
         let manager = sim
@@ -1735,8 +2005,8 @@ fn mind_control_state_round_trips_and_is_hashed() {
         (7, true, 5)
     );
     let entity = restored.substrate.entities.get(gi).unwrap();
-    assert_eq!(entity.mind_control.controller(), Some(yuri));
-    assert!(entity.mind_control.ring_anim.is_some());
+    assert_eq!(entity.seldom.mind_control.controller(), Some(yuri));
+    assert!(entity.seldom.mind_control.ring_anim.is_some());
 
     let linked = restored.state_hash();
     restored
@@ -1764,6 +2034,7 @@ fn mind_control_state_round_trips_and_is_hashed() {
         .entities
         .get_mut(gi)
         .unwrap()
+        .seldom
         .mind_control = MindControlLink::default();
     assert_ne!(restored.state_hash(), linked, "the victim link is hashed");
     restored
@@ -1771,6 +2042,7 @@ fn mind_control_state_round_trips_and_is_hashed() {
         .entities
         .get_mut(gi)
         .unwrap()
+        .seldom
         .mind_control = MindControlLink::controlled_by_for_test(yuri);
     let without_ring = restored.state_hash();
     restored
@@ -1823,13 +2095,17 @@ fn an_attack_order_captures_without_damage() {
             .substrate
             .entities
             .get(gi)
-            .is_some_and(|entity| entity.mind_control.is_mind_controlled())
+            .is_some_and(|entity| entity.seldom.mind_control.is_mind_controlled())
         {
             break;
         }
     }
     let captive = sim.substrate.entities.get(gi).unwrap();
-    assert_eq!(captive.mind_control.controller(), Some(mind), "captured");
+    assert_eq!(
+        captive.seldom.mind_control.controller(),
+        Some(mind),
+        "captured"
+    );
     assert_eq!(owner(&sim, gi), "YuriCountry");
     assert_eq!(captive.health.current(), health, "no damage");
     assert!(
@@ -1906,25 +2182,27 @@ fn retail_rules_bind_the_stock_controllers() {
     let mut sim = sim(37);
     let yuri = spawn(&mut sim, &rules, "YURI", "YuriCountry", 10, 10);
     let gi = spawn(&mut sim, &rules, "E1", "Americans", 12, 10);
-    assert!(sim.capture_unit(yuri, gi, &rules, None, FrameEffects::default()));
+    assert!(sim.capture_unit(yuri, gi, &rules, None, &mut FrameEffects::default()));
     let ring = sim
         .substrate
         .entities
         .get(gi)
         .unwrap()
+        .seldom
         .mind_control
         .ring_anim
         .unwrap();
     sim.sound_events.clear_for_test();
     let rng = sim.scenario_rng.native_state_hex();
-    assert!(sim.free_unit(yuri, gi, &rules, None, FrameEffects::default()));
-    assert_eq!(voc_sounds(&sim), ["MindCleared"]);
+    assert!(sim.free_unit(yuri, gi, &rules, None, &mut FrameEffects::default()));
+    assert_eq!(voc_sounds(&rules, &sim), ["MindCleared"]);
     assert_eq!(owner(&sim, gi), "Americans");
     assert!(
         sim.substrate
             .entities
             .get(gi)
             .unwrap()
+            .seldom
             .mind_control
             .ring_anim
             .is_none()
@@ -1951,7 +2229,7 @@ fn a_controlled_mcv_cannot_deploy_and_a_controlled_yard_cannot_repack() {
             free,
             &rules,
             None,
-            crate::sim::world::FrameEffects::default()
+            &mut crate::sim::world::FrameEffects::default()
         ),
         "an MCV deploys here"
     );
@@ -1960,12 +2238,13 @@ fn a_controlled_mcv_cannot_deploy_and_a_controlled_yard_cannot_repack() {
         mcv,
         &rules,
         None,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
     sim.substrate
         .entities
         .get_mut(mcv)
         .unwrap()
+        .seldom
         .mcv_deploy_pending
         .set_for_test(true);
     sim.sound_events.clear_for_test();
@@ -1973,13 +2252,14 @@ fn a_controlled_mcv_cannot_deploy_and_a_controlled_yard_cannot_repack() {
         mcv,
         &rules,
         None,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
     assert!(
         !sim.substrate
             .entities
             .get(mcv)
             .unwrap()
+            .seldom
             .mcv_deploy_pending
             .is_pending(),
         "the refusal clears the pending deploy"
@@ -2009,11 +2289,27 @@ fn a_controlled_mcv_cannot_deploy_and_a_controlled_yard_cannot_repack() {
         stolen,
         &rules,
         None,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
     assert_eq!(owner(&sim, stolen), "Americans");
-    assert!(!sim.can_undeploy_building_runtime(stolen, &rules));
-    assert!(sim.can_undeploy_building_runtime(own, &rules));
+    assert!(!can_undeploy_building_runtime(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        stolen,
+        false,
+        &rules
+    ));
+    assert!(can_undeploy_building_runtime(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        own,
+        false,
+        &rules
+    ));
 }
 
 /// Selling a Psychic Tower frees its captives first: native Selling ends
@@ -2031,7 +2327,7 @@ fn selling_a_psychic_tower_frees_its_captives() {
         tower,
         &rules,
         None,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     );
     assert!(
         sim.substrate
@@ -2048,7 +2344,7 @@ fn selling_a_psychic_tower_frees_its_captives() {
         gi,
         &rules,
         None,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
     sim.sound_events.clear_for_test();
 
@@ -2061,10 +2357,11 @@ fn selling_a_psychic_tower_frees_its_captives() {
             .entities
             .get(gi)
             .unwrap()
+            .seldom
             .mind_control
             .is_mind_controlled()
     );
-    assert_eq!(voc_sounds(&sim), ["MindCleared"]);
+    assert_eq!(voc_sounds(&rules, &sim), ["MindCleared"]);
     let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "sold_tower", 0);
     let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
         .expect("snapshot")
@@ -2094,13 +2391,27 @@ fn a_building_mid_construction_cannot_be_captured() {
             crate::sim::components::BuildingUp::completing_in_ticks(27, 0),
             0,
         );
-    assert!(!sim.can_capture(yuri, plant, &rules));
+    assert!(!can_capture(
+        &sim.substrate.entities,
+        &sim.interner,
+        sim.session.binary_frame(),
+        yuri,
+        plant,
+        &rules
+    ));
     sim.substrate
         .entities
         .get_mut(plant)
         .unwrap()
         .finish_building_construction_for_test();
-    assert!(sim.can_capture(yuri, plant, &rules));
+    assert!(can_capture(
+        &sim.substrate.entities,
+        &sim.interner,
+        sim.session.binary_frame(),
+        yuri,
+        plant,
+        &rules
+    ));
 }
 
 /// ChangeOwner leaves an attack-move alone: only the MegaMission bodies,
@@ -2125,9 +2436,9 @@ fn a_released_captive_resumes_its_attack_move() {
     let yuri = spawn(&mut sim, &rules, "YURI", "YuriCountry", 10, 10);
     let gi = spawn(&mut sim, &rules, "E1", "Americans", 12, 10);
     let captive = sim.substrate.entities.get_mut(gi).unwrap();
-    captive.mega_mission = crate::sim::mission::mega_mission::MegaMission::attack_move(Some(
-        crate::sim::combat::TargetKind::Cell(30, 30),
-    ));
+    captive.seldom.mega_mission = crate::sim::mission::mega_mission::MegaMission::attack_move(
+        Some(crate::sim::combat::TargetKind::Cell(30, 30)),
+    );
     // Its FootClass::AI has cleared Foot+6B3 since the Unlimbo (`0x004DA54E`).
     captive.mission_leaf.set_foot_idle_entry_latch(0);
     assert!(sim.capture_unit(
@@ -2135,10 +2446,10 @@ fn a_released_captive_resumes_its_attack_move() {
         gi,
         &rules,
         None,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
     let captive = sim.substrate.entities.get(gi).unwrap();
-    assert!(captive.mega_mission.is_attack_move());
+    assert!(captive.seldom.mega_mission.is_attack_move());
     assert_eq!(captive.navigation.nav_com(), None);
     assert_eq!(
         captive.mission.effective().known(),
@@ -2157,11 +2468,11 @@ fn a_released_captive_resumes_its_attack_move() {
         gi,
         &rules,
         None,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
     assert_eq!(owner(&sim, gi), "Americans");
     let freed = sim.substrate.entities.get(gi).unwrap();
-    assert!(freed.mega_mission.is_attack_move());
+    assert!(freed.seldom.mega_mission.is_attack_move());
     assert_eq!(freed.navigation.nav_com(), Some(NavTargetRef::cell(30, 30)));
     assert_eq!(freed.mission.effective().known(), Some(MissionType::Move));
 }
@@ -2185,13 +2496,14 @@ fn a_captive_boarding_an_absorber_is_freed_first() {
         gi,
         &rules,
         None,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
     assert_eq!(
         sim.substrate
             .entities
             .get(gi)
             .unwrap()
+            .seldom
             .radio_contacts
             .slot(0),
         Some(reactor)
@@ -2210,16 +2522,16 @@ fn a_captive_boarding_an_absorber_is_freed_first() {
         crate::sim::movement::PerCellReason::Arrival,
         &rules,
         None,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     )
     .unwrap();
 
     let entity = sim.substrate.entities.get(gi).unwrap();
-    assert!(!entity.mind_control.is_mind_controlled());
+    assert!(!entity.seldom.mind_control.is_mind_controlled());
     assert_eq!(owner(&sim, gi), "Americans");
-    assert!(entity.passenger_role.is_inside_transport());
+    assert!(entity.passenger_role().is_inside_transport());
     assert!(victims(&sim, yuri).is_empty());
-    assert_eq!(voc_sounds(&sim), ["MindCleared"]);
+    assert_eq!(voc_sounds(&rules, &sim), ["MindCleared"]);
 }
 
 /// UnitClass::Receive_Radio refuses a controlled passenger (`0x007375F3`)
@@ -2233,7 +2545,20 @@ fn a_unit_transport_refuses_captives_and_their_controllers() {
     let gi = spawn(&mut sim, &rules, "E1", "Americans", 12, 10);
     let own = spawn(&mut sim, &rules, "E1", "YuriCountry", 12, 12);
     let admits = |sim: &Simulation, pax: u64| {
-        crate::sim::passenger::can_enter_transport(sim, &rules, pax, transport)
+        crate::sim::passenger::can_enter_transport(
+            sim.playfield_bounds(),
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.ares_tunnels,
+            &rules,
+            pax,
+            transport,
+        )
     };
     assert!(admits(&sim, own));
     assert!(admits(&sim, yuri));
@@ -2242,7 +2567,7 @@ fn a_unit_transport_refuses_captives_and_their_controllers() {
         gi,
         &rules,
         None,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
     assert!(!admits(&sim, gi), "a captive");
     assert!(!admits(&sim, yuri), "its controller");
@@ -2299,7 +2624,7 @@ fn an_iron_curtained_target_refuses_the_capture_at_fire_time() {
     }
     assert!(dropped, "the Yuri took the order and then dropped it");
     let target = sim.substrate.entities.get(gi).unwrap();
-    assert!(!target.mind_control.is_mind_controlled());
+    assert!(!target.seldom.mind_control.is_mind_controlled());
     assert_eq!(owner(&sim, gi), "Americans");
     assert_eq!(target.health.current(), health);
 }
@@ -2322,7 +2647,7 @@ fn a_killing_overload_frees_the_captives_before_the_sparks() {
             gi,
             &rules,
             None,
-            crate::sim::world::FrameEffects::default()
+            &mut crate::sim::world::FrameEffects::default()
         ));
     }
     // Row one (50 damage) at the first check, on a 50-health Mastermind.
@@ -2337,7 +2662,7 @@ fn a_killing_overload_frees_the_captives_before_the_sparks() {
             mind,
             &rules,
             None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
     }
     let mut replay = sim.scenario_rng.clone();
@@ -2345,7 +2670,7 @@ fn a_killing_overload_frees_the_captives_before_the_sparks() {
         mind,
         &rules,
         None,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     );
     for _ in &captives {
         fate_draw(&mut replay);
@@ -2460,7 +2785,7 @@ fn a_due_ivan_bomb_precedes_the_same_turn_mastermind_overload() {
                     original_owner,
                     "death must restore each captive"
                 );
-                assert!(!actor.mind_control.is_mind_controlled());
+                assert!(!actor.seldom.mind_control.is_mind_controlled());
             }
             assert!(!scene.simulation().bomb_carriers().contains(&mind));
             let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
@@ -2518,10 +2843,31 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
     let controller = spawn(&mut sim, &rules, "MIND", "YuriCountry", 10, 10);
     let first = spawn(&mut sim, &rules, "E1", "Americans", 12, 10);
     let second = spawn(&mut sim, &rules, "HTNK", "Russians", 14, 10);
-    assert!(sim.capture_unit(controller, first, &rules, None, FrameEffects::default()));
-    assert!(sim.capture_unit(controller, second, &rules, None, FrameEffects::default()));
-    let rng = sim.rng_state();
-    let lines = sim.capture_link_coordinates(controller, &rules);
+    assert!(sim.capture_unit(
+        controller,
+        first,
+        &rules,
+        None,
+        &mut FrameEffects::default()
+    ));
+    assert!(sim.capture_unit(
+        controller,
+        second,
+        &rules,
+        None,
+        &mut FrameEffects::default()
+    ));
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
+    let lines = capture_link_coordinates(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        sim.session.binary_frame(),
+        controller,
+        &rules,
+    );
     assert_eq!(lines.len(), 2);
     assert_eq!(
         (
@@ -2534,29 +2880,123 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
     );
     assert!(lines.iter().all(|line| line.owner == house));
     assert_eq!(
-        sim.rng_state(),
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
         rng,
         "read-only coordinates do not draw RNG"
     );
     sim.session.set_binary_frame_for_test(119);
-    assert_eq!(sim.capture_link_coordinates(controller, &rules).len(), 2);
-    let bytes = crate::sim::snapshot::GameSnapshot::save_validated(&sim, 0, 0, "control links", 0);
-    let restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
-        .unwrap()
-        .sim;
     assert_eq!(
-        restored.capture_link_coordinates(controller, &rules),
-        sim.capture_link_coordinates(controller, &rules)
+        capture_link_coordinates(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.session.binary_frame(),
+            controller,
+            &rules
+        )
+        .len(),
+        2
+    );
+    let terrain = crate::map::resolved_terrain::test_grid(
+        32,
+        32,
+        crate::map::resolved_terrain::test_clear_cell,
+    );
+    let mut file_world = sim.clone();
+    *file_world.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    file_world.install_resolved_terrain_for_new_map(terrain.clone());
+    let bytes =
+        crate::sim::snapshot::GameSnapshot::save_validated(&file_world, 0, 0, "control links", 0);
+    let saved = crate::sim::snapshot::GameSnapshot::load(&bytes).unwrap();
+    assert_eq!(
+        capture_link_coordinates(
+            &saved.sim.substrate.entities,
+            &saved.sim.interner,
+            &saved.sim.terrain_objects,
+            saved.sim.resolved_terrain.as_ref(),
+            &saved.sim.shared_cell_dummy,
+            saved.sim.session.binary_frame(),
+            controller,
+            &rules
+        ),
+        capture_link_coordinates(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.session.binary_frame(),
+            controller,
+            &rules
+        )
+    );
+    // An exact checkpoint above preserves the visible line. An ordinary
+    // player load restores the node references and expires its display timer.
+    let (restored, _) = saved
+        .restore_player_world(
+            crate::sim::world::SnapshotProcessState::Live(&sim),
+            &rules,
+            terrain,
+            Default::default(),
+            crate::sim::snapshot::PlayerSaveCells::FixtureBaseline,
+        )
+        .unwrap();
+    assert!(
+        capture_link_coordinates(
+            &restored.substrate.entities,
+            &restored.interner,
+            &restored.terrain_objects,
+            restored.resolved_terrain.as_ref(),
+            &restored.shared_cell_dummy,
+            restored.session.binary_frame(),
+            controller,
+            &rules
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        restored
+            .entities()
+            .get(first)
+            .unwrap()
+            .seldom
+            .mind_control
+            .controller(),
+        Some(controller),
     );
     sim.session.set_binary_frame_for_test(120);
-    assert!(sim.capture_link_coordinates(controller, &rules).is_empty());
+    assert!(
+        capture_link_coordinates(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.session.binary_frame(),
+            controller,
+            &rules
+        )
+        .is_empty()
+    );
     sim.substrate
         .entities
         .get_mut(first)
         .unwrap()
+        .seldom
         .selection
         .set_selected_for_test(true);
-    let selected = sim.capture_link_coordinates(controller, &rules);
+    let selected = capture_link_coordinates(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        sim.session.binary_frame(),
+        controller,
+        &rules,
+    );
     assert_eq!(selected.len(), 1);
     assert_eq!(
         selected[0].from.z, 20,
@@ -2566,13 +3006,58 @@ fn control_link_timer_selection_ports_cleanup_and_snapshot_share_the_manager() {
         .entities
         .get_mut(controller)
         .unwrap()
+        .seldom
         .selection
         .set_selected_for_test(true);
-    assert_eq!(sim.capture_link_coordinates(controller, &rules).len(), 2);
-    sim.free_unit(controller, first, &rules, None, FrameEffects::default());
-    assert_eq!(sim.capture_link_coordinates(controller, &rules).len(), 1);
-    sim.uninit_with_context(second, UninitContext::new(&rules, None));
-    assert!(sim.capture_link_coordinates(controller, &rules).is_empty());
+    assert_eq!(
+        capture_link_coordinates(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.session.binary_frame(),
+            controller,
+            &rules
+        )
+        .len(),
+        2
+    );
+    sim.free_unit(
+        controller,
+        first,
+        &rules,
+        None,
+        &mut FrameEffects::default(),
+    );
+    assert_eq!(
+        capture_link_coordinates(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.session.binary_frame(),
+            controller,
+            &rules
+        )
+        .len(),
+        1
+    );
+    sim.uninit_with_context(second, UninitContext::new(&rules));
+    assert!(
+        capture_link_coordinates(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.session.binary_frame(),
+            controller,
+            &rules
+        )
+        .is_empty()
+    );
 }
 
 /// A retail Yuri Prime's Inviso capture changes an existing building's colour.
@@ -2617,7 +3102,7 @@ fn yuri_prime_building_capture_and_release_request_atlas_refresh() {
         "capture does not rely on another entity spawning"
     );
     let building = sim.entities().get(plant).unwrap();
-    assert_eq!(building.mind_control.controller(), Some(yuri));
+    assert_eq!(building.seldom.mind_control.controller(), Some(yuri));
     assert_eq!(building.building_body_state(), body_before);
     assert_eq!(
         crate::sim::building_art::building_image(building, rules.has_buildup("GAPOWR")),
@@ -2628,7 +3113,7 @@ fn yuri_prime_building_capture_and_release_request_atlas_refresh() {
             .ownership_changed
     );
 
-    sim.free_all_captures(yuri, &rules, None, FrameEffects::default());
+    sim.free_all_captures(yuri, &rules, None, &mut FrameEffects::default());
     assert_eq!(owner(&sim, plant), "Russians");
     assert!(
         sim.advance_tick(&[], Some(&rules), None, None, 67)
@@ -2677,13 +3162,49 @@ fn mind_control_size_limits_finite_capacity_and_release_victim() {
         let first = spawn(&mut sim, &rules, "HTNK", "Americans", 11, 10);
         let second = spawn(&mut sim, &rules, "HTNK", "Americans", 12, 10);
         let gi = spawn(&mut sim, &rules, "E1", "Americans", 13, 10);
-        assert!(sim.capture_unit(tower, first, &rules, None, FrameEffects::default()));
-        assert_eq!(sim.capture_effective_count(tower, &rules), Some(2));
-        assert!(!sim.can_capture(tower, second, &rules), "2 + 2 > 3");
-        assert!(sim.can_capture(tower, gi, &rules), "2 + 1 <= 3");
-        assert!(sim.capture_unit(tower, gi, &rules, None, FrameEffects::default()));
-        assert_eq!(sim.capture_effective_count(tower, &rules), Some(3));
-        assert!(!sim.can_capture(tower, second, &rules), "full at size 3");
+        assert!(sim.capture_unit(tower, first, &rules, None, &mut FrameEffects::default()));
+        assert_eq!(
+            capture_effective_count(&sim.substrate.entities, &sim.interner, tower, &rules),
+            Some(2)
+        );
+        assert!(
+            !can_capture(
+                &sim.substrate.entities,
+                &sim.interner,
+                sim.session.binary_frame(),
+                tower,
+                second,
+                &rules
+            ),
+            "2 + 2 > 3"
+        );
+        assert!(
+            can_capture(
+                &sim.substrate.entities,
+                &sim.interner,
+                sim.session.binary_frame(),
+                tower,
+                gi,
+                &rules
+            ),
+            "2 + 1 <= 3"
+        );
+        assert!(sim.capture_unit(tower, gi, &rules, None, &mut FrameEffects::default()));
+        assert_eq!(
+            capture_effective_count(&sim.substrate.entities, &sim.interner, tower, &rules),
+            Some(3)
+        );
+        assert!(
+            !can_capture(
+                &sim.substrate.entities,
+                &sim.interner,
+                sim.session.binary_frame(),
+                tower,
+                second,
+                &rules
+            ),
+            "full at size 3"
+        );
     }
 
     let release = enhanced_rules(&[
@@ -2701,14 +3222,17 @@ fn mind_control_size_limits_finite_capacity_and_release_victim() {
     let tower = spawn(&mut sim, &rules, "YAPSYT", "YuriCountry", 10, 10);
     let first = spawn(&mut sim, &rules, "HTNK", "Americans", 11, 10);
     let second = spawn(&mut sim, &rules, "HTNK", "Americans", 12, 10);
-    assert!(sim.capture_unit(tower, first, &rules, None, FrameEffects::default()));
-    assert!(sim.capture_unit(tower, second, &release, None, FrameEffects::default()));
+    assert!(sim.capture_unit(tower, first, &rules, None, &mut FrameEffects::default()));
+    assert!(sim.capture_unit(tower, second, &release, None, &mut FrameEffects::default()));
     assert_eq!(
         victims(&sim, tower),
         vec![second],
         "ReleaseVictim frees the oldest node until the size fits"
     );
-    assert_eq!(sim.capture_effective_count(tower, &release), Some(2));
+    assert_eq!(
+        capture_effective_count(&sim.substrate.entities, &sim.interner, tower, &release),
+        Some(2)
+    );
 }
 
 #[cfg(feature = "phobos")]
@@ -2724,11 +3248,21 @@ fn mind_control_ignore_size_true_keeps_node_count() {
         .map(|index| spawn(&mut sim, &rules, "HTNK", "Americans", 11 + index, 10))
         .collect();
     for &tank in &tanks[..3] {
-        assert!(sim.capture_unit(tower, tank, &rules, None, FrameEffects::default()));
+        assert!(sim.capture_unit(tower, tank, &rules, None, &mut FrameEffects::default()));
     }
-    assert_eq!(sim.capture_effective_count(tower, &rules), Some(3));
+    assert_eq!(
+        capture_effective_count(&sim.substrate.entities, &sim.interner, tower, &rules),
+        Some(3)
+    );
     assert!(
-        !sim.can_capture(tower, tanks[3], &rules),
+        !can_capture(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.session.binary_frame(),
+            tower,
+            tanks[3],
+            &rules
+        ),
         "IgnoreSize defaults to yes: the node count fills at 3"
     );
 }
@@ -2747,9 +3281,15 @@ fn multi_mind_control_release_victim_frees_at_node_capacity() {
         .map(|index| spawn(&mut sim, &base, "HTNK", "Americans", 11 + index, 10))
         .collect();
     for &tank in &tanks[..3] {
-        assert!(sim.capture_unit(tower, tank, &base, None, FrameEffects::default()));
+        assert!(sim.capture_unit(tower, tank, &base, None, &mut FrameEffects::default()));
     }
-    assert!(sim.capture_unit(tower, tanks[3], &release, None, FrameEffects::default()));
+    assert!(sim.capture_unit(
+        tower,
+        tanks[3],
+        &release,
+        None,
+        &mut FrameEffects::default()
+    ));
     assert_eq!(
         victims(&sim, tower),
         vec![tanks[1], tanks[2], tanks[3]],
@@ -2775,9 +3315,12 @@ fn mind_control_ignore_size_false_drives_the_overload_count() {
         let mind = spawn(&mut sim, &rules, "MIND", "YuriCountry", 10, 10);
         let first = spawn(&mut sim, &rules, "HTNK", "Americans", 11, 10);
         let second = spawn(&mut sim, &rules, "HTNK", "Americans", 12, 10);
-        assert!(sim.capture_unit(mind, first, &rules, None, FrameEffects::default()));
-        assert!(sim.capture_unit(mind, second, &rules, None, FrameEffects::default()));
-        assert_eq!(sim.capture_effective_count(mind, &rules), Some(4));
+        assert!(sim.capture_unit(mind, first, &rules, None, &mut FrameEffects::default()));
+        assert!(sim.capture_unit(mind, second, &rules, None, &mut FrameEffects::default()));
+        assert_eq!(
+            capture_effective_count(&sim.substrate.entities, &sim.interner, mind, &rules),
+            Some(4)
+        );
         let manager = sim
             .substrate
             .entities
@@ -2797,9 +3340,18 @@ fn mind_control_ignore_size_false_drives_the_overload_count() {
     let mind = spawn(&mut sim, &nodes_only, "MIND", "YuriCountry", 10, 10);
     let first = spawn(&mut sim, &nodes_only, "HTNK", "Americans", 11, 10);
     let second = spawn(&mut sim, &nodes_only, "HTNK", "Americans", 12, 10);
-    assert!(sim.capture_unit(mind, first, &nodes_only, None, FrameEffects::default()));
-    assert!(sim.capture_unit(mind, second, &nodes_only, None, FrameEffects::default()));
-    assert_eq!(sim.capture_effective_count(mind, &nodes_only), Some(2));
+    assert!(sim.capture_unit(mind, first, &nodes_only, None, &mut FrameEffects::default()));
+    assert!(sim.capture_unit(
+        mind,
+        second,
+        &nodes_only,
+        None,
+        &mut FrameEffects::default()
+    ));
+    assert_eq!(
+        capture_effective_count(&sim.substrate.entities, &sim.interner, mind, &nodes_only),
+        Some(2)
+    );
 }
 
 #[cfg(feature = "phobos")]
@@ -2814,25 +3366,27 @@ fn mind_control_range_limit_frees_only_distant_victims() {
         let tower = spawn(&mut sim, &rules, "YAPSYT", "YuriCountry", 5, 5);
         let near = spawn(&mut sim, &rules, "HTNK", "Americans", 6, 5);
         let far = spawn(&mut sim, &rules, "HTNK", "Americans", 20, 20);
-        assert!(sim.capture_unit(tower, near, &rules, None, FrameEffects::default()));
-        assert!(sim.capture_unit(tower, far, &rules, None, FrameEffects::default()));
-        sim.apply_mind_control_range_limit(near, &rules, None, FrameEffects::default());
+        assert!(sim.capture_unit(tower, near, &rules, None, &mut FrameEffects::default()));
+        assert!(sim.capture_unit(tower, far, &rules, None, &mut FrameEffects::default()));
+        sim.apply_mind_control_range_limit(near, &rules, None, &mut FrameEffects::default());
         assert_eq!(
             sim.substrate
                 .entities
                 .get(near)
                 .unwrap()
+                .seldom
                 .mind_control
                 .controller,
             Some(tower),
             "one cell stays inside 1.5 cells"
         );
-        sim.apply_mind_control_range_limit(far, &rules, None, FrameEffects::default());
+        sim.apply_mind_control_range_limit(far, &rules, None, &mut FrameEffects::default());
         assert_eq!(
             sim.substrate
                 .entities
                 .get(far)
                 .unwrap()
+                .seldom
                 .mind_control
                 .controller,
             None,
@@ -2846,13 +3400,14 @@ fn mind_control_range_limit_frees_only_distant_victims() {
     let mut sim = sim(7);
     let tower = spawn(&mut sim, &rules, "YAPSYT", "YuriCountry", 5, 5);
     let far = spawn(&mut sim, &rules, "HTNK", "Americans", 20, 20);
-    assert!(sim.capture_unit(tower, far, &rules, None, FrameEffects::default()));
+    assert!(sim.capture_unit(tower, far, &rules, None, &mut FrameEffects::default()));
     sim.advance_tick(&[], Some(&rules), None, None, 67);
     assert_eq!(
         sim.substrate
             .entities
             .get(far)
             .unwrap()
+            .seldom
             .mind_control
             .controller,
         None,
@@ -2870,8 +3425,17 @@ fn mind_control_link_visibility_uses_type_then_global() {
     let mut sim = sim(7);
     let tower = spawn(&mut sim, &rules, "YAPSYT", "YuriCountry", 10, 10);
     let tank = spawn(&mut sim, &rules, "HTNK", "Americans", 11, 10);
-    assert!(sim.capture_unit(tower, tank, &rules, None, FrameEffects::default()));
-    let links = sim.capture_link_coordinates(tower, &rules);
+    assert!(sim.capture_unit(tower, tank, &rules, None, &mut FrameEffects::default()));
+    let links = capture_link_coordinates(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        sim.session.binary_frame(),
+        tower,
+        &rules,
+    );
     assert_eq!(links.len(), 1);
     assert_eq!(
         links[0].visible_to.bits(),
@@ -2881,8 +3445,17 @@ fn mind_control_link_visibility_uses_type_then_global() {
 
     let yuri = spawn(&mut sim, &rules, "YURI", "YuriCountry", 14, 10);
     let other = spawn(&mut sim, &rules, "HTNK", "Americans", 15, 10);
-    assert!(sim.capture_unit(yuri, other, &rules, None, FrameEffects::default()));
-    let links = sim.capture_link_coordinates(yuri, &rules);
+    assert!(sim.capture_unit(yuri, other, &rules, None, &mut FrameEffects::default()));
+    let links = capture_link_coordinates(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        sim.session.binary_frame(),
+        yuri,
+        &rules,
+    );
     assert_eq!(
         links[0].visible_to,
         crate::rules::phobos_shields::AffectedHouse::ALL,
@@ -2920,12 +3493,13 @@ fn warhead_mind_control_anim_overrides_the_global_ring() {
             payload: crate::sim::projectile::ProjectilePayload::new(1, warhead, None, false),
             reason: crate::sim::projectile::ProjectileDetonationReason::ReachedTarget,
         };
-        sim.mind_control_detonation(detonation, &rules, None, FrameEffects::default());
+        sim.mind_control_detonation(detonation, &rules, None, &mut FrameEffects::default());
         let ring = sim
             .substrate
             .entities
             .get(tank)
             .unwrap()
+            .seldom
             .mind_control
             .ring_anim
             .expect("the warhead override constructs its ring");
@@ -2957,12 +3531,13 @@ fn warhead_mind_control_anim_overrides_the_global_ring() {
         payload: crate::sim::projectile::ProjectilePayload::new(1, warhead, None, false),
         reason: crate::sim::projectile::ProjectileDetonationReason::ReachedTarget,
     };
-    fallback_sim.mind_control_detonation(detonation, &fallback, None, FrameEffects::default());
+    fallback_sim.mind_control_detonation(detonation, &fallback, None, &mut FrameEffects::default());
     let ring = fallback_sim
         .substrate
         .entities
         .get(tank)
         .unwrap()
+        .seldom
         .mind_control
         .ring_anim
         .expect("an unknown override falls back to the global ring");
@@ -2991,10 +3566,11 @@ fn a_captured_selected_unit_of_the_local_player_is_deselected() {
             .entities
             .get_mut(victim)
             .unwrap()
+            .seldom
             .selection
             .select();
-        let effects = crate::sim::world::FrameEffects::default();
-        assert!(sim.capture_unit(yuri, victim, &rules, None, effects));
+        let mut effects = crate::sim::world::FrameEffects::default();
+        assert!(sim.capture_unit(yuri, victim, &rules, None, &mut effects));
         captured.push(victim);
     }
     let selected = |id| {
@@ -3002,6 +3578,7 @@ fn a_captured_selected_unit_of_the_local_player_is_deselected() {
             .entities
             .get(id)
             .unwrap()
+            .seldom
             .selection
             .is_selected()
     };
@@ -3013,4 +3590,81 @@ fn a_captured_selected_unit_of_the_local_player_is_deselected() {
         selected(captured[1]),
         "only the local player's selection changes"
     );
+}
+
+/// Original RA2 stores MindControl.Damage=10 only as an "offensive" flag; link
+/// capacity is always 1 (YR reuses Damage as the link count). RA2 Mode
+/// must build a single-link manager even though the weapon says 10,
+/// and must never honor InfiniteMindControl. YR keeps the weapon-derived value.
+#[test]
+fn ra2_mind_control_capacity_is_one_regardless_of_damage() {
+    let mut rules = rules_from(&RULES.replace("Damage=1\nROF=200", "Damage=10\nROF=200"));
+
+    rules.set_ra2_for_test(true);
+    // YURI (Damage=10, single), MIND (Damage=3, Infinite) and YAPSYT (Damage=3):
+    // all are one finite link on the RA2 profile.
+    for kind in ["YURI", "MIND", "YAPSYT"] {
+        let manager = init_capture_manager(rules.object(kind).unwrap(), &rules).unwrap();
+        assert_eq!(manager.max_control, 1, "{kind}: RA2 capacity is one");
+        assert!(!manager.infinite, "{kind}: RA2 never infinite");
+    }
+
+    rules.set_ra2_for_test(false);
+    let mind = init_capture_manager(rules.object("MIND").unwrap(), &rules).unwrap();
+    assert_eq!(mind.max_control, 3, "YR keeps weapon Damage as capacity");
+    assert!(mind.infinite, "YR keeps InfiniteMindControl");
+    let yuri = init_capture_manager(rules.object("YURI").unwrap(), &rules).unwrap();
+    assert_eq!(yuri.max_control, 10, "YR reads the edited Damage=10");
+}
+
+/// NPatch (NPExt bug-fix changelog item 70, issue #2984): the mind-control
+/// removal sound is audible only to the two involved parties — the
+/// (former) controller and the victim's owner. Native emitted a plain
+/// positional sound, so every player heard it.
+#[test]
+fn npatch_the_mind_clear_sound_names_only_the_involved_parties() {
+    let mut rules = rules();
+    rules.set_npatch_for_test(true);
+    let mut sim = sim(5);
+    let yuri = spawn(&mut sim, &rules, "YURI", "YuriCountry", 10, 10);
+    let victim = spawn(&mut sim, &rules, "E1", "Americans", 12, 10);
+    assert!(sim.capture_unit(
+        yuri,
+        victim,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    sim.sound_events.clear_for_test();
+    assert!(sim.free_unit(
+        yuri,
+        victim,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    let audiences: Vec<Vec<String>> = sim
+        .sound_events
+        .iter()
+        .filter_map(|event| match event {
+            SimSoundEvent::VocAt {
+                audible_to: Some(houses),
+                ..
+            } => Some(
+                houses
+                    .iter()
+                    .map(|house| sim.interner.resolve(*house).to_string())
+                    .collect(),
+            ),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(audiences.len(), 1, "the removal sound carries a filter");
+    assert_eq!(
+        audiences[0].len(),
+        2,
+        "exactly the controller and the victim's owner"
+    );
+    assert!(audiences[0].contains(&"YuriCountry".to_string()));
+    assert!(audiences[0].contains(&"Americans".to_string()));
 }

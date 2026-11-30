@@ -9,11 +9,13 @@ use super::{EntityDamageEvent, ReceiverCallFlags, TargetKind};
 use crate::map::entities::EntityCategory;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::game_entity::ares_cell_spread_items;
 use crate::sim::movement::ground_pose::object_get_coords;
 use crate::sim::projectile::{
     ProjectileCoord, ProjectileDetonation, ProjectileDetonationReason, ProjectilePayload,
     ProjectileTarget,
 };
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// A firer and a Strength-1000 `TARGET` (with `target_ini`), the weapon `GUN`
@@ -36,7 +38,7 @@ fn rules(wh_ini: &str, target_ini: &str, extra: &str) -> RuleSet {
 
 fn scene(rules: &RuleSet) -> (Simulation, u64, u64) {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 0x1C_AA);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let firer = sim
         .spawn_object("FIRER", "Americans", 20, 20, 0, rules)
@@ -144,7 +146,7 @@ fn techno_curtain_scales_by_the_type_modifier() {
         EntityCategory::Unit,
         None,
         101,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     assert_eq!(curtain_left(&sim, target), 151);
 }
@@ -160,7 +162,7 @@ fn permanent_mind_control_captures_and_skips_the_area_damage() {
     shoot(&mut sim, &rules, firer, target, 100);
     let captured = sim.entities().get(target).unwrap();
     assert_eq!(captured.owner(), sim.entities().get(firer).unwrap().owner());
-    assert!(captured.mind_control.permanent());
+    assert!(captured.seldom.mind_control.permanent());
     assert_eq!(captured.health.current(), 1000);
 
     let immune = self::rules("MindControl.Permanent=yes\n", "ImmuneToPsionics=yes\n", "");
@@ -182,9 +184,19 @@ fn disable_weapons_duration_holds_fire_with_rearm() {
     let fire_error = |sim: &Simulation| {
         let actor = sim.entities().get(target).unwrap();
         super::fire_error_world::FireSubject {
-            world: sim,
+            occupancy: &sim.substrate.occupancy,
+            entities: &sim.substrate.entities,
+            voxel_anims: &sim.substrate.voxel_anims,
+            interner: &sim.interner,
+            terrain_objects: &sim.terrain_objects,
+            session: &sim.session,
+            alliances: &sim.house_alliances,
+            active_wave_links: &sim.active_wave_links,
+            houses: &sim.houses,
+            terrain: sim.resolved_terrain.as_ref(),
+            overlays: sim.overlay_grid.as_ref(),
+            power_states: &sim.power_states,
             rules: &rules,
-            overlay_registry: None,
             fog: None,
             firer: actor,
             obj: rules.object("TARGET").unwrap(),
@@ -206,12 +218,13 @@ fn disable_weapons_duration_holds_fire_with_rearm() {
             arg6: false,
         },
     );
-    let _ = sim.commit_direct_damage_receiver(&rules, None, event, FrameEffects::default());
+    let _ = sim.commit_direct_damage_receiver(&rules, None, event, &mut FrameEffects::default());
     assert_eq!(fire_error(&sim), FireError::Rearm);
     let timer = sim
         .entities()
         .get(target)
         .unwrap()
+        .seldom
         .ares
         .ares_disable_weapons;
     assert_eq!(timer.remaining(sim.session.binary_frame() as i32), 40);
@@ -238,13 +251,15 @@ fn sonar_duration_extends_the_sonar_timer() {
                 arg6: false,
             },
         );
-        let _ = sim.commit_direct_damage_receiver(&rules, None, event, FrameEffects::default());
+        let _ =
+            sim.commit_direct_damage_receiver(&rules, None, event, &mut FrameEffects::default());
     };
     let left = |sim: &Simulation| {
         let frame = sim.session.binary_frame() as i32;
         sim.entities()
             .get(target)
             .unwrap()
+            .seldom
             .ares
             .sonar_timer
             .remaining(frame)
@@ -255,6 +270,7 @@ fn sonar_duration_extends_the_sonar_timer() {
         .entities
         .get_mut(target)
         .unwrap()
+        .seldom
         .ares
         .sonar_timer
         .start(sim.session.binary_frame() as i32, 90);
@@ -296,7 +312,7 @@ fn inf_death_anim_replaces_the_table_and_takes_the_invoker_house() {
             arg6: false,
         },
     );
-    let _ = sim.commit_direct_damage_receiver(&rules, None, event, FrameEffects::default());
+    let _ = sim.commit_direct_damage_receiver(&rules, None, event, &mut FrameEffects::default());
     let goo = sim.interner.get("GOO").expect("anim type interned");
     let anims: Vec<_> = sim
         .substrate
@@ -357,7 +373,8 @@ fn inf_death_table_anim_takes_its_make_infantry_owner() {
                 arg6: false,
             },
         );
-        let _ = sim.commit_direct_damage_receiver(&rules, None, event, FrameEffects::default());
+        let _ =
+            sim.commit_direct_damage_receiver(&rules, None, event, &mut FrameEffects::default());
         let flame = sim.interner.get("FLAME").expect("anim type interned");
         let anims: Vec<_> = sim
             .substrate
@@ -392,9 +409,19 @@ fn immune_to_berserk_overrides_the_psychedelic_fire_error() {
         let rules = rules("Psychedelic=yes\n", target_ini, "");
         let (sim, firer, target) = scene(&rules);
         let code = super::fire_error_world::FireSubject {
-            world: &sim,
+            occupancy: &sim.substrate.occupancy,
+            entities: &sim.substrate.entities,
+            voxel_anims: &sim.substrate.voxel_anims,
+            interner: &sim.interner,
+            terrain_objects: &sim.terrain_objects,
+            session: &sim.session,
+            alliances: &sim.house_alliances,
+            active_wave_links: &sim.active_wave_links,
+            houses: &sim.houses,
+            terrain: sim.resolved_terrain.as_ref(),
+            overlays: sim.overlay_grid.as_ref(),
+            power_states: &sim.power_states,
             rules: &rules,
-            overlay_registry: None,
             fog: None,
             firer: sim.entities().get(firer).unwrap(),
             obj: rules.object("FIRER").unwrap(),
@@ -456,7 +483,17 @@ fn cell_spread_items_collect_airborne_foot_objects() {
     // 137 leptons from both: halfway between the cells, 50 up.
     let impact = ProjectileCoord::new(ground.x, ground.y + 128, ground.z + 50);
     assert_eq!(
-        sim.ares_cell_spread_items(impact, 1.0, &rules),
+        ares_cell_spread_items(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            impact,
+            1.0,
+            &rules
+        ),
         vec![flying]
     );
 }

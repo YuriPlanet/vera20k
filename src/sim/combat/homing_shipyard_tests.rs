@@ -5,6 +5,7 @@
 use super::{CombatEmit, TargetKind, build_attacker_snapshot, combat_weapon, world_fire};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::projectile::{ProjectileCoord, ProjectileTarget};
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::{FrameEffects, Simulation};
 
 struct Scene {
@@ -18,7 +19,7 @@ impl Scene {
     fn new(kind: &str) -> Option<Self> {
         let rules = crate::rules::retail_ini_fixture::retail_battle_rules()?.rules;
         let mut world = crate::sim::arena_fixture::rival_arena(&rules, 31);
-        world.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut world.interner, &rules);
         world.resolve_type_handles(&rules);
         let source = world
             .spawn_object("FV", "Americans", 9, 16, 64, &rules)
@@ -29,14 +30,13 @@ impl Scene {
         let target = world
             .spawn_object(kind, "Russians", 16, 16, 0, &rules)
             .unwrap();
-        world.resolved_terrain = terrain;
+        *world.resolved_terrain = terrain;
         world
             .assign_target_represented(
                 source,
                 Some(TargetKind::Entity(target)),
                 &rules,
-                None,
-                FrameEffects::default(),
+                &mut FrameEffects::default(),
             )
             .unwrap();
         Some(Self {
@@ -85,7 +85,7 @@ impl Scene {
             100,
             &mut CombatEmit::default(),
             None,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         )
         .unwrap();
         let bullet = self.world.projectiles.get(id).unwrap();
@@ -98,11 +98,10 @@ impl Scene {
     }
 
     fn visit(&mut self, id: u64) {
+        let session = &mut *self.world.session;
+        session.set_binary_frame_for_test(session.binary_frame() + 1);
         self.world
-            .session
-            .set_binary_frame_for_test(self.world.session.binary_frame() + 1);
-        self.world
-            .visit_combat_tail(id, &self.rules, None, FrameEffects::default());
+            .visit_combat_tail(id, &self.rules, None, &mut FrameEffects::default());
     }
 }
 

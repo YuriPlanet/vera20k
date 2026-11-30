@@ -8,6 +8,7 @@ use serde_json::Value;
 use super::{GattlingState, UnitFireOutcome};
 use crate::rules::gattling_type::GattlingStages;
 use crate::sim::combat::fire_error::FireError;
+use crate::sim::combat::gattling::gattling_stop_sale_loop;
 use crate::sim::rng::SimRng;
 use crate::util::native_x87::NativeF32Bits;
 
@@ -172,8 +173,9 @@ fn original_stage_histories() {
                         i32_of(&call["arg"]),
                         None,
                         |weapon| ty.report(weapon, elite).map(|items| items.len() as i32),
-                        || reached_stops += 1,
-                        || {
+                        &mut (),
+                        |_| reached_stops += 1,
+                        |_| {
                             let draw = rng.next_u32();
                             draws.push(i64::from(draw));
                             draw
@@ -273,8 +275,9 @@ fn original_fault_inputs_play_nothing() {
             1,
             None,
             |weapon| ty.report(weapon, false).map(|items| items.len() as i32),
-            || {},
-            || panic!("no draw without a WeaponType"),
+            &mut (),
+            |_| {},
+            |_| panic!("no draw without a WeaponType"),
         );
         assert!(effects.report.is_none());
         assert!(!state.report_latch());
@@ -383,14 +386,14 @@ fn original_unit_fire_update_rows() {
                 entity.veterancy.set_elite();
             }
         }
-        sim.main_rng = SimRng::new(0x2A61).into();
+        *sim.main_rng = SimRng::new(0x2A61);
         sim.sound_events.clear_for_test();
         let mut probe = SimRng::new(0x2A61);
         sim.unit_fire_update_tail(
             id,
             outcome,
             &rules,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
         let entity = sim.substrate.entities.get(id).unwrap();
         assert_eq!(
@@ -423,7 +426,7 @@ fn original_unit_fire_update_rows() {
             .iter()
             .filter_map(|event| match event {
                 crate::sim::world::SimSoundEvent::GattlingLoop { sound_id, .. } => {
-                    Some(sound_id.clone())
+                    Some(sound_id.name_in(&rules).to_string())
                 }
                 _ => None,
             })
@@ -629,7 +632,7 @@ fn a_gattling_tank_spins_up_while_it_fights() {
             for sound in sounds {
                 match sound {
                     crate::sim::world::SimSoundEvent::GattlingLoop { sound_id, .. } => {
-                        loops.push(sound_id);
+                        loops.push(sound_id.name_in(&spin.rules).to_string());
                     }
                     crate::sim::world::SimSoundEvent::GattlingLoopStop { .. } => {
                         loops.push("stop".to_string());
@@ -722,13 +725,8 @@ fn a_gattling_tank_boards_with_its_spin_reset() {
     let arrival = crate::sim::movement::ground_pose::position_world_coord(
         &spin.sim.substrate.entities.get(hover).unwrap().position,
     );
-    spin.sim.foot_set_location_marked(
-        spin.tank,
-        arrival,
-        &spin.rules,
-        None,
-        crate::sim::world::FrameEffects::default(),
-    );
+    spin.sim
+        .foot_set_location_marked(spin.tank, arrival, &spin.rules, None);
     {
         let tank = spin.sim.substrate.entities.get_mut(spin.tank).unwrap();
         tank.gattling = GattlingState::from_fields(2, 600, true);
@@ -747,7 +745,7 @@ fn a_gattling_tank_boards_with_its_spin_reset() {
             crate::sim::radio::RadioMessage::Hello,
             crate::sim::radio::RadioPayload::default(),
             &spin.rules,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         ),
         crate::sim::radio::RadioResponse::Roger,
     );
@@ -758,11 +756,11 @@ fn a_gattling_tank_boards_with_its_spin_reset() {
             crate::sim::movement::PerCellReason::Arrival,
             &spin.rules,
             None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
     let tank = spin.sim.substrate.entities.get(spin.tank).unwrap();
-    assert!(tank.passenger_role.is_inside_transport());
+    assert!(tank.passenger_role().is_inside_transport());
     assert_eq!((tank.gattling.stage(), tank.gattling.value()), (0, 0));
     assert_eq!(tank.mission.ai_counter(), 0);
     assert!(!tank.gattling.report_latch());
@@ -823,8 +821,9 @@ fn ares_cycle_hook_tests_the_charged_value_and_restarts_a_cyclic_type() {
             1,
             ares_cycle,
             |_| Some(0),
-            || stops += 1,
-            || 0,
+            &mut (),
+            |_| stops += 1,
+            |_| 0,
         );
         let stage_up = effects.stage_up;
         (
@@ -839,4 +838,30 @@ fn ares_cycle_hook_tests_the_charged_value_and_restarts_a_cyclic_type() {
     assert_eq!(charge(45, 0, Some(false)), (1, 55, false, true, 1));
     assert_eq!(charge(150, 2, Some(false)), (2, 150, true, false, 0));
     assert_eq!(charge(150, 2, Some(true)), (0, 0, false, false, 1));
+}
+
+/// NPatch (NPExt item 73, #2970): entering the Selling mission releases the
+/// Report loop immediately instead of waiting for stage 2's limbo.
+#[test]
+fn npatch_sale_stops_a_looping_gattling_report() {
+    let rules = unit_fire_rules(true, true);
+    let mut sim = crate::sim::world::Simulation::new();
+    let id = sim
+        .spawn_object("GTNK", "Americans", 10, 10, 0, &rules)
+        .expect("spawn GTNK");
+    sim.substrate.entities.get_mut(id).unwrap().gattling = GattlingState::from_fields(1, 600, true);
+    gattling_stop_sale_loop(&mut sim.substrate.entities, &mut sim.sound_events, id);
+    assert!(
+        !sim.substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .gattling
+            .report_latched()
+    );
+    assert!(sim.sound_events.iter().any(|event| matches!(
+        event,
+        crate::sim::world::SimSoundEvent::GattlingLoopRelease { owner }
+            if *owner == crate::sim::combat::gattling::gattling_sound_owner(id)
+    )));
 }

@@ -3,6 +3,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::house_state::HouseState;
 use crate::sim::power_system::PowerState;
 use crate::sim::rng::SimRng;
+use crate::sim::world::install_session_admission;
 use serde_json::Value;
 
 fn oracle() -> &'static Value {
@@ -61,7 +62,8 @@ fn suggest_new_object_matches_original_raw_factory_dispatch_table() {
             _ => panic!("unreviewed native jump target {entry:x}"),
         };
         assert_eq!(
-            suggest_new_object(&sim, &rules, owner, rtti, false).map(|object| object.id.as_str()),
+            suggest_new_object(&sim.houses, &rules, owner, rtti, false)
+                .map(|object| object.id.as_str()),
             expected,
             "{row}"
         );
@@ -105,13 +107,77 @@ fn computer_house(game_mode_nonzero: bool) -> (Simulation, InternedId) {
     (sim, owner)
 }
 
+#[test]
+fn managed_ai_base_controls_reservation_and_production_together() {
+    use crate::sim::scenario_session::ScenarioGameMode;
+
+    let campaign = ScenarioGameMode::from_game_mode(0);
+    let skirmish = ScenarioGameMode::from_game_mode(5);
+    let campaign_rules = campaign.stock_rule_policy(None);
+    let rules = rules("");
+    let building = rules.object("PLAIN").unwrap();
+    for (mode, policy, site_admitted, production_mode) in [
+        (campaign, campaign_rules, true, 0),
+        (skirmish, skirmish.stock_rule_policy(None), false, 2),
+        (
+            campaign,
+            campaign_rules.with_uses_managed_ai_base(true),
+            false,
+            2,
+        ),
+        (campaign, campaign_rules.with_uses_ai_economy(true), true, 0),
+    ] {
+        let (mut sim, owner) = computer_house(false);
+        install_session_admission(&mut sim.session, &mut sim.mapgen_rng, mode, None, policy);
+        sim.houses
+            .get_mut(&owner)
+            .unwrap()
+            .economy_mut()
+            .set_credits_for_test(0);
+
+        assert_eq!(
+            reserved_near(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.base_reservations,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &rules,
+                owner,
+                building,
+                (20, 20)
+            ),
+            site_admitted,
+        );
+        economy_state_machine(
+            &sim.interner,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.houses,
+            &sim.power_states,
+            &rules,
+            owner,
+            true,
+        );
+        assert_eq!(sim.houses[&owner].ai_production().mode(), production_mode);
+    }
+}
+
 /// Checks the native draws (stream `Scenario+0x218`, the range) and returns
 /// the stream the port must leave: `sim`'s, advanced by those draws.
 fn expect_draws(sim: &mut Simulation, draws: &[&Value], low: i32, high: i32) -> SimRng {
     if let Some(first) = draws.first() {
-        sim.scenario_rng = SimRng::answering(low, high, int(&first[4]) as i32);
+        *sim.scenario_rng = SimRng::answering(low, high, int(&first[4]) as i32);
     }
-    let mut expected = sim.scenario_rng.clone();
+    let mut expected = (*sim.scenario_rng).clone();
     for draw in draws {
         assert_eq!(
             [int(&draw[1]), int(&draw[2]), int(&draw[3])],
@@ -146,7 +212,9 @@ fn the_production_mode_steps_as_native() {
         house
             .ai_production_mut()
             .set_for_test(int(&row["mode"]) as i32, -1, true);
-        house.tracking_mut().set_for_test(0, &[], (0, 0, 0), &owned);
+        house
+            .tracking_mut_for_test()
+            .set_for_test(0, &[], (0, 0, 0), &owned);
         let mut power_state = PowerState::default();
         power_state.set_total_output_for_test(int(&row["output"]) as i32);
         power_state.set_total_drain_for_test(int(&row["drain"]) as i32);
@@ -267,7 +335,30 @@ fn the_building_choice_handles_nodes_as_native() {
             .collect();
         let expected = expect_draws(&mut sim, &draws, 0, 99);
 
-        choose_building(&mut sim, &rules, owner, None);
+        choose_building(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &mut sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.power_states,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            None,
+        );
 
         let label = row["label"].as_str().unwrap();
         let house = &sim.houses[&owner];
@@ -520,7 +611,7 @@ fn exit_fixture() -> (Simulation, RuleSet, InternedId, u64, u64) {
             0,
             0,
             &rules,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
     (sim, rules, owner, yard, product)
@@ -549,7 +640,7 @@ fn a_computer_yard_places_its_building_on_the_node_cell() {
         yard,
         product,
         None,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     );
 
     assert_eq!(exit, BuildingExit::Placed);
@@ -599,7 +690,7 @@ fn a_computer_yards_building_follows_the_native_computer_route() {
             yard,
             product,
             None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
 
         assert_eq!(exit, BuildingExit::Placed, "{name}");
@@ -621,7 +712,7 @@ fn a_computer_yards_building_follows_the_native_computer_route() {
             sim.object_ai_visit_one(
                 product,
                 Some(&rules),
-                crate::sim::world::ObjectAiCtx::default(),
+                &mut crate::sim::world::ObjectAiCtx::default(),
             );
             let building = sim.substrate.entities.get(product).unwrap();
             if native_route::assert_frame(building, frame, &format!("{name} frame {now}")) {
@@ -645,7 +736,7 @@ fn a_unit_of_the_house_on_the_site_makes_the_yard_try_later() {
             yard,
             product,
             None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
         assert_eq!(exit, BuildingExit::TryLater);
         assert!(
@@ -659,6 +750,29 @@ fn a_unit_of_the_house_on_the_site_makes_the_yard_try_later() {
         assert_eq!(node_state(&sim, owner), [((16, 16), count)]);
     }
     assert!(sim.substrate.entities.get(tank).is_some());
+    let mut retained = sim.clone();
+    install_session_admission(
+        &mut retained.session,
+        &mut retained.mapgen_rng,
+        crate::sim::scenario_session::ScenarioGameMode::Skirmish,
+        None,
+        sim.session
+            .rule_policy()
+            .with_ai_base(crate::rules::rule_policy::AiBasePolicy::RetainAuthoredNodes),
+    );
+    assert_eq!(
+        exit_building(
+            &mut retained,
+            &rules,
+            yard,
+            product,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        ),
+        BuildingExit::TryLater
+    );
+    assert_eq!(node_state(&retained, owner), [((16, 16), 3)]);
+
     // The third failure passes MaximumBuildingPlacementFailures=2: the node
     // goes.
     let exit = exit_building(
@@ -667,7 +781,7 @@ fn a_unit_of_the_house_on_the_site_makes_the_yard_try_later() {
         yard,
         product,
         None,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     );
     assert_eq!(exit, BuildingExit::TryLater);
     assert!(node_state(&sim, owner).is_empty());
@@ -688,7 +802,7 @@ fn an_enemy_on_the_site_fails_the_exit_and_the_node_forgets_its_cell() {
         yard,
         product,
         None,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     );
 
     assert_eq!(exit, BuildingExit::Failed);
@@ -717,7 +831,7 @@ fn a_human_yard_places_nothing() {
         yard,
         product,
         None,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     );
 
     assert_eq!(exit, BuildingExit::Failed);
@@ -734,16 +848,22 @@ fn a_human_yard_places_nothing() {
 
 /// NPSE gives a naval producer its own vehicle choice: `0x4FBDAF -> 0xC2F130`
 /// reads `House+0x16130` while the producing building is `Naval=`, and
-/// `House+0x5650` otherwise. An ordinary build has no naval slot and keeps
-/// reading the war factory's pick.
+/// `House+0x5650` otherwise. A stock game has no naval slot and keeps reading
+/// the war factory's pick. `DisableParallelAIQueues=no` is the NPatch key that
+/// turns the `npatch_switch` on for this fixture.
 #[test]
 fn a_naval_producer_reads_its_own_vehicle_choice() {
     // `FactoryType::for_production_rtti`: 1 and 40 are the unit factory RTTIs.
     let unit_type_rtti = 40;
     let rules = RuleSet::from_ini(&IniFile::from_str(
-        "[BuildingTypes]\n0=B\n[VehicleTypes]\n0=U\n1=SHIP\n[U]\n[SHIP]\nNaval=yes\n",
+        "[BuildingTypes]\n0=B\n[VehicleTypes]\n0=U\n1=SHIP\n[General]\n\
+         DisableParallelAIQueues=no\n[U]\n[SHIP]\nNaval=yes\n",
     ))
     .unwrap();
+    assert!(
+        rules.npatch(),
+        "the fixture's NPatch key turns the switch on"
+    );
     let mut sim = Simulation::with_seed(37);
     let owner = sim.interner.intern("AI");
     let mut house = HouseState::new(owner, 0, None, false, 1000, 10);
@@ -754,21 +874,17 @@ fn a_naval_producer_reads_its_own_vehicle_choice() {
     sim.houses.register(house);
 
     assert_eq!(
-        suggest_new_object(&sim, &rules, owner, unit_type_rtti, false)
+        suggest_new_object(&sim.houses, &rules, owner, unit_type_rtti, false)
             .map(|object| object.id.as_str()),
         Some("U"),
         "a land producer keeps the land channel"
     );
-    let naval = suggest_new_object(&sim, &rules, owner, unit_type_rtti, true)
+    let naval = suggest_new_object(&sim.houses, &rules, owner, unit_type_rtti, true)
         .map(|object| object.id.as_str());
     assert_eq!(
         naval,
-        Some(if crate::rules::NPATCH_ENABLED {
-            "SHIP"
-        } else {
-            "U"
-        }),
-        "only the NPatch build has a naval channel"
+        Some("SHIP"),
+        "the NPatch game's naval producer reads its own channel"
     );
 }
 
@@ -796,7 +912,22 @@ fn ares_power_plants_fall_back_to_the_first_candidate_without_a_draw() {
     let before = sim.scenario_rng.logical_state();
     let radar = rules.object("RADAR").expect("consumer type");
     assert_eq!(
-        super::power_plant_to_splice(&mut sim, &rules, owner, radar),
+        super::power_plant_to_splice(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &sim.houses,
+            &sim.power_states,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            radar
+        ),
         rules.building_type_index("NAAPWR"),
     );
     assert_eq!(sim.scenario_rng.logical_state(), before, "no draw");
@@ -830,7 +961,22 @@ fn phobos_spare_power_puts_a_power_plant_first() {
         );
         let radar = rules.object("RADAR").expect("consumer type");
         assert_eq!(
-            super::power_plant_to_splice(&mut sim, &rules, owner, radar),
+            super::power_plant_to_splice(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.production,
+                &sim.session,
+                &sim.debug_tools,
+                &mut sim.scenario_rng,
+                &sim.houses,
+                &sim.power_states,
+                &sim.trigger_runtime,
+                &sim.ext_modules,
+                &rules,
+                owner,
+                radar
+            ),
             plant.and_then(|name| rules.building_type_index(name)),
             "{ai:?}"
         );
@@ -867,12 +1013,27 @@ fn ares_retail_soviet_computer_draws_between_both_nod_plants() {
     sim.power_states
         .map_mut_for_test()
         .insert(owner, PowerState::default());
-    sim.scenario_rng = SimRng::answering(0, 1, 1);
+    *sim.scenario_rng = SimRng::answering(0, 1, 1);
     let mut expected = sim.scenario_rng.clone();
     expected.next_range_i32_inclusive(0, 1);
     let radar = rules.object("NARADR").expect("retail NARADR");
     assert_eq!(
-        super::power_plant_to_splice(&mut sim, &rules, owner, radar),
+        super::power_plant_to_splice(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &sim.houses,
+            &sim.power_states,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            radar
+        ),
         rules.building_type_index("NANRCT"),
     );
     assert_eq!(

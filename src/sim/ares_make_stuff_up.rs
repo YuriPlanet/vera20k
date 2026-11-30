@@ -15,9 +15,9 @@
 //!   `LogicClass::AI @ 0x0055AFB0`): every 90th frame each InfantryClass row
 //!   ([`Simulation::ares_make_stuff_up_logic`]).
 //!
-//! RESIDUAL: the readers of the written Rules values. The accessors below
-//! answer each value, but no Rust port of their gamemd readers asks them
-//! yet (VeteranRatio,
+//! RESIDUAL: the readers of the written Rules values. The values are saved
+//! and hashed, but no Rust port of their gamemd readers asks for them yet,
+//! and no accessor exists for them (VeteranRatio,
 //! BuildSpeed, BuildupTime, RefundPercent, GrowthRate, Stray, FlightLevel,
 //! the two fall rates, the three crews, HoverHeight, WindDirection,
 //! MaximumQueuedObjects, MaxWaypointPathLength, CruiseHeight, the four
@@ -29,7 +29,12 @@
 //! Ledger: Scenario RNG only, the draws named above. Timers, detaches: none.
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::AnimStore;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
+use crate::sim::rng::SimRng;
 use crate::sim::world::Simulation;
 
 /// The values 100677B0 wrote into RulesClass, as their raw draws.
@@ -81,19 +86,9 @@ pub(crate) struct AresMadeUpRules {
     player_flags: [bool; 3],
 }
 
-/// Which of the four colours 100677B0 rerolls, in its order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
-pub(crate) enum MadeUpColor {
-    LaserTarget,
-    IronCurtain,
-    Berserk,
-    ForceShield,
-}
-
 /// The three crews 100677B0 may replace, in its order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
+#[cfg(test)]
 pub(crate) enum MadeUpCrew {
     Allied,
     Soviet,
@@ -102,7 +97,7 @@ pub(crate) enum MadeUpCrew {
 
 /// The three player flags 100677B0 rerolls, in its order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
+#[cfg(test)]
 pub(crate) enum MadeUpPlayerFlag {
     AutoCrush,
     ReturnFire,
@@ -114,47 +109,21 @@ pub(crate) enum MadeUpPlayerFlag {
 const CREW_IDS: [&str; 3] = ["JOSH", "CAML", "COW"];
 
 /// `(double)draw / 100.0`, exact in binary64 as on the x87 at PC53.
+#[cfg(test)]
 fn hundredths(draw: i32) -> f64 {
     f64::from(draw) / 100.0
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 impl AresMadeUpRules {
     pub(crate) fn veteran_ratio(&self) -> f64 {
         hundredths(self.veteran_ratio)
-    }
-    pub(crate) fn build_speed(&self) -> f64 {
-        hundredths(self.build_speed)
-    }
-    pub(crate) fn buildup_time(&self) -> f64 {
-        hundredths(self.buildup_time)
-    }
-    pub(crate) fn refund_percent(&self) -> f64 {
-        hundredths(self.refund_percent)
-    }
-    /// GrowthRate after its one division by the draw.
-    pub(crate) fn growth_rate(&self, authored: f64) -> f64 {
-        authored / f64::from(self.growth_rate_divisor)
     }
     pub(crate) fn stray(&self) -> i32 {
         self.stray_cells << 8
     }
     pub(crate) fn flight_level(&self) -> i32 {
         self.flight_level
-    }
-    pub(crate) fn parachute_max_fall_rate(&self, authored: i32) -> i32 {
-        if self.fall_rates_flipped {
-            authored.wrapping_neg()
-        } else {
-            authored
-        }
-    }
-    pub(crate) fn no_parachute_max_fall_rate(&self, authored: i32) -> i32 {
-        if self.fall_rates_flipped {
-            authored.wrapping_sub(5)
-        } else {
-            authored
-        }
     }
     /// The replacing InfantryType ID, or `authored`.
     pub(crate) fn crew<'a>(
@@ -164,37 +133,11 @@ impl AresMadeUpRules {
     ) -> Option<&'a str> {
         self.crews[crew as usize].as_deref().or(authored)
     }
-    pub(crate) fn hover_height(&self, authored: i32) -> i32 {
-        authored.wrapping_add(self.hover_height)
-    }
-    pub(crate) fn wind_direction(&self) -> i32 {
-        self.wind_direction
-    }
-    pub(crate) fn maximum_queued_objects(&self, authored: i32) -> i32 {
-        authored.wrapping_add(self.maximum_queued_objects)
-    }
-    pub(crate) fn max_waypoint_path_length(&self, authored: i32) -> i32 {
-        authored.wrapping_add(self.max_waypoint_path_length)
-    }
-    pub(crate) fn cruise_height(&self, authored: i32) -> i32 {
-        authored.wrapping_add(self.cruise_height)
-    }
-    pub(crate) fn color(&self, color: MadeUpColor, authored: i32) -> i32 {
-        authored
-            .wrapping_add(self.colors[color as usize])
-            .clamp(0, 13)
-    }
-    pub(crate) fn pose_dir(&self) -> i32 {
-        self.pose_dir
-    }
     pub(crate) fn deploy_dir(&self) -> i32 {
         self.deploy_dir
     }
     pub(crate) fn gravity(&self, authored: i32) -> i32 {
         authored.wrapping_add(self.gravity)
-    }
-    pub(crate) fn ivan_timed_delay(&self, authored: i32) -> i32 {
-        authored.wrapping_add(self.ivan_timed_delay)
     }
     pub(crate) fn player_flag(&self, flag: MadeUpPlayerFlag) -> bool {
         self.player_flags[flag as usize]
@@ -203,126 +146,130 @@ impl AresMadeUpRules {
 
 impl Simulation {
     /// The Rules values CanMakeStuffUp wrote at scenario start, if it did.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(crate) fn ares_made_up_rules(&self) -> Option<&AresMadeUpRules> {
         self.ares_made_up_rules.as_ref()
     }
+}
 
-    /// INIClass_ReadScenario_ValidateThings 100677B0's CanMakeStuffUp block
-    /// (hook 0x687C16), after its type checks: every draw from Scenario RNG
-    /// in the DLL's order. Fresh scenario load only; a restore keeps the saved
-    /// values.
-    pub(crate) fn ares_make_stuff_up_rules(&mut self, rules: &RuleSet) {
-        if !rules.ares_general().can_make_stuff_up() {
-            return;
-        }
-        let rng = &mut self.scenario_rng;
-        let mut draw = |low: i32, high: i32| rng.next_range_i32_inclusive(low, high);
-        let veteran_ratio = draw(1, 500);
-        let build_speed = draw(1, 350);
-        let buildup_time = draw(1, 50);
-        let refund_percent = draw(1, 900);
-        let growth_rate_divisor = draw(1, 5);
-        let stray_cells = draw(1, 5);
-        let flight_level = draw(900, 2500);
-        let fall_rates_flipped = draw(1, 10) == 3;
-        // InfantryTypeClass::Find for all three, then one roll per found type.
-        let found = CREW_IDS.map(|id| {
-            rules
-                .infantry_ids
-                .iter()
-                .find(|name| name.eq_ignore_ascii_case(id))
-                .cloned()
-        });
-        let crews = found.map(|id| id.filter(|_| draw(0, 4) == 0));
-        let hover_height = draw(-30, 30);
-        let wind_direction = draw(0, 7);
-        let maximum_queued_objects = draw(-5, 5);
-        let max_waypoint_path_length = draw(-5, 5);
-        let cruise_height = draw(-200, 200);
-        let colors = [(); 4].map(|()| draw(-1, 1));
-        let pose_dir = draw(0, 255);
-        let deploy_dir = draw(0, 255);
-        let gravity = draw(-2, 2);
-        let ivan_timed_delay = draw(-150, 150);
-        let player_flags = [(); 3].map(|()| draw(0, 2) == 0);
-        // The log's "Gremlins" table shuffle: RandomRanged(0, n) for n = 52
-        // down to 43 (`0x2a < n` ends the loop).
-        for high in (43..=52).rev() {
-            draw(0, high);
-        }
-        self.ares_made_up_rules = Some(AresMadeUpRules {
-            veteran_ratio,
-            build_speed,
-            buildup_time,
-            refund_percent,
-            growth_rate_divisor,
-            stray_cells,
-            flight_level,
-            fall_rates_flipped,
-            crews,
-            hover_height,
-            wind_direction,
-            maximum_queued_objects,
-            max_waypoint_path_length,
-            cruise_height,
-            colors,
-            pose_dir,
-            deploy_dir,
-            gravity,
-            ivan_timed_delay,
-            player_flags,
-        });
+/// INIClass_ReadScenario_ValidateThings 100677B0's CanMakeStuffUp block
+/// (hook 0x687C16), after its type checks: every draw from Scenario RNG
+/// in the DLL's order. Fresh scenario load only; a restore keeps the saved
+/// values.
+pub(crate) fn ares_make_stuff_up_rules(
+    ares_made_up_rules_slot: &mut Option<crate::sim::ares_make_stuff_up::AresMadeUpRules>,
+    scenario_rng: &mut SimRng,
+    rules: &RuleSet,
+) {
+    if !rules.ares_general().can_make_stuff_up() {
+        return;
     }
+    let rng = &mut *scenario_rng;
+    let mut draw = |low: i32, high: i32| rng.next_range_i32_inclusive(low, high);
+    let veteran_ratio = draw(1, 500);
+    let build_speed = draw(1, 350);
+    let buildup_time = draw(1, 50);
+    let refund_percent = draw(1, 900);
+    let growth_rate_divisor = draw(1, 5);
+    let stray_cells = draw(1, 5);
+    let flight_level = draw(900, 2500);
+    let fall_rates_flipped = draw(1, 10) == 3;
+    // InfantryTypeClass::Find for all three, then one roll per found type.
+    let found = CREW_IDS.map(|id| {
+        rules
+            .infantry_ids
+            .iter()
+            .find(|name| name.eq_ignore_ascii_case(id))
+            .cloned()
+    });
+    let crews = found.map(|id| id.filter(|_| draw(0, 4) == 0));
+    let hover_height = draw(-30, 30);
+    let wind_direction = draw(0, 7);
+    let maximum_queued_objects = draw(-5, 5);
+    let max_waypoint_path_length = draw(-5, 5);
+    let cruise_height = draw(-200, 200);
+    let colors = [(); 4].map(|()| draw(-1, 1));
+    let pose_dir = draw(0, 255);
+    let deploy_dir = draw(0, 255);
+    let gravity = draw(-2, 2);
+    let ivan_timed_delay = draw(-150, 150);
+    let player_flags = [(); 3].map(|()| draw(0, 2) == 0);
+    // The log's "Gremlins" table shuffle: RandomRanged(0, n) for n = 52
+    // down to 43 (`0x2a < n` ends the loop).
+    for high in (43..=52).rev() {
+        draw(0, high);
+    }
+    *ares_made_up_rules_slot = Some(AresMadeUpRules {
+        veteran_ratio,
+        build_speed,
+        buildup_time,
+        refund_percent,
+        growth_rate_divisor,
+        stray_cells,
+        flight_level,
+        fall_rates_flipped,
+        crews,
+        hover_height,
+        wind_direction,
+        maximum_queued_objects,
+        max_waypoint_path_length,
+        cruise_height,
+        colors,
+        pose_dir,
+        deploy_dir,
+        gravity,
+        ivan_timed_delay,
+        player_flags,
+    });
+}
 
-    /// LogicClass_Update_1000 100680F0 (hook 0x55AFB3): on a frame divisible
-    /// by 90, each InfantryClass array row in order. One not falling
-    /// (`+0x8D`) draws `RandomRanged(0, 99)`: below 8 it Panics (vt+0x518,
-    /// Infantry521C10), below 12 it UnPanics (vt+0x51C, Infantry521C40). A
-    /// falling one with a Parachute (`+0x88`) above 415 leptons (GetHeight,
-    /// vt+0x1C8) loses it: the canopy's remaining loops (`+0x195`) and its
-    /// FallRate (`+0x2C`) become 0, and it falls as a bomb (`+0x8F`).
-    pub(crate) fn ares_make_stuff_up_logic(&mut self, rules: &RuleSet) {
-        if !rules.ares_general().can_make_stuff_up() || self.session.binary_frame() % 90 != 0 {
-            return;
+/// LogicClass_Update_1000 100680F0 (hook 0x55AFB3): on a frame divisible
+/// by 90, each InfantryClass array row in order. One not falling
+/// (`+0x8D`) draws `RandomRanged(0, 99)`: below 8 it Panics (vt+0x518,
+/// Infantry521C10), below 12 it UnPanics (vt+0x51C, Infantry521C40). A
+/// falling one with a Parachute (`+0x88`) above 415 leptons (GetHeight,
+/// vt+0x1C8) loses it: the canopy's remaining loops (`+0x195`) and its
+/// FallRate (`+0x2C`) become 0, and it falls as a bomb (`+0x8F`).
+pub(crate) fn ares_make_stuff_up_logic(
+    entities: &mut EntityStore,
+    anims: &mut AnimStore,
+    interner: &StringInterner,
+    rng: &mut SimRng,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    rules: &RuleSet,
+) {
+    if !rules.ares_general().can_make_stuff_up() || binary_frame % 90 != 0 {
+        return;
+    }
+    for index in 0..entities.infantry_registry_len() {
+        let Some(id) = entities.infantry_registry_at(index) else {
+            continue;
+        };
+        let Some(entity) = entities.get(id) else {
+            continue;
+        };
+        if entity.category() != EntityCategory::Infantry {
+            continue;
         }
-        for index in 0..self.substrate.entities.infantry_registry_len() {
-            let Some(id) = self.substrate.entities.infantry_registry_at(index) else {
+        if !entity.is_falling_down() {
+            let roll = rng.next_range_i32_inclusive(0, 99);
+            let Some(object) = interner.object_type(entity.type_ref(), rules) else {
                 continue;
             };
-            let Some(entity) = self.substrate.entities.get(id) else {
-                continue;
-            };
-            if entity.category() != EntityCategory::Infantry {
-                continue;
+            let entity = entities.get_mut(id).expect("same infantry row");
+            if roll < 8 {
+                crate::sim::infantry::apply_panic_force(object, entity);
+            } else if roll < 12 {
+                crate::sim::infantry::apply_unpanic_force(object, entity);
             }
-            if !entity.is_falling_down() {
-                let roll = self.scenario_rng.next_range_i32_inclusive(0, 99);
-                let Some(object) = self.interner.object_type(entity.type_ref(), rules) else {
-                    continue;
-                };
-                let entity = self
-                    .substrate
-                    .entities
-                    .get_mut(id)
-                    .expect("same infantry row");
-                if roll < 8 {
-                    crate::sim::infantry::apply_panic_force(object, entity);
-                } else if roll < 12 {
-                    crate::sim::infantry::apply_unpanic_force(object, entity);
+        } else if let Some(canopy) = entity.parachute_animation() {
+            if crate::sim::movement::air_movement::current_fly_height(entity, terrain) > 415 {
+                if let Some(anim) = anims.get_mut(canopy) {
+                    anim.end_loops();
                 }
-            } else if let Some(canopy) = entity.parachute_animation() {
-                if crate::sim::movement::air_movement::current_fly_height(
-                    entity,
-                    self.resolved_terrain.as_ref(),
-                ) > 415
-                {
-                    if let Some(anim) = self.substrate.anims.get_mut(canopy) {
-                        anim.end_loops();
-                    }
-                    if let Some(entity) = self.substrate.entities.get_mut(id) {
-                        entity.drop_parachute_as_bomb();
-                    }
+                if let Some(entity) = entities.get_mut(id) {
+                    entity.drop_parachute_as_bomb();
                 }
             }
         }
@@ -357,7 +304,7 @@ mod tests {
         let rules = rules("CanMakeStuffUp=yes");
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
         let mut replay = sim.scenario_rng.clone();
-        sim.ares_make_stuff_up_rules(&rules);
+        ares_make_stuff_up_rules(&mut sim.ares_made_up_rules, &mut sim.scenario_rng, &rules);
         let mut ranges = vec![
             (1, 500),
             (1, 350),
@@ -409,7 +356,7 @@ mod tests {
         let hashed = sim.state_hash();
         let saved = sim.ares_made_up_rules.take();
         assert_ne!(sim.state_hash(), hashed, "the written values are hashed");
-        sim.ares_made_up_rules = saved;
+        *sim.ares_made_up_rules = saved;
         let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "STUFF", 0);
         let restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
             .unwrap()
@@ -419,7 +366,11 @@ mod tests {
         // Without the key nothing is drawn.
         let mut off = Simulation::new();
         let before = off.scenario_rng.logical_state();
-        off.ares_make_stuff_up_rules(&self::rules(""));
+        ares_make_stuff_up_rules(
+            &mut off.ares_made_up_rules,
+            &mut off.scenario_rng,
+            &self::rules(""),
+        );
         assert_eq!(off.scenario_rng.logical_state(), before);
         assert!(off.ares_made_up_rules().is_none());
     }
@@ -431,7 +382,7 @@ mod tests {
         let _ares = crate::rules::ares_switch::read_ares_way(true);
         let rules = rules("CanMakeStuffUp=yes");
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
-        sim.intern_rule_type_ids(&rules);
+        crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let soldiers: Vec<u64> = (0..3)
             .map(|i| {
@@ -441,7 +392,15 @@ mod tests {
             .collect();
         sim.session.set_binary_frame_for_test(91);
         let before = sim.scenario_rng.logical_state();
-        sim.ares_make_stuff_up_logic(&rules);
+        ares_make_stuff_up_logic(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.anims,
+            &sim.interner,
+            &mut sim.scenario_rng,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            &rules,
+        );
         assert_eq!(sim.scenario_rng.logical_state(), before);
 
         sim.session.set_binary_frame_for_test(180);
@@ -451,7 +410,15 @@ mod tests {
             .filter_map(|index| sim.substrate.entities.infantry_registry_at(index))
             .map(|id| (id, replay.next_range_i32_inclusive(0, 99)))
             .collect();
-        sim.ares_make_stuff_up_logic(&rules);
+        ares_make_stuff_up_logic(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.anims,
+            &sim.interner,
+            &mut sim.scenario_rng,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            &rules,
+        );
         for (id, roll) in rolls {
             if !soldiers.contains(&id) {
                 continue;

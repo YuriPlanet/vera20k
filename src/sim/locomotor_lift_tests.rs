@@ -6,11 +6,25 @@
 
 use super::LocomotorShotTarget;
 use crate::rules::locomotor_type::LocomotorKind;
+use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::cell_passability_map;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::game_entity::GameEntity;
+use crate::sim::light_sources::rebuild_lighting_sources_after_load;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::pathfinding::PathGrid;
+use crate::sim::trigger_runtime::attach_object_trigger_tag;
+use crate::sim::trigger_runtime::classify_map_triggers;
+use crate::sim::trigger_runtime::initialize_trigger_definitions;
+use crate::sim::trigger_runtime::install_authored_cell_trigger_tags;
+use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::install_fresh_process_main;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::path_grid_snapshot;
+use crate::sim::world::publish_scenario_started;
+use crate::sim::world::reconstruct_cellclass_dummy_for_map_resize;
+use crate::sim::world::retain_process_state_for_load;
 use crate::sim::world::{FrameEffects, Simulation};
 
 fn retail_rules() -> Option<RuleSet> {
@@ -64,11 +78,42 @@ fn magnetron_ground_release_change_house_at_touchdown() {
              [CellTags]\n16017=TRANSFER_TAG\n"
         );
         let map = crate::map::map_file::MapFile::from_bytes(map_text.as_bytes()).unwrap();
-        let teams = TeamAiIniRegistry::from_sources(&IniFile::empty(), &map.ini, true);
-        sim.initialize_trigger_definitions(&map, &teams, None, None, None);
-        sim.install_authored_cell_trigger_tags(&map);
-        sim.attach_object_trigger_tag(tank, Some("TRANSFER_TAG"));
-        sim.classify_map_triggers(&rules);
+        let teams = TeamAiIniRegistry::from_sources(
+            &IniFile::empty(),
+            &map.ini,
+            RulePolicy::stock_multiplayer(),
+        );
+        initialize_trigger_definitions(
+            &sim.session,
+            &mut sim.trigger_runtime,
+            &map,
+            &teams,
+            None,
+            None,
+            None,
+        );
+        install_authored_cell_trigger_tags(
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.resolved_terrain,
+            &mut sim.trigger_runtime,
+            &map,
+        );
+        attach_object_trigger_tag(
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.trigger_runtime,
+            tank,
+            Some("TRANSFER_TAG"),
+        );
+        classify_map_triggers(
+            &sim.interner,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.houses,
+            &mut sim.trigger_runtime,
+            &rules,
+        );
 
         assert_eq!(
             crate::sim::movement::air_movement::current_fly_height(
@@ -107,10 +152,9 @@ fn magnetron_ground_release_change_house_at_touchdown() {
 fn arena(rules: &RuleSet) -> (Simulation, PathGrid) {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 0x1269);
     sim.set_input_delay_ticks(0);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
-    let grid = sim
-        .path_grid_snapshot()
+    let grid = path_grid_snapshot(&sim.path_grid)
         .map(|grid| (*grid).clone())
         .unwrap();
     (sim, grid)
@@ -198,7 +242,7 @@ fn kill(sim: &mut Simulation, rules: &RuleSet, victim: u64, attacker: u64) {
                 },
             ),
         )],
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
 }
 
@@ -314,11 +358,10 @@ fn retail_lifted_destroyer_keeps_its_sensor_circle_until_real_lifecycle_callback
     let origin = (89, 54);
     let at = pull_sensor_ship_across_cell(runtime, magnetron, ship);
     let sim = &runtime.simulation;
-    let current_circle = sim.fog.sensor_circle_cells(at, radius);
+    let current_circle: Vec<_> = sim.fog.sensor_circle_cells(at, radius).collect();
     let old_only = sim
         .fog
         .sensor_circle_cells(origin, radius)
-        .into_iter()
         .find(|cell| !current_circle.contains(cell))
         .unwrap();
     assert!(
@@ -334,7 +377,7 @@ fn retail_lifted_destroyer_keeps_its_sensor_circle_until_real_lifecycle_callback
         player,
         &runtime.resources.rules,
         None,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     assert_eq!(runtime.simulation.fog.sensors_by_house(), &counters);
     // Unit's actual airborne damage/UnInit owns the current-coordinate remove.
@@ -475,12 +518,15 @@ fn retail_controller_death_restores_a_lifted_ships_current_sensor_circle() {
             .unwrap()
             .sensors_sight,
     );
-    let current_circle = runtime.simulation.fog.sensor_circle_cells(at, radius);
+    let current_circle: Vec<_> = runtime
+        .simulation
+        .fog
+        .sensor_circle_cells(at, radius)
+        .collect();
     let old_only = runtime
         .simulation
         .fog
         .sensor_circle_cells(origin, radius)
-        .into_iter()
         .find(|cell| !current_circle.contains(cell))
         .unwrap();
     // No direct owner/lift writes: lethal damage frees the real capture node.
@@ -511,7 +557,7 @@ fn retail_controller_death_restores_a_lifted_ships_current_sensor_circle() {
         freed.lift.source().is_none(),
         "the nested native NULL setter releases the hold"
     );
-    let old_circle = sim.fog.sensor_circle_cells(origin, radius);
+    let old_circle: Vec<_> = sim.fog.sensor_circle_cells(origin, radius).collect();
     let mut landed = false;
     for _ in 0..400 {
         runtime
@@ -531,7 +577,6 @@ fn retail_controller_death_restores_a_lifted_ships_current_sensor_circle() {
             let witness = sim
                 .fog
                 .sensor_circle_cells(center, radius)
-                .into_iter()
                 .find(|cell| current_circle.contains(cell) && !old_circle.contains(cell))
                 .expect("landing and restoration overlap beyond the old radius");
             let index =
@@ -601,6 +646,33 @@ fn retail_magnetron_lift_keeps_the_victims_idle_turret_aim() {
     assert!(checked > 60, "the held tank passes the idle turret dwell");
 }
 
+#[test]
+fn npatch_target_switch_releases_the_held_tank_without_a_beam() {
+    let Some(mut rules) = retail_rules() else {
+        return;
+    };
+    rules.set_npatch_for_test(true);
+    let (mut sim, grid, magnetron, tank) = lift(&rules);
+    let other = spawn(&mut sim, &rules, "MTNK", "Russians", 12, 16);
+    assert_eq!(entity(&sim, magnetron).lift.target(), Some(tank));
+    let wave = sim
+        .active_wave_id(magnetron)
+        .expect("the lifting shot keeps its wave");
+    sim.waves
+        .get_mut(wave)
+        .expect("registered wave")
+        .set_target_ref_for_test(Some(crate::sim::combat::TargetKind::Entity(other)));
+
+    assert!(
+        run_until(&mut sim, &rules, &grid, 60, |sim| {
+            entity(sim, tank).lift.source().is_none()
+        }),
+        "the tank is released when the wave stops tracking it"
+    );
+    let released = entity(&sim, tank);
+    assert_eq!(released.lift.source(), None);
+}
+
 /// Held all the way, the tank reaches the cell beside the Magnetron that the
 /// Jumpjet's `Move_To` found free (`0x0054B275..0x0054B2D9`; the Magnetron's
 /// own cell is taken), is let go there by State 3's arrival (`0x0054C1CB`)
@@ -616,14 +688,17 @@ fn retail_magnetron_pulls_a_tank_beside_itself_and_lets_go() {
 
     assert!(
         run_until(&mut sim, &rules, &grid, 600, |sim| {
-            entity(sim, tank).drop_credit.being_manipulated()
+            entity(sim, tank).seldom.drop_credit.being_manipulated()
         }),
         "the tank arrives and is let go"
     );
     let dropped = entity(&sim, tank);
     assert!(dropped.crash.is_crashing());
-    assert_eq!(dropped.drop_credit.manipulated_by(), Some(magnetron));
-    assert_eq!(dropped.drop_credit.warped_by_house(), Some(americans));
+    assert_eq!(dropped.seldom.drop_credit.manipulated_by(), Some(magnetron));
+    assert_eq!(
+        dropped.seldom.drop_credit.warped_by_house(),
+        Some(americans)
+    );
     assert_eq!(dropped.lift.source(), None);
     let holder = entity(&sim, magnetron);
     assert_eq!(holder.lift.target(), None);
@@ -716,8 +791,11 @@ fn retail_magnetron_lifts_a_docked_aircraft_through_its_attack_order() {
             let ammo = plane.ammo().expect("stock aircraft ammunition");
             fired |= ammo.current() < ammo.max();
             entered |= fired && plane.mission.current().known() == Some(MissionType::Enter);
-            let on_pad = plane.radio_contacts.contains(airfield)
-                && entity(sim, airfield).radio_contacts.contains(aircraft)
+            let on_pad = plane.seldom.radio_contacts.contains(airfield)
+                && entity(sim, airfield)
+                    .seldom
+                    .radio_contacts
+                    .contains(aircraft)
                 && air_movement::current_fly_height(plane, sim.resolved_terrain.as_ref()) == 0;
             if entered
                 && on_pad
@@ -853,17 +931,25 @@ fn retail_magnetron_lifts_a_docked_aircraft_through_its_attack_order() {
                     level: None,
                     is_bridge: true,
                 },
-                &sim.cell_passability_map(),
+                &cell_passability_map(
+                    &sim.substrate.raw_cell_occupation,
+                    sim.zone_grid.as_ref(),
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref()
+                ),
             )
             .admits(),
             "{aircraft_type}: chosen landing cell meets Aircraft State5's Wheel gate"
         );
         assert!(
-            !plane.radio_contacts.contains(airfield),
+            !plane.seldom.radio_contacts.contains(airfield),
             "{aircraft_type}: aircraft leaves pad contact"
         );
         assert!(
-            !entity(sim, airfield).radio_contacts.contains(aircraft),
+            !entity(sim, airfield)
+                .seldom
+                .radio_contacts
+                .contains(aircraft),
             "{aircraft_type}: airfield releases its dock"
         );
 
@@ -895,30 +981,47 @@ fn retail_magnetron_lifts_a_docked_aircraft_through_its_attack_order() {
             (
                 plane.locomotor.clone(),
                 plane.lift,
-                plane.drop_credit,
+                plane.seldom.drop_credit,
                 plane.navigation.nav_com(),
-                plane.radio_contacts.clone(),
+                plane.seldom.radio_contacts.clone(),
                 crate::sim::movement::ground_pose::position_world_coord(&plane.position),
             )
         };
         let saved_state = held_state(&runtime.simulation);
         let saved_holder_lift = entity(&runtime.simulation, magnetron).lift;
-        let saved_pad_contacts = entity(&runtime.simulation, airfield).radio_contacts.clone();
+        let saved_pad_contacts = entity(&runtime.simulation, airfield)
+            .seldom
+            .radio_contacts
+            .clone();
         let saved =
             crate::sim::snapshot::GameSnapshot::save(&runtime.simulation, 0, 0, "held aircraft", 0);
         let mut restored = crate::sim::snapshot::GameSnapshot::load(&saved)
             .expect("held aircraft snapshot")
             .sim;
-        restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(
-            &runtime.simulation,
-        ));
+        retain_process_state_for_load(
+            &mut restored.substrate.raw_cell_occupation,
+            &mut restored.session,
+            &mut restored.main_rng,
+            &mut restored.mapgen_rng,
+            &mut restored.resolved_terrain,
+            &mut restored.shared_cell_dummy,
+            crate::sim::world::SnapshotProcessState::Live(&runtime.simulation),
+        );
         restored.bind_shared_cell_dummy(crate::map::resolved_terrain::SharedCellDummy::fresh());
-        restored.reconstruct_cellclass_dummy_for_map_resize();
+        reconstruct_cellclass_dummy_for_map_resize(
+            &mut restored.substrate.raw_cell_occupation,
+            &mut restored.substrate.base_reservations,
+            restored.resolved_terrain.as_ref(),
+            &restored.shared_cell_dummy,
+            &mut restored.trigger_runtime,
+        );
         restored
             .restore_after_snapshot_load()
             .expect("restore held aircraft owners");
         crate::sim::production::validate_restored_factory_state(
-            &restored,
+            &restored.substrate.entities,
+            &restored.interner,
+            &restored.production,
             &runtime.resources.rules,
         )
         .expect("restore production identities");
@@ -930,20 +1033,33 @@ fn retail_magnetron_lifts_a_docked_aircraft_through_its_attack_order() {
         restored
             .restore_map_authority_after_snapshot_load(
                 &runtime.resources.rules,
-                &runtime.resources.overlay_registry,
+                runtime.resources.rules.overlay_registry(),
                 None,
             )
             .expect("restore retail map authority");
-        restored.intern_rule_type_ids(&runtime.resources.rules);
+        intern_rule_type_ids(&mut restored.interner, &runtime.resources.rules);
         restored.resolve_type_handles(&runtime.resources.rules);
-        restored.rebuild_lighting_sources_after_load(&runtime.resources.rules);
+        rebuild_lighting_sources_after_load(
+            &restored.substrate.entities,
+            &restored.interner,
+            &restored.session,
+            &mut restored.lighting_sources,
+            &runtime.resources.rules,
+        );
         // Commit the same process identities as PreparedLoad: retained tile
         // catalogs may share Main and the live fallback Cell with the map.
-        let live_dummy = runtime.simulation.effective_shared_cell_dummy();
-        live_dummy.adopt_prepared_load_state(&restored.effective_shared_cell_dummy());
+        let live_dummy = effective_shared_cell_dummy(
+            runtime.simulation.resolved_terrain.as_ref(),
+            &runtime.simulation.shared_cell_dummy,
+        );
+        live_dummy.adopt_prepared_load_state(&effective_shared_cell_dummy(
+            restored.resolved_terrain.as_ref(),
+            &restored.shared_cell_dummy,
+        ));
         restored.bind_shared_cell_dummy(live_dummy);
-        restored.install_fresh_process_main(runtime.simulation.main_rng());
-        restored.publish_scenario_started();
+        // No app process cell here: the install writes a stand-in nothing reads.
+        install_fresh_process_main(&restored.main_rng, &crate::sim::rng::MainRng::new(0));
+        publish_scenario_started(&mut restored.session);
         runtime.replace_simulation(restored);
         assert_eq!(
             held_state(&runtime.simulation),
@@ -955,7 +1071,7 @@ fn retail_magnetron_lifts_a_docked_aircraft_through_its_attack_order() {
             saved_holder_lift
         );
         assert_eq!(
-            entity(&runtime.simulation, airfield).radio_contacts,
+            entity(&runtime.simulation, airfield).seldom.radio_contacts,
             saved_pad_contacts
         );
         eprintln!(
@@ -980,9 +1096,9 @@ fn retail_magnetron_lifts_a_docked_aircraft_through_its_attack_order() {
             if !released && plane.lift.source().is_none() {
                 released = true;
                 assert_eq!(entity(sim, magnetron).lift.target(), None);
-                assert!(plane.drop_credit.being_manipulated());
-                assert_eq!(plane.drop_credit.manipulated_by(), Some(magnetron));
-                assert_eq!(plane.drop_credit.warped_by_house(), Some(enemy));
+                assert!(plane.seldom.drop_credit.being_manipulated());
+                assert_eq!(plane.seldom.drop_credit.manipulated_by(), Some(magnetron));
+                assert_eq!(plane.seldom.drop_credit.warped_by_house(), Some(enemy));
                 let active = plane.locomotor.as_ref().unwrap();
                 assert_eq!(active.active_kind(), LocomotorKind::Jumpjet);
                 assert!(active.jumpjet_runtime().unwrap().moving());
@@ -1106,10 +1222,9 @@ fn retail_tank_let_go_over_a_unit_crashes_onto_it() {
             .advance_app_frame(
                 &commands,
                 &rules,
-                None,
                 33,
                 crate::sim::world::TickLane::Ordinary,
-                FrameEffects::default(),
+                &mut FrameEffects::default(),
             )
             .expect("admitted drop frame");
         if !sim.substrate.entities.contains(tank) {
@@ -1293,7 +1408,7 @@ fn retail_drop_after_magnetron_expiry_uses_and_clears_the_falling_source() {
     let damage = entity(&sim, tank).health.current();
     sim.clear_lifecycle_test_events_for_test();
     kill(&mut sim, &rules, magnetron, tank);
-    assert_eq!(entity(&sim, tank).drop_credit.manipulated_by(), None);
+    assert_eq!(entity(&sim, tank).seldom.drop_credit.manipulated_by(), None);
     assert!(run_until(&mut sim, &rules, &grid, 400, |sim| !sim
         .substrate
         .entities
@@ -1330,10 +1445,13 @@ fn retail_tank_let_go_over_clear_ground_lands_and_drives_again() {
             );
         }
         let dropped = entity(&sim, tank);
-        assert!(dropped.drop_credit.being_manipulated(), "death {death}");
+        assert!(
+            dropped.seldom.drop_credit.being_manipulated(),
+            "death {death}"
+        );
         assert_eq!(dropped.lift.source(), None, "death {death}");
         assert_eq!(
-            dropped.drop_credit.manipulated_by(),
+            dropped.seldom.drop_credit.manipulated_by(),
             (!death).then_some(magnetron),
             "an expiring Magnetron leaves no credit (death {death})"
         );
@@ -1346,10 +1464,10 @@ fn retail_tank_let_go_over_clear_ground_lands_and_drives_again() {
         );
         let landed = entity(&sim, tank);
         assert_eq!(landed.health.current(), health, "death {death}");
-        assert!(!landed.crash.is_crashing() && !landed.drop_credit.being_manipulated());
+        assert!(!landed.crash.is_crashing() && !landed.seldom.drop_credit.being_manipulated());
         assert!(!landed.lift.may_end());
-        assert_eq!(landed.drop_credit.manipulated_by(), None);
-        assert_eq!(landed.drop_credit.warped_by_house(), None);
+        assert_eq!(landed.seldom.drop_credit.manipulated_by(), None);
+        assert_eq!(landed.seldom.drop_credit.warped_by_house(), None);
         let locomotor = landed.locomotor.as_ref().unwrap();
         assert_eq!(locomotor.active_kind(), LocomotorKind::Drive);
         assert!(locomotor.piggyback().is_none());
@@ -1379,7 +1497,7 @@ fn retail_tank_killed_in_the_air_is_uninit_at_once() {
             move_away(&mut sim, magnetron);
             assert!(
                 run_until(&mut sim, &rules, &grid, 5, |sim| {
-                    entity(sim, tank).drop_credit.being_manipulated()
+                    entity(sim, tank).seldom.drop_credit.being_manipulated()
                 }),
                 "the move order lets the tank go"
             );
@@ -1395,6 +1513,50 @@ fn retail_tank_killed_in_the_air_is_uninit_at_once() {
             "dropped {dropped}"
         );
     }
+}
+
+#[test]
+fn npatch_lift_uses_the_victims_speed_not_its_jumpjet_speed() {
+    let Some(mut rules) = retail_rules() else {
+        return;
+    };
+    let normal_speed = rules.object("MTNK").unwrap().speed;
+    assert_eq!(
+        rules
+            .object("MTNK")
+            .unwrap()
+            .jumpjet_params
+            .speed
+            .to_num::<i32>(),
+        14
+    );
+    assert_ne!(normal_speed, 14, "MTNK's Speed and the Jumpjet seed differ");
+    rules.set_npatch_for_test(true);
+    let (mut sim, _) = arena(&rules);
+    let magnetron = spawn(&mut sim, &rules, "TELE", "Americans", 10, 16);
+    let tank = spawn(&mut sim, &rules, "MTNK", "Russians", 16, 16);
+    sim.locomotor_detonation(
+        magnetron,
+        LocomotorShotTarget::Object(tank),
+        5000,
+        LocomotorKind::Jumpjet,
+        &crate::rules::jumpjet_params::JumpjetOverride::default(),
+        &rules,
+        None,
+        &mut FrameEffects::default(),
+    );
+    let held = entity(&sim, tank);
+    assert!(held.lift.swap_active());
+    assert_eq!(
+        held.locomotor
+            .as_ref()
+            .unwrap()
+            .jumpjet_runtime()
+            .unwrap()
+            .params()
+            .speed(),
+        normal_speed
+    );
 }
 
 /// The arm's admission (`0x004694CB..0x00469700`): the shot must exceed the
@@ -1420,7 +1582,7 @@ fn retail_locomotor_arm_admission() {
             &crate::rules::jumpjet_params::JumpjetOverride::default(),
             &rules,
             None,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         );
         assert_eq!(entity(&sim, tank).lift.swap_active(), lifted);
         assert_eq!(
@@ -1449,7 +1611,7 @@ fn retail_locomotor_arm_admission() {
             &crate::rules::jumpjet_params::JumpjetOverride::default(),
             &rules,
             None,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         );
     };
     shoot(&mut sim, LocomotorShotTarget::Object(gi));
@@ -1471,7 +1633,7 @@ fn retail_locomotor_arm_admission() {
         released.lift.may_end(),
         "a grounded release lets the lift end"
     );
-    assert!(!released.crash.is_crashing() && !released.drop_credit.being_manipulated());
+    assert!(!released.crash.is_crashing() && !released.seldom.drop_credit.being_manipulated());
 }
 
 /// The lift queues Guard to commence (`0x00710386`) after leaving the team,
@@ -1500,7 +1662,7 @@ fn retail_lifted_team_member_commences_guard_at_once() {
         &crate::rules::jumpjet_params::JumpjetOverride::default(),
         &rules,
         None,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     let lifted = entity(&sim, tank);
     assert!(lifted.lift.swap_active());
@@ -1538,7 +1700,7 @@ fn retail_magnetron_admission_reads_fractional_type_size() {
             &crate::rules::jumpjet_params::JumpjetOverride::default(),
             rules,
             None,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         );
         assert_eq!(
             entity(&sim, tank).lift.swap_active(),
@@ -1574,7 +1736,7 @@ fn lift_links_and_drop_credit_are_saved_and_hashed() {
         .unwrap();
     let house = sim.interner.get("Americans").unwrap();
     // A load restarts the Scenario stream from Seed0; put the source there too.
-    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     type Write = fn(&mut GameEntity, u64, crate::sim::intern::InternedId);
     let writes: [(u64, Write); 6] = [
         (magnetron, |entity, other, _| {
@@ -1585,13 +1747,22 @@ fn lift_links_and_drop_credit_are_saved_and_hashed() {
         }),
         (tank, |entity, _, _| entity.lift.set_may_end_for_test(true)),
         (tank, |entity, _, _| {
-            entity.drop_credit.set_being_manipulated_for_test(true)
+            entity
+                .seldom
+                .drop_credit
+                .set_being_manipulated_for_test(true)
         }),
         (tank, |entity, other, _| {
-            entity.drop_credit.set_manipulated_by_for_test(Some(other))
+            entity
+                .seldom
+                .drop_credit
+                .set_manipulated_by_for_test(Some(other))
         }),
         (tank, |entity, _, house| {
-            entity.drop_credit.set_warped_by_house_for_test(Some(house))
+            entity
+                .seldom
+                .drop_credit
+                .set_warped_by_house_for_test(Some(house))
         }),
     ];
     for (id, write) in writes {
@@ -1608,9 +1779,9 @@ fn lift_links_and_drop_credit_are_saved_and_hashed() {
     assert_eq!(loaded.state_hash(), sim.state_hash());
     let held = entity(&loaded, tank);
     assert_eq!(held.lift.source(), Some(magnetron));
-    assert!(held.lift.may_end() && held.drop_credit.being_manipulated());
-    assert_eq!(held.drop_credit.manipulated_by(), Some(magnetron));
-    assert_eq!(held.drop_credit.warped_by_house(), Some(house));
+    assert!(held.lift.may_end() && held.seldom.drop_credit.being_manipulated());
+    assert_eq!(held.seldom.drop_credit.manipulated_by(), Some(magnetron));
+    assert_eq!(held.seldom.drop_credit.warped_by_house(), Some(house));
     assert_eq!(entity(&loaded, magnetron).lift.target(), Some(tank));
 }
 
@@ -1645,7 +1816,7 @@ fn warhead_jumpjet_overrides_apply_to_the_installed_locomotor() {
             &warhead.jumpjet_override,
             &rules,
             None,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         );
         let params = entity(&sim, tank)
             .locomotor
@@ -1678,7 +1849,6 @@ fn warhead_jumpjet_overrides_apply_to_the_installed_locomotor() {
     assert_eq!(inherited.height(), 500);
     assert_eq!(inherited.deviation(), 40);
     assert!(!inherited.no_wobbles());
-
 }
 
 /// The production attack path hands the fired warhead's Phobos `Jumpjet*`

@@ -58,15 +58,9 @@ fn cell_anim() -> (
     sim.install_resolved_terrain_for_new_map(terrain.clone());
     *sim.overlay_grid_mut_for_test() = Some(crate::sim::overlay_grid::OverlayGrid::new(40, 40));
     assert_eq!(
-        crate::sim::crates::place_scenario_start_crates(
-            &mut sim,
-            &rules,
-            &registry,
-            1,
-            crate::sim::world::FrameEffects::default(),
-        )
-        .unwrap()
-        .visible,
+        crate::sim::crates::place_scenario_start_crates(&mut sim, &rules, &registry, 1)
+            .unwrap()
+            .visible,
         1
     );
     let events = sim.lighting_sources().pending().to_vec();
@@ -186,7 +180,8 @@ fn save_projects_pending_anim_reads_without_consuming_live_history() {
         None,
         None,
         None,
-    );
+    )
+    .unwrap();
     let mut snapshot =
         GameSnapshot::load_validated(&bytes, 1, 2, sim.session().map_name()).unwrap();
     let anim_intensities = std::mem::take(&mut snapshot.anim_intensities);

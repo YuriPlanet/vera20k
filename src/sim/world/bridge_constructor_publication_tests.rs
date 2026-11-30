@@ -2,6 +2,11 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::world::cell_content::cell_overlay;
+use crate::sim::world::object_entry::foot_can_enter;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use serde_json::{Value, json};
 
 fn fixture() -> (
@@ -35,11 +40,21 @@ fn fixture_with_rules(
     let registry = crate::rules::overlay_types::OverlayTypeRegistry::from_ini(&ini, None);
     let terrain = crate::map::resolved_terrain::bridge_constructor_terrain();
     let mut sim = Simulation::with_seed(31);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
-    sim.install_resolved_terrain_for_new_map(terrain);
-    sim.overlay_grid = Some(OverlayGrid::new(33, 33));
-    sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(1000));
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        terrain,
+    );
+    *sim.overlay_grid = Some(OverlayGrid::new(33, 33));
+    *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(1000));
     (sim, rules, registry)
 }
 
@@ -75,7 +90,7 @@ fn live_bridge_constructor_matches_original_and_drains_at_admitted_tick() {
     let original_cases = corpus["cases"].as_array().unwrap();
     assert_eq!(original_cases.len(), 36);
     for original in original_cases {
-        let (mut sim, rules, registry) = fixture();
+        let (mut sim, rules, _registry) = fixture();
         match original["kind"].as_str().unwrap() {
             "terrain" => {
                 sim.terrain_objects
@@ -107,7 +122,6 @@ fn live_bridge_constructor_matches_original_and_drains_at_admitted_tick() {
             frame_effects: crate::sim::world::FrameEffects::default(),
             sim: &mut sim,
             rules: &rules,
-            registry: Some(&registry),
             collapsed: false,
         };
         let handle = host
@@ -168,6 +182,42 @@ fn live_bridge_constructor_matches_original_and_drains_at_admitted_tick() {
 }
 
 #[test]
+fn live_bridge_constructor_restores_raised_deck_on_steep_slope() {
+    let (mut sim, rules, _) = fixture();
+    let coord = (16, 16);
+    let terrain = sim.resolved_terrain.as_mut().unwrap();
+    let anchor = terrain.native_cell_identity((16, 16));
+    // A collapsed segment retains the authored deck but has no live structure.
+    terrain.set_authored_high_bridge_deck(anchor, 14);
+    let cell = terrain.cell_mut_for_test(coord.0, coord.1).unwrap();
+    // The fixed base and local level can coincide while the ground slopes.
+    cell.level = 10;
+    cell.slope_type = 9;
+    assert!(!cell.bridge_facts.has_structural_bridge());
+
+    LivePublication {
+        frame_effects: crate::sim::world::FrameEffects::default(),
+        sim: &mut sim,
+        rules: &rules,
+        collapsed: false,
+    }
+    .construct_bridge_overlay((16, 16), 24, -1)
+    .unwrap();
+
+    let terrain = sim.resolved_terrain.as_ref().unwrap();
+    assert_eq!(
+        cell_overlay(
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            anchor
+        )
+        .overlay_id,
+        Some(24)
+    );
+    assert_eq!(terrain.corrected_high_bridge_deck_level(coord), Some(14));
+}
+
+#[test]
 fn live_bridge_constructor_side_cells_restore_deck_without_overlay_sprites() {
     use crate::map::entities::EntityCategory;
     use crate::sim::world::{PlacementEvidence, RevealOutcome, RevealPosition, RevealRequest};
@@ -183,12 +233,11 @@ fn live_bridge_constructor_side_cells_restore_deck_without_overlay_sprites() {
     // reader and is not a claim of full native Engineer traversal coverage.
     for original in &corpus["cases"].as_array().unwrap()[8..12] {
         assert_eq!(original["kind"], "success");
-        let (mut sim, rules, registry) = fixture();
+        let (mut sim, rules, _registry) = fixture();
         LivePublication {
             frame_effects: crate::sim::world::FrameEffects::default(),
             sim: &mut sim,
             rules: &rules,
-            registry: Some(&registry),
             collapsed: false,
         }
         .construct_bridge_overlay((16, 16), original["overlay_id"].as_u64().unwrap() as u8, -1)
@@ -284,22 +333,21 @@ fn constructor_side_admission_matches_original_foot_receiver() {
     assert_eq!(rows.len(), 6);
     for row in rows {
         let input = &row["input"];
-        let (mut sim, rules, registry) = fixture_with_rules(
+        let (mut sim, rules, _registry) = fixture_with_rules(
             "[InfantryTypes]\n0=ENGINEER\n[ENGINEER]\nEngineer=yes\nSpeedType=Foot\n",
         );
         LivePublication {
             frame_effects: crate::sim::world::FrameEffects::default(),
             sim: &mut sim,
             rules: &rules,
-            registry: Some(&registry),
             collapsed: false,
         }
         .construct_bridge_overlay((16, 16), 25, -1)
         .unwrap();
-        sim.playfield_bounds = Some(
+        *sim.playfield_bounds = Some(
             crate::map::playfield::PlayfieldBounds::from_normalized_local_size(16, 0, 0, 16, 16),
         );
-        sim.playfield_size_height = Some(16);
+        *sim.playfield_size_height = Some(16);
         sim.session
             .set_binary_frame_for_test(input["frame"].as_u64().unwrap() as u32);
         // These native controls retain constructor25 topology, then supply
@@ -383,19 +431,33 @@ fn constructor_side_admission_matches_original_foot_receiver() {
                 query["candidate"][0].as_i64().unwrap() as i16,
                 query["candidate"][1].as_i64().unwrap() as i16,
             ));
-        let result = sim
-            .foot_can_enter(
-                id,
-                cell,
-                InfantryEntryArgs {
-                    direction: query["direction"].as_i64().unwrap() as i32,
-                    height: query["height"].as_i64().unwrap() as i32,
-                    previous_cell: None,
-                },
-                &rules,
-                Some(&registry),
-            )
-            .unwrap();
+        let result = foot_can_enter(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            id,
+            cell,
+            InfantryEntryArgs {
+                direction: query["direction"].as_i64().unwrap() as i32,
+                height: query["height"].as_i64().unwrap() as i32,
+                previous_cell: None,
+            },
+            &rules,
+        )
+        .unwrap();
         assert_eq!(
             u64::from(result),
             row["can_enter_class"].as_u64().unwrap(),
@@ -407,7 +469,7 @@ fn constructor_side_admission_matches_original_foot_receiver() {
 
 #[test]
 fn live_bridge_constructor_queue_respects_terminal_admission_and_other_objects() {
-    let (mut sim, rules, registry) = fixture();
+    let (mut sim, rules, _registry) = fixture();
     // Isolate the constructor/deferred-drain chain from Logic55B29A's
     // independently tested120-frame578100 sweep, whose map queries may
     // legitimately restamp the shared Dummy's coordinate.
@@ -417,7 +479,6 @@ fn live_bridge_constructor_queue_respects_terminal_admission_and_other_objects()
             frame_effects: crate::sim::world::FrameEffects::default(),
             sim: &mut sim,
             rules: &rules,
-            registry: Some(&registry),
             collapsed: false,
         };
         host.construct_bridge_overlay(requested, 24, -1).unwrap();
@@ -428,7 +489,7 @@ fn live_bridge_constructor_queue_respects_terminal_admission_and_other_objects()
         object.set_owner_for_test(sim.interner.intern("Americans"));
         // This test isolates constructor/deferred-drain effects, including
         // the retained Dummy. Supply no unrelated native sight walk.
-        object.sight.set_vision_range_for_test(0);
+        object.seldom.sight.set_vision_range_for_test(0);
         sim.substrate.entities.insert(object);
         sim.reveal(id);
         if index == 0 {
@@ -439,14 +500,14 @@ fn live_bridge_constructor_queue_respects_terminal_admission_and_other_objects()
     }
     let retained_cells = cells(&sim);
     let retained_dummy = dummy(&sim);
-    sim.quit_requested = true;
+    *sim.quit_requested = true;
     sim.advance_tick(&[], None, None, None, 67);
     assert_eq!(sim.substrate.pending_delete.overlay_count(), 2);
     assert_eq!(sim.load_objects.registry_counts(), [2; 5]);
     assert!(sim.substrate.entities.get(100).is_some());
     assert!(sim.substrate.pending_delete.contains_object(&100));
     assert!(sim.substrate.pending_delete.contains_object(&101));
-    sim.quit_requested = false;
+    *sim.quit_requested = false;
     sim.advance_tick(&[], None, None, None, 67);
     assert_eq!(sim.substrate.pending_delete.overlay_count(), 0);
     assert_eq!(sim.load_objects.registry_counts(), [0; 5]);
@@ -462,7 +523,7 @@ fn live_bridge_constructor_queue_respects_terminal_admission_and_other_objects()
 fn sparse_native_sight_indexes_real_cells_and_keeps_diagnostics_read_only() {
     let (mut sim, _, _) = fixture();
     sim.session.set_binary_frame_for_test(1);
-    sim.fog = crate::sim::vision::FogState::new(33, 33);
+    *sim.fog = crate::sim::vision::FogState::new(33, 33);
     let owner = sim.interner.intern("Americans");
     // A human player's house: its client map is the plane under test.
     sim.houses
@@ -506,7 +567,7 @@ fn sparse_native_sight_indexes_real_cells_and_keeps_diagnostics_read_only() {
 
 #[test]
 fn live_bridge_constructor_restamp_updates_the_state_byte_axis() {
-    let (mut sim, rules, registry) = fixture();
+    let (mut sim, rules, _registry) = fixture();
     let render = |sim: &Simulation| {
         crate::sim::bridge_state::cell_render_state(
             sim.overlay_grid.as_ref().unwrap().cell(16, 16),
@@ -524,7 +585,6 @@ fn live_bridge_constructor_restamp_updates_the_state_byte_axis() {
             frame_effects: crate::sim::world::FrameEffects::default(),
             sim: &mut sim,
             rules: &rules,
-            registry: Some(&registry),
             collapsed: false,
         };
         host.construct_bridge_overlay((16, 16), 25, -1).unwrap();
@@ -534,7 +594,6 @@ fn live_bridge_constructor_restamp_updates_the_state_byte_axis() {
         frame_effects: crate::sim::world::FrameEffects::default(),
         sim: &mut sim,
         rules: &rules,
-        registry: Some(&registry),
         collapsed: false,
     };
     host.construct_bridge_overlay((16, 16), 24, -1).unwrap();

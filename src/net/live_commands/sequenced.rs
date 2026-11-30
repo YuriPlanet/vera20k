@@ -6,10 +6,10 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use vera20k_relay_protocol::{
-    CHECKSUM_INTERVAL, ClientLinkStats, ORDERING_BATCH_CAPACITY, OrderEntry, OrderError,
-    OrderEvent, OrderPace, OrderingCertificate, OrderingGap, PACE_INTERVAL_MS,
-    READY_REQUEST_INTERVAL_MS, REORDER_WINDOW, RESTORE_PULL_INTERVAL_MS, WATCH_MARK_MS,
-    paced_rates,
+    CHECKSUM_INTERVAL, CertificatePacing, ClientLinkStats, MAX_FEDERATED_RELAYS, MAX_FRAME_BATCHES,
+    MAX_PEERS, ORDERING_BATCH_CAPACITY, OrderEntry, OrderError, OrderEvent, OrderPace,
+    OrderingCertificate, OrderingGap, PACE_INTERVAL_MS, PaceLag, READY_REQUEST_INTERVAL_MS,
+    REORDER_WINDOW, RESTORE_PULL_INTERVAL_MS, WATCH_MARK_MS, admits_rate,
 };
 
 use super::{LiveCommandError, StartupAgreement, StartupError};
@@ -20,25 +20,27 @@ use crate::sim::command::{
     GAME_SPEED_OPCODE, LATENCY_FUDGE_OPCODE, MESSAGE_OPCODE, PROCESS_TIME_OPCODE,
     REMOVE_PLAYER_OPCODE, RESPONSE_TIME_OPCODE, TIMING_OPCODE,
 };
-use crate::sim::command_queue::{FRAMEINFO_EVENT_OPCODE, FrameInfo};
+use crate::sim::command_queue::{FRAMEINFO_EVENT_OPCODE, FrameInfo, OUT_LIST_CAPACITY};
 use crate::sim::world::{
     NetworkCommandQueues, NetworkInterruption, NetworkQueueContext, NetworkQueuePass,
 };
 use crate::util::time::Instant;
 
 const BUFFERED_FRAMES: usize = 64;
-const MAX_FRAME_RECORDS: usize = 4096;
+// The most records a relay's frame carries: each federated relay's batches,
+// each batch at most a whole OutList (`decode_batch`), and one leaving record
+// per source.
+const MAX_FRAME_RECORDS: usize =
+    MAX_FRAME_BATCHES * MAX_FEDERATED_RELAYS * OUT_LIST_CAPACITY + MAX_PEERS as usize;
 const SAMPLE_HISTORY: usize = 4096;
 const PAUSE_PROBE_INTERVAL_MS: i32 = 500;
-const PAUSE_COMPATIBILITY_PROBE_INTERVAL_MS: i32 = 5_000;
+const NARRATIVE_PAUSE_RETRY_MS: i32 = 1_000;
 const COMMAND_TRACE_HISTORY: usize = 256;
 // A relay record this build cannot read ends the match once it has held the
 // cursor, or before the start every Status, this long while the relay keeps
 // repeating it. Silence alone never ends a match.
 const UNREADABLE_LIMIT_MS: u32 = 5_000;
 const UNREADABLE_REPEAT_MS: u32 = 1_000;
-// Frames must wait here this long before this PC counts as lagging.
-const PACE_BACKLOG_MS: u32 = 2_000;
 // Ticks kept for one pace report's tick-cost percentile.
 const MAX_TICK_COSTS: usize = 256;
 // VERA watching (relay README "Watchers"): the relay never pushes to a
@@ -149,6 +151,12 @@ pub struct MultiplayerPauseStatus {
     pub pending: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NarrativeHold {
+    Player,
+    Host,
+}
+
 /// A relay rate change, released when its first frame dispatches. The relay
 /// slows a match whose player cannot keep up (relay README, Pace).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -181,16 +189,12 @@ pub struct MatchConnectionChange {
 }
 
 /// This PC's progress against the relay's clock, reported about once a
-/// second. Lagging means frames waited here for `PACE_BACKLOG_MS`; behind
-/// also means two report windows in a row with frames waiting ran fewer
-/// than the clock sealed, but some: a world that ran none was held by
-/// something other than speed.
+/// second as [`PaceLag`] judges it.
 #[derive(Debug, Default)]
 struct PaceMeter {
-    backlog_since: Option<u32>,
+    lag: PaceLag,
     last_report: Option<u32>,
     dispatched: u32,
-    slow_windows: u8,
     // Simulation tick costs, in microseconds, since the last report.
     tick_costs: Vec<u32>,
     // A minimised or covered window may be throttled by its system.
@@ -228,11 +232,14 @@ impl PaceMeter {
         pace_fps: u16,
         measured: bool,
     ) -> Option<(OrderPace, u16, Option<u32>)> {
-        if measured && !self.hidden && buffered >= usize::from(pace_fps / 8).max(4) {
-            self.backlog_since.get_or_insert(now);
+        // Frames waiting in an unmeasured or hidden window say nothing of
+        // this PC's speed.
+        let waiting = if measured && !self.hidden {
+            buffered
         } else {
-            self.backlog_since = None;
-        }
+            0
+        };
+        self.lag.observe(now, waiting, pace_fps);
         if !service_due(self.last_report, now, PACE_INTERVAL_MS as i32) {
             return None;
         }
@@ -240,22 +247,10 @@ impl PaceMeter {
             (u64::from(self.dispatched) * 1000 / u64::from(now.wrapping_sub(last).max(1)))
                 .min(u64::from(u16::MAX)) as u16
         });
-        self.slow_windows = if ran > 0 && ran < pace_fps && self.backlog_since.is_some() {
-            self.slow_windows.saturating_add(1)
-        } else {
-            0
-        };
         self.last_report = Some(now);
         self.dispatched = 0;
-        let lagging = self
-            .backlog_since
-            .is_some_and(|since| now.wrapping_sub(since) >= PACE_BACKLOG_MS);
         Some((
-            match (lagging, self.slow_windows >= 2) {
-                (false, _) => OrderPace::KeepingUp,
-                (true, true) => OrderPace::Behind,
-                (true, false) => OrderPace::CatchingUp,
-            },
+            self.lag.classify(now, ran, pace_fps),
             ran,
             self.tick_cost_p90(),
         ))
@@ -274,6 +269,7 @@ struct PauseRequest {
     id: u64,
     expected_epoch: u64,
     paused: bool,
+    narrative: bool,
     last_sent: Option<u32>,
     acknowledged_epoch: Option<u64>,
 }
@@ -451,13 +447,16 @@ struct Watch {
 #[derive(Debug)]
 pub(super) struct SequencedSession {
     watch: Option<Watch>,
-    houses: [Option<i8>; 30],
+    houses: [Option<i8>; MAX_PEERS as usize],
     local_source: u8,
     agreement: [u8; 32],
     /// The certificate's rate, which the simulation keeps.
     fps: u16,
     /// The relay's current sealing rate, which paces playout.
     pub(super) pace_fps: u16,
+    /// The certificate's pacing, which says what rates the relay may seal at
+    /// (`admits_rate`).
+    pacing: CertificatePacing,
     pace_meter: PaceMeter,
     /// The relay runs this match's clock now. A relay that lost the match's
     /// configuration (NotConfigured) clears it until it is configured again.
@@ -481,13 +480,19 @@ pub(super) struct SequencedSession {
     /// VERA: the current pause found this game catching up, and it has not
     /// reached the pause yet; see `take_caught_up_in_pause`.
     pause_found_behind: bool,
-    pause_relay_supported: bool,
     pause_supported_sources: u32,
     pause_active_sources: u32,
-    pause_probe_attempts: u8,
+    /// The relay will never pause this match: its players are on several
+    /// relays. This game stops asking.
+    pause_refused: bool,
     last_pause_control: Option<u32>,
     pause_request: Option<PauseRequest>,
     next_pause_request: u64,
+    narrative_hold: Option<NarrativeHold>,
+    narrative_pause_epoch: Option<u64>,
+    late_narrative_pause_epoch: Option<u64>,
+    suppress_narrative_pause_notice: bool,
+    last_narrative_pause_attempt: Option<u32>,
     keep_running_for_exit: bool,
     next_sequence: u64,
     entries: BTreeMap<u64, ReceivedEntry>,
@@ -495,7 +500,7 @@ pub(super) struct SequencedSession {
     latest_frame_receipt: Option<SequencedTiming>,
     assembling: CommittedFrame,
     frames: VecDeque<CommittedFrame>,
-    last_batch: [u64; 30],
+    last_batch: [u64; MAX_PEERS as usize],
     // Sources whose batch could not be read; each departed at that batch's
     // frame and the rest of its stream is ignored.
     refused: u32,
@@ -522,17 +527,13 @@ pub(super) struct SequencedSession {
 }
 
 impl SequencedSession {
+    /// `cert` is the transport's certificate, as `super::relay_clock` read it.
     pub(super) fn new(
         agreement: &StartupAgreement,
         transport: &LanUdpTransport,
         local_house: i8,
+        cert: &OrderingCertificate,
     ) -> Result<Self, LiveCommandError> {
-        let cert = OrderingCertificate::parse(
-            &transport
-                .ordering_certificate()
-                .ok_or(StartupError::InvalidAdmission)?,
-        )
-        .map_err(|_| StartupError::InvalidAdmission)?;
         let watch_delay = transport.relay_watch_delay();
         let player_source = match watch_delay {
             Some(_) => None,
@@ -542,7 +543,7 @@ impl SequencedSession {
                     .ok_or(StartupError::InvalidAdmission)?,
             ),
         };
-        let mut houses = [None; 30];
+        let mut houses = [None; MAX_PEERS as usize];
         if let Some(source) = player_source {
             houses[usize::from(source)] = Some(local_house);
         }
@@ -554,16 +555,14 @@ impl SequencedSession {
         }
         let local_source = match player_source {
             Some(source) => source,
-            // A watcher's game follows one player: the one source of the
-            // match its roster holds as no peer.
             None => {
-                let followed = cert.sources_mask & !roster_mask(&houses);
-                let source = followed.trailing_zeros() as usize;
-                if followed.count_ones() != 1 || source >= houses.len() {
-                    return Err(StartupError::InvalidAdmission.into());
+                let (source, seat) = watched_source(cert.sources_mask, roster_mask(&houses))
+                    .filter(|&(source, _)| usize::from(source) < houses.len())
+                    .ok_or(StartupError::InvalidAdmission)?;
+                if seat {
+                    houses[usize::from(source)] = Some(local_house);
                 }
-                houses[source] = Some(local_house);
-                source as u8
+                source
             }
         };
         let mask = roster_mask(&houses);
@@ -572,6 +571,7 @@ impl SequencedSession {
             return Err(StartupError::InvalidAdmission.into());
         }
         let mut session = Self::with_roster(houses, local_source, identity, cert.tick_hz);
+        session.pacing = cert.pacing;
         session.watch = watch_delay.map(|delay_seconds| Watch {
             delay_seconds,
             samples: VecDeque::new(),
@@ -581,7 +581,7 @@ impl SequencedSession {
     }
 
     fn with_roster(
-        houses: [Option<i8>; 30],
+        houses: [Option<i8>; MAX_PEERS as usize],
         local_source: u8,
         agreement: [u8; 32],
         fps: u16,
@@ -594,6 +594,7 @@ impl SequencedSession {
             agreement,
             fps,
             pace_fps: fps,
+            pacing: CertificatePacing::On,
             pace_meter: PaceMeter::default(),
             started: false,
             ever_started: false,
@@ -609,13 +610,17 @@ impl SequencedSession {
             delivery: DeliveryCounts::default(),
             pause: CanonicalPause::default(),
             pause_found_behind: false,
-            pause_relay_supported: false,
             pause_supported_sources: 0,
             pause_active_sources: mask,
-            pause_probe_attempts: 0,
+            pause_refused: false,
             last_pause_control: None,
             pause_request: None,
             next_pause_request: 1,
+            narrative_hold: None,
+            narrative_pause_epoch: None,
+            late_narrative_pause_epoch: None,
+            suppress_narrative_pause_notice: false,
+            last_narrative_pause_attempt: None,
             keep_running_for_exit: false,
             next_sequence: 1,
             entries: BTreeMap::new(),
@@ -626,7 +631,7 @@ impl SequencedSession {
                 ..Default::default()
             },
             frames: VecDeque::new(),
-            last_batch: [0; 30],
+            last_batch: [0; MAX_PEERS as usize],
             refused: 0,
             restoring: false,
             last_restore_log: None,
@@ -820,7 +825,6 @@ impl SequencedSession {
         MultiplayerPauseStatus {
             available: self.started
                 && !self.failed()
-                && self.pause_relay_supported
                 && self.pause_active_sources != 0
                 && self.pause_supported_sources & self.pause_active_sources
                     == self.pause_active_sources,
@@ -832,6 +836,12 @@ impl SequencedSession {
     }
 
     pub(super) fn request_pause(&mut self, paused: bool) -> bool {
+        self.narrative_hold.is_none()
+            && self.narrative_pause_epoch.is_none()
+            && self.queue_pause_request(paused, false)
+    }
+
+    fn queue_pause_request(&mut self, paused: bool, narrative: bool) -> bool {
         if !self.pause_status().available
             || self.pause_request.is_some()
             || self.pause.paused == paused
@@ -845,11 +855,34 @@ impl SequencedSession {
             id: self.next_pause_request,
             expected_epoch: self.pause.epoch,
             paused,
+            narrative,
             last_sent: None,
             acknowledged_epoch: None,
         });
         self.next_pause_request = next;
         true
+    }
+
+    pub(super) fn set_narrative_hold(&mut self, hold: Option<NarrativeHold>) {
+        if self.narrative_hold != hold {
+            self.narrative_hold = hold;
+            // The barrier no longer needs to acquire this pause. Keep the
+            // possible marker, since a packet already on the wire can win.
+            // Leaving the retry slot free also permits later pause requests.
+            if hold.is_none()
+                && let Some(request) = self
+                    .pause_request
+                    .take_if(|request| request.narrative && request.paused)
+                && request.last_sent.is_some()
+                && let Some(epoch) = request.expected_epoch.checked_add(1)
+                && epoch > self.pause.epoch
+            {
+                self.late_narrative_pause_epoch = Some(epoch);
+            }
+            self.last_narrative_pause_attempt = None;
+            self.pace_meter.lag.reset();
+            self.pause_found_behind = false;
+        }
     }
 
     pub(super) fn keep_running_for_exit(&mut self) {
@@ -953,8 +986,19 @@ impl SequencedSession {
         // A confirmed UI exit remains in the native command queue. Keep its
         // timeline running until teardown, including when a pending pause or
         // another participant's pause wins before that EXIT is dispatched.
-        if self.keep_running_for_exit && self.pause.paused && self.pause_request.is_none() {
-            self.request_pause(false);
+        if self.keep_running_for_exit {
+            self.queue_pause_request(false, false);
+        } else if self.narrative_hold == Some(NarrativeHold::Host) {
+            if service_due(
+                self.last_narrative_pause_attempt,
+                now,
+                NARRATIVE_PAUSE_RETRY_MS,
+            ) && self.queue_pause_request(true, true)
+            {
+                self.last_narrative_pause_attempt = Some(now);
+            }
+        } else if self.narrative_pause_epoch == Some(self.pause.epoch) {
+            self.queue_pause_request(false, true);
         }
         if let Some(request) = &mut self.pause_request {
             if service_due(request.last_sent, now, 100)
@@ -964,12 +1008,12 @@ impl SequencedSession {
             {
                 request.last_sent = Some(now);
             }
-        } else if !self.pause_status().available
-            && service_due(self.last_pause_control, now, self.pause_probe_interval())
+        } else if !self.pause_refused
+            && !self.pause_status().available
+            && service_due(self.last_pause_control, now, PAUSE_PROBE_INTERVAL_MS)
             && transport.control_ordering_pause(0, 0, false).is_ok()
         {
             self.last_pause_control = Some(now);
-            self.pause_probe_attempts = self.pause_probe_attempts.saturating_add(1);
         }
     }
 
@@ -977,24 +1021,19 @@ impl SequencedSession {
         if !self.started {
             return;
         }
-        let measured = !self.restoring && !self.pause.paused && !self.keep_running_for_exit;
-        if let Some((pace, ran, tick_micros)) =
-            self.pace_meter
-                .report(now, self.frames.len(), self.pace_fps, measured)
-        {
+        if let Some((pace, ran, tick_micros)) = self.pace_report(now) {
             // It rides the next UPLINK once; a lost one only goes stale.
             transport.queue_ordering_pace(pace, ran, tick_micros);
         }
     }
 
-    fn pause_probe_interval(&self) -> i32 {
-        if !self.pause_relay_supported && self.pause_probe_attempts >= 3 {
-            // Older relays ignore this extension. Keep overhead low without
-            // mistaking a lost capability reply for permanent incompatibility.
-            PAUSE_COMPATIBILITY_PROBE_INTERVAL_MS
-        } else {
-            PAUSE_PROBE_INTERVAL_MS
-        }
+    fn pace_report(&mut self, now: u32) -> Option<(OrderPace, u16, Option<u32>)> {
+        let measured = !self.restoring
+            && !self.pause.paused
+            && !self.keep_running_for_exit
+            && self.narrative_hold.is_none();
+        self.pace_meter
+            .report(now, self.frames.len(), self.pace_fps, measured)
     }
 
     fn finish_pause_request(&mut self) {
@@ -1179,7 +1218,11 @@ impl SequencedSession {
                 {
                     return Err(SequencedError::InvalidTimeline);
                 }
-                self.pause_relay_supported = true;
+                // The relay counts this source as supporting pause from its
+                // first probe on (relay `control_pause`), so a reply without
+                // it comes from a match the relay never pauses: one whose
+                // players are on several relays.
+                self.pause_refused |= supported_sources & (1 << self.local_source) == 0;
                 // Capabilities only accumulate and sources only depart. Old
                 // replies cannot undo a newer availability observation.
                 self.pause_supported_sources |= supported_sources;
@@ -1277,6 +1320,9 @@ impl SequencedSession {
         {
             return Some(super::NetworkRecoveryStatus::Reconnecting);
         }
+        if self.narrative_hold.is_some() {
+            return None;
+        }
         self.catching_up_frames(current_frame)
             .map(|frames| super::NetworkRecoveryStatus::CatchingUp { frames })
     }
@@ -1301,7 +1347,7 @@ impl SequencedSession {
     /// rejoining game replays while still behind. gamemd's lockstep makes
     /// everyone wait for a slow player, so it has no such line.
     pub(super) fn take_caught_up_in_pause(&mut self, reached: bool, current_frame: u32) -> bool {
-        if !self.pause.paused {
+        if !self.pause.paused || self.narrative_hold.is_some() {
             self.pause_found_behind = false;
         } else if reached {
             return std::mem::take(&mut self.pause_found_behind)
@@ -1478,11 +1524,36 @@ impl SequencedSession {
                     self.pause.paused = paused;
                     self.pause.frame = frame;
                     self.pause.epoch = epoch;
+                    // A newer manual pause request takes precedence over a
+                    // possible late narrative pause at this same epoch.
+                    self.narrative_pause_epoch = (paused
+                        && source == self.local_source
+                        && self
+                            .pause_request
+                            .as_ref()
+                            .filter(|request| {
+                                request.paused
+                                    && request.expected_epoch.checked_add(1) == Some(epoch)
+                            })
+                            .map_or(self.late_narrative_pause_epoch == Some(epoch), |request| {
+                                request.narrative
+                            }))
+                    .then_some(epoch);
+                    self.late_narrative_pause_epoch = self
+                        .late_narrative_pause_epoch
+                        .filter(|&possible_epoch| possible_epoch > epoch);
                     // VERA: another player's marker names them once the world
                     // reaches it; gamemd's speed line likewise skips its own
                     // sender (0x004C794B). A watcher names every player.
+                    let suppress_notice = if paused {
+                        self.narrative_hold.is_some()
+                    } else {
+                        self.suppress_narrative_pause_notice
+                    };
+                    self.suppress_narrative_pause_notice = paused && suppress_notice;
                     if let Some(house) = self.houses[usize::from(source)]
                         && (source != self.local_source || self.watch.is_some())
+                        && !suppress_notice
                     {
                         let change = MatchPauseChange { house, paused };
                         if !paused {
@@ -1500,7 +1571,6 @@ impl SequencedSession {
                     // after every active source advertises support. That is
                     // sufficient proof even if all of our status replies were
                     // lost; departed sources can never rejoin this roster.
-                    self.pause_relay_supported = true;
                     self.pause_supported_sources |= self.pause_active_sources;
                     if !paused {
                         // Anchor resumed playout to this real socket receipt.
@@ -1525,13 +1595,21 @@ impl SequencedSession {
                     let slowed_by = source.map(|source| self.houses[usize::from(source)]);
                     if frame.checked_add(1) != Some(self.assembling.frame)
                         || !self.assembling.records.is_empty()
-                        || !paced_rates(self.fps).contains(&frames_per_second)
+                        || !admits_rate(self.fps, self.pacing, frames_per_second)
                         || frames_per_second == self.pace_fps
                         || slowed_by.is_some() != (frames_per_second < self.pace_fps)
                         || slowed_by.is_some_and(|house| house.is_none())
                     {
                         return Err(SequencedError::InvalidTimeline);
                     }
+                    log::info!(
+                        "Relay rate: {} -> {frames_per_second} frames a second at frame {frame} ({})",
+                        self.pace_fps,
+                        match source {
+                            Some(source) => format!("slowed by source {source}"),
+                            None => "raised".to_owned(),
+                        }
+                    );
                     self.pace_fps = frames_per_second;
                     self.assembling.speed = match slowed_by.flatten() {
                         Some(house) => Some(MatchSpeedChange::SlowedBy(house)),
@@ -1700,10 +1778,9 @@ impl SequencedSession {
         }
         // An accepted batch leaves OutList; its records come back in its frame.
         let accepted = transport.ordering_accepted_through().unwrap_or(0);
-        while self.submissions.front().is_some_and(
+        while let Some(pending) = self.submissions.pop_front_if(
             |pending| matches!(pending.batch, SubmissionBatch::Sealed(id) if id <= accepted),
         ) {
-            let pending = self.submissions.pop_front().unwrap();
             queues
                 .commit_local_submission(&pending.records)
                 .map_err(super::CommandExchangeError::from)?;
@@ -1748,7 +1825,8 @@ impl SequencedSession {
                     .encode_packet(
                         &records,
                         FrameInfo {
-                            house_id: self.houses[usize::from(self.local_source)].unwrap(),
+                            house_id: self.houses[usize::from(self.local_source)]
+                                .expect("`new` seats the local source in the roster"),
                             event_frame: 0,
                             checksum: 0,
                             timing_word: 0,
@@ -1850,14 +1928,12 @@ impl SequencedSession {
         }
         self.check_watch_samples(context.frame)?;
         self.flush_local_commands(transport, queues, context, now)?;
-        if self
+        let Some(frame) = self
             .frames
-            .front()
-            .is_none_or(|frame| frame.frame != context.frame)
-        {
+            .pop_front_if(|frame| frame.frame == context.frame)
+        else {
             return Ok(NetworkQueuePass::Waiting);
-        }
-        let frame = self.frames.pop_front().unwrap();
+        };
         if let Some(desync) = frame.desync {
             self.delivery
                 .desync_frame
@@ -1915,7 +1991,26 @@ fn watch_turn(fps: u16, delay_seconds: u32) -> u32 {
     released + 2 * (u32::from(fps) * WATCH_PULL_INTERVAL_MS / 1000).max(1)
 }
 
-fn roster_mask(houses: &[Option<i8>; 30]) -> u32 {
+/// The source a watcher's game follows (relay README "Watchers"), from the
+/// match's `sources_mask` and the sources its connections hold as peers, and
+/// whether this game takes that source's seat. A roster that lacks one source
+/// is a player's own view of the match (a lobby watch, or a launcher's watcher
+/// spawn.ini, docs/spawn.md "Watching"): the watcher stands in that seat. A
+/// roster that holds every source watches a match of several sources from
+/// no seat and follows the first. Any other roster is not this match's.
+fn watched_source(sources_mask: u32, roster: u32) -> Option<(u8, bool)> {
+    if roster & !sources_mask != 0 {
+        return None;
+    }
+    let missing = sources_mask & !roster;
+    match missing.count_ones() {
+        1 => Some((missing.trailing_zeros() as u8, true)),
+        0 if sources_mask != 0 => Some((sources_mask.trailing_zeros() as u8, false)),
+        _ => None,
+    }
+}
+
+fn roster_mask(houses: &[Option<i8>; MAX_PEERS as usize]) -> u32 {
     houses
         .iter()
         .enumerate()
@@ -1960,13 +2055,43 @@ fn decode_batch(bytes: &[u8], house: i8, frame: u32) -> Result<Vec<CommandRecord
             true
         })
         .map_err(|_| SequencedError::InvalidTimeline)?;
-    if invalid
-        || decoded.consumed_bytes != packet.len()
-        || records.len() > crate::sim::command_queue::OUT_LIST_CAPACITY
-    {
+    if invalid || decoded.consumed_bytes != packet.len() || records.len() > OUT_LIST_CAPACITY {
         return Err(SequencedError::InvalidTimeline);
     }
     Ok(records)
+}
+
+/// The sessions and STATUS the tests here and in `live_commands_tests` build on.
+#[cfg(all(test, tests_net))]
+pub(super) mod fixtures {
+    use super::*;
+    use vera20k_relay_protocol::OrderStatus;
+
+    /// The session of source 0 in a room whose sources play `houses` in
+    /// order, at 30 frames a second.
+    pub(in crate::net::live_commands) fn session_for(houses: &[i8]) -> SequencedSession {
+        let mut roster = [None; MAX_PEERS as usize];
+        for (place, &house) in roster.iter_mut().zip(houses) {
+            *place = Some(house);
+        }
+        SequencedSession::with_roster(roster, 0, [0; 32], 30)
+    }
+
+    /// The STATUS of a started room of sources 0 and 1 that sealed nothing yet.
+    pub(in crate::net::live_commands) fn started_status() -> OrderStatus {
+        OrderStatus {
+            head_frame: 0,
+            oldest_seq: 1,
+            next_seq: 1,
+            active_sources: 3,
+            tick_hz: 30,
+            start_delay_ms: 0,
+            started: true,
+            feedback: Default::default(),
+            watch_sample: None,
+            silent_sources: 0,
+        }
+    }
 }
 
 #[cfg(all(test, tests_net))]
@@ -1986,6 +2111,7 @@ mod service_clock_tests {
 
 #[cfg(all(test, tests_net))]
 mod desync_tests {
+    use super::fixtures::session_for;
     use super::*;
 
     /// The relay's DESYNC ends the match in the frame after it. The log
@@ -1993,9 +2119,7 @@ mod desync_tests {
     /// side's House when this PC is the outlier.
     #[test]
     fn a_relay_desync_names_the_house_this_pc_differs_from() {
-        let mut houses = [None; 30];
-        houses[..3].copy_from_slice(&[Some(0), Some(4), Some(2)]);
-        let mut session = SequencedSession::with_roster(houses, 0, [0; 32], 30);
+        let mut session = session_for(&[0, 4, 2]);
         session.samples.push_back((15, 0x1111));
         for entry in [
             OrderEntry::FrameEnd {
@@ -2049,30 +2173,22 @@ mod desync_tests {
 
 #[cfg(all(test, tests_net))]
 mod restore_tests {
+    use super::fixtures::{session_for, started_status};
     use super::*;
     use vera20k_relay_protocol::OrderStatus;
 
     fn status(next_seq: u64, head_frame: u32) -> OrderEvent {
         OrderEvent::Status(OrderStatus {
             head_frame,
-            oldest_seq: 1,
             next_seq,
-            active_sources: 3,
-            tick_hz: 30,
-            start_delay_ms: 0,
-            started: true,
-            feedback: Default::default(),
-            watch_sample: None,
-            silent_sources: 0,
+            ..started_status()
         })
     }
 
     /// A relay that loses the match later does not unsay that it started.
     #[test]
     fn the_report_keeps_that_the_match_started() {
-        let mut houses = [None; 30];
-        houses[..2].copy_from_slice(&[Some(0), Some(1)]);
-        let mut session = SequencedSession::with_roster(houses, 0, [0; 32], 30);
+        let mut session = session_for(&[0, 1]);
         assert!(!session.delivery_counters().started);
         session.receive(status(1, 0), Instant::now()).unwrap();
         let lost = OrderEvent::Error {
@@ -2088,9 +2204,7 @@ mod restore_tests {
     /// later, or to a restored session, is the service losing the match.
     #[test]
     fn an_inactive_room_is_a_cancelled_start_only_before_the_match_started() {
-        let mut houses = [None; 30];
-        houses[..2].copy_from_slice(&[Some(0), Some(1)]);
-        let session = || SequencedSession::with_roster(houses, 0, [0; 32], 30);
+        let session = || session_for(&[0, 1]);
         let inactive = || OrderEvent::Error {
             code: OrderError::Inactive,
             expected: 0,
@@ -2143,9 +2257,7 @@ mod restore_tests {
     /// a restore ends only once the world has read and caught up with it.
     #[test]
     fn ends_a_restore_only_once_the_world_caught_up() {
-        let mut houses = [None; 30];
-        houses[..2].copy_from_slice(&[Some(0), Some(1)]);
-        let mut session = SequencedSession::with_roster(houses, 0, [7; 32], 30);
+        let mut session = session_for(&[0, 1]);
         session.begin_restore();
         session.next_sequence = 500;
 
@@ -2167,6 +2279,7 @@ mod restore_tests {
 
 #[cfg(all(test, tests_net))]
 mod stall_tests {
+    use super::fixtures::{session_for, started_status};
     use super::*;
 
     /// Federated relays whose link failed still answer, but the ordered
@@ -2174,9 +2287,7 @@ mod stall_tests {
     /// leaves without waiting on that stream.
     #[test]
     fn a_stream_that_stands_still_while_its_relay_answers_is_reconnecting() {
-        let mut houses = [None; 30];
-        houses[..2].copy_from_slice(&[Some(0), Some(1)]);
-        let mut session = SequencedSession::with_roster(houses, 0, [0; 32], 30);
+        let mut session = session_for(&[0, 1]);
         session.started = true;
         session.head_frame = 40;
         session.last_progress = Some((1_000, (40, 90, 90)));
@@ -2191,9 +2302,7 @@ mod stall_tests {
     }
 
     fn paused_at_100() -> SequencedSession {
-        let mut houses = [None; 30];
-        houses[..2].copy_from_slice(&[Some(0), Some(1)]);
-        let mut session = SequencedSession::with_roster(houses, 0, [0; 32], 30);
+        let mut session = session_for(&[0, 1]);
         session.started = true;
         session.head_frame = 100;
         session.pause.paused = true;
@@ -2245,26 +2354,12 @@ mod stall_tests {
     /// must not read as a stall before frame 1 arrives.
     #[test]
     fn the_start_of_a_match_is_not_a_stall() {
-        let mut houses = [None; 30];
-        houses[..2].copy_from_slice(&[Some(0), Some(1)]);
-        let mut session = SequencedSession::with_roster(houses, 0, [0; 32], 30);
+        let mut session = session_for(&[0, 1]);
         session.last_progress = Some((1_000, (0, 1, 1)));
         let now = 1_000 + 40_000;
         session.last_response = Some(now);
-        let status = vera20k_relay_protocol::OrderStatus {
-            head_frame: 0,
-            oldest_seq: 1,
-            next_seq: 1,
-            active_sources: 3,
-            tick_hz: 30,
-            start_delay_ms: 0,
-            started: true,
-            feedback: Default::default(),
-            watch_sample: None,
-            silent_sources: 0,
-        };
         session
-            .receive(OrderEvent::Status(status), Instant::now())
+            .receive(OrderEvent::Status(started_status()), Instant::now())
             .unwrap();
         assert_eq!(session.recovery_status(now, 0), None);
     }
@@ -2272,15 +2367,14 @@ mod stall_tests {
 
 #[cfg(all(test, tests_net))]
 mod delivery_counter_tests {
+    use super::fixtures::session_for;
     use super::*;
 
     /// A local batch's round trip runs from its first transmission to the
     /// receipt of the frame the relay sealed it into, counted once.
     #[test]
     fn a_sealed_frame_counts_each_local_batch_round_trip_once() {
-        let mut houses = [None; 30];
-        houses[..2].copy_from_slice(&[Some(0), Some(1)]);
-        let mut session = SequencedSession::with_roster(houses, 0, [0; 32], 30);
+        let mut session = session_for(&[0, 1]);
         let sent = Instant::now();
         session.command_traces.push_back(CommandDeliveryTrace {
             batch_id: 1,
@@ -2309,6 +2403,7 @@ mod delivery_counter_tests {
 
 #[cfg(all(test, tests_net))]
 mod departure_tests {
+    use super::fixtures::{session_for, started_status};
     use super::*;
     use crate::sim::command::EXIT_OPCODE;
 
@@ -2317,9 +2412,7 @@ mod departure_tests {
     /// for its line. A Leave stays EXIT.
     #[test]
     fn lost_departures_remove_the_house_and_leave_stays_exit() {
-        let mut houses = [None; 30];
-        houses[..3].copy_from_slice(&[Some(0), Some(1), Some(2)]);
-        let mut session = SequencedSession::with_roster(houses, 0, [0; 32], 30);
+        let mut session = session_for(&[0, 1, 2]);
         let departure = |sequence, frame, source, lost| {
             OrderEvent::Entry(OrderEntry::Departure {
                 sequence,
@@ -2373,9 +2466,7 @@ mod departure_tests {
     /// nothing back is ignored.
     #[test]
     fn an_unreadable_record_ends_the_match_only_while_it_holds_the_cursor() {
-        let mut houses = [None; 30];
-        houses[..2].copy_from_slice(&[Some(0), Some(1)]);
-        let mut session = SequencedSession::with_roster(houses, 0, [0; 32], 30);
+        let mut session = session_for(&[0, 1]);
         session.mark_started_for_test();
         session.note_unreadable(0);
         session.check_unreadable(6_000).unwrap();
@@ -2405,21 +2496,11 @@ mod departure_tests {
     #[test]
     fn an_unreadable_status_ends_the_match_before_the_start() {
         use vera20k_relay_protocol::OrderStatus;
-        let mut houses = [None; 30];
-        houses[..2].copy_from_slice(&[Some(0), Some(1)]);
-        let mut session = SequencedSession::with_roster(houses, 0, [0; 32], 30);
+        let mut session = session_for(&[0, 1]);
         session.note_unreadable(0);
         let status = OrderStatus {
-            head_frame: 0,
-            oldest_seq: 1,
-            next_seq: 1,
-            active_sources: 3,
-            tick_hz: 30,
-            start_delay_ms: 0,
             started: false,
-            feedback: Default::default(),
-            watch_sample: None,
-            silent_sources: 0,
+            ..started_status()
         };
         session
             .receive(OrderEvent::Status(status), Instant::now())
@@ -2435,28 +2516,31 @@ mod departure_tests {
     }
 
     /// A batch that does not decode departs its sender in its frame
-    /// instead of leaving a sequence gap that every pull repeats.
+    /// instead of leaving a sequence gap that every pull repeats, or ending
+    /// the match: that sender's later batches and departure are ignored.
     #[test]
     fn an_unreadable_batch_departs_its_sender_in_its_frame() {
-        let mut houses = [None; 30];
-        houses[..2].copy_from_slice(&[Some(0), Some(1)]);
-        let mut session = SequencedSession::with_roster(houses, 0, [0; 32], 30);
+        let mut session = session_for(&[0, 1]);
+        let unreadable = |sequence, batch_id| OrderEntry::Batch {
+            sequence,
+            frame: 2,
+            source: 1,
+            batch_id,
+            bytes: b"not a batch".to_vec(),
+        };
+        let frame_end = |sequence, frame| OrderEntry::FrameEnd { sequence, frame };
         for event in [
-            OrderEntry::FrameEnd {
-                sequence: 1,
-                frame: 1,
-            },
-            OrderEntry::Batch {
-                sequence: 2,
-                frame: 2,
+            frame_end(1, 1),
+            unreadable(2, 1),
+            unreadable(3, 2),
+            frame_end(4, 2),
+            OrderEntry::Departure {
+                sequence: 5,
+                frame: 3,
                 source: 1,
-                batch_id: 1,
-                bytes: b"not a batch".to_vec(),
+                lost: false,
             },
-            OrderEntry::FrameEnd {
-                sequence: 3,
-                frame: 2,
-            },
+            frame_end(6, 3),
         ] {
             session
                 .receive(OrderEvent::Entry(event), Instant::now())
@@ -2475,115 +2559,66 @@ mod departure_tests {
                 (frame.frame, records)
             })
             .collect();
-        assert_eq!(frames, [(1, vec![]), (2, vec![(EXIT_OPCODE, 1)])]);
+        assert_eq!(
+            frames,
+            [(1, vec![]), (2, vec![(EXIT_OPCODE, 1)]), (3, vec![])]
+        );
     }
+}
 
-    /// A batch whose contents do not decode ends only its sender's place: it
-    /// leaves at that frame and its later batches and departure are ignored.
+#[cfg(all(test, tests_net))]
+mod frame_limit_tests {
+    use super::fixtures::session_for;
+    use super::*;
+    use crate::sim::command::DESTRUCT_OPCODE;
+
+    /// The largest frame a federated match seals: each relay's whole share
+    /// of batches, every batch a full OutList, and every player leaving
+    /// after its last batch.
     #[test]
-    fn a_malformed_batch_departs_its_sender_instead_of_ending_the_match() {
-        use std::net::{Ipv4Addr, SocketAddrV4};
-        use vera20k_relay_protocol::{
-            ClientSession, RelayServer, SecretKey, ServerEvent, Ticket, derive_packet_key,
-        };
-        let key = SecretKey::new([5; 32]);
-        let mut server = RelayServer::new(key.clone(), 1);
-        let mut events = |client: &mut ClientSession, bytes: &[u8], now_ms| {
-            let from = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 31000 + u16::from(client.source()));
-            let replies = server.process_at(from, bytes, 1000 + now_ms / 1000, now_ms);
-            replies
+    fn the_largest_federated_frame_is_assembled() {
+        let mut session = session_for(&(0..30).collect::<Vec<_>>());
+        let batches = MAX_FRAME_BATCHES * MAX_FEDERATED_RELAYS;
+        let mut sequence = 1..;
+        let mut receive = |entry| {
+            session
+                .receive(OrderEvent::Entry(entry), Instant::now())
                 .unwrap()
-                .into_iter()
-                .flat_map(
-                    |reply| match client.receive_at(&reply.bytes, now_ms).unwrap() {
-                        ServerEvent::Ordering(event) => vec![Ok(event)],
-                        ServerEvent::OrderingPack(events) => events.into_iter().map(Ok).collect(),
-                        ServerEvent::Challenge(cookie) => vec![Err(cookie.to_vec())],
-                        _ => Vec::new(),
-                    },
-                )
-                .collect::<Vec<_>>()
         };
-        let certificate = OrderingCertificate {
-            room: [9; 16],
-            sources_mask: 3,
-            tick_hz: 30,
-            expires: 2000,
-            pacing: Default::default(),
-            ordered_alone: false,
-        }
-        .sign(&key)
-        .unwrap();
-        let mut clients: Vec<_> = (0..2u8)
-            .map(|source| {
-                let ticket = Ticket {
-                    room: [9; 16],
-                    player: [source + 1; 16],
+        for index in 0..batches {
+            let source = (index % 30) as u8;
+            receive(OrderEntry::Batch {
+                sequence: sequence.next().unwrap(),
+                frame: 1,
+                source,
+                batch_id: (index / 30 + 1) as u64,
+                bytes: vec![DESTRUCT_OPCODE; OUT_LIST_CAPACITY],
+            });
+            if index + 30 >= batches {
+                receive(OrderEntry::Departure {
+                    sequence: sequence.next().unwrap(),
+                    frame: 1,
                     source,
-                    generation: 1,
-                    expires: 1200,
-                    nonce: [source + 1; 16],
-                }
-                .sign(&key)
-                .unwrap();
-                let packet_key = *derive_packet_key(&key, &ticket).expose_for_https();
-                ClientSession::new(&ticket, packet_key, [7; 32]).unwrap()
-            })
-            .collect();
-        let mut bytes = Vec::new();
-        for client in &mut clients {
-            client.probe_at(0, &mut bytes).unwrap();
-            let [Err(cookie)] = &events(client, &bytes, 0)[..] else {
-                panic!("challenge");
-            };
-            client.confirm_at(&cookie.clone(), 0, &mut bytes).unwrap();
-            events(client, &bytes, 0);
-            client
-                .configure_ordering_at(&certificate, [7; 32], 0, &mut bytes)
-                .unwrap();
-            events(client, &bytes, 0);
-        }
-        // The start is due 200 ms after both were ready; the next
-        // READY_REQUEST's STATUS reports it.
-        for client in &mut clients {
-            client
-                .configure_ordering_at(&certificate, [7; 32], 300, &mut bytes)
-                .unwrap();
-            events(client, &bytes, 300);
-        }
-        for batch_id in 1..=2 {
-            assert_eq!(
-                clients[1].seal_ordering_batch(b"not a batch").unwrap(),
-                batch_id
-            );
-            assert!(clients[1].poll_uplink(300 + batch_id, &mut bytes));
-            events(&mut clients[1], &bytes, 300 + batch_id);
-        }
-        clients[1].leave_ordering_at(400, &mut bytes).unwrap();
-        events(&mut clients[1], &bytes, 400);
-        clients[0].pull_ordering_at(1, 700, &mut bytes).unwrap();
-        let mut houses = [None; 30];
-        houses[..2].copy_from_slice(&[Some(0), Some(1)]);
-        let mut session = SequencedSession::with_roster(houses, 0, [7; 32], 30);
-        for event in events(&mut clients[0], &bytes, 700) {
-            if let Ok(event @ OrderEvent::Entry(_)) = event {
-                session.receive(event, Instant::now()).unwrap();
+                    lost: false,
+                });
             }
         }
+        receive(OrderEntry::FrameEnd {
+            sequence: sequence.next().unwrap(),
+            frame: 1,
+        });
         session.assemble().unwrap();
-        let records: Vec<_> = session
-            .frames
-            .iter()
-            .flat_map(|frame| &frame.records)
-            .map(|record| (record.opcode(), record.house_id()))
-            .collect();
-        assert!(session.frames.len() > 2);
-        assert_eq!(records, [(EXIT_OPCODE, 1)]);
+        assert_eq!(session.frames.len(), 1);
+        assert_eq!(
+            session.frames[0].records.len(),
+            batches * OUT_LIST_CAPACITY + 30
+        );
     }
 }
 
 #[cfg(all(test, tests_net))]
 mod pace_tests {
+    use super::fixtures::{session_for, started_status};
     use super::*;
 
     /// Lagging needs frames waiting two seconds; behind also needs two report
@@ -2619,13 +2654,37 @@ mod pace_tests {
         assert_eq!(window(&mut meter, 9000, 20), Some((KeepingUp, 20, None)));
     }
 
+    #[test]
+    fn narrative_media_wait_does_not_report_slow_simulation_to_the_relay() {
+        let mut session = session_for(&[0, 1]);
+        session.frames.resize_with(20, CommittedFrame::default);
+        let mut pace = None;
+        for now in [0, 1000, 2000] {
+            session.pace_meter.dispatched = 20;
+            pace = session.pace_report(now).map(|(pace, ..)| pace);
+        }
+        assert_eq!(
+            pace,
+            Some(OrderPace::Behind),
+            "frames waited while too few ran"
+        );
+        session.set_narrative_hold(Some(NarrativeHold::Player));
+        assert!(!session.pause.paused);
+        assert!(session.pause_refused || !session.pause_status().available);
+        for now in [3000, 4000, 5000, 6000] {
+            assert_eq!(
+                session.pace_report(now).unwrap().0,
+                OrderPace::KeepingUp,
+                "a deliberate wait is not catch-up even if this relay cannot pause"
+            );
+        }
+    }
+
     /// A rate marker paces the frames after it, keeps the simulation's
     /// rate, and names the slow player in the first frame it applies to.
     #[test]
     fn a_rate_marker_paces_later_frames_and_names_the_slow_player() {
-        let mut houses = [None; 30];
-        houses[..2].copy_from_slice(&[Some(0), Some(4)]);
-        let mut session = SequencedSession::with_roster(houses, 0, [0; 32], 30);
+        let mut session = session_for(&[0, 4]);
         let rate = |sequence, frame, frames_per_second, source| OrderEntry::Rate {
             sequence,
             frame,
@@ -2665,6 +2724,55 @@ mod pace_tests {
         ));
     }
 
+    #[test]
+    fn narrative_pause_hides_both_notices_even_when_the_resume_arrives_after_release() {
+        let admit_pause = |session: &mut SequencedSession, sequence, paused| {
+            session
+                .receive(
+                    OrderEvent::Entry(OrderEntry::Pause {
+                        sequence,
+                        frame: 0,
+                        epoch: sequence,
+                        paused,
+                        source: 1,
+                    }),
+                    Instant::now(),
+                )
+                .unwrap();
+            session.assemble().unwrap();
+        };
+        let mut session = session_for(&[0, 4]);
+        session.set_narrative_hold(Some(NarrativeHold::Player));
+        admit_pause(&mut session, 1, true);
+        assert!(session.pause_status().paused);
+        let paused_notices = session.take_pause_changes();
+
+        session.set_narrative_hold(None);
+        admit_pause(&mut session, 2, false);
+        assert!(!session.pause_status().paused);
+        assert!(paused_notices.is_empty());
+        assert!(session.assembling.pauses.is_empty());
+
+        let mut manual = session_for(&[0, 4]);
+        admit_pause(&mut manual, 1, true);
+        assert_eq!(
+            manual.take_pause_changes(),
+            [MatchPauseChange {
+                house: 4,
+                paused: true
+            }]
+        );
+        manual.set_narrative_hold(Some(NarrativeHold::Player));
+        admit_pause(&mut manual, 2, false);
+        assert_eq!(
+            manual.assembling.pauses,
+            [MatchPauseChange {
+                house: 4,
+                paused: false
+            }]
+        );
+    }
+
     /// VERA: another player's pause names them with the frame it follows, or
     /// at once when that frame has dispatched, and a resume with the next
     /// frame. This game's own pause names nobody, nor does a resume whose
@@ -2672,9 +2780,7 @@ mod pace_tests {
     /// player left).
     #[test]
     fn another_players_pause_names_them_when_the_world_reaches_it() {
-        let mut houses = [None; 30];
-        houses[..2].copy_from_slice(&[Some(0), Some(4)]);
-        let mut session = SequencedSession::with_roster(houses, 0, [0; 32], 30);
+        let mut session = session_for(&[0, 4]);
         let pause = |sequence, frame, epoch, paused, source| OrderEntry::Pause {
             sequence,
             frame,
@@ -2755,21 +2861,12 @@ mod pace_tests {
     #[test]
     fn another_player_the_relay_stops_hearing_is_named_until_heard_again() {
         use vera20k_relay_protocol::OrderStatus;
-        let mut houses = [None; 30];
-        houses[..3].copy_from_slice(&[Some(0), Some(4), Some(7)]);
-        let mut session = SequencedSession::with_roster(houses, 0, [0; 32], 30);
+        let mut session = session_for(&[0, 4, 7]);
         let status = |session: &mut SequencedSession, silent_sources: u32, active_sources: u32| {
             let status = OrderStatus {
-                head_frame: 0,
-                oldest_seq: 1,
-                next_seq: 1,
                 active_sources,
-                tick_hz: 30,
-                start_delay_ms: 0,
-                started: true,
-                feedback: Default::default(),
-                watch_sample: None,
                 silent_sources,
+                ..started_status()
             };
             session
                 .receive(OrderEvent::Status(status), Instant::now())
@@ -2789,12 +2886,36 @@ mod pace_tests {
 }
 
 #[cfg(all(test, tests_net))]
+mod watched_source_tests {
+    use super::watched_source;
+
+    /// A roster lacking one source takes that seat; one holding every source
+    /// follows the first from no seat; any other is refused.
+    #[test]
+    fn a_watcher_follows_the_missing_seat_or_every_source_from_none() {
+        assert_eq!(watched_source(0b111, 0b110), Some((0, true)));
+        // One person against AI: the roster holds no other source.
+        assert_eq!(watched_source(0b1, 0), Some((0, true)));
+        assert_eq!(watched_source(0b111, 0b101), Some((1, true)));
+        assert_eq!(watched_source(0b110, 0b110), Some((1, false)));
+    }
+
+    #[test]
+    fn a_watcher_refuses_a_roster_that_is_not_its_matchs() {
+        assert_eq!(watched_source(0b111, 0b100), None);
+        assert_eq!(watched_source(0b011, 0b111), None);
+        assert_eq!(watched_source(0, 0), None);
+    }
+}
+
+#[cfg(all(test, tests_net))]
 mod watch_tests {
+    use super::fixtures::{session_for, started_status};
     use super::*;
     use vera20k_relay_protocol::OrderStatus;
 
-    fn watcher(houses: [Option<i8>; 30]) -> SequencedSession {
-        let mut session = SequencedSession::with_roster(houses, 0, [0; 32], 30);
+    fn watcher() -> SequencedSession {
+        let mut session = session_for(&[0, 1]);
         session.watch = Some(Watch {
             delay_seconds: 120,
             samples: VecDeque::new(),
@@ -2809,9 +2930,7 @@ mod watch_tests {
     /// left and their frames ran.
     #[test]
     fn a_watcher_reads_its_players_stream_to_the_end() {
-        let mut houses = [None; 30];
-        houses[..2].copy_from_slice(&[Some(0), Some(1)]);
-        let mut session = watcher(houses);
+        let mut session = watcher();
         let departure = |sequence, source, lost| {
             OrderEvent::Entry(OrderEntry::Departure {
                 sequence,
@@ -2844,9 +2963,7 @@ mod watch_tests {
     /// so it has read a match before the relay forgets it.
     #[test]
     fn a_watcher_keeps_every_frame_it_reads() {
-        let mut houses = [None; 30];
-        houses[..2].copy_from_slice(&[Some(0), Some(1)]);
-        let mut session = watcher(houses);
+        let mut session = watcher();
         for frame in 1..=600 {
             let end = OrderEntry::FrameEnd {
                 sequence: u64::from(frame),
@@ -2865,21 +2982,12 @@ mod watch_tests {
     /// the watch, an equal one or a frame not reached yet does not.
     #[test]
     fn a_watcher_stops_where_its_world_differs_from_the_players() {
-        let mut houses = [None; 30];
-        houses[..2].copy_from_slice(&[Some(0), Some(1)]);
-        let mut session = watcher(houses);
+        let mut session = watcher();
         let status = |sample| {
             OrderEvent::Status(OrderStatus {
                 head_frame: 600,
-                oldest_seq: 1,
-                next_seq: 1,
-                active_sources: 3,
-                tick_hz: 30,
-                start_delay_ms: 0,
-                started: true,
-                feedback: Default::default(),
                 watch_sample: Some(sample),
-                silent_sources: 0,
+                ..started_status()
             })
         };
         session.receive(status((240, 7)), Instant::now()).unwrap();

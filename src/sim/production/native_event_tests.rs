@@ -5,6 +5,11 @@ use crate::sim::command::{
     Command, CommandEnvelope, CommandRecord, PlaceRecord, ProductionEvent, ProductionRecord,
 };
 use crate::sim::intern::InternedId;
+use crate::sim::world::encode_place_building_record;
+use crate::sim::world::encode_place_mobile_record;
+use crate::sim::world::encode_place_record;
+use crate::sim::world::encode_production_record;
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::{FrameEffects, Simulation};
 
 fn event(
@@ -14,8 +19,16 @@ fn event(
     kind: ProductionEvent,
     name: &str,
 ) -> CommandRecord {
-    sim.encode_production_record(owner, kind, sim.interner().get(name).unwrap(), rules)
-        .unwrap()
+    encode_production_record(
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        owner,
+        kind,
+        sim.interner().get(name).unwrap(),
+        rules,
+    )
+    .unwrap()
 }
 
 fn apply(sim: &mut Simulation, rules: &RuleSet, record: CommandRecord) -> bool {
@@ -42,13 +55,20 @@ fn mobile_place_encoder_uses_the_native_empty_cell_and_current_object_kind() {
     let rules = tests::basic_multi_queue_rules();
     let mut sim = Simulation::new();
     tests::spawn_structure(&mut sim, &rules, 1, "Americans", "GAPILE", 10, 10);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     let owner = sim.interner().get("Americans").unwrap();
     let type_id = sim.interner().get("E1").unwrap();
     complete_held_building_for_test(&mut sim, &rules, owner, type_id);
-    let record = sim
-        .encode_place_mobile_record(owner, ProductionCategory::Infantry, &rules)
-        .unwrap();
+    let record = encode_place_mobile_record(
+        &sim.interner,
+        &sim.production,
+        &sim.session,
+        &sim.houses,
+        owner,
+        ProductionCategory::Infantry,
+        &rules,
+    )
+    .unwrap();
     let view = PlaceRecord::decode(&record).unwrap();
     // Strip6A8EBA and cameo6AB3E1 use B07DD8, zeroed at6A4BC2/6A4BC8.
     assert_eq!(
@@ -58,7 +78,7 @@ fn mobile_place_encoder_uses_the_native_empty_cell_and_current_object_kind() {
     // Completed-cameo6AB3EF instead retains the clicked type's RTTI.
     let mut clicked = ProductionSelection::for_type(&rules, rules.object("E1").unwrap()).unwrap();
     clicked.type_index = -1;
-    let record = sim.encode_place_record(owner, clicked, (0, 0)).unwrap();
+    let record = encode_place_record(&sim.session, &sim.houses, owner, clicked, (0, 0)).unwrap();
     assert_eq!(PlaceRecord::decode(&record).unwrap().rtti, 16);
 }
 
@@ -144,14 +164,14 @@ fn production_raw_frame_gates_begin_then_hold_resume_and_cancel_share_the_held_i
     let rules = tests::basic_multi_queue_rules();
     let mut sim = Simulation::new();
     tests::spawn_structure(&mut sim, &rules, 1, "Americans", "GAPILE", 10, 10);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     let owner = sim.interner().get("Americans").unwrap();
     let mut begin = event(&sim, &rules, owner, ProductionEvent::Produce, "E1");
     begin.set_frame_stamp(10);
     sim.session.set_binary_frame_for_test(9);
     let envelope = CommandEnvelope::synchronized(begin, 0);
     assert_eq!(
-        sim.apply_due_commands(&[envelope], &rules, 1, None, FrameEffects::default())
+        sim.apply_due_commands(&[envelope], &rules, 1, &mut FrameEffects::default())
             .0,
         0
     );
@@ -163,7 +183,7 @@ fn production_raw_frame_gates_begin_then_hold_resume_and_cancel_share_the_held_i
     );
     sim.session.set_binary_frame_for_test(10);
     assert_eq!(
-        sim.apply_due_commands(&[], &rules, 1, None, FrameEffects::default())
+        sim.apply_due_commands(&[], &rules, 1, &mut FrameEffects::default())
             .0,
         1
     );
@@ -224,7 +244,7 @@ fn independent_naval_and_negative_wildcard_select_the_native_factory_slot() {
     let rules = tests::basic_multi_queue_rules();
     let mut sim = Simulation::new();
     tests::spawn_structure(&mut sim, &rules, 1, "Americans", "GAWEAP", 10, 10);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     let owner = sim.interner().get("Americans").unwrap();
     let mut raw = ProductionRecord::decode(&event(
         &sim,
@@ -279,7 +299,7 @@ fn exact_building_type_rtti_alone_refuses_a_second_running_produce() {
     let rules = tests::placement_radius_rules();
     let mut sim = Simulation::new();
     tests::spawn_structure(&mut sim, &rules, 1, "Americans", "GACNST", 10, 10);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     let owner = sim.interner().get("Americans").unwrap();
     let begin = event(&sim, &rules, owner, ProductionEvent::Produce, "GAPOWR");
     assert!(apply(&mut sim, &rules, begin));
@@ -306,14 +326,21 @@ fn place_uses_the_current_held_type_and_retains_original_selector_for_settlement
     let mut sim = Simulation::new();
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     tests::spawn_structure(&mut sim, &rules, 1, "Americans", "GACNST", 10, 10);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     let owner = sim.interner().get("Americans").unwrap();
     let type_id = sim.interner().get("GAPOWR").unwrap();
     let id = complete_held_building_for_test(&mut sim, &rules, owner, type_id);
     let requested = sim.interner().get("GAGAP").unwrap();
-    let record = sim
-        .encode_place_building_record(owner, requested, (12, 10), &rules)
-        .unwrap();
+    let record = encode_place_building_record(
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        owner,
+        requested,
+        (12, 10),
+        &rules,
+    )
+    .unwrap();
     assert_ne!(
         PlaceRecord::decode(&record).unwrap().type_index,
         rules
@@ -325,7 +352,7 @@ fn place_uses_the_current_held_type_and_retains_original_selector_for_settlement
     );
     let envelope = CommandEnvelope::synchronized(record, u64::MAX);
     let (count, changed) =
-        sim.apply_due_commands(&[envelope], &rules, 1, None, FrameEffects::default());
+        sim.apply_due_commands(&[envelope], &rules, 1, &mut FrameEffects::default());
     assert_eq!(count, 1);
     assert!(
         changed,

@@ -7,8 +7,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use vera20k_relay_protocol::{
-    ForwardDatagram, MAX_DATAGRAM, MacFailureCounts, OrderingCounts, RelayError, RelayServer,
-    SecretKey,
+    ForwardDatagram, MAX_DATAGRAM, OrderingCounts, RelayError, RelayServer, SecretKey,
 };
 
 /// Aggregate operational counts only. No request, endpoint, room identity,
@@ -49,9 +48,9 @@ impl TrafficCounts {
         *count += 1;
     }
 
-    fn report(&self, seconds: u64, rooms: usize, ordering: OrderingCounts, mac: MacFailureCounts) {
+    fn report(&self, seconds: u64, rooms: usize, ordering: OrderingCounts, session_alerts: u64) {
         eprintln!(
-            "VERA20k relay interval_s={seconds} rooms={rooms} slowdowns={} raises={} catching_up_s={} received={} forwarded={} send_errors={} malformed={} authentication={} expired={} replay={} unregistered={} full={} rate_limited={} counter_exhausted={} entropy_unavailable={} pushed={} pushed_bytes={} pull_replies={} desyncs={} start_mismatches={} outcome_handoff_drops={} push_packets={:?} push_bytes={:?} piggybacked_records={} down_lost={} retransmitted_records={} readers_avg={:?} offline_unsent={} mac_failures={} unknown_sessions={} session_alerts={}",
+            "VERA20k relay interval_s={seconds} rooms={rooms} slowdowns={} raises={} catching_up_s={} received={} forwarded={} send_errors={} malformed={} authentication={} expired={} replay={} unregistered={} full={} rate_limited={} counter_exhausted={} entropy_unavailable={} pushed={} pushed_bytes={} pull_replies={} desyncs={} start_mismatches={} outcome_handoff_drops={} push_packets={:?} push_bytes={:?} piggybacked_records={} down_lost={} retransmitted_records={} readers_avg={:?} offline_unsent={} session_alerts={session_alerts}",
             ordering.slowdowns,
             ordering.raises,
             ordering.catching_up_s,
@@ -84,11 +83,6 @@ impl TrafficCounts {
                 .reader_states
                 .map(|seen| seen as f64 / ordering.reader_passes.max(1) as f64),
             ordering.offline_unsent_packets,
-            // Statistics only: no count drops a datagram (compaction spec
-            // §6.4). An alert is a session failing over 4096 tags a minute.
-            mac.failures,
-            mac.unknown_sessions,
-            mac.session_alerts,
         );
     }
 }
@@ -148,24 +142,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 elapsed,
                 server.room_count(),
                 server.take_ordering_counts(),
-                server.take_mac_failure_counts(),
+                server.take_session_alerts(),
             );
             counts = TrafficCounts::default();
             reported_at = Instant::now();
         }
         let (length, source) = match socket.recv_from(&mut buffer) {
             Ok(packet) => packet,
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::WouldBlock
-                        | io::ErrorKind::TimedOut
-                        | io::ErrorKind::Interrupted
-                ) =>
-            {
-                continue;
-            }
-            Err(error) => return Err(error.into()),
+            Err(error) => match receive_error(&error, cfg!(windows)) {
+                ReceiveError::Continue => continue,
+                ReceiveError::MalformedDatagram => {
+                    counts.received += 1;
+                    counts.malformed += 1;
+                    continue;
+                }
+                ReceiveError::Fatal => return Err(error.into()),
+            },
         };
         counts.received += 1;
         let SocketAddr::V4(source) = source else {
@@ -179,12 +171,41 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
         let monotonic_ms = clock_origin.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
         // Rejections expose no packet, key, ticket, address or player data.
-        // Ordinary UDP loss is handled by the existing client reliable owner.
         match server.process_at(source, &buffer[..length], now, monotonic_ms) {
             Ok(forward) => send_datagrams(&socket, &mut counts, forward),
             Err(error) => counts.reject(error),
         }
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ReceiveError {
+    Continue,
+    MalformedDatagram,
+    Fatal,
+}
+
+fn receive_error(error: &io::Error, windows: bool) -> ReceiveError {
+    if matches!(
+        error.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+    ) {
+        return ReceiveError::Continue;
+    }
+    if windows {
+        // These Winsock recvfrom results have datagram-specific meanings.
+        // https://learn.microsoft.com/windows/win32/api/winsock2/nf-winsock2-recvfrom
+        const WSAEMSGSIZE: i32 = 10040;
+        const WSAECONNRESET: i32 = 10054;
+        match error.raw_os_error() {
+            // A truncated packet is discarded without parsing its contents.
+            Some(WSAEMSGSIZE) => return ReceiveError::MalformedDatagram,
+            // Datagram delivery notices, not a received packet or a closed socket.
+            Some(WSAECONNRESET) => return ReceiveError::Continue,
+            _ => {}
+        }
+    }
+    ReceiveError::Fatal
 }
 
 fn send_datagrams(socket: &UdpSocket, counts: &mut TrafficCounts, datagrams: Vec<ForwardDatagram>) {
@@ -233,4 +254,46 @@ fn decode_key(text: &str) -> Result<[u8; 32], &'static str> {
         key[index] = (digit(pair[0])? << 4) | digit(pair[1])?;
     }
     Ok(key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_udp_per_datagram_errors_are_not_fatal() {
+        for (code, expected) in [
+            (10040, ReceiveError::MalformedDatagram),
+            (10054, ReceiveError::Continue),
+        ] {
+            let error = io::Error::from_raw_os_error(code);
+            assert_eq!(receive_error(&error, true), expected);
+            assert_eq!(receive_error(&error, false), ReceiveError::Fatal);
+        }
+    }
+
+    #[test]
+    fn retries_and_fatal_errors_stay_narrow() {
+        for windows in [false, true] {
+            for kind in [
+                io::ErrorKind::WouldBlock,
+                io::ErrorKind::TimedOut,
+                io::ErrorKind::Interrupted,
+            ] {
+                assert_eq!(
+                    receive_error(&io::Error::from(kind), windows),
+                    ReceiveError::Continue
+                );
+            }
+            for error in [
+                io::Error::from(io::ErrorKind::PermissionDenied),
+                io::Error::from(io::ErrorKind::ConnectionReset),
+                io::Error::from_raw_os_error(10038), // WSAENOTSOCK
+                io::Error::from_raw_os_error(10052), // WSAENETRESET stays fatal
+                io::Error::from_raw_os_error(10058), // WSAESHUTDOWN
+            ] {
+                assert_eq!(receive_error(&error, windows), ReceiveError::Fatal);
+            }
+        }
+    }
 }

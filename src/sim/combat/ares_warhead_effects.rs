@@ -25,6 +25,7 @@ use crate::rules::{
 };
 use crate::sim::combat::world_receiver::{ReceiverRun, commit_entities};
 use crate::sim::combat::{DeathEffects, EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
+use crate::sim::game_entity::ares_cell_spread_items;
 use crate::sim::intern::InternedId;
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::superweapon::invulnerability::{
@@ -46,7 +47,6 @@ impl Simulation {
     /// and its timer restarts at the result, undoing the type modifier the
     /// Techno curtain applied again. On a curtain, a positive result
     /// restarts the timer and IronTintStage 4; anything else stops it.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn apply_ares_iron_curtain_detonation(
         &mut self,
         run: &mut ReceiverRun<'_>,
@@ -66,7 +66,17 @@ impl Simulation {
             return;
         }
         let warhead_ref = self.interner.intern(&warhead.id);
-        for target in self.ares_cell_spread_items(coordinate, warhead.cell_spread_f64, rules) {
+        for target in ares_cell_spread_items(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+            coordinate,
+            warhead.cell_spread_f64,
+            rules,
+        ) {
             let Some(victim) = self.substrate.entities.get(target) else {
                 continue;
             };
@@ -129,8 +139,18 @@ impl Simulation {
                         arg6: false,
                     },
                 );
-                let (death, mut pings) =
-                    commit_entities(self, run, &[event], None, rules, overlay_registry);
+                // The pings follow the receiver's effects in `effects`, so
+                // they gather apart first.
+                let mut pings = Vec::new();
+                let death = commit_entities(
+                    self,
+                    run,
+                    &[event],
+                    None,
+                    rules,
+                    overlay_registry,
+                    &mut pings,
+                );
                 effects.append(death);
                 effects.under_attack_events.append(&mut pings);
             }
@@ -170,7 +190,7 @@ impl Simulation {
         warhead: &WarheadType,
         rules: &RuleSet,
         overlay_registry: Option<&OverlayTypeRegistry>,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) -> bool {
         if !warhead
             .ares_combat()

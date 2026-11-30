@@ -6,6 +6,7 @@ use super::*;
 use crate::map::playfield::PlayfieldBounds;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::lifecycle::base_reservation_house_index;
 
 fn rules(extra_general: &str) -> RuleSet {
     RuleSet::from_ini_with_fixed_art_and_sounds_for_test(
@@ -29,7 +30,7 @@ fn scene(rules: &RuleSet, kind: &str) -> (Simulation, u64) {
     let mut sim = Simulation::with_seed(0xC10A_A9E5);
     sim.fog.set_width_for_test(64);
     sim.fog.set_height_for_test(64);
-    sim.playfield_bounds = Some(PlayfieldBounds::from_normalized_local_size(
+    *sim.playfield_bounds = Some(PlayfieldBounds::from_normalized_local_size(
         64, 2, 2, 56, 52,
     ));
     let id = sim
@@ -43,7 +44,7 @@ fn scene(rules: &RuleSet, kind: &str) -> (Simulation, u64) {
 
 fn visit(sim: &mut Simulation, id: u64, rules: &RuleSet, frame: u32) -> i32 {
     sim.session.set_binary_frame_for_test(frame);
-    tick_stock_cloak_producer(sim, id, rules, None, FrameEffects::default());
+    tick_stock_cloak_producer(sim, id, rules, None, &mut FrameEffects::default());
     sim.substrate
         .entities
         .get(id)
@@ -54,12 +55,12 @@ fn visit(sim: &mut Simulation, id: u64, rules: &RuleSet, frame: u32) -> i32 {
         .state()
 }
 
-fn sounds(sim: &Simulation) -> Vec<&str> {
+fn sounds<'a>(rules: &'a RuleSet, sim: &'a Simulation) -> Vec<&'a str> {
     sim.sound_events
         .as_slice()
         .iter()
         .filter_map(|event| match event {
-            SimSoundEvent::CloakSound { sound_id, .. } => Some(sound_id.as_str()),
+            SimSoundEvent::CloakSound { sound_id, .. } => Some(sound_id.name_in(rules)),
             _ => None,
         })
         .collect()
@@ -105,8 +106,8 @@ fn ares_cloak_stages_and_sounds_follow_the_type_before_rules() {
     assert_eq!((sub_depth, plain_depth), (2, 8));
     // Hook70380A: the type's CloakSound; hook70375B: the type's explicit
     // none silences the decloak, while an unset type uses DecloakSound.
-    assert_eq!(sounds(&sub), ["SubCloak"]);
-    assert_eq!(sounds(&plain), ["NavalUnitEmerge", "GlobalDecloak"]);
+    assert_eq!(sounds(&rules, &sub), ["SubCloak"]);
+    assert_eq!(sounds(&rules, &plain), ["NavalUnitEmerge", "GlobalDecloak"]);
 }
 
 #[test]
@@ -127,10 +128,26 @@ fn ares_cloakable_deployed_and_cloak_height_gate_self_and_generator_cloak() {
                     ));
             }
             sim.fog.reset_cloaked_by_houses();
-            let index = sim.base_reservation_house_index(owner).unwrap() as u8;
+            let index = base_reservation_house_index(&sim.houses, owner).unwrap() as u8;
             assert!(sim.fog.set_cloaked_by_house(index, 20, 20));
         }
-        let facts = stock_cloak_tick_facts(&sim, id, rules, None).unwrap();
+        let facts = stock_cloak_tick_facts(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.power_states,
+            id,
+            rules,
+            None,
+        )
+        .unwrap();
         (
             facts.state_zero_head_allows,
             facts.can_auto_cloak,

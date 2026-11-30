@@ -17,6 +17,8 @@ use crate::rules::art_data::ArtRegistry;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::retail_ini_fixture::retail_rules_and_art;
+use crate::rules::rule_policy::RulePolicy;
+use crate::rules::rule_policy::TeamLimitScope;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::team_ai_ini::TeamAiIniRegistry;
 use crate::rules::terrain_rules::TerrainRules;
@@ -24,7 +26,17 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
 use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::native_identity::native_identity_cursor;
 use crate::sim::rng::SimRng;
+use crate::sim::trigger_runtime::classify_map_triggers;
+use crate::sim::trigger_runtime::initialize_trigger_definitions;
+use crate::sim::trigger_runtime::install_team_ai_registry;
+use crate::sim::world::house_by_trigger_selector;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::install_fixture_path_grid;
+use crate::sim::world::install_session_admission;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::register_house;
 use crate::sim::world::{FrameEffects, Simulation};
 use crate::util::save_codec;
 
@@ -35,7 +47,8 @@ fn player_at_thirtieth_slot_resolves_team_owner_through_start_mapping() {
         "[TeamTypes]\n0=TT\n[TT]\nHouse=<Player @ AD>\nScript=S\nTaskForce=F\nMax=-1\n\
          [ScriptTypes]\n0=S\n[S]\n0=5,0\n[TaskForces]\n0=F\n",
     );
-    let registry = TeamAiIniRegistry::from_sources(&IniFile::empty(), &map, false);
+    let registry =
+        TeamAiIniRegistry::from_sources(&IniFile::empty(), &map, RulePolicy::stock_campaign());
     let mut sim = Simulation::new();
     let owner = sim.interner.intern("LastPlayer");
     sim.session
@@ -43,16 +56,137 @@ fn player_at_thirtieth_slot_resolves_team_owner_through_start_mapping() {
         .insert(29, owner);
     let (vm, diagnostics) = TeamScriptVm::from_ini_registry(&registry, &mut sim.interner, &rules);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    sim.team_script_vm = vm;
+    *sim.team_script_vm = vm;
     let team_type = sim.interner.get("TT").unwrap();
-    assert_eq!(sim.house_by_trigger_selector(0x1198, &rules), Some(owner));
-    assert_eq!(sim.house_by_trigger_selector(0x1199, &rules), None);
-    let team = sim
-        .create_team(team_type, None, &rules)
-        .expect("slot 30 team");
+    assert_eq!(
+        house_by_trigger_selector(&sim.interner, &sim.session, &sim.houses, 0x1198, &rules),
+        Some(owner)
+    );
+    assert_eq!(
+        house_by_trigger_selector(&sim.interner, &sim.session, &sim.houses, 0x1199, &rules),
+        None
+    );
+    let team = create_team(
+        sim.object_placement_scope_depth(),
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.trigger_runtime,
+        team_type,
+        None,
+        &rules,
+    )
+    .expect("slot 30 team");
     assert_eq!(sim.team_script_vm.team(team).unwrap().owner(), owner);
     sim.session.start_slot_houses_mut_for_test().remove(&29);
-    assert!(sim.create_team(team_type, None, &rules).is_none());
+    assert!(
+        create_team(
+            sim.object_placement_scope_depth(),
+            &sim.interner,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.trigger_runtime,
+            team_type,
+            None,
+            &rules
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn team_limit_scope_can_be_overridden_in_the_same_skirmish() {
+    use crate::sim::scenario_session::ScenarioGameMode;
+
+    let mode = ScenarioGameMode::Skirmish;
+    let stock = mode.stock_rule_policy(None);
+    let rules = RuleSet::from_ini(&IniFile::from_str("[Countries]\n0=Americans\n")).unwrap();
+    let map = IniFile::from_str(
+        "[TeamTypes]\n0=TT\n[TT]\nHouse=Americans\nScript=S\nTaskForce=F\nMax=1\n\
+         [ScriptTypes]\n0=S\n[S]\n0=5,0\n[TaskForces]\n0=F\n",
+    );
+    let registry = TeamAiIniRegistry::from_sources(&IniFile::empty(), &map, stock);
+    let mut sim = Simulation::new();
+    let first = sim.interner.intern("First");
+    let second = sim.interner.intern("Second");
+    for (index, house) in [first, second].into_iter().enumerate() {
+        register_house(
+            &mut sim.houses,
+            HouseState::new(house, index as u8, None, true, 0, 1),
+        );
+    }
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &registry,
+        &rules,
+    );
+    let team_type = sim.interner.get("TT").unwrap();
+
+    install_session_admission(
+        &mut sim.session,
+        &mut sim.mapgen_rng,
+        mode,
+        None,
+        stock.with_team_creation_limit_scope(TeamLimitScope::AllHouses),
+    );
+    assert!(
+        create_team(
+            sim.object_placement_scope_depth(),
+            &sim.interner,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.trigger_runtime,
+            team_type,
+            Some(first),
+            &rules
+        )
+        .is_some()
+    );
+    assert!(
+        create_team(
+            sim.object_placement_scope_depth(),
+            &sim.interner,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.trigger_runtime,
+            team_type,
+            Some(second),
+            &rules
+        )
+        .is_none()
+    );
+
+    install_session_admission(&mut sim.session, &mut sim.mapgen_rng, mode, None, stock);
+    assert!(
+        create_team(
+            sim.object_placement_scope_depth(),
+            &sim.interner,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.trigger_runtime,
+            team_type,
+            Some(second),
+            &rules
+        )
+        .is_some()
+    );
 }
 
 fn rows(kind: &str, count: usize) -> Vec<Value> {
@@ -107,7 +241,11 @@ fn on_trans_only_retained_reader_matches_original_and_survives_save() {
         if let Some(value) = visit["value"].as_str() {
             map.push_str(&format!("{}={value}\n", visit["key"].as_str().unwrap()));
         }
-        let registry = TeamAiIniRegistry::from_sources(&fixed, &IniFile::from_str(&map), false);
+        let registry = TeamAiIniRegistry::from_sources(
+            &fixed,
+            &IniFile::from_str(&map),
+            RulePolicy::stock_campaign(),
+        );
         let mut interner = crate::sim::intern::StringInterner::new();
         let (vm, diagnostics) = TeamScriptVm::from_ini_registry(&registry, &mut interner, &rules);
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
@@ -133,7 +271,7 @@ fn on_trans_only_retained_reader_matches_original_and_survives_save() {
             };
             let mut live = vm.clone();
             let owner = interner.intern("OWNER");
-            live.construct_team(id, owner, false, 0, false, None)
+            live.construct_team(id, owner, TeamLimitScope::AllHouses, 0, false, None)
                 .unwrap();
             let saved: TeamScriptVm =
                 save_codec::deserialize(&save_codec::serialize(&live).unwrap()).unwrap();
@@ -163,7 +301,8 @@ fn on_trans_only_retained_reader_matches_original_and_survives_save() {
     let map = IniFile::from_bytes(&map_bytes).unwrap();
     // The selected retail Carrier Team is a map addition. An empty fixed pass
     // isolates its native B3 field without requiring unrelated AI definitions.
-    let registry = TeamAiIniRegistry::from_sources(&IniFile::from_str(""), &map, false);
+    let registry =
+        TeamAiIniRegistry::from_sources(&IniFile::from_str(""), &map, RulePolicy::stock_campaign());
     let Some((retail, art)) = retail_rules_and_art() else {
         return;
     };
@@ -243,7 +382,13 @@ fn shared_team_waypoint_predicate_matches_original_exits_and_dummy_writes() {
             64, 0, 0, 64, 64,
         )));
         assert_eq!(
-            sim.member_team_is_moving_outside_playfield(99),
+            member_team_is_moving_outside_playfield(
+                sim.playfield_bounds(),
+                &sim.session,
+                &sim.team_script_vm,
+                sim.resolved_terrain.as_ref(),
+                99
+            ),
             row["result"].as_bool().unwrap(),
             "{input}"
         );
@@ -389,7 +534,7 @@ fn script50_uses_the_existing_signed_flash_owner_and_original_countdown() {
             state.cursor = -1;
             state.advance_pending = true;
         }
-        sim.team_step_script(team, &rules, None, FrameEffects::default());
+        sim.team_step_script(team, &rules, None, &mut FrameEffects::default());
         let counters = |sim: &Simulation| {
             members
                 .iter()
@@ -446,7 +591,7 @@ pub(crate) fn reinforcement_world(
     input: &Value,
 ) -> Simulation {
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     // Native crop's selected ordinary cells are level4/slope0/Road1.
     // Allocation/bounds are declared prior inputs, not a full map-load claim.
@@ -474,7 +619,7 @@ pub(crate) fn reinforcement_world(
         assert_eq!(terrain.shared_cell_dummy().snapshot().level, 0);
     }
     let path = crate::sim::pathfinding::PathGrid::from_resolved_terrain(&terrain);
-    sim.install_fixture_path_grid(Some(&path));
+    install_fixture_path_grid(&mut sim.path_grid, Some(&path));
     sim.install_resolved_terrain_for_new_map(terrain);
     sim.session.set_map_width_for_test(80);
     sim.session.set_map_height_for_test(85);
@@ -598,9 +743,15 @@ pub(crate) fn reinforcement_world(
     let registry = TeamAiIniRegistry::from_sources(
         &IniFile::from_str(&definitions),
         &IniFile::from_str(""),
-        true,
+        RulePolicy::stock_multiplayer(),
     );
-    sim.install_team_ai_registry(&registry, rules);
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &registry,
+        rules,
+    );
     let mut waypoints = HashMap::from([(
         4,
         Waypoint {
@@ -670,7 +821,7 @@ fn all_infantry_reinforcement_refinery_refusal_deletes_members_and_skips_review_
         -1,
         &rules,
         Some(&overlay),
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
 
     assert!(!returned, "no member leaves the refinery's refused exit");
@@ -714,7 +865,7 @@ fn refinery_exit_scatters_a_fresh_limbo_infantryman_before_caller_cleanup() {
             0,
             0,
             &rules,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         )
         .unwrap();
     let mut expected_rng = sim.scenario_rng.clone();
@@ -728,7 +879,7 @@ fn refinery_exit_scatters_a_fresh_limbo_infantryman_before_caller_cleanup() {
             member,
             (85, 50),
             Some(&overlay),
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         ),
         crate::sim::ai_base_building::BuildingExit::Failed
     );
@@ -792,7 +943,7 @@ fn infantry_reinforcement_building_exits_release_contacts_and_skip_the_review_ri
                 }
             }
             let path = crate::sim::pathfinding::PathGrid::from_resolved_terrain(terrain);
-            sim.install_fixture_path_grid(Some(&path));
+            install_fixture_path_grid(&mut sim.path_grid, Some(&path));
         }
         let building = sim
             .spawn_object_at_height(kind, owner, 86, 50, 4, 0, &rules)
@@ -812,7 +963,7 @@ fn infantry_reinforcement_building_exits_release_contacts_and_skip_the_review_ri
             -1,
             &rules,
             Some(&overlay),
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         );
         assert!(returned, "{kind}: one successful ExitObject");
         assert_eq!(review, None, "{kind}: no ordinary placement review");
@@ -823,11 +974,15 @@ fn infantry_reinforcement_building_exits_release_contacts_and_skip_the_review_ri
             .find(|entity| entity.category() == EntityCategory::Infantry)
             .unwrap();
         assert!(!member.lifecycle.in_limbo(), "{kind}");
-        assert!(member.radio_contacts.is_empty(), "{kind}: member BREAK");
+        assert!(
+            member.seldom.radio_contacts.is_empty(),
+            "{kind}: member BREAK"
+        );
         assert!(
             sim.entities()
                 .get(building)
                 .unwrap()
+                .seldom
                 .radio_contacts
                 .is_empty(),
             "{kind}: producer BREAK"
@@ -881,7 +1036,7 @@ fn reinforcement_exit_breaks_slot_zero_instead_of_the_new_members_contact() {
             crate::sim::radio::RadioMessage::Hello,
             crate::sim::radio::RadioPayload::default(),
             &rules,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         ),
         crate::sim::radio::RadioResponse::Roger
     );
@@ -892,25 +1047,32 @@ fn reinforcement_exit_breaks_slot_zero_instead_of_the_new_members_contact() {
             -1,
             &rules,
             Some(&overlay),
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         ),
         (true, None)
     );
     let producer = sim.entities().get(building).unwrap();
-    assert_eq!(producer.radio_contacts.slot(0), None);
+    assert_eq!(producer.seldom.radio_contacts.slot(0), None);
     let retained = producer
+        .seldom
         .radio_contacts
         .slot(1)
         .expect("the first new member retains its slot1 contact");
     assert_ne!(retained, old_contact);
     assert_eq!(
-        sim.entities().get(retained).unwrap().radio_contacts.slot(0),
+        sim.entities()
+            .get(retained)
+            .unwrap()
+            .seldom
+            .radio_contacts
+            .slot(0),
         Some(building)
     );
     assert!(
         sim.entities()
             .get(old_contact)
             .unwrap()
+            .seldom
             .radio_contacts
             .is_empty()
     );
@@ -927,8 +1089,45 @@ fn reinforcement_exit_breaks_slot_zero_instead_of_the_new_members_contact() {
         members
             .iter()
             .filter(|member| member.stable_id() != retained)
-            .all(|member| member.radio_contacts.is_empty())
+            .all(|member| member.seldom.radio_contacts.is_empty())
     );
+}
+
+#[test]
+fn vehicle_reinforcement_commences_guard_on_a_war_factory_exit() {
+    use crate::sim::mission::{MissionId, MissionType};
+
+    let Some((ini, art)) = retail_rules_and_art() else {
+        return;
+    };
+    let rules =
+        crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art().expect("retail rules");
+    let terrain_rules = TerrainRules::from_ini(&ini);
+    let overlay = OverlayTypeRegistry::from_ini(&ini, Some(&art));
+    let input = serde_json::json!({"entries": [["MTNK", 1]], "origin": [85, 50]});
+    let mut sim = reinforcement_world(&rules, &terrain_rules, &input);
+    sim.spawn_object_at_height("GAWEAP", "Americans", 85, 49, 4, 0, &rules)
+        .unwrap();
+    let team_type = sim.interner.get("TT").unwrap();
+    let (placed, review_cell) = sim.spawn_team_reinforcements(
+        team_type,
+        -1,
+        &rules,
+        Some(&overlay),
+        &mut FrameEffects::default(),
+    );
+    assert!(placed);
+    assert_eq!(review_cell, Some((85, 50)));
+    let tank = sim
+        .entities()
+        .values()
+        .find(|e| e.category() == EntityCategory::Unit)
+        .unwrap();
+    assert_eq!(
+        tank.mission.current(),
+        MissionId::from_known(MissionType::Guard)
+    );
+    assert_eq!(tank.mission.queued(), MissionId::NONE);
 }
 
 #[test]
@@ -951,7 +1150,7 @@ fn mixed_reinforcements_bypass_the_building_exit_branch() {
         -1,
         &rules,
         Some(&overlay),
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     assert!(returned);
     assert_eq!(review, Some((85, 50)));
@@ -998,7 +1197,7 @@ fn reinforcement_receiver_is_the_last_healthy_building_with_a_free_exit() {
             -1,
             &rules,
             Some(&overlay),
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         );
         assert!(returned);
         assert_eq!(review, None);
@@ -1035,11 +1234,23 @@ fn reinforcement_busy_exit_deletes_the_member_without_breaking_the_existing_cont
         crate::sim::radio::RadioMessage::Hello,
         crate::sim::radio::RadioPayload::default(),
         &rules,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     let before = sim.entities().len();
-    let producer_contacts = sim.entities().get(building).unwrap().radio_contacts.clone();
-    let member_contacts = sim.entities().get(contact).unwrap().radio_contacts.clone();
+    let producer_contacts = sim
+        .entities()
+        .get(building)
+        .unwrap()
+        .seldom
+        .radio_contacts
+        .clone();
+    let member_contacts = sim
+        .entities()
+        .get(contact)
+        .unwrap()
+        .seldom
+        .radio_contacts
+        .clone();
     assert!(producer_contacts.first_free().is_none());
     let team_type = sim.interner.get("TT").unwrap();
     let (returned, review) = sim.spawn_team_reinforcements(
@@ -1047,7 +1258,7 @@ fn reinforcement_busy_exit_deletes_the_member_without_breaking_the_existing_cont
         -1,
         &rules,
         Some(&overlay),
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     assert!(
         !returned,
@@ -1056,11 +1267,11 @@ fn reinforcement_busy_exit_deletes_the_member_without_breaking_the_existing_cont
     assert_eq!(review, None);
     assert_eq!(sim.entities().len(), before);
     assert_eq!(
-        sim.entities().get(building).unwrap().radio_contacts,
+        sim.entities().get(building).unwrap().seldom.radio_contacts,
         producer_contacts
     );
     assert_eq!(
-        sim.entities().get(contact).unwrap().radio_contacts,
+        sim.entities().get(contact).unwrap().seldom.radio_contacts,
         member_contacts
     );
 }
@@ -1101,7 +1312,7 @@ fn a_building_without_a_clear_foundation_exit_keeps_ordinary_reinforcement_place
         -1,
         &rules,
         Some(&overlay),
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     assert!(returned);
     assert_eq!(review, Some((85, 50)), "no qualifying building receiver");
@@ -1142,7 +1353,7 @@ fn droppod_reinforcements_bypass_a_nearby_refinery() {
                 -1,
                 &rules,
                 Some(&overlay),
-                FrameEffects::default(),
+                &mut FrameEffects::default(),
             )
             .0
         );
@@ -1197,7 +1408,7 @@ fn ares_droppod_reinforcement_carrier_is_the_countrys_paradrop_plane() {
             -1,
             &rules,
             Some(&overlay),
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         )
         .0
     );
@@ -1237,16 +1448,15 @@ fn droppod_reinforcement_carrier_matches_original_constructor_cargo_and_orders()
     for row in rows {
         let input = &row["input"];
         let mut sim = reinforcement_world(&rules, &terrain_rules, input);
-        sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(int(
+        *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(int(
             &row["id_before"],
         )
             as u32));
-        sim.scenario_rng =
+        *sim.scenario_rng =
             SimRng::from_native_state_hex_for_test(row["rng_before"]["scenario"].as_str().unwrap());
-        sim.main_rng =
-            SimRng::from_native_state_hex_for_test(row["rng_before"]["main"].as_str().unwrap())
-                .into();
-        sim.mapgen_rng =
+        *sim.main_rng =
+            SimRng::from_native_state_hex_for_test(row["rng_before"]["main"].as_str().unwrap());
+        *sim.mapgen_rng =
             SimRng::from_native_state_hex_for_test(row["rng_before"]["mapgen"].as_str().unwrap());
         let team_type = sim.interner.get("TT").unwrap();
         let (returned, review) = sim.spawn_team_reinforcements(
@@ -1254,7 +1464,7 @@ fn droppod_reinforcement_carrier_matches_original_constructor_cargo_and_orders()
             -1,
             &rules,
             Some(&overlay),
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         );
         assert_eq!(i32::from(returned), int(&row["returned"]), "{input}");
         let created: Vec<_> = sim
@@ -1332,7 +1542,7 @@ fn droppod_reinforcement_carrier_matches_original_constructor_cargo_and_orders()
         );
         assert_eq!(
             plane
-                .passenger_role
+                .passenger_role()
                 .cargo()
                 .unwrap()
                 .passengers()
@@ -1375,7 +1585,7 @@ fn droppod_reinforcement_carrier_matches_original_constructor_cargo_and_orders()
         );
         assert!(!sim.object_placement_scope_active(), "{input}");
         assert_eq!(
-            sim.native_identity_cursor(),
+            native_identity_cursor(sim.native_unique_ids.as_ref()),
             Some(int(&row["id_after"]) as u32),
             "{input}"
         );
@@ -1436,7 +1646,7 @@ fn transport_origin_fields_match_original_retained_reads_and_survive_save_hash()
         let registry = TeamAiIniRegistry::from_sources(
             &IniFile::from_str(&fixed),
             &IniFile::from_str(&map),
-            false,
+            RulePolicy::stock_campaign(),
         );
         let mut interner = crate::sim::intern::StringInterner::new();
         let (mut vm, diagnostics) =
@@ -1459,7 +1669,8 @@ fn transport_origin_fields_match_original_retained_reads_and_survive_save_hash()
             "native input reads draw nothing"
         );
         let owner = interner.intern("OWNER");
-        vm.construct_team(id, owner, false, 0, false, None).unwrap();
+        vm.construct_team(id, owner, TeamLimitScope::AllHouses, 0, false, None)
+            .unwrap();
         let restored: TeamScriptVm =
             save_codec::deserialize(&save_codec::serialize(&vm).unwrap()).unwrap();
         assert_eq!(restored.team_type_ini[&id], vm.team_type_ini[&id]);
@@ -1507,11 +1718,18 @@ fn all01_full_transport_inputs_fit_the_selected_retail_cargo_chain() {
         .into_parts();
     let aimd = crate::rules::retail_sources::select_ini(&assets, "AIMD.INI")
         .expect("retail fixed team definitions");
-    let registry = TeamAiIniRegistry::from_sources(&aimd.ini, &map.ini, false);
+    let registry =
+        TeamAiIniRegistry::from_sources(&aimd.ini, &map.ini, RulePolicy::stock_campaign());
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
-    sim.install_team_ai_registry(&registry, &rules);
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &registry,
+        &rules,
+    );
     // Literal identities/counts below come from the bound physical map,
     // not from a replicated native transport-selection implementation.
     for (name, expected) in [
@@ -1613,25 +1831,19 @@ fn full_reinforcement_members_cargo_and_scalar_cleanup_match_original() {
     for row in rows {
         let input = &row["input"];
         let mut sim = reinforcement_world(&rules, &terrain_rules, input);
-        sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(int(
+        *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(int(
             &row["id_before"],
         )
             as u32));
-        sim.scenario_rng =
+        *sim.scenario_rng =
             SimRng::from_native_state_hex_for_test(row["rng_before"]["scenario"].as_str().unwrap());
-        sim.main_rng =
-            SimRng::from_native_state_hex_for_test(row["rng_before"]["main"].as_str().unwrap())
-                .into();
-        sim.mapgen_rng =
+        *sim.main_rng =
+            SimRng::from_native_state_hex_for_test(row["rng_before"]["main"].as_str().unwrap());
+        *sim.mapgen_rng =
             SimRng::from_native_state_hex_for_test(row["rng_before"]["mapgen"].as_str().unwrap());
         let team_type = sim.interner.get("TT").unwrap();
         let placement_members = sim
-            .create_reinforcement_members(
-                team_type,
-                &rules,
-                Some(&overlay),
-                FrameEffects::default(),
-            )
+            .create_reinforcement_members(team_type, &rules, &mut FrameEffects::default())
             .expect("original Full constructor result");
         let created: Vec<_> = sim
             .entities()
@@ -1670,7 +1882,7 @@ fn full_reinforcement_members_cargo_and_scalar_cleanup_match_original() {
             .entities()
             .get(head)
             .unwrap()
-            .passenger_role
+            .passenger_role()
             .cargo()
             .unwrap();
         assert_eq!(
@@ -1708,14 +1920,18 @@ fn full_reinforcement_members_cargo_and_scalar_cleanup_match_original() {
                     false,
                     &rules,
                     Some(&overlay),
-                    FrameEffects::default(),
+                    &mut FrameEffects::default(),
                 );
                 assert_eq!(i32::from(placed), int(&row["returned"]), "{input}");
             }
             "scalar_scope1" => {
                 sim.with_object_placement_scope(|sim| {
                     assert!(sim.object_placement_scope_active());
-                    assert!(sim.discard_constructed_limbo(head, &rules, FrameEffects::default()));
+                    assert!(sim.discard_constructed_limbo(
+                        head,
+                        &rules,
+                        &mut FrameEffects::default()
+                    ));
                 });
                 // Native row supplies the retained1 prior. The Rust caller's
                 // existing RAII scope restores its own prior after the call.
@@ -1751,7 +1967,7 @@ fn full_reinforcement_members_cargo_and_scalar_cleanup_match_original() {
             "{input}"
         );
         assert_eq!(
-            sim.native_identity_cursor(),
+            native_identity_cursor(sim.native_unique_ids.as_ref()),
             Some(int(&row["id_after"]) as u32),
             "{input}"
         );
@@ -1782,16 +1998,15 @@ fn action7_real_members_match_original_identity_rng_placement_and_cleanup() {
     for row in rows("reinforcement", 10) {
         let input = &row["input"];
         let mut sim = reinforcement_world(&rules, &terrain_rules, input);
-        sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(int(
+        *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(int(
             &row["id_before"],
         )
             as u32));
-        sim.scenario_rng =
+        *sim.scenario_rng =
             SimRng::from_native_state_hex_for_test(row["rng_before"]["scenario"].as_str().unwrap());
-        sim.main_rng =
-            SimRng::from_native_state_hex_for_test(row["rng_before"]["main"].as_str().unwrap())
-                .into();
-        sim.mapgen_rng =
+        *sim.main_rng =
+            SimRng::from_native_state_hex_for_test(row["rng_before"]["main"].as_str().unwrap());
+        *sim.mapgen_rng =
             SimRng::from_native_state_hex_for_test(row["rng_before"]["mapgen"].as_str().unwrap());
         let team_type = sim.interner.get("TT").unwrap();
         let (spawned, review) = sim.spawn_team_reinforcements(
@@ -1799,7 +2014,7 @@ fn action7_real_members_match_original_identity_rng_placement_and_cleanup() {
             -1,
             &rules,
             Some(&overlay),
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         );
         assert_eq!(spawned, int(&row["returned"]) != 0, "{input}");
         let expected_review = (int(&row["recent_counter"]) != 0).then(|| {
@@ -1889,7 +2104,7 @@ fn action7_real_members_match_original_identity_rng_placement_and_cleanup() {
             "{input}: no fake or retained rejected members"
         );
         assert_eq!(
-            sim.native_identity_cursor(),
+            native_identity_cursor(sim.native_unique_ids.as_ref()),
             Some(int(&row["id_after"]) as u32),
             "{input}"
         );
@@ -1937,7 +2152,7 @@ fn shared_leader_matches_original_script3_signed_ratings_and_live_joined_gates()
             int(&prior[0]["rating"]),int(&prior[1]["rating"]),
         ))).unwrap();
         let mut sim = Simulation::new();
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let owner = sim.interner.intern("OWNER");
         let script = sim.interner.intern("SCRIPT");
@@ -1963,7 +2178,7 @@ fn shared_leader_matches_original_script3_signed_ratings_and_live_joined_gates()
                         0,
                         0,
                         &rules,
-                        crate::sim::world::FrameEffects::default(),
+                        &mut crate::sim::world::FrameEffects::default(),
                     )
                     .unwrap();
                 let entity = sim.substrate.entities.get_mut(id).unwrap();
@@ -1993,9 +2208,25 @@ fn shared_leader_matches_original_script3_signed_ratings_and_live_joined_gates()
             member.initiated = int(&state["initiated"]) != 0;
         }
         let leader = if input["depth"].as_i64().unwrap_or(0) != 0 {
-            sim.with_object_placement_scope(|sim| sim.team_leader(team, &rules))
+            sim.with_object_placement_scope(|sim| {
+                team_leader(
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.team_script_vm,
+                    team,
+                    &rules,
+                )
+            })
         } else {
-            sim.team_leader(team, &rules)
+            team_leader(
+                sim.object_placement_scope_depth(),
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.team_script_vm,
+                team,
+                &rules,
+            )
         }
         .unwrap();
         assert_eq!(
@@ -2028,7 +2259,7 @@ fn script3_real_members_match_original_outside_move_and_rng_continuation() {
         .map(|member| int(&member["native_id"]))
         .min()
         .unwrap();
-    sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
+    *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
         first_id.wrapping_sub(1) as u32,
     ));
     let team_type = sim.interner.get("TT").unwrap();
@@ -2038,7 +2269,7 @@ fn script3_real_members_match_original_outside_move_and_rng_continuation() {
             -1,
             &rules,
             Some(&overlay),
-            FrameEffects::default()
+            &mut FrameEffects::default()
         )
         .0
     );
@@ -2073,13 +2304,13 @@ fn script3_real_members_match_original_outside_move_and_rng_continuation() {
     );
     assert_eq!(prior.cursor, int(&native_prior["cursor"]));
     waypoint(&mut sim, 4, (127, 127));
-    sim.scenario_rng =
+    *sim.scenario_rng =
         SimRng::from_native_state_hex_for_test(row["rng_before"]["scenario"].as_str().unwrap());
-    sim.main_rng =
-        SimRng::from_native_state_hex_for_test(row["rng_before"]["main"].as_str().unwrap()).into();
-    sim.mapgen_rng =
+    *sim.main_rng =
+        SimRng::from_native_state_hex_for_test(row["rng_before"]["main"].as_str().unwrap());
+    *sim.mapgen_rng =
         SimRng::from_native_state_hex_for_test(row["rng_before"]["mapgen"].as_str().unwrap());
-    sim.run_team_ai_pass(&rules, Some(&overlay), FrameEffects::default());
+    sim.run_team_ai_pass(&rules, Some(&overlay), &mut FrameEffects::default());
     assert_eq!(
         sim.team_script_vm.teams[&team].formed,
         row["dispatch"]["formed"].as_bool().unwrap()
@@ -2135,6 +2366,102 @@ fn script3_real_members_match_original_outside_move_and_rng_continuation() {
 }
 
 #[test]
+fn ordinary_team_limit_and_empty_timeout_follow_stock_rules() {
+    use crate::sim::scenario_session::ScenarioGameMode;
+
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let terrain = TerrainRules::from_ini(&retail.processed_rules);
+    let rules = retail.rules;
+    let delay = u32::try_from(rules.general.dissolve_unfilled_team_delay).unwrap();
+    let input = serde_json::json!({"entries":[["MTNK",1]],"origin":[87,50],"max":1});
+
+    for (mode, per_house_limit, empty_team_expires) in [
+        (ScenarioGameMode::Campaign, false, false),
+        (ScenarioGameMode::Skirmish, true, true),
+    ] {
+        let mut sim = reinforcement_world(&rules, &terrain, &input);
+        sim.session.set_game_mode(mode);
+        let team_type = sim.interner.get("TT").unwrap();
+        let first_house = sim.interner.get("Americans").unwrap();
+        let second_house = sim.interner.get("ENEMY").unwrap();
+        let start = sim.session.binary_frame();
+        let team = create_team(
+            sim.object_placement_scope_depth(),
+            &sim.interner,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.trigger_runtime,
+            team_type,
+            Some(first_house),
+            &rules,
+        )
+        .unwrap();
+        assert!(
+            create_team(
+                sim.object_placement_scope_depth(),
+                &sim.interner,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &mut sim.trigger_runtime,
+                team_type,
+                Some(first_house),
+                &rules
+            )
+            .is_none()
+        );
+        assert_eq!(
+            create_team(
+                sim.object_placement_scope_depth(),
+                &sim.interner,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &mut sim.trigger_runtime,
+                team_type,
+                Some(second_house),
+                &rules
+            )
+            .is_some(),
+            per_house_limit,
+        );
+
+        sim.session.set_binary_frame_for_test(start + delay);
+        sim.run_team_ai_pass(&rules, None, &mut FrameEffects::default());
+        assert!(sim.team_script_vm.team(team).is_some());
+        sim.session.set_binary_frame_for_test(start + delay + 1);
+        sim.run_team_ai_pass(&rules, None, &mut FrameEffects::default());
+        assert_eq!(sim.team_script_vm.team(team).is_none(), empty_team_expires);
+        assert_eq!(
+            create_team(
+                sim.object_placement_scope_depth(),
+                &sim.interner,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &mut sim.trigger_runtime,
+                team_type,
+                Some(first_house),
+                &rules
+            )
+            .is_some(),
+            empty_team_expires,
+        );
+    }
+}
+
+#[test]
 fn action4_recruits_real_released_members_then_script50_and_cleanup_share_owners() {
     let Some((ini, art)) = retail_rules_and_art() else {
         return;
@@ -2161,25 +2488,43 @@ fn action4_recruits_real_released_members_then_script50_and_cleanup_share_owners
             -1,
             &rules,
             Some(&overlay),
-            FrameEffects::default()
+            &mut FrameEffects::default()
         )
         .0
     );
     let reinforcement = *sim.team_script_vm.teams.keys().next().unwrap();
     let mut original_members: Vec<_> = sim.team_script_vm.teams[&reinforcement].members().collect();
     original_members.sort_unstable();
-    sim.destroy_team(reinforcement, &rules, FrameEffects::default());
+    sim.destroy_team(reinforcement, &rules, &mut FrameEffects::default());
     let rng_before = [
         sim.scenario_rng.native_state_hex(),
         sim.main_rng.native_state_hex(),
         sim.mapgen_rng.native_state_hex(),
     ];
     assert!(
-        sim.create_team(team_type, None, &rules).is_none(),
+        create_team(
+            sim.object_placement_scope_depth(),
+            &sim.interner,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.trigger_runtime,
+            team_type,
+            None,
+            &rules
+        )
+        .is_none(),
         "Max=0 rejects ordinary CreateTeam"
     );
     let team = sim
-        .trigger_create_team(team_type, &rules, Some(&overlay), FrameEffects::default())
+        .trigger_create_team(
+            team_type,
+            &rules,
+            Some(&overlay),
+            &mut FrameEffects::default(),
+        )
         .expect("original Trigger4 creation scope bypasses Max=0");
     assert!(
         !sim.object_placement_scope_active(),
@@ -2189,7 +2534,7 @@ fn action4_recruits_real_released_members_then_script50_and_cleanup_share_owners
     // recruitment and Script50 goldens each have their own native corpora;
     // it does not claim an original execution of this artificial whole chain.
     for _ in 0..8 {
-        sim.run_team_ai_pass(&rules, Some(&overlay), FrameEffects::default());
+        sim.run_team_ai_pass(&rules, Some(&overlay), &mut FrameEffects::default());
         if sim
             .team_script_vm
             .teams
@@ -2222,7 +2567,7 @@ fn action4_recruits_real_released_members_then_script50_and_cleanup_share_owners
             int(&native_flash["stored"][0])
         );
     }
-    sim.run_team_ai_pass(&rules, Some(&overlay), FrameEffects::default());
+    sim.run_team_ai_pass(&rules, Some(&overlay), &mut FrameEffects::default());
     assert!(
         sim.team_script_vm.team(team).is_none(),
         "the ordinary script-end destructor removes the Team"
@@ -2251,10 +2596,10 @@ fn place_full_team(
 ) -> (Simulation, crate::sim::intern::InternedId, Vec<u64>) {
     use crate::sim::world::TickLane;
     let mut sim = Simulation::with_seed(seed);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     crate::sim::arena_fixture::flat_arena(&mut sim, rules);
-    sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
     let owner = sim.interner.intern("Americans");
     sim.houses
         .register(HouseState::new(owner, 0, Some(owner), true, 0, 10));
@@ -2270,21 +2615,42 @@ fn place_full_team(
         [Events]\nARRIVAL=1,13,0,0\n[Actions]\nARRIVAL=1,80,1,FULL_MINER,0,0,0,0,E\n\
         [Tags]\nARRIVAL_TAG=0,Full arrival,ARRIVAL\n").as_bytes()).unwrap();
     let (_, assets) = crate::rules::retail_ini_fixture::retail_assets().unwrap();
-    let teams = TeamAiIniRegistry::load_retail(&assets, &map.ini, true).unwrap();
-    sim.initialize_trigger_definitions(&map, &teams, None, None, None);
-    sim.install_team_ai_registry(&teams, rules);
+    let teams =
+        TeamAiIniRegistry::load_retail(&assets, &map.ini, RulePolicy::stock_multiplayer()).unwrap();
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
+        &map,
+        &teams,
+        None,
+        None,
+        None,
+    );
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &teams,
+        rules,
+    );
     sim.session.install_waypoints(&map.waypoints);
-    sim.classify_map_triggers(rules);
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        rules,
+    );
     let team_type = sim.interner.get("FULL_MINER").unwrap();
     for _ in 0..32 {
         let result = sim
             .advance_app_frame(
                 &[],
                 rules,
-                Some(rules.overlay_registry()),
                 67,
                 TickLane::Ordinary,
-                FrameEffects::default(),
+                &mut FrameEffects::default(),
             )
             .expect("ordinary frame");
         assert!(result.tick.frame_committed);
@@ -2386,7 +2752,7 @@ fn a_tunnel_team_arrives_underground_and_digs_out_at_its_cell() {
             0,
             0,
             &rules,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         )
         .unwrap();
     let owner = sim.interner.intern("Americans");
@@ -2397,7 +2763,7 @@ fn a_tunnel_team_arrives_underground_and_digs_out_at_its_cell() {
         false,
         &rules,
         Some(&registry),
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     ));
     let state = |sim: &Simulation| {
         sim.entities()
@@ -2418,7 +2784,12 @@ fn a_tunnel_team_arrives_underground_and_digs_out_at_its_cell() {
     let mut rose = false;
     for frame in 1..600 {
         sim.session.set_binary_frame_for_test(frame);
-        sim.process_tunnel_locomotor(member, &rules, Some(&registry), FrameEffects::default());
+        sim.process_tunnel_locomotor(
+            member,
+            &rules,
+            Some(&registry),
+            &mut FrameEffects::default(),
+        );
         rose |= state(&sim) == Some(TunnelState::PreDigOut);
         if state(&sim) == Some(TunnelState::Idle) {
             break;
@@ -2431,5 +2802,55 @@ fn a_tunnel_team_arrives_underground_and_digs_out_at_its_cell() {
     assert_eq!(
         (location.x / 256, location.y / 256, location.z),
         (15, 15, 0)
+    );
+}
+
+/// #4974: action 107 placed a Team whose only member is a Unit with a Jumpjet
+/// locomotor and no `Speed=` (its type speed stays 0). The specific Foot
+/// constructor still creates the instance (`0x007354CE..0x00735566`), so
+/// 65EC30 can begin its Teleport piggyback and Move_To instead of panicking.
+#[test]
+fn chrono_reinforcement_places_a_zero_speed_jumpjet_unit() {
+    use crate::rules::locomotor_type::LocomotorKind;
+
+    let ini = IniFile::from_str(
+        "[Countries]\n0=Americans\n[VehicleTypes]\n0=YANH\n\
+         [YANH]\nStrength=100\nImage=MTNK\nMovementZone=Fly\n\
+         Locomotor={92612C46-F71F-11d1-AC9F-006008055BB5}\n",
+    );
+    let rules = RuleSet::from_ini(&ini).unwrap();
+    let terrain_rules = TerrainRules::from_ini(&ini);
+    let input = serde_json::json!({"entries": [["YANH", 1]], "origin": [40, 20]});
+    let mut sim = reinforcement_world(&rules, &terrain_rules, &input);
+    let team_type = sim.interner.get("TT").unwrap();
+    let (placed, _) = sim.spawn_chrono_team_reinforcements(
+        team_type,
+        4,
+        &rules,
+        None,
+        &mut FrameEffects::default(),
+    );
+    assert!(placed, "65EC30 places the zero-speed Jumpjet Unit");
+    let member = sim
+        .entities()
+        .values()
+        .find(|entity| sim.interner.resolve(entity.type_ref()) == "YANH")
+        .map(|entity| entity.stable_id())
+        .expect("the placed member");
+    let (speed, kind) = {
+        let entity = sim.substrate.entities.get(member).unwrap();
+        (
+            sim.object_type(entity.type_ref(), &rules).unwrap().speed,
+            entity
+                .locomotor
+                .as_ref()
+                .map(|locomotor| locomotor.effective_kind()),
+        )
+    };
+    assert_eq!(speed, 0);
+    assert_eq!(
+        kind,
+        Some(LocomotorKind::Jumpjet),
+        "the Foot keeps its constructed Jumpjet under the Teleport piggyback"
     );
 }

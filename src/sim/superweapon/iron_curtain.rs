@@ -112,13 +112,31 @@ pub(crate) fn launch(
     target_ry: u16,
     sw_type: InternedId,
     overlay_registry: Option<&OverlayTypeRegistry>,
-    frame_effects: FrameEffects<'_>,
+    frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
-    if !super::is_charged(sim, owner, sw_type) {
+    if !super::is_charged(&sim.super_weapons, owner, sw_type) {
         return false;
     }
     super::spawn_cell_anim(
-        sim,
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
         rules,
         &rules.general.iron_curtain_invoke_anim,
         target_rx,
@@ -138,7 +156,9 @@ pub(crate) fn launch(
 
     let mut curtained = 0;
     for (x, y) in native_cells_3x3(target_rx, target_ry) {
-        let Some(((rx, ry), layer)) = selected_cell_list(sim, x, y) else {
+        let Some(((rx, ry), layer)) =
+            selected_cell_list(sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy, x, y)
+        else {
             continue;
         };
         let mut next = sim
@@ -168,7 +188,13 @@ pub(crate) fn launch(
                 );
                 curtained += 1;
             }
-            next = live_successor(sim, id, (rx, ry), layer);
+            next = live_successor(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                id,
+                (rx, ry),
+                layer,
+            );
         }
     }
 
@@ -194,7 +220,7 @@ pub(crate) fn at_waypoint(
     rules: &RuleSet,
     waypoint: i32,
     overlay_registry: Option<&OverlayTypeRegistry>,
-    frame_effects: FrameEffects<'_>,
+    frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
     let Some(cell) = sim.session.waypoint_cell(waypoint) else {
         return false;
@@ -211,7 +237,25 @@ pub(crate) fn at_waypoint(
     // looked up by coordinate does, rather than stopping the game.
     .get_coords();
     super::spawn_super_anim(
-        sim,
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
         rules,
         &rules.general.iron_curtain_invoke_anim,
         [coord.x, coord.y, coord.z.wrapping_add(5)],
@@ -254,7 +298,13 @@ pub(crate) fn at_waypoint(
                     frame_effects,
                 );
             }
-            next = live_successor(sim, id, cell, layer);
+            next = live_successor(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                id,
+                cell,
+                layer,
+            );
         }
     }
     true
@@ -273,7 +323,7 @@ pub(crate) fn curtain_object(
     category: EntityCategory,
     house: Option<InternedId>,
     duration: i32,
-    frame_effects: FrameEffects<'_>,
+    frame_effects: &mut FrameEffects<'_>,
 ) {
     match category {
         EntityCategory::Infantry => {
@@ -366,7 +416,7 @@ fn foot_iron_curtain(
     overlay_registry: Option<&OverlayTypeRegistry>,
     id: u64,
     duration: i32,
-    frame_effects: FrameEffects<'_>,
+    frame_effects: &mut FrameEffects<'_>,
 ) {
     let Some(organic) = sim
         .substrate
@@ -502,7 +552,7 @@ fn receive_strength_as_c4(
     warhead: Option<&str>,
     house: Option<InternedId>,
     ignore_defenses: bool,
-    frame_effects: FrameEffects<'_>,
+    frame_effects: &mut FrameEffects<'_>,
 ) {
     let warhead = warhead.unwrap_or(&rules.bridge_warheads.c4_name);
     let Some(event) = super::strength_receiver_event(

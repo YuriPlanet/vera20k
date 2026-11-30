@@ -7,6 +7,7 @@ use crate::rules::native_processing::RulesLayerStack;
 use crate::sim::command::Command;
 use crate::sim::components::NavTargetRef;
 use crate::sim::house_state::HouseState;
+use crate::sim::world::intern_rule_type_ids;
 
 const RULES: &str = "[General]\nDropPodAngle=0.79\n[Countries]\n0=Americans\n1=Russians\n\
  [Sides]\nAllied=Americans\nSoviet=Russians\n\
@@ -27,16 +28,26 @@ fn rules(extra: &str) -> RuleSet {
 
 fn world(rules: &RuleSet) -> Simulation {
     let mut sim = Simulation::with_seed(0);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     for (name, human) in [("Americans", true), ("Russians", false)] {
         let id = sim.interner.intern(name);
         sim.houses
             .register(HouseState::new(id, 0, Some(id), human, 2000, 10));
-        construct_house_supers(&mut sim, rules, id, false);
+        construct_house_supers(
+            &mut sim.interner,
+            &mut sim.native_unique_ids,
+            &mut sim.super_weapons,
+            sim.session.binary_frame(),
+            rules,
+            id,
+            false,
+        );
     }
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
+    // The pod force has no base while its units are landing.
+    sim.session.game_options_mut_for_test().short_game = false;
     sim.session.game_options_mut_for_test().super_weapons = true;
     crate::sim::arena_fixture::flat_ground(&mut sim, rules);
     sim
@@ -72,17 +83,21 @@ fn charge(sim: &mut Simulation, rules: &RuleSet, owner: &str) -> InternedId {
 
 fn fire(sim: &mut Simulation, rules: &RuleSet, cell: (u16, u16)) {
     let sw = charge(sim, rules, "Americans");
-    assert!(sim.apply_command_with_overlays(
-        "Americans",
-        &Command::LaunchSuperWeapon {
-            sw_type_id: sw,
-            target_rx: cell.0,
-            target_ry: cell.1,
-        },
-        rules,
-        None,
-        FrameEffects::default(),
-    ));
+    assert!(
+        (sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Americans",
+            &Command::LaunchSuperWeapon {
+                sw_type_id: sw,
+                target_rx: cell.0,
+                target_ry: cell.1,
+            },
+            rules,
+            None,
+            &mut FrameEffects::default(),
+        ))
+        .is_ok()
+    );
 }
 
 fn pods(sim: &Simulation, owner: &str) -> Vec<u64> {
@@ -218,7 +233,13 @@ fn drop_pod_ai_targets_a_cell_in_a_zone_around_its_base() {
     house.retain_base_geometry(Some((16, 16)), 0x300);
     house.set_enemy_house_for_test(Some(americans));
     charge(&mut sim, &rules, "Russians");
-    super::ai_fire::try_fire(&mut sim, &rules, russians, None, FrameEffects::default());
+    super::ai_fire::try_fire(
+        &mut sim,
+        &rules,
+        russians,
+        None,
+        &mut FrameEffects::default(),
+    );
     let ids = pods(&sim, "Russians");
     assert_eq!(ids.len(), 2);
     assert!(ids.iter().any(|&id| {

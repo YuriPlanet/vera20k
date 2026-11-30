@@ -6,6 +6,7 @@
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::house_state::HouseState;
+use crate::sim::world::intern_rule_type_ids;
 
 const OWNER: &str = "Americans";
 const BASE: &str = "[InfantryTypes]\n0=E1\n1=DESO\n[VehicleTypes]\n0=MTNK\n\
@@ -29,14 +30,22 @@ fn rules_with(extra: &str) -> RuleSet {
 
 fn world(rules: &RuleSet) -> Simulation {
     let mut sim = Simulation::with_seed(23);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let owner = sim.interner.intern(OWNER);
     sim.houses
         .register(HouseState::new(owner, 0u8, None, true, 2000, 10));
-    construct_house_supers(&mut sim, rules, owner, false);
+    construct_house_supers(
+        &mut sim.interner,
+        &mut sim.native_unique_ids,
+        &mut sim.super_weapons,
+        sim.session.binary_frame(),
+        rules,
+        owner,
+        false,
+    );
     sim.session.game_options_mut_for_test().super_weapons = true;
-    sim.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(32, 32, |x, y| {
+    *sim.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(32, 32, |x, y| {
         super::cell_receiver_tests::test_terrain_cell(x, y)
     }));
     sim.set_playfield_bounds_for_test(Some(super::cell_receiver_tests::test_playfield_bounds()));
@@ -50,12 +59,21 @@ fn spawn(sim: &mut Simulation, rules: &RuleSet, name: &str, x: u16) {
 }
 
 fn allowed(sim: &Simulation, rules: &RuleSet) -> bool {
-    super_weapon_available(sim, rules, sim.interner.get(OWNER).unwrap(), SW)
+    super_weapon_available(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        &sim.super_weapons,
+        rules,
+        sim.interner.get(OWNER).unwrap(),
+        SW,
+    )
 }
 
 fn recheck(sim: &mut Simulation, rules: &RuleSet, owner: InternedId) {
-    sim.recheck_house_tech_tree(owner, rules);
-    sim.recheck_house_tech_tree(owner, rules);
+    sim.recheck_house_tech_tree(owner, rules, &mut Default::default());
+    sim.recheck_house_tech_tree(owner, rules, &mut Default::default());
     assert!(!sim.houses[&owner].tech_recheck_pending());
 }
 
@@ -172,7 +190,7 @@ fn phobos_aux_counts_present_insignificant_techno_but_not_its_limbo() {
     );
     recheck(&mut sim, &rules, owner);
     assert!(active(&sim, owner));
-    sim.techno_limbo_with_rules(id, &rules, None);
+    sim.techno_limbo_with_rules(id, &rules);
     assert!(
         !allowed(&sim, &rules),
         "Phobos's limbo hook excludes Insignificant"
@@ -192,7 +210,7 @@ fn phobos_aux_excludes_factory_product_until_first_placement() {
             0,
             0,
             &rules,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         )
         .unwrap();
     assert!(
@@ -207,7 +225,7 @@ fn phobos_aux_excludes_factory_product_until_first_placement() {
         0,
         crate::sim::world::PlacementEvidence::EvaluateMark,
         &rules,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     )
     .unwrap();
     assert!(
@@ -223,7 +241,15 @@ fn phobos_limbo_gates_survive_save_transfer_and_uninit() {
     let other = sim.interner.intern("Other");
     sim.houses
         .register(HouseState::new(other, 1u8, None, true, 2000, 10));
-    construct_house_supers(&mut sim, &rules, other, false);
+    construct_house_supers(
+        &mut sim.interner,
+        &mut sim.native_unique_ids,
+        &mut sim.super_weapons,
+        sim.session.binary_frame(),
+        &rules,
+        other,
+        false,
+    );
     let owner = sim.interner.get(OWNER).unwrap();
     spawn(&mut sim, &rules, "GACLAB", 4);
     sim.spawn_object_at_height("GACLAB", "Other", 20, 10, 0, 0, &rules)
@@ -231,8 +257,8 @@ fn phobos_limbo_gates_survive_save_transfer_and_uninit() {
     let id = sim
         .spawn_object_at_height("E1", OWNER, 12, 10, 0, 0, &rules)
         .unwrap();
-    sim.techno_limbo_with_rules(id, &rules, None);
-    sim.techno_limbo_with_rules(id, &rules, None);
+    sim.techno_limbo_with_rules(id, &rules);
+    sim.techno_limbo_with_rules(id, &rules);
     sim.spawn_from_map(&[], Some(&rules));
     assert!(
         !allowed(&sim, &rules),
@@ -252,7 +278,7 @@ fn phobos_limbo_gates_survive_save_transfer_and_uninit() {
     let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
         .unwrap()
         .sim;
-    restored.resolved_terrain = sim.resolved_terrain.clone();
+    *restored.resolved_terrain = (*sim.resolved_terrain).clone();
     restored.restore_after_snapshot_load().unwrap();
     assert!(!allowed(&restored, &rules));
     restored
@@ -264,11 +290,11 @@ fn phobos_limbo_gates_survive_save_transfer_and_uninit() {
             0,
             crate::sim::world::PlacementEvidence::EvaluateMark,
             &rules,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         )
         .unwrap();
-    restored.techno_limbo_with_rules(id, &rules, None);
-    restored.change_owner_with_rules(id, other, &rules, None, FrameEffects::default());
+    restored.techno_limbo_with_rules(id, &rules);
+    restored.change_owner_with_rules(id, other, &rules, None, &mut FrameEffects::default());
     assert!(restored.houses[&owner].tech_recheck_pending());
     assert!(restored.houses[&other].tech_recheck_pending());
     recheck(&mut restored, &rules, owner);
@@ -279,10 +305,28 @@ fn phobos_limbo_gates_survive_save_transfer_and_uninit() {
         allowed(&restored, &rules),
         "capture removes the old owner's limbo count"
     );
-    assert!(!super_weapon_available(&restored, &rules, other, SW));
+    assert!(!super_weapon_available(
+        &restored.substrate.entities,
+        &restored.interner,
+        &restored.session,
+        &restored.houses,
+        &restored.super_weapons,
+        &rules,
+        other,
+        SW
+    ));
     restored.uninit_with_rules(id, &rules);
     assert!(
-        super_weapon_available(&restored, &rules, other, SW),
+        super_weapon_available(
+            &restored.substrate.entities,
+            &restored.interner,
+            &restored.session,
+            &restored.houses,
+            &restored.super_weapons,
+            &rules,
+            other,
+            SW
+        ),
         "UnInit removes limbo presence before the pending-delete drain"
     );
 }
@@ -309,22 +353,49 @@ fn phobos_techno_gates_count_installed_upgrade_on_its_host() {
             0,
             0,
             &rules,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         )
         .unwrap();
     assert!(!allowed(&sim, &rules), "producing upgrades are excluded");
-    assert!(super_weapon_available(&sim, &rules, owner, "BlockSpecial"));
+    assert!(super_weapon_available(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        &sim.super_weapons,
+        &rules,
+        owner,
+        "BlockSpecial"
+    ));
     assert!(sim.try_install_building_upgrade(
         temporary,
         host,
         &rules,
-        crate::sim::world::UninitContext::with_rules(&rules)
+        crate::sim::world::UninitContext::new(&rules)
     ));
     assert!(allowed(&sim, &rules), "the host owns the installed upgrade");
-    assert!(!super_weapon_available(&sim, &rules, owner, "BlockSpecial"));
-    sim.power_down_building_upgrade(host, &rules);
+    assert!(!super_weapon_available(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        &sim.super_weapons,
+        &rules,
+        owner,
+        "BlockSpecial"
+    ));
+    sim.power_down_building_upgrade(host, &rules, &mut Default::default());
     assert!(!allowed(&sim, &rules));
-    assert!(super_weapon_available(&sim, &rules, owner, "BlockSpecial"));
+    assert!(super_weapon_available(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        &sim.super_weapons,
+        &rules,
+        owner,
+        "BlockSpecial"
+    ));
 }
 
 #[test]
@@ -352,7 +423,7 @@ fn phobos_command_refuses_unmet_gate_without_consuming_a_retained_charge() {
         sw,
         (12, 10),
         None,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
         false
     ));
     assert_eq!(
@@ -366,7 +437,7 @@ fn phobos_command_refuses_unmet_gate_without_consuming_a_retained_charge() {
         sw,
         (12, 10),
         None,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
         false
     ));
 }

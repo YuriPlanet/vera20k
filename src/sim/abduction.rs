@@ -33,7 +33,12 @@
 
 use crate::rules::ruleset::RuleSet;
 use crate::rules::weapon_type::WeaponType;
+use crate::sim::anim_class::spawn_anim_at_world;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::LiveReadyInputProvider;
+use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
@@ -52,13 +57,24 @@ impl Simulation {
         weapon: &WeaponType,
         rules: &RuleSet,
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) -> bool {
         let settings = &weapon.ares_abductor;
-        if !settings.abductor || !self.ares_abduction_admits(owner, target, weapon, rules) {
+        if !settings.abductor
+            || !ares_abduction_admits(
+                &self.substrate.entities,
+                &self.interner,
+                &self.house_alliances,
+                self.session.binary_frame(),
+                owner,
+                target,
+                weapon,
+                rules,
+            )
+        {
             return false;
         }
-        let context = UninitContext::new(rules, registry).with_effects(effects);
+        let mut context = UninitContext::new(rules).with_effects(effects);
         let now = self.session.binary_frame();
         // "The target forgets what it was doing": Stop_Moving (vt+0x500,
         // 0x004DF0D0), the null destination (vt+0x480) and target (vt+0x3C8),
@@ -67,12 +83,18 @@ impl Simulation {
         if let Some(entity) = self.substrate.entities.get_mut(target) {
             entity.navigation.stop_moving();
         }
-        self.assign_null_destination(target, rules, registry, effects);
-        let _ = self.assign_target_represented(target, None, rules, registry, effects);
+        self.assign_null_destination(target, rules, registry, context.effects());
+        let _ = self.assign_target_represented(target, None, rules, context.effects());
         if let Some(entity) = self.substrate.entities.get_mut(target) {
             entity.set_archive_target(None);
         }
-        let _ = self.mission_queue_exact(
+        let _ = mission_queue_exact(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
             target,
             MissionId::from_known(MissionType::Sleep),
             1,
@@ -84,18 +106,18 @@ impl Simulation {
             entity.gattling.set_stage(0);
         }
         // TeamClass::LiberateMember (0x006EA870).
-        if let Some((team, _)) = self.team_script_vm.team_for_member(target) {
-            self.team_remove_member(team, target, false, rules, effects);
+        if let Some(team) = self.team_script_vm.team_of(target) {
+            self.team_remove_member(team, target, false, rules, context.effects());
         }
         if let Some(controller) = self
             .substrate
             .entities
             .get(target)
-            .and_then(|entity| entity.mind_control.controller())
+            .and_then(|entity| entity.seldom.mind_control.controller())
         {
-            self.free_unit(controller, target, rules, registry, effects);
+            self.free_unit(controller, target, rules, registry, context.effects());
         }
-        self.free_all_captures(target, rules, registry, effects);
+        self.free_all_captures(target, rules, registry, context.effects());
         // TemporalClass::Detach (ClearLinkedList 0x0071ADE0) of the chain
         // warping it.
         if let Some(head) = self
@@ -104,12 +126,19 @@ impl Simulation {
             .get(target)
             .and_then(|entity| entity.temporal.chain_head())
         {
-            self.temporal_clear_linked_list(head, rules, effects);
+            self.temporal_clear_linked_list(head, rules, context.effects());
         }
         // SpawnManagerClass::KillNodes, then SlaveManagerClass::Killed with
         // the abductor as the killer.
-        crate::sim::spawn_manager::kill_all_spawns_with_context(self, target, context);
-        self.free_slaves(target, Some(owner), None, rules, registry, effects);
+        crate::sim::spawn_manager::kill_all_spawns_with_context(self, target, context.reborrow());
+        self.free_slaves(
+            target,
+            Some(owner),
+            None,
+            rules,
+            registry,
+            context.effects(),
+        );
         if let Some(anim) = settings.anim.as_deref()
             && let Some(entity) = self.substrate.entities.get(target)
         {
@@ -136,7 +165,30 @@ impl Simulation {
                     z,
                 )
             };
-            if let Err(error) = self.spawn_anim_at_world(rules, descriptor, world) {
+            if let Err(error) = spawn_anim_at_world(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                rules,
+                descriptor,
+                world,
+            ) {
                 log::debug!("Abductor.Anim [{anim}] did not construct: {error}");
             }
         }
@@ -154,11 +206,11 @@ impl Simulation {
             .map(|entity| entity.owner());
         if settings.change_owner
             && let Some(owner_house) = owner_house
-            && !self.ares_psionics_immune(target, rules)
+            && !ares_psionics_immune(&self.substrate.entities, &self.interner, target, rules)
         {
-            self.change_owner_with_rules(target, owner_house, rules, registry, effects);
+            self.change_owner_with_rules(target, owner_house, rules, registry, context.effects());
         }
-        if self.techno_limbo_with_context(target, context)
+        if self.techno_limbo_with_context(target, context.reborrow())
             != crate::sim::world::ConcealOutcome::Concealed
         {
             log::warn!("Abduction: Target unit {target} could not be removed.");
@@ -186,13 +238,14 @@ impl Simulation {
             .get(target)
             .and_then(|entity| self.interner.object_type(entity.type_ref(), rules))
             .map_or(1.0, |object| object.size);
-        let boarded = self.ares_abduct_into_hold(target, owner, size, rider, true, context);
+        let boarded =
+            self.ares_abduct_into_hold(target, owner, size, rider, true, context.reborrow());
         log::info!("ABDUCT {target} into {owner}: {boarded}");
         // The trigger events after AddPassenger and Undiscover: 72 (abducted
         // by House, source the abductor) and 71 on the abductee, then 74
         // (abducts something of House, source its previous owner House) and
         // 73 on the abductor; 71 and 73 only while their object is alive.
-        self.dispatch_object_tag_event(target, 72, Some(target), Some(owner), context);
+        self.dispatch_object_tag_event(target, 72, Some(target), Some(owner), context.reborrow());
         let alive = |sim: &Self, id| {
             sim.substrate
                 .entities
@@ -200,112 +253,121 @@ impl Simulation {
                 .is_some_and(|entity| entity.lifecycle.object_alive())
         };
         if alive(self, target) {
-            self.dispatch_object_tag_event(target, 71, Some(target), None, context);
+            self.dispatch_object_tag_event(target, 71, Some(target), None, context.reborrow());
         }
         self.dispatch_object_ares_event(
             owner,
             74,
             previous_owner.map(crate::sim::trigger_runtime::AresEventSource::House),
-            context,
+            context.reborrow(),
         );
         if alive(self, owner) {
             self.dispatch_object_tag_event(owner, 73, Some(owner), None, context);
         }
         true
     }
+}
 
-    /// conductAbduction's refusals, in its order.
-    fn ares_abduction_admits(
-        &self,
-        owner: u64,
-        target: u64,
-        weapon: &WeaponType,
-        rules: &RuleSet,
-    ) -> bool {
-        let (Some(carrier), Some(victim)) = (
-            self.substrate.entities.get(owner),
-            self.substrate.entities.get(target),
-        ) else {
-            return false;
-        };
-        if !victim.category().is_foot() {
-            return false;
-        }
-        let (Some(carrier_type), Some(victim_type)) = (
-            self.interner.object_type(carrier.type_ref(), rules),
-            self.interner.object_type(victim.type_ref(), rules),
-        ) else {
-            return false;
-        };
-        if victim_type.ares_immune_to_abduction {
-            return false;
-        }
-        // WarheadTypeExt::CanAffectHouse (Ares.dll 10051B70) of the weapon's
-        // warhead for the owner's house.
-        if let Some(warhead) = weapon.warhead.as_deref().and_then(|id| rules.warhead(id)) {
-            let source = carrier.owner();
-            let allied = crate::sim::combat::combat_weapon::is_ally_by_object(
-                Some(&self.house_alliances),
-                &self.interner,
-                source,
-                victim.owner(),
-            );
-            let defaults = crate::rules::ares_warhead::AresWarheadRules::default();
-            if !warhead.ares_rules().unwrap_or(&defaults).can_affect_house(
-                true,
-                source == victim.owner(),
-                allied,
-                warhead.affects_allies,
-            ) {
-                return false;
-            }
-        }
-        // IsIronCurtained (vt+0x160).
-        if crate::sim::superweapon::invulnerability::is_invulnerable(
-            victim.invulnerability.as_ref(),
-            self.session.binary_frame(),
+/// conductAbduction's refusals, in its order.
+fn ares_abduction_admits(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    binary_frame: u32,
+    owner: u64,
+    target: u64,
+    weapon: &WeaponType,
+    rules: &RuleSet,
+) -> bool {
+    let (Some(carrier), Some(victim)) = (entities.get(owner), entities.get(target)) else {
+        return false;
+    };
+    if !victim.category().is_foot() {
+        return false;
+    }
+    let (Some(carrier_type), Some(victim_type)) = (
+        interner.object_type(carrier.type_ref(), rules),
+        interner.object_type(victim.type_ref(), rules),
+    ) else {
+        return false;
+    };
+    if victim_type.ares_immune_to_abduction {
+        return false;
+    }
+    // WarheadTypeExt::CanAffectHouse (Ares.dll 10051B70) of the weapon's
+    // warhead for the owner's house.
+    if let Some(warhead) = weapon.warhead.as_deref().and_then(|id| rules.warhead(id)) {
+        let source = carrier.owner();
+        let allied = crate::sim::combat::combat_weapon::is_ally_by_object(
+            Some(alliances),
+            interner,
+            source,
+            victim.owner(),
+        );
+        let defaults = crate::rules::ares_warhead::AresWarheadRules::default();
+        if !warhead.ares_rules().unwrap_or(&defaults).can_affect_house(
+            true,
+            source == victim.owner(),
+            allied,
+            warhead.affects_allies,
         ) {
             return false;
         }
-        // GetHealthPercentage: Health / Strength in doubles.
-        let ratio = f64::from(victim.health.current()) / f64::from(victim_type.strength);
-        if f64::from_bits(weapon.ares_abductor.abduct_below_percent.bits()) < ratio {
-            return false;
-        }
-        let max_health = weapon.ares_abductor.max_health;
-        if max_health > 0 && max_health < victim.health.current() {
-            return false;
-        }
-        // CanHoldPassenger (100448E0).
-        if victim_type.size > carrier_type.size_limit {
-            return false;
-        }
-        let (count, total) = carrier
-            .passenger_role
-            .cargo()
-            .map_or((0, 0), |cargo| (cargo.count(), cargo.total_size()));
-        if carrier_type.ares_passengers_by_size {
-            victim_type.size <= f64::from(carrier_type.passengers - total)
-        } else {
-            (count as i32) < carrier_type.passengers
-        }
     }
+    // IsIronCurtained (vt+0x160).
+    if crate::sim::superweapon::invulnerability::is_invulnerable(
+        victim.invulnerability.as_ref(),
+        binary_frame,
+    ) {
+        return false;
+    }
+    // GetHealthPercentage: Health / Strength in doubles.
+    let ratio = f64::from(victim.health.current()) / f64::from(victim_type.strength);
+    if f64::from_bits(weapon.ares_abductor.abduct_below_percent.bits()) < ratio {
+        return false;
+    }
+    let max_health = weapon.ares_abductor.max_health;
+    if max_health > 0 && max_health < victim.health.current() {
+        return false;
+    }
+    // CanHoldPassenger (100448E0).
+    if victim_type.size > carrier_type.size_limit {
+        return false;
+    }
+    let (count, total) = carrier
+        .passenger_role()
+        .cargo()
+        .map_or((0, 0), |cargo| (cargo.count(), cargo.total_size()));
+    if carrier_type.ares_passengers_by_size {
+        victim_type.size <= f64::from(carrier_type.passengers - total)
+    } else {
+        (count as i32) < carrier_type.passengers
+    }
+}
 
-    /// HasAresAbility's `PSIONICSIMMUNE` or the type's `ImmuneToPsionics=`,
-    /// which keep an `Abductor.ChangeOwner` abductee's house.
-    fn ares_psionics_immune(&self, id: u64, rules: &RuleSet) -> bool {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return true;
-        };
-        self.interner
-            .object_type(entity.type_ref(), rules)
-            .is_none_or(|object| {
+/// HasAresAbility's `PSIONICSIMMUNE` or the type's `ImmuneToPsionics=`,
+/// which keep an `Abductor.ChangeOwner` abductee's house; a module's
+/// `ImmunityFlags` bit 0 replaces them.
+fn ares_psionics_immune(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(entity) = entities.get(id) else {
+        return true;
+    };
+    interner
+        .object_type(entity.type_ref(), rules)
+        .is_none_or(|object| {
+            entity.module_immune(
+                crate::sim::ext_modules::modifiers::Immunity::MindControl,
                 object.immune_to_psionics
                     || object
                         .promotion_abilities()
-                        .is_some_and(|abilities| abilities.psionics_immune(entity.veterancy.raw()))
-            })
-    }
+                        .is_some_and(|abilities| abilities.psionics_immune(entity.veterancy.raw())),
+            )
+        })
 }
 
 #[cfg(all(test, tests_sim_a_b))]

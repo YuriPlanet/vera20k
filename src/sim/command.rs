@@ -8,6 +8,7 @@ use thiserror::Error;
 
 use crate::sim::intern::InternedId;
 use crate::sim::production::ProductionCategory;
+use crate::util::read_helpers::array_at;
 
 /// Fixed byte width of one synchronized command record.
 pub const COMMAND_RECORD_LEN: usize = 0x6f;
@@ -426,16 +427,25 @@ impl CommandRecord {
 
     #[inline]
     pub fn frame_stamp(&self) -> i32 {
-        i32::from_le_bytes(
-            self.bytes[COMMAND_RECORD_FRAME_OFFSET..COMMAND_RECORD_PAYLOAD_OFFSET]
-                .try_into()
-                .expect("frame stamp is four bytes"),
-        )
+        i32::from_le_bytes(array_at::<COMMAND_RECORD_FRAME_OFFSET, 4, _>(&self.bytes))
     }
 
     #[inline]
     pub fn payload(&self) -> &[u8] {
         &self.bytes[COMMAND_RECORD_PAYLOAD_OFFSET..]
+    }
+
+    /// The `N` payload bytes at `AT`. A field that would run past the
+    /// payload fails the build, as [`array_at`] does.
+    #[inline]
+    pub fn payload_field<const AT: usize, const N: usize>(&self) -> [u8; N] {
+        const {
+            assert!(
+                AT + N <= COMMAND_RECORD_PAYLOAD_LEN,
+                "a field past the payload"
+            )
+        };
+        std::array::from_fn(|index| self.bytes[COMMAND_RECORD_PAYLOAD_OFFSET + AT + index])
     }
 
     #[inline]
@@ -536,6 +546,114 @@ pub const VERA_EJECT_BUNKER_OPCODE: u8 = 0x31;
 pub const VERA_PAID_SUPER_OPCODE: u8 = 0x30;
 pub const VERA_CYCLE_PRODUCER_OPCODE: u8 = 0x32;
 pub const VERA_PAID_SUPER_PAYLOAD_LEN: u8 = 21;
+pub const TARGET_HOUSE_OPCODE: u8 = 0x33;
+pub const TARGET_HOUSE_PAYLOAD_LEN: u8 = 2 + VERA_PAID_SUPER_PAYLOAD_LEN;
+/// `CycleProducerRecord`'s one category byte.
+pub const VERA_CYCLE_PRODUCER_PAYLOAD_LEN: u8 = 1;
+/// VERA-only: a Wasm client module's message (RFC 0001 section 10,
+/// [`ModuleMessageRecord`]).
+pub const VERA_MODULE_MESSAGE_OPCODE: u8 = 0x34;
+/// Its fixed body: source, length, then [`MODULE_MESSAGE_BYTES`] bytes.
+pub const VERA_MODULE_MESSAGE_PAYLOAD_LEN: u8 = 2 + MODULE_MESSAGE_BYTES as u8;
+/// The largest message (RFC 0001 15.4).
+pub const MODULE_MESSAGE_BYTES: usize = vera20k_wasm_ext::MAX_MESSAGE_BYTES;
+
+/// Original byte table8208EC, indexed by the 47 Event opcodes (0..2E).
+/// RESPONSE_TIME1B starts at Event+0D; ADDPLAYER1F carries external storage.
+const NATIVE_EVENT_BODY_LENGTHS: [u8; 47] = [
+    0, 5, 5, 4, 23, 24, 5, 5, 0, 5, 5, 16, 0, 4, 12, 12, 12, 5, 8, 0, 16, 5, 5, 4, 4, 0, 0, 1, 7,
+    0, 10, 4, 5, 2, 0, 4, 4, 104, 64, 0, 4, 5, 10, 0, 5, 4, 12,
+];
+
+/// The payload bytes an Event carries on the wire: its8208EC row, or a VERA
+/// or Ares record's fixed length; `None` for an opcode nothing defines. The
+/// packet codec (`net::event_packet`) and `TargetHouseRecord` both size a
+/// body from here.
+pub(crate) fn event_body_len(opcode: u8) -> Option<u8> {
+    match opcode {
+        VERA_PAID_SUPER_OPCODE => Some(VERA_PAID_SUPER_PAYLOAD_LEN),
+        // Constructor4C65E0's object token, as SELL carries.
+        VERA_EJECT_BUNKER_OPCODE => event_body_len(ObjectAction::Sell.opcode()),
+        VERA_CYCLE_PRODUCER_OPCODE => Some(VERA_CYCLE_PRODUCER_PAYLOAD_LEN),
+        TARGET_HOUSE_OPCODE => Some(TARGET_HOUSE_PAYLOAD_LEN),
+        VERA_MODULE_MESSAGE_OPCODE => Some(VERA_MODULE_MESSAGE_PAYLOAD_LEN),
+        // Ares 3.0 1006A130: TrenchRedirectClick (0x60) carries 10 bytes. Only
+        // a game Ares plays in raises one (`context_order`'s trench Enter).
+        ARES_TRENCH_REDIRECT_OPCODE => Some(ARES_TRENCH_REDIRECT_PAYLOAD_LEN),
+        _ => NATIVE_EVENT_BODY_LENGTHS.get(usize::from(opcode)).copied(),
+    }
+}
+
+/// An explicit third-party House for a VERA economic event. The enclosing
+/// record retains the issuing source in its native header.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TargetHouseRecord {
+    pub target_house: u8,
+    pub command: CommandRecord,
+}
+
+impl TargetHouseRecord {
+    /// The economic events that may name a third-party House, each with its
+    /// own body length.
+    fn inner_payload_len(opcode: u8) -> Option<usize> {
+        matches!(
+            opcode,
+            PRODUCE_OPCODE
+                | SUSPEND_OPCODE
+                | ABANDON_OPCODE
+                | ABANDON_ALL_OPCODE
+                | PLACE_OPCODE
+                | SpecialPlaceRecord::OPCODE
+                | VERA_PAID_SUPER_OPCODE
+                | VERA_CYCLE_PRODUCER_OPCODE
+        )
+        .then(|| event_body_len(opcode))
+        .flatten()
+        .map(usize::from)
+    }
+
+    pub fn encode(target_house: u8, command: &CommandRecord) -> Option<CommandRecord> {
+        if command.house_id() < 0 {
+            return None;
+        }
+        let length = Self::inner_payload_len(command.opcode())?;
+        let mut payload = [0; TARGET_HOUSE_PAYLOAD_LEN as usize];
+        payload[0] = target_house;
+        payload[1] = command.opcode();
+        payload[2..2 + length].copy_from_slice(&command.payload()[..length]);
+        CommandRecord::encode(
+            TARGET_HOUSE_OPCODE,
+            i32::from(command.house_id()),
+            command.frame_stamp(),
+            &payload,
+        )
+        .ok()
+    }
+
+    pub fn decode(record: &CommandRecord) -> Option<Self> {
+        if record.opcode() != TARGET_HOUSE_OPCODE || record.house_id() < 0 {
+            return None;
+        }
+        // Local mirrors retain the fixed record tail beyond the transmitted body.
+        let payload = &record.payload()[..usize::from(TARGET_HOUSE_PAYLOAD_LEN)];
+        let opcode = payload[1];
+        let length = Self::inner_payload_len(opcode)?;
+        if payload[2 + length..].iter().any(|&byte| byte != 0) {
+            return None;
+        }
+        let command = CommandRecord::encode(
+            opcode,
+            i32::from(record.house_id()),
+            record.frame_stamp(),
+            &payload[2..2 + length],
+        )
+        .ok()?;
+        Some(Self {
+            target_house: payload[0],
+            command,
+        })
+    }
+}
 
 impl ObjectAction {
     pub const fn opcode(self) -> u8 {
@@ -603,10 +721,10 @@ impl SpecialPlaceRecord {
         (record.opcode() == Self::OPCODE).then(|| Self {
             house_id: record.house_id(),
             frame: record.frame_stamp(),
-            type_index: i32::from_le_bytes(record.payload()[..4].try_into().unwrap()),
+            type_index: i32::from_le_bytes(record.payload_field::<0, 4>()),
             cell: (
-                i16::from_le_bytes(record.payload()[4..6].try_into().unwrap()),
-                i16::from_le_bytes(record.payload()[6..8].try_into().unwrap()),
+                i16::from_le_bytes(record.payload_field::<4, 2>()),
+                i16::from_le_bytes(record.payload_field::<6, 2>()),
             ),
         })
     }
@@ -737,6 +855,59 @@ impl CycleProducerRecord {
             house_id: record.house_id(),
             frame: record.frame_stamp(),
             category,
+        })
+    }
+}
+
+/// A Wasm client module's message for the same source's simulation module
+/// (`client_send_message`, RFC 0001 section 10): VERA opcode 0x34 with a
+/// fixed body of the source (0 mod, 1 map), the length, and the bytes
+/// zero-padded to [`MODULE_MESSAGE_BYTES`]. The header's sender is the
+/// sending player, which the engine fills: a module cannot name another.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModuleMessageRecord {
+    pub house_id: i8,
+    pub frame: i32,
+    pub source: u8,
+    pub data: Vec<u8>,
+}
+
+impl ModuleMessageRecord {
+    /// `None` for an unknown source or a message longer than
+    /// [`MODULE_MESSAGE_BYTES`].
+    pub fn encode(&self) -> Option<CommandRecord> {
+        if self.source > 1 || self.data.len() > MODULE_MESSAGE_BYTES {
+            return None;
+        }
+        let mut payload = [0u8; VERA_MODULE_MESSAGE_PAYLOAD_LEN as usize];
+        payload[0] = self.source;
+        payload[1] = self.data.len() as u8;
+        payload[2..2 + self.data.len()].copy_from_slice(&self.data);
+        CommandRecord::encode(
+            VERA_MODULE_MESSAGE_OPCODE,
+            i32::from(self.house_id),
+            self.frame,
+            &payload,
+        )
+        .ok()
+    }
+
+    /// `None` for another opcode, an unknown source, a length past
+    /// [`MODULE_MESSAGE_BYTES`] or padding that is not zero.
+    pub fn decode(record: &CommandRecord) -> Option<Self> {
+        if record.opcode() != VERA_MODULE_MESSAGE_OPCODE {
+            return None;
+        }
+        let payload = &record.payload()[..usize::from(VERA_MODULE_MESSAGE_PAYLOAD_LEN)];
+        let (source, len) = (payload[0], usize::from(payload[1]));
+        if source > 1 || len > MODULE_MESSAGE_BYTES || payload[2 + len..].iter().any(|&b| b != 0) {
+            return None;
+        }
+        Some(Self {
+            house_id: record.house_id(),
+            frame: record.frame_stamp(),
+            source,
+            data: payload[2..2 + len].to_vec(),
         })
     }
 }
@@ -1155,11 +1326,10 @@ fn write_production_fields(record: &mut CommandRecord, rtti: i32, index: i32, na
 }
 
 fn read_production_fields(record: &CommandRecord) -> (i32, i32, u32) {
-    let payload = record.payload();
     (
-        i32::from_le_bytes(payload[..4].try_into().expect("RTTI DWORD")),
-        i32::from_le_bytes(payload[4..8].try_into().expect("type index DWORD")),
-        u32::from_le_bytes(payload[8..12].try_into().expect("Naval DWORD")),
+        i32::from_le_bytes(record.payload_field::<0, 4>()),
+        i32::from_le_bytes(record.payload_field::<4, 4>()),
+        u32::from_le_bytes(record.payload_field::<8, 4>()),
     )
 }
 
@@ -1444,6 +1614,54 @@ impl TryFrom<&[u8]> for CommandRecord {
     }
 }
 
+/// Who sent a command the receiver
+/// ([`crate::sim::world::Simulation::apply_command_with_overlays`]) executes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CommandSender {
+    /// A player's command (or a module write acting as a player's click):
+    /// the network source of its DoList entry, if it has one.
+    Player(Option<i8>),
+    /// A Wasm module's order for a house no player controls (RFC 0001 6g),
+    /// accepted as that house's own sender whatever the control grants.
+    HouseOrder,
+}
+
+/// Why the command receiver refused a command: the VERA-only reason a Wasm
+/// module's `OrderRefused` carries (`RefuseReason`, RFC 0001 appendix 8.3
+/// enum 26; the discriminants are its values). gamemd's receiver
+/// (`EventClass::Execute @ 0x004C6CB0`) refuses silently; the reason changes
+/// nothing the receiver does. `IgnoresOrders` and `CannotAfford` have no
+/// refusal here yet (no unit keeps `IgnoreOrders`, and no receiver refuses
+/// for credits: a short wallet stalls a build instead).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandRefusal {
+    Other = 0,
+    /// The acting object is gone, dead or in limbo.
+    Gone = 1,
+    /// The target object is gone, dead or in limbo.
+    IllegalTarget = 3,
+    /// No factory may build the type, or the house lacks its prerequisites
+    /// or the superweapon.
+    Prerequisite = 4,
+    /// The factory queue is full, the type is at its build limit, or a
+    /// building factory is busy.
+    QueueFull = 6,
+    /// The building cannot be placed there, or the product cannot leave its
+    /// factory.
+    CannotPlace = 7,
+    /// No finished product waits, or the superweapon is not charged.
+    NotReady = 8,
+    /// A module's `CommandAllowed` or `ProductionQueued` refused it.
+    Vetoed = 9,
+}
+
+impl CommandRefusal {
+    /// `Ok` when the receiver applied the command, else this refusal.
+    pub(crate) fn unless(self, applied: bool) -> Result<(), Self> {
+        if applied { Ok(()) } else { Err(self) }
+    }
+}
+
 /// One gameplay command payload.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Command {
@@ -1696,6 +1914,14 @@ pub enum Command {
     /// player's regrouping no longer changes what that player's own teams
     /// recruit or which group an action 84 wakes.
     AssignControlGroup { group: i32, entity_ids: Vec<u64> },
+    /// VERA extension: a Wasm client module's message for the simulation
+    /// module of the same `source` (0 mod, 1 map), from the command's house
+    /// (RFC 0001 section 10, `client_send_message`). It travels as
+    /// [`ModuleMessageRecord`]; the receiver checks the sender, the size and
+    /// the rate (`sim::ext_modules::messages`) and queues it for that
+    /// module's next `on_message`. Appended to preserve existing serialized
+    /// variant indices.
+    ModuleMessage { source: u8, data: Vec<u8> },
 }
 
 impl Command {
@@ -1704,6 +1930,66 @@ impl Command {
             self,
             Self::Select { .. } | Self::SetGameSpeed { .. } | Self::AssignControlGroup { .. }
         )
+    }
+
+    /// Every interned type id the payload names. VERA's JSON replay boundary
+    /// (`ReplayPlayback::advance`) checks them against the interner before
+    /// playback, since `StringInterner::resolve` panics on an unknown id.
+    /// No `_` arm: a new variant that carries an id must be listed here.
+    pub(crate) fn interned_ids(&self) -> impl Iterator<Item = InternedId> {
+        let ids = match self {
+            Self::QueueProduction { type_id }
+            | Self::PlaceReadyBuilding { type_id, .. }
+            | Self::CancelProductionByType { type_id, .. } => [Some(*type_id), None],
+            Self::LaunchSuperWeapon { sw_type_id, .. } => [Some(*sw_type_id), None],
+            Self::CompletePaidSuperWeapon { selection, .. }
+            | Self::CancelPaidSuperWeapon { selection }
+            | Self::BeginPaidSuperWeapon { selection, .. } => {
+                [Some(selection.source), Some(selection.destination)]
+            }
+            Self::PlanningRecord { .. }
+            | Self::Select { .. }
+            | Self::Move { .. }
+            | Self::MoveToObject { .. }
+            | Self::Stop { .. }
+            | Self::Attack { .. }
+            | Self::AttackMove { .. }
+            | Self::Guard { .. }
+            | Self::DeployMcv { .. }
+            | Self::UndeployBuilding { .. }
+            | Self::SetRally { .. }
+            | Self::SuspendProduction { .. }
+            | Self::CycleProducerFocus { .. }
+            | Self::SellBuilding { .. }
+            | Self::ToggleRepair { .. }
+            | Self::EjectBunker { .. }
+            | Self::UnloadPassengers { .. }
+            | Self::CaptureBuilding { .. }
+            | Self::PlantC4 { .. }
+            | Self::ToggleInfantryDeploy { .. }
+            | Self::ForceAttackCell { .. }
+            | Self::SellWallAtCell { .. }
+            | Self::ExitMatch
+            | Self::SetGameSpeed { .. }
+            | Self::PlaceProducedMobile { .. }
+            | Self::Scatter { .. }
+            | Self::TogglePrimaryFactory { .. }
+            | Self::Cheer
+            | Self::MegaMission { .. }
+            | Self::Destruct
+            | Self::RemovePlayer { .. }
+            | Self::MoveFlash { .. }
+            | Self::Ally { .. }
+            | Self::LiveGameSpeed { .. }
+            | Self::SetBuildingOnLine { .. }
+            | Self::ArchiveObject { .. }
+            | Self::OpenOptions
+            | Self::SetLatencyFudge { .. }
+            | Self::SynchronizedRecord { .. }
+            | Self::AssignControlGroup { .. }
+            | Self::ModuleMessage { .. } => [None, None],
+        };
+        ids.into_iter().flatten()
     }
 
     /// Classify local issue, not already-admitted replay/network input. The
@@ -1758,7 +2044,8 @@ impl Command {
             | Self::ArchiveObject { .. }
             | Self::OpenOptions
             | Self::SetLatencyFudge { .. }
-            | Self::SynchronizedRecord { .. } => true,
+            | Self::SynchronizedRecord { .. }
+            | Self::ModuleMessage { .. } => true,
         }
     }
 
@@ -1852,6 +2139,32 @@ mod tests {
         NULL_TARGET_KIND, REPAIR_OPCODE, RepairRecord, SCATTER_OPCODE, SELL_WALL_AT_CELL_OPCODE,
         ScatterRecord, SellWallAtCellRecord, StopRecord,
     };
+
+    #[test]
+    fn explicit_economic_target_retains_the_native_source_and_only_wraps_economy() {
+        use super::{SpecialPlaceRecord, TargetHouseRecord};
+
+        let native = SpecialPlaceRecord {
+            house_id: 1,
+            frame: 42,
+            type_index: 5,
+            cell: (11, 20),
+        }
+        .encode()
+        .unwrap();
+        let mut targeted = TargetHouseRecord::encode(3, &native).unwrap();
+        assert_eq!(targeted.house_id(), 1);
+        assert_eq!(targeted.frame_stamp(), 42);
+        let decoded = TargetHouseRecord::decode(&targeted).unwrap();
+        assert_eq!(decoded.target_house, 3);
+        assert_eq!(decoded.command, native);
+
+        let exit = CommandRecord::encode(EXIT_OPCODE, 1, 42, &[]).unwrap();
+        assert!(TargetHouseRecord::encode(3, &exit).is_none());
+        assert!(TargetHouseRecord::encode(2, &targeted).is_none());
+        targeted.payload_mut()[10] = 1;
+        assert!(TargetHouseRecord::decode(&targeted).is_none());
+    }
 
     fn native_record(value: &serde_json::Value) -> CommandRecord {
         let hex = value.as_str().unwrap();

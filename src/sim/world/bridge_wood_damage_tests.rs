@@ -22,7 +22,7 @@ fn export(scene: &HeadlessScenario, phase: &str) {
     let sim = scene.sim();
     let result = json!({
         "phase":phase, "frame":sim.session.binary_frame(),
-        "navigation":navigation_snapshot(sim, phase, points()),
+        "navigation":navigation_snapshot(sim.zone_grid.as_ref(), sim.resolved_terrain.as_ref(), sim.bridge_state.as_ref(), sim.overlay_grid.as_ref(), sim.session.binary_frame(), sim.session.tick(), phase, points()),
         "entities":sim.entities().values().filter(|e|
             (111..=120).contains(&e.position.rx()) && (51..=67).contains(&e.position.ry())
         ).map(|e| json!({"type":sim.resolve(e.type_ref()),"entity":e})).collect::<Vec<_>>(),
@@ -188,7 +188,7 @@ fn retail_wood_force_fire_collapses_then_engineer_rebuilds() {
             55,
             128,
             &runtime.resources.rules,
-            &runtime.resources.overlay_registry,
+            runtime.resources.rules.overlay_registry(),
         )
         .expect("ordinary Road firing placement");
     export(&scene, "attack_before_command");
@@ -207,7 +207,7 @@ fn retail_wood_force_fire_collapses_then_engineer_rebuilds() {
             std::slice::from_ref(&command),
             SIM_TICK_MS,
             crate::sim::world::TickLane::Ordinary,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
     export(&scene, "attack_command_applied");
@@ -229,7 +229,7 @@ fn retail_wood_force_fire_collapses_then_engineer_rebuilds() {
                 &[],
                 SIM_TICK_MS,
                 crate::sim::world::TickLane::Ordinary,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
         for shot in output
@@ -294,7 +294,7 @@ fn retail_wood_force_fire_collapses_then_engineer_rebuilds() {
                 &[],
                 SIM_TICK_MS,
                 crate::sim::world::TickLane::Ordinary,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
         assert!(

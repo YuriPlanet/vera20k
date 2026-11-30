@@ -6,6 +6,7 @@
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::radio::{RadioMessage, RadioPayload, RadioResponse};
+use crate::sim::world::intern_rule_type_ids;
 
 const RULES: &str = "[Countries]\n0=Americans\n1=Russians\n\
      [TunnelTypes]\n0=Net\n\
@@ -28,7 +29,7 @@ fn arena() -> (Simulation, RuleSet) {
     )
     .unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x100097D0);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     (sim, rules)
 }
@@ -48,7 +49,15 @@ fn in_limbo(sim: &Simulation, id: u64) -> bool {
 
 fn enter(sim: &mut Simulation, rules: &RuleSet, foot: u64, tunnel: u64) -> bool {
     let owner = americans(sim);
-    sim.ares_can_enter_tunnel(foot, tunnel, owner, 0, rules, None, FrameEffects::default())
+    sim.ares_can_enter_tunnel(
+        foot,
+        tunnel,
+        owner,
+        0,
+        rules,
+        None,
+        &mut FrameEffects::default(),
+    )
 }
 
 /// `Tunnel=` resolves case-insensitively against `[TunnelTypes]` (an
@@ -63,7 +72,10 @@ fn a_foot_enters_one_tunnel_and_leaves_from_another() {
     let owner = americans(&sim);
     assert_eq!(rules.ares_building_globals().tunnel_max_cap(0), Some(2));
     let unlisted = spawn(&mut sim, &rules, "TUNX", 4, 4);
-    assert_eq!(sim.ares_tunnel_type(unlisted, &rules), None);
+    assert_eq!(
+        ares_tunnel_type(&sim.substrate.entities, &sim.interner, unlisted, &rules),
+        None
+    );
     let west = spawn(&mut sim, &rules, "TUNA", 10, 10);
     let east = spawn(&mut sim, &rules, "TUNA", 20, 10);
     let feet = [(9, 10), (9, 12), (9, 14)].map(|(rx, ry)| spawn(&mut sim, &rules, "E1", rx, ry));
@@ -80,19 +92,24 @@ fn a_foot_enters_one_tunnel_and_leaves_from_another() {
         RadioMessage::CanEnter,
         RadioPayload::default(),
         &rules,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     assert_ne!(third, RadioResponse::Roger);
     assert!(!in_limbo(&sim, feet[2]));
 
-    assert!(sim.ares_tunnel_offers_unload(east, &rules));
+    assert!(ares_tunnel_offers_unload(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.ares_tunnels,
+        east,
+        &rules
+    ));
     assert!(
         crate::sim::transport_unload::ares_tunnel_mission_unload(
             &mut sim,
             &rules,
             east,
-            None,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         )
         .is_some()
     );
@@ -132,7 +149,7 @@ fn a_unit_ordered_into_a_tunnel_enters_on_arrival() {
         &mut sim,
         &rules,
         tank,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     sim.foot_set_location_marked(
         tank,
@@ -143,14 +160,13 @@ fn a_unit_ordered_into_a_tunnel_enters_on_arrival() {
         },
         &rules,
         None,
-        FrameEffects::default(),
     );
     sim.per_cell_process(
         tank,
         crate::sim::movement::PerCellReason::Arrival,
         &rules,
         None,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     )
     .unwrap();
 
@@ -172,12 +188,12 @@ fn only_the_last_entrance_kills_its_network() {
     for foot in feet {
         assert!(enter(&mut sim, &rules, foot, west));
     }
-    let context = UninitContext::new(&rules, None);
-    sim.ares_sell_tunnel(west, &rules, None, FrameEffects::default());
-    sim.ares_kill_tunnel_feet_if_last(west, None, context);
+    let mut context = UninitContext::new(&rules);
+    sim.ares_sell_tunnel(west, &rules, None, &mut FrameEffects::default());
+    sim.ares_kill_tunnel_feet_if_last(west, None, context.reborrow());
     assert_eq!(sim.ares_tunnels.members(owner, 0), feet);
 
-    sim.techno_limbo_with_context(west, context);
+    sim.techno_limbo_with_context(west, context.reborrow());
     sim.ares_kill_tunnel_feet_if_last(east, None, context);
     assert!(sim.ares_tunnels.members(owner, 0).is_empty());
     for foot in feet {
@@ -201,7 +217,7 @@ fn a_sold_last_entrance_puts_its_network_out() {
     let foot = spawn(&mut sim, &rules, "E1", 9, 10);
     assert!(enter(&mut sim, &rules, foot, tunnel));
 
-    sim.ares_sell_tunnel(tunnel, &rules, None, FrameEffects::default());
+    sim.ares_sell_tunnel(tunnel, &rules, None, &mut FrameEffects::default());
 
     assert!(!in_limbo(&sim, foot));
     assert!(sim.ares_tunnels.members(owner, 0).is_empty());
@@ -235,14 +251,24 @@ fn passenger_lists_gate_building_and_transport_can_load() {
     )
     .unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x1003DD60);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let tunnel = spawn(&mut sim, &rules, "TUNA", 10, 10);
     let apc = spawn(&mut sim, &rules, "APC", 20, 10);
     let e1 = spawn(&mut sim, &rules, "E1", 15, 12);
     let e2 = spawn(&mut sim, &rules, "E2", 15, 14);
-    let can_load =
-        |carrier, from| crate::sim::radio::receive::can_load_query(&sim, carrier, from, &rules);
+    let can_load = |carrier, from| {
+        crate::sim::radio::receive::can_load_query(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.ares_tunnels,
+            carrier,
+            from,
+            &rules,
+        )
+    };
 
     assert_eq!(can_load(tunnel, e1), RadioResponse::Roger);
     assert_eq!(can_load(tunnel, e2), RadioResponse::Negatory);

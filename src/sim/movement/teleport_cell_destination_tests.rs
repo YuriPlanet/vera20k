@@ -26,13 +26,19 @@ use crate::sim::intern::InternedId;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId};
+use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
+use crate::sim::movement::infantry_scatter::infantry_destination_inputs_available;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::movement::locomotor_owner::end_admitted_piggyback;
 use crate::sim::occupancy::RawCellKey;
 use crate::sim::rng::SimRng;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::stage::StageClass;
 use crate::sim::timer::CdTimer;
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::retain_process_state_for_load;
+use crate::sim::world::rng_state;
 use crate::util::save_codec;
 use serde_json::{Value, json};
 
@@ -81,7 +87,7 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, u64, InternedId) {
     let before = &row["before"];
     let input = &row["input"];
     let mut sim = Simulation::with_seed(input["seed"].as_u64().unwrap());
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     sim.session
         .set_binary_frame_for_test(input["frame"].as_u64().unwrap() as u32);
@@ -141,7 +147,7 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, u64, InternedId) {
         assert_eq!(native["land"], 0, "fixture has only native land0");
     }
     sim.install_resolved_terrain_for_new_map(ResolvedTerrainGrid::from_cells(32, 32, cells));
-    sim.overlay_grid = Some(overlays);
+    *sim.overlay_grid = Some(overlays);
     let owner = sim.interner.intern("Americans");
     let mut house = HouseState::new(owner, 0, None, input["human"].as_bool().unwrap(), 0, 10);
     house.set_player_control_for_test(
@@ -160,7 +166,7 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, u64, InternedId) {
             0,
             0,
             rules,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
     let actor = sim.substrate.entities.get_mut(id).unwrap();
@@ -271,7 +277,7 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, u64, InternedId) {
                 0,
                 0,
                 rules,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
         let supplied = coord(&transport["coords"]);
@@ -321,7 +327,12 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, u64, InternedId) {
         }
         assert_eq!((cell.0, cell.1), pair(&row["transport_input"]["mapcoords"]));
         assert_eq!(
-            sim.foot_navigation_coordinate(target).unwrap(),
+            foot_navigation_coordinate(
+                &sim.substrate.entities,
+                sim.resolved_terrain.as_ref(),
+                target
+            )
+            .unwrap(),
             coord(&row["transport_input"]["navcoords"])
         );
         assert_eq!(
@@ -334,9 +345,10 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, u64, InternedId) {
 }
 
 fn import_rng(sim: &mut Simulation, native: &Value) {
-    sim.main_rng = SimRng::from_native_state_hex_for_test(native["main"].as_str().unwrap()).into();
-    sim.scenario_rng = SimRng::from_native_state_hex_for_test(native["scenario"].as_str().unwrap());
-    sim.mapgen_rng = SimRng::from_native_state_hex_for_test(native["mapgen"].as_str().unwrap());
+    *sim.main_rng = SimRng::from_native_state_hex_for_test(native["main"].as_str().unwrap());
+    *sim.scenario_rng =
+        SimRng::from_native_state_hex_for_test(native["scenario"].as_str().unwrap());
+    *sim.mapgen_rng = SimRng::from_native_state_hex_for_test(native["mapgen"].as_str().unwrap());
 }
 
 fn assert_rng(sim: &Simulation, native: &Value, context: &str) {
@@ -552,18 +564,11 @@ fn execute(
                     NavTargetRef::cell(rx, ry),
                     rules,
                     registry,
-                    crate::sim::world::FrameEffects::default(),
+                    &mut crate::sim::world::FrameEffects::default(),
                 )
                 .unwrap();
         }
-        "stop_moving" => sim
-            .locomotor_stop_moving(
-                id,
-                rules,
-                registry,
-                crate::sim::world::FrameEffects::default(),
-            )
-            .unwrap(),
+        "stop_moving" => sim.locomotor_stop_moving(id, rules).unwrap(),
         "queue_mission" => {
             sim.mission_queue_exact(
                 id,
@@ -608,7 +613,7 @@ fn object_enter_resolution_matches_original_transport_controls() {
                 &rules,
                 false,
                 None,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
         assert_eq!(
@@ -673,14 +678,14 @@ fn full_transport_arrival_replays_original_warp_in_refusal_tail() {
                 0,
                 0,
                 &rules,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
         sim.substrate
             .entities
             .get_mut(transport)
             .unwrap()
-            .passenger_role
+            .passenger_role_mut_for_test()
             .cargo_mut()
             .unwrap()
             .board_forced_chain(&[(occupant, rules.object("E1").unwrap().size)]);
@@ -709,7 +714,7 @@ fn full_transport_arrival_replays_original_warp_in_refusal_tail() {
             super::super::PerCellReason::Arrival,
             &rules,
             None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
         assert_state(
@@ -739,7 +744,7 @@ fn full_transport_arrival_replays_original_warp_in_refusal_tail() {
                 .entities
                 .get(id)
                 .unwrap()
-                .passenger_role
+                .passenger_role()
                 .is_none(),
             "{name}: rejected passenger stays outside"
         );
@@ -775,7 +780,7 @@ fn chrono_epoch_expiry_matches_original_timer_check() {
             destination: None,
             delay_timer: crate::sim::timer::CdTimer::from_raw(signed(&timer[0]), signed(&timer[2])),
         });
-        sim.process_teleport(id, &rules, crate::sim::world::ObjectAiCtx::default());
+        sim.process_teleport(id, &rules, &mut crate::sim::world::ObjectAiCtx::default());
         assert_eq!(
             sim.substrate.entities.get(id).unwrap().is_warping_in(),
             row["after"]["actor"]["warping_in"].as_bool().unwrap(),
@@ -913,7 +918,16 @@ fn stop_does_not_touch_a_stashed_native_cleg_request() {
             .unwrap(),
         retained
     );
-    assert!(sim.end_admitted_piggyback(id, crate::rules::ruleset::RuleSet::empty_for_test()));
+    assert!(end_admitted_piggyback(
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        id,
+        crate::rules::ruleset::RuleSet::empty_for_test()
+    ));
     let entity = sim.substrate.entities.get(id).unwrap();
     assert_eq!(
         entity
@@ -974,11 +988,19 @@ fn native_cleg_reservation_survives_snapshot_and_is_hashed() {
                     .begin_piggyback(LocomotorKind::Walk, sim.session.binary_frame())
             );
         }
-        sim.scenario_rng = SimRng::new(0);
+        *sim.scenario_rng = SimRng::new(0);
         let hash = sim.state_hash();
         let bytes = GameSnapshot::save(&sim, 0, 0, "CLEG supplied command cells", 0);
         let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-        restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
+        retain_process_state_for_load(
+            &mut restored.substrate.raw_cell_occupation,
+            &mut restored.session,
+            &mut restored.main_rng,
+            &mut restored.mapgen_rng,
+            &mut restored.resolved_terrain,
+            &mut restored.shared_cell_dummy,
+            crate::sim::world::SnapshotProcessState::Live(&sim),
+        );
         restored.restore_after_snapshot_load().unwrap();
         restored.rebuild_caches_after_load(
             sim.resolved_terrain.as_ref().unwrap().clone(),
@@ -1039,12 +1061,16 @@ fn native_cleg_reservation_survives_snapshot_and_is_hashed() {
         assert_eq!(restored.state_hash(), hash, "exact resolver restoration");
         for world in [&mut sim, &mut restored] {
             if stashed {
-                assert!(
-                    world.end_admitted_piggyback(
-                        id,
-                        crate::rules::ruleset::RuleSet::empty_for_test()
-                    )
-                );
+                assert!(end_admitted_piggyback(
+                    &world.substrate.occupancy,
+                    &mut world.substrate.entities,
+                    &world.interner,
+                    &world.houses,
+                    world.resolved_terrain.as_ref(),
+                    world.session.binary_frame(),
+                    id,
+                    crate::rules::ruleset::RuleSet::empty_for_test()
+                ));
             }
             execute(world, id, &boundaries[2]["input"], &rules, None);
         }
@@ -1054,8 +1080,12 @@ fn native_cleg_reservation_survives_snapshot_and_is_hashed() {
             "same second request after restore"
         );
         assert_eq!(
-            sim.rng_state(),
-            restored.rng_state(),
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+            rng_state(
+                &restored.scenario_rng,
+                &restored.main_rng,
+                &restored.mapgen_rng
+            ),
             "full three-stream continuation"
         );
     }
@@ -1075,17 +1105,21 @@ fn two_ordinary_cleg_moves_publish_class_destinations_before_process() {
         &sim.substrate.entities.get(id).unwrap().position,
     );
     for target_rx in [12, 13] {
-        assert!(sim.apply_command_with_overlays(
-            "Americans",
-            &Command::Move {
-                entity_id: id,
-                target_rx,
-                target_ry: 10,
-            },
-            &rules,
-            None,
-            crate::sim::world::FrameEffects::default()
-        ));
+        assert!(
+            (sim.apply_command_with_overlays(
+                crate::sim::command::CommandSender::Player(None),
+                "Americans",
+                &Command::Move {
+                    entity_id: id,
+                    target_rx,
+                    target_ry: 10,
+                },
+                &rules,
+                None,
+                &mut crate::sim::world::FrameEffects::default()
+            ))
+            .is_ok()
+        );
         let entity = sim.substrate.entities.get(id).unwrap();
         let runtime = entity
             .locomotor
@@ -1137,7 +1171,7 @@ fn a_deferred_restore_keeps_a_cleg_object_navcom() {
     cleg.navigation.set_nav_com_for_test(Some(target));
     cleg.navigation
         .set_pending_destination_setter_for_test(true);
-    sim.complete_pending_order(id, &rules, None, crate::sim::world::FrameEffects::default());
+    sim.complete_pending_order(id, &rules, &mut crate::sim::world::FrameEffects::default());
     let cleg = sim.substrate.entities.get(id).unwrap();
     assert_eq!(cleg.navigation.nav_com(), Some(target));
     assert!(!cleg.navigation.pending_destination_setter());
@@ -1182,7 +1216,7 @@ fn a_cleg_refused_at_an_object_lands_beside_it() {
                 &rules,
                 false,
                 None,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
         assert_eq!(accepted, object_navcom);
@@ -1234,11 +1268,24 @@ fn overlay_destination_without_registered_inputs_is_atomic() {
         let before = (
             save_codec::serialize(sim.substrate.entities.get(id).unwrap()).unwrap(),
             save_codec::serialize(&sim.substrate.raw_cell_occupation).unwrap(),
-            sim.rng_state(),
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
         );
         let target = NavTargetRef::cell(12, 10);
         assert!(
-            !sim.infantry_destination_inputs_available(id, target, &rules, missing),
+            !infantry_destination_inputs_available(
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                id,
+                target,
+                &rules,
+                missing
+            ),
             "Teleport Cell admission requires registered overlay inputs before mutation"
         );
         assert!(
@@ -1247,7 +1294,7 @@ fn overlay_destination_without_registered_inputs_is_atomic() {
                 target,
                 &rules,
                 missing,
-                crate::sim::world::FrameEffects::default()
+                &mut crate::sim::world::FrameEffects::default()
             )
             .is_err()
         );
@@ -1255,7 +1302,7 @@ fn overlay_destination_without_registered_inputs_is_atomic() {
             (
                 save_codec::serialize(sim.substrate.entities.get(id).unwrap()).unwrap(),
                 save_codec::serialize(&sim.substrate.raw_cell_occupation).unwrap(),
-                sim.rng_state(),
+                rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
             ),
             before,
             "missing or incomplete registry leaves NavCom, timers, reservations and RNG intact"
@@ -1287,7 +1334,7 @@ fn teleport_admission_input_error_restores_physical_occupation() {
             NavTargetRef::cell(12, 10),
             &rules,
             None,
-            crate::sim::world::FrameEffects::default()
+            &mut crate::sim::world::FrameEffects::default()
         )
         .unwrap()
     );
@@ -1406,7 +1453,8 @@ fn cleg_overlay_cell_requests_match_every_original_command_boundary() {
                     // 718080 below.
                     let (rx, ry) = pair(&boundary["input"]["cell"]);
                     assert!(
-                        sim.apply_command_with_overlays(
+                        (sim.apply_command_with_overlays(
+                            crate::sim::command::CommandSender::Player(None),
                             "Americans",
                             &Command::Move {
                                 entity_id: id,
@@ -1415,8 +1463,9 @@ fn cleg_overlay_cell_requests_match_every_original_command_boundary() {
                             },
                             &rules,
                             Some(&registry),
-                            crate::sim::world::FrameEffects::default(),
-                        ),
+                            &mut crate::sim::world::FrameEffects::default(),
+                        ))
+                        .is_ok(),
                         "{context}: the Move event runs"
                     );
                 } else {

@@ -6,6 +6,9 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::house_state::HouseState;
 use crate::sim::production::ProductionCategory;
+use crate::sim::world::lifecycle::discovery::record_techno_discovery;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
 
 fn fixture(category: &str, declared: bool) -> (Simulation, RuleSet, InternedId, InternedId, u64) {
     let registry = match category {
@@ -28,8 +31,8 @@ fn fixture(category: &str, declared: bool) -> (Simulation, RuleSet, InternedId, 
     )
     .unwrap();
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     let country = sim.interner.intern("C0");
     let owner = sim.interner.intern("H0");
@@ -49,7 +52,7 @@ fn fixture(category: &str, declared: bool) -> (Simulation, RuleSet, InternedId, 
             0,
             0,
             &rules,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         )
         .unwrap_or_else(|| panic!("ALT constructor for category={category}, declared={declared}"));
     assert!(
@@ -80,6 +83,7 @@ fn reached_alternate_events_match_executed_hook_controls() {
                     .entities
                     .get_mut(id)
                     .unwrap()
+                    .seldom
                     .discovery
                     .set_discovered_by_other_house_for_test(true);
                 assert!(matches!(
@@ -88,20 +92,30 @@ fn reached_alternate_events_match_executed_hook_controls() {
                 ));
             }
             "unit_dtor" | "infantry_dtor" | "aircraft_dtor" => {
-                assert!(sim.discard_constructed_limbo(id, &rules, FrameEffects::default()));
+                assert!(sim.discard_constructed_limbo(id, &rules, &mut FrameEffects::default()));
             }
             "change_owner" => {
-                sim.change_owner_with_rules(id, other, &rules, None, FrameEffects::default());
+                sim.change_owner_with_rules(id, other, &rules, None, &mut FrameEffects::default());
             }
             "discovered" => {
                 // Use the common Techno body directly: Building's separate
                 //44D61A tail requests its own refresh after this body returns.
-                assert!(sim.record_techno_discovery(
-                    id,
-                    other,
-                    UninitContext::with_rules(&rules),
-                    0
-                ));
+                assert_ne!(
+                    record_techno_discovery(
+                        sim.object_placement_scope_depth(),
+                        &mut sim.substrate.entities,
+                        &sim.interner,
+                        &sim.session,
+                        &mut sim.houses,
+                        &mut sim.power_states,
+                        &sim.trigger_runtime,
+                        id,
+                        other,
+                        &rules,
+                        0
+                    ),
+                    super::discovery::DiscoveryOutcome::Known
+                );
             }
             other => panic!("unhandled native refresh hook {other}"),
         }
@@ -130,10 +144,10 @@ fn alternate_dtor_rechecks_with_another_copy_and_obeys_game_state_gate() {
                 0,
                 0,
                 &rules,
-                FrameEffects::default(),
+                &mut FrameEffects::default(),
             )
             .unwrap();
-        assert!(sim.discard_constructed_limbo(first, &rules, FrameEffects::default()));
+        assert!(sim.discard_constructed_limbo(first, &rules, &mut FrameEffects::default()));
         let type_id = sim.interner.get("ALT").unwrap();
         let category = sim.entities().get(second).unwrap().category();
         assert_eq!(
@@ -142,7 +156,7 @@ fn alternate_dtor_rechecks_with_another_copy_and_obeys_game_state_gate() {
         );
         assert_eq!(sim.houses[&owner].tech_recheck_pending(), rules.ares());
         sim.houses.get_mut(&owner).unwrap().take_tech_recheck();
-        sim.finalize_and_remove_common(second, UninitContext::with_rules(&rules), 0x100);
+        sim.finalize_and_remove_common(second, UninitContext::new(&rules), 0x100);
         assert!(
             !sim.houses[&owner].tech_recheck_pending(),
             "low GameState byte is zero"
@@ -161,16 +175,47 @@ fn repeated_successful_discovery_does_not_repeat_the_hook() {
             .entities
             .get_mut(id)
             .unwrap()
+            .seldom
             .discovery
             .classify_owner(current == owner);
-        assert!(sim.record_techno_discovery(id, viewer, UninitContext::with_rules(&rules), 0));
+        assert_ne!(
+            record_techno_discovery(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &mut sim.houses,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
+                id,
+                viewer,
+                &rules,
+                0
+            ),
+            super::discovery::DiscoveryOutcome::Known
+        );
         assert_eq!(sim.houses[&owner].tech_recheck_pending(), rules.ares());
         assert!(
             !sim.houses[&other].tech_recheck_pending(),
             "the live owner is the receiver"
         );
         sim.houses.get_mut(&owner).unwrap().take_tech_recheck();
-        assert!(!sim.record_techno_discovery(id, viewer, UninitContext::with_rules(&rules), 0));
+        assert_eq!(
+            record_techno_discovery(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &mut sim.houses,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
+                id,
+                viewer,
+                &rules,
+                0
+            ),
+            super::discovery::DiscoveryOutcome::Known
+        );
         assert!(!sim.houses[&owner].tech_recheck_pending());
     }
 }
@@ -194,8 +239,8 @@ fn alternate_membership_uses_actual_class_when_type_names_collide() {
     );
     let rules = RuleSet::from_rules_layers(&layers).unwrap();
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let owner = sim.interner.intern("H0");
     let viewer = sim.interner.intern("H1");
     for id in [owner, viewer] {
@@ -212,10 +257,25 @@ fn alternate_membership_uses_actual_class_when_type_names_collide() {
         let mut entity = GameEntity::test_default_of_category(id, "SHARED", "H0", 0, 0, category);
         entity.set_type_ref_for_test(type_id);
         entity.set_owner_for_test(owner);
-        entity.discovery.classify_owner(false);
+        entity.seldom.discovery.classify_owner(false);
         sim.substrate.entities.insert(entity);
         sim.houses.get_mut(&owner).unwrap().take_tech_recheck();
-        assert!(sim.record_techno_discovery(id, viewer, UninitContext::with_rules(&rules), 0));
+        assert_ne!(
+            record_techno_discovery(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &mut sim.houses,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
+                id,
+                viewer,
+                &rules,
+                0
+            ),
+            super::discovery::DiscoveryOutcome::Known
+        );
         assert_eq!(
             sim.houses[&owner].tech_recheck_pending(),
             expected,
@@ -242,8 +302,8 @@ fn captured_alternate_refreshes_cameos_then_retracts_queued_product_on_loss() {
     )
     .unwrap();
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     let owner = sim.interner.intern("H0");
     let other = sim.interner.intern("H1");
@@ -258,6 +318,7 @@ fn captured_alternate_refreshes_cameos_then_retracts_queued_product_on_loss() {
         .entities
         .get_mut(factory)
         .unwrap()
+        .seldom
         .discovery
         .set_discovered_by_current_house_for_test(true);
     let alternate = sim
@@ -269,7 +330,7 @@ fn captured_alternate_refreshes_cameos_then_retracts_queued_product_on_loss() {
             0,
             0,
             &rules,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         )
         .unwrap();
     for id in [owner, other] {
@@ -280,32 +341,38 @@ fn captured_alternate_refreshes_cameos_then_retracts_queued_product_on_loss() {
         !crate::sim::production::construction_options_for_owner(&sim, &rules, owner)
             .contains(&query)
     );
-    sim.change_owner_with_rules(alternate, owner, &rules, None, FrameEffects::default());
+    sim.change_owner_with_rules(alternate, owner, &rules, None, &mut FrameEffects::default());
     assert!(sim.houses[&owner].tech_recheck_pending());
-    assert!(sim.recheck_house_tech_tree(owner, &rules).is_empty());
+    assert!(
+        sim.recheck_house_tech_tree(owner, &rules, &mut Default::default())
+            .is_empty()
+    );
     let outputs = sim.lifecycle_outputs.take();
     assert!(outputs.iter().any(|output| matches!(
         output, LifecycleOutput::SidebarConstructionOption { owner: reached, type_id }
             if *reached == owner && *type_id == query
     )));
     assert!(!sim.houses[&owner].tech_recheck_pending());
-    assert!(crate::sim::production::enqueue_by_type(
-        &mut sim,
-        &rules,
-        "H0",
-        "Q",
-        FrameEffects::default(),
-        false,
-    ));
+    assert!(
+        crate::sim::production::enqueue_by_type(
+            &mut sim,
+            &rules,
+            "H0",
+            "Q",
+            &mut FrameEffects::default(),
+            false,
+        )
+        .is_ok()
+    );
     assert!(
         sim.production
             .factories()
             .view(owner, ProductionCategory::Vehicle)
             .is_some()
     );
-    sim.change_owner_with_rules(alternate, other, &rules, None, FrameEffects::default());
+    sim.change_owner_with_rules(alternate, other, &rules, None, &mut FrameEffects::default());
     assert!(sim.houses[&owner].tech_recheck_pending());
-    let events = sim.recheck_house_tech_tree(owner, &rules);
+    let events = sim.recheck_house_tech_tree(owner, &rules, &mut Default::default());
     let cancellation_order = events
         .iter()
         .map(|event| {

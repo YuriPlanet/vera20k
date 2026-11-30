@@ -1,4 +1,6 @@
 use super::*;
+use crate::sim::superweapon::chronosphere::super_placement_anims;
+use crate::sim::superweapon::two_stage::next_paid_super_weapon_selection;
 use superweapon::PaidSuperWeaponSelection;
 
 fn complete(
@@ -9,7 +11,8 @@ fn complete(
     cell: (u16, u16),
 ) -> bool {
     let name = sim.interner.resolve(owner).to_owned();
-    sim.apply_command_with_overlays(
+    (sim.apply_command_with_overlays(
+        crate::sim::command::CommandSender::Player(None),
         &name,
         &Command::CompletePaidSuperWeapon {
             selection,
@@ -18,8 +21,9 @@ fn complete(
         },
         rules,
         None,
-        FrameEffects::default(),
-    )
+        &mut FrameEffects::default(),
+    ))
+    .is_ok()
 }
 
 fn cancel(
@@ -29,13 +33,15 @@ fn cancel(
     selection: PaidSuperWeaponSelection,
 ) -> bool {
     let name = sim.interner.resolve(owner).to_owned();
-    sim.apply_command_with_overlays(
+    (sim.apply_command_with_overlays(
+        crate::sim::command::CommandSender::Player(None),
         &name,
         &Command::CancelPaidSuperWeapon { selection },
         rules,
         None,
-        FrameEffects::default(),
-    )
+        &mut FrameEffects::default(),
+    ))
+    .is_ok()
 }
 
 #[test]
@@ -50,9 +56,14 @@ fn superweapon_money_two_stage_settles_source_once_not_destination() {
         assert!(fire(&mut sim, &rules, owner, source, (10, 10)));
         assert_eq!(sim.houses[&owner].economy().credits(), 1000);
         let ticket = sim.paid_super_weapon_selection(owner).unwrap();
-        sim.session
-            .set_binary_frame_for_test(sim.session.binary_frame() + 1);
-        superweapon::tick_house_superweapon_instances(&mut sim, &rules, owner);
+        let session = &mut *sim.session;
+        session.set_binary_frame_for_test(session.binary_frame() + 1);
+        superweapon::tick_house_superweapon_instances(
+            &mut sim,
+            &rules,
+            owner,
+            &mut Default::default(),
+        );
         assert!(complete(&mut sim, &rules, owner, ticket, (15, 15)));
         assert_eq!(sim.houses[&owner].economy().credits(), 1000 + amount);
         assert_eq!(
@@ -142,7 +153,15 @@ fn superweapon_money_two_stage_wrong_owner_target_type_and_old_ticket_are_inert(
     let other = sim.interner.intern("Russians");
     sim.houses
         .register(HouseState::new(other, 1, None, true, 2000, 10));
-    superweapon::construct_house_supers(&mut sim, &rules, other, false);
+    superweapon::construct_house_supers(
+        &mut sim.interner,
+        &mut sim.native_unique_ids,
+        &mut sim.super_weapons,
+        sim.session.binary_frame(),
+        &rules,
+        other,
+        false,
+    );
     let hash = sim.state_hash();
     assert!(!complete(&mut sim, &rules, other, ticket, (15, 15)));
     assert!(!complete(
@@ -192,7 +211,7 @@ fn superweapon_money_two_stage_reset_and_defeat_invalidate_pending_selection() {
                 .get_mut(&owner)
                 .unwrap()
                 .set_is_defeated_for_test(true);
-            superweapon::update_owned_supers(&mut sim, &rules, owner);
+            superweapon::update_owned_supers(&mut sim, &rules, owner, &mut Default::default());
         } else {
             superweapon::reset_super(
                 &sim.interner,
@@ -299,7 +318,7 @@ fn superweapon_money_two_stage_provider_loss_and_power_hold_retire_ticket() {
         }
         // Recheck at final activation as well as at the ordinary dirty tail.
         assert!(!complete(&mut sim, &rules, owner, ticket, (15, 15)));
-        superweapon::update_owned_supers(&mut sim, &rules, owner);
+        superweapon::update_owned_supers(&mut sim, &rules, owner, &mut Default::default());
         assert!(sim.paid_super_weapon_selection(owner).is_none());
         sim.power_states
             .house_mut(owner)
@@ -341,9 +360,9 @@ fn superweapon_money_two_stage_begin_cancel_reselect_in_one_saved_command_batch(
     let rules = rules("[Sphere]\nMoney.Amount=500\n");
     let (mut sim, owner) = world(&rules, 1000, true);
     let source = ready(&mut sim, &rules, owner, "Sphere", false);
-    let first = sim
-        .next_paid_super_weapon_selection(&rules, owner, source)
-        .unwrap();
+    let first =
+        next_paid_super_weapon_selection(&sim.interner, &sim.super_weapons, &rules, owner, source)
+            .unwrap();
     let second = PaidSuperWeaponSelection {
         sequence: first.sequence + 1,
         ..first
@@ -379,13 +398,16 @@ fn superweapon_money_two_stage_begin_cancel_reselect_in_one_saved_command_batch(
     assert_eq!(commands.len(), 5);
     for (index, command) in commands.iter().enumerate() {
         assert_eq!(
-            loaded.apply_command_with_overlays(
-                "Americans",
-                &command.payload,
-                &rules,
-                None,
-                FrameEffects::default()
-            ),
+            loaded
+                .apply_command_with_overlays(
+                    crate::sim::command::CommandSender::Player(None),
+                    "Americans",
+                    &command.payload,
+                    &rules,
+                    None,
+                    &mut FrameEffects::default()
+                )
+                .is_ok(),
             index != 4
         );
     }
@@ -393,13 +415,17 @@ fn superweapon_money_two_stage_begin_cancel_reselect_in_one_saved_command_batch(
     assert!(!complete(&mut loaded, &rules, owner, first, (15, 15)));
     assert!(!complete(&mut loaded, &rules, owner, second, (15, 15)));
     let hash = loaded.state_hash();
-    assert!(!loaded.apply_command_with_overlays(
-        "Americans",
-        &commands[0].payload,
-        &rules,
-        None,
-        FrameEffects::default()
-    ));
+    assert!(
+        (loaded.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Americans",
+            &commands[0].payload,
+            &rules,
+            None,
+            &mut FrameEffects::default()
+        ))
+        .is_err()
+    );
     assert_eq!(loaded.state_hash(), hash);
 }
 
@@ -422,7 +448,10 @@ fn superweapon_money_two_stage_retail_tank_warp_uses_existing_payload_once() {
     let source = ready(&mut sim, &rules, owner, "ChronoSphereSpecial", false);
     assert!(fire(&mut sim, &rules, owner, source, (21, 21)));
     assert_eq!(sim.houses[&owner].economy().credits(), 1000);
-    assert_eq!(sim.super_placement_anims().len(), 1);
+    assert_eq!(
+        super_placement_anims(&sim.substrate.anims, &sim.super_weapons).len(),
+        1
+    );
     let ticket = sim.paid_super_weapon_selection(owner).unwrap();
     assert!(complete(&mut sim, &rules, owner, ticket, (40, 40)));
     let unit = sim.substrate.entities.get(tank).unwrap();
@@ -432,7 +461,7 @@ fn superweapon_money_two_stage_retail_tank_warp_uses_existing_payload_once() {
         crate::rules::locomotor_type::LocomotorKind::Teleport
     );
     assert_eq!(sim.houses[&owner].economy().credits(), 500);
-    assert!(sim.super_placement_anims().is_empty());
+    assert!(super_placement_anims(&sim.substrate.anims, &sim.super_weapons).is_empty());
     let hash = sim.state_hash();
     assert!(!complete(&mut sim, &rules, owner, ticket, (41, 41)));
     assert_eq!(sim.state_hash(), hash);
@@ -466,42 +495,50 @@ fn superweapon_money_two_stage_refused_source_request_id_is_never_reused() {
     let rules = rules("[Sphere]\nMoney.Amount=-500\n");
     let (mut sim, owner) = world(&rules, 499, true);
     let source = ready(&mut sim, &rules, owner, "Sphere", false);
-    let old = sim
-        .next_paid_super_weapon_selection(&rules, owner, source)
-        .unwrap();
+    let old =
+        next_paid_super_weapon_selection(&sim.interner, &sim.super_weapons, &rules, owner, source)
+            .unwrap();
     let request = Command::BeginPaidSuperWeapon {
         selection: old,
         target_rx: 10,
         target_ry: 10,
     };
-    assert!(!sim.apply_command_with_overlays(
-        "Americans",
-        &request,
-        &rules,
-        None,
-        FrameEffects::default()
-    ));
+    assert!(
+        (sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Americans",
+            &request,
+            &rules,
+            None,
+            &mut FrameEffects::default()
+        ))
+        .is_err()
+    );
     assert!(sim.paid_super_weapon_selection(owner).is_none());
     assert!(sim.super_weapons[&owner][&source].is_ready);
     assert_eq!(sim.houses[&owner].economy().credits(), 499);
     let mut sim = restore(&sim, &rules);
     crate::sim::credit_income::add_credits(&mut sim.houses, owner, 1);
-    let new = sim
-        .next_paid_super_weapon_selection(&rules, owner, source)
-        .unwrap();
+    let new =
+        next_paid_super_weapon_selection(&sim.interner, &sim.super_weapons, &rules, owner, source)
+            .unwrap();
     assert!(new.sequence > old.sequence);
     let request = Command::BeginPaidSuperWeapon {
         selection: new,
         target_rx: 10,
         target_ry: 10,
     };
-    assert!(sim.apply_command_with_overlays(
-        "Americans",
-        &request,
-        &rules,
-        None,
-        FrameEffects::default()
-    ));
+    assert!(
+        (sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Americans",
+            &request,
+            &rules,
+            None,
+            &mut FrameEffects::default()
+        ))
+        .is_ok()
+    );
     assert!(!cancel(&mut sim, &rules, owner, old));
     assert!(!complete(&mut sim, &rules, owner, old, (15, 15)));
     assert!(complete(&mut sim, &rules, owner, new, (15, 15)));

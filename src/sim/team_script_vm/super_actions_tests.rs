@@ -11,6 +11,8 @@ use super::super::{
 };
 use crate::rules::ini_parser::IniFile;
 use crate::rules::locomotor_type::MovementZone;
+use crate::rules::rule_policy::RulePolicy;
+use crate::rules::rule_policy::TeamLimitScope;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::SuperWeaponKind;
 use crate::rules::team_ai_ini::TeamAiDefinitionSource;
@@ -19,7 +21,12 @@ use crate::sim::house_state::HouseState;
 use crate::sim::power_system::PowerState;
 use crate::sim::superweapon::SuperWeaponInstance;
 use crate::sim::superweapon::ai_fire::{AI_FIRE_LOG, AiFireEvent};
+use crate::sim::team_script_vm::actions::team_leader;
+use crate::sim::team_script_vm::actions::team_quarry_mission;
+use crate::sim::team_script_vm::team_ai::team_target_cell_of_coord;
+use crate::sim::trigger_runtime::install_team_ai_registry;
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::NativeF32Bits;
 
@@ -148,7 +155,7 @@ fn replay_with(row: &Value, plant: bool, extra: &[(usize, &str)]) -> Replay {
     let rules = rules_for_with(row, extra);
     let mut sim = Simulation::with_seed(0x5C57);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let owner = sim.interner.intern(OWNER);
     let enemy = sim.interner.intern(ENEMY);
@@ -244,7 +251,7 @@ fn replay_with(row: &Value, plant: bool, extra: &[(usize, &str)]) -> Replay {
         .unwrap()
         .only_target_house_enemy = flag(&row["only_enemy"]);
     let team = vm
-        .construct_team(team_type, owner, true, 0, false, None)
+        .construct_team(team_type, owner, TeamLimitScope::PerHouse, 0, false, None)
         .unwrap();
     let state = vm.teams.get_mut(&team).unwrap();
     state.members = members
@@ -318,7 +325,13 @@ fn the_superweapon_script_actions_match_native() {
         }
         if let Some(plant) = plant {
             assert_eq!(
-                sim.team_target_cell_of_coord(TeamTarget::Object(plant)),
+                team_target_cell_of_coord(
+                    &sim.substrate.entities,
+                    &sim.substrate.voxel_anims,
+                    &sim.terrain_objects,
+                    sim.resolved_terrain.as_ref(),
+                    TeamTarget::Object(plant)
+                ),
                 Some(TeamTarget::Cell { x: 20, y: 21 }),
                 "the plant's GetCoords cell"
             );
@@ -331,14 +344,14 @@ fn the_superweapon_script_actions_match_native() {
                 int(&row["argument"]),
                 &rules,
                 None,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             ),
             57 => sim.team_action_chronoshift(
                 team,
                 super::ChronoshiftTarget::Quarry(int(&row["argument"])),
                 &rules,
                 None,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             ),
             other => panic!("action {other}"),
         }
@@ -390,7 +403,7 @@ fn the_chronoshift_scan_arguments_match_native() {
             continue;
         }
         let Replay { sim, team, .. } = replay(&row, false);
-        let mission = sim.team_quarry_mission(team, int(&row["argument"]));
+        let mission = team_quarry_mission(&sim.team_script_vm, team, int(&row["argument"]));
         for event in events {
             calls += 1;
             let native = ScanMission::Quarry {
@@ -422,7 +435,15 @@ fn the_team_leader_matches_native() {
             members,
             ..
         } = replay(&row, false);
-        let leader = sim.team_leader(team, &rules).expect("a leader");
+        let leader = team_leader(
+            sim.object_placement_scope_depth(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.team_script_vm,
+            team,
+            &rules,
+        )
+        .expect("a leader");
         let index = members.iter().position(|&id| id == leader).unwrap();
         assert_eq!(index as u64, event[1].as_u64().unwrap(), "{row}");
     }
@@ -447,11 +468,21 @@ fn retail_superweapon_scripts_run_ported_actions() {
         assert_eq!(usize::try_from(kind.native_index()), Ok(index), "{name}");
     }
     let aimd = retail_ini("aimd.ini").expect("retail AIMD");
-    let registry = TeamAiIniRegistry::from_sources(&aimd, &IniFile::from_str(""), true);
+    let registry = TeamAiIniRegistry::from_sources(
+        &aimd,
+        &IniFile::from_str(""),
+        RulePolicy::stock_multiplayer(),
+    );
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
-    sim.install_team_ai_registry(&registry, &rules);
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &registry,
+        &rules,
+    );
     let vm = &sim.team_script_vm;
     let scripts: Vec<_> = vm
         .scripts
@@ -515,7 +546,7 @@ fn ares_iron_curtain_action_matches_ai_mode_and_group() {
             9,
             &rules,
             None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
         let fired: Vec<_> = AI_FIRE_LOG
             .take()

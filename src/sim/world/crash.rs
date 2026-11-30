@@ -41,12 +41,30 @@ use crate::util::native_x87::{NativeF64Bits, X87Chop53};
 
 use super::{Simulation, UninitContext};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
+use crate::sim::combat::destruction_effects::admit_death_anim;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
+use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::object_placement_scope_active;
+use crate::sim::world::lifecycle::unmark_entity_remove;
+use crate::sim::world::sim_map_services::map_cell_in_bounds;
+use crate::sim::world::sim_object_admission::construct_projectile;
 
 /// `0x007E9280`, the spread of the sideways spin rate.
 const SIDEWAYS_SPREAD: NativeF64Bits = NativeF64Bits::from_bits(0x3fc3_3333_3333_3333);
@@ -141,8 +159,7 @@ impl Simulation {
         id: u64,
         attacker: Option<u64>,
         rules: &RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        frame_effects: FrameEffects<'_>,
+        frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
         let Some(entity) = self.substrate.entities.get(id) else {
             return false;
@@ -151,9 +168,9 @@ impl Simulation {
             return false;
         }
         if entity.health.current() > 0 {
-            let context = UninitContext::new(rules, registry).with_effects(frame_effects);
+            let mut context = UninitContext::new(rules).with_effects(frame_effects);
             if attacker.is_some() {
-                self.dispatch_object_tag_event(id, 38, Some(id), None, context);
+                self.dispatch_object_tag_event(id, 38, Some(id), None, context.reborrow());
             }
             if self
                 .substrate
@@ -161,7 +178,7 @@ impl Simulation {
                 .get(id)
                 .is_some_and(|entity| entity.is_object_alive())
             {
-                self.dispatch_object_tag_event(id, 41, Some(id), None, context);
+                self.dispatch_object_tag_event(id, 41, Some(id), None, context.reborrow());
             }
             if attacker.is_some()
                 && self
@@ -170,7 +187,7 @@ impl Simulation {
                     .get(id)
                     .is_some_and(|entity| entity.is_object_alive())
             {
-                self.dispatch_object_tag_event(id, 41, Some(id), attacker, context);
+                self.dispatch_object_tag_event(id, 41, Some(id), attacker, context.reborrow());
             }
             if self
                 .substrate
@@ -214,14 +231,11 @@ impl Simulation {
             rules,
             frame_effects,
         );
-        self.stun(
-            id,
-            UninitContext::new(rules, registry).with_effects(frame_effects),
-        );
+        self.stun(id, UninitContext::new(rules).with_effects(frame_effects));
         self.kill_passengers(
             id,
             attacker,
-            UninitContext::new(rules, registry).with_effects(frame_effects),
+            UninitContext::new(rules).with_effects(frame_effects),
         );
         // RTTI is read after the synchronous tail calls at 0x004DECA2.
         // Ares FootClass_Crash_Spin (Ares.dll 10049050, hook 0x4DECAE):
@@ -241,7 +255,7 @@ impl Simulation {
             .get(id)
             .is_some_and(|entity| entity.category() != EntityCategory::Infantry)
             && crash_spin
-            && !self.object_placement_scope_active()
+            && !object_placement_scope_active(*self.object_placement_scope_depth)
         {
             let sideways = self.scenario_rng.next_range_i32_inclusive(0, 0x7FFF_FFFE);
             let sign = self.scenario_rng.next_range_i32_inclusive(0, 1);
@@ -255,7 +269,7 @@ impl Simulation {
                 RockingState::spin_for_crash(&mut entity.rocking, vel_sideways, vel_forwards);
             }
         }
-        self.detach_all_pointer_expired(id, rules, registry, frame_effects);
+        self.detach_all_pointer_expired(id, rules, frame_effects);
         true
     }
 
@@ -291,8 +305,7 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        frame_effects: FrameEffects<'_>,
+        frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
         let terrain = self.resolved_terrain.as_ref();
         let Some(entity) = self.substrate.entities.get(id) else {
@@ -305,7 +318,8 @@ impl Simulation {
         // `0x004CD70C..0x004CD736`: the cell of the unchanged XY, divided
         // toward zero.
         let cell = ((location.x / 256) as i16, (location.y / 256) as i16);
-        let placed = self.map_cell_in_bounds(cell);
+        let placed =
+            map_cell_in_bounds(self.playfield_bounds(), self.playfield_size_height(), cell);
         let Some(runtime) = self
             .substrate
             .entities
@@ -317,9 +331,23 @@ impl Simulation {
         };
         let counter = runtime.advance_fall(true);
         if placed {
-            let context = UninitContext::new(rules, registry).with_effects(frame_effects);
+            let mut context = UninitContext::new(rules).with_effects(frame_effects);
             self.substrate.display.remove(id);
-            self.unmark_entity_remove(id, context);
+            unmark_entity_remove(
+                self.playfield_bounds(),
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &mut self.lifecycle_test_events,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &mut self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                self.bridge_state.as_ref(),
+                &mut self.overlay_grid,
+                id,
+                context.reborrow(),
+            );
             let dropped = crate::sim::components::DriveCoord {
                 z: location.z.wrapping_sub(counter),
                 ..location
@@ -359,13 +387,13 @@ impl Simulation {
         id: u64,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        frame_effects: FrameEffects<'_>,
+        frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
         if !self.substrate.entities.contains(id) {
             return false;
         }
         self.substrate.aircraft_tracker_remove(id);
-        self.set_object_height(id, 0, rules, overlay_registry, frame_effects);
+        self.set_object_height(id, 0, rules, frame_effects);
         let bridge_state_changed =
             self.fire_death_weapon(id, rules, overlay_registry, frame_effects);
         Self::play_crash_impact_sound(
@@ -376,10 +404,7 @@ impl Simulation {
             id,
             rules,
         );
-        self.uninit_with_context(
-            id,
-            UninitContext::new(rules, overlay_registry).with_effects(frame_effects),
-        );
+        self.uninit_with_context(id, UninitContext::new(rules).with_effects(frame_effects));
         bridge_state_changed
     }
 
@@ -411,7 +436,7 @@ impl Simulation {
         id: u64,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        frame_effects: FrameEffects<'_>,
+        frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
         let Some(entity) = self.substrate.entities.get(id) else {
             return false;
@@ -441,8 +466,8 @@ impl Simulation {
                 false
             }
         } else if crashable {
-            self.set_object_height(id, 0, rules, overlay_registry, frame_effects);
-            let bridge_state_changed = if balloon_hover {
+            self.set_object_height(id, 0, rules, frame_effects);
+            let bridge_state_changed = if balloon_hover || rules.npatch_fixes() {
                 self.fire_death_weapon(id, rules, overlay_registry, frame_effects)
             } else {
                 self.unit_death_explosion(
@@ -454,10 +479,7 @@ impl Simulation {
                 );
                 false
             };
-            self.uninit_with_context(
-                id,
-                UninitContext::new(rules, overlay_registry).with_effects(frame_effects),
-            );
+            self.uninit_with_context(id, UninitContext::new(rules).with_effects(frame_effects));
             bridge_state_changed
         } else if self
             .substrate
@@ -478,7 +500,7 @@ impl Simulation {
         };
         // `0x0054D097..0x0054D0A7`: after the notice, the drop's credit goes.
         if let Some(entity) = self.substrate.entities.get_mut(id) {
-            entity.drop_credit.forget();
+            entity.seldom.drop_credit.forget();
         }
         bridge_state_changed
     }
@@ -520,7 +542,7 @@ impl Simulation {
         ground_warhead: &str,
         rules: &RuleSet,
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) -> bool {
         use crate::util::native_x87::{MaskedX87Chop53, NativeF32Bits};
         let Some(entity) = self.substrate.entities.get(id) else {
@@ -540,7 +562,7 @@ impl Simulation {
             )),
         ))
         .max(0);
-        let attacker = entity.drop_credit.manipulated_by().unwrap_or(id);
+        let attacker = entity.seldom.drop_credit.manipulated_by().unwrap_or(id);
         let coords = crate::sim::movement::ground_pose::object_get_coords(
             entity,
             self.resolved_terrain.as_ref(),
@@ -567,7 +589,7 @@ impl Simulation {
                 self.record_manipulated_kill(
                     id,
                     id,
-                    UninitContext::new(rules, registry).with_effects(effects),
+                    UninitContext::new(rules).with_effects(effects),
                 );
             }
             if let Some(weapon) = weapon {
@@ -583,7 +605,14 @@ impl Simulation {
                 // 74628A/746355 ->466380 ->410230 spends each ID here,
                 // interleaved with nested first-impact construction. No Fire:
                 // Object.Location stays zero and the Bullet never joins Logic.
-                let bullet_id = self.construct_projectile(
+                let bullet_id = construct_projectile(
+                    &mut self.substrate,
+                    &self.interner,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.projectiles,
+                    &self.houses,
+                    self.session.binary_frame(),
                     attacker,
                     crate::sim::projectile::ProjectileTarget::Entity(id),
                     payload,
@@ -609,14 +638,11 @@ impl Simulation {
                 );
                 // Release7462E2/74637A destroys this Bullet before the next
                 // constructor, including its common pointer-expiry broadcast.
-                self.destroy_unfired_projectile(bullet_id, rules, registry, effects);
+                self.destroy_unfired_projectile(bullet_id, rules, effects);
             }
         }
         if self.substrate.entities.contains(id) {
-            self.uninit_with_context(
-                id,
-                UninitContext::new(rules, registry).with_effects(effects),
-            );
+            self.uninit_with_context(id, UninitContext::new(rules).with_effects(effects));
         }
         bridge_state_changed
     }
@@ -629,7 +655,7 @@ impl Simulation {
         id: u64,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        frame_effects: FrameEffects<'_>,
+        frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
         crate::sim::combat::death_weapon_detonation(
             &mut self.interner,
@@ -637,6 +663,7 @@ impl Simulation {
             &self.resolved_terrain,
             id,
             rules,
+            None,
         )
         .is_some_and(|detonation| {
             self.commit_logic_projectile_detonations(
@@ -672,15 +699,15 @@ impl Simulation {
         let object = interner.object_type(entity.type_ref(), rules);
         let sound = if water {
             object
-                .and_then(|object| object.impact_water_sound.clone())
-                .or_else(|| rules.general.impact_water_sound.clone())
+                .and_then(|object| object.impact_water_sound.as_deref())
+                .or(rules.general.impact_water_sound.as_deref())
         } else {
             object
-                .and_then(|object| object.impact_land_sound.clone())
-                .or_else(|| rules.general.impact_land_sound.clone())
+                .and_then(|object| object.impact_land_sound.as_deref())
+                .or(rules.general.impact_land_sound.as_deref())
         };
         if let Some(sound_id) = sound {
-            let event = super::SimSoundEvent::voc_at(sound_id, &entity.position);
+            let event = super::SimSoundEvent::voc_at(rules.sound_name(sound_id), &entity.position);
             sound_events.emit(event);
         }
     }
@@ -699,7 +726,8 @@ impl Simulation {
     ///
     /// Nothing on the Fly path lowers the latch; besides the constructor only
     /// the Jumpjet Descend touchdown clears it (`0x0054CA12`, a Magnetron drop
-    /// that lands).
+    /// that lands). `sound_events` is written only for an event
+    /// (`util::forked`).
     pub(crate) fn crash_edge_sounds(
         interner: &StringInterner,
         substrate: &mut ObjectSubstrate,
@@ -722,18 +750,28 @@ impl Simulation {
             let entity = substrate.entities.get(id).expect("checked above");
             let owner = entity.owner();
             let object = interner.object_type(entity.type_ref(), rules);
-            let voice = object.and_then(|object| object.voice_crashing.clone());
-            let crashing_sound = object.and_then(|object| object.crashing_sound.clone());
+            let voice = object.and_then(|object| object.voice_crashing.as_deref());
+            let crashing_sound = object.and_then(|object| object.crashing_sound.as_deref());
+            // NPatch (NPExt item 19, #2956): a Magnetron drop is not a
+            // self-powered crash; NPExt suppresses the crash voice and sound.
+            let magnetron_drop =
+                rules.npatch_fixes() && entity.seldom.drop_credit.being_manipulated();
             if let Some(voice) = voice
                 && Simulation::is_human_player(session, houses, owner)
+                && !magnetron_drop
             {
-                sound_events.emit(super::SimSoundEvent::voc_at(voice, &entity.position));
+                sound_events.emit(super::SimSoundEvent::voc_at(
+                    rules.sound_name(voice),
+                    &entity.position,
+                ));
             }
-            if let Some(sound) = crashing_sound {
+            if let Some(sound) = crashing_sound
+                && !magnetron_drop
+            {
                 let world = Self::movement_sound_world(entity);
                 sound_events.emit(super::SimSoundEvent::AnimationStarted {
                     anim_id: id,
-                    sound_id: sound,
+                    sound_id: rules.sound_name(sound),
                     world,
                 });
             }
@@ -747,73 +785,122 @@ impl Simulation {
             entity.crash.seen = entity.crash.crashing;
         }
     }
+}
 
-    /// `AircraftClass::AI`'s smoke (`0x00415085..0x0041512C`), after the
-    /// ready/commence and ammo steps: an airborne aircraft below
-    /// `ConditionRed=` (strictly, or with no Strength) takes one Scenario
-    /// `RandomRanged(0, 99)` and, under 10 while alive or 80 when dead,
-    /// builds `SGRYSMK1` at its Location (`AnimClass(type, coord, 0, 1,
-    /// 0x600, 0, 0)`).
-    pub(crate) fn aircraft_crash_smoke(&mut self, id: u64, rules: &RuleSet) {
-        use crate::util::native_x87::MaskedX87Ordering::{Less, Unordered};
-        let terrain = self.resolved_terrain.as_ref();
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        // `0x00414DAA`: an aircraft its own FootClass::AI removed never gets here.
-        if entity.category() != EntityCategory::Aircraft || !entity.lifecycle.object_alive() {
-            return;
-        }
-        let Some(object) = self.object_type(entity.type_ref(), rules) else {
-            return;
-        };
-        let red = matches!(
-            entity
-                .health
-                .compare_ratio(object.strength, rules.general.condition_red),
-            Less | Unordered
-        );
-        if !red || current_fly_height(entity, terrain) <= 0 {
-            return;
-        }
-        // Ares AircraftClass_Update_DamageSmoke (Ares.dll 10047B60, hook
-        // 0x415085) puffs the type's `Smoke.Anim` (null: no draw) under its
-        // `Smoke.ChanceRed`/`Smoke.ChanceDead`.
-        let (anim, threshold) = if rules.ares() {
-            let Some(smoke) = object
-                .techno_combat()
-                .damage()
-                .smoke(entity.health.current() > 0)
-            else {
-                return;
-            };
-            smoke
-        } else {
-            (
-                // `0x004150EF..0x00415102`: `AnimTypeClass::Find` of the literal.
-                crate::rules::effect_asset_catalog::AIRCRAFT_SMOKE_ANIM,
-                if entity.health.current() != 0 { 10 } else { 80 },
-            )
-        };
-        let location = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
-        if self.scenario_rng.next_range_i32_inclusive(0, 99) >= threshold {
-            return;
-        }
-        let type_id = self.interner.intern(anim);
-        self.admit_death_anim(
-            rules,
-            type_id,
-            crate::sim::combat::destruction_effects::DeathAnimSpawn::at(
-                crate::sim::anim_class::AnimWorldCoord {
-                    x: location.x,
-                    y: location.y,
-                    z: location.z,
-                },
-                0,
-            ),
-        );
+/// `AircraftClass::AI`'s smoke (`0x00415085..0x0041512C`), after the
+/// ready/commence and ammo steps: an airborne aircraft below
+/// `ConditionRed=` (strictly, or with no Strength) takes one Scenario
+/// `RandomRanged(0, 99)` and, under 10 while alive or 80 when dead,
+/// builds `SGRYSMK1` at its Location (`AnimClass(type, coord, 0, 1,
+/// 0x600, 0, 0)`).
+pub(crate) fn aircraft_crash_smoke(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &mut Houses,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    rules: &RuleSet,
+) {
+    use crate::util::native_x87::MaskedX87Ordering::{Less, Unordered};
+    let terrain = resolved_terrain.as_ref();
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    // `0x00414DAA`: an aircraft its own FootClass::AI removed never gets here.
+    if entity.category() != EntityCategory::Aircraft || !entity.lifecycle.object_alive() {
+        return;
     }
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    // Stock's `test ah,1` (`0x0041509A`) takes an unordered ratio (0/0)
+    // as red; Ares' `fcompi`/`jbe` (`0x10047BA6..0x10047BAA`) does not.
+    let red = match entity
+        .health
+        .compare_ratio(object.strength, rules.general.condition_red)
+    {
+        Less => true,
+        Unordered => !rules.ares(),
+        _ => false,
+    };
+    if !red || current_fly_height(entity, terrain) <= 0 {
+        return;
+    }
+    // Ares AircraftClass_Update_DamageSmoke (Ares.dll 10047B60, hook
+    // 0x415085) puffs the type's `Smoke.Anim` (null: no draw) under its
+    // `Smoke.ChanceRed`/`Smoke.ChanceDead`.
+    let (anim, threshold) = if rules.ares() {
+        let Some(smoke) = object
+            .techno_combat()
+            .damage()
+            .smoke(entity.health.current() > 0)
+        else {
+            return;
+        };
+        smoke
+    } else {
+        (
+            // `0x004150EF..0x00415102`: `AnimTypeClass::Find` of the literal.
+            crate::rules::effect_asset_catalog::AIRCRAFT_SMOKE_ANIM,
+            if entity.health.current() != 0 { 10 } else { 80 },
+        )
+    };
+    let location = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
+    if rng.next_range_i32_inclusive(0, 99) >= threshold {
+        return;
+    }
+    let type_id = interner.intern(anim);
+    admit_death_anim(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        houses,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        rules,
+        type_id,
+        crate::sim::combat::destruction_effects::DeathAnimSpawn::at(
+            crate::sim::anim_class::AnimWorldCoord {
+                x: location.x,
+                y: location.y,
+                z: location.z,
+            },
+            0,
+        ),
+    );
+}
 
+impl Simulation {
     /// `FootClass::KillPassengers @ 0x00707CB0`: until the cargo is empty, the
     /// head passenger leaves its Team, is removed from the cargo, has its own
     /// passengers killed (credited to itself, `0x00707CF5`), records its kill
@@ -851,14 +938,14 @@ impl Simulation {
         transport: u64,
         attacker: Option<u64>,
         nested_by_self: bool,
-        context: UninitContext<'_>,
+        mut context: UninitContext<'_>,
     ) {
         loop {
             let Some(passenger) = self
                 .substrate
                 .entities
                 .get_mut(transport)
-                .and_then(|entity| entity.passenger_role.cargo_mut())
+                .and_then(|entity| entity.passenger_role_mut().cargo_mut())
                 .and_then(|cargo| cargo.unload_first())
                 .map(|(passenger, _size)| passenger)
             else {
@@ -868,17 +955,17 @@ impl Simulation {
             // order).
             self.leave_team(passenger, false, context.rules(), context.effects());
             if let Some(entity) = self.substrate.entities.get_mut(passenger)
-                && entity.passenger_role.inside_transport_id() == Some(transport)
+                && entity.passenger_role().inside_transport_id() == Some(transport)
             {
-                entity.passenger_role.clear_carrier_relation();
+                entity.passenger_role_mut().clear_carrier_relation();
             }
             let nested = if nested_by_self {
                 Some(passenger)
             } else {
                 attacker
             };
-            self.kill_cargo_passengers(passenger, nested, nested_by_self, context);
-            self.record_kill_and_uninit(passenger, attacker, context);
+            self.kill_cargo_passengers(passenger, nested, nested_by_self, context.reborrow());
+            self.record_kill_and_uninit(passenger, attacker, context.reborrow());
         }
     }
 
@@ -892,13 +979,13 @@ impl Simulation {
         &mut self,
         victim: u64,
         attacker: Option<u64>,
-        context: UninitContext<'_>,
+        mut context: UninitContext<'_>,
     ) {
         self.record_the_kill(
             victim,
             crate::sim::combat::KillSource::Techno(attacker),
             crate::sim::combat::KillCallback::Terminal,
-            context,
+            context.reborrow(),
         );
         self.uninit_with_context(victim, context);
     }

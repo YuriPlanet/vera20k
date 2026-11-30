@@ -18,6 +18,31 @@ use crate::sim::movement::{DriveLocomotionRuntime, ShipLocomotionRuntime};
 use crate::sim::movement::{FacingClass, SpeedRules};
 use crate::util::fixed_math::{SIM_ZERO, SimFixed};
 
+/// The world's body-frame tick: the predicate answers, then the counter
+/// advances on that answer.
+fn tick_body_frame(
+    entity: &mut GameEntity,
+    rules: SpeedRules<'_>,
+    cadence: FootBodyCadence,
+    hover_attack: bool,
+    deploy_to_land: bool,
+    air_rate: i32,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    binary_frame: u32,
+) {
+    let due = foot_body_frame_due(
+        entity,
+        rules,
+        cadence,
+        hover_attack,
+        deploy_to_land,
+        air_rate,
+        terrain,
+        binary_frame,
+    );
+    tick_foot_body_frame_counter(entity, due);
+}
+
 /// Helper: create a SequenceDef for tests.
 fn test_def(
     start_frame: u16,
@@ -132,6 +157,24 @@ fn test_shp_vehicle_non_eight_facings_draws_slot_zero() {
     assert_eq!(resolve_shp_frame(&def, 128, 2), 2);
 }
 
+/// Ares `UnitClass_DrawSHP_FacingsA` (`0x10047FE0`) buckets 16 and 32 SHP
+/// facings by `floor(log2(Facings))` where stock draws bucket 0; at 8 it
+/// agrees with stock, and a disguised Unit still draws bucket 0.
+#[test]
+fn ares_shp_unit_buckets_more_than_eight_facings() {
+    for facing in [0, 0x1000, 0xF000] {
+        assert_eq!(
+            shp_vehicle_facing_slot(8, facing, false, true),
+            shp_vehicle_facing_slot(8, facing, false, false)
+        );
+    }
+    assert_eq!(shp_vehicle_facing_slot(16, 0, false, false), 0);
+    assert_eq!(shp_vehicle_facing_slot(16, 0, false, true), 2);
+    assert_eq!(shp_vehicle_facing_slot(16, 0xF000, false, true), 1);
+    assert_eq!(shp_vehicle_facing_slot(32, 0xC000, false, true), 28);
+    assert_eq!(shp_vehicle_facing_slot(32, 0xC000, true, true), 0);
+}
+
 fn gsi_13_06_active_shp_unit(type_name: &str, kind: LocomotorKind) -> GameEntity {
     let mut entity = GameEntity::test_default(13_006, type_name, "Soviet", 5, 5);
     entity.set_is_voxel_for_test(false);
@@ -187,8 +230,8 @@ impl Gsi1306Speed {
         }
         Self {
             rules: RuleSet::from_ini(&IniFile::from_str(
-                "[VehicleTypes]\n0=DLPH\n1=SQD\n2=DRON\n\
-                 [DLPH]\nSpeed=8\n[SQD]\nSpeed=8\n[DRON]\nSpeed=10\n",
+                "[VehicleTypes]\n0=DLPH\n1=SQD\n2=DRON\n3=MIXED\n\
+                 [DLPH]\nSpeed=8\n[SQD]\nSpeed=8\n[DRON]\nSpeed=10\n[MIXED]\nSpeed=10\n",
             ))
             .expect("SHP fixture rules"),
             interner: crate::sim::intern::test_interner(),
@@ -199,6 +242,43 @@ impl Gsi1306Speed {
     fn rules(&self) -> SpeedRules<'_> {
         SpeedRules::new(&self.rules, &self.interner, &self.houses)
     }
+}
+
+#[test]
+fn body_cadence_skips_the_speed_lookup_between_ticks() {
+    let mut speed = Gsi1306Speed::new();
+    crate::sim::intern::test_intern("mixed");
+    speed.interner = crate::sim::intern::test_interner();
+    let mut entity = gsi_13_06_active_shp_unit("mixed", LocomotorKind::Drive);
+    entity.body_facing = FacingClass::new(0, 0);
+    let cadence = FootBodyCadence {
+        walk_rate: 3,
+        idle_rate: 4,
+    };
+    let before = RuleSet::name_key_copies();
+    assert!(!foot_body_frame_due(
+        &entity,
+        speed.rules(),
+        cadence,
+        false,
+        false,
+        0,
+        None,
+        1,
+    ));
+    assert_eq!(RuleSet::name_key_copies(), before);
+
+    assert!(foot_body_frame_due(
+        &entity,
+        speed.rules(),
+        cadence,
+        false,
+        false,
+        0,
+        None,
+        3,
+    ));
+    assert_eq!(RuleSet::name_key_copies(), before + 1);
 }
 
 #[test]
@@ -241,7 +321,7 @@ fn gsi_13_06_counter_suppressions_hold_the_persistent_value() {
 
     for (name, mut entity) in variants {
         entity.body_frame_counter.set_for_test(17);
-        tick_foot_body_frame_counter(
+        tick_body_frame(
             &mut entity,
             speed.rules(),
             cadence,
@@ -274,7 +354,7 @@ fn gsi_13_06_positive_fraction_below_get_current_speed_threshold_is_idle() {
             !crate::sim::movement::motion_query::is_moving_now(&entity, speed.rules(), 1),
             "{name} slot +0x80 requires truncated GetCurrentSpeed > 0"
         );
-        tick_foot_body_frame_counter(
+        tick_body_frame(
             &mut entity,
             speed.rules(),
             FootBodyCadence {
@@ -431,7 +511,7 @@ fn gsi_13_06_dlph_sqd_and_dron_draw_from_native_counter_blocks() {
         },
     );
     assert_eq!(
-        resolve_shp_vehicle_body_frame(&dlph, 0, 7, -1, -1, false, false),
+        resolve_shp_vehicle_body_frame(&dlph, stock_slot(0), 7, -1, -1, false, true),
         Some(7),
         "idle Dolphin uses walk/swim slot 1 and counter 7 % 6"
     );
@@ -445,22 +525,27 @@ fn gsi_13_06_dlph_sqd_and_dron_draw_from_native_counter_blocks() {
         },
     );
     assert_eq!(
-        resolve_shp_vehicle_body_frame(&sqd, 0, 3, -1, -1, false, false),
+        resolve_shp_vehicle_body_frame(&sqd, stock_slot(0), 3, -1, -1, false, true),
         Some(23),
         "idle Squid uses walk/swim slot 1 and counter 3"
     );
 
     let dron = gsi_13_06_shp_set(6, 48, FootBodyCadence::native_defaults());
     assert_eq!(
-        resolve_shp_vehicle_body_frame(&dron, 0, 99, -1, -1, false, false),
+        resolve_shp_vehicle_body_frame(&dron, stock_slot(0), 99, -1, -1, false, true),
         Some(49),
         "idle Terror Drone with IdleRate=0 uses standing slot 1"
     );
     assert_eq!(
-        resolve_shp_vehicle_body_frame(&dron, 0, 7, -1, -1, true, false),
+        resolve_shp_vehicle_body_frame(&dron, stock_slot(0), 7, -1, -1, true, true),
         Some(7),
         "moving Terror Drone uses counter 7 % 6"
     );
+}
+
+/// The stock bucket an eight-facing SHP Unit draws for a byte facing.
+fn stock_slot(facing: u8) -> i32 {
+    shp_vehicle_facing_slot(8, u16::from(facing) << 8, false, false)
 }
 
 #[test]
@@ -508,7 +593,7 @@ fn retail_drone_firing_counter_and_frames_match_original() {
         .enumerate()
     {
         assert_eq!(
-            resolve_shp_vehicle_body_frame(set, facing as u8, 0, 7, -1, false, false),
+            resolve_shp_vehicle_body_frame(set, stock_slot(facing as u8), 0, 7, -1, false, true),
             Some(u16::try_from(expected.as_u64().unwrap()).unwrap()),
             "native DRON first firing image, facing {facing}"
         );
@@ -517,7 +602,15 @@ fn retail_drone_firing_counter_and_frames_match_original() {
         let facing = u8::try_from(row["facing"].as_u64().unwrap()).unwrap();
         for (step, expected) in row["frames"].as_array().unwrap().iter().enumerate() {
             assert_eq!(
-                resolve_shp_vehicle_body_frame(set, facing, 99, 7 - step as i32, -1, true, false),
+                resolve_shp_vehicle_body_frame(
+                    set,
+                    stock_slot(facing),
+                    99,
+                    7 - step as i32,
+                    -1,
+                    true,
+                    true
+                ),
                 Some(u16::try_from(expected.as_u64().unwrap()).unwrap()),
                 "firing precedes moving body: facing {facing}, step {step}"
             );
@@ -525,9 +618,9 @@ fn retail_drone_firing_counter_and_frames_match_original() {
     }
 }
 
-/// The frame-end step looks up only the classes built with an Animation: the
-/// infantry and buildings beside an SHP unit are never read, and the unit's
-/// sequence steps as before.
+/// The frame-end step walks the store's slots: no entity is looked up by id,
+/// the infantry and buildings beside an SHP unit are never handed out, and
+/// the unit's sequence steps as before.
 #[test]
 fn the_frame_end_step_reads_only_units_and_aircraft() {
     use crate::map::entities::EntityCategory;
@@ -555,6 +648,7 @@ fn the_frame_end_step_reads_only_units_and_aircraft() {
     let sequences = std::collections::BTreeMap::from([("DRON".to_string(), set)]);
 
     let (before, _) = store.lookups();
+    let handed_out = store.hand_outs();
     tick_non_dying_animations(
         &mut store,
         &sequences,
@@ -565,7 +659,12 @@ fn the_frame_end_step_reads_only_units_and_aircraft() {
     );
     let (after, _) = store.lookups();
 
-    assert_eq!(after - before, 2, "the unit is read, then borrowed");
+    assert_eq!(after - before, 0, "no entity is looked up by id");
+    assert_eq!(
+        store.hand_outs() - handed_out,
+        1,
+        "only the unit is handed out"
+    );
     let unit = store.get(10).unwrap();
     assert_eq!(unit.animation.as_ref().unwrap().frame_index(), 1);
 }
@@ -700,7 +799,7 @@ fn infantry_action_fixture_with(
             0,
             0,
             &rules,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
     sim.substrate
@@ -709,16 +808,7 @@ fn infantry_action_fixture_with(
         .unwrap()
         .lifecycle
         .set_in_limbo_for_test(false);
-    assert!(
-        sim.infantry_do_action(
-            id,
-            0,
-            false,
-            &rules,
-            crate::sim::world::FrameEffects::default()
-        )
-        .unwrap()
-    );
+    assert!(sim.infantry_do_action(id, 0, false, &rules).unwrap());
     (sim, rules, id)
 }
 
@@ -770,7 +860,12 @@ fn assert_infantry_pose(
 fn infantry_limbo_stops_walk_animation_and_resets_water_state() {
     let (mut sim, rules, id) = infantry_action_fixture(Some("S"));
     set_infantry_walk_motion(&mut sim, id, true);
-    sim.infantry_movement_actions(id, &rules, None, crate::sim::world::FrameEffects::default());
+    sim.infantry_movement_actions(
+        id,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
     assert_infantry_pose(&sim, id, 3, SequenceKind::Walk, 0);
     let actor = sim.substrate.entities.get_mut(id).unwrap();
     actor.mission_leaf.install_infantry_water_state_fixture(1);
@@ -791,14 +886,24 @@ fn infantry_limbo_stops_walk_animation_and_resets_water_state() {
 fn infantry_stopped_walk_returns_to_ready_through_class_action() {
     let (mut sim, rules, id) = infantry_action_fixture(Some("S"));
     set_infantry_walk_motion(&mut sim, id, true);
-    sim.infantry_movement_actions(id, &rules, None, crate::sim::world::FrameEffects::default());
+    sim.infantry_movement_actions(
+        id,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
     sim.substrate
         .entities
         .get_mut(id)
         .unwrap()
         .set_native_stage_value(3);
     set_infantry_walk_motion(&mut sim, id, false);
-    sim.infantry_movement_actions(id, &rules, None, crate::sim::world::FrameEffects::default());
+    sim.infantry_movement_actions(
+        id,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
     assert_infantry_pose(&sim, id, 0, SequenceKind::Stand, 0);
 }
 
@@ -806,7 +911,12 @@ fn infantry_stopped_walk_returns_to_ready_through_class_action() {
 fn infantry_walk_stage_uses_absolute_frames_and_presentation_leaves_it_alone() {
     let (mut sim, rules, id) = infantry_action_fixture(Some("S"));
     set_infantry_walk_motion(&mut sim, id, true);
-    sim.infantry_movement_actions(id, &rules, None, crate::sim::world::FrameEffects::default());
+    sim.infantry_movement_actions(
+        id,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
     assert_eq!(
         sim.substrate
             .entities
@@ -856,16 +966,7 @@ fn infantry_walk_stage_uses_absolute_frames_and_presentation_leaves_it_alone() {
 #[test]
 fn presentation_preserves_infantry_fire_action_latch_and_signed_stage() {
     let (mut sim, rules, id) = infantry_action_fixture(Some("S"));
-    assert!(
-        sim.infantry_do_action(
-            id,
-            4,
-            false,
-            &rules,
-            crate::sim::world::FrameEffects::default()
-        )
-        .unwrap()
-    );
+    assert!(sim.infantry_do_action(id, 4, false, &rules).unwrap());
     let actor = sim.substrate.entities.get_mut(id).unwrap();
     actor
         .attack_target
@@ -896,22 +997,13 @@ fn gsi_05_07_idle_completion_snaps_current_hint_before_ready_dispatch() {
     let (mut sim, rules, id) = infantry_action_fixture(Some("S"));
     sim.session.set_binary_frame_for_test(77);
     sim.substrate.entities.get_mut(id).unwrap().body_facing = FacingClass::new(0, 4);
-    assert!(
-        sim.infantry_do_action(
-            id,
-            9,
-            false,
-            &rules,
-            crate::sim::world::FrameEffects::default()
-        )
-        .unwrap()
-    );
+    assert!(sim.infantry_do_action(id, 9, false, &rules).unwrap());
     sim.substrate
         .entities
         .get_mut(id)
         .unwrap()
         .set_native_stage_value(15);
-    assert!(!sim.infantry_sequencer(id, &rules, crate::sim::world::FrameEffects::default()));
+    assert!(!sim.infantry_sequencer(id, &rules, &mut crate::sim::world::FrameEffects::default()));
     assert_infantry_pose(&sim, id, 0, SequenceKind::Stand, 0);
     let body = sim.substrate.entities.get(id).unwrap().body_facing;
     assert_eq!(body.destination(), 0x8000);
@@ -925,22 +1017,13 @@ fn gsi_05_07_unhinted_completion_preserves_body_facing() {
     let (mut sim, rules, id) = infantry_action_fixture(None);
     sim.session.set_binary_frame_for_test(91);
     sim.substrate.entities.get_mut(id).unwrap().body_facing = FacingClass::new(0x2000, 4);
-    assert!(
-        sim.infantry_do_action(
-            id,
-            9,
-            false,
-            &rules,
-            crate::sim::world::FrameEffects::default()
-        )
-        .unwrap()
-    );
+    assert!(sim.infantry_do_action(id, 9, false, &rules).unwrap());
     sim.substrate
         .entities
         .get_mut(id)
         .unwrap()
         .set_native_stage_value(15);
-    assert!(!sim.infantry_sequencer(id, &rules, crate::sim::world::FrameEffects::default()));
+    assert!(!sim.infantry_sequencer(id, &rules, &mut crate::sim::world::FrameEffects::default()));
     assert_infantry_pose(&sim, id, 0, SequenceKind::Stand, 0);
     let body = sim.substrate.entities.get(id).unwrap().body_facing;
     assert_eq!(body.destination(), 0x2000);
@@ -971,7 +1054,11 @@ fn sequence_sound_plays_on_its_stage_frame_after_a_step() {
             1,
         ));
         sim.sound_events.clear_for_test();
-        assert!(!sim.infantry_sequencer(id, &rules, crate::sim::world::FrameEffects::default()));
+        assert!(!sim.infantry_sequencer(
+            id,
+            &rules,
+            &mut crate::sim::world::FrameEffects::default()
+        ));
         sim.sound_events.as_slice().to_vec()
     };
     let played = run(&mut sim, 2, 1);
@@ -989,7 +1076,7 @@ fn sequence_sound_plays_on_its_stage_frame_after_a_step() {
     else {
         panic!("PlayAt is a located Voc request: {played:?}");
     };
-    assert_eq!(sound_id, "SlaveAttack");
+    assert_eq!(sound_id.name_in(&rules), "SlaveAttack");
     assert_eq!(*audible_to, None);
     assert_eq!(
         (*rx, *ry, *sub_x, *sub_y),
@@ -1088,7 +1175,7 @@ fn layered_slave_sequence_keeps_runtime_frames_and_sound_in_one_bank() {
             0,
             0,
             &rules,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
     sim.substrate
@@ -1097,16 +1184,7 @@ fn layered_slave_sequence_keeps_runtime_frames_and_sound_in_one_bank() {
         .unwrap()
         .lifecycle
         .set_in_limbo_for_test(false);
-    assert!(
-        sim.infantry_do_action(
-            id,
-            3,
-            false,
-            &rules,
-            crate::sim::world::FrameEffects::default()
-        )
-        .unwrap()
-    );
+    assert!(sim.infantry_do_action(id, 3, false, &rules).unwrap());
     set_infantry_walk_motion(&mut sim, id, true);
     sim.substrate
         .entities
@@ -1120,12 +1198,12 @@ fn layered_slave_sequence_keeps_runtime_frames_and_sound_in_one_bank() {
             1,
         ));
     sim.sound_events.clear_for_test();
-    assert!(!sim.infantry_sequencer(id, &rules, crate::sim::world::FrameEffects::default()));
+    assert!(!sim.infantry_sequencer(id, &rules, &mut crate::sim::world::FrameEffects::default()));
     let actor = sim.substrate.entities.get(id).unwrap();
     assert_eq!(actor.infantry_sprite_pose(), Some((3, 8)));
     assert_eq!(resolve_shp_frame(walk, 224, 8), 102);
     assert!(
-        matches!(sim.sound_events.as_slice(), [crate::sim::world::SimSoundEvent::VocAt { sound_id, .. }] if sound_id == "SlaveAttack")
+        matches!(sim.sound_events.as_slice(), [crate::sim::world::SimSoundEvent::VocAt { sound_id, .. }] if sound_id.name_in(&rules) == "SlaveAttack")
     );
 }
 
@@ -1150,7 +1228,11 @@ fn walk_sequence_sound_plays_once_per_cycle_of_stage_steps() {
     for now in 1..=14 {
         let actor = sim.substrate.entities.get_mut(id).unwrap();
         assert!(actor.tick_native_stage(now));
-        assert!(!sim.infantry_sequencer(id, &rules, crate::sim::world::FrameEffects::default()));
+        assert!(!sim.infantry_sequencer(
+            id,
+            &rules,
+            &mut crate::sim::world::FrameEffects::default()
+        ));
         let actor = sim.substrate.entities.get(id).unwrap();
         assert_eq!(actor.mission_leaf.as_infantry().unwrap().doing(), 3);
         for _ in sim.sound_events.take_for_test() {
@@ -1171,33 +1253,25 @@ fn infantry_prone_state_drives_prone_crawl_and_fireprone_actions() {
         .as_mut()
         .unwrap()
         .set_is_prone_for_test(true);
-    assert!(
-        sim.infantry_do_action(
-            id,
-            2,
-            false,
-            &rules,
-            crate::sim::world::FrameEffects::default()
-        )
-        .unwrap()
-    );
+    assert!(sim.infantry_do_action(id, 2, false, &rules).unwrap());
     assert_infantry_pose(&sim, id, 2, SequenceKind::Prone, 0);
     set_infantry_walk_motion(&mut sim, id, true);
-    sim.infantry_movement_actions(id, &rules, None, crate::sim::world::FrameEffects::default());
+    sim.infantry_movement_actions(
+        id,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
     assert_infantry_pose(&sim, id, 6, SequenceKind::Crawl, 0);
     set_infantry_walk_motion(&mut sim, id, false);
-    sim.infantry_movement_actions(id, &rules, None, crate::sim::world::FrameEffects::default());
-    assert_infantry_pose(&sim, id, 2, SequenceKind::Prone, 0);
-    assert!(
-        sim.infantry_do_action(
-            id,
-            8,
-            false,
-            &rules,
-            crate::sim::world::FrameEffects::default()
-        )
-        .unwrap()
+    sim.infantry_movement_actions(
+        id,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
     );
+    assert_infantry_pose(&sim, id, 2, SequenceKind::Prone, 0);
+    assert!(sim.infantry_do_action(id, 8, false, &rules).unwrap());
     assert_infantry_pose(&sim, id, 8, SequenceKind::FireProne, 0);
     assert!(
         sim.substrate
@@ -1214,16 +1288,7 @@ fn infantry_prone_state_drives_prone_crawl_and_fireprone_actions() {
 #[test]
 fn infantry_down_and_up_remain_uninterruptible_until_sequence_completion() {
     let (mut sim, rules, id) = infantry_action_fixture(Some("S"));
-    assert!(
-        sim.infantry_do_action(
-            id,
-            5,
-            false,
-            &rules,
-            crate::sim::world::FrameEffects::default()
-        )
-        .unwrap()
-    );
+    assert!(sim.infantry_do_action(id, 5, false, &rules).unwrap());
     assert!(
         sim.substrate
             .entities
@@ -1234,41 +1299,23 @@ fn infantry_down_and_up_remain_uninterruptible_until_sequence_completion() {
             .unwrap()
             .is_prone()
     );
-    assert!(
-        !sim.infantry_do_action(
-            id,
-            3,
-            false,
-            &rules,
-            crate::sim::world::FrameEffects::default()
-        )
-        .unwrap()
-    );
+    assert!(!sim.infantry_do_action(id, 3, false, &rules).unwrap());
     sim.substrate
         .entities
         .get_mut(id)
         .unwrap()
         .set_native_stage_value(1);
-    assert!(!sim.infantry_sequencer(id, &rules, crate::sim::world::FrameEffects::default()));
+    assert!(!sim.infantry_sequencer(id, &rules, &mut crate::sim::world::FrameEffects::default()));
     assert_infantry_pose(&sim, id, 5, SequenceKind::Down, 1);
     sim.substrate
         .entities
         .get_mut(id)
         .unwrap()
         .set_native_stage_value(2);
-    assert!(!sim.infantry_sequencer(id, &rules, crate::sim::world::FrameEffects::default()));
+    assert!(!sim.infantry_sequencer(id, &rules, &mut crate::sim::world::FrameEffects::default()));
     assert_infantry_pose(&sim, id, 2, SequenceKind::Prone, 0);
 
-    assert!(
-        sim.infantry_do_action(
-            id,
-            7,
-            false,
-            &rules,
-            crate::sim::world::FrameEffects::default()
-        )
-        .unwrap()
-    );
+    assert!(sim.infantry_do_action(id, 7, false, &rules).unwrap());
     assert!(
         !sim.substrate
             .entities
@@ -1279,45 +1326,27 @@ fn infantry_down_and_up_remain_uninterruptible_until_sequence_completion() {
             .unwrap()
             .is_prone()
     );
-    assert!(
-        !sim.infantry_do_action(
-            id,
-            3,
-            false,
-            &rules,
-            crate::sim::world::FrameEffects::default()
-        )
-        .unwrap()
-    );
+    assert!(!sim.infantry_do_action(id, 3, false, &rules).unwrap());
     sim.substrate
         .entities
         .get_mut(id)
         .unwrap()
         .set_native_stage_value(1);
-    assert!(!sim.infantry_sequencer(id, &rules, crate::sim::world::FrameEffects::default()));
+    assert!(!sim.infantry_sequencer(id, &rules, &mut crate::sim::world::FrameEffects::default()));
     assert_infantry_pose(&sim, id, 7, SequenceKind::Up, 1);
     sim.substrate
         .entities
         .get_mut(id)
         .unwrap()
         .set_native_stage_value(2);
-    assert!(!sim.infantry_sequencer(id, &rules, crate::sim::world::FrameEffects::default()));
+    assert!(!sim.infantry_sequencer(id, &rules, &mut crate::sim::world::FrameEffects::default()));
     assert_infantry_pose(&sim, id, 0, SequenceKind::Stand, 0);
 }
 
 #[test]
 fn infantry_death_finishes_at_its_sequence_count_and_not_one_frame_early() {
     let (mut sim, rules, id) = infantry_action_fixture(Some("S"));
-    assert!(
-        sim.infantry_do_action(
-            id,
-            11,
-            true,
-            &rules,
-            crate::sim::world::FrameEffects::default()
-        )
-        .unwrap()
-    );
+    assert!(sim.infantry_do_action(id, 11, true, &rules).unwrap());
     let actor = sim.substrate.entities.get_mut(id).unwrap();
     actor.death.set_dying_for_test(true);
     actor.health.set_for_test(0);
@@ -1337,22 +1366,21 @@ fn infantry_death_finishes_at_its_sequence_count_and_not_one_frame_early() {
         (11, 14, "E1", 15),
         "the supplied death pose and the bound action record must agree",
     );
-    assert!(!sim.infantry_sequencer(id, &rules, crate::sim::world::FrameEffects::default()));
+    assert!(!sim.infantry_sequencer(id, &rules, &mut crate::sim::world::FrameEffects::default()));
     assert_infantry_pose(&sim, id, 11, SequenceKind::Die1, 14);
     sim.substrate
         .entities
         .get_mut(id)
         .unwrap()
         .set_native_stage_value(15);
-    assert!(sim.infantry_sequencer(id, &rules, crate::sim::world::FrameEffects::default()));
+    assert!(sim.infantry_sequencer(id, &rules, &mut crate::sim::world::FrameEffects::default()));
     let retired = sim.substrate.entities.get(id).unwrap();
     assert!(!retired.lifecycle.object_alive());
     assert!(retired.lifecycle.in_limbo());
     assert!(sim.substrate.pending_delete.contains_object(&id));
     sim.process_pending_delete_with(
         &rules,
-        None,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
         1,
         false,
     );
@@ -1668,7 +1696,7 @@ fn unit_body_counter_matches_original_foot_cadence() {
                     1,
                 )));
             }
-            tick_foot_body_frame_counter(
+            tick_body_frame(
                 &mut entity,
                 speed.rules(),
                 FootBodyCadence {
@@ -1780,7 +1808,7 @@ fn foot_body_counter_matches_original_concrete_classes() {
                 1,
             )));
         }
-        tick_foot_body_frame_counter(
+        tick_body_frame(
             &mut entity,
             speed.rules(),
             FootBodyCadence {
@@ -1822,7 +1850,7 @@ fn ares_air_rate_alone_steps_an_airborne_foot() {
     entity.position.set_exact_z_leptons_for_test(Some(300));
     entity.body_frame_counter.set_for_test(0);
     for frame in 1..=6 {
-        tick_foot_body_frame_counter(
+        tick_body_frame(
             &mut entity,
             speed.rules(),
             cadence,
@@ -1836,7 +1864,7 @@ fn ares_air_rate_alone_steps_an_airborne_foot() {
     assert_eq!(entity.body_frame_counter.get(), 2);
     entity.position.set_exact_z_leptons_for_test(Some(0));
     for frame in 7..=8 {
-        tick_foot_body_frame_counter(
+        tick_body_frame(
             &mut entity,
             speed.rules(),
             cadence,

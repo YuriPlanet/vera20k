@@ -6,6 +6,7 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
 use crate::sim::superweapon::invulnerability::{InvulnKind, InvulnerabilityState};
+use crate::sim::world::intern_rule_type_ids;
 use serde_json::Value;
 
 /// The native companion enters DetonateAtCoord directly. The existing
@@ -93,12 +94,12 @@ fn original_area_receipt_selects_nullify_after_em_effect_rng_and_before_return()
         } else {
             None
         };
-        world.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut world.interner, &rules);
         world.resolve_type_handles(&rules);
-        world.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
+        *world.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
             row["native_cursor_before"].as_u64().unwrap() as u32,
         ));
-        world.scenario_rng = SimRng::new(input["scenario_rng_seed"].as_u64().unwrap());
+        *world.scenario_rng = SimRng::new(input["scenario_rng_seed"].as_u64().unwrap());
         let coordinate = ProjectileCoord::new(2688, 5248, 624);
         assert_eq!(
             serde_json::json!([coordinate.x, coordinate.y, coordinate.z]),
@@ -163,6 +164,8 @@ fn original_area_receipt_selects_nullify_after_em_effect_rng_and_before_return()
         // admits its damage smoke before returning to the impact caller.
         // Assert this one excluded allocation explicitly; do not treat the
         // isolated native cursor as a whole-receiver identity golden.
+        // NPatch (#2968): the receiver starts exactly on yellow (100 of 200),
+        // which already counts as yellow, so this hit crosses nothing.
         let receiver_allocations = u32::from(input["receiver_mode"] == "receiver");
         assert_eq!(
             world.particle_systems().len(),
@@ -195,6 +198,7 @@ fn original_area_receipt_selects_nullify_after_em_effect_rng_and_before_return()
                     .entities
                     .get(receiver)
                     .unwrap()
+                    .seldom
                     .damage_smoke_system_id
                     .system(),
                 Some(*id)
@@ -206,6 +210,7 @@ fn original_area_receipt_selects_nullify_after_em_effect_rng_and_before_return()
                     .entities
                     .get(receiver)
                     .unwrap()
+                    .seldom
                     .damage_smoke_system_id
                     .system()
                     .is_none()
@@ -366,7 +371,7 @@ fn native_area_receipt_tracks_dispatch_and_strict_iron_curtain_boundary() {
             });
             Some(id)
         };
-        world.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut world.interner, &rules);
         world.resolve_type_handles(&rules);
         let he = world.interner.intern("HE");
         if input["null_wh"] == true {
@@ -438,7 +443,7 @@ fn native_area_receipt_tracks_dispatch_and_strict_iron_curtain_boundary() {
                 z_leptons: 624,
             }),
             6,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
         assert_eq!(
             world.scenario_rng.logical_state(),
@@ -461,12 +466,13 @@ fn native_area_receipt_tracks_dispatch_and_strict_iron_curtain_boundary() {
                 "{name}"
             );
         }
-        let (_, _, result) = commit_area_with_dispatch(
+        let (_, result) = commit_area_with_dispatch(
             &mut world,
             &mut ReceiverRun::default(),
             &collected.receivers,
             &rules,
             None,
+            &mut Vec::new(),
         );
         assert_eq!(
             i64::from(result as u8),
@@ -525,7 +531,7 @@ fn area_ic_primary_cell_controls_cross_cell_health() {
             }
             ids.push((id, primary));
         }
-        world.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut world.interner, &rules);
         world.resolve_type_handles(&rules);
         let wh = world.interner.intern("AP");
         let weapon = world.interner.intern("105mm");

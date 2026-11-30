@@ -52,7 +52,7 @@ fn arena(land: &str) -> Arena {
     let registry = OverlayTypeRegistry::from_ini(&ini, None);
     let mut sim = Simulation::new();
     crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
-    sim.overlay_grid = Some(OverlayGrid::new(32, 32));
+    *sim.overlay_grid = Some(OverlayGrid::new(32, 32));
     Arena {
         sim,
         rules,
@@ -73,7 +73,18 @@ impl Arena {
         let terrain = self.sim.resolved_terrain.as_ref().expect("arena terrain");
         let ty = self.ty(ty);
         is_clear_to_build(
-            &self.sim,
+            self.sim.playfield_bounds(),
+            self.sim.object_placement_scope_depth(),
+            &self.sim.substrate.occupancy,
+            &self.sim.substrate.raw_cell_occupation,
+            &self.sim.substrate.entities,
+            &self.sim.interner,
+            &self.sim.terrain_objects,
+            &self.sim.session,
+            &self.sim.debug_tools,
+            &self.sim.houses,
+            self.sim.resolved_terrain.as_ref(),
+            self.sim.overlay_grid.as_ref(),
             &self.rules,
             Some(&self.registry),
             terrain.native_cell_identity(cell),
@@ -87,7 +98,18 @@ impl Arena {
 
     fn can_place(&self, ty: &str, origin: (i16, i16), house: Option<InternedId>) -> bool {
         can_place_building_at(
-            &self.sim,
+            self.sim.playfield_bounds(),
+            self.sim.object_placement_scope_depth(),
+            &self.sim.substrate.occupancy,
+            &self.sim.substrate.raw_cell_occupation,
+            &self.sim.substrate.entities,
+            &self.sim.interner,
+            &self.sim.terrain_objects,
+            &self.sim.session,
+            &self.sim.debug_tools,
+            &self.sim.houses,
+            self.sim.resolved_terrain.as_ref(),
+            self.sim.overlay_grid.as_ref(),
             &self.rules,
             Some(&self.registry),
             self.ty(ty),

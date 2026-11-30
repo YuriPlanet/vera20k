@@ -12,6 +12,8 @@ use crate::sim::ore_growth::{OreGrowthConfig, OreGrowthState};
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::TickLane;
+use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::reconstruct_cellclass_dummy_for_map_resize;
 use std::collections::HashMap;
 
 fn action(kind: i32, raw: &str, tail: &str) -> RuntimeAction {
@@ -42,7 +44,7 @@ fn run(
         &mut Vec::new(),
         rules.unwrap_or(crate::rules::ruleset::RuleSet::empty_for_test()),
         registry,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     )
 }
 
@@ -61,9 +63,9 @@ fn scene(rules: &RuleSet) -> Simulation {
     sim.session.set_tiberium_grows_flag_for_test(true);
     sim.session.set_tiberium_spreads_flag_for_test(false);
     sim.install_resolved_terrain_for_new_map(test_grid(16, 16, test_flat_cell));
-    sim.overlay_grid = Some(OverlayGrid::new(16, 16));
-    sim.ore_growth_config = OreGrowthConfig::for_test(true, false, true);
-    sim.ore_growth_state = OreGrowthState::new(16, 16);
+    *sim.overlay_grid = Some(OverlayGrid::new(16, 16));
+    *sim.ore_growth_config = OreGrowthConfig::for_test(true, false, true);
+    *sim.ore_growth_state = OreGrowthState::new(16, 16);
     sim.ore_growth_state.reset_native_tiberium_classes_for_rect(
         (8, 8),
         rules.tiberium_types.len(),
@@ -292,7 +294,12 @@ fn reducer_uses_native_alias_identity_and_does_not_consume_an_unallocated_grid_r
         sim.overlay_grid.as_ref().unwrap().cell(4, 4).overlay_data,
         200
     );
-    assert_eq!(sim.effective_shared_cell_dummy().snapshot().coord, (4, 4));
+    assert_eq!(
+        effective_shared_cell_dummy(sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy)
+            .snapshot()
+            .coord,
+        (4, 4)
+    );
     // A mineral-bearing Dummy remains a declared response gap; do not pin
     // its incorrect no-op as an expected native reduction result.
 }
@@ -304,17 +311,26 @@ fn counted_tag_pauses_drivers_preserves_saved_gate_and_reenables_due_timers() {
     ore(&mut sim, registry, (8, 8), 11);
     ore(&mut sim, registry, (8, 9), 5);
     seed_growth(&mut sim, &rules, registry, (8, 9));
-    sim.initialize_trigger_definitions(
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
         &map,
         &crate::rules::team_ai_ini::TeamAiIniRegistry::default(),
         None,
         None,
         None,
     );
-    sim.classify_map_triggers(crate::rules::ruleset::RuleSet::empty_for_test());
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        crate::rules::ruleset::RuleSet::empty_for_test(),
+    );
     waypoints(&mut sim, &[(0, (8, 9)), (1, (8, 8))]);
     sim.session.publish_started();
-    sim.advance_triggers(&rules, Some(registry), FrameEffects::default());
+    sim.advance_triggers(&rules, Some(registry), &mut FrameEffects::default());
     assert!(!sim.ore_growth_config.grows());
     assert!(sim.trigger_runtime.logic_tags.is_empty());
     assert!(
@@ -334,10 +350,9 @@ fn counted_tag_pauses_drivers_preserves_saved_gate_and_reenables_due_timers() {
         .advance_app_frame(
             &[],
             &rules,
-            Some(registry),
             67,
             TickLane::Ordinary,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         )
         .unwrap();
     assert!(frame.tick.frame_committed);
@@ -345,7 +360,13 @@ fn counted_tag_pauses_drivers_preserves_saved_gate_and_reenables_due_timers() {
     let saved = GameSnapshot::save(&sim, 0, 0, "Paused ore", 0);
     let mut restored = GameSnapshot::load(&saved).unwrap().sim;
     restored.bind_shared_cell_dummy(crate::map::resolved_terrain::SharedCellDummy::fresh());
-    restored.reconstruct_cellclass_dummy_for_map_resize();
+    reconstruct_cellclass_dummy_for_map_resize(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.substrate.base_reservations,
+        restored.resolved_terrain.as_ref(),
+        &restored.shared_cell_dummy,
+        &mut restored.trigger_runtime,
+    );
     restored.restore_after_snapshot_load().unwrap();
     restored.rebuild_caches_after_load(
         test_grid(16, 16, test_flat_cell),
@@ -366,10 +387,9 @@ fn counted_tag_pauses_drivers_preserves_saved_gate_and_reenables_due_timers() {
         .advance_app_frame(
             &[],
             &rules,
-            Some(registry),
             134,
             TickLane::Ordinary,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         )
         .unwrap();
     assert!(frame.tick.frame_committed);

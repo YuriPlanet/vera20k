@@ -36,14 +36,17 @@
 //! (`CanBeSelectedNow`, `0x006FC041`; a click still selects it), the fire
 //! error (`0x006FC117`, ILLEGAL), the select voice (`0x00708EFD`) and the
 //! voxel draw (`0x0073C143`, half intensity). Deactivate's Power_Off spins a
-//! Hover down (`movement::hover`), and a warp ends the hover of a
+//! Hover down (`movement::hover`) and a moving Fly (`world::fly_orders`),
+//! and a warp ends the hover of a
 //! `PoweredUnit=` type whose house has no powered center (`0x00718864`,
 //! `movement::teleport_chrono`).
 //!
 //! Ledger: Deactivate draws twice from the Scenario stream through Hover's
 //! Power_Off when its Is_Powered holds (`0x00516C70`: the powered byte,
 //! which a working tank keeps, or any height) and it is neither sleeping
-//! nor entering; an offline Unit draws twice on each of its spark frames. Timers: the
+//! nor entering, and twice through Fly's (`0x004CFD20`) for a moving Fly,
+//! whose second Stop_Moving may draw again (Find_Attack_Cell) and writes a
+//! new destination; an offline Unit draws twice on each of its spark frames. Timers: the
 //! mission and destination timers ResetOrdersToGuard writes. Detaches: none.
 //! `tools/robot_offline_oracle.py` executes Hover's Power_Off and the spark
 //! arm (`powered_unit_tests`).
@@ -62,13 +65,32 @@
 //!   house a center (`app::match_runtime::sound_dispatch`).
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
+use crate::sim::movement::foot_stop_driver;
 use crate::sim::movement::ground_pose::object_location;
+use crate::sim::movement::locomotion::power::locomotor_power_off;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::particles::spawn::spawn_particle_system;
+use crate::sim::powered_by::ares_is_powered;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::rng::SimRng;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vehicle_theft::ares_is_operated;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::entity_object_type;
+use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::object_placement_scope_active;
+use crate::sim::world::object_deselect;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 
 /// String `0x00824E4C`.
@@ -133,7 +155,7 @@ impl Simulation {
         id: u64,
         operational: bool,
         rules: &RuleSet,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) {
         let Some(building) = self.substrate.entities.get(id) else {
             return;
@@ -169,7 +191,7 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &RuleSet,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) {
         let Some(building) = self.substrate.entities.get(id) else {
             return;
@@ -200,7 +222,7 @@ impl Simulation {
         owner: InternedId,
         unit_type: &str,
         rules: &RuleSet,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) {
         let Some(house) = self.houses.get_mut(&owner) else {
             return;
@@ -225,7 +247,7 @@ impl Simulation {
         owner: InternedId,
         unit_type: Option<&str>,
         rules: &RuleSet,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) {
         let Some(house) = self.houses.get_mut(&owner) else {
             return;
@@ -259,12 +281,12 @@ impl Simulation {
         mut visit: impl FnMut(&mut Self, u64),
     ) -> bool {
         let mut matched = false;
-        for id in self.substrate.entities.keys_sorted().into_iter().rev() {
+        let mut units = EntityStore::descending_ids(|category| category == EntityCategory::Unit);
+        while let Some(id) = units.next(&self.substrate.entities) {
             let Some(entity) = self.substrate.entities.get(id) else {
                 continue;
             };
             if entity.owner() != owner
-                || entity.category() != EntityCategory::Unit
                 || !self
                     .interner
                     .resolve(entity.type_ref())
@@ -280,12 +302,20 @@ impl Simulation {
     }
 
     /// `HouseClass @ 0x0050E1B0`: the house counts a powered center.
+    #[cfg(test)]
     pub(crate) fn has_powered_center(&self, owner: InternedId) -> bool {
-        self.houses
-            .get(&owner)
-            .is_some_and(|house| house.has_powered_center())
+        has_powered_center(&self.houses, owner)
     }
+}
 
+/// `HouseClass @ 0x0050E1B0`: the house counts a powered center.
+pub(crate) fn has_powered_center(houses: &Houses, owner: InternedId) -> bool {
+    houses
+        .get(&owner)
+        .is_some_and(|house| house.has_powered_center())
+}
+
+impl Simulation {
     /// `TechnoClass::Deactivate @ 0x0070FC90`. A tethered object (`+0x418`)
     /// whose radio contact is the building in its cell stays as it is
     /// (`0x0070FC97..0x0070FCCA`). Otherwise: ResetOrdersToGuard (vt+0x3D0),
@@ -302,14 +332,14 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &RuleSet,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) {
         let ares = rules.ares_form();
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
         };
-        if entity.tether.partner().is_some()
-            && let Some(contact) = entity.radio_contacts.slot(0)
+        if entity.seldom.tether.partner().is_some()
+            && let Some(contact) = entity.seldom.radio_contacts.slot(0)
             && self.substrate.occupancy.first_building_on_layer(
                 entity.position.rx(),
                 entity.position.ry(),
@@ -321,18 +351,34 @@ impl Simulation {
         let foot = entity.category().is_foot();
         let was_offline = entity.deactivated.is_offline();
         self.reset_orders_to_guard(id, rules, effects);
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            entity.selection.deselect();
-        }
+        object_deselect(
+            &mut self.substrate.entities,
+            &mut self.lifecycle_outputs,
+            id,
+        );
         if foot {
-            Self::locomotor_power_off(
-                &mut self.scenario_rng,
+            locomotor_power_off(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
                 &mut self.substrate,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.lifecycle_test_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                self.path_grid.as_deref(),
                 &self.resolved_terrain,
+                self.overlay_grid.as_ref(),
                 id,
+                rules,
             );
+            self.apply_stop_follow_ups(rules, effects);
         }
-        let quiet = self.ares_activation_sound_mutex(rules);
+        let quiet = ares_activation_sound_mutex(self.object_placement_scope_depth(), rules);
         Self::latch_deactivated(
             &self.interner,
             &mut self.substrate,
@@ -347,7 +393,7 @@ impl Simulation {
             // only on the transition. The parent and its cargo survive.
             self.destroy_spotlight_for_parent(
                 id,
-                crate::sim::world::UninitContext::with_rules(rules).with_effects(effects),
+                crate::sim::world::UninitContext::new(rules).with_effects(effects),
             );
             // Then a Building's factory queues (`10013250`): an offline
             // factory no longer serves its production.
@@ -355,13 +401,44 @@ impl Simulation {
         }
     }
 
-    /// Ares Activate `1004CCB0` and Deactivate `1004CDC0` play the type's
-    /// sound only while IKnowWhatImDoing (`0xA8E7AC`) is clear; stock
-    /// `0x0070FBE0`/`0x0070FC90` have no such test.
-    fn ares_activation_sound_mutex(&self, rules: &RuleSet) -> bool {
-        rules.ares() && self.object_placement_scope_active()
+    /// Both Ares power loss (EnableEMPEffect2 10062980, Select at 10062A92) and the
+    /// first EMP hit (enableEMPEffect 10062B40, Select at 10062C46) save a Building's
+    /// Focus across Deactivate. A previously selected victim receives a full
+    /// TechnoClass::Select with the voice latch off before Focus is restored.
+    pub(crate) fn ares_deactivate_with_reselection(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        let Some(entity) = self.substrate.entities.get(id) else {
+            return;
+        };
+        let selected = entity.seldom.selection.is_selected();
+        let focus =
+            (entity.category() == EntityCategory::Structure).then(|| entity.archive_target());
+        self.techno_deactivate(id, rules, effects);
+        if selected {
+            let mut silent = effects.without_selection_voice();
+            let context = crate::sim::world::UninitContext::new(rules).with_effects(&mut silent);
+            self.techno_select(id, context);
+        }
+        if let Some(focus) = focus
+            && let Some(entity) = self.substrate.entities.get_mut(id)
+        {
+            entity.set_archive_target(focus);
+        }
     }
+}
 
+/// Ares Activate `1004CCB0` and Deactivate `1004CDC0` play the type's
+/// sound only while IKnowWhatImDoing (`0xA8E7AC`) is clear; stock
+/// `0x0070FBE0`/`0x0070FC90` have no such test.
+fn ares_activation_sound_mutex(object_placement_scope_depth: u32, rules: &RuleSet) -> bool {
+    rules.ares() && object_placement_scope_active(object_placement_scope_depth)
+}
+
+impl Simulation {
     /// Ares TechnoUpdate1004B439..1004B526, ordinary Foot branch. Operator
     /// membership is derived by its existing owner; transitions use the same
     /// Deactivate/Reactivate owners as power and EMP recovery.
@@ -369,14 +446,14 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &RuleSet,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) {
         let (offline, powered, operated) = {
             let Some(actor) = self.substrate.entities.get(id) else {
                 return;
             };
             if !actor.category().is_foot()
-                || self.entity_object_type(actor, rules).is_none_or(|kind| {
+                || entity_object_type(&self.interner, actor, rules).is_none_or(|kind| {
                     matches!(
                         kind.driver_rules().operator(),
                         crate::rules::ares_driver::OperatorRequirement::None
@@ -414,7 +491,7 @@ impl Simulation {
             (
                 actor.deactivated.is_offline(),
                 powered,
-                self.ares_is_operated(id, rules),
+                ares_is_operated(&self.substrate.entities, &self.interner, id, rules),
             )
         };
         if !operated {
@@ -436,8 +513,7 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) {
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
@@ -450,11 +526,37 @@ impl Simulation {
         {
             return;
         }
-        if let Err(cause) = self.assign_destination_represented(id, None, rules, registry, effects)
-        {
+        if let Err(cause) = self.assign_destination_represented(id, None, rules, effects) {
             log::warn!("Deactivated unit {id} destination: {cause}");
         }
-        if let Err(cause) = self.foot_stop_driver(id, rules, registry, effects) {
+        let answer = foot_stop_driver(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            &self.trigger_runtime,
+            id,
+            rules,
+        );
+        self.apply_stop_follow_ups(rules, effects);
+        if let Err(cause) = answer {
             log::warn!("Deactivated unit {id} driver: {cause}");
         }
     }
@@ -473,7 +575,7 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &RuleSet,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) {
         let ares = rules.ares_form();
         let Some(foot) = self
@@ -495,11 +597,17 @@ impl Simulation {
                 return;
             }
             //100454F0: a PoweredUnit= center or the PoweredBy source.
-            if !self.ares_is_powered(id, rules) {
+            if !ares_is_powered(
+                &self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                id,
+                rules,
+            ) {
                 return;
             }
             // Activate1004CCE2..1004CCF4 applies this after power admission.
-            if !self.ares_is_operated(id, rules) {
+            if !ares_is_operated(&self.substrate.entities, &self.interner, id, rules) {
                 return;
             }
         }
@@ -518,7 +626,7 @@ impl Simulation {
         {
             locomotor.power_on();
         }
-        let quiet = self.ares_activation_sound_mutex(rules);
+        let quiet = ares_activation_sound_mutex(self.object_placement_scope_depth(), rules);
         Self::latch_deactivated(
             &self.interner,
             &mut self.substrate,
@@ -558,12 +666,15 @@ impl Simulation {
             && !quiet
             && let Some(object) = interner.object_type(entity.type_ref(), rules)
             && let Some(sound) = if deactivated {
-                object.deactivate_sound.clone()
+                object.deactivate_sound.as_deref()
             } else {
-                object.activate_sound.clone()
+                object.activate_sound.as_deref()
             }
         {
-            sound_events.emit(SimSoundEvent::voc_at(sound, &entity.position));
+            sound_events.emit(SimSoundEvent::voc_at(
+                rules.sound_name(sound),
+                &entity.position,
+            ));
         }
         substrate
             .entities
@@ -581,7 +692,7 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &RuleSet,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) {
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
@@ -589,7 +700,7 @@ impl Simulation {
         if !self
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| object.powered_unit)
-            || self.has_powered_center(entity.owner())
+            || has_powered_center(&self.houses, entity.owner())
             || self
                 .substrate
                 .occupancy
@@ -604,58 +715,84 @@ impl Simulation {
         }
         self.techno_deactivate(id, rules, effects);
     }
+}
 
-    /// `UnitClass::AI @ 0x007360C9..0x007361A4`, its first block: an offline
-    /// Unit throws a `DefaultSparkSystem=` system on the frames where
-    /// `x / 10 + (y / 10 << 16) + Frame + its ID` (Location, signed
-    /// divisions, wrapping sums; `Fetch_ID` through `+4`, vt+0x10) is a
-    /// multiple of 30. Two Scenario draws in `[-100, 100]` offset it, the
-    /// first in Y and the second in X, at the Location's Z.
-    pub(crate) fn deactivated_unit_sparks(&mut self, id: u64, rules: &RuleSet) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        if !entity.deactivated.is_offline() {
-            return;
-        }
-        let location = object_location(entity, self.resolved_terrain.as_ref());
-        let phase = (location.x / 10)
-            .wrapping_add((location.y / 10) << 16)
-            .wrapping_add(self.session.binary_frame() as i32)
-            .wrapping_add(entity.native_unique_id());
-        if phase % 30 != 0 {
-            return;
-        }
-        // Ares UnitClass_Update_Deactivated1004CFD0 (hook736135) skips the
-        // draws and the sparks while IsPowered100454F0 holds: EMP and
-        // Operator victims do not sparkle.
-        if rules.ares_form() && self.ares_is_powered(id, rules) {
-            return;
-        }
-        let dy = self.scenario_rng.next_range_i32_inclusive(-100, 100);
-        let dx = self.scenario_rng.next_range_i32_inclusive(-100, 100);
-        let Some(system) = rules
-            .combat_damage
-            .default_spark_system
-            .as_deref()
-            .and_then(|name| rules.ps_type_id_by_name(name))
-        else {
-            return;
-        };
-        self.spawn_particle_system(
-            system,
-            glam::IVec3::new(
-                location.x.wrapping_add(dx),
-                location.y.wrapping_add(dy),
-                location.z,
-            ),
-            None,
-            None,
-            glam::IVec3::ZERO,
-            None,
-            rules,
-        );
+/// `UnitClass::AI @ 0x007360C9..0x007361A4`, its first block: an offline
+/// Unit throws a `DefaultSparkSystem=` system on the frames where
+/// `x / 10 + (y / 10 << 16) + Frame + its ID` (Location, signed
+/// divisions, wrapping sums; `Fetch_ID` through `+4`, vt+0x10) is a
+/// multiple of 30. Two Scenario draws in `[-100, 100]` offset it, the
+/// first in Y and the second in X, at the Location's Z.
+pub(crate) fn deactivated_unit_sparks(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    smudge_grid: Option<&SmudgeGrid>,
+    alpha_shapes: &mut AlphaShapes,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    if !entity.deactivated.is_offline() {
+        return;
     }
+    let location = object_location(entity, terrain);
+    let phase = (location.x / 10)
+        .wrapping_add((location.y / 10) << 16)
+        .wrapping_add(binary_frame as i32)
+        .wrapping_add(entity.native_unique_id());
+    if phase % 30 != 0 {
+        return;
+    }
+    // Ares UnitClass_Update_Deactivated1004CFD0 (hook736135) skips the
+    // draws and the sparks while IsPowered100454F0 holds: EMP and
+    // Operator victims do not sparkle.
+    if rules.ares_form() && ares_is_powered(&substrate.entities, interner, houses, id, rules) {
+        return;
+    }
+    let dy = rng.next_range_i32_inclusive(-100, 100);
+    let dx = rng.next_range_i32_inclusive(-100, 100);
+    let Some(system) = rules
+        .combat_damage
+        .default_spark_system
+        .as_deref()
+        .and_then(|name| rules.ps_type_id_by_name(name))
+    else {
+        return;
+    };
+    spawn_particle_system(
+        substrate,
+        interner,
+        terrain_objects,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        projectiles,
+        waves,
+        terrain,
+        smudge_grid,
+        alpha_shapes,
+        system,
+        glam::IVec3::new(
+            location.x.wrapping_add(dx),
+            location.y.wrapping_add(dy),
+            location.z,
+        ),
+        None,
+        None,
+        glam::IVec3::ZERO,
+        None,
+        rules,
+    );
 }
 
 #[cfg(all(test, tests_sim_p_s))]

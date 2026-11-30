@@ -29,6 +29,10 @@ use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::passenger::PassengerRole;
 use crate::sim::pathfinding::{PathGrid, zone_map::ZoneGrid};
 use crate::sim::rng::SimRng;
+use crate::sim::world::lifecycle::object_placement_scope_active;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::sim::world::{FrameEffects, Simulation};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -88,20 +92,30 @@ fn world(rules: &RuleSet) -> Simulation {
         Some(bounds),
     );
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(rules);
-    sim.resolve_type_handles(rules);
-    sim.playfield_bounds = Some(bounds);
-    sim.playfield_size_height = Some(16);
+    intern_rule_type_ids(&mut sim.interner, rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
+    *sim.playfield_bounds = Some(bounds);
+    *sim.playfield_size_height = Some(16);
     sim.session.set_map_width_for_test(32);
     sim.session.set_map_height_for_test(32);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
     sim.session.publish_started();
-    sim.overlay_grid = Some(OverlayGrid::new(32, 32));
-    sim.bridge_state = Some(bridges);
-    sim.zone_grid = Some(zones.into());
-    sim.path_grid = Some(Arc::new(path));
-    sim.install_resolved_terrain_for_new_map(terrain);
+    *sim.overlay_grid = Some(OverlayGrid::new(32, 32));
+    *sim.bridge_state = Some(bridges);
+    *sim.zone_grid = Some(zones.into());
+    *sim.path_grid = Some(Arc::new(path));
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        terrain,
+    );
     let owner = sim.interner.intern("Americans");
     let mut house = HouseState::new(owner, 0, Some(owner), true, 0, 10);
     house.set_player_control_for_test(true);
@@ -132,8 +146,8 @@ fn state(sim: &Simulation, id: u64) -> Value {
         "position": [position.x, position.y, position.z],
         "mission": entity.mission.current().raw(),
         "queued": entity.mission.queued().raw(),
-        "mega_mission": if entity.mega_mission.is_attack_move() { 29 } else { -1 },
-        "transporter": entity.passenger_role.transporter().is_some(),
+        "mega_mission": if entity.seldom.mega_mission.is_attack_move() { 29 } else { -1 },
+        "transporter": entity.passenger_role().transporter().is_some(),
         "nav_cell": nav,
         "drive_destination": destination,
     })
@@ -182,7 +196,7 @@ fn vehicle_passenger_escape_matches_native_caller_scatter() {
                 0,
                 128,
                 &rules,
-                FrameEffects::default(),
+                &mut FrameEffects::default(),
             )
             .unwrap();
         sim.substrate
@@ -206,12 +220,12 @@ fn vehicle_passenger_escape_matches_native_caller_scatter() {
                     0,
                     0,
                     &rules,
-                    FrameEffects::default(),
+                    &mut FrameEffects::default(),
                 )
                 .unwrap();
             let entity = sim.substrate.entities.get_mut(id).unwrap();
             assert_eq!(
-                entity.mega_mission,
+                entity.seldom.mega_mission,
                 crate::sim::mission::mega_mission::MegaMission::default(),
                 "{name}: Rust Foot constructor has no saved mission or payload"
             );
@@ -220,7 +234,7 @@ fn vehicle_passenger_escape_matches_native_caller_scatter() {
                 MissionId::from_raw(spec["mission"].as_i64().unwrap() as i32),
                 0,
             );
-            entity.passenger_role = PassengerRole::boarded_for_test(transport, false);
+            entity.set_passenger_role_for_test(PassengerRole::boarded_for_test(transport, false));
             if !spec["nav_cell"].is_null() {
                 let (nx, ny) = cell(&spec["nav_cell"]);
                 // Explicit retained raw NavCom input; no destination setter
@@ -236,7 +250,7 @@ fn vehicle_passenger_escape_matches_native_caller_scatter() {
                 .entities
                 .get_mut(transport)
                 .unwrap()
-                .passenger_role
+                .passenger_role_mut_for_test()
                 .cargo_mut()
                 .unwrap()
                 .board_forced_chain(&[(id, 1.0)]);
@@ -260,7 +274,7 @@ fn vehicle_passenger_escape_matches_native_caller_scatter() {
                 "{name}: passenger {index} input state"
             );
         }
-        sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap());
+        *sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap());
         let rng_before = sim.scenario_rng.state();
         sim.release_dying_unit_passengers(
             &rules,
@@ -271,14 +285,14 @@ fn vehicle_passenger_escape_matches_native_caller_scatter() {
                 ignore_defenses: false,
                 selected_by_player: false,
             },
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         );
         assert!(
             sim.substrate
                 .entities
                 .get(transport)
                 .unwrap()
-                .passenger_role
+                .passenger_role()
                 .cargo()
                 .unwrap()
                 .is_empty(),
@@ -290,7 +304,7 @@ fn vehicle_passenger_escape_matches_native_caller_scatter() {
             "{name}: Scenario RNG"
         );
         assert!(
-            !sim.object_placement_scope_active(),
+            !object_placement_scope_active(*sim.object_placement_scope_depth),
             "{name}: the completed Rust caller balances its placement scope"
         );
         assert_eq!(

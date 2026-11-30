@@ -23,20 +23,25 @@ use crate::rules::mission_data::MissionType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::{DriveCoord, FootPathQueue, NavTargetRef};
 use crate::sim::mission::MissionId;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::movement::current_speed_for_test;
+use crate::sim::movement::path_batch::batch_path_searches;
+use crate::sim::movement::path_batch::finish_batched_path_searches;
 use crate::sim::movement::{FindPathResult, FootPathOutcome};
 use crate::sim::world::Simulation;
 use crate::sim::world::entry_test_fixture::fixture_with_rules_and_fixed_art;
+use crate::sim::world::sim_state_access::rng_state;
 use serde_json::{Value, json};
 
 /// Observe the authoritative depot contact, Building mission state and the
 /// contact's power latch; no unit service-phase adapter remains.
 fn depot_is_servicing(sim: &Simulation, depot: u64, unit: u64) -> bool {
     sim.substrate.entities.get(depot).is_some_and(|building| {
-        building.radio_contacts.contains(unit)
+        building.seldom.radio_contacts.contains(unit)
             && building.mission.current().known() == Some(MissionType::Repair)
             && building.mission.handler_state() == 2
     }) && sim.substrate.entities.get(unit).is_some_and(|contact| {
-        contact.radio_contacts.contains(depot)
+        contact.seldom.radio_contacts.contains(depot)
             && contact
                 .locomotor
                 .as_ref()
@@ -115,7 +120,7 @@ fn order(sim: &mut Simulation, rules: &RuleSet, id: u64, target: (u16, u16)) {
         crate::sim::components::NavTargetRef::cell(target.0, target.1),
         rules,
         true,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     ));
 }
 
@@ -271,7 +276,7 @@ fn supplied_find_path_results_take_the_native_continuations() {
                 found,
                 &rules,
                 Some(&registry),
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
         compare(&sim, id, &row, Some(outcome));
@@ -341,19 +346,13 @@ fn near_native_rows_stop_through_the_continuation_null_setter() {
         sim.session.set_binary_frame_for_test(101);
         // 0x4D4044 Unit +0x500 = 0x4D55C0 (locomotor Stop), then the
         // 0x4D404A tail, which returns for a Chebyshev-1 target.
-        sim.foot_stop_driver(
-            id,
-            &rules,
-            Some(&registry),
-            crate::sim::world::FrameEffects::default(),
-        )
-        .unwrap();
+        sim.foot_stop_driver(id, &rules).unwrap();
         sim.finish_find_path_failure(
             id,
             DriveCoord::cell(11, 10, 0),
             &rules,
             Some(&registry),
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
         let e = sim.substrate.entities.get(id).unwrap();
@@ -367,7 +366,7 @@ fn near_native_rows_stop_through_the_continuation_null_setter() {
                 FindPathResult::Failed,
                 &rules,
                 Some(&registry),
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
         compare(&sim, id, &row, Some(outcome));
@@ -406,10 +405,10 @@ fn post_warp_rows_refuse_the_own_cell_search() {
             own,
             crate::rules::ruleset::RuleSet::empty_for_test(),
             None,
-            crate::sim::world::FrameEffects::default()
+            &mut crate::sim::world::FrameEffects::default()
         ));
         sim.session.set_binary_frame_for_test(101);
-        let rng = sim.rng_state();
+        let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         let grid = sim.path_grid.clone();
         sim.process_ground_locomotor_for_test(id, Some(&rules), grid.as_deref(), Some(&registry))
             .unwrap();
@@ -417,7 +416,11 @@ fn post_warp_rows_refuse_the_own_cell_search() {
         // The rows observe Random 0x65C780 and RandomRanged 0x65C7E0: no draw.
         let events = row["events"].as_array().unwrap();
         assert!(!events.iter().any(|e| e == "random" || e == "random_ranged"));
-        assert_eq!(sim.rng_state(), rng, "{row}");
+        assert_eq!(
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+            rng,
+            "{row}"
+        );
         checked += 1;
     }
     assert_eq!(checked, 4);
@@ -496,6 +499,7 @@ fn depot_release_and_pad_entry_route_through_find_path() {
                 .entities
                 .get(first)
                 .unwrap()
+                .seldom
                 .radio_contacts
                 .contains(depot)
         {
@@ -577,8 +581,7 @@ fn teleporter_bound_for_its_refinery(
         miner,
         Some(NavTargetRef::cell(16, 10)),
         &rules,
-        Some(&registry),
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     )
     .unwrap();
     let e = sim.substrate.entities.get_mut(miner).unwrap();
@@ -586,7 +589,7 @@ fn teleporter_bound_for_its_refinery(
         e.locomotor.as_ref().map(|loco| loco.active_kind()),
         Some(LocomotorKind::Drive)
     );
-    e.radio_contacts.set_slot(0, refinery);
+    e.seldom.radio_contacts.set_slot(0, refinery);
     // Facing the route's east words, so a clear step is taken in the call.
     e.body_facing = FacingClass::with_rate_of(2 << 13, &e.body_facing);
     sim.session.set_binary_frame_for_test(100);
@@ -614,8 +617,7 @@ fn teleporter_behind_a_moving_tank() -> (
         tank,
         Some(NavTargetRef::cell(14, 2)),
         &rules,
-        Some(&registry),
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     )
     .unwrap();
     assert!(
@@ -630,19 +632,13 @@ fn teleporter_behind_a_moving_tank() -> (
     (sim, rules, registry, miner)
 }
 
-fn process_drive(
-    sim: &mut Simulation,
-    miner: u64,
-    rules: &RuleSet,
-    registry: &crate::rules::overlay_types::OverlayTypeRegistry,
-) -> Result<bool, String> {
+fn process_drive(sim: &mut Simulation, miner: u64, rules: &RuleSet) -> Result<bool, String> {
     sim.run_track_process_movement(
         miner,
         crate::sim::movement::track_process::TrackFamily::Drive,
         crate::sim::movement::ProcessMovementArgs::OUTER,
         rules,
-        Some(registry),
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     )
 }
 
@@ -672,9 +668,9 @@ fn assert_stopped_for_enter(sim: &Simulation, miner: u64) {
 #[test]
 fn a_teleporter_its_redirect_stops_takes_its_last_step_without_a_destination() {
     use crate::sim::movement::track_process::TrackFamily;
-    let (mut sim, rules, registry, miner) = teleporter_bound_for_its_refinery((14, 10));
+    let (mut sim, rules, _, miner) = teleporter_bound_for_its_refinery((14, 10));
 
-    assert_eq!(process_drive(&mut sim, miner, &rules, &registry), Ok(false));
+    assert_eq!(process_drive(&mut sim, miner, &rules), Ok(false));
 
     assert_stopped_for_enter(&sim, miner);
     let e = sim.substrate.entities.get(miner).unwrap();
@@ -698,9 +694,9 @@ fn a_teleporter_its_redirect_stops_takes_its_last_step_without_a_destination() {
 #[test]
 fn a_teleporter_its_redirect_stops_waits_behind_a_moving_tank_without_a_destination() {
     use crate::sim::movement::track_process::TrackFamily;
-    let (mut sim, rules, registry, miner) = teleporter_behind_a_moving_tank();
+    let (mut sim, rules, _, miner) = teleporter_behind_a_moving_tank();
 
-    assert_eq!(process_drive(&mut sim, miner, &rules, &registry), Ok(false));
+    assert_eq!(process_drive(&mut sim, miner, &rules), Ok(false));
 
     assert_stopped_for_enter(&sim, miner);
     let e = sim.substrate.entities.get(miner).unwrap();
@@ -729,18 +725,18 @@ fn a_teleporter_its_redirect_stops_waits_behind_a_moving_tank_without_a_destinat
 /// set, so the redirect's NavCom stays for the queued Enter.
 #[test]
 fn batched_the_teleporter_ladder_waits_and_keeps_the_redirect_navcom() {
-    let (mut sim, rules, registry, miner) = teleporter_behind_a_moving_tank();
-    sim.batch_path_searches();
+    let (mut sim, rules, _, miner) = teleporter_behind_a_moving_tank();
+    batch_path_searches(&mut sim.path_batch);
 
     for frame in 100..103 {
         sim.session.set_binary_frame_for_test(frame);
-        sim.answer_batched_path_searches(&rules, Some(&registry));
+        sim.answer_batched_work(&rules, None);
         assert_eq!(
-            process_drive(&mut sim, miner, &rules, &registry),
+            process_drive(&mut sim, miner, &rules),
             Ok(false),
             "frame {frame}"
         );
-        sim.finish_batched_path_searches();
+        finish_batched_path_searches(&mut sim.path_batch);
     }
 
     assert_stopped_for_enter(&sim, miner);
@@ -820,7 +816,7 @@ fn a_teleporter_and_a_hover_unit_are_serviced_at_a_depot() {
             let teleport = e.locomotor.as_ref().is_some_and(|loco| {
                 loco.active_kind() == crate::rules::locomotor_type::LocomotorKind::Teleport
             });
-            if serviced && !e.radio_contacts.contains(depot) && !on_footprint && teleport {
+            if serviced && !e.seldom.radio_contacts.contains(depot) && !on_footprint && teleport {
                 left = true;
                 break;
             }
@@ -930,7 +926,7 @@ fn forced_track_end_requests_its_own_cell_in_the_same_process() {
         head,
         crate::rules::ruleset::RuleSet::empty_for_test(),
         None,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
     for frame in 101..300 {
         visit(&mut sim, &rules, &registry, id, frame);
@@ -1116,7 +1112,7 @@ fn after_active_rows_gate_the_same_call_continuation() {
                     id,
                     family,
                     &rules,
-                    crate::sim::world::FrameEffects::default(),
+                    &mut crate::sim::world::FrameEffects::default(),
                 )
                 .unwrap();
         let events = row["events"].as_array().unwrap();
@@ -1228,7 +1224,7 @@ fn null_destination_mid_track_stops_the_tank_at_its_track_end() {
                     id,
                     &rules,
                     None,
-                    crate::sim::world::FrameEffects::default(),
+                    &mut crate::sim::world::FrameEffects::default(),
                 );
             }
             "retaliation" => {
@@ -1239,8 +1235,7 @@ fn null_destination_mid_track_stops_the_tank_at_its_track_end() {
                     id,
                     attacker,
                     &rules,
-                    Some(&registry),
-                    crate::sim::world::FrameEffects::default()
+                    &mut crate::sim::world::FrameEffects::default(),
                 ));
                 assert_eq!(
                     sim.substrate
@@ -1263,7 +1258,7 @@ fn null_destination_mid_track_stops_the_tank_at_its_track_end() {
                     owner,
                     &rules,
                     Some(&registry),
-                    crate::sim::world::FrameEffects::default(),
+                    &mut crate::sim::world::FrameEffects::default(),
                 );
             }
         }
@@ -1344,8 +1339,7 @@ fn restore_mid_track_heads_for_the_restored_order_at_the_track_end() {
         id,
         attacker,
         &rules,
-        Some(&registry),
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default(),
     ));
     sim.session.set_binary_frame_for_test(frame);
     order(&mut sim, &rules, id, (10, 16));
@@ -1359,8 +1353,7 @@ fn restore_mid_track_heads_for_the_restored_order_at_the_track_end() {
         sim.mission_restore_represented(
             id,
             &rules,
-            Some(&registry),
-            crate::sim::world::FrameEffects::default()
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap()
     );
@@ -1441,7 +1434,13 @@ fn track_end_frame_spends_one_speed_budget() {
             (
                 committed_track_head(e),
                 residual,
-                sim.current_speed_for_test(id, &rules),
+                current_speed_for_test(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.houses,
+                    id,
+                    &rules,
+                ),
             )
         };
         let mut checked = 0;

@@ -50,6 +50,7 @@ use std::collections::BTreeSet;
 use crate::sim::intern::InternedId;
 
 use super::{FrameEffects, Simulation};
+use crate::sim::world::sim_navigation_rebuild::publish_cell_and_assign_orphaned_zone;
 
 impl Simulation {
     /// `BuildingClass::AfterDestruction @ 0x00441F60` for a building of
@@ -60,7 +61,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         type_id: InternedId,
         origin: (u16, u16),
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) {
         let Some(registry) = registry else {
             return;
@@ -88,7 +89,6 @@ impl Simulation {
                 registry,
                 (origin.0 as i16, origin.1 as i16),
                 powerup,
-                effects,
             ) {
                 log::error!("CrateBeneath placement failed: {error}");
             }
@@ -103,9 +103,10 @@ impl Simulation {
         type_id: InternedId,
         foundation: &crate::rules::foundation::Foundation,
         origin: (u16, u16),
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) {
-        let cells = crate::sim::crew_survival::foundation_cells(origin.0, origin.1, foundation);
+        let cells: Vec<_> =
+            crate::sim::crew_survival::foundation_cells(origin.0, origin.1, foundation).collect();
         // The building is already unmarked, so presence cannot change between
         // cells. Before the first navigation build there is nothing to publish
         // or repair ([`Simulation::publish_recalculated_cells`]).
@@ -115,6 +116,7 @@ impl Simulation {
                 &self.substrate.entities,
                 &self.interner,
                 rules,
+                self.resolved_terrain.as_ref(),
                 &cells,
             )
         } else {
@@ -133,9 +135,22 @@ impl Simulation {
             }
             grid.recalculate_runtime_cell(terrain, registry, cell);
             if navigation_installed {
-                self.publish_cell_and_assign_orphaned_zone(rules, cell, Some(&blocked));
+                publish_cell_and_assign_orphaned_zone(
+                    self.playfield_bounds(),
+                    &self.substrate.entities,
+                    &self.interner,
+                    &mut self.zone_grid,
+                    &mut self.path_grid,
+                    &mut self.structure_navigation_cells,
+                    self.resolved_terrain.as_ref(),
+                    self.bridge_state.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    rules,
+                    cell,
+                    Some(&blocked),
+                );
             }
-            self.stop_all_targeting_cell(cell.0, cell.1, rules, Some(registry), effects);
+            self.stop_all_targeting_cell(cell.0, cell.1, rules, effects);
         }
         if let Some(grid) = self.overlay_grid.as_mut() {
             grid.set_rubble_building_type(origin.0, origin.1, type_id);

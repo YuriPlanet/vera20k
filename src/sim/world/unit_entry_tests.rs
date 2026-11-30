@@ -1,8 +1,11 @@
 use super::*;
+use crate::sim::house_diplomacy::install_house_alliances;
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::{DriveLocomotionRuntime, ShipLocomotionRuntime};
 use crate::sim::occupancy::CellListInsertion;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_state_access::overlay_cell_mut_for_test;
 use crate::util::fixed_math::SimFixed;
 
 /// The numeric results and repair projection, the playfield boundary
@@ -48,7 +51,7 @@ fn a_closed_gate_asks_its_own_house_about_the_mover() {
     use crate::map::houses::HouseAllianceMap;
     use crate::sim::house_diplomacy::HouseAllianceAdmission;
 
-    let (mut sim, rules, registry) = crate::sim::world::entry_test_fixture::fixture_with_rules(
+    let (mut sim, rules, _registry) = crate::sim::world::entry_test_fixture::fixture_with_rules(
         "[VehicleTypes]\n0=MOVER\n[BuildingTypes]\n1=GATE\n\
          [MOVER]\nSpeedType=Track\n[GATE]\nFoundation=1x1\nGate=yes\n",
     );
@@ -83,9 +86,23 @@ fn a_closed_gate_asks_its_own_house_about_the_mover() {
         .native_cell_identity((11, 10));
     let classify = |sim: &Simulation| {
         let live = EntryReadContext {
-            sim,
+            playfield_bounds: sim.playfield_bounds(),
+            object_placement_scope_depth: sim.object_placement_scope_depth(),
+            occupancy: &sim.substrate.occupancy,
+            raw_occupation: &sim.substrate.raw_cell_occupation,
+            entities: &sim.substrate.entities,
+            interner: &sim.interner,
+            terrain_objects: &sim.terrain_objects,
+            session: &sim.session,
+            debug_tools: &sim.debug_tools,
+            fog: &sim.fog,
+            alliances: &sim.house_alliances,
+            teams: &sim.team_script_vm,
+            houses: &sim.houses,
+            terrain: sim.resolved_terrain.as_ref(),
+            overlays: sim.overlay_grid.as_ref(),
+            ares_firestorm: &sim.ares_firestorm,
             rules: &rules,
-            registry: Some(&registry),
             facts: None,
         };
         let args = InfantryEntryArgs {
@@ -101,9 +118,47 @@ fn a_closed_gate_asks_its_own_house_about_the_mover() {
             [other.to_ascii_uppercase()].into(),
         )]))
     };
-    sim.install_house_alliances(one_way("Russians", "Americans"), &rules);
+    install_house_alliances(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &sim.session,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        one_way("Russians", "Americans"),
+        &rules,
+    );
     assert_eq!(classify(&sim), Ok(3));
-    sim.install_house_alliances(one_way("Americans", "Russians"), &rules);
+    install_house_alliances(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &sim.session,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        one_way("Americans", "Russians"),
+        &rules,
+    );
     assert_eq!(classify(&sim), Ok(7));
 }
 
@@ -128,7 +183,7 @@ fn unit_post_walk_tail_matches_original_crush_controls() {
     let mut mismatches = Vec::new();
     for case in cases {
         let input = &case["input"];
-        let (mut sim, rules, registry) =
+        let (mut sim, rules, _registry) =
             crate::sim::world::entry_test_fixture::fixture_with_rules(&format!(
                 "[VehicleTypes]\n0=MOVER\n1=VICTIM\n[MOVER]\nSpeedType=Track\nCrusher=yes\n\
                  OmniCrusher={}\n",
@@ -151,7 +206,26 @@ fn unit_post_walk_tail_matches_original_crush_controls() {
         {
             alliances.insert("RUSSIANS".to_string(), ["AMERICANS".to_string()].into());
         }
-        sim.install_house_alliances(HouseAllianceAdmission::Admitted(alliances), &rules);
+        install_house_alliances(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &sim.session,
+            &mut sim.fog,
+            &mut sim.house_alliances,
+            &mut sim.houses,
+            &mut sim.reveal_viewers,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            HouseAllianceAdmission::Admitted(alliances),
+            &rules,
+        );
         let mut mover = GameEntity::test_default(90, "MOVER", "Americans", 10, 10);
         mover.set_owner_for_test(sim.intern("Americans"));
         mover.set_type_ref_for_test(sim.intern("MOVER"));
@@ -183,6 +257,7 @@ fn unit_post_walk_tail_matches_original_crush_controls() {
                     target.set_type_ref_for_test(sim.intern(name));
                     target.set_category_for_test(category);
                     target
+                        .seldom
                         .crushable_facts
                         .set_crushable_for_test(node["crushable"] == true);
                     target
@@ -220,9 +295,23 @@ fn unit_post_walk_tail_matches_original_crush_controls() {
         .as_u64()
         .unwrap() as u8;
         let live = EntryReadContext {
-            sim: &sim,
+            playfield_bounds: sim.playfield_bounds(),
+            object_placement_scope_depth: sim.object_placement_scope_depth(),
+            occupancy: &sim.substrate.occupancy,
+            raw_occupation: &sim.substrate.raw_cell_occupation,
+            entities: &sim.substrate.entities,
+            interner: &sim.interner,
+            terrain_objects: &sim.terrain_objects,
+            session: &sim.session,
+            debug_tools: &sim.debug_tools,
+            fog: &sim.fog,
+            alliances: &sim.house_alliances,
+            teams: &sim.team_script_vm,
+            houses: &sim.houses,
+            terrain: sim.resolved_terrain.as_ref(),
+            overlays: sim.overlay_grid.as_ref(),
+            ares_firestorm: &sim.ares_firestorm,
             rules: &rules,
-            registry: Some(&registry),
             facts: None,
         };
         let mover = EntryMover::new(
@@ -264,7 +353,7 @@ fn unit_post_walk_tail_matches_original_crush_controls() {
 fn an_unarmed_train_answers_five_where_an_unarmed_unit_answers_seven() {
     for (train, expected) in [("no", 7), ("yes", 5)] {
         for listed in [false, true] {
-            let (mut sim, rules, registry) =
+            let (mut sim, rules, _registry) =
                 crate::sim::world::entry_test_fixture::fixture_with_rules(&format!(
                     "[VehicleTypes]\n0=MOVER\n[MOVER]\nSpeedType=Track\nIsTrain={train}\n"
                 ));
@@ -304,12 +393,26 @@ fn an_unarmed_train_answers_five_where_an_unarmed_unit_answers_seven() {
                 .unwrap()
                 .native_cell_identity((11, 10));
             // A path batch's kept facts walk the infantryman's list too.
-            let kept = EntryFacts::fitted(&sim);
+            let kept = EntryFacts::fitted(&sim.substrate.entities, sim.resolved_terrain.as_ref());
             for facts in [None, Some(&kept)] {
                 let live = EntryReadContext {
-                    sim: &sim,
+                    playfield_bounds: sim.playfield_bounds(),
+                    object_placement_scope_depth: sim.object_placement_scope_depth(),
+                    occupancy: &sim.substrate.occupancy,
+                    raw_occupation: &sim.substrate.raw_cell_occupation,
+                    entities: &sim.substrate.entities,
+                    interner: &sim.interner,
+                    terrain_objects: &sim.terrain_objects,
+                    session: &sim.session,
+                    debug_tools: &sim.debug_tools,
+                    fog: &sim.fog,
+                    alliances: &sim.house_alliances,
+                    teams: &sim.team_script_vm,
+                    houses: &sim.houses,
+                    terrain: sim.resolved_terrain.as_ref(),
+                    overlays: sim.overlay_grid.as_ref(),
+                    ares_firestorm: &sim.ares_firestorm,
                     rules: &rules,
-                    registry: Some(&registry),
                     facts,
                 };
                 let args = InfantryEntryArgs {
@@ -339,7 +442,7 @@ fn a_crusher_meets_a_terrain_object_with_its_weapon() {
         ("OmniCrusher=yes\n", 7),
         ("Crusher=yes\nPrimary=SAW\n", 5),
     ] {
-        let (mut sim, rules, registry) =
+        let (mut sim, rules, _registry) =
             crate::sim::world::entry_test_fixture::fixture_with_rules(&format!(
                 "[VehicleTypes]\n0=MOVER\n[MOVER]\nSpeedType=Track\n{mover}\
                  [TerrainTypes]\n0=TREE01\n[TREE01]\nCrushable=yes\n\
@@ -371,12 +474,26 @@ fn a_crusher_meets_a_terrain_object_with_its_weapon() {
             .as_ref()
             .unwrap()
             .native_cell_identity((11, 10));
-        let kept = EntryFacts::fitted(&sim);
+        let kept = EntryFacts::fitted(&sim.substrate.entities, sim.resolved_terrain.as_ref());
         for facts in [None, Some(&kept)] {
             let live = EntryReadContext {
-                sim: &sim,
+                playfield_bounds: sim.playfield_bounds(),
+                object_placement_scope_depth: sim.object_placement_scope_depth(),
+                occupancy: &sim.substrate.occupancy,
+                raw_occupation: &sim.substrate.raw_cell_occupation,
+                entities: &sim.substrate.entities,
+                interner: &sim.interner,
+                terrain_objects: &sim.terrain_objects,
+                session: &sim.session,
+                debug_tools: &sim.debug_tools,
+                fog: &sim.fog,
+                alliances: &sim.house_alliances,
+                teams: &sim.team_script_vm,
+                houses: &sim.houses,
+                terrain: sim.resolved_terrain.as_ref(),
+                overlays: sim.overlay_grid.as_ref(),
+                ares_firestorm: &sim.ares_firestorm,
                 rules: &rules,
-                registry: Some(&registry),
                 facts,
             };
             let args = InfantryEntryArgs {
@@ -448,7 +565,7 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
         if input.get("wall").is_some() {
             extra.push_str(&format!("[O0]\nWall=yes\nCrushable={}\n", flag("wall")));
         }
-        let (mut sim, rules, registry) =
+        let (mut sim, rules, _registry) =
             crate::sim::world::entry_test_fixture::fixture_with_rules(&extra);
         let coord = |value: &serde_json::Value| {
             (
@@ -479,7 +596,7 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
                     }
                 })
                 .collect();
-            sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells_with_tubes(
+            *sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells_with_tubes(
                 33, 33, cells, tubes,
             ));
         }
@@ -515,7 +632,13 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
             cell.final_sub_tile = input["subtile"].as_u64().unwrap_or(0) as u8;
         }
         if let Some(overlay) = input["overlay"].as_u64() {
-            sim.overlay_cell_mut_for_test(11, 10).overlay_id = Some(overlay as u8);
+            overlay_cell_mut_for_test(
+                sim.resolved_terrain.as_ref(),
+                &mut sim.overlay_grid,
+                11,
+                10,
+            )
+            .overlay_id = Some(overlay as u8);
         }
         sim.session.set_binary_frame_for_test(100);
         // The legacy corpus name seeds A8E7AC, not A8B238.
@@ -525,7 +648,7 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
             )),
         );
         if let Some(bounds) = input["bounds"].as_array() {
-            sim.playfield_bounds = Some(crate::map::playfield::PlayfieldBounds {
+            *sim.playfield_bounds = Some(crate::map::playfield::PlayfieldBounds {
                 base: bounds[0].as_i64().unwrap() as i32,
                 off_fc: bounds[1].as_i64().unwrap() as i32,
                 off_100: bounds[2].as_i64().unwrap() as i32,
@@ -541,7 +664,7 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
         mover.set_category_for_test(EntityCategory::Unit);
         mover.set_in_playfield(flag("in_playfield"));
         if flag("mission_only") {
-            mover.mission_only.mark();
+            mover.seldom.mission_only.mark();
         }
         mover.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
         sim.substrate.entities.insert(mover);
@@ -590,7 +713,7 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
             // Team activation lifecycle. Non-action3 is false for either7F.
             let mut state = serde_json::to_value(&sim.team_script_vm).unwrap();
             state["teams"][id.to_string()]["cursor"] = team["cursor"].clone();
-            sim.team_script_vm = serde_json::from_value(state).unwrap();
+            *sim.team_script_vm = serde_json::from_value(state).unwrap();
         }
         let mut ids = Vec::new();
         for (index, node) in input["objects"]
@@ -618,6 +741,7 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
                     EntityCategory::Unit
                 });
                 blocker
+                    .seldom
                     .crushable_facts
                     .set_crushable_for_test(node["crushable"].as_bool().unwrap_or(false));
                 blocker.mover_facts.set_omni_crush_resistant_for_test(
@@ -828,12 +952,26 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
         // kept facts, read from this row's world.
         let query = |sim: &mut Simulation| {
             let sim: &Simulation = sim;
-            let kept = EntryFacts::fitted(sim);
+            let kept = EntryFacts::fitted(&sim.substrate.entities, sim.resolved_terrain.as_ref());
             [None, Some(&kept)].map(|facts| {
                 let live = EntryReadContext {
-                    sim,
+                    playfield_bounds: sim.playfield_bounds(),
+                    object_placement_scope_depth: sim.object_placement_scope_depth(),
+                    occupancy: &sim.substrate.occupancy,
+                    raw_occupation: &sim.substrate.raw_cell_occupation,
+                    entities: &sim.substrate.entities,
+                    interner: &sim.interner,
+                    terrain_objects: &sim.terrain_objects,
+                    session: &sim.session,
+                    debug_tools: &sim.debug_tools,
+                    fog: &sim.fog,
+                    alliances: &sim.house_alliances,
+                    teams: &sim.team_script_vm,
+                    houses: &sim.houses,
+                    terrain: sim.resolved_terrain.as_ref(),
+                    overlays: sim.overlay_grid.as_ref(),
+                    ares_firestorm: &sim.ares_firestorm,
                     rules: &rules,
-                    registry: Some(&registry),
                     facts,
                 };
                 let actual = classify_entry(&live, CellObjectMember::Entity(90), cell, args);

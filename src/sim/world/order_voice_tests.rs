@@ -7,6 +7,16 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::sound_ini::SoundRegistry;
 use crate::sim::rng::{SimRng, trace_draws};
+use crate::sim::world::network_commands::network_command_queues;
+use crate::sim::world::selection_voice::attack_voice_request;
+use crate::sim::world::selection_voice::deploy_voice_request;
+use crate::sim::world::selection_voice::order_voice_request;
+use crate::sim::world::selection_voice::selection_voice_request;
+use crate::sim::world::selection_voice::voice_request_from_list;
+use crate::sim::world::sim_state_access::install_control_grants;
+use crate::sim::world::sim_state_access::install_network_timing;
+use crate::sim::world::sim_state_access::install_session_mode;
+use crate::sim::world::world_orders::house_is_human_player;
 
 fn native_voice_corpus() -> serde_json::Value {
     let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
@@ -66,8 +76,24 @@ fn retail_attack_acknowledgement_spends_the_original_singleton_main_draw() {
     );
     let scenario = sim.scenario_rng.logical_state();
     let mapgen = sim.mapgen_rng.logical_state();
-    let (_, draws) =
-        trace_draws(|| sim.order_voice_request(&retail.rules, 1, "VoiceAttack", None, true));
+    let (_, draws) = trace_draws(|| {
+        order_voice_request(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.main_rng,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &retail.rules,
+            1,
+            "VoiceAttack",
+            None,
+            true,
+        )
+    });
     // Original6FFBE0 ->7090A0 calls Main65C780 at709193, even for
     // the actual stock singleton. The original selector's secondary-NULL
     // return occurs before any target read; no Rust modulo supplies this golden.
@@ -81,6 +107,179 @@ fn retail_attack_acknowledgement_spends_the_original_singleton_main_draw() {
     );
     assert_eq!(sim.scenario_rng.logical_state(), scenario);
     assert_eq!(sim.mapgen_rng.logical_state(), mapgen);
+}
+
+#[test]
+fn delegated_voice_follows_the_local_source_without_changing_the_shared_hash() {
+    use crate::sim::control_authority::{ControlGrant, ControlGrantLevel};
+    use crate::sim::scenario_session::ScenarioGameMode;
+
+    let (mut sim, rules, actor) = scene_with_input(
+        "VoiceSelect=Move\nVoiceMove=Move\nVoiceAttack=Attack\nVoiceDeploy=Enter\n",
+        &serde_json::json!({"actor_owner": "other"}),
+    );
+    install_session_mode(&mut sim.session, &mut sim.mapgen_rng, ScenarioGameMode::Lan);
+    install_network_timing(&mut sim.session, 10);
+    network_command_queues(
+        &sim.substrate.entities,
+        &mut sim.session,
+        &sim.houses,
+        &mut sim.pending_commands,
+        &mut sim.local_commands,
+        &sim.dispatch_reserved_slots,
+        &mut sim.frame_command_admissions,
+        *sim.replaying_recorded_commands,
+    )
+    .install_timing(0, std::num::NonZeroU8::new(5).unwrap(), [0, 1]);
+    sim.session
+        .install_shared_house_sources(vec![0, 0], Some(0));
+    install_control_grants(
+        &mut sim.session,
+        &sim.houses,
+        vec![ControlGrant {
+            source: 0,
+            house: 1,
+            level: ControlGrantLevel::UnitsOnly,
+        }],
+    )
+    .unwrap();
+    let shared = sim.state_hash();
+
+    let (selected, draws) = trace_draws(|| {
+        selection_voice_request(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &mut sim.main_rng,
+            &sim.houses,
+            &rules,
+            actor,
+            true,
+        )
+    });
+    assert_eq!((selected, draws.len()), (Some("Move"), 1));
+    let (moving, draws) = trace_draws(|| {
+        order_voice_request(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.main_rng,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &rules,
+            actor,
+            "VoiceMove",
+            None,
+            true,
+        )
+    });
+    assert_eq!((moving, draws.len()), (Some("Move"), 1));
+    let (attacking, draws) = trace_draws(|| {
+        order_voice_request(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.main_rng,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &rules,
+            actor,
+            "VoiceAttack",
+            None,
+            true,
+        )
+    });
+    assert_eq!((attacking, draws.len()), (Some("Attack"), 1));
+    let (deploying, draws) = trace_draws(|| {
+        deploy_voice_request(
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &rules,
+            actor,
+            true,
+        )
+    });
+    assert_eq!((deploying, draws.len()), (Some("Enter"), 0));
+    assert_eq!(sim.state_hash(), shared);
+
+    sim.session
+        .install_shared_house_sources(vec![0, 0], Some(1));
+    let (selected, draws) = trace_draws(|| {
+        selection_voice_request(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &mut sim.main_rng,
+            &sim.houses,
+            &rules,
+            actor,
+            true,
+        )
+    });
+    assert_eq!((selected, draws.len()), (None, 0));
+    let (moving, draws) = trace_draws(|| {
+        order_voice_request(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.main_rng,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &rules,
+            actor,
+            "VoiceMove",
+            None,
+            true,
+        )
+    });
+    assert_eq!((moving, draws.len()), (None, 1));
+    assert_eq!(
+        deploy_voice_request(
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &rules,
+            actor,
+            true
+        ),
+        None
+    );
+    assert_eq!(sim.state_hash(), shared);
+
+    let neutral = sim.interner.get("Other").unwrap();
+    sim.houses
+        .get_mut(&neutral)
+        .unwrap()
+        .set_multiplay_passive_for_test(true);
+    let (selected, draws) = trace_draws(|| {
+        selection_voice_request(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &mut sim.main_rng,
+            &sim.houses,
+            &rules,
+            actor,
+            true,
+        )
+    });
+    assert_eq!((selected, draws.len()), (None, 1));
 }
 
 fn scene(body: &str) -> (Simulation, RuleSet, u64) {
@@ -238,11 +437,11 @@ fn assert_move_voice_request(corpus: &serde_json::Value, row: &serde_json::Value
     );
     // A declared native action boundary, before event encoding/audio. These
     // complete states are installed once, never reseeded between draws.
-    sim.main_rng =
-        SimRng::from_native_state_hex_for_test(output["main_before_hex"].as_str().unwrap()).into();
-    sim.scenario_rng =
+    *sim.main_rng =
+        SimRng::from_native_state_hex_for_test(output["main_before_hex"].as_str().unwrap());
+    *sim.scenario_rng =
         SimRng::from_native_state_hex_for_test(output["scenario_before_hex"].as_str().unwrap());
-    sim.mapgen_rng =
+    *sim.mapgen_rng =
         SimRng::from_native_state_hex_for_test(output["mapgen_before_hex"].as_str().unwrap());
     let enabled = input["voices_enabled"].as_bool().unwrap();
     let entry = input["caller_entry"].as_str().unwrap();
@@ -253,15 +452,39 @@ fn assert_move_voice_request(corpus: &serde_json::Value, row: &serde_json::Value
         "0x00709060" => "VoiceHarvest",
         other => panic!("unhandled native order voice {other}"),
     };
-    let human = sim.house_is_human_player(sim.entities().get(actor).unwrap().owner());
+    let human = house_is_human_player(
+        &sim.session,
+        &sim.houses,
+        sim.entities().get(actor).unwrap().owner(),
+    );
     let world = sim.state_hash();
     let (request, draws) = trace_draws(|| {
         if entry == "0x00708FC0" && !enabled {
             // Direct disabled VoiceMove bypasses QueueMegaMission's earlier
             // caller gate, while still consuming the production-bound list.
-            sim.voice_request_from_list(rules.object("MTNK").unwrap().voice_move(), enabled, human)
+            voice_request_from_list(
+                &mut sim.main_rng,
+                rules.object("MTNK").unwrap().voice_move(),
+                enabled,
+                human,
+            )
         } else {
-            sim.order_voice_request(&rules, actor, field, None, enabled)
+            order_voice_request(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &mut sim.main_rng,
+                &sim.house_alliances,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &rules,
+                actor,
+                field,
+                None,
+                enabled,
+            )
         }
     });
     let queued = request.map_or_else(
@@ -527,17 +750,50 @@ fn attack_voice_matches_native_target_slots_rng_and_queue_admission() {
         let direct = input["caller_entry"] == "0x007090A0";
         let unbound = input["voice_ids"] == serde_json::json!([-1]);
         let unbound_voices = [String::new()];
-        let human = sim.house_is_human_player(sim.entities().get(actor).unwrap().owner());
+        let human = house_is_human_player(
+            &sim.session,
+            &sim.houses,
+            sim.entities().get(actor).unwrap().owner(),
+        );
         let (result, draws) = trace_draws(|| {
             catch_unwind(AssertUnwindSafe(|| {
                 if unbound {
                     // Original ReadSoundList never binds -1. This deliberately
                     // prepared vector belongs only to the shared list kernel.
-                    sim.voice_request_from_list(&unbound_voices, enabled, human)
+                    voice_request_from_list(&mut sim.main_rng, &unbound_voices, enabled, human)
                 } else if direct {
-                    sim.attack_voice_request(&rules, actor, target, enabled)
+                    attack_voice_request(
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        &sim.session,
+                        &mut sim.main_rng,
+                        &sim.house_alliances,
+                        &sim.houses,
+                        sim.resolved_terrain.as_ref(),
+                        sim.overlay_grid.as_ref(),
+                        &rules,
+                        actor,
+                        target,
+                        enabled,
+                    )
                 } else {
-                    sim.order_voice_request(&rules, actor, "VoiceAttack", target, enabled)
+                    order_voice_request(
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        &sim.session,
+                        &mut sim.main_rng,
+                        &sim.house_alliances,
+                        &sim.houses,
+                        sim.resolved_terrain.as_ref(),
+                        sim.overlay_grid.as_ref(),
+                        &rules,
+                        actor,
+                        "VoiceAttack",
+                        target,
+                        enabled,
+                    )
                 }
             }))
         });
@@ -675,8 +931,7 @@ fn attack_voice_selects_for_the_committed_target_without_retargeting_the_actor()
         actor,
         Some(TargetKind::Entity(2)),
         &rules,
-        None,
-        crate::sim::world::FrameEffects::empty(),
+        &mut crate::sim::world::FrameEffects::empty(),
     )
     .unwrap();
     for (target, expected) in [
@@ -687,7 +942,22 @@ fn attack_voice_selects_for_the_committed_target_without_retargeting_the_actor()
     ] {
         let main = sim.main_rng.native_state_hex();
         let world = sim.state_hash();
-        let request = sim.order_voice_request(&rules, actor, "VoiceAttack", target, true);
+        let request = order_voice_request(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.main_rng,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &rules,
+            actor,
+            "VoiceAttack",
+            target,
+            true,
+        );
         assert_eq!(request, Some(expected), "committed target {target:?}");
         assert_eq!(
             sim.entities().get(actor).unwrap().attack_target.target(),
@@ -732,9 +1002,25 @@ fn capture_enter_and_harvest_preserve_scalar_precedence_and_move_fallback() {
             ("VoiceEnter", enter),
             ("VoiceHarvest", harvest),
         ] {
-            let (sim, rules, id) = scene(body);
-            let (request, draws) =
-                trace_draws(|| sim.order_voice_request(&rules, id, field, None, true));
+            let (mut sim, rules, id) = scene(body);
+            let (request, draws) = trace_draws(|| {
+                order_voice_request(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &mut sim.main_rng,
+                    &sim.house_alliances,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    &rules,
+                    id,
+                    field,
+                    None,
+                    true,
+                )
+            });
             assert_eq!(request, expected, "{field} with {body:?}");
             let expected_draws = if expected == Some("Move") {
                 move_draws.clone()
@@ -752,7 +1038,7 @@ fn capture_enter_and_harvest_preserve_scalar_precedence_and_move_fallback() {
 
 #[test]
 fn disabled_order_voice_rejects_before_move_or_fallback_is_reached() {
-    let (sim, rules, id) = scene("VoiceMove=Move\n");
+    let (mut sim, rules, id) = scene("VoiceMove=Move\n");
     for field in [
         "VoiceMove",
         "VoiceAttack",
@@ -761,8 +1047,24 @@ fn disabled_order_voice_rejects_before_move_or_fallback_is_reached() {
         "VoiceHarvest",
     ] {
         let before = sim.main_rng.native_state_hex();
-        let (sound, draws) =
-            trace_draws(|| sim.order_voice_request(&rules, id, field, None, false));
+        let (sound, draws) = trace_draws(|| {
+            order_voice_request(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &mut sim.main_rng,
+                &sim.house_alliances,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &rules,
+                id,
+                field,
+                None,
+                false,
+            )
+        });
         assert_eq!(sound, None, "{field}");
         assert!(draws.is_empty(), "{field}");
         assert_eq!(sim.main_rng.native_state_hex(), before, "{field}");
@@ -797,8 +1099,12 @@ fn allied_object_move_voice_matches_native_rng_and_queue() {
         assert!(matches!(entry, 0x006f_fbe0 | 0x0070_8fc0), "{name}");
         let is_direct = entry == 0x0070_8fc0;
         let body = format!("VoiceMove={}\n", voices.join(","));
-        let (sim, rules, id) = scene_with_input(&body, input);
-        let human = sim.house_is_human_player(sim.entities().get(id).unwrap().owner());
+        let (mut sim, rules, id) = scene_with_input(&body, input);
+        let human = house_is_human_player(
+            &sim.session,
+            &sim.houses,
+            sim.entities().get(id).unwrap().owner(),
+        );
         assert_eq!(
             sim.main_rng.native_state_hex(),
             output["main_before_hex"].as_str().unwrap(),
@@ -814,12 +1120,27 @@ fn allied_object_move_voice_matches_native_rng_and_queue() {
         let (request, draws) = trace_draws(|| {
             if kernel_only {
                 if enabled || is_direct {
-                    sim.voice_request_from_list(&voices, enabled, human)
+                    voice_request_from_list(&mut sim.main_rng, &voices, enabled, human)
                 } else {
                     None
                 }
             } else {
-                sim.order_voice_request(&rules, id, "VoiceMove", None, enabled)
+                order_voice_request(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &mut sim.main_rng,
+                    &sim.house_alliances,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    &rules,
+                    id,
+                    "VoiceMove",
+                    None,
+                    enabled,
+                )
             }
         });
         let queued = request.map_or_else(
@@ -903,7 +1224,22 @@ fn ares_firing_voice_tiers_fall_through() {
         .set_raw_for_test(NativeF32Bits::from_bits(2.0f32.to_bits()));
     let main = sim.main_rng.native_state_hex();
     assert_eq!(
-        sim.order_voice_request(&rules, actor, "VoiceAttack", None, true),
+        order_voice_request(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.main_rng,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &rules,
+            actor,
+            "VoiceAttack",
+            None,
+            true
+        ),
         Some("Special")
     );
     assert_eq!(sim.main_rng.native_state_hex(), main);

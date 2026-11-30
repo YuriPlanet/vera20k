@@ -9,6 +9,8 @@ use crate::sim::projectile::{
     ProjectileCollisionPolicy, ProjectilePayload, ProjectileSpawn, ProjectileTrajectory,
     ProjectileVelocity, ProjectileVisualState, TargetExpiryPolicy,
 };
+use crate::sim::world::foot_can_enter;
+use crate::sim::world::intern_rule_type_ids;
 
 const RULES: &str = "[Countries]\n0=Americans\n1=Russians\n\
      [BuildingTypes]\n0=FSWALL\n1=TRENCHA\n2=TRENCHB\n\
@@ -39,7 +41,7 @@ fn arena() -> (Simulation, RuleSet) {
         rules.bind_anim_frame_count_for_test(anim, 8);
     }
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x10013280);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     (sim, rules)
 }
@@ -53,6 +55,7 @@ fn frame(sim: &Simulation, id: u64) -> u32 {
         .entities
         .get(id)
         .unwrap()
+        .seldom
         .ares
         .ares_firestorm_wall
         .frame()
@@ -76,7 +79,7 @@ fn burns(sim: &Simulation) -> usize {
 
 fn firestorm(sim: &mut Simulation, rules: &RuleSet, owner: &str, active: bool) {
     let owner = house(sim, owner);
-    sim.ares_set_firestorm_state(owner, active, rules, None, FrameEffects::default());
+    sim.ares_set_firestorm_state(owner, active, rules, None, &mut FrameEffects::default());
 }
 
 /// SetFirestormState (`10022590`) updates each section of the House
@@ -106,12 +109,27 @@ fn a_raised_firestorm_powers_its_sections_which_then_block_and_cannot_be_sold() 
     let entry = |sim: &Simulation| {
         let terrain = sim.resolved_terrain.as_ref().unwrap();
         let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-        sim.foot_can_enter(
+        foot_can_enter(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
             man,
             cells.lookup((10, 10)),
             crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
             &rules,
-            None,
         )
         .unwrap()
     };
@@ -179,7 +197,7 @@ fn a_powered_section_burns_the_feet_in_its_cell_but_spares_ignores_firestorm() {
             .unwrap()
     });
     assert!(alive(&sim, late));
-    sim.ares_foot_firestorm(late, &rules, None, FrameEffects::default());
+    sim.ares_foot_firestorm(late, &rules, None, &mut FrameEffects::default());
     assert!(!alive(&sim, late));
     assert_eq!(burns(&sim), 2);
 }
@@ -235,24 +253,66 @@ fn a_powered_section_of_another_house_takes_a_shot_across_it() {
     let americans = Some(house(&sim, "Americans"));
     let russians = Some(house(&sim, "Russians"));
     assert_eq!(
-        sim.ares_find_first_firestorm(origin, target, americans, &rules),
+        ares_find_first_firestorm(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.resolved_terrain.as_ref(),
+            &sim.ares_firestorm,
+            origin,
+            target,
+            americans,
+            &rules
+        ),
         None,
         "the firestorm is down"
     );
     firestorm(&mut sim, &rules, "Russians", true);
     assert_eq!(
-        sim.ares_find_first_firestorm(origin, target, americans, &rules),
+        ares_find_first_firestorm(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.resolved_terrain.as_ref(),
+            &sim.ares_firestorm,
+            origin,
+            target,
+            americans,
+            &rules
+        ),
         Some((4, 2))
     );
     assert_eq!(
-        sim.ares_find_first_firestorm(origin, target, russians, &rules),
+        ares_find_first_firestorm(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.resolved_terrain.as_ref(),
+            &sim.ares_firestorm,
+            origin,
+            target,
+            russians,
+            &rules
+        ),
         None,
         "the firer's own section"
     );
 
     let bullet = sim.substrate.allocate_stable_id();
     sim.admit_projectile(bullet, shot(gunner, origin, (7, 2)));
-    sim.ares_fire_at_firestorm(bullet, origin, target, &rules);
+    ares_fire_at_firestorm(
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &mut sim.projectiles,
+        sim.resolved_terrain.as_ref(),
+        &sim.ares_firestorm,
+        bullet,
+        origin,
+        target,
+        &rules,
+    );
     assert_eq!(
         sim.projectiles.get(bullet).unwrap().target(),
         ProjectileTarget::Entity(wall)
@@ -286,10 +346,29 @@ fn a_placed_section_fills_the_gap_to_a_linked_section() {
         .unwrap();
     let owner = house(&sim, "Americans");
     let object = rules.object("FSWALL").unwrap();
-    let terrain = sim.resolved_terrain.clone().unwrap();
+    let terrain = (*sim.resolved_terrain).clone().unwrap();
     let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(&terrain);
     assert_eq!(
-        sim.ares_firestorm_placement_shadow(object, (13, 10), owner, &rules, None, &cells),
+        ares_firestorm_placement_shadow(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            object,
+            (13, 10),
+            owner,
+            &rules,
+            None,
+            &cells
+        ),
         vec![(12, 10), (11, 10)]
     );
     let placed = sim
@@ -301,7 +380,7 @@ fn a_placed_section_fills_the_gap_to_a_linked_section() {
         owner,
         &rules,
         None,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     let sections: Vec<_> = sim
         .substrate
@@ -335,7 +414,7 @@ fn a_placed_section_fills_the_gap_to_a_linked_section() {
         owner,
         &rules,
         None,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     assert_eq!(
         sim.substrate.entities.len(),
@@ -370,7 +449,7 @@ fn a_placed_trench_fills_the_gap_only_to_its_own_kind() {
         owner,
         &rules,
         None,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     assert_eq!(count(&sim), 4);
 
@@ -387,7 +466,7 @@ fn a_placed_trench_fills_the_gap_only_to_its_own_kind() {
         owner,
         &rules,
         None,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     assert_eq!(
         count(&sim),

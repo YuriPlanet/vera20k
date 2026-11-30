@@ -20,8 +20,14 @@
 
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
+#[cfg(all(test, tests_sim_h_o))]
+use crate::sim::entity_store::EntityStore;
 use crate::sim::game_options::GameOptions;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
+#[cfg(all(test, tests_sim_h_o))]
+use crate::sim::world::FrameChannel;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 
 /// `evamd.ini` section played at `0x004F8BA0`.
@@ -56,8 +62,13 @@ pub fn speak_delay_frames(rules: &RuleSet, options: &GameOptions) -> i32 {
 ///
 /// Ares HouseClass_Update_BuildConst (`1002F5A0`, hook `0x004F8C97`) tests
 /// every BuildConst entry instead, bounds-checked.
-fn owns_construction_yard(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> bool {
-    let Some(house) = sim.houses.get(&owner) else {
+fn owns_construction_yard(
+    interner: &StringInterner,
+    houses: &Houses,
+    rules: &RuleSet,
+    owner: InternedId,
+) -> bool {
+    let Some(house) = houses.get(&owner) else {
         return false;
     };
     let entries = if rules.ares_form() {
@@ -66,7 +77,7 @@ fn owns_construction_yard(sim: &Simulation, rules: &RuleSet, owner: InternedId) 
         3
     };
     rules.build_const_types().iter().take(entries).any(|name| {
-        sim.interner.get(name).is_some_and(|type_id| {
+        interner.get(name).is_some_and(|type_id| {
             house
                 .tracking()
                 .active_count(EntityCategory::Structure, type_id)
@@ -80,23 +91,19 @@ fn owns_construction_yard(sim: &Simulation, rules: &RuleSet, owner: InternedId) 
 pub(crate) fn update_house_eva(sim: &mut Simulation, rules: &RuleSet, owner: InternedId) {
     let ares = rules.ares_form();
     let now = sim.session.binary_frame() as i32;
-    let game_mode_nonzero = sim.session.game_mode_nonzero();
     let delay = speak_delay_frames(rules, sim.session.game_options());
     let Some(house) = sim.houses.get(&owner) else {
         return;
     };
-    if !house.is_controlled_by_human(game_mode_nonzero) {
+    if !house.is_controlled_by_human(sim.session.rule_policy()) {
         return;
     }
     let available = house.economy().available_money();
     let factories = house.tracking().funds_nag_factories();
-    // `0x004F8BFF..0x004F8C21`: capacity `+0x310` and `ftol(+0x2FC total)`.
+    // `0x004F8BFF..0x004F8C21` inlines Available_Storage: capacity `+0x310`
+    // minus `ftol(+0x2FC total)` (`HouseState::available_storage`).
     let capacity = house.tracking().storage_capacity();
-    let stored = if ares {
-        house.economy().ares_storage().house_store().total_amount()
-    } else {
-        0
-    };
+    let free = house.available_storage();
     let mut timer = *house.eva_funds_timer();
     let mut guard = house.eva_low_power_guard();
 
@@ -123,11 +130,12 @@ pub(crate) fn update_house_eva(sim: &mut Simulation, rules: &RuleSet, owner: Int
     // minus `ftol(+0x2FC)` below 30, capacity above 50) re-arms it without a
     // line. The store stays empty in YR (`crate::sim::economy`), so capacity
     // would have to be both below 30 and above 50: it never re-arms.
-    // When Ares plays the store fills (`sim::ares_tiberium_storage`), and Ares
-    // 3.0 HouseClass_Update_SilosNeededEVA (10024AE0, hook 0x4F8C23) speaks
+    // When the money takes its Ares form (`RuleSet::ares_form`) the store
+    // fills (`sim::ares_tiberium_storage`), and Ares 3.0
+    // HouseClass_Update_SilosNeededEVA (10024AE0, hook 0x4F8C23) speaks
     // `EVA_SilosNeeded` before the re-arm. RESIDUAL (client): it also prints
     // `[General] Message.SilosNeeded` for MessageDelay in the House's colour.
-    if timer.expired(now) && capacity.wrapping_sub(stored) < 30 && capacity > 50 {
+    if timer.expired(now) && free < 30 && capacity > 50 {
         if ares {
             sim.sound_events.emit(SimSoundEvent::HouseEva {
                 owner,
@@ -151,11 +159,17 @@ pub(crate) fn update_house_eva(sim: &mut Simulation, rules: &RuleSet, owner: Int
     // false). Native runs it for the local player's House only; VERA for
     // each human-controlled one, as this whole body.
     if ares && short {
-        sim.ares_set_firestorm_state(owner, false, rules, None, FrameEffects::default());
+        sim.ares_set_firestorm_state(
+            owner,
+            false,
+            rules,
+            Some(rules.overlay_registry()),
+            &mut FrameEffects::default(),
+        );
     }
     if !short {
         guard = false;
-    } else if owns_construction_yard(sim, rules, owner) && !guard {
+    } else if owns_construction_yard(&sim.interner, &sim.houses, rules, owner) && !guard {
         sim.sound_events.emit(SimSoundEvent::HouseEva {
             owner,
             event: EVA_LOW_POWER,
@@ -211,13 +225,8 @@ mod tests {
             .expect("building placed")
     }
 
-    fn set_health(sim: &mut Simulation, id: u64, health: i32) {
-        sim.substrate
-            .entities
-            .get_mut(id)
-            .unwrap()
-            .health
-            .set_for_test(health);
+    fn set_health(entities: &mut EntityStore, id: u64, health: i32) {
+        entities.get_mut(id).unwrap().health.set_for_test(health);
     }
 
     fn sim_with_house(credits: i32, human: bool) -> (Simulation, InternedId) {
@@ -228,8 +237,8 @@ mod tests {
         (sim, owner)
     }
 
-    fn house_lines(sim: &mut Simulation) -> Vec<&'static str> {
-        sim.sound_events
+    fn house_lines(sounds: &mut FrameChannel<SimSoundEvent>) -> Vec<&'static str> {
+        sounds
             .take_for_test()
             .into_iter()
             .filter_map(|event| match event {
@@ -251,11 +260,11 @@ mod tests {
             );
             tick_house_eva(sim, rules);
             let frame = sim.session.binary_frame();
-            for line in house_lines(sim) {
+            for line in house_lines(&mut sim.sound_events) {
                 lines.push((frame, line));
             }
-            sim.session
-                .set_binary_frame_for_test(sim.session.binary_frame() + 1);
+            let session = &mut *sim.session;
+            session.set_binary_frame_for_test(session.binary_frame() + 1);
         }
         lines
     }
@@ -354,7 +363,7 @@ mod tests {
             soviet,
             &rules,
             None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
         assert_eq!(counts(&sim, owner), [1, 1, 0, 0, 1]);
         assert_eq!(counts(&sim, soviet), [0, 1, 0, 0, 0]);
@@ -365,15 +374,15 @@ mod tests {
 
         // Only the first Limbo recounts (`0x004458CE`); ChangeOwner moves a
         // limbo factory's counter all the same.
-        sim.techno_limbo_with_rules(yard, &rules, None);
-        sim.techno_limbo_with_rules(yard, &rules, None);
+        sim.techno_limbo_with_rules(yard, &rules);
+        sim.techno_limbo_with_rules(yard, &rules);
         assert_eq!(counts(&sim, owner), [1, 1, 0, 0, 0]);
         sim.change_owner_with_rules(
             yard,
             soviet,
             &rules,
             None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
         assert_eq!(counts(&sim, owner), [1, 1, 0, 0, -1]);
         assert_eq!(counts(&sim, soviet), [0, 0, 0, 0, 1]);
@@ -388,7 +397,7 @@ mod tests {
         let plant = structure(&mut sim, &rules, "GAPOWR", 3);
         structure(&mut sim, &rules, "GAPILE", 4);
         structure(&mut sim, &rules, "GAREFN", 6);
-        set_health(&mut sim, plant, 1);
+        set_health(&mut sim.substrate.entities, plant, 1);
         let lines = run_frames(&mut sim, &rules, 10);
         assert!(lines.is_empty(), "{lines:?}");
         assert!(sim.power_states[&owner].is_low_power());
@@ -408,17 +417,17 @@ mod tests {
         // Drain 10 vs output 200: fine.
         assert!(run_frames(&mut sim, &rules, 3).is_empty());
         // Damage the plant to 1/750 → output 0 < drain 10.
-        set_health(&mut sim, plant, 1);
+        set_health(&mut sim.substrate.entities, plant, 1);
         let lines = run_frames(&mut sim, &rules, 5);
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].1, EVA_LOW_POWER);
         assert!(sim.houses[&owner].eva_low_power_guard());
         // Repair: guard clears.
-        set_health(&mut sim, plant, 750);
+        set_health(&mut sim.substrate.entities, plant, 750);
         assert!(run_frames(&mut sim, &rules, 2).is_empty());
         assert!(!sim.houses[&owner].eva_low_power_guard());
         // Short again: one more line.
-        set_health(&mut sim, plant, 1);
+        set_health(&mut sim.substrate.entities, plant, 1);
         let lines = run_frames(&mut sim, &rules, 5);
         assert_eq!(lines.len(), 1);
     }
@@ -433,7 +442,7 @@ mod tests {
         let yard = structure(&mut sim, &rules, "GACNST", 3);
         let plant = structure(&mut sim, &rules, "GAPOWR", 6);
         structure(&mut sim, &rules, "GAPILE", 7);
-        set_health(&mut sim, plant, 1);
+        set_health(&mut sim.substrate.entities, plant, 1);
         assert_eq!(run_frames(&mut sim, &rules, 2).len(), 1);
         sim.uninit_with_rules(yard, &rules);
         assert!(run_frames(&mut sim, &rules, 2).is_empty());
@@ -454,7 +463,16 @@ mod tests {
         let (mut sim, owner) = sim_with_house(5_000, true);
         structure(&mut sim, &rules, "GASILO", 3);
         let give = |sim: &mut Simulation, units: f32| {
-            sim.ares_give_tiberium(owner, NativeF32Bits::from_bits(units.to_bits()), 0, &rules);
+            crate::sim::ares_tiberium_storage::give_tiberium(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &mut sim.houses,
+                owner,
+                NativeF32Bits::from_bits(units.to_bits()),
+                0,
+                &rules,
+            );
         };
         give(&mut sim, 1960.0);
         assert!(run_frames(&mut sim, &rules, 3).is_empty());

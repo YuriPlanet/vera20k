@@ -8,6 +8,9 @@ use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::mission::MissionType;
 use crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_GROUND;
 use crate::sim::world::Simulation;
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
 
 /// The largest change of the body facing between two frames, in 1/256 turns,
 /// while a GI boards a landed Nighthawk, it flies west, unloads and flies
@@ -32,8 +35,8 @@ fn largest_turn_in_a_frame(patch: &str) -> Option<i32> {
     sim.session_mut_for_test()
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
     crate::sim::arena_fixture::flat_arena(&mut sim, rules);
-    sim.intern_rule_type_ids(rules);
-    sim.resolve_type_handles(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
     // Each House keeps a building, so the skirmish has no winner.
     sim.spawn_object("NAPOWR", "Russians", 3, 3, 0, rules)
         .unwrap();
@@ -45,7 +48,7 @@ fn largest_turn_in_a_frame(patch: &str) -> Option<i32> {
     let gi = sim
         .spawn_object("E1", "Americans", 21, 18, 0, rules)
         .unwrap();
-    sim.resolve_type_handles(rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
 
     let facing = |sim: &Simulation| {
         let frame = sim.session().binary_frame();
@@ -66,7 +69,7 @@ fn largest_turn_in_a_frame(patch: &str) -> Option<i32> {
         sim.queue_command(CommandEnvelope::new(owner, sim.session().tick(), order));
         for frame in 0..800 {
             let before = facing(sim);
-            let due = sim.take_due_commands();
+            let due = take_due_commands(&sim.session, &mut sim.pending_commands);
             let result = sim.advance_tick(&due, Some(rules), None, None, 67);
             assert!(result.frame_committed, "{result:?}");
             let turned = i32::from(facing(sim).wrapping_sub(before) as i16).abs() / 256;
@@ -93,7 +96,7 @@ fn largest_turn_in_a_frame(patch: &str) -> Option<i32> {
         &|sim| {
             sim.entities()
                 .get(gi)
-                .is_some_and(|gi| gi.passenger_role.is_inside_transport())
+                .is_some_and(|gi| gi.passenger_role().is_inside_transport())
         },
     );
     run(&mut sim, move_to(8, 18), &landed);
@@ -102,7 +105,7 @@ fn largest_turn_in_a_frame(patch: &str) -> Option<i32> {
         Command::UnloadPassengers { transport_id: hawk },
         &|sim| {
             let entity = sim.entities().get(hawk).unwrap();
-            entity.passenger_role.passenger_count() == 0
+            entity.passenger_role().passenger_count() == 0
                 && entity.mission.current().known() == Some(MissionType::Guard)
         },
     );

@@ -7,6 +7,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::native_processing::RulesLayerStack;
 use crate::rules::superweapon_type::SuperWeaponKind;
 use crate::sim::command::Command;
+use crate::sim::world::intern_rule_type_ids;
 
 fn rules() -> RuleSet {
     let ini = crate::sim::arena_fixture::clear_ground_ini(
@@ -29,7 +30,8 @@ fn rules() -> RuleSet {
 
 fn click(sim: &mut Simulation, rules: &RuleSet, owner: InternedId, sw: InternedId) {
     let name = sim.interner.resolve(owner).to_owned();
-    sim.apply_command_with_overlays(
+    let _ = sim.apply_command_with_overlays(
+        crate::sim::command::CommandSender::Player(None),
         &name,
         &Command::LaunchSuperWeapon {
             sw_type_id: sw,
@@ -38,7 +40,7 @@ fn click(sim: &mut Simulation, rules: &RuleSet, owner: InternedId, sw: InternedI
         },
         rules,
         None,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
 }
 
@@ -62,12 +64,20 @@ fn a_firestorm_super_powers_the_walls_while_it_drains_and_hits_shorten_the_drain
             .radar_event()
     );
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x100715C0);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let owner = sim.interner.get("Americans").unwrap();
     for house in ["Americans", "Russians"] {
         let house = sim.interner.get(house).unwrap();
-        construct_house_supers(&mut sim, &rules, house, false);
+        construct_house_supers(
+            &mut sim.interner,
+            &mut sim.native_unique_ids,
+            &mut sim.super_weapons,
+            sim.session.binary_frame(),
+            &rules,
+            house,
+            false,
+        );
     }
     let sw = sim.interner.get("Fire").unwrap();
     sim.session.set_binary_frame_for_test(100);
@@ -84,7 +94,7 @@ fn a_firestorm_super_powers_the_walls_while_it_drains_and_hits_shorten_the_drain
         false
     ));
     sim.session.set_binary_frame_for_test(1000);
-    tick_house_superweapon_instances(&mut sim, &rules, owner);
+    tick_house_superweapon_instances(&mut sim, &rules, owner, &mut Default::default());
     assert_eq!(sim.super_weapons[&owner][&sw].charge_drain_state(), 1);
     let wall = sim
         .spawn_object("FSWALL", "Americans", 8, 8, 0, &rules)
@@ -94,6 +104,7 @@ fn a_firestorm_super_powers_the_walls_while_it_drains_and_hits_shorten_the_drain
             .entities
             .get(wall)
             .unwrap()
+            .seldom
             .ares
             .ares_firestorm_wall
             .frame()
@@ -116,7 +127,7 @@ fn a_firestorm_super_powers_the_walls_while_it_drains_and_hits_shorten_the_drain
             arg6: false,
         },
     );
-    sim.commit_direct_damage_receiver(&rules, None, hit, FrameEffects::default());
+    sim.commit_direct_damage_receiver(&rules, None, hit, &mut FrameEffects::default());
     assert_eq!(
         sim.substrate.entities.get(wall).unwrap().health.current(),
         500

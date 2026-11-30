@@ -7,6 +7,7 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::SuperWeaponType;
 use crate::sim::components::DriveCoord;
+use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
 use crate::sim::hunter_seeker::AttachedSuper;
 use crate::sim::intern::InternedId;
@@ -20,7 +21,7 @@ pub(super) fn launch(
     sw_type: InternedId,
     sw: &SuperWeaponType,
     registry: Option<&OverlayTypeRegistry>,
-    effects: FrameEffects<'_>,
+    effects: &mut FrameEffects<'_>,
 ) -> bool {
     let Some(settings) = sw.hunter_seeker.as_ref() else {
         return false;
@@ -43,8 +44,10 @@ pub(super) fn launch(
     };
     // Native house Building vector order, not an entity/category scan. Failed
     // placement does not spend MaxCount: only the callback's successes count.
+    // A copy, as the launch began: each hunter's constructor, Unlimbo and
+    // target acquisition run through the whole simulation, whose callbacks
+    // can change the House's Building vector while it is walked.
     let buildings = house.base_projection().buildings().to_vec();
-    let owner_name = sim.interner.resolve(owner).to_owned();
     let mut successes = 0_i32;
     for building in buildings {
         if settings.max_count >= 0 && successes >= settings.max_count {
@@ -63,7 +66,18 @@ pub(super) fn launch(
         let [at_x, at_y] = crate::sim::movement::ground_pose::object_center_xy(building);
         // FNPC56DC20: Foot, zone -1, Normal, 1x1, no occupancy/height/overlay
         // filter, bridge cells allowed. This owner supplies native frame order.
-        let Some((x, y)) = sim.nearby_passable_cell(
+        let Some((x, y)) = nearby_passable_cell(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.zone_grid.as_ref(),
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
             ((at_x / 256) as i16 as i32, (at_y / 256) as i16 as i32),
             NearbyArgs::plain(
                 PassabilityArgs {
@@ -77,19 +91,18 @@ pub(super) fn launch(
         ) else {
             continue;
         };
-        if (x, y) == (0, 0) || !super::targeting::on_map(sim, (x, y)) {
+        if (x, y) == (0, 0)
+            || !super::targeting::on_map(
+                sim.playfield_bounds(),
+                sim.resolved_terrain.as_ref(),
+                (x, y),
+            )
+        {
             continue;
         }
-        let Some(id) = sim.construct_resolved_object_limbo_at_height(
-            unit,
-            &owner_name,
-            x,
-            y,
-            64,
-            0,
-            rules,
-            effects,
-        ) else {
+        let Some(id) =
+            sim.construct_resolved_object_limbo_at_height(unit, owner, x, y, 64, 0, rules, effects)
+        else {
             continue;
         };
         sim.substrate
@@ -114,7 +127,7 @@ pub(super) fn launch(
             sim.discard_constructed_limbo(id, rules, effects);
             continue;
         }
-        sim.acquire_hunter_seeker_target(id, rules, registry, effects);
+        sim.acquire_hunter_seeker_target(id, rules, effects);
         // 100722F5 loads Area Guard (0xB); a non-harvester (UnitType+0xE0E,
         // `Harvester=`) switches to Attack at1007230C; vt+0x1E8 at10072323.
         let mission = if unit.harvester {

@@ -3,6 +3,8 @@ use crate::rules::jumpjet_params::JumpjetParams;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::locomotor::LocomotorState;
+use crate::sim::world::next_cell_object;
+use crate::sim::world::rng_state;
 use crate::util::fixed_math::SimFixed;
 
 /// An unmarked, grounded object out of Limbo at cell (4, 4).
@@ -20,7 +22,7 @@ fn actor(id: u64, category: EntityCategory, kind: LocomotorKind) -> GameEntity {
 fn fixture(category: EntityCategory, kind: LocomotorKind) -> Simulation {
     let mut sim = Simulation::new();
     sim.substrate.entities.insert(actor(1, category, kind));
-    sim.interner = crate::sim::intern::test_interner();
+    *sim.interner = crate::sim::intern::test_interner();
     sim
 }
 
@@ -57,7 +59,7 @@ fn tethered_infantry() -> Simulation {
                 message,
                 RadioPayload::default(),
                 crate::rules::ruleset::RuleSet::empty_for_test(),
-                crate::sim::world::FrameEffects::default()
+                &mut crate::sim::world::FrameEffects::default()
             ),
             RadioResponse::Roger
         );
@@ -76,14 +78,9 @@ fn tethered_infantry() -> Simulation {
 fn a_tethered_foot_marks_before_radio13_and_changes_its_list_after_the_receiver() {
     use crate::sim::radio::{self, RadioTestEvent};
     let mut sim = tethered_infantry();
-    let rng_before = sim.rng_state();
+    let rng_before = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
 
-    assert!(sim.foot_mark_put(
-        1,
-        crate::rules::ruleset::RuleSet::empty_for_test(),
-        None,
-        crate::sim::world::FrameEffects::default()
-    ));
+    assert!(sim.foot_mark_put(1, crate::rules::ruleset::RuleSet::empty_for_test(), None));
     assert_eq!(
         radio::take_test_trace(),
         vec![RadioTestEvent::ObjectMarkRefresh {
@@ -97,11 +94,10 @@ fn a_tethered_foot_marks_before_radio13_and_changes_its_list_after_the_receiver(
     assert!(sim.substrate.occupancy.contains_entity(4, 4, 1));
     assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(4, 4), 0x80);
 
-    assert!(sim.foot_mark_remove(
+    assert!(sim.foot_mark_remove_for_test(
         1,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        None,
-        crate::sim::world::FrameEffects::default()
+        None
     ));
     assert_eq!(
         radio::take_test_trace(),
@@ -123,10 +119,13 @@ fn a_tethered_foot_marks_before_radio13_and_changes_its_list_after_the_receiver(
     }));
     for (id, contact) in [(1, 2), (2, 1)] {
         let entity = sim.substrate.entities.get(id).unwrap();
-        assert_eq!(entity.radio_contacts.slot(0), Some(contact));
-        assert_eq!(entity.tether.partner(), Some(contact));
+        assert_eq!(entity.seldom.radio_contacts.slot(0), Some(contact));
+        assert_eq!(entity.seldom.tether.partner(), Some(contact));
     }
-    assert_eq!(sim.rng_state(), rng_before);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng_before
+    );
 }
 
 /// Foot4D3789 returns1 for Mark2 before the Object/Techno gate. In particular,
@@ -140,7 +139,7 @@ fn foot_mark_refresh_is_immediate_and_does_not_reenter_techno_mark() {
         actor.lifecycle.set_in_limbo_for_test(limbo);
         actor.lifecycle.set_cell_marked_for_test(marked);
         let before = serde_json::to_value(sim.substrate.entities.get(1).unwrap()).unwrap();
-        let rng_before = sim.rng_state();
+        let rng_before = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         assert!(crate::sim::world::Simulation::mark_entity_refresh(
             &sim.substrate,
             1
@@ -153,7 +152,7 @@ fn foot_mark_refresh_is_immediate_and_does_not_reenter_techno_mark() {
                 RadioMessage::AnimStop,
                 RadioPayload::default(),
                 crate::rules::ruleset::RuleSet::empty_for_test(),
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             ),
             RadioResponse::Roger
         );
@@ -164,7 +163,10 @@ fn foot_mark_refresh_is_immediate_and_does_not_reenter_techno_mark() {
         assert!(!sim.substrate.occupancy.contains_entity(4, 4, 1));
         assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(4, 4), 0x80);
         assert_eq!(radio::take_transmit_log().len(), 1);
-        assert_eq!(sim.rng_state(), rng_before);
+        assert_eq!(
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+            rng_before
+        );
     }
 }
 
@@ -174,11 +176,10 @@ fn foot_mark_refresh_is_immediate_and_does_not_reenter_techno_mark() {
 fn a_refused_mark_and_a_null_first_contact_do_not_emit_radio13() {
     use crate::sim::radio;
     let mut sim = tethered_infantry();
-    assert!(!sim.foot_mark_remove(
+    assert!(!sim.foot_mark_remove_for_test(
         1,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        None,
-        crate::sim::world::FrameEffects::default()
+        None
     ));
     sim.substrate
         .entities
@@ -186,25 +187,15 @@ fn a_refused_mark_and_a_null_first_contact_do_not_emit_radio13() {
         .unwrap()
         .lifecycle
         .set_in_limbo_for_test(true);
-    assert!(!sim.foot_mark_put(
-        1,
-        crate::rules::ruleset::RuleSet::empty_for_test(),
-        None,
-        crate::sim::world::FrameEffects::default()
-    ));
+    assert!(!sim.foot_mark_put(1, crate::rules::ruleset::RuleSet::empty_for_test(), None));
     assert!(radio::take_transmit_log().is_empty());
 
     let actor = sim.substrate.entities.get_mut(1).unwrap();
     actor.lifecycle.set_in_limbo_for_test(false);
-    actor.radio_contacts.set_capacity(2);
-    assert_eq!(actor.radio_contacts.remove(2), Some(0));
-    actor.radio_contacts.set_slot(1, 2);
-    assert!(sim.foot_mark_put(
-        1,
-        crate::rules::ruleset::RuleSet::empty_for_test(),
-        None,
-        crate::sim::world::FrameEffects::default()
-    ));
+    actor.seldom.radio_contacts.set_capacity(2);
+    assert_eq!(actor.seldom.radio_contacts.remove(2), Some(0));
+    actor.seldom.radio_contacts.set_slot(1, 2);
+    assert!(sim.foot_mark_put(1, crate::rules::ruleset::RuleSet::empty_for_test(), None));
     assert!(radio::take_transmit_log().is_empty());
     assert!(radio::take_test_trace().is_empty());
     assert_eq!(
@@ -212,6 +203,7 @@ fn a_refused_mark_and_a_null_first_contact_do_not_emit_radio13() {
             .entities
             .get(1)
             .unwrap()
+            .seldom
             .radio_contacts
             .slot(1),
         Some(2)
@@ -253,36 +245,21 @@ fn mark_writes_the_unit_and_aircraft_raw_bits_and_never_an_infantrymans() {
         (EntityCategory::Infantry, LocomotorKind::Walk, 0x00),
     ] {
         let mut sim = fixture(category, kind);
-        sim.foot_mark_put(
-            1,
-            crate::rules::ruleset::RuleSet::empty_for_test(),
-            None,
-            crate::sim::world::FrameEffects::default(),
-        );
+        sim.foot_mark_put(1, crate::rules::ruleset::RuleSet::empty_for_test(), None);
         assert!(sim.substrate.occupancy.contains_entity(4, 4, 1));
         assert_eq!(
             sim.substrate.raw_cell_occupation.ground_bits(4, 4),
             expected_bits,
             "{category:?}"
         );
-        sim.foot_mark_put(
-            1,
-            crate::rules::ruleset::RuleSet::empty_for_test(),
-            None,
-            crate::sim::world::FrameEffects::default(),
-        );
+        sim.foot_mark_put(1, crate::rules::ruleset::RuleSet::empty_for_test(), None);
         assert_eq!(
             sim.substrate
                 .occupancy
                 .count_on_layer(4, 4, MovementLayer::Ground),
             1
         );
-        sim.foot_mark_remove(
-            1,
-            crate::rules::ruleset::RuleSet::empty_for_test(),
-            None,
-            crate::sim::world::FrameEffects::default(),
-        );
+        sim.foot_mark_remove_for_test(1, crate::rules::ruleset::RuleSet::empty_for_test(), None);
         assert!(!sim.substrate.occupancy.contains_entity(4, 4, 1));
         assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(4, 4), 0);
         assert!(
@@ -308,12 +285,7 @@ fn an_airborne_fly_object_is_marked_without_joining_its_cell() {
         .unwrap()
         .position
         .set_exact_z_leptons_for_test(Some(600));
-    assert!(sim.foot_mark_put(
-        1,
-        crate::rules::ruleset::RuleSet::empty_for_test(),
-        None,
-        crate::sim::world::FrameEffects::default()
-    ));
+    assert!(sim.foot_mark_put(1, crate::rules::ruleset::RuleSet::empty_for_test(), None));
     assert!(
         sim.substrate
             .entities
@@ -324,11 +296,10 @@ fn an_airborne_fly_object_is_marked_without_joining_its_cell() {
     );
     assert!(!sim.substrate.occupancy.contains_entity(4, 4, 1));
     assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(4, 4), 0);
-    assert!(sim.foot_mark_remove(
+    assert!(sim.foot_mark_remove_for_test(
         1,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        None,
-        crate::sim::world::FrameEffects::default()
+        None
     ));
     assert!(
         !sim.substrate
@@ -349,7 +320,7 @@ fn an_airborne_fly_object_is_marked_without_joining_its_cell() {
 fn a_cruising_jumpjet_clears_the_deck_bit_on_remove_and_joins_nothing_on_put() {
     let mut sim = cruising_jumpjet();
     // Level-0 ground under the owner for the receiver's height test.
-    sim.path_grid = Some(std::sync::Arc::new(crate::sim::pathfinding::PathGrid::new(
+    *sim.path_grid = Some(std::sync::Arc::new(crate::sim::pathfinding::PathGrid::new(
         8, 8,
     )));
     sim.substrate
@@ -360,21 +331,15 @@ fn a_cruising_jumpjet_clears_the_deck_bit_on_remove_and_joins_nothing_on_put() {
         .set_cell_marked_for_test(true);
     sim.substrate.raw_cell_occupation.mark_ground(4, 4, 0x20);
     sim.substrate.raw_cell_occupation.mark_deck(4, 4, 0x20);
-    assert!(sim.foot_mark_remove(
+    assert!(sim.foot_mark_remove_for_test(
         1,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        None,
-        crate::sim::world::FrameEffects::default()
+        None
     ));
     assert_eq!(sim.substrate.raw_cell_occupation.deck_bits(4, 4), 0);
     assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(4, 4), 0x20);
 
-    assert!(sim.foot_mark_put(
-        1,
-        crate::rules::ruleset::RuleSet::empty_for_test(),
-        None,
-        crate::sim::world::FrameEffects::default()
-    ));
+    assert!(sim.foot_mark_put(1, crate::rules::ruleset::RuleSet::empty_for_test(), None));
     assert!(
         sim.substrate
             .entities
@@ -398,12 +363,7 @@ fn a_limbo_object_is_refused() {
         .unwrap()
         .lifecycle
         .set_in_limbo_for_test(true);
-    assert!(!sim.foot_mark_put(
-        1,
-        crate::rules::ruleset::RuleSet::empty_for_test(),
-        None,
-        crate::sim::world::FrameEffects::default()
-    ));
+    assert!(!sim.foot_mark_put(1, crate::rules::ruleset::RuleSet::empty_for_test(), None));
     assert!(
         !sim.substrate
             .entities
@@ -425,14 +385,9 @@ fn a_location_outside_the_map_is_marked_without_a_cell() {
             (0..4).map(move |x| crate::sim::world::common_raw_test_terrain_cell(x, y, 0, false))
         })
         .collect();
-    sim.resolved_terrain =
+    *sim.resolved_terrain =
         Some(crate::map::resolved_terrain::ResolvedTerrainGrid::from_cells(4, 4, cells));
-    assert!(sim.foot_mark_put(
-        1,
-        crate::rules::ruleset::RuleSet::empty_for_test(),
-        None,
-        crate::sim::world::FrameEffects::default()
-    ));
+    assert!(sim.foot_mark_put(1, crate::rules::ruleset::RuleSet::empty_for_test(), None));
     assert!(
         sim.substrate
             .entities
@@ -471,17 +426,11 @@ fn put_receiver_observes_mark_and_link_before_raw_and_can_change_live_enable() {
                 .unwrap()
                 .set_foot_occupation_enabled(false);
         },
-        crate::sim::world::FrameEffects::default(),
     );
     assert!(called);
     assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(4, 4), 0);
     assert!(sim.substrate.occupancy.contains_entity(4, 4, 1));
-    sim.foot_mark_remove(
-        1,
-        crate::rules::ruleset::RuleSet::empty_for_test(),
-        None,
-        crate::sim::world::FrameEffects::default(),
-    );
+    sim.foot_mark_remove_for_test(1, crate::rules::ruleset::RuleSet::empty_for_test(), None);
     assert!(!sim.substrate.occupancy.contains_entity(4, 4, 1));
 }
 
@@ -498,15 +447,20 @@ fn a_list_walk_passes_through_a_listed_landed_jumpjet() {
             .insert(actor(id, EntityCategory::Unit, kind));
     }
     for id in 1..=3 {
-        assert!(sim.foot_mark_put(
-            id,
-            crate::rules::ruleset::RuleSet::empty_for_test(),
-            None,
-            crate::sim::world::FrameEffects::default()
-        ));
+        assert!(sim.foot_mark_put(id, crate::rules::ruleset::RuleSet::empty_for_test(), None));
     }
     assert!(sim.substrate.occupancy.contains_entity(4, 4, 2));
-    let next = |sim: &Simulation, id| sim.next_cell_object(CellObjectMember::Entity(id));
+    let next = |sim: &Simulation, id| {
+        next_cell_object(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            CellObjectMember::Entity(id),
+        )
+    };
     assert_eq!(next(&sim, 3), Some(CellObjectMember::Entity(2)));
     assert_eq!(next(&sim, 2), Some(CellObjectMember::Entity(1)));
 }
@@ -516,12 +470,51 @@ fn a_list_walk_passes_through_a_listed_landed_jumpjet() {
 #[test]
 fn a_listed_landed_jumpjet_units_mark_writes_its_vehicle_bit() {
     let mut sim = fixture(EntityCategory::Unit, LocomotorKind::Jumpjet);
-    assert!(sim.foot_mark_put(
-        1,
-        crate::rules::ruleset::RuleSet::empty_for_test(),
-        None,
-        crate::sim::world::FrameEffects::default()
-    ));
+    assert!(sim.foot_mark_put(1, crate::rules::ruleset::RuleSet::empty_for_test(), None));
     assert!(sim.substrate.occupancy.contains_entity(4, 4, 1));
     assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(4, 4), 0x20);
+}
+
+/// `foot_mark_query_scope` drops the Foot's mark, asks the entry question with
+/// it dropped, and puts it back (`4B345B..4B34D1`). The body sees the Cell
+/// without the Foot, the scope answers what the body answers, and the world it
+/// leaves is the one it found: the list entry, the raw bits and the mark flag
+/// all come back.
+#[test]
+fn the_query_scope_puts_back_the_mark_it_dropped() {
+    let mut sim = fixture(EntityCategory::Unit, LocomotorKind::Drive);
+    let rules = crate::rules::ruleset::RuleSet::empty_for_test();
+    assert!(sim.foot_mark_put(1, &rules, None));
+    let listed = sim.substrate.occupancy.contains_entity(4, 4, 1);
+    let bits = sim.substrate.raw_cell_occupation.ground_bits(4, 4);
+    assert!(listed && bits != 0);
+    let before = sim.state_hash();
+    let answer = sim.foot_mark_query_scope(1, &rules, None, |sim| {
+        sim.substrate.occupancy.contains_entity(4, 4, 1)
+    });
+    assert!(!answer, "the body asks with the mark dropped");
+    assert_eq!(
+        sim.state_hash(),
+        before,
+        "the scope leaves the marked world as it found it"
+    );
+    assert!(sim.substrate.occupancy.contains_entity(4, 4, 1));
+    assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(4, 4), bits);
+}
+
+/// An object whose Mark(UP) the lifecycle refuses runs the body without a
+/// mark to put back, so the scope is the body.
+#[test]
+fn the_query_scope_of_an_unmarkable_object_is_the_body() {
+    let mut sim = fixture(EntityCategory::Unit, LocomotorKind::Drive);
+    let rules = crate::rules::ruleset::RuleSet::empty_for_test();
+    sim.substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .lifecycle
+        .set_in_limbo_for_test(true);
+    let answer = sim.foot_mark_query_scope(1, &rules, None, |_sim| 3u8);
+    assert_eq!(answer, 3);
+    assert!(!sim.substrate.occupancy.contains_entity(4, 4, 1));
 }

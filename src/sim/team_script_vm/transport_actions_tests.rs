@@ -5,12 +5,17 @@
 
 use super::*;
 use crate::rules::ini_parser::IniFile;
+use crate::rules::rule_policy::RulePolicy;
 use crate::rules::team_ai_ini::TeamAiIniRegistry;
 use crate::sim::house_state::HouseState;
 use crate::sim::passenger::PassengerRole;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::team_script_vm::{TeamScriptMember, member_type_identity};
+use crate::sim::trigger_runtime::classify_map_triggers;
+use crate::sim::trigger_runtime::initialize_trigger_definitions;
+use crate::sim::trigger_runtime::install_team_ai_registry;
 use crate::sim::world::ConcealOutcome;
+use crate::sim::world::intern_rule_type_ids;
 
 /// SOV02 discovery enables the stock Battle Fortress teams. Their first
 /// Script34 must finish before Load14 can board their infantry. The arena
@@ -40,15 +45,16 @@ fn sov02_discovered_battle_fortresses_focus_then_load_after_reload() {
         )
         .unwrap()
         .into_parts();
-    let registry = TeamAiIniRegistry::load_retail(&assets, &map.ini, false).unwrap();
+    let registry =
+        TeamAiIniRegistry::load_retail(&assets, &map.ini, RulePolicy::stock_campaign()).unwrap();
     let roster =
         crate::map::houses::parse_house_roster(&map.ini, &rules.color_schemes, Some(&rules));
     let mut sim = Simulation::with_seed(0x6E9ACF);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.session
-        .initialize_campaign_startup(1, 2, None, 0, CampaignCarryOver::CLEARED)
+        .initialize_campaign_startup(1, 2, None, 0, CampaignCarryOver::CLEARED, None)
         .unwrap();
     crate::sim::scenario_bootstrap::initialize_map_roster_houses(
         &mut sim,
@@ -61,8 +67,22 @@ fn sov02_discovered_battle_fortresses_focus_then_load_after_reload() {
         &mut sim.houses,
         &map.ini,
     );
-    sim.install_team_ai_registry(&registry, &rules);
-    sim.initialize_trigger_definitions(&map, &registry, None, None, None);
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &registry,
+        &rules,
+    );
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
+        &map,
+        &registry,
+        None,
+        None,
+        None,
+    );
     let mut placements: Vec<_> = map
         .entities
         .iter()
@@ -78,7 +98,14 @@ fn sov02_discovered_battle_fortresses_focus_then_load_after_reload() {
         entity.cell_y = 10 + (index / 2) as u16;
     }
     assert_eq!(sim.spawn_from_map(&placements, Some(&rules)), 4);
-    sim.classify_map_triggers(&rules);
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        &rules,
+    );
     sim.session.publish_started();
     let members: Vec<_> = sim
         .entities()
@@ -88,7 +115,7 @@ fn sov02_discovered_battle_fortresses_focus_then_load_after_reload() {
     assert!(sim.discover_techno(
         members[0],
         sim.session.current_house().unwrap(),
-        UninitContext::with_rules(&rules),
+        UninitContext::new(&rules),
     ));
     let types = ["098F40EC", "0990A93C"].map(|name| sim.interner.get(name).unwrap());
     let mut cameras = Vec::new();
@@ -97,10 +124,9 @@ fn sov02_discovered_battle_fortresses_focus_then_load_after_reload() {
             .advance_app_frame(
                 &[],
                 &rules,
-                None,
                 67,
                 TickLane::Ordinary,
-                FrameEffects::default(),
+                &mut FrameEffects::default(),
             )
             .unwrap();
         cameras.extend(output.trigger_effects.into_iter().filter(|effect| {
@@ -148,10 +174,9 @@ fn sov02_discovered_battle_fortresses_focus_then_load_after_reload() {
             .advance_app_frame(
                 &[],
                 &rules,
-                None,
                 67,
                 TickLane::Ordinary,
-                FrameEffects::default(),
+                &mut FrameEffects::default(),
             )
             .unwrap();
         assert!(
@@ -183,14 +208,14 @@ fn sov02_discovered_battle_fortresses_focus_then_load_after_reload() {
             sim.entities()
                 .get(transport)
                 .unwrap()
-                .passenger_role
+                .passenger_role()
                 .cargo()
                 .unwrap()
                 .passengers()
                 .len(),
             1
         );
-        sim.destroy_team(team, &rules, FrameEffects::default());
+        sim.destroy_team(team, &rules, &mut FrameEffects::default());
         assert!(sim.team_script_vm.team(team).is_none());
         assert!(
             sim.entities()
@@ -267,10 +292,20 @@ impl Fixture {
              [TaskForces]\n0=CARRY_TF\n[CARRY_TF]\n0=1,APC\n1=2,E1\n",
             if returns { "yes" } else { "no" },
         ));
-        let registry = TeamAiIniRegistry::from_sources(&aimd, &IniFile::from_str(""), true);
-        sim.intern_rule_type_ids(&rules);
+        let registry = TeamAiIniRegistry::from_sources(
+            &aimd,
+            &IniFile::from_str(""),
+            RulePolicy::stock_multiplayer(),
+        );
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
-        sim.install_team_ai_registry(&registry, &rules);
+        install_team_ai_registry(
+            &mut sim.interner,
+            &mut sim.team_script_vm,
+            &mut sim.trigger_runtime,
+            &registry,
+            &rules,
+        );
         Self {
             sim,
             rules,
@@ -309,13 +344,12 @@ impl Fixture {
             .map(|index| {
                 let passenger = self.spawn("E1", 2 + index as u16, 2);
                 assert_eq!(
-                    self.sim
-                        .techno_limbo_with_rules(passenger, &self.rules, None),
+                    self.sim.techno_limbo_with_rules(passenger, &self.rules),
                     ConcealOutcome::Concealed
                 );
                 let entity = self.sim.substrate.entities.get_mut(transport).unwrap();
                 entity
-                    .passenger_role
+                    .passenger_role_mut_for_test()
                     .cargo_mut()
                     .expect("transport cargo")
                     .board_forced_chain(&[(passenger, 1.0)]);
@@ -324,7 +358,7 @@ impl Fixture {
                     .entities
                     .get_mut(passenger)
                     .unwrap()
-                    .passenger_role = PassengerRole::inside_for_test(transport, false);
+                    .set_passenger_role_for_test(PassengerRole::inside_for_test(transport, false));
                 passenger
             })
             .collect()
@@ -364,7 +398,13 @@ impl Fixture {
     /// `id`'s first radio contact, which an infantryman's Enter destination
     /// setter HELLOs (`0x0051ACD4`).
     fn contact(&self, id: u64) -> Option<u64> {
-        self.sim.substrate.entities.get(id)?.radio_contacts.slot(0)
+        self.sim
+            .substrate
+            .entities
+            .get(id)?
+            .seldom
+            .radio_contacts
+            .slot(0)
     }
 
     fn cargo(&self, transport: u64) -> Vec<u64> {
@@ -372,7 +412,7 @@ impl Fixture {
             .substrate
             .entities
             .get(transport)
-            .and_then(|entity| entity.passenger_role.cargo())
+            .and_then(|entity| entity.passenger_role().cargo())
             .map(|cargo| cargo.passengers().to_vec())
             .unwrap_or_default()
     }
@@ -407,7 +447,18 @@ fn the_passengers_are_sent_aboard_one_per_update_and_leave_the_team() {
     let first = f.spawn("E1", 12, 10);
     let second = f.spawn("E1", 12, 12);
     assert!(crate::sim::passenger::can_enter_transport(
-        &f.sim, &f.rules, first, apc,
+        f.sim.playfield_bounds(),
+        &f.sim.substrate.occupancy,
+        &f.sim.substrate.entities,
+        &f.sim.interner,
+        &f.sim.type_tech_levels,
+        &f.sim.house_alliances,
+        &f.sim.houses,
+        f.sim.resolved_terrain.as_ref(),
+        &f.sim.ares_tunnels,
+        &f.rules,
+        first,
+        apc,
     ));
     let team = f.team(&[apc, first, second]);
     assert_eq!(f.members(team), [apc, first, second]);
@@ -469,11 +520,21 @@ fn retail_team_ai() -> Option<(RuleSet, Simulation)> {
     use crate::rules::retail_ini_fixture::retail_ini;
     let rules = crate::rules::retail_ini_fixture::retail_unlayered_rules()?;
     let aimd = retail_ini("aimd.ini").expect("retail AIMD");
-    let registry = TeamAiIniRegistry::from_sources(&aimd, &IniFile::from_str(""), true);
+    let registry = TeamAiIniRegistry::from_sources(
+        &aimd,
+        &IniFile::from_str(""),
+        RulePolicy::stock_multiplayer(),
+    );
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
-    sim.install_team_ai_registry(&registry, &rules);
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &registry,
+        &rules,
+    );
     Some((rules, sim))
 }
 
@@ -760,10 +821,20 @@ impl OracleTeam {
              [TaskForces]\n0=ROW_TF\n[ROW_TF]\n{entries}",
             if returns { "yes" } else { "no" },
         ));
-        let registry = TeamAiIniRegistry::from_sources(&aimd, &IniFile::from_str(""), true);
-        sim.intern_rule_type_ids(&rules);
+        let registry = TeamAiIniRegistry::from_sources(
+            &aimd,
+            &IniFile::from_str(""),
+            RulePolicy::stock_multiplayer(),
+        );
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
-        sim.install_team_ai_registry(&registry, &rules);
+        install_team_ai_registry(
+            &mut sim.interner,
+            &mut sim.team_script_vm,
+            &mut sim.trigger_runtime,
+            &registry,
+            &rules,
+        );
         let deploy = action == 9;
         let place = |sim: &mut Simulation, name: &str, slot: u16, [x, y, z]: [i32; 3]| {
             let (rx, ry) = if deploy {
@@ -838,7 +909,7 @@ impl OracleTeam {
                 );
                 cargo.set_passengers_for_test(vec![u64::MAX; count]);
                 cargo.set_passenger_sizes_for_test(vec![1.0; count]);
-                entity.passenger_role = PassengerRole::transport(cargo);
+                entity.set_passenger_role_for_test(PassengerRole::transport(cargo));
             }
             entity
                 .navigation
@@ -847,7 +918,7 @@ impl OracleTeam {
                 .mission
                 .set_current_for_test(MissionId::from_raw(int(&member["mission"])), 0);
             if flag(&member["radio"]) {
-                entity.radio_contacts.insert(zone);
+                entity.seldom.radio_contacts.insert(zone);
             }
             entity.set_archive_target(flag(&member["archive"]).then_some(ORACLE_ARCHIVE));
             entity
@@ -964,13 +1035,14 @@ impl OracleTeam {
                 && sent_to_member;
             assert!(
                 entity
+                    .seldom
                     .radio_contacts
                     .iter_live()
                     .all(|contact| contact == self.zone),
                 "{at}: the zone's infantryman is the only contact"
             );
             assert_eq!(
-                entity.radio_contacts.contains(self.zone),
+                entity.seldom.radio_contacts.contains(self.zone),
                 had_contact && !breaks,
                 "{at}: contact with the zone"
             );
@@ -979,7 +1051,7 @@ impl OracleTeam {
             // left; movement and boarding integration is covered by
             // transport_unload.
             let pending_entry = if member["class"] == "unit"
-                && entity.radio_contacts.is_empty()
+                && entity.seldom.radio_contacts.is_empty()
                 && mission[index] == Some(MissionType::Enter as i32)
             {
                 destination[index]
@@ -1065,8 +1137,7 @@ fn load_onto_transport_matches_the_original() {
         team.sim.team_action_load_onto_transport(
             team.team,
             &team.rules,
-            None,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         );
         team.check(row, case, true);
     }
@@ -1099,8 +1170,7 @@ fn unload_matches_the_original() {
             team.team,
             int(&row["argument"]),
             &team.rules,
-            None,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         );
         team.check(row, case, false);
     }
@@ -1118,7 +1188,7 @@ fn deploy_matches_the_original() {
     for (case, row) in oracle_rows("deploy").iter().enumerate() {
         let mut team = OracleTeam::new(row, 9);
         team.sim
-            .team_action_deploy(team.team, &team.rules, None, FrameEffects::default());
+            .team_action_deploy(team.team, &team.rules, None, &mut FrameEffects::default());
         team.check(row, case, false);
         let owner = team.sim.interner.get("Russians");
         for event in row["events"].as_array().unwrap() {

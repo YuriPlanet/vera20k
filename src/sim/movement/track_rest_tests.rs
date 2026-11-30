@@ -1,8 +1,10 @@
 //! Connected Drive and Ship rest-speed regressions, native Process4B0828 and
 //! Stop4AFE00, and their Ship twins Process69FEF0 and Stop69F510.
 use crate::rules::retail_ini_fixture::retail_battle_rules_for_map;
+use crate::sim::movement::navcom::locomotor_stop_moving;
 use crate::sim::movement::track_process::TrackFamily;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::retain_process_state_for_load;
 use crate::util::fixed_math::{SIM_ZERO, SimFixed};
 use crate::util::native_x87::NativeF64Bits;
 
@@ -41,8 +43,33 @@ fn drive_stop_retains_speed_until_an_eligible_process_rest_tail() {
             .is_empty()
     );
     let rng = rng_streams(&sim);
-    sim.locomotor_stop_moving(id, &rules, None, FrameEffects::default())
-        .unwrap();
+    locomotor_stop_moving(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &mut sim.scenario_rng,
+        &sim.fog,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        sim.overlay_grid.as_ref(),
+        &sim.ares_firestorm,
+        &sim.trigger_runtime,
+        id,
+        &rules,
+    )
+    .unwrap();
     assert_eq!(
         sim.substrate
             .entities
@@ -101,8 +128,33 @@ fn ship_rules() -> crate::rules::ruleset::RuleSet {
 fn ship_stop_retains_speed_until_the_process_rest_tail() {
     let rules = ship_rules();
     let (mut sim, id) = rolling_ship(&rules, None);
-    sim.locomotor_stop_moving(id, &rules, None, FrameEffects::default())
-        .unwrap();
+    locomotor_stop_moving(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &mut sim.scenario_rng,
+        &sim.fog,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        sim.overlay_grid.as_ref(),
+        &sim.ares_firestorm,
+        &sim.trigger_runtime,
+        id,
+        &rules,
+    )
+    .unwrap();
     let speed = |sim: &crate::sim::world::Simulation| {
         let entity = sim.substrate.entities.get(id).unwrap();
         entity.foot_speed.applied_fraction()
@@ -120,8 +172,33 @@ fn a_ship_halted_mid_track_rests_when_its_head_is_gone() {
     let rules = ship_rules();
     let head = crate::sim::components::DriveCoord::cell(11, 10, 0);
     let (mut sim, id) = rolling_ship(&rules, Some(head));
-    sim.locomotor_stop_moving(id, &rules, None, FrameEffects::default())
-        .unwrap();
+    locomotor_stop_moving(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &mut sim.scenario_rng,
+        &sim.fog,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        sim.overlay_grid.as_ref(),
+        &sim.ares_firestorm,
+        &sim.trigger_runtime,
+        id,
+        &rules,
+    )
+    .unwrap();
     let entity = sim.substrate.entities.get_mut(id).unwrap();
     let loco = entity.locomotor.as_mut().unwrap();
     assert!(loco.store_track_head(TrackFamily::Ship, None));
@@ -260,8 +337,33 @@ fn drive_stop_rest_and_immediate_reorder_match_native_departure_frames() {
             Some(crate::sim::components::DriveCoord::cell(11, 10, 0)),
         );
         let rng = rng_streams(&sim);
-        sim.locomotor_stop_moving(id, &rules, None, FrameEffects::default())
-            .unwrap();
+        locomotor_stop_moving(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            &sim.trigger_runtime,
+            id,
+            &rules,
+        )
+        .unwrap();
         if row["rest"] == true {
             sim.process_ground_locomotor_stats_for_test(id, Some(&rules), None)
                 .unwrap();
@@ -270,8 +372,7 @@ fn drive_stop_rest_and_immediate_reorder_match_native_departure_frames() {
             id,
             Some(NavTargetRef::cell(11, 10)),
             &rules,
-            None,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         )
         .unwrap();
         sim.substrate
@@ -331,8 +432,33 @@ fn native_stop_and_null_destination_histories_preserve_frame_order() {
             .store_track_destination(TrackFamily::Drive, Some(DriveCoord::cell(11, 10, 0)));
         let rng = rng_streams(&sim);
         if row["input"]["stop"] == "locomotor" {
-            sim.locomotor_stop_moving(id, &rules, None, FrameEffects::default())
-                .unwrap();
+            locomotor_stop_moving(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &mut sim.scenario_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.zone_grid.as_ref(),
+                &sim.path_grid,
+                &sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+                &sim.trigger_runtime,
+                id,
+                &rules,
+            )
+            .unwrap();
         } else {
             sim.substrate
                 .entities
@@ -340,9 +466,9 @@ fn native_stop_and_null_destination_histories_preserve_frame_order() {
                 .unwrap()
                 .navigation
                 .set_nav_com_for_test(Some(NavTargetRef::cell(11, 10)));
-            sim.assign_destination_represented(id, None, &rules, None, FrameEffects::default())
+            sim.assign_destination_represented(id, None, &rules, &mut FrameEffects::default())
                 .unwrap();
-            sim.complete_pending_order(id, &rules, None, FrameEffects::default());
+            sim.complete_pending_order(id, &rules, &mut FrameEffects::default());
         }
         for state in row["states"].as_array().unwrap().iter().skip(1) {
             match state["stage"].as_str().unwrap() {
@@ -356,8 +482,7 @@ fn native_stop_and_null_destination_histories_preserve_frame_order() {
                         id,
                         Some(NavTargetRef::cell(11, 10)),
                         &rules,
-                        None,
-                        FrameEffects::default(),
+                        &mut FrameEffects::default(),
                     )
                     .unwrap();
                     sim.substrate
@@ -401,7 +526,7 @@ fn a_callback_destination_is_published_before_the_drive_rest_decision() {
         .navigation
         .set_nav_com_for_test(Some(NavTargetRef::cell(11, 10)));
     entity.navigation.owe_destination_setter();
-    sim.track_process_rest_tail(id, &rules, None, FrameEffects::default());
+    sim.track_process_rest_tail(id, &rules, &mut FrameEffects::default());
     let entity = sim.substrate.entities.get(id).unwrap();
     assert!(
         entity
@@ -426,18 +551,50 @@ fn drive_stop_rest_and_departure_survive_production_snapshot_restore() {
     for wait in [false, true] {
         let (mut original, id) = scene(&rules);
         original.substrate.entities.get_mut(id).unwrap().body_facing = FacingClass::new(0x4000, 5);
-        original.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+        *original.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
         original
             .restore_map_authority_after_snapshot_load(&rules, &overlays, None)
             .unwrap();
         // Native load resets Scenario from Seed0; compare that documented cursor.
-        original.scenario_rng = crate::sim::rng::SimRng::new(0);
-        original
-            .locomotor_stop_moving(id, &rules, None, FrameEffects::default())
-            .unwrap();
+        *original.scenario_rng = crate::sim::rng::SimRng::new(0);
+        locomotor_stop_moving(
+            original.playfield_bounds(),
+            original.playfield_size_height(),
+            original.object_placement_scope_depth(),
+            &mut original.substrate,
+            &mut original.interner,
+            &original.terrain_objects,
+            &original.session,
+            &original.debug_tools,
+            &mut original.scenario_rng,
+            &original.fog,
+            &original.house_alliances,
+            &mut original.lifecycle_test_events,
+            &mut original.sound_events,
+            &original.team_script_vm,
+            &original.houses,
+            original.zone_grid.as_ref(),
+            &original.path_grid,
+            &original.resolved_terrain,
+            &original.shared_cell_dummy,
+            original.overlay_grid.as_ref(),
+            &original.ares_firestorm,
+            &original.trigger_runtime,
+            id,
+            &rules,
+        )
+        .unwrap();
         let bytes = GameSnapshot::save(&original, 0, 0, "drive-rest", 0);
         let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-        restored.retain_process_state_for_load(SnapshotProcessState::Live(&original));
+        retain_process_state_for_load(
+            &mut restored.substrate.raw_cell_occupation,
+            &mut restored.session,
+            &mut restored.main_rng,
+            &mut restored.mapgen_rng,
+            &mut restored.resolved_terrain,
+            &mut restored.shared_cell_dummy,
+            SnapshotProcessState::Live(&original),
+        );
         restored.restore_after_snapshot_load().unwrap();
         restored.rebuild_caches_after_load(
             original.resolved_terrain.as_ref().unwrap().clone(),
@@ -458,8 +615,7 @@ fn drive_stop_rest_and_departure_survive_production_snapshot_restore() {
                 id,
                 Some(NavTargetRef::cell(11, 10)),
                 &rules,
-                None,
-                FrameEffects::default(),
+                &mut FrameEffects::default(),
             )
             .unwrap();
             sim.substrate

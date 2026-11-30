@@ -14,9 +14,11 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{TargetKind, veterancy};
 use crate::sim::components::NavTargetRef;
 use crate::sim::mission::authority::LiveReadyInputProvider;
+use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::ScatterFlags;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::world::owner_is_human;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// `FootClass::Mission_Capture @ 0x004D4B20`. The MissionClass dispatcher
@@ -41,7 +43,7 @@ pub(crate) fn mission_capture(
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
     id: u64,
-    effects: FrameEffects<'_>,
+    effects: &mut FrameEffects<'_>,
 ) -> i32 {
     let Some(entity) = sim.substrate.entities.get(id) else {
         return 1;
@@ -73,7 +75,6 @@ pub(crate) fn mission_capture(
             id,
             Some(NavTargetRef::object(building)),
             rules,
-            registry,
             effects,
         );
     }
@@ -111,17 +112,23 @@ pub(crate) fn mission_capture(
 
     let hunts = sim.substrate.entities.get(id).is_some_and(|entity| {
         entity.attack_target.target().is_none()
-            && !sim.owner_is_human(entity.owner())
+            && !owner_is_human(&sim.session, &sim.houses, entity.owner())
             && !(entity.category() == EntityCategory::Infantry
                 && sim
                     .object_type(entity.type_ref(), rules)
                     .is_some_and(|object| object.occupier))
     });
     if hunts {
-        let _ = sim.assign_target_represented(id, None, rules, registry, effects);
+        let _ = sim.assign_target_represented(id, None, rules, effects);
         sim.assign_null_destination(id, rules, registry, effects);
         let now = sim.session.binary_frame();
-        let _ = sim.mission_queue_exact(
+        let _ = mission_queue_exact(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
             id,
             MissionId::from_known(MissionType::Hunt),
             0,

@@ -3,6 +3,9 @@
 //! receipts; additional radio/docking class branches remain required ports.
 use super::*;
 use crate::sim::components::FootPathQueue;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::movement::foot_speed::current_speed_for_test;
+use crate::sim::movement::infantry_scatter::infantry_destination_inputs_available;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::teleport_movement::{TeleportPhase, TeleportState};
 use crate::sim::movement::{DriveLocomotionRuntime, ShipLocomotionRuntime};
@@ -77,7 +80,9 @@ fn shared_null_destination_matches_original_gate_and_timer_boundaries() {
             );
         }
         if input["open_transport"] == true {
-            e.passenger_role = crate::sim::passenger::PassengerRole::inside_for_test(2, true);
+            e.set_passenger_role_for_test(crate::sim::passenger::PassengerRole::inside_for_test(
+                2, true,
+            ));
         }
         sim.substrate.entities.insert(e);
         if aircraft {
@@ -85,10 +90,10 @@ fn shared_null_destination_matches_original_gate_and_timer_boundaries() {
                 1,
                 &rules,
                 None,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             );
         } else {
-            sim.foot_null_destination(1, &rules, None, crate::sim::world::FrameEffects::default());
+            sim.foot_null_destination(1, &rules);
         }
         let e = sim.substrate.entities.get(1).unwrap();
         let (destination, head) = if input["family"] == "drive" {
@@ -221,7 +226,8 @@ fn actor(input: &Value) -> GameEntity {
         .set_nav_com_aux_for_test(Some(NavTargetRef::cell(0, 0)));
     e.navigation
         .set_nav_com_for_test((input["same_nav"] == true).then(|| NavTargetRef::cell(11, 10)));
-    e.setter_force_reassign
+    e.seldom
+        .setter_force_reassign
         .set_for_test(input["force_reassign"] == true);
     e.navigation.set_nav_queue_for_test(vec![
         NavTargetRef::cell(11, 10);
@@ -263,7 +269,7 @@ fn destination_fixture(
     let mut entity = actor(input);
     entity.lifecycle.set_in_limbo_for_test(false);
     let mut sim = crate::sim::world::Simulation::new();
-    sim.interner = crate::sim::intern::test_interner();
+    *sim.interner = crate::sim::intern::test_interner();
     sim.session.set_binary_frame_for_test(100);
     sim.install_resolved_terrain_for_new_map(terrain(input["bridge"] == true));
     sim.install_fixture_path_grid(Some(&crate::sim::pathfinding::PathGrid::new(32, 32)));
@@ -360,7 +366,7 @@ fn compare(e: &GameEntity, row: &Value) {
         ("retries", json!(p.retries_left())),
         (
             "force_reassign",
-            json!(u8::from(e.setter_force_reassign.is_raised())),
+            json!(u8::from(e.seldom.setter_force_reassign.is_raised())),
         ),
     ] {
         assert_eq!(actual, row[key], "{key}: {row}");
@@ -482,6 +488,7 @@ fn repeated_move_orders_sample_live_native_speed() {
                 rank => panic!("unexpected native rank {rank}"),
             }
             entity
+                .seldom
                 .setter_force_reassign
                 .set_for_test(step["forced"] == true);
             let retained_before =
@@ -518,7 +525,7 @@ fn repeated_move_orders_sample_live_native_speed() {
                     "head": [head.x, head.y, head.z],
                     "nav": nav,
                     "nav_queue": entity.navigation.nav_queue().len(),
-                    "force_reassign": u8::from(entity.setter_force_reassign.is_raised()),
+                    "force_reassign": u8::from(entity.seldom.setter_force_reassign.is_raised()),
                     "movement_timer": [
                         path.movement_timer().start_frame(), path.movement_timer().duration(),
                     ],
@@ -531,11 +538,17 @@ fn repeated_move_orders_sample_live_native_speed() {
             );
             let native_speed = step["current_speed"].as_i64().unwrap() as i32;
             assert_eq!(
-                sim.current_speed_for_test(1, &rules),
+                current_speed_for_test(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.houses,
+                    1,
+                    &rules
+                ),
                 native_speed,
                 "{step}"
             );
-            let speed = super::super::track_speed::advance(
+            let (speed, _) = super::super::track_speed::advance(
                 sim.substrate.entities.get_mut(1).unwrap(),
                 rules.object("MOVER"),
                 &rules,
@@ -698,7 +711,7 @@ fn unit_setters_clear_navqueue_like_the_original() {
                 1,
                 &rules,
                 None,
-                crate::sim::world::FrameEffects::default()
+                &mut crate::sim::world::FrameEffects::default()
             ));
         } else {
             assert!(sim.set_unit_destination(
@@ -706,7 +719,7 @@ fn unit_setters_clear_navqueue_like_the_original() {
                 NavTargetRef::cell(11, 10),
                 &rules,
                 input["flag"] != 0,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             ));
         }
         compare(sim.substrate.entities.get(1).unwrap(), &row);
@@ -1048,14 +1061,20 @@ fn noncell_foot_destinations_match_original_anytown_class_calls() {
             })
             .unwrap();
         let entry = &class["rng_at_entry"];
-        sim.main_rng = serde_json::from_value::<SimRng>(entry["main"].clone())
-            .unwrap()
-            .into();
-        sim.scenario_rng = serde_json::from_value::<SimRng>(entry["scenario"].clone()).unwrap();
-        sim.mapgen_rng = serde_json::from_value::<SimRng>(entry["mapgen"].clone()).unwrap();
+        *sim.main_rng = serde_json::from_value::<SimRng>(entry["main"].clone()).unwrap();
+        *sim.scenario_rng = serde_json::from_value::<SimRng>(entry["scenario"].clone()).unwrap();
+        *sim.mapgen_rng = serde_json::from_value::<SimRng>(entry["mapgen"].clone()).unwrap();
         let requested = NavTargetRef::Object { id: 2 };
         if family == "E1" {
-            assert!(sim.infantry_destination_inputs_available(
+            assert!(infantry_destination_inputs_available(
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
                 1,
                 requested,
                 &rules,
@@ -1068,7 +1087,7 @@ fn noncell_foot_destinations_match_original_anytown_class_calls() {
                 requested,
                 &rules,
                 true,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
         } else {
             sim.assign_infantry_destination(
@@ -1076,7 +1095,7 @@ fn noncell_foot_destinations_match_original_anytown_class_calls() {
                 requested,
                 &rules,
                 Some(&overlays),
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap()
         };

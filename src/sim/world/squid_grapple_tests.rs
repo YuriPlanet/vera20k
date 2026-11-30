@@ -6,10 +6,20 @@
 
 use super::{FrameEffects, Simulation, TickLane};
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::anim_absolute_coord;
+use crate::sim::anim_class::set_anim_owner_object;
 use crate::sim::combat::combat_weapon::WeaponSlot;
+use crate::sim::combat::parasite::parasite_can_infect;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags, TargetKind};
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::movement::ground_pose::position_world_coord;
+use crate::sim::world::command_schedule::queue_command;
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_rule_animation_lists;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
 use crate::util::fixed_math::SimFixed;
 
 struct Encounter {
@@ -85,9 +95,14 @@ impl Encounter {
                 }
             }
         }
-        sim.intern_rule_type_ids(&rules);
-        sim.resolve_type_handles(&rules);
-        sim.resolve_rule_animation_lists(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
+        resolve_rule_animation_lists(
+            &mut sim.interner,
+            &mut sim.bridge_explosions,
+            &mut sim.metallic_debris,
+            &rules,
+        );
         let mut actors = Vec::new();
         for (index, (name, owner, cell)) in [
             ("SQD", "Americans", (24, 24)),
@@ -98,7 +113,7 @@ impl Encounter {
         {
             let (rx, ry, facing) = if let Some(initial) = native {
                 let prior = &initial["actor_admissions"][index];
-                sim.native_unique_ids = Some(
+                *sim.native_unique_ids = Some(
                     crate::sim::native_identity::NativeUniqueIdCursor::test_at_current_value(
                         (prior["native_id"].as_i64().unwrap() as u32).wrapping_sub(1),
                     ),
@@ -159,14 +174,22 @@ impl Encounter {
                 .is_some()
         );
         if native.is_none() {
-            sim.queue_command(CommandEnvelope::new(
-                owner,
-                1,
-                Command::Attack {
-                    attacker_id: squid,
-                    target_id: ship,
-                },
-            ));
+            queue_command(
+                &sim.session,
+                &mut sim.pending_commands,
+                &sim.local_commands,
+                &sim.dispatch_reserved_slots,
+                &mut sim.frame_command_admissions,
+                *sim.replaying_recorded_commands,
+                CommandEnvelope::new(
+                    owner,
+                    1,
+                    Command::Attack {
+                        attacker_id: squid,
+                        target_id: ship,
+                    },
+                ),
+            );
         }
         Some(Self {
             rules,
@@ -180,16 +203,15 @@ impl Encounter {
     }
 
     fn step(&mut self) -> Vec<super::SimFireEvent> {
-        let commands = self.sim.take_due_commands();
+        let commands = take_due_commands(&self.sim.session, &mut self.sim.pending_commands);
         let output = self
             .sim
             .advance_app_frame(
                 &commands,
                 &self.rules,
-                None,
                 33,
                 TickLane::Ordinary,
-                FrameEffects::default(),
+                &mut FrameEffects::default(),
             )
             .expect("ordinary open-water Squid combat frame");
         assert!(output.tick.frame_committed);
@@ -292,7 +314,7 @@ impl Encounter {
                     source.parasite,
                     target.lifecycle,
                     target.parasite,
-                    self.sim.parasite_can_infect(self.squid, Some(self.ship), &self.rules),
+                    parasite_can_infect(&self.sim.substrate.entities, &self.sim.interner, self.sim.resolved_terrain.as_ref(), self.squid, Some(self.ship), &self.rules),
                     self.sim.resolved_terrain.as_ref().map(|terrain| terrain.projectile_water_set_base()),
                     self.sim.resolved_terrain.as_ref().and_then(|terrain| terrain.cell(target.position.rx(), target.position.ry())).map(|cell| cell.final_tile_index),
                 );
@@ -387,8 +409,12 @@ impl Encounter {
                 arg6: true,
             },
         );
-        self.sim
-            .commit_direct_damage_receiver(&self.rules, None, event, FrameEffects::default());
+        self.sim.commit_direct_damage_receiver(
+            &self.rules,
+            None,
+            event,
+            &mut FrameEffects::default(),
+        );
     }
 }
 
@@ -516,7 +542,7 @@ fn entire_grapple(elite: bool) {
             assert!(
                 !scene.last_sound_events.iter().any(|event| matches!(event,
                 super::SimSoundEvent::AnimationStarted { anim_id, sound_id, .. }
-                    if *anim_id == scene.ship && sound_id.eq_ignore_ascii_case(&sinking_sound))),
+                    if *anim_id == scene.ship && sound_id.name_in(&scene.rules).eq_ignore_ascii_case(&sinking_sound))),
                 "culling cannot retroactively run the earlier sinking-sound edge"
             );
             scene.assert_released(anim);
@@ -535,7 +561,7 @@ fn entire_grapple(elite: bool) {
             assert!(
                 scene.last_sound_events.iter().any(|event| matches!(event,
                 super::SimSoundEvent::AnimationStarted { anim_id, sound_id, world }
-                    if *anim_id == scene.ship && sound_id.eq_ignore_ascii_case(&sinking_sound)
+                    if *anim_id == scene.ship && sound_id.name_in(&scene.rules).eq_ignore_ascii_case(&sinking_sound)
                         && world.z == lowered_z)),
                 "next Foot visit uses the already-lowered hull coordinate"
             );
@@ -658,7 +684,15 @@ fn stock_squid_publishes_retained_light_only_at_owner_assignment() {
     assert_eq!(scene.sim.anim(id).unwrap().z_adjust(), 0);
     // Controlled native owner-change arm after the actual stock launch and
     // attachment. This does not claim a new stock command that detaches it.
-    scene.sim.set_anim_owner_object(id, None, &scene.rules);
+    set_anim_owner_object(
+        &mut scene.sim.substrate,
+        &scene.sim.interner,
+        &mut scene.sim.terrain_objects,
+        scene.sim.resolved_terrain.as_ref(),
+        id,
+        None,
+        &scene.rules,
+    );
     scene.step();
     assert_eq!(scene.sim.anim(id).unwrap().owner_entity(), Some(scene.ship));
     assert_eq!(captures(&scene.lighting_events), [(25, 24)]);
@@ -713,7 +747,7 @@ fn stock_squid_iron_curtain_releases_host_then_kills_revealed_organic_owner() {
         ry,
         sw,
         None,
-        FrameEffects::default()
+        &mut FrameEffects::default()
     ));
     // Native IC visits its center first, then the eight neighboring cells.
     // Center DEST runs ExitUnit; the revealed Organic SQD is now in one of
@@ -778,7 +812,7 @@ fn stock_squid_third_party_victim_death_uninits_suppressed_owner_and_owned_anim(
     let host = scene.sim.substrate.entities.get(scene.ship).unwrap();
     // The fatal receiver records the loss before Unit737E43..737E58
     // restores Health1/Alive and retains the hull for sinking, not UnInit.
-    assert!(host.kill_record.is_recorded());
+    assert!(host.seldom.kill_record.is_recorded());
     assert!(host.sinking.is_active());
     assert!(host.lifecycle.object_alive());
     assert_eq!(
@@ -875,19 +909,37 @@ fn stock_squid_internal_snapshot_preserves_live_roll_progress_and_reference() {
         crate::sim::rng::SimRng::new(0).logical_state()
     );
     // Explicit Rust continuation cursor, not native/app SaveGame semantics.
-    loaded.scenario_rng = scene.sim.scenario_rng.clone();
-    let main = scene.sim.main_rng.snapshot_for_test();
-    loaded.main_rng = main.clone().into();
-    scene.sim.main_rng = main.into();
-    loaded.mapgen_rng = scene.sim.mapgen_rng.clone();
+    *loaded.scenario_rng = (*scene.sim.scenario_rng).clone();
+    let main = (*scene.sim.main_rng).clone();
+    *loaded.main_rng = main.clone();
+    *scene.sim.main_rng = main;
+    *loaded.mapgen_rng = (*scene.sim.mapgen_rng).clone();
     loaded.restore_after_snapshot_load().unwrap();
-    loaded.rebuild_caches_after_load(
-        scene.sim.resolved_terrain.clone().unwrap(),
-        scene.sim.terrain_speed_config.clone(),
+    rebuild_caches_after_load(
+        &mut loaded.interner,
+        &loaded.terrain_objects,
+        &mut loaded.resolved_terrain,
+        &loaded.shared_cell_dummy,
+        &mut loaded.bridge_explosions,
+        &mut loaded.metallic_debris,
+        &mut loaded.terrain_speed_config,
+        (*scene.sim.resolved_terrain).clone().unwrap(),
+        (*scene.sim.terrain_speed_config).clone(),
         &scene.rules,
     );
-    loaded.resolve_type_handles(&scene.rules);
-    assert!(loaded.rebuild_dynamic_navigation(&scene.rules));
+    resolve_type_handles(&mut loaded.interner, &mut loaded.rule_handles, &scene.rules);
+    assert!(rebuild_dynamic_navigation(
+        loaded.playfield_bounds(),
+        &loaded.substrate.entities,
+        &loaded.interner,
+        &mut loaded.zone_grid,
+        &mut loaded.path_grid,
+        &mut loaded.structure_navigation_cells,
+        loaded.resolved_terrain.as_ref(),
+        loaded.bridge_state.as_ref(),
+        loaded.overlay_grid.as_ref(),
+        &scene.rules
+    ));
     let restored = loaded
         .substrate
         .entities
@@ -902,15 +954,14 @@ fn stock_squid_internal_snapshot_preserves_live_roll_progress_and_reference() {
     assert_eq!(loaded.anim(anim).unwrap().owner_entity(), Some(scene.ship));
     for _ in 0..90 {
         scene.step();
-        let commands = loaded.take_due_commands();
+        let commands = take_due_commands(&loaded.session, &mut loaded.pending_commands);
         loaded
             .advance_app_frame(
                 &commands,
                 &scene.rules,
-                None,
                 33,
                 TickLane::Ordinary,
-                FrameEffects::default(),
+                &mut FrameEffects::default(),
             )
             .expect("internal restored grapple continuation");
         let live = scene
@@ -1131,7 +1182,13 @@ fn compare_native_anim(scene: &Encounter, id: u64, expected: &serde_json::Value,
         .expect("native-observed Anim remains represented");
     assert_eq!(json!(anim.native_unique_id()), expected["native_id"]);
     let coord = if absolute {
-        scene.sim.anim_absolute_coord(id).unwrap()
+        anim_absolute_coord(
+            &scene.sim.substrate.entities,
+            &scene.sim.substrate.anims,
+            scene.sim.resolved_terrain.as_ref(),
+            id,
+        )
+        .unwrap()
     } else {
         anim.world_coord()
     };
@@ -1319,18 +1376,21 @@ fn stock_squid_grapple_monotonic_visits_match_native_rng_state_and_anim_construc
         .set_binary_frame_for_test(initial["frame"].as_u64().unwrap() as u32);
     scene.sim.techno_limbo_with_context(
         scene.squid,
-        super::UninitContext::with_rules(&scene.rules).with_effects(FrameEffects::default()),
+        super::UninitContext::new(&scene.rules).with_effects(&mut FrameEffects::default()),
     );
-    assert!(
-        scene
-            .sim
-            .parasite_can_infect(scene.squid, Some(scene.ship), &scene.rules)
-    );
+    assert!(parasite_can_infect(
+        &scene.sim.substrate.entities,
+        &scene.sim.interner,
+        scene.sim.resolved_terrain.as_ref(),
+        scene.squid,
+        Some(scene.ship),
+        &scene.rules
+    ));
     scene.sim.parasite_attach(
         scene.squid,
         Some(scene.ship),
         &scene.rules,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     assert_eq!(
         scene
@@ -1347,15 +1407,14 @@ fn stock_squid_grapple_monotonic_visits_match_native_rng_state_and_anim_construc
     );
 
     let rows = corpus["rows"].as_array().unwrap();
-    scene.sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
+    *scene.sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
         initial["native_cursor"].as_u64().unwrap() as u32,
     ));
-    scene.sim.scenario_rng =
+    *scene.sim.scenario_rng =
         SimRng::from_native_state_hex_for_test(rows[0]["rng_before"]["scenario"].as_str().unwrap());
-    scene.sim.main_rng =
-        SimRng::from_native_state_hex_for_test(rows[0]["rng_before"]["main"].as_str().unwrap())
-            .into();
-    scene.sim.mapgen_rng =
+    *scene.sim.main_rng =
+        SimRng::from_native_state_hex_for_test(rows[0]["rng_before"]["main"].as_str().unwrap());
+    *scene.sim.mapgen_rng =
         SimRng::from_native_state_hex_for_test(rows[0]["rng_before"]["mapgen"].as_str().unwrap());
     let mut compared = 0;
     for frame in 0..=corpus["visits_end"].as_u64().unwrap() as u32 {
@@ -1385,7 +1444,7 @@ fn stock_squid_grapple_monotonic_visits_match_native_rng_state_and_anim_construc
                 scene.ship,
                 &scene.rules,
                 None,
-                FrameEffects::default(),
+                &mut FrameEffects::default(),
             );
         });
         if let Some(row) = row {

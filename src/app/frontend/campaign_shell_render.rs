@@ -5,34 +5,54 @@
 
 use anyhow::Result;
 
-use crate::app::AppState;
-use crate::app::frontend::main_menu_shell_render::shell_reveal_path_a;
+use crate::app::frontend::menu_page_render::{
+    FamilyFrame, FamilyPage, encode_family_page, family_art_ready, page_panel_state,
+};
 use crate::app::frontend::shell_layout;
-use crate::app::frontend::shell_pass::{
-    ShellComposition, TexturedDraw, encode_shell_pass, owner_draw_button_label_rect, resolve_csf,
-    software_cursor,
-};
+use crate::app::frontend::shell_pass::TexturedDraw;
 use crate::app::frontend::shell_transition::ShellSlideKind;
+use crate::app::frontend::state::FrontendState;
+use crate::app::match_runtime::state::MatchState;
+use crate::app::persistence::PersistenceState;
+use crate::app::process_assets::ProcessAssets;
+use crate::app::renderer_state::RendererState;
+use crate::app::state::PlatformState;
 use crate::render::batch::SpriteInstance;
-use crate::render::main_menu_shell_chrome::CampaignShellArt;
+use crate::render::main_menu_shell_chrome::{CampaignShellArt, MainMenuShellChromeEntry};
 use crate::render::shell_paint::{
-    self, CURSOR_DEPTH, PARENT_BACKGROUND_DEPTH, PaintButton, PaintLabel, SHELL_TEXT_RGB_ENABLED,
-    STATIC_IMAGE_DEPTH, push_entry_crop_scaled, push_entry_scaled,
+    PARENT_BACKGROUND_DEPTH, PaintLabel, SHELL_TEXT_RGB_ENABLED, STATIC_IMAGE_DEPTH,
+    push_entry_crop_scaled, push_entry_scaled,
 };
-use crate::render::shell_text::ShellAlign;
-use crate::ui::campaign_shell::{
-    CAMPAIGN_PAGE, CampaignLayout, CampaignSide, DIFFICULTY_MAX, DIFFICULTY_SLIDER,
-};
-use crate::ui::shell::geom::{RectPx, centred_in_window};
-use crate::ui::shell::trackbar::thumb_left;
+use crate::ui::campaign_shell::CampaignShellState;
+use crate::ui::campaign_shell::{CAMPAIGN_PAGE, CampaignLayout, DIFFICULTY_MAX, EMBLEMS};
+use crate::ui::shell::geom::ShellAlign;
+use crate::ui::shell::geom::{RectPx, ShellScale, centred_in_window};
+use vera20k_gui::shell::trackbar::TrackbarRange;
 
-/// Frame counts of the two emblems (FSALG / FSSLG, or the 640 set).
-pub(crate) fn emblem_frame_counts(state: &AppState) -> [usize; 2] {
-    state
-        .frontend
-        .campaign_art
+/// Frame counts of the emblems by slot; 0 where no emblem shows.
+pub(crate) fn emblem_frame_counts(campaign_art: &Option<CampaignShellArt>) -> [usize; 4] {
+    campaign_art
         .as_ref()
-        .map_or([0, 0], |art| [art.allied.len(), art.soviet.len()])
+        .map_or([0; 4], |art| art.emblems.each_ref().map(Vec::len))
+}
+
+/// An emblem frame as its kind-4 static paints it in `window`, authored
+/// pixels (`0x0061595E..0x0061597E`): centred along an axis where the window
+/// is larger, clipped to it where the shape is larger, as an image in an
+/// Ares emblem's narrower window is.
+fn push_emblem(
+    out: &mut Vec<SpriteInstance>,
+    entry: MainMenuShellChromeEntry,
+    window: RectPx,
+    scale: ShellScale,
+) {
+    let (w, h) = entry.native_size();
+    let (x, y) = centred_in_window(window, w, h);
+    if w <= window.w && h <= window.h {
+        push_entry_scaled(out, entry, x, y, scale, STATIC_IMAGE_DEPTH);
+    } else {
+        push_entry_crop_scaled(out, entry, (x, y), window, scale, STATIC_IMAGE_DEPTH);
+    }
 }
 
 /// The difficulty trackbar (`0x0061D950` paint): the area it saved under
@@ -61,7 +81,8 @@ fn push_slider(
         );
     }
     if let Some(thumb) = art.slider_thumb {
-        let x = slider.x + thumb_left(position, slider.w, 0, DIFFICULTY_MAX);
+        let range = TrackbarRange::new(0, DIFFICULTY_MAX, 1).with_plaque(false);
+        let x = slider.x + range.thumb_left(position, slider.w);
         let y = slider.y + (slider.h - 22) / 2;
         push_entry_scaled(out, thumb, x, y, scale, STATIC_IMAGE_DEPTH - 0.00001);
     }
@@ -79,7 +100,7 @@ fn push_slider(
 
 /// The dialog's own paint and the children it shows.
 fn campaign_sprites(
-    state: &AppState,
+    campaign: &Option<CampaignShellState>,
     art: &CampaignShellArt,
     layout: &CampaignLayout,
     children: bool,
@@ -89,7 +110,7 @@ fn campaign_sprites(
     // Background_Overlay (`0x0072E730`) at `[0x00B0FC1C]`: centred only from
     // 1024x768 up (`0x0072EC70`). A scaled dialog starts at the authored
     // origin instead, which the scale places in the window.
-    let background_origin = if scale.is_retail() {
+    let background_origin = if scale.is_unscaled() {
         crate::ui::shell::geom::dialog_origin(layout.page.screen.w, layout.page.screen.h)
     } else {
         (0, 0)
@@ -104,7 +125,7 @@ fn campaign_sprites(
             PARENT_BACKGROUND_DEPTH,
         );
     }
-    let Some(campaign) = state.frontend.campaign.as_ref().filter(|_| children) else {
+    let Some(campaign) = campaign.as_ref().filter(|_| children) else {
         return out;
     };
     push_slider(
@@ -114,227 +135,321 @@ fn campaign_sprites(
         background_origin,
         campaign.difficulty(),
     );
-    for side in CampaignSide::ALL {
-        let frames = match side {
-            CampaignSide::Allied => &art.allied,
-            CampaignSide::Soviet => &art.soviet,
-        };
-        let Some(entry) = frames.get(campaign.emblem(side).shown_frame()).copied() else {
+    for (slot, frames) in art.emblems.iter().enumerate() {
+        let Some(window) = layout.emblem_rect(campaign.menu(), slot) else {
             continue;
         };
-        let (w, h) = entry.native_size();
-        let (x, y) = centred_in_window(scale.base_rect(layout.emblem(side)), w, h);
-        push_entry_scaled(&mut out, entry, x, y, scale, STATIC_IMAGE_DEPTH);
+        let Some(entry) = frames.get(campaign.emblem(slot).shown_frame()).copied() else {
+            continue;
+        };
+        push_emblem(&mut out, entry, scale.base_rect(window), scale);
     }
     out
 }
 
 fn campaign_labels<'a>(
-    state: &'a AppState,
+    campaign: &'a Option<CampaignShellState>,
+    process_assets: &'a ProcessAssets,
     layout: &CampaignLayout,
     children: bool,
+    ra2_mode: bool,
 ) -> Vec<PaintLabel<'a>> {
-    let mut out = Vec::new();
-    let Some(campaign) = state.frontend.campaign.as_ref().filter(|_| children) else {
-        return out;
+    let Some(campaign) = campaign.as_ref().filter(|_| children) else {
+        return Vec::new();
     };
-    for side in CampaignSide::ALL {
-        out.push(PaintLabel {
-            text: resolve_csf(state, side.caption_key()),
-            rect: layout.caption(side),
-            align: ShellAlign::H_CENTER,
-            rgb: SHELL_TEXT_RGB_ENABLED,
-            path_a_reveal: None,
-        });
-    }
-    out.push(PaintLabel {
-        text: resolve_csf(state, "GUI:Difficulty"),
-        rect: layout.difficulty_label,
-        align: ShellAlign::NONE,
+    let label = |key, rect, align| PaintLabel {
+        text: process_assets.csf_text(key).into(),
+        rect,
+        align,
         rgb: SHELL_TEXT_RGB_ENABLED,
         path_a_reveal: None,
+    };
+    // game.exe RT_DIALOG 0x94 (0x00BBE210) has no emblem caption statics.
+    // gamemd.exe has 0x7A7 and 0x7A8 for the Allied and Soviet captions; Ares
+    // adds 0x7A9 and 0x7AA and shows each slot's beside its emblem.
+    let menu = campaign.menu();
+    let captions = (0..EMBLEMS.len()).filter(|_| !ra2_mode).filter_map(|slot| {
+        let caption = menu.campaign(slot)?.caption;
+        Some(label(
+            caption,
+            layout.caption_rect(menu, slot)?,
+            ShellAlign::H_CENTER,
+        ))
     });
-    out.push(PaintLabel {
-        text: resolve_csf(state, campaign.difficulty_label_key()),
-        rect: layout.difficulty_value,
-        align: ShellAlign::H_RIGHT,
-        rgb: SHELL_TEXT_RGB_ENABLED,
-        path_a_reveal: None,
-    });
-    out
-}
-
-/// Hover help of `0x94` for its status line `0x695`.
-fn campaign_status_key(state: &AppState) -> Option<&'static str> {
-    let controller = &state.frontend.shell_controller;
-    if controller.top_id() != Some(CAMPAIGN_PAGE.dialog) {
-        return None;
-    }
-    let hovered = controller.hovered()?;
-    if let Some(side) = CampaignSide::from_emblem(hovered) {
-        return Some(side.caption_key());
-    }
-    if hovered == DIFFICULTY_SLIDER {
-        return Some("STT:CampaignSliderDifficulty");
-    }
-    CAMPAIGN_PAGE
-        .button(hovered)
-        .map(|button| button.tooltip_key)
+    let difficulty = [
+        label("GUI:Difficulty", layout.difficulty_label, ShellAlign::NONE),
+        label(
+            campaign.difficulty_label_key(),
+            layout.difficulty_value,
+            ShellAlign::H_RIGHT,
+        ),
+    ];
+    captions.chain(difficulty).collect()
 }
 
 /// Paint dialog `0x94`. Returns `false` when its art is missing.
 pub(crate) fn render_campaign_page(
-    state: &mut AppState,
+    platform: &mut PlatformState,
+    renderer: &RendererState,
+    frontend: &mut FrontendState,
+    match_state: &mut MatchState,
+    process_assets: &ProcessAssets,
+    persistence: &PersistenceState,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
 ) -> Result<bool> {
-    if state.frontend.main_menu_shell_chrome.is_none()
-        || !crate::app::App::ensure_campaign_art(state)
-    {
+    if !family_art_ready(
+        renderer,
+        frontend,
+        process_assets,
+        &persistence.options_profile,
+    ) {
         return Ok(false);
     }
-    let layout = shell_layout::campaign_layout(state);
-    // The teardown slide starts with a full dialog repaint (`0x00622C4F`)
-    // and pumps no messages until it ends: every child stays blank.
-    let exit_wave =
-        crate::app::frontend::shell_transition::shell_exit_wave(state, ShellSlideKind::Campaign)
-            .cloned();
-    let leaving = exit_wave.is_some();
-    let wave = exit_wave.or_else(|| state.frontend.shell_first_paint_slide.clone());
-    let monitor_frame = if leaving {
-        None
-    } else {
-        crate::app::frontend::menu_page_render::paint_shell_monitor(state)
-    };
-    let (title_window, status_label) = if leaving {
-        (None, None)
-    } else {
-        let title_window = state
-            .frontend
-            .shell_page_title
-            .paint(crate::util::time::Instant::now());
-        let status_text = campaign_status_key(state)
-            .map(|key| resolve_csf(state, key).into_owned())
-            .unwrap_or_default();
-        let status_label = crate::app::frontend::menu_page_render::paint_shell_status_line(
-            state,
-            status_text,
-            layout.page.status_help,
-        );
-        (title_window, status_label)
-    };
-
-    let chrome = state
-        .frontend
-        .main_menu_shell_chrome
-        .as_ref()
-        .expect("checked before render");
-    let art = state
-        .frontend
+    if let Some(rows) = process_assets.client_campaigns() {
+        return Ok(render_catalog(
+            platform,
+            renderer,
+            frontend,
+            match_state,
+            process_assets,
+            persistence,
+            encoder,
+            destination,
+            rows,
+        ));
+    }
+    if !crate::app::App::ensure_campaign_art(renderer, frontend, process_assets) {
+        return Ok(false);
+    }
+    let layout = shell_layout::campaign_layout(&renderer.gpu);
+    let page = FamilyPage::Campaign;
+    let tree = page.tree(&renderer.gpu, frontend);
+    let panel = page_panel_state(
+        frontend,
+        process_assets,
+        ShellSlideKind::Campaign,
+        true,
+        |frontend| page.status_key(&frontend.shell_controller),
+        layout.page.status_help,
+    );
+    // The teardown slide's repaint leaves every child blank.
+    let children = !panel.leaving;
+    let art = frontend
         .campaign_art
         .as_ref()
         .expect("ensured before render");
-    let children = !leaving;
-    let art_sprites = campaign_sprites(state, art, &layout, children);
-    let mut chrome_sprites = shell_paint::paint_chrome(
-        chrome,
-        layout.page.right_panel,
-        Some(layout.page.lower_strip),
-        layout.page.screen.w,
+    let title = CAMPAIGN_PAGE.title_key;
+    let mut frame = FamilyFrame::new("Campaign Shell", &layout.page, panel, title).on(
+        &frontend.shell_controller,
+        page.dialog(),
+        &tree,
     );
-    chrome_sprites.extend(monitor_frame.and_then(|frame| {
-        shell_paint::paint_warning_monitor(
-            chrome,
-            layout.page.warning_monitor,
-            frame,
-            layout.page.scale,
-        )
-    }));
-    let controller = &state.frontend.shell_controller;
-    let active = controller.top_id() == Some(CAMPAIGN_PAGE.dialog);
-    let pressed = active.then(|| controller.pressed()).flatten();
-    let hovered = active.then(|| controller.hovered()).flatten();
-    // While a slide runs the engine draws the whole tile column in place of
-    // the buttons (`0x006071E0`).
-    let buttons: Vec<PaintButton> = match wave.as_ref() {
-        Some(wave) => {
-            chrome_sprites.extend(shell_paint::paint_slide_column(
-                chrome,
-                layout.page.right_panel,
-                &wave.button_draws(),
-            ));
-            Vec::new()
-        }
-        None => layout
-            .page
-            .buttons
-            .iter()
-            .map(|button| PaintButton {
-                rect: button.rect,
-                pressed: pressed == Some(button.id),
-                hovered: hovered == Some(button.id),
-                enabled: true,
-            })
-            .collect(),
-    };
-    let button_sprites = shell_paint::paint_buttons(
-        chrome,
-        &buttons,
-        crate::app::frontend::menu_page_render::MENU_PAGE_BUTTON_POLICY,
-        crate::util::time::Instant::now(),
-        None,
+    frame.under.push(TexturedDraw {
+        texture: &art.texture,
+        instances: campaign_sprites(&frontend.campaign, art, &layout, children),
+    });
+    frame.labels = campaign_labels(
+        &frontend.campaign,
+        process_assets,
+        &layout,
+        children,
+        crate::util::ra2_launch::enabled(),
     );
-    let mut labels = campaign_labels(state, &layout, children);
-    for button in layout.page.buttons.iter().filter(|_| wave.is_none()) {
-        let Some(spec) = CAMPAIGN_PAGE.button(button.id) else {
-            continue;
-        };
-        labels.push(PaintLabel {
-            text: resolve_csf(state, spec.csf_key),
-            rect: owner_draw_button_label_rect(button.rect, pressed == Some(button.id)),
-            align: ShellAlign::BUTTON_CAPTION,
-            rgb: SHELL_TEXT_RGB_ENABLED,
-            path_a_reveal: None,
-        });
-    }
-    if let Some(window) = title_window {
-        labels.push(PaintLabel {
-            text: resolve_csf(state, CAMPAIGN_PAGE.title_key),
-            rect: layout.page.title,
-            align: ShellAlign::PANEL_TITLE,
-            rgb: SHELL_TEXT_RGB_ENABLED,
-            path_a_reveal: Some(shell_reveal_path_a(window)),
-        });
-    }
-    labels.extend(status_label);
-    let text =
-        shell_paint::paint_labels_scaled(&state.renderer.bit_font, &labels, layout.scale.factor());
-    let draws = [
-        TexturedDraw {
-            texture: &art.texture,
-            instances: art_sprites,
-        },
-        TexturedDraw {
-            texture: &chrome.texture,
-            instances: chrome_sprites,
-        },
-        TexturedDraw {
-            texture: &chrome.texture,
-            instances: button_sprites,
-        },
-    ];
-    encode_shell_pass(
-        state,
+    encode_family_page(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        process_assets,
+        persistence,
         encoder,
         destination,
-        "Campaign Shell",
-        ShellComposition {
-            draws: &draws,
-            text: &text,
-            cursor: software_cursor(state, CURSOR_DEPTH),
-            effects: None,
-            smooth_art: false,
-        },
+        frame,
     );
     Ok(true)
+}
+
+/// Launcher mission catalogs use the same list, trackbar, buttons and panel
+/// art as the other family pages. The chapter and group follow the selected row.
+fn render_catalog(
+    platform: &mut PlatformState,
+    renderer: &RendererState,
+    frontend: &mut FrontendState,
+    match_state: &mut MatchState,
+    process_assets: &ProcessAssets,
+    persistence: &PersistenceState,
+    encoder: &mut wgpu::CommandEncoder,
+    destination: &wgpu::Texture,
+    rows: &[crate::assets::client_install::ClientCampaign],
+) -> bool {
+    use crate::app::frontend::movies_credits_render::family_list_view;
+    use crate::app::frontend::skirmish_shell_render::gui_paint::{GuiStyle, paint_gui_ids_into};
+    use crate::ui::campaign_shell::{CAMPAIGN_DIALOG, DIFFICULTY_SLIDER, catalog};
+    let Some(campaign) = frontend.campaign.as_ref() else {
+        return false;
+    };
+    let difficulty = campaign.difficulty();
+    let difficulty_key = campaign.difficulty_label_key();
+    let layout = shell_layout::campaign_catalog_layout(&renderer.gpu);
+    catalog::sync(&mut frontend.shell_controller, &layout, rows, difficulty);
+    let panel = page_panel_state(
+        frontend,
+        process_assets,
+        ShellSlideKind::Campaign,
+        true,
+        |front| FamilyPage::Campaign.status_key(&front.shell_controller),
+        layout.page.status_help,
+    );
+    let leaving = panel.leaving;
+    let mut frame = FamilyFrame::new(
+        "Campaign Missions",
+        &layout.page,
+        panel,
+        CAMPAIGN_PAGE.title_key,
+    );
+    frame.backdrop = true;
+    let controller = &frontend.shell_controller;
+    frame.buttons = controller
+        .root_in(CAMPAIGN_DIALOG)
+        .map(|root| (controller.gui(), root));
+    if !leaving
+        && let Some((gui, root)) = frame.buttons
+        && let Some((geometry, view)) = family_list_view(controller, CAMPAIGN_DIALOG)
+    {
+        frame.list_boxes.push((layout.list, geometry.scrollbar));
+        let selected = view.selected.and_then(|index| rows.get(index));
+        let text_of = |id| match id {
+            id if id == i32::from(catalog::GROUP) => {
+                let group = selected
+                    .map(|row| {
+                        [&row.chapter, &row.group]
+                            .into_iter()
+                            .map(String::as_str)
+                            .filter(|s| !s.is_empty())
+                            .collect::<Vec<_>>()
+                            .join(" / ")
+                    })
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| process_assets.csf_text("GUI:SelectMission"));
+                Some(
+                    renderer
+                        .bit_font
+                        .truncate_to_width(
+                            &group,
+                            layout.page.scale.base_rect(layout.list).w.max(0) as u32,
+                        )
+                        .into_owned(),
+                )
+            }
+            id if id == i32::from(catalog::DIFFICULTY_LABEL) => Some(format!(
+                "{}  {}",
+                process_assets.csf_text("GUI:Difficulty"),
+                process_assets.csf_text(difficulty_key)
+            )),
+            _ => None,
+        };
+        let shown = view.top..view.top.saturating_add(geometry.visible_rows);
+        let width = (layout.page.scale.base_rect(geometry.row(0)).w - 4).max(0) as u32;
+        let rows_of = |id| {
+            (id == i32::from(catalog::LIST)).then(|| {
+                rows.iter()
+                    .take(shown.end)
+                    .enumerate()
+                    .map(|(i, row)| {
+                        if !shown.contains(&i) {
+                            return (String::new(), u32::MAX);
+                        }
+                        let name = if row.description.is_empty() {
+                            &row.id
+                        } else {
+                            &row.description
+                        };
+                        let title = process_assets
+                            .csf
+                            .as_ref()
+                            .and_then(|csf| csf.get(name))
+                            .unwrap_or(name);
+                        let color = if row.enabled { u32::MAX } else { 0x808080 };
+                        (
+                            renderer
+                                .bit_font
+                                .truncate_to_width(title, width)
+                                .into_owned(),
+                            color,
+                        )
+                    })
+                    .collect()
+            })
+        };
+        let style = GuiStyle {
+            rows_of: Some(&rows_of),
+            text_of: Some(&text_of),
+            ..Default::default()
+        };
+        paint_gui_ids_into(
+            &mut frame.over,
+            &platform.ime,
+            &renderer.bit_font,
+            frontend,
+            match_state,
+            process_assets,
+            gui,
+            root,
+            [
+                catalog::GROUP,
+                catalog::LIST,
+                catalog::DIFFICULTY_LABEL,
+                DIFFICULTY_SLIDER,
+            ],
+            layout.page.scale,
+            style,
+        );
+    }
+    encode_family_page(
+        platform,
+        renderer,
+        frontend,
+        match_state,
+        process_assets,
+        persistence,
+        encoder,
+        destination,
+        frame,
+    );
+    true
+}
+
+#[cfg(all(test, tests_app_frontend))]
+mod tests {
+    use super::*;
+    use crate::assets::asset_manager::MediaArchiveMode;
+
+    #[test]
+    fn campaign_labels_follow_the_launch_mode() {
+        let menu = crate::ui::campaign_shell::CampaignMenu::Stock;
+        let campaign = Some(CampaignShellState::open(1, menu));
+        let assets = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false);
+
+        let layout = crate::ui::campaign_shell::compute_layout(800, 600);
+        let ra2_labels = campaign_labels(&campaign, &assets, &layout, true, true);
+        let yr_labels = campaign_labels(&campaign, &assets, &layout, true, false);
+
+        assert_eq!(
+            ra2_labels
+                .iter()
+                .map(|label| label.rect)
+                .collect::<Vec<_>>(),
+            [layout.difficulty_label, layout.difficulty_value]
+        );
+        assert_eq!(
+            yr_labels.iter().map(|label| label.rect).collect::<Vec<_>>(),
+            [
+                layout.caption(crate::ui::campaign_shell::CampaignSide::Allied),
+                layout.caption(crate::ui::campaign_shell::CampaignSide::Soviet),
+                layout.difficulty_label,
+                layout.difficulty_value,
+            ]
+        );
+    }
 }

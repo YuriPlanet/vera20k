@@ -13,6 +13,16 @@ use crate::sim::anim_class::AnimWorldCoord;
 use crate::sim::rng::SimRng;
 use crate::sim::runtime::{SimResources, SimRuntime};
 use crate::sim::world::display_layers::DisplayLayer;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_rule_animation_lists;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
+use crate::sim::world::sim_object_admission::emit_debris_voxel;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_state_access::set_playfield_bounds_for_test;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_state_access::set_playfield_size_height_for_test;
 use crate::sim::world::{FrameEffects, TickLane};
 
 const SOURCE_CELL: (u16, u16) = (77, 113);
@@ -28,26 +38,54 @@ fn shoreline_runtime(loaded: &crate::headless_scenario::HeadlessScenario) -> Sim
     sim.session.set_map_width_for_test(terrain.width());
     sim.session.set_map_height_for_test(terrain.height());
     sim.session.set_map_name_for_test("Tsunami.mmx".to_owned());
-    sim.set_playfield_bounds_for_test(original.playfield_bounds());
-    sim.set_playfield_size_height_for_test(original.playfield_size_height());
-    sim.install_resolved_terrain_for_new_map(terrain.clone());
-    sim.intern_rule_type_ids(rules);
-    sim.resolve_type_handles(rules);
-    sim.resolve_rule_animation_lists(rules);
-    assert!(sim.rebuild_dynamic_navigation(rules));
+    set_playfield_bounds_for_test(&mut sim.playfield_bounds, original.playfield_bounds());
+    set_playfield_size_height_for_test(
+        &mut sim.playfield_size_height,
+        original.playfield_size_height(),
+    );
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        terrain.clone(),
+    );
+    intern_rule_type_ids(&mut sim.interner, rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
+    resolve_rule_animation_lists(
+        &mut sim.interner,
+        &mut sim.bridge_explosions,
+        &mut sim.metallic_debris,
+        rules,
+    );
+    assert!(rebuild_dynamic_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        sim.resolved_terrain.as_ref(),
+        sim.bridge_state.as_ref(),
+        sim.overlay_grid.as_ref(),
+        rules
+    ));
     SimRuntime {
         simulation: sim,
         resources: std::sync::Arc::new(SimResources {
-            overlay_registry: loaded.runtime.resources.overlay_registry.clone(),
-            terrain_template: Some(terrain.clone()),
             rules: rules.clone(),
+            terrain_template: Some(terrain.clone()),
         }),
     }
 }
 
 fn ordinary_frame(runtime: &mut SimRuntime) {
     let output = runtime
-        .advance_frame(&[], 33, TickLane::Ordinary, FrameEffects::default())
+        .advance_frame(&[], 33, TickLane::Ordinary, &mut FrameEffects::default())
         .expect("ordinary bound-resource shoreline frame");
     assert!(output.tick.frame_committed);
 }
@@ -120,7 +158,7 @@ fn retail_tsunami_harv_tire_water_expiry_constructs_wake_then_first_splash() {
         safe.1,
         0,
         rules,
-        &resources.overlay_registry,
+        resources.rules.overlay_registry(),
     )
     .expect("ordinary MCV Unlimbo");
     let miner = sim
@@ -131,7 +169,7 @@ fn retail_tsunami_harv_tire_water_expiry_constructs_wake_then_first_splash() {
             SOURCE_CELL.1,
             0,
             rules,
-            &resources.overlay_registry,
+            resources.rules.overlay_registry(),
         )
         .expect("ordinary HARV Unlimbo on the physical shore");
     let owner = sim.entities().get(miner).unwrap().owner();
@@ -139,12 +177,12 @@ fn retail_tsunami_harv_tire_water_expiry_constructs_wake_then_first_splash() {
     // Fixed pre-death component cursor, admitted by a finite fixture search.
     // The real receiver and constructors consume every subsequent draw; no
     // duration, velocity, location or bounce outcome is overwritten.
-    sim.scenario_rng = SimRng::new(2);
+    *sim.scenario_rng = SimRng::new(2);
     sim.receive_own_health_c4(
         miner,
         rules,
-        Some(&resources.overlay_registry),
-        FrameEffects::default(),
+        Some(resources.rules.overlay_registry()),
+        &mut FrameEffects::default(),
     );
     let pieces = sim.voxel_anims().ids();
     assert_eq!(
@@ -318,17 +356,36 @@ fn retail_gastank_natural_dry_expiry_constructs_twlt036_damages_and_retires() {
         safe.1,
         0,
         rules,
-        &resources.overlay_registry,
+        resources.rules.overlay_registry(),
     )
     .expect("ordinary House survivor");
-    sim.scenario_rng = SimRng::new(2);
+    *sim.scenario_rng = SimRng::new(2);
     let origin = glam::IVec3::new(
         i32::from(source.0) * 256 + 128,
         i32::from(source.1) * 256 + 128,
         launch_z,
     );
-    sim.emit_debris_voxel(kind_id, kind, None, origin, true, &mut Vec::new(), rules)
-        .unwrap();
+    emit_debris_voxel(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.resolved_terrain,
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        kind_id,
+        kind,
+        None,
+        origin,
+        true,
+        &mut Vec::new(),
+        rules,
+    )
+    .unwrap();
     let piece_id = sim.voxel_anims().ids()[0];
     let piece = sim.voxel_anims().get(piece_id).unwrap();
     assert_eq!(piece.world_coord(), origin, "Unlimbo7494E9 retains input");
@@ -378,7 +435,7 @@ fn retail_gastank_natural_dry_expiry_constructs_twlt036_damages_and_retires() {
                 cell.1,
                 0,
                 rules,
-                &resources.overlay_registry,
+                resources.rules.overlay_registry(),
             )
         })
         .expect("ordinary receiver on the natural dry landing cell");

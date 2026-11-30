@@ -7,6 +7,8 @@ use crate::sim::combat::TargetKind;
 use crate::sim::components::DriveCoord;
 use crate::sim::components::NavTargetRef;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::team_script_vm::team_ai::team_calc_center;
+use crate::sim::team_script_vm::team_ai::team_target_coord;
 use crate::sim::world::{FrameEffects, Simulation};
 
 struct Fixture {
@@ -71,19 +73,44 @@ impl Fixture {
 
     fn step(&mut self) {
         self.sim
-            .team_step_script(self.team, &self.rules, None, FrameEffects::default());
+            .team_step_script(self.team, &self.rules, None, &mut FrameEffects::default());
     }
 
     fn center(&mut self) -> Option<TeamTarget> {
-        self.sim.team_calc_center(self.team, &self.rules, None);
+        team_calc_center(
+            self.sim.playfield_bounds(),
+            self.sim.object_placement_scope_depth(),
+            &self.sim.substrate.occupancy,
+            &self.sim.substrate.raw_cell_occupation,
+            &self.sim.substrate.entities,
+            &self.sim.substrate.voxel_anims,
+            &self.sim.interner,
+            &self.sim.type_tech_levels,
+            &self.sim.terrain_objects,
+            &self.sim.session,
+            &self.sim.debug_tools,
+            &self.sim.fog,
+            &self.sim.house_alliances,
+            &mut self.sim.team_script_vm,
+            &self.sim.houses,
+            self.sim.resolved_terrain.as_ref(),
+            self.sim.overlay_grid.as_ref(),
+            &self.sim.ares_firestorm,
+            self.team,
+            &self.rules,
+        );
         self.sim.team_script_vm.team(self.team).unwrap().zone
     }
 
     fn put(&mut self, id: u64, delta: [i32; 3]) {
-        let head = self
-            .sim
-            .team_target_coord(TeamTarget::Object(self.member))
-            .unwrap();
+        let head = team_target_coord(
+            &self.sim.substrate.entities,
+            &self.sim.substrate.voxel_anims,
+            &self.sim.terrain_objects,
+            self.sim.resolved_terrain.as_ref(),
+            TeamTarget::Object(self.member),
+        )
+        .unwrap();
         self.sim
             .substrate
             .entities
@@ -99,7 +126,7 @@ impl Fixture {
 
     fn target(&mut self, id: u64, target: Option<TargetKind>) {
         self.sim
-            .assign_target_represented(id, target, &self.rules, None, FrameEffects::default())
+            .assign_target_represented(id, target, &self.rules, &mut FrameEffects::default())
             .unwrap();
     }
 }
@@ -380,7 +407,7 @@ fn follow_friendlies_tube_uses_exit_cell_and_does_not_touch_attack_target() {
     let cells = (0..32)
         .flat_map(|y| (0..32).map(move |x| test_loader_clear_cell(x, y)))
         .collect();
-    f.sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells_with_tubes(
+    *f.sim.resolved_terrain = Some(ResolvedTerrainGrid::from_cells_with_tubes(
         32,
         32,
         cells,
@@ -445,7 +472,7 @@ fn follow_friendlies_snapshot_keeps_focus_and_continues_reselection_without_rng_
             .unwrap()
             .health
             .set_for_test(0);
-        sim.team_step_script(f.team, &f.rules, None, FrameEffects::default());
+        sim.team_step_script(f.team, &f.rules, None, &mut FrameEffects::default());
         assert_eq!(
             sim.team_script_vm.team(f.team).unwrap().zone,
             Some(TeamTarget::Object(second))
@@ -470,8 +497,30 @@ fn follow_friendlies_placement_scope_admits_limbo_without_leaking() {
         .set_in_limbo_for_test(true);
     assert_eq!(f.center(), None);
     let team = f.team;
-    f.sim
-        .with_object_placement_scope(|sim| sim.team_calc_center(team, &f.rules, None));
+    f.sim.with_object_placement_scope(|sim| {
+        team_calc_center(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            team,
+            &f.rules,
+        )
+    });
     assert_eq!(
         f.sim.team_script_vm.team(team).unwrap().zone,
         Some(TeamTarget::Object(friendly))

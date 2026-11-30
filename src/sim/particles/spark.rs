@@ -23,8 +23,7 @@ const COLOR_JITTER_SCALE: NativeF64Bits = NativeF64Bits::from_bits(0x3fa9_9999_9
 pub struct SparkCollisionFacts {
     pub ground_z: i32,
     pub slope_matrix: Option<[NativeF32Bits; 12]>,
-    pub old_has_structural_bridge: bool,
-    pub candidate_has_structural_bridge: bool,
+    pub bridge_z: Option<i32>,
     pub accepted_building: bool,
     pub wall_overlay_id: Option<u8>,
 }
@@ -166,19 +165,24 @@ fn resolve_collision_decision(
     // bridge, ground, building, wall, commit-Z, and slope-reflection decisions.
     let ground_z = facts.ground_z;
     let ground_exact = X87Chop53::load_i32(ground_z);
-    let bridge_plane = ground_z.wrapping_add(crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS);
+    let bridge_plane = facts.bridge_z;
     let kind = classify_collision_kind(motion, facts)?;
     let ground_stored_bits = X87Chop53::store_f32(ground_exact)?;
 
-    let committed_z_bits = match kind {
-        Some(SparkCollisionKind::DescendingBridge) => integer_as_stored_f32(bridge_plane)?,
-        Some(SparkCollisionKind::AscendingBridge) => {
-            integer_as_stored_f32(bridge_plane.wrapping_sub(ASCENDING_BRIDGE_DELETE_OFFSET))?
+    let committed_z_bits = match (kind, bridge_plane) {
+        (Some(SparkCollisionKind::DescendingBridge), Some(deck)) => integer_as_stored_f32(deck)?,
+        (Some(SparkCollisionKind::AscendingBridge), Some(deck)) => {
+            integer_as_stored_f32(deck.wrapping_sub(ASCENDING_BRIDGE_DELETE_OFFSET))?
         }
-        Some(SparkCollisionKind::BelowGroundNear)
-        | Some(SparkCollisionKind::Building)
-        | Some(SparkCollisionKind::Wall) => ground_stored_bits,
-        Some(SparkCollisionKind::BelowGroundDeep) | None => motion.candidate_f32[2],
+        (
+            Some(
+                SparkCollisionKind::BelowGroundNear
+                | SparkCollisionKind::Building
+                | SparkCollisionKind::Wall,
+            ),
+            _,
+        ) => ground_stored_bits,
+        _ => motion.candidate_f32[2],
     };
 
     let transient_reflection = if let Some(kind) = kind {
@@ -203,19 +207,12 @@ fn resolve_collision_decision(
 
 pub(super) fn bridge_collision_kind(
     motion: SparkMotionStep,
-    ground_z: i32,
-    old_has_structural_bridge: bool,
-    candidate_has_structural_bridge: bool,
+    bridge_z: Option<i32>,
 ) -> Option<SparkCollisionKind> {
-    let bridge_plane = ground_z.wrapping_add(crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS);
-    let structural = old_has_structural_bridge || candidate_has_structural_bridge;
-    if structural && motion.candidate_coords.z < bridge_plane && motion.old_coords.z >= bridge_plane
-    {
+    let bridge_plane = bridge_z?;
+    if motion.candidate_coords.z < bridge_plane && motion.old_coords.z >= bridge_plane {
         Some(SparkCollisionKind::DescendingBridge)
-    } else if structural
-        && motion.candidate_coords.z >= bridge_plane
-        && motion.old_coords.z < bridge_plane
-    {
+    } else if motion.candidate_coords.z >= bridge_plane && motion.old_coords.z < bridge_plane {
         Some(SparkCollisionKind::AscendingBridge)
     } else {
         None
@@ -247,12 +244,7 @@ pub(super) fn classify_collision_kind(
     motion: SparkMotionStep,
     facts: SparkCollisionFacts,
 ) -> Result<Option<SparkCollisionKind>, SparkKernelError> {
-    if let Some(kind) = bridge_collision_kind(
-        motion,
-        facts.ground_z,
-        facts.old_has_structural_bridge,
-        facts.candidate_has_structural_bridge,
-    ) {
+    if let Some(kind) = bridge_collision_kind(motion, facts.bridge_z) {
         return Ok(Some(kind));
     }
 
@@ -337,16 +329,20 @@ pub fn reflect_slope_vector(
     probe_velocity: [NativeF32Bits; 3],
     slope_matrix: [NativeF32Bits; 12],
 ) -> Result<[NativeF32Bits; 3], SparkKernelError> {
-    reflect_slope_vector_with_elasticity(probe_velocity, slope_matrix, NativeF32Bits::ONE)
+    Ok(reflect_slope_vector_with_elasticity(
+        probe_velocity,
+        slope_matrix,
+        NativeF32Bits::ONE,
+    )?)
 }
 
-/// Shared original matrix path: Spark uses scalar one; ordinary
-/// Bullet AI4676FE..46771C supplies its BulletType Elasticity narrowed to f32.
+/// Spark uses scalar one. Bullet AI4676FE..46771C and BounceClass::Update
+/// 439D91..439E89 narrow their Elasticity to f32 before the local reflection.
 pub(crate) fn reflect_slope_vector_with_elasticity(
     probe_velocity: [NativeF32Bits; 3],
     slope_matrix: [NativeF32Bits; 12],
     elasticity: NativeF32Bits,
-) -> Result<[NativeF32Bits; 3], SparkKernelError> {
+) -> Result<[NativeF32Bits; 3], NativeX87Error> {
     let axis_probe = [
         probe_velocity[0],
         negate_f32(probe_velocity[1])?,
@@ -367,7 +363,7 @@ pub(crate) fn reflect_slope_vector_with_elasticity(
 
 fn inverse_orthonormal_matrix(
     matrix: [NativeF32Bits; 12],
-) -> Result<[NativeF32Bits; 12], SparkKernelError> {
+) -> Result<[NativeF32Bits; 12], NativeX87Error> {
     let zero = NativeF32Bits::POSITIVE_ZERO;
     let mut inverse = [zero; 12];
     inverse[0] = matrix[0];
@@ -399,19 +395,18 @@ fn inverse_orthonormal_matrix(
 
 fn negative_ordered_product_sum(
     pairs: [(NativeF32Bits, NativeF32Bits); 3],
-) -> Result<NativeF32Bits, SparkKernelError> {
+) -> Result<NativeF32Bits, NativeX87Error> {
     let first = multiply_value(pairs[0].0, pairs[0].1)?;
     let second = multiply_value(pairs[1].0, pairs[1].1)?;
     let third = multiply_value(pairs[2].0, pairs[2].1)?;
     let partial = X87Chop53::add(first, second);
     X87Chop53::store_f32(X87Chop53::neg(X87Chop53::add(partial, third)))
-        .map_err(SparkKernelError::from)
 }
 
 fn matrix_vector(
     matrix: [NativeF32Bits; 12],
     vector: [NativeF32Bits; 3],
-) -> Result<[NativeF32Bits; 3], SparkKernelError> {
+) -> Result<[NativeF32Bits; 3], NativeX87Error> {
     Ok([
         ordered_product_sum([
             (matrix[1], vector[1]),
@@ -433,15 +428,15 @@ fn matrix_vector(
 
 fn ordered_product_sum(
     pairs: [(NativeF32Bits, NativeF32Bits); 3],
-) -> Result<NativeF32Bits, SparkKernelError> {
+) -> Result<NativeF32Bits, NativeX87Error> {
     let first = multiply_value(pairs[0].0, pairs[0].1)?;
     let second = multiply_value(pairs[1].0, pairs[1].1)?;
     let third = multiply_value(pairs[2].0, pairs[2].1)?;
     let partial = X87Chop53::add(first, second);
-    X87Chop53::store_f32(X87Chop53::add(partial, third)).map_err(SparkKernelError::from)
+    X87Chop53::store_f32(X87Chop53::add(partial, third))
 }
 
-fn multiply_value(lhs: NativeF32Bits, rhs: NativeF32Bits) -> Result<X87Value, SparkKernelError> {
+fn multiply_value(lhs: NativeF32Bits, rhs: NativeF32Bits) -> Result<X87Value, NativeX87Error> {
     Ok(X87Chop53::mul(
         X87Chop53::load_f32(lhs)?,
         X87Chop53::load_f32(rhs)?,
@@ -451,13 +446,12 @@ fn multiply_value(lhs: NativeF32Bits, rhs: NativeF32Bits) -> Result<X87Value, Sp
 fn multiply_store_f32(
     lhs: NativeF32Bits,
     rhs: NativeF32Bits,
-) -> Result<NativeF32Bits, SparkKernelError> {
-    X87Chop53::store_f32(multiply_value(lhs, rhs)?).map_err(SparkKernelError::from)
+) -> Result<NativeF32Bits, NativeX87Error> {
+    X87Chop53::store_f32(multiply_value(lhs, rhs)?)
 }
 
-fn negate_f32(value: NativeF32Bits) -> Result<NativeF32Bits, SparkKernelError> {
+fn negate_f32(value: NativeF32Bits) -> Result<NativeF32Bits, NativeX87Error> {
     X87Chop53::store_f32(X87Chop53::neg(X87Chop53::load_f32(value)?))
-        .map_err(SparkKernelError::from)
 }
 
 /// The colour step Spark and Railgun particles share (Railgun's copy is
@@ -590,8 +584,7 @@ mod tests {
         SparkCollisionFacts {
             ground_z,
             slope_matrix: Some(identity_matrix()),
-            old_has_structural_bridge: false,
-            candidate_has_structural_bridge: false,
+            bridge_z: None,
             accepted_building: false,
             wall_overlay_id: None,
         }
@@ -783,7 +776,7 @@ mod tests {
     #[test]
     fn gsi_04_03b_structural_bridge_predicates_keep_their_equality_sides() {
         let mut structural = facts(0);
-        structural.old_has_structural_bridge = true;
+        structural.bridge_z = Some(crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS);
         let descending = resolve_collision(motion(426, 414), structural).unwrap();
         assert_eq!(descending.committed_coords.z, 416);
         assert_eq!(descending.kind, Some(SparkCollisionKind::DescendingBridge));

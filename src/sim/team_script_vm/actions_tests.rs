@@ -4,14 +4,28 @@
 
 use super::*;
 use crate::rules::ini_parser::IniFile;
+use crate::rules::rule_policy::RulePolicy;
 use crate::rules::team_ai_ini::TeamAiDefinitionSource;
 use crate::sim::combat::TargetKind;
 use crate::sim::house_state::HouseState;
+use crate::sim::house_threat::house_threat_at_cell;
 use crate::sim::runtime::{SimResources, SimRuntime};
+use crate::sim::team_script_vm::reinforcements::create_team;
+use crate::sim::team_script_vm::team_ai::due_patrol_leaders;
+use crate::sim::team_script_vm::team_ai::team_update_period;
 use crate::sim::team_script_vm::{
     TeamScriptAction, TeamScriptDefinition, TeamScriptVm, TeamTaskForceDefinition,
     TeamTaskForceEntry, TeamTypeDefinition, member_type_identity,
 };
+use crate::sim::trigger_runtime::install_team_ai_registry;
+use crate::sim::world::answer_batched_direct_scans;
+use crate::sim::world::batch_target_scans;
+#[cfg(test)]
+use crate::sim::world::batched_scans_used;
+use crate::sim::world::finish_batched_scans;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::retain_process_state_for_load;
+use crate::sim::world::rng_state;
 use crate::util::save_codec;
 
 fn terrain_attack_scene() -> Option<(SimRuntime, u64, u64, u64)> {
@@ -48,11 +62,11 @@ fn terrain_attack_scene() -> Option<(SimRuntime, u64, u64, u64)> {
         crate::rules::terrain_asset_catalog::TerrainAssetLoadPhase::Fresh,
     );
     let mut sim = Simulation::with_seed(0x6EC9A0);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     sim.session
-        .initialize_campaign_startup(1, 1, None, 0, CampaignCarryOver::CLEARED)
+        .initialize_campaign_startup(1, 1, None, 0, CampaignCarryOver::CLEARED, None)
         .unwrap();
     *sim.overlay_grid_mut_for_test() = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
     let roster = crate::map::houses::parse_house_roster(&map, &rules.color_schemes, Some(&rules));
@@ -70,11 +84,31 @@ fn terrain_attack_scene() -> Option<(SimRuntime, u64, u64, u64)> {
     let member = sim
         .spawn_object("HTNK", "Russians", 20, 20, 0, &rules)
         .unwrap();
-    let registry = TeamAiIniRegistry::from_sources(&IniFile::empty(), &map, false);
-    sim.install_team_ai_registry(&registry, &rules);
+    let registry =
+        TeamAiIniRegistry::from_sources(&IniFile::empty(), &map, RulePolicy::stock_campaign());
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &registry,
+        &rules,
+    );
     let owner = sim.interner.get("Russians").unwrap();
     let ty = sim.interner.get("TREE-TEAM").unwrap();
-    let team = sim.create_team(ty, Some(owner), &rules).unwrap();
+    let team = create_team(
+        sim.object_placement_scope_depth(),
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.trigger_runtime,
+        ty,
+        Some(owner),
+        &rules,
+    )
+    .unwrap();
     sim.session.publish_started();
     let mut runtime = SimRuntime {
         simulation: sim,
@@ -109,7 +143,7 @@ fn script1_tree_identity_survives_reload_then_expiry_advances_the_script() {
     };
     let sim = &runtime.simulation;
     let rules = &runtime.resources.rules;
-    let overlays = &runtime.resources.overlay_registry;
+    let overlays = runtime.resources.rules.overlay_registry();
     assert_eq!(
         sim.team_script_vm.team(team).unwrap().mission_target,
         Some(TeamTarget::Object(tree))
@@ -122,7 +156,15 @@ fn script1_tree_identity_survives_reload_then_expiry_advances_the_script() {
     let mut loaded = GameSnapshot::load_validated(&bytes, 0, 0, sim.session.map_name())
         .unwrap()
         .sim;
-    loaded.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
+    retain_process_state_for_load(
+        &mut loaded.substrate.raw_cell_occupation,
+        &mut loaded.session,
+        &mut loaded.main_rng,
+        &mut loaded.mapgen_rng,
+        &mut loaded.resolved_terrain,
+        &mut loaded.shared_cell_dummy,
+        crate::sim::world::SnapshotProcessState::Live(&sim),
+    );
     loaded.restore_after_snapshot_load().unwrap();
     loaded.rebuild_caches_after_load(
         sim.resolved_terrain().unwrap().clone(),
@@ -170,16 +212,14 @@ fn coordinate_attack_resolves_a_cell_focus_to_its_terrain_object() {
     };
     let sim = &mut runtime.simulation;
     let rules = &runtime.resources.rules;
-    let overlays = &runtime.resources.overlay_registry;
     sim.team_assign_mission_target(
         team,
         Some(TeamTarget::Cell { x: 25, y: 20 }),
         &rules,
-        Some(&overlays),
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
-    let rng = sim.rng_state();
-    sim.team_coordinate_attack(team, &rules, Some(&overlays), FrameEffects::default());
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
+    sim.team_coordinate_attack(team, &rules, &mut FrameEffects::default());
     assert_eq!(
         sim.team_script_vm.team(team).unwrap().focus,
         Some(TeamTarget::Object(tree))
@@ -192,7 +232,10 @@ fn coordinate_attack_resolves_a_cell_focus_to_its_terrain_object() {
         sim.entities().get(member).unwrap().attack_target.target(),
         Some(TargetKind::Entity(tree))
     );
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
 }
 
 #[test]
@@ -207,7 +250,7 @@ fn wall_sale_detach_clears_only_matching_team_target_fields() {
     let (wall_owner, receiver) = gsi_04_07_wall_sell_seed_houses(&mut sim);
     let mut grid = crate::sim::overlay_grid::OverlayGrid::new(8, 8);
     grid.place_owned_wall(4, 4, 2, 0, wall_owner);
-    sim.overlay_grid = Some(grid);
+    *sim.overlay_grid = Some(grid);
     sim.set_playfield_bounds_for_test(Some(crate::sim::arena_fixture::OPEN_PLAYFIELD));
     let script = sim.interner.intern("DETACH");
     let sold = Some(TeamTarget::Cell { x: 4, y: 4 });
@@ -227,19 +270,23 @@ fn wall_sale_detach_clears_only_matching_team_target_fields() {
         let team = sim
             .team_script_vm
             .create_team(receiver, script, vec![id], 0);
-        sim.team_assign_mission_target(team, target, &rules, None, FrameEffects::default());
+        sim.team_assign_mission_target(team, target, &rules, &mut FrameEffects::default());
         let state = sim.team_script_vm.teams.get_mut(&team).unwrap();
         state.focus = focus;
         state.zone = sold;
         teams.push((team, expected_target, expected_focus, id));
     }
-    assert!(sim.apply_command_with_overlays(
-        "Receiver",
-        &Command::SellWallAtCell { x: 4, y: 4 },
-        &rules,
-        Some(&overlays),
-        FrameEffects::default(),
-    ));
+    assert!(
+        (sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Receiver",
+            &Command::SellWallAtCell { x: 4, y: 4 },
+            &rules,
+            Some(&overlays),
+            &mut FrameEffects::default(),
+        ))
+        .is_ok()
+    );
     for (team, expected_target, expected_focus, id) in teams {
         let state = sim.team_script_vm.team(team).unwrap();
         assert_eq!(state.mission_target, expected_target);
@@ -255,19 +302,19 @@ fn wall_sale_detach_clears_only_matching_team_target_fields() {
     }
 
     //70D562/70D577 compare allocations, including fixed512 aliases and Dummy.
-    sim.resolved_terrain = Some(crate::sim::tiberium::test_support::flat_terrain(8, 8));
+    *sim.resolved_terrain = Some(crate::sim::tiberium::test_support::flat_terrain(8, 8));
     let team = *sim.team_script_vm.teams.keys().next().unwrap();
     sim.team_script_vm
         .teams
         .get_mut(&team)
         .unwrap()
         .mission_target = Some(TeamTarget::Cell { x: 516, y: 3 }); // same allocation as4,4
-    sim.stop_all_targeting_cell(4, 4, &rules, Some(&overlays), FrameEffects::default());
+    sim.stop_all_targeting_cell(4, 4, &rules, &mut FrameEffects::default());
     assert_eq!(sim.team_script_vm.team(team).unwrap().mission_target, None);
     let state = sim.team_script_vm.teams.get_mut(&team).unwrap();
     state.mission_target = Some(TeamTarget::Cell { x: -1, y: 0 });
     state.focus = Some(TeamTarget::Cell { x: 9, y: 9 });
-    sim.stop_all_targeting_cell(12, 12, &rules, Some(&overlays), FrameEffects::default());
+    sim.stop_all_targeting_cell(12, 12, &rules, &mut FrameEffects::default());
     let state = sim.team_script_vm.team(team).unwrap();
     assert_eq!((state.mission_target, state.focus), (None, None));
 }
@@ -285,8 +332,7 @@ fn object_detach_clears_team_targets_without_expiring_zone_or_members() {
     sim.stop_all_targeting_on_detach(
         44,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        None,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     let state = sim.team_script_vm.team(team).unwrap();
     assert_eq!(state.mission_target, None);
@@ -309,14 +355,13 @@ fn tesla_charger_team_recalls_an_automatic_target_but_keeps_an_explicit_attack()
         let source = sim
             .spawn_object("SHK", "Americans", 11, 12, 0, &rules)
             .unwrap();
-        assert!(sim.acquire_adjacent_tesla_coil(source, &rules, None, FrameEffects::default()));
+        assert!(sim.acquire_adjacent_tesla_coil(source, &rules, &mut FrameEffects::default()));
         if !automatic {
             sim.assign_target_represented(
                 source,
                 Some(TargetKind::Entity(coil)),
                 &rules,
-                None,
-                FrameEffects::default(),
+                &mut FrameEffects::default(),
             )
             .unwrap();
         }
@@ -361,11 +406,11 @@ fn tesla_charger_team_recalls_an_automatic_target_but_keeps_an_explicit_attack()
         state.team_type_id = Some(type_id);
         state.mission_target = Some(TeamTarget::Cell { x: 25, y: 25 });
         state.focus = state.mission_target;
-        sim.team_coordinate_move(team, &rules, None, FrameEffects::default());
+        sim.team_coordinate_move(team, &rules, None, &mut FrameEffects::default());
         let actor = sim.substrate.entities.get(source).unwrap();
         if automatic {
             assert_eq!(actor.attack_target.target(), None);
-            assert!(!actor.tesla_charger.is_active());
+            assert!(!actor.seldom.tesla_charger.is_active());
             assert_eq!(
                 actor.mission.effective(),
                 MissionId::from_known(MissionType::Move)
@@ -462,7 +507,7 @@ fn patrol_scan_retains_across_type_reset_and_changes_configuration_identity() {
     assert_ne!(hashes[0].1, hashes[1].1);
 }
 
-fn patrol_team_fixture(armed: bool) -> (Simulation, RuleSet, u64, Vec<u64>) {
+fn patrol_team_fixture(armed: bool, waypoint: i32) -> (Simulation, RuleSet, u64, Vec<u64>) {
     let text = if armed {
         let base = RULES.replace(
             "Strength=125\n",
@@ -484,12 +529,13 @@ fn patrol_team_fixture(armed: bool) -> (Simulation, RuleSet, u64, Vec<u64>) {
     .unwrap();
     let mut sim = Simulation::with_seed(0x6ECCE0);
     crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
-    let (team, members, _) = building_team(&mut sim, &rules, &[(16, 11), (2, 0)], &[]);
+    let (team, members, _) = building_team(&mut sim, &rules, &[(16, waypoint), (2, 0)], &[]);
+    let index = waypoint as u32;
     sim.session.install_waypoints(
         &[(
-            11,
+            index,
             crate::map::waypoints::Waypoint {
-                index: 11,
+                index,
                 rx: 30,
                 ry: 20,
             },
@@ -507,7 +553,7 @@ fn patrol_team_fixture(armed: bool) -> (Simulation, RuleSet, u64, Vec<u64>) {
 
 #[test]
 fn patrol_clears_a_lost_target_then_returns_to_the_waypoint_on_the_next_visit() {
-    let (mut sim, rules, team, members) = patrol_team_fixture(false);
+    let (mut sim, rules, team, members) = patrol_team_fixture(false, 18277);
     let old = sim
         .spawn_object_at_height("GAPOWR", "Americans", 20, 10, 0, 0, &rules)
         .unwrap();
@@ -520,28 +566,25 @@ fn patrol_clears_a_lost_target_then_returns_to_the_waypoint_on_the_next_visit() 
         team,
         Some(TeamTarget::Object(old)),
         &rules,
-        None,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     for &member in &members {
         sim.team_member_assign_target(
             member,
             TeamTarget::Object(old),
             &rules,
-            None,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         );
         sim.team_member_set_destination(
             member,
             Some(TeamTarget::Object(old)),
             &rules,
-            None,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         );
     }
     sim.session
         .set_binary_frame_for_test(rules.general.patrol_scan_frames() as u32);
-    sim.team_step_script(team, &rules, None, FrameEffects::default());
+    sim.team_step_script(team, &rules, None, &mut FrameEffects::default());
     let state = sim.team_script_vm.team(team).unwrap();
     assert_eq!(state.mission_target, None);
     assert_eq!(
@@ -552,9 +595,9 @@ fn patrol_clears_a_lost_target_then_returns_to_the_waypoint_on_the_next_visit() 
         let entity = sim.substrate.entities.get(member).unwrap();
         entity.attack_target.target().is_none() && entity.navigation.nav_com().is_none()
     }));
-    sim.session
-        .set_binary_frame_for_test(sim.session.binary_frame() + 1);
-    sim.team_step_script(team, &rules, None, FrameEffects::default());
+    let session = &mut *sim.session;
+    session.set_binary_frame_for_test(session.binary_frame() + 1);
+    sim.team_step_script(team, &rules, None, &mut FrameEffects::default());
     assert_eq!(
         sim.team_script_vm.team(team).unwrap().mission_target,
         Some(TeamTarget::Cell { x: 30, y: 20 })
@@ -563,7 +606,7 @@ fn patrol_clears_a_lost_target_then_returns_to_the_waypoint_on_the_next_visit() 
 
 #[test]
 fn patrol_scans_on_the_global_period_and_orders_members_to_attack() {
-    let (mut sim, rules, team, members) = patrol_team_fixture(true);
+    let (mut sim, rules, team, members) = patrol_team_fixture(true, 11);
     let enemy = sim
         .spawn_object_at_height("E1", "Americans", 14, 10, 0, 0, &rules)
         .unwrap();
@@ -571,14 +614,14 @@ fn patrol_scans_on_the_global_period_and_orders_members_to_attack() {
     crate::sim::vision::reveal_radius(&mut sim.fog, owner, 14, 10, 8);
     sim.session
         .set_binary_frame_for_test((rules.general.patrol_scan_frames() - 1) as u32);
-    sim.team_step_script(team, &rules, None, FrameEffects::default());
+    sim.team_step_script(team, &rules, None, &mut FrameEffects::default());
     assert_eq!(
         sim.team_script_vm.team(team).unwrap().mission_target,
         Some(TeamTarget::Cell { x: 30, y: 20 })
     );
-    sim.session
-        .set_binary_frame_for_test(sim.session.binary_frame() + 1);
-    sim.team_step_script(team, &rules, None, FrameEffects::default());
+    let session = &mut *sim.session;
+    session.set_binary_frame_for_test(session.binary_frame() + 1);
+    sim.team_step_script(team, &rules, None, &mut FrameEffects::default());
     assert_eq!(
         sim.team_script_vm.team(team).unwrap().mission_target,
         Some(TeamTarget::Object(enemy))
@@ -592,6 +635,210 @@ fn patrol_scans_on_the_global_period_and_orders_members_to_attack() {
             .target()
             == Some(crate::sim::combat::TargetKind::Entity(enemy))
     }));
+}
+
+/// `teams` armed patrol teams on Script16, the fixture's and three-E1 copies
+/// four rows apart, each with an American E1 at (14, its row) that its scan
+/// finds. Answers the teams.
+fn patrol_scene(teams: u16) -> (Simulation, RuleSet, Vec<u64>) {
+    let (mut sim, rules, first, _) = patrol_team_fixture(true, 11);
+    let russians = sim.interner.get("Russians").unwrap();
+    let script = sim.interner.get("BUILDING SCRIPT").unwrap();
+    let rows: Vec<u16> = (0..teams).map(|index| 10 + 4 * index).collect();
+    let mut ids = vec![first];
+    for &row in &rows[1..] {
+        let members = (10..=12)
+            .map(|rx| {
+                sim.spawn_object_at_height("E1", "Russians", rx, row, 0, 0, &rules)
+                    .unwrap()
+            })
+            .collect();
+        ids.push(sim.team_script_vm.create_team(russians, script, members, 0));
+    }
+    for &row in &rows {
+        crate::sim::vision::reveal_radius(&mut sim.fog, russians, 14, row, 8);
+        sim.spawn_object_at_height("E1", "Americans", 14, row, 0, 0, &rules)
+            .unwrap();
+    }
+    for team in &ids {
+        let state = sim.team_script_vm.teams.get_mut(team).unwrap();
+        state.cursor = 0;
+        state.advance_pending = false;
+    }
+    (sim, rules, ids)
+}
+
+/// Unbatched, every patrol team scans on the frames the period divides
+/// (`0x006ECD59..0x006ECD63`); batched, each scans once a period at its own
+/// phase, on its own turn: less than the frames between its turns off the
+/// period apart.
+#[test]
+fn batched_scans_spread_the_patrol_scans_over_the_period() {
+    for batched in [false, true] {
+        let (mut sim, rules, teams) = patrol_scene(2);
+        if batched {
+            batch_target_scans(&mut sim.scan_batch);
+        }
+        let period = rules.general.patrol_scan_frames() as u32;
+        let mut scans = vec![Vec::new(); teams.len()];
+        for frame in period..4 * period {
+            sim.session.set_binary_frame_for_test(frame);
+            let mut effects = FrameEffects::default();
+            for &team in &teams {
+                let waypoint = Some(TeamTarget::Cell { x: 30, y: 20 });
+                sim.team_assign_mission_target(team, waypoint, &rules, &mut effects);
+            }
+            sim.run_team_ai_pass(&rules, None, &mut effects);
+            for (scanned, &team) in scans.iter_mut().zip(&teams) {
+                let target = sim.team_script_vm.team(team).unwrap().mission_target;
+                if matches!(target, Some(TeamTarget::Object(_))) {
+                    scanned.push(frame);
+                }
+            }
+        }
+        if let Some(turns) = team_update_period(&sim.scan_batch) {
+            for frames in &scans {
+                assert!(frames.len() >= 2, "{frames:?}");
+                assert!(
+                    frames
+                        .windows(2)
+                        .all(|pair| (pair[1] - pair[0]).abs_diff(period) < turns),
+                    "{frames:?}"
+                );
+            }
+            assert_ne!(scans[0], scans[1]);
+        } else {
+            assert!(!batched);
+            assert_eq!(scans, vec![vec![period, 2 * period, 3 * period]; 2]);
+        }
+    }
+}
+
+/// A patrolling leader's batched answer is the scan it would run itself and
+/// is taken; once the leader turns, or another member leads, the team scans
+/// live and picks as it would have.
+#[test]
+fn a_patrol_takes_its_batched_answer_while_its_leader_stands() {
+    let changes: [fn(&mut Simulation, u64, u64); 3] = [
+        |_, _, _| {},
+        |sim, _, leader| {
+            let entity = sim.substrate.entities.get_mut(leader).unwrap();
+            let facing = &entity.body_facing;
+            entity.body_facing = crate::sim::movement::FacingClass::with_rate_of(
+                facing.destination().wrapping_add(0x4000),
+                facing,
+            );
+        },
+        |sim, team, _| {
+            let state = sim.team_script_vm.teams.get_mut(&team).unwrap();
+            state.members[0].initiated = false;
+        },
+    ];
+    for (index, change) in changes.into_iter().enumerate() {
+        let run = |answered: bool| {
+            let (mut sim, rules, teams) = patrol_scene(1);
+            let team = teams[0];
+            batch_target_scans(&mut sim.scan_batch);
+            let period = rules.general.patrol_scan_frames() as u32;
+            assert!((100..100 + 2 * period).any(|frame| {
+                sim.session.set_binary_frame_for_test(frame);
+                patrol_scan_due(&sim.scan_batch, sim.session.binary_frame(), team, &rules)
+                    == Some(true)
+            }));
+            let leader = team_leader(
+                sim.object_placement_scope_depth(),
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.team_script_vm,
+                team,
+                &rules,
+            )
+            .unwrap();
+            if answered {
+                answer_batched_direct_scans(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    &sim.substrate.display,
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.entities,
+                    &sim.substrate.voxel_anims,
+                    &sim.interner,
+                    &sim.type_tech_levels,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.scenario_rng,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &sim.active_wave_links,
+                    &sim.team_script_vm,
+                    &sim.houses,
+                    &mut sim.scan_batch,
+                    sim.zone_grid.as_ref(),
+                    sim.path_grid.as_deref(),
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    &sim.power_states,
+                    &[leader],
+                    ScanMission::Guard,
+                    &rules,
+                    None,
+                );
+            }
+            change(&mut sim, team, leader);
+            sim.team_step_script(team, &rules, None, &mut FrameEffects::default());
+            finish_batched_scans(&mut sim.scan_batch);
+            let state = sim.team_script_vm.team(team).unwrap();
+            (
+                state.mission_target,
+                batched_scans_used(sim.scan_batch.as_ref()),
+            )
+        };
+        let (live, _) = run(false);
+        assert!(matches!(live, Some(TeamTarget::Object(_))), "{index}");
+        assert_eq!(run(true), (live, usize::from(index == 0)), "{index}");
+    }
+}
+
+/// Four patrol teams through the team step for two periods: each frame's
+/// state hash, and the batched answers their scans took, are the same on one
+/// worker thread as on four, and every answer made is taken.
+#[test]
+fn batched_patrol_answers_do_not_depend_on_the_thread_count() {
+    let run = |threads: usize| {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap();
+        pool.install(|| {
+            let (mut sim, rules, _) = patrol_scene(4);
+            batch_target_scans(&mut sim.scan_batch);
+            let period = rules.general.patrol_scan_frames() as u32;
+            let mut due = 0;
+            let hashes: Vec<u64> = (100..100 + 2 * period)
+                .map(|frame| {
+                    sim.session.set_binary_frame_for_test(frame);
+                    due += due_patrol_leaders(
+                        sim.object_placement_scope_depth(),
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.team_script_vm,
+                        &sim.scan_batch,
+                        sim.session.binary_frame(),
+                        &rules,
+                    )
+                    .len();
+                    sim.run_team_ai_pass(&rules, None, &mut FrameEffects::default());
+                    sim.state_hash()
+                })
+                .collect();
+            (hashes, batched_scans_used(sim.scan_batch.as_ref()), due)
+        })
+    };
+    let four = run(4);
+    assert!(four.2 >= 4, "each team's scan is due at least once");
+    assert_eq!(four.1, four.2, "each due scan takes its answer");
+    assert_eq!(run(1), four);
 }
 
 #[test]
@@ -653,8 +900,8 @@ fn patrol_reuses_the_native_leadership_rating_member_selection() {
                 id
             })
             .collect();
-        sim.interner = crate::sim::intern::test_interner();
-        sim.intern_rule_type_ids(&rules);
+        *sim.interner = crate::sim::intern::test_interner();
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let owner = sim.interner.get("OWNER").unwrap();
         let script = sim.interner.intern("SCRIPT");
@@ -673,9 +920,25 @@ fn patrol_reuses_the_native_leadership_rating_member_selection() {
             member.initiated = input["initiated"].as_bool().unwrap();
         }
         let actual = if row["placement_scope"].as_bool().unwrap() {
-            sim.with_object_placement_scope(|sim| sim.team_leader(team, &rules))
+            sim.with_object_placement_scope(|sim| {
+                team_leader(
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.team_script_vm,
+                    team,
+                    &rules,
+                )
+            })
         } else {
-            sim.team_leader(team, &rules)
+            team_leader(
+                sim.object_placement_scope_depth(),
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.team_script_vm,
+                team,
+                &rules,
+            )
         };
         assert_eq!(
             actual,
@@ -723,8 +986,12 @@ fn retail_all01_patrol_scripts_and_rules_use_the_production_readers() {
         i64::from(rules.general.patrol_scan_frames()),
         row["ticks"].as_i64().unwrap()
     );
-    let teams = crate::rules::team_ai_ini::TeamAiIniRegistry::load_retail(&assets, &map.ini, false)
-        .unwrap();
+    let teams = crate::rules::team_ai_ini::TeamAiIniRegistry::load_retail(
+        &assets,
+        &map.ini,
+        RulePolicy::stock_campaign(),
+    )
+    .unwrap();
     assert_eq!(
         teams
             .scripts
@@ -776,9 +1043,21 @@ fn a_member_leaving_inside_a_placement_scope_skips_idle_mode() {
         entity.mission.set_current_for_test(hunt, 0);
     }
     sim.with_object_placement_scope(|sim| {
-        sim.team_remove_member(team, members[0], false, &rules, FrameEffects::default());
+        sim.team_remove_member(
+            team,
+            members[0],
+            false,
+            &rules,
+            &mut FrameEffects::default(),
+        );
     });
-    sim.team_remove_member(team, members[1], false, &rules, FrameEffects::default());
+    sim.team_remove_member(
+        team,
+        members[1],
+        false,
+        &rules,
+        &mut FrameEffects::default(),
+    );
     let queued = |id| sim.substrate.entities.get(id).unwrap().mission.queued();
     assert_eq!(queued(members[0]), MissionId::NONE, "inside the scope");
     assert_ne!(queued(members[1]), MissionId::NONE, "outside the scope");
@@ -794,8 +1073,8 @@ fn a_member_detached_inside_a_placement_scope_stays_in_its_team() {
     let mut sim = Simulation::with_seed(0x4D9736);
     crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
     let (team, members, _) = building_team(&mut sim, &rules, &[], &[]);
-    let context = crate::sim::world::UninitContext::new(&rules, None);
-    sim.with_object_placement_scope(|sim| sim.detach_all(members[1], true, context));
+    let mut context = crate::sim::world::UninitContext::new(&rules);
+    sim.with_object_placement_scope(|sim| sim.detach_all(members[1], true, context.reborrow()));
     sim.detach_all(members[2], true, context);
     let team_of = |id| sim.team_script_vm.member_team.get(&id).copied();
     assert_eq!(team_of(members[1]), Some(team), "inside the scope");
@@ -840,7 +1119,7 @@ fn script17_replacement_and_next_visit_match_original_controls() {
         state.focus = Some(target);
         let old_timer = state.guard_timer;
         let rng_before = sim.scenario_rng.native_state_hex();
-        sim.team_step_script(team, &rules, None, FrameEffects::default());
+        sim.team_step_script(team, &rules, None, &mut FrameEffects::default());
         let state = sim.team_script_vm.team(team).unwrap();
         assert_eq!(state.script_id(), expected_script, "{row}");
         assert_eq!(i64::from(state.cursor()), row["cursor"].as_i64().unwrap());
@@ -853,7 +1132,7 @@ fn script17_replacement_and_next_visit_match_original_controls() {
         assert_eq!(state.guard_timer, old_timer, "{row}");
         assert_eq!(state.members().collect::<Vec<_>>(), members, "{row}");
         if !state.advance_pending() {
-            sim.team_step_script(team, &rules, None, FrameEffects::default());
+            sim.team_step_script(team, &rules, None, &mut FrameEffects::default());
             let state = sim.team_script_vm.team(team).unwrap();
             assert_eq!(
                 i64::from(state.cursor()),
@@ -900,13 +1179,22 @@ fn retail_sov01_script17_uses_the_production_script_registry() {
         )
         .unwrap()
         .into_parts();
-    let registry =
-        crate::rules::team_ai_ini::TeamAiIniRegistry::load_retail(&assets, &map.ini, false)
-            .unwrap();
+    let registry = crate::rules::team_ai_ini::TeamAiIniRegistry::load_retail(
+        &assets,
+        &map.ini,
+        RulePolicy::stock_campaign(),
+    )
+    .unwrap();
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
-    sim.install_team_ai_registry(&registry, &rules);
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &registry,
+        &rules,
+    );
     let vm = &sim.team_script_vm;
     let mut switches = Vec::new();
     for (name, ordinal) in [
@@ -946,7 +1234,7 @@ fn retail_sov01_script17_uses_the_production_script_registry() {
             state.cursor = 0;
             state.advance_pending = true;
         }
-        sim.team_step_script(team, &rules, None, FrameEffects::default());
+        sim.team_step_script(team, &rules, None, &mut FrameEffects::default());
         let state = sim.team_script_vm.team(team).unwrap();
         assert_eq!(state.script_id(), expected);
         assert_eq!(state.cursor(), -1);
@@ -983,7 +1271,7 @@ fn sound_movie_and_music_actions_play_and_advance() {
         state.advance_pending = true;
     }
     for _ in 0..3 {
-        sim.team_step_script(team, &rules, None, FrameEffects::default());
+        sim.team_step_script(team, &rules, None, &mut FrameEffects::default());
     }
     let state = sim.team_script_vm.team(team).unwrap();
     assert_eq!(state.cursor(), 2);
@@ -1035,7 +1323,7 @@ fn lightning_storm_actions_start_and_end_the_storm_and_advance() {
     let deferment = rules.general.lightning_deferment;
     assert_ne!(deferment, 0);
     let step = |sim: &mut Simulation| {
-        sim.team_step_script(team, &rules, None, FrameEffects::default());
+        sim.team_step_script(team, &rules, None, &mut FrameEffects::default());
         sim.lightning_storm.globals_for_test()
     };
     // No storm: the argument becomes the deferred storm's duration.
@@ -1045,7 +1333,7 @@ fn lightning_storm_actions_start_and_end_the_storm_and_advance() {
     );
     // Only a raging storm takes the end request.
     assert!(!step(&mut sim).1);
-    sim.lightning_storm = LightningStorm::raging_for_test(owner, (5, 5));
+    *sim.lightning_storm = LightningStorm::raging_for_test(owner, (5, 5));
     assert!(step(&mut sim).1);
     // A raging storm is not restarted.
     assert_eq!(step(&mut sim), (true, true, 0, -1, -1, (5, 5), Some(owner)));
@@ -1124,8 +1412,8 @@ fn script34_focuses_the_zone_at_ground_or_bridge_height_and_finishes_immediately
                 y: cell.1,
             }
         });
-        let rng = sim.rng_state();
-        sim.team_step_script(team, &rules, None, FrameEffects::default());
+        let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
+        sim.team_step_script(team, &rules, None, &mut FrameEffects::default());
         assert_eq!(
             sim.drain_trigger_effects(),
             [TriggerEffect::CameraAtCoord {
@@ -1133,11 +1421,14 @@ fn script34_focuses_the_zone_at_ground_or_bridge_height_and_finishes_immediately
                 velocity: Some(4),
             }]
         );
-        assert_eq!(sim.rng_state(), rng);
+        assert_eq!(
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+            rng
+        );
         let state = sim.team_script_vm.team(team).unwrap();
         assert_eq!(state.cursor(), 0);
         assert!(state.advance_pending());
-        sim.team_step_script(team, &rules, None, FrameEffects::default());
+        sim.team_step_script(team, &rules, None, &mut FrameEffects::default());
         assert_eq!(sim.team_script_vm.team(team).unwrap().cursor(), 1);
         assert!(sim.drain_trigger_effects().is_empty());
     }
@@ -1270,7 +1561,7 @@ fn script59_building_gate_and_retained_ammo_route_match_original_controls() {
         }
         if input["count"] == 0 {
             for &member in &members {
-                sim.team_remove_member(team, member, false, &rules, FrameEffects::default());
+                sim.team_remove_member(team, member, false, &rules, &mut FrameEffects::default());
             }
         }
         if !first {
@@ -1278,8 +1569,7 @@ fn script59_building_gate_and_retained_ammo_route_match_original_controls() {
                 team,
                 Some(TeamTarget::Object(buildings[0])),
                 &rules,
-                None,
-                FrameEffects::default(),
+                &mut FrameEffects::default(),
             );
             // Changed waypoint now contains no building. A repeated visit
             // must retain the old target without running the first query.
@@ -1298,7 +1588,7 @@ fn script59_building_gate_and_retained_ammo_route_match_original_controls() {
         let state = sim.team_script_vm.teams.get_mut(&team).unwrap();
         state.cursor = if first { -1 } else { 0 };
         state.advance_pending = first;
-        sim.team_step_script(team, &rules, None, FrameEffects::default());
+        sim.team_step_script(team, &rules, None, &mut FrameEffects::default());
         let state = sim.team_script_vm.team(team).unwrap();
         assert_eq!(
             state.mission_target.is_some(),
@@ -1357,13 +1647,22 @@ fn retail_all01_script59_inputs_fit_the_existing_ammunition_owner() {
         )
         .unwrap()
         .into_parts();
-    let registry =
-        crate::rules::team_ai_ini::TeamAiIniRegistry::load_retail(&assets, &map.ini, false)
-            .unwrap();
+    let registry = crate::rules::team_ai_ini::TeamAiIniRegistry::load_retail(
+        &assets,
+        &map.ini,
+        RulePolicy::stock_campaign(),
+    )
+    .unwrap();
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
-    sim.install_team_ai_registry(&registry, &rules);
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &registry,
+        &rules,
+    );
     let programs: Vec<_> = sim
         .team_script_vm
         .scripts
@@ -1503,11 +1802,21 @@ fn the_retail_scatter_script_runs_ported_actions() {
         return;
     };
     let aimd = retail_ini("aimd.ini").expect("retail AIMD");
-    let registry = TeamAiIniRegistry::from_sources(&aimd, &IniFile::from_str(""), true);
+    let registry = TeamAiIniRegistry::from_sources(
+        &aimd,
+        &IniFile::from_str(""),
+        RulePolicy::stock_multiplayer(),
+    );
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
-    sim.install_team_ai_registry(&registry, &rules);
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &registry,
+        &rules,
+    );
     let vm = &sim.team_script_vm;
     let scripts: Vec<_> = vm
         .scripts
@@ -1717,7 +2026,16 @@ fn ares_threat_index_moves_a_pillbox_s_threat_off_its_cell() {
             .expect("GAPILL spawns")
     });
     let russians = sim.interner.get("Russians").unwrap();
-    assert!(sim.house_threat_at_cell(russians, (20, 12)).unwrap() > 0);
+    assert!(
+        house_threat_at_cell(
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            russians,
+            (20, 12)
+        )
+        .unwrap()
+            > 0
+    );
     let (_, target) = attack_building_target(&mut sim, &rules, &grid, team);
     let pick = if rules.ares_form() { 1 } else { 0 };
     assert_eq!(target, Some(TeamTarget::Object(pillboxes[pick])));
@@ -1820,11 +2138,21 @@ fn the_retail_tech_capture_scripts_run_ported_actions() {
         assert_eq!(rules.object(name).unwrap().base_plan_type_index, index);
     }
     let aimd = retail_ini("aimd.ini").expect("retail AIMD");
-    let registry = TeamAiIniRegistry::from_sources(&aimd, &IniFile::from_str(""), true);
+    let registry = TeamAiIniRegistry::from_sources(
+        &aimd,
+        &IniFile::from_str(""),
+        RulePolicy::stock_multiplayer(),
+    );
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
-    sim.install_team_ai_registry(&registry, &rules);
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &registry,
+        &rules,
+    );
     let vm = &sim.team_script_vm;
     let capture: Vec<_> = vm
         .scripts
@@ -1965,7 +2293,7 @@ impl DeployTeam {
     /// Runs action 9 for the team once, outside a frame.
     fn deploy_action(&mut self) {
         self.sim
-            .team_action_deploy(self.team, &self.rules, None, FrameEffects::default());
+            .team_action_deploy(self.team, &self.rules, None, &mut FrameEffects::default());
     }
 
     /// Whether `id` was ordered to Unload: queued, or already its mission.
@@ -2125,7 +2453,7 @@ fn script_action_52_shows_a_talk_bubble_over_the_first_member_and_finishes_the_s
             &commands,
             22,
             crate::sim::world::TickLane::Ordinary,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         )
         .unwrap();
     let state = scene.sim().team_script_vm.team(team).unwrap();

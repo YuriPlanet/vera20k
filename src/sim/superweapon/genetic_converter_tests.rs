@@ -208,7 +208,7 @@ fn the_launch_matches_native() {
             cell.1,
             sw_type,
             None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
         let observed = OBSERVED.take().unwrap();
         assert_eq!(launched, charged, "{row}");
@@ -356,7 +356,7 @@ fn a_walk_damages_only_the_infantry_of_the_block() {
         40,
         sw_type,
         None,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
     let observed = OBSERVED.take().unwrap();
     let damaged: Vec<u64> = observed
@@ -421,7 +421,7 @@ fn the_mutation_arm_matches_native() {
                 0,
                 level,
                 &rules,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
         {
@@ -492,7 +492,7 @@ fn the_mutation_arm_matches_native() {
             &rules,
             None,
             event,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
 
         let mutants = anims_of(&sim, "GENDEATH");
@@ -642,8 +642,31 @@ fn the_make_infantry_end_matches_native() {
                 crate::sim::cell_kernel::INFANTRY_OCCUPATION_VEHICLE_BIT,
             );
         }
-        let anim = super::super::spawn_super_anim(&mut sim, &rules, "GENDEATH", [x, y, z])
-            .expect("the MakeInfantry anim");
+        let anim = super::super::spawn_super_anim(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            &rules,
+            "GENDEATH",
+            [x, y, z],
+        )
+        .expect("the MakeInfantry anim");
         if let Some(owner) = row["owner"].as_u64() {
             sim.substrate
                 .set_anim_owner_house(anim, houses[owner as usize]);
@@ -661,7 +684,7 @@ fn the_make_infantry_end_matches_native() {
             make_infantry,
             &rules,
             None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
 
         assert_eq!(ends, row["end"] == "uninit", "{row}");
@@ -715,6 +738,82 @@ fn the_make_infantry_end_matches_native() {
     assert_eq!(compared, 19);
 }
 
+/// NPatch (NPExt bug-fix changelog item 4, issue #2934): a MakeInfantry end
+/// whose Unlimbo the occupied cell refuses frees the failed creation instead
+/// of leaving it in limbo. Natively every completed frame of the mutator's
+/// GENDEATH anim over a blocked cell allocates a fresh brute and never
+/// destroys the refused one, so memory shrinks until the game stalls. The
+/// anim still steps its stage back and retries on the next completed frame,
+/// as natively (`0x00424B23`); the fixture's location and stage come from
+/// the refused `make_infantry` capture row.
+#[test]
+fn npatch_a_refused_make_infantry_creation_is_freed() {
+    let mut rules = rules("");
+    rules.set_npatch_for_test(true);
+    let (rules, mut sim, americans) = world_with(rules, 64, &[((40, 41), 2)]);
+    // The vehicle bit blocks the cell's infantry admission, as the capture's
+    // refused row does.
+    sim.substrate.raw_cell_occupation.mark_ground(
+        40,
+        41,
+        crate::sim::cell_kernel::INFANTRY_OCCUPATION_VEHICLE_BIT,
+    );
+    let anim = super::super::spawn_super_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        "GENDEATH",
+        [10340, 10556, 208],
+    )
+    .expect("the MakeInfantry anim");
+    sim.substrate.set_anim_owner_house(anim, americans);
+    sim.substrate
+        .anims
+        .get_mut(anim)
+        .unwrap()
+        .runtime_mut_for_test()
+        .current_frame = 11;
+
+    let ends = sim.anim_make_infantry(
+        anim,
+        0,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+
+    assert!(!ends, "the refused Unlimbo keeps the anim for its retry");
+    assert_eq!(
+        sim.anim(anim).unwrap().runtime().current_frame,
+        10,
+        "the stage steps back one for the next completed frame"
+    );
+    assert!(
+        !sim.substrate
+            .entities
+            .values()
+            .any(|entity| entity.lifecycle.in_limbo()),
+        "the failed creation is freed, not left in limbo"
+    );
+}
+
 /// `InfantryClass::ReceiveDamage`'s NotHuman rung (`0x005184F7`): a dog
 /// dies with Die1 whatever the warhead's InfDeath, so the mutator leaves no
 /// InfantryMutate anim over it, only a corpse at Health 0. The fixture binds
@@ -734,7 +833,7 @@ fn a_dog_dies_with_die1_instead_of_mutating() {
         40,
         sw_type,
         None,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
     let dog = sim.substrate.entities.get(dog).unwrap();
     assert!(!dog.death.is_dying() && dog.lifecycle.object_alive());
@@ -885,7 +984,7 @@ fn retail_computer_mutator_leaves_hunting_brutes() {
         &rules,
         russians,
         None,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     );
 
     assert!(!sim.super_weapons[&russians][&sw_type].is_ready);
@@ -929,7 +1028,7 @@ fn an_infantryman_above_the_ground_is_not_mutated() {
         40,
         sw_type,
         None,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
 
     let entity = sim.substrate.entities.get(raised).unwrap();
@@ -1043,7 +1142,7 @@ fn a_fourth_infantryman_at_a_full_cells_centre_mutates() {
         40,
         sw_type,
         None,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
 
     let doing = sim

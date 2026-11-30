@@ -16,6 +16,8 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::intern::InternedId;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::world::cell_click_destination;
+use crate::sim::world::cell_move_action;
 use crate::sim::world::{CellActionQuery, FrameEffects, MoveAction, TickLane};
 use crate::skirmish_launch::{
     AiDifficulty, LaunchCountry, LaunchStartPosition, SkirmishLaunchOptions,
@@ -30,7 +32,12 @@ fn frame(scene: &mut HeadlessScenario, owner: InternedId, command: Option<Comman
         .collect();
     let output = scene
         .runtime
-        .advance_frame(&commands, 22, TickLane::Ordinary, FrameEffects::default())
+        .advance_frame(
+            &commands,
+            22,
+            TickLane::Ordinary,
+            &mut FrameEffects::default(),
+        )
         .expect("ordinary bound-resource frame");
     assert!(output.tick.frame_committed);
 }
@@ -152,7 +159,7 @@ fn nonharvester_free_unit_commits_harvest_through_paid_refinery_completion() {
                                 kind,
                                 rx,
                                 ry,
-                                Some(&scene.runtime.resources.overlay_registry),
+                                Some(scene.runtime.resources.rules.overlay_registry()),
                             )
                             .unwrap()
                             .valid
@@ -247,7 +254,6 @@ fn nonharvester_free_unit_commits_harvest_through_paid_refinery_completion() {
     let actor = sim.entities().get(tank).unwrap();
     let start = (actor.position.rx(), actor.position.ry());
     let rules = &scene.runtime.resources.rules;
-    let registry = Some(&scene.runtime.resources.overlay_registry);
     let destination = [(-1, 0), (0, -1), (1, 0), (0, 1)]
         .into_iter()
         .map(|(dx, dy)| {
@@ -257,7 +263,23 @@ fn nonharvester_free_unit_commits_harvest_through_paid_refinery_completion() {
             )
         })
         .find(|&cell| {
-            sim.cell_move_action(
+            cell_move_action(
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
                 owner,
                 tank,
                 cell,
@@ -266,16 +288,38 @@ fn nonharvester_free_unit_commits_harvest_through_paid_refinery_completion() {
                     shift: false,
                 },
                 rules,
-                registry,
             )
             .unwrap()
                 == MoveAction::Move
         })
         .expect("the real revealed map has an admitted neighbouring Move");
-    let (target_rx, target_ry) = sim
-        .cell_click_destination(owner, tank, destination, false, rules, registry)
-        .unwrap()
-        .unwrap();
+    let (target_rx, target_ry) = cell_click_destination(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.ares_firestorm,
+        owner,
+        tank,
+        destination,
+        false,
+        rules,
+    )
+    .unwrap()
+    .unwrap();
     assert_ne!((target_rx, target_ry), start);
     frame(
         &mut scene,

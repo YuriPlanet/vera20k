@@ -1,8 +1,12 @@
 //! Fire-start owner, native prefix witnesses and connected frame regressions.
 use super::*;
 use crate::sim::movement::FacingClass;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::movement::current_speed_for_test;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::Simulation;
+use crate::sim::world::path_grid_snapshot;
+use crate::sim::world::retain_process_state_for_load;
 
 fn pair() -> EntityStore {
     let mut store = EntityStore::new();
@@ -127,7 +131,7 @@ fn airstrike_primary_fire_keeps_the_existing_secondary_action() {
     }) {
         let mut store = pair();
         let firer = store.get_mut(1).unwrap();
-        firer.airstrike.set_test_link(Some(1));
+        firer.seldom.airstrike.set_test_link(Some(1));
         firer
             .mission_leaf
             .set_infantry_doing_verified(row["current_doing"].as_i64().unwrap() as i32)
@@ -175,6 +179,7 @@ fn infantry_refused_or_reloading_does_not_snap() {
             store
                 .get_mut(1)
                 .unwrap()
+                .seldom
                 .rearm_timer
                 .set_for_test(crate::sim::timer::CdTimer::started(100, 20));
         }
@@ -305,7 +310,7 @@ fn jumpjet_fire_precedes_airstrike_retained_action() {
     use crate::sim::movement::infantry_action::DO_FIRE_FLY;
     let (mut store, rules) = rocketeer_pair();
     let firer = store.get_mut(1).unwrap();
-    firer.airstrike.set_test_link(Some(1));
+    firer.seldom.airstrike.set_test_link(Some(1));
     firer.mission_leaf.set_infantry_doing_verified(40).unwrap();
     firer
         .attack_target
@@ -429,7 +434,15 @@ fn production_pair(rules: &RuleSet) -> (Simulation, u64, u64) {
 fn restore_production_pair(sim: &Simulation, rules: &RuleSet) -> Simulation {
     let bytes = GameSnapshot::save(sim, 0, 0, "fire_facing", 0);
     let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-    restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(sim));
+    retain_process_state_for_load(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.session,
+        &mut restored.main_rng,
+        &mut restored.mapgen_rng,
+        &mut restored.resolved_terrain,
+        &mut restored.shared_cell_dummy,
+        crate::sim::world::SnapshotProcessState::Live(sim),
+    );
     restored.restore_after_snapshot_load().unwrap();
     // Terrain is rebuilt from map inputs by the load workflow, not serialized
     // with the entities. Damage must see the same subcell/ground context.
@@ -503,7 +516,7 @@ fn production_zero_delay_shot_and_restore_use_new_heading() {
     // Body FacingClass is already serialized/hashed; no second stored heading.
     let mut restored = restore_production_pair(&sim, &rules);
     // Native Scenario load reseeds its RNG; compare against that load state.
-    sim.scenario_rng = SimRng::new(0);
+    *sim.scenario_rng = SimRng::new(0);
     assert_eq!(sim.state_hash(), restored.state_hash());
     for _ in 0..4 {
         sim.advance_tick(&[], Some(&rules), None, None, 67);
@@ -537,6 +550,7 @@ fn cell_and_building_fire_headings_match_original_coordinate_getters() {
                 let mut target = make_structure_entity(2, "TARGET", 8, 5, 125, 125);
                 // Construction stamps the type's `Foundation=2x3`.
                 target
+                    .seldom
                     .type_facts
                     .set_foundation_for_test("2x3".to_string().into());
                 store.insert(target);
@@ -566,7 +580,7 @@ fn production_firing_latch_restores_heading_and_reaches_emission() {
     let body = entity.body_facing;
     assert!(sim.fire_events.is_empty());
     let mut restored = restore_production_pair(&sim, &rules);
-    sim.scenario_rng = SimRng::new(0); // Native Scenario load reseed.
+    *sim.scenario_rng = SimRng::new(0); // Native Scenario load reseed.
     assert_eq!(sim.state_hash(), restored.state_hash());
     for _ in 0..24 {
         sim.advance_tick(&[], Some(&rules), None, None, 67);
@@ -616,16 +630,20 @@ fn production_attack_during_paid_walk_step_case(boosted: bool) {
     crate::sim::arena_fixture::supply_native_map(&mut sim);
     assert!(sim.rebuild_dynamic_navigation(&rules));
     let command = |sim: &mut Simulation, command: Command| {
-        assert!(sim.apply_command_with_overlays(
-            "Americans",
-            &command,
-            &rules,
-            None,
-            crate::sim::world::FrameEffects::default(),
-        ));
+        assert!(
+            (sim.apply_command_with_overlays(
+                crate::sim::command::CommandSender::Player(None),
+                "Americans",
+                &command,
+                &rules,
+                None,
+                &mut crate::sim::world::FrameEffects::default(),
+            ))
+            .is_ok()
+        );
     };
     let frame = |sim: &mut Simulation| {
-        let grid = sim.path_grid_snapshot();
+        let grid = path_grid_snapshot(&sim.path_grid);
         sim.advance_tick(&[], Some(&rules), grid.as_deref(), None, 67);
     };
     // Walk south, then attack the enemy east of us. The turn is observable.
@@ -692,7 +710,7 @@ fn production_attack_during_paid_walk_step_case(boosted: bool) {
     assert!(!entity.move_sound.is_active());
     assert_eq!(entity.move_sound.countdown(), 3);
     let mut resumed = restore_production_pair(&sim, &rules);
-    sim.scenario_rng = SimRng::new(0); // Native Scenario load reseeds this stream.
+    *sim.scenario_rng = SimRng::new(0); // Native Scenario load reseeds this stream.
     let loaded_sound = resumed.substrate.entities.get(firer).unwrap().move_sound;
     assert!(!loaded_sound.is_active());
     assert_eq!(loaded_sound.countdown(), 0);
@@ -725,7 +743,13 @@ fn production_attack_during_paid_walk_step_case(boosted: bool) {
         if entity.foot_speed.applied_fraction() > SimFixed::ONE / SimFixed::from_num(10) {
             if boosted {
                 assert_eq!(
-                    sim.current_speed_for_test(firer, &rules),
+                    current_speed_for_test(
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.houses,
+                        firer,
+                        &rules
+                    ),
                     11,
                     "live native crate speed"
                 );

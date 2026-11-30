@@ -1,4 +1,4 @@
-import init, { fonts_ready, import_file, prepare_audio, restore_user_file, set_persistence_callbacks, start_game } from './pkg/vera20k.js';
+import init, { fonts_ready, mount_retail, prepare_audio, restore_user_file, set_persistence_callbacks, set_replay_callback, start_game } from './pkg/vera20k.js';
 // Only a --threads package exports initThreadPool.
 import * as engine from './pkg/vera20k.js';
 
@@ -44,16 +44,22 @@ const TEXT = {
         noFiles: 'No game files found in that folder. Pick the Yuri’s Revenge install folder.',
         notYr: 'ra2md.mix was not found; this may not be a Yuri’s Revenge folder.',
         startReady: 'Ready. Click Start game.',
-        importing: (n, total, name) => `Importing ${n}/${total}: ${name}`,
+        importing: (n, total, name) => `Copying to browser storage ${n}/${total}: ${name}`,
+        inUse: 'The game files are open in another tab of this site. Close it, then reload this page.',
         audioUnavailable: error => `Audio unavailable: ${error}`,
         startFailed: error => `Could not start: ${error}. Reload the page to try again.`,
         helpTitle: 'Help', helpHeading: 'Where is my game folder?', close: 'Close',
         help1: 'Pick the Yuri’s Revenge install folder: the one that contains <code>ra2md.mix</code> and <code>ra2.mix</code>.',
         help2: 'Steam / EA app installs usually live under <code>Command and Conquer Red Alert II</code> in the library folder.',
         help3: 'Choosing a parent folder is fine — the game folder inside it is found automatically.',
-        help4: 'Nothing is uploaded. Game files are read into memory each time; Chrome and Edge remember the folder for next time.',
-        help5: 'Needs WebGPU: a recent Chrome or Edge works best. Large installs need plenty of memory.',
+        help4: 'Nothing is uploaded. At each start the game files are copied into this site’s browser storage and read from there as the game needs them; Chrome and Edge remember the folder for next time.',
+        help5: 'Needs WebGPU: a recent Chrome or Edge works best. Large installs need as much free disk space.',
         storage: 'Settings and saves are stored in this browser for this site.',
+        replayHistory: 'Local diagnostic replays',
+        downloadReplay: 'Download latest replay',
+        replayUnavailable: error => `Local replays are unavailable: ${error}`,
+        replaySaveFailed: error => `A replay could not be saved: ${error}`,
+        exitReplayFailed: 'Game exited, but a replay could not be saved. Download it from this page before closing.',
         saving: 'Saving user data…', saved: 'User data saved in this browser.',
         storageFailed: error => `User data could not be saved in this browser: ${error}`,
         exiting: 'Game exited. Finishing pending saves…',
@@ -83,16 +89,22 @@ const TEXT = {
         noFiles: '该文件夹中没有游戏文件，请选择《尤里的复仇》安装目录。',
         notYr: '未找到 ra2md.mix，这可能不是《尤里的复仇》目录。',
         startReady: '准备就绪，点击“开始游戏”',
-        importing: (n, total, name) => `正在导入 ${n}/${total}：${name}`,
+        importing: (n, total, name) => `正在复制到浏览器存储 ${n}/${total}：${name}`,
+        inUse: '游戏文件正在本站的另一个标签页中使用。请关闭它，然后刷新本页。',
         audioUnavailable: error => `音频不可用：${error}`,
         startFailed: error => `无法启动：${error}。请刷新页面重试。`,
         helpTitle: '帮助', helpHeading: '游戏文件夹在哪里？', close: '关闭',
         help1: '选择《尤里的复仇》安装目录，即包含 <code>ra2md.mix</code> 和 <code>ra2.mix</code> 的文件夹。',
         help2: 'Steam / EA app 版本通常位于游戏库中的 <code>Command and Conquer Red Alert II</code> 目录。',
         help3: '选择上一级文件夹也可以，会自动找到其中的游戏目录。',
-        help4: '不会上传任何文件。游戏文件每次只读入内存；Chrome 和 Edge 会记住该文件夹，下次可直接使用。',
-        help5: '需要 WebGPU，推荐使用新版 Chrome 或 Edge。完整安装需要较多内存。',
+        help4: '不会上传任何文件。每次开始时游戏文件会复制到本站的浏览器存储中，游戏需要时再从中读取；Chrome 和 Edge 会记住该文件夹，下次可直接使用。',
+        help5: '需要 WebGPU，推荐使用新版 Chrome 或 Edge。完整安装需要同样多的可用磁盘空间。',
         storage: '设置和存档保存在此浏览器中（仅限本站）。',
+        replayHistory: '本机诊断录像',
+        downloadReplay: '下载最新录像',
+        replayUnavailable: error => `无法读取本机录像：${error}`,
+        replaySaveFailed: error => `录像保存失败：${error}`,
+        exitReplayFailed: '游戏已退出，但录像保存失败。请在关闭页面前下载录像。',
         saving: '正在保存用户数据…', saved: '用户数据已保存到此浏览器。',
         storageFailed: error => `无法在此浏览器中保存用户数据：${error}`,
         exiting: '游戏已退出，正在完成存档写入…',
@@ -244,8 +256,15 @@ async function finishExit() {
     hud.hidden = false;
     hud.classList.remove('fade');
     say(hud, 'exiting');
-    await saveQueue;
+    await Promise.all([saveQueue, replayQueue]);
+    if (replayFallback) {
+        launcher.classList.remove('leaving');
+        launcher.hidden = false;
+        start.disabled = true;
+        $('#local-replays').open = true;
+    }
     if (storageFailed) { say(hud, 'exitSaveFailed'); return; }
+    if (replayFallback) { say(hud, 'exitReplayFailed'); return; }
     // Ordinary tabs may refuse close(); the saved, exited state stays visible.
     say(hud, 'exited');
     window.close();
@@ -259,7 +278,7 @@ function storageTransaction(operation) {
         const tx = database.transaction('files', 'readwrite');
         operation(tx.objectStore('files'));
         tx.oncomplete = resolve;
-        tx.onerror = tx.onabort = () => reject(tx.error || new Error('Storage transaction aborted'));
+        tx.onabort = () => reject(tx.error || new Error('Storage transaction aborted'));
     });
 }
 function persist(operation) {
@@ -271,6 +290,42 @@ function persist(operation) {
         if (!pending && !storageFailed) say(storageStatus, 'saved');
     });
 }
+function readStorage(request) {
+    return new Promise((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+    });
+}
+async function installPackagedMap() {
+    const name = 'Arctic_Circle_16_Ice_Passages.map';
+    const folder = '/saves/profile/Maps/';
+    const path = folder + name;
+    const receipt = folder + '.Arctic_Circle_16_Ice_Passages.installed';
+    const keys = database ? await readStorage(database.transaction('files').objectStore('files').getAllKeys()) : [];
+    if (keys.includes(receipt)) return;
+
+    const modified = Date.now();
+    let map;
+    if (!keys.some(key => key.startsWith(folder) && key.slice(folder.length).toLowerCase() === name.toLowerCase())) {
+        const response = await fetch('Maps/' + name);
+        if (!response.ok) throw new Error(`Could not fetch ${name} (HTTP ${response.status})`);
+        map = {path, bytes: new Uint8Array(await response.arrayBuffer()), modified};
+    }
+    if (database) {
+        try {
+            // Both records commit together. A second tab that raced this one restores the winner below.
+            await storageTransaction(store => {
+                if (map) store.add(map);
+                store.add({path: receipt, bytes: new Uint8Array(), modified});
+            });
+            return;
+        } catch (error) {
+            if (error.name === 'ConstraintError') return;
+            storageError(error);
+        }
+    }
+    if (map) restore_user_file(map.path, map.bytes, modified);
+}
 async function restore() {
     database = await new Promise((resolve, reject) => {
         const request = indexedDB.open('vera20k-wasm-user-data', 1);
@@ -278,13 +333,82 @@ async function restore() {
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
         request.onblocked = () => reject(new Error('Close other game tabs to open storage'));
+    }).catch(storageError);
+    try { await installPackagedMap(); } catch (error) { console.warn('Packaged skirmish map unavailable', error); }
+    if (!database) return;
+    const records = await readStorage(database.transaction('files').objectStore('files').getAll());
+    for (const { path, bytes, modified } of records) restore_user_file(path, new Uint8Array(bytes), modified);
+}
+
+// A replay is an exportable diagnostic, never an input to restore_user_file.
+// Keep only the newest downloadable segment, outside the save schema.
+let replayDb;
+let replayQueue = Promise.resolve();
+let replayPending = 0;
+let replayFallback;
+let replayDownloadUrl;
+function replayTransaction(mode, operation) {
+    return new Promise((resolve, reject) => {
+        const tx = replayDb.transaction('segments', mode);
+        let result;
+        tx.oncomplete = () => resolve(result);
+        tx.onerror = tx.onabort = () => reject(tx.error || new Error('Replay storage transaction aborted'));
+        operation(tx.objectStore('segments'), value => { result = value; });
     });
-    const records = await new Promise((resolve, reject) => {
-        const request = database.transaction('files').objectStore('files').getAll();
+}
+function setReplayDownload(replay) {
+    if (replayDownloadUrl) URL.revokeObjectURL(replayDownloadUrl);
+    replayDownloadUrl = undefined;
+    const link = $('#download-replay');
+    link.hidden = !replay;
+    link.removeAttribute('href');
+    if (replay) {
+        replayDownloadUrl = URL.createObjectURL(replay.blob);
+        link.href = replayDownloadUrl;
+        link.download = replay.name;
+    }
+}
+async function openReplayArchive() {
+    replayDb = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('vera20k-wasm-replays', 1);
+        request.onupgradeneeded = () => request.result.createObjectStore('segments', { autoIncrement: true });
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
+        request.onblocked = () => reject(new Error('Close other game tabs to open replay storage'));
     });
-    for (const { path, bytes, modified } of records) restore_user_file(path, new Uint8Array(bytes), modified);
+    const latest = await replayTransaction('readonly', (store, receive) => {
+        const read = store.openCursor(null, 'prev');
+        read.onsuccess = () => receive(read.result?.value);
+    });
+    setReplayDownload(latest);
+}
+async function startReplayCapture() {
+    // Even an unavailable database must not disable the manual export fallback.
+    set_replay_callback(recordReplay);
+    try {
+        await openReplayArchive();
+    } catch (error) {
+        say($('#replay-status'), 'replayUnavailable', error.message || String(error));
+    }
+}
+function recordReplay(name, bytes) {
+    // Blob takes a snapshot before the synchronous Rust callback returns.
+    const replay = { name, blob: new Blob([bytes], { type: 'application/json' }) };
+    replayPending++;
+    replayQueue = replayQueue.then(() => replayTransaction('readwrite', store => {
+        store.clear();
+        store.add(replay);
+    })).then(() => {
+        replayFallback = undefined;
+        setReplayDownload(replay);
+        $('#replay-status').textContent = '';
+    }).catch(error => {
+        // Offer the latest failed write for manual export without misreporting
+        // a settings/save failure. Earlier failed segments are not durable.
+        replayFallback = replay;
+        setReplayDownload(replayFallback);
+        say($('#replay-status'), 'replaySaveFailed', error.message || String(error));
+    }).finally(() => { replayPending--; });
 }
 
 // Resources to import, as [path below the game folder, File].
@@ -383,6 +507,30 @@ async function dropped(items) {
     return out;
 }
 
+// The engine reads the game files on demand from the origin private file system, so they are
+// never held whole in memory (docs/wasm.md "Game files"). A picked folder is not there: copy the
+// chosen files in, fresh at each start so two installs never mix, then mount the copies.
+const STORAGE_FOLDER = 'vera20k-game-files';
+async function copyToStorage(onFile) {
+    const root = await navigator.storage.getDirectory();
+    try { await root.removeEntry(STORAGE_FOLDER, { recursive: true }); }
+    catch (error) { if (error.name !== 'NotFoundError') throw error; }
+    const folder = await root.getDirectoryHandle(STORAGE_FOLDER, { create: true });
+    const files = [];
+    for (const [index, [path, file]] of selection.entries()) {
+        onFile(index, path, file);
+        const parts = path.split('/');
+        let directory = folder;
+        for (const part of parts.slice(0, -1)) directory = await directory.getDirectoryHandle(part, { create: true });
+        const handle = await directory.getFileHandle(parts.at(-1), { create: true });
+        // pipeTo closes the writable, which publishes the file.
+        await file.stream().pipeTo(await handle.createWritable());
+        files.push([path, handle]);
+    }
+    return files;
+}
+const inUse = error => error?.name === 'NoModificationAllowedError' || String(error?.message).startsWith('in_use:');
+
 async function launch() {
     // Requested inside the click, before any await. Full screen puts the page edge at the screen
     // edge, so edge scrolling works; the engine keeps drawing its own cursor.
@@ -399,22 +547,24 @@ async function launch() {
         const bar = progress.firstElementChild;
         const total = selection.reduce((sum, [, file]) => sum + file.size, 0) || 1;
         let done = 0;
-        for (const [index, [path, file]] of selection.entries()) {
+        const files = await copyToStorage((index, path, file) => {
             setStatus('busy', 'importing', index + 1, selection.length, path);
-            import_file(path, new Uint8Array(await file.arrayBuffer()));
-            done += file.size;
             bar.style.width = `${(100 * done / total).toFixed(1)}%`;
-        }
+            done += file.size;
+        });
+        bar.style.width = '100%';
+        await mount_retail(files);
         // The engine began fetching its first fonts when it loaded.
         await fonts_ready();
         start_game(canvas, show);
         started = true;
         launcher.classList.add('leaving');
-        setTimeout(() => { launcher.hidden = true; }, 400);
+        setTimeout(() => { if (!exiting || !replayFallback) launcher.hidden = true; }, 400);
         canvas.focus();
     } catch (error) {
         setStep(steps.start, 'error');
-        setStatus('err', 'startFailed', String(error));
+        if (inUse(error)) setStatus('err', 'inUse');
+        else setStatus('err', 'startFailed', String(error));
     }
 }
 
@@ -435,6 +585,7 @@ try {
         const copy = bytes.slice();
         persist(store => store.put({ path, bytes: copy, modified }));
     }, path => persist(store => store.delete(path)));
+    await startReplayCapture();
 
     if (!isSecureContext || !navigator.gpu) {
         setStep(steps.browser, 'error');
@@ -516,5 +667,5 @@ try {
     setStatus('err', 'engineFailed', unisolated ? TEXT[lang].notIsolated : String(error));
 }
 window.addEventListener('beforeunload', event => {
-    if (pending || storageFailed) { event.preventDefault(); event.returnValue = ''; }
+    if (pending || storageFailed || replayPending || replayFallback) { event.preventDefault(); event.returnValue = ''; }
 });

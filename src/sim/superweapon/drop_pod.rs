@@ -45,19 +45,38 @@
 //!   reads past the list natively; VERA shows no pod.
 
 use crate::map::resolved_terrain::NativeCellQuery;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::SuperWeaponType;
+use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::cell_kernel::nearest_cell_object;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::{DriveCoord, NavTargetRef};
+use crate::sim::entity_store::EntityStore;
+use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{
     NearbyArgs, NearbyFootprint, NearbySearchOptions, PassabilityArgs,
 };
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
 use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::projectile::ProjectileCoord;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::world::cell_grid;
+use crate::sim::world::gated::DebugTools;
+use crate::sim::world::mover_can_enter;
 use crate::sim::world::{
     FrameEffects, PlacementEvidence, SimSoundEvent, Simulation, UninitContext,
 };
@@ -96,7 +115,6 @@ impl DropPodFlight {
 /// the first of the eight neighbours of that cell, walked from it, the
 /// object may enter (`IsCellOccupied`, vt+0x1AC, `(-1, -1, NULL, 1)`), which
 /// becomes the current cell; an object still in limbo is deleted.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn launch(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -104,19 +122,19 @@ pub(super) fn launch(
     sw: &SuperWeaponType,
     cell: (u16, u16),
     registry: Option<&OverlayTypeRegistry>,
-    effects: FrameEffects<'_>,
+    effects: &mut FrameEffects<'_>,
 ) -> bool {
     let Some(config) = rules
         .super_weapon_metadata(&sw.id)
-        .map(|metadata| metadata.launch().drop_pod().clone())
+        .map(|metadata| metadata.launch().drop_pod())
     else {
         return false;
     };
     let globals = rules.ares_drop_pod();
     let types = if config.types.is_empty() {
-        globals.types.clone()
+        &globals.types
     } else {
-        config.types
+        &config.types
     };
     let minimum = config.minimum.unwrap_or(globals.minimum);
     let maximum = config.maximum.unwrap_or(globals.maximum);
@@ -136,7 +154,6 @@ pub(super) fn launch(
         );
         return false;
     }
-    let owner_name = sim.interner.resolve(owner).to_owned();
     let last = i32::try_from(types.len()).map_or(i32::MAX, |count| count - 1);
     let mut target = (cell.0 as i16, cell.1 as i16);
     let mut count = sim.scenario_rng.next_range_i32_inclusive(minimum, maximum);
@@ -160,16 +177,9 @@ pub(super) fn launch(
         let Some(object) = rules.object_in_category(ty.category, &ty.id) else {
             continue;
         };
-        let Some(id) = sim.construct_resolved_object_limbo_at_height(
-            object,
-            &owner_name,
-            0,
-            0,
-            0,
-            0,
-            rules,
-            effects,
-        ) else {
+        let Some(id) = sim
+            .construct_resolved_object_limbo_at_height(object, owner, 0, 0, 0, 0, rules, effects)
+        else {
             continue;
         };
         // 10070F1C..10070F2E: a float compare and store.
@@ -180,29 +190,39 @@ pub(super) fn launch(
                 .veterancy
                 .inherit_raw(NativeF32Bits::from_bits(veterancy.to_bits()));
         }
-        let found = sim
-            .nearby_passable_cell(
-                (i32::from(target.0), i32::from(target.1)),
-                NearbyArgs {
-                    passability: PassabilityArgs {
-                        speed_type: SpeedType::Wheel,
-                        required_zone_id: None,
-                        movement_zone: MovementZone::Normal,
-                        bridge_aware_zone: false,
-                    },
-                    footprint: NearbyFootprint::SINGLE,
-                    allow_bridge_cells: false,
-                    check_height: false,
-                    require_burrowable: false,
-                    check_occupancy: false,
-                    target_cell: None,
-                    options: NearbySearchOptions {
-                        reject_any_overlay: false,
-                    },
+        let found = nearby_passable_cell(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.zone_grid.as_ref(),
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
+            (i32::from(target.0), i32::from(target.1)),
+            NearbyArgs {
+                passability: PassabilityArgs {
+                    speed_type: SpeedType::Wheel,
+                    required_zone_id: None,
+                    movement_zone: MovementZone::Normal,
+                    bridge_aware_zone: false,
                 },
-            )
-            // An empty search answers the empty cell (`0x0056E79A`).
-            .map_or((0, 0), |(x, y)| (x as i16, y as i16));
+                footprint: NearbyFootprint::SINGLE,
+                allow_bridge_cells: false,
+                check_height: false,
+                require_burrowable: false,
+                check_occupancy: false,
+                target_cell: None,
+                options: NearbySearchOptions {
+                    reject_any_overlay: false,
+                },
+            },
+        )
+        // An empty search answers the empty cell (`0x0056E79A`).
+        .map_or((0, 0), |(x, y)| (x as i16, y as i16));
         let landing = DriveCoord {
             x: i32::from(found.0) * 256 + 128,
             y: i32::from(found.1) * 256 + 128,
@@ -222,12 +242,26 @@ pub(super) fn launch(
                 found.1.wrapping_add(dy as i16),
             );
             if can_enter(
-                sim,
+                sim.playfield_bounds(),
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
                 rules,
                 id,
                 neighbour,
                 EntryQueryMode::CheckLocomotor,
-                registry,
             ) {
                 target = neighbour;
                 break;
@@ -249,15 +283,51 @@ pub(super) fn launch(
 /// The object's IsCellOccupied (vt+0x1AC) at `cell` with `(-1, -1, NULL)`
 /// answers 0 (Move::OK).
 fn can_enter(
-    sim: &Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
     rules: &RuleSet,
     id: u64,
     cell: (i16, i16),
     mode: EntryQueryMode,
-    registry: Option<&OverlayTypeRegistry>,
 ) -> bool {
-    sim.mover_can_enter(id, cell, InfantryEntryArgs::REPAIR, mode, rules, registry)
-        .is_ok_and(|code| code == 0)
+    mover_can_enter(
+        playfield_bounds,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        terrain,
+        overlays,
+        ares_firestorm,
+        id,
+        cell,
+        InfantryEntryArgs::REPAIR,
+        mode,
+        rules,
+    )
+    .is_ok_and(|code| code == 0)
 }
 
 /// TechnoExt::CreateWithDroppod (`0x10044030`): the Foot lands at `coord`
@@ -274,17 +344,31 @@ pub(crate) fn create_with_drop_pod(
     id: u64,
     coord: DriveCoord,
     registry: Option<&OverlayTypeRegistry>,
-    effects: FrameEffects<'_>,
+    effects: &mut FrameEffects<'_>,
 ) -> bool {
     // GetCellAt(CoordStruct), toward zero.
     let cell = ((coord.x / 256) as i16, (coord.y / 256) as i16);
     if !can_enter(
-        sim,
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.ares_firestorm,
         rules,
         id,
         cell,
         EntryQueryMode::SkipLocomotor,
-        registry,
     ) {
         return false;
     }
@@ -301,7 +385,6 @@ pub(crate) fn create_with_drop_pod(
         },
         rules,
         registry,
-        effects,
     );
     // SetDestination(cell, true) (vt+0x480), through the Foot tail
     // (`0x004D94B0`) to the active locomotor's Move_To: the pod's.
@@ -323,7 +406,16 @@ pub(crate) fn create_with_drop_pod(
     if entity.lifecycle.in_limbo() {
         return false;
     }
-    crate::sim::world::queue_and_commence(sim, id, MissionType::Guard, rules);
+    crate::sim::world::queue_and_commence(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        id,
+        MissionType::Guard,
+        rules,
+    );
     true
 }
 
@@ -359,7 +451,7 @@ impl Simulation {
         to: DriveCoord,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) {
         let Some(pod) = self
             .substrate
@@ -406,7 +498,7 @@ impl Simulation {
             pod.destination = Some([destination.x, destination.y, destination.z]);
             pod.out_of_map = out_of_map;
         }
-        self.foot_set_location_marked(id, start, rules, registry, effects);
+        self.foot_set_location_marked(id, start, rules, registry);
         let placed = self
             .reveal_constructed_object_at_coord_with_overlay_context(
                 id,
@@ -431,13 +523,36 @@ impl Simulation {
             );
             return;
         }
-        self.foot_set_location_marked(id, start, rules, registry, effects);
+        self.foot_set_location_marked(id, start, rules, registry);
         let frame = self.session.binary_frame();
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             entity.body_facing.snap(0x8000, frame);
         }
         if let Some(anim) = locomotor.atmosphere_entry.as_deref() {
-            super::spawn_super_anim(self, rules, anim, [start.x, start.y, start.z]);
+            super::spawn_super_anim(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                rules,
+                anim,
+                [start.x, start.y, start.z],
+            );
         }
     }
 
@@ -466,7 +581,7 @@ impl Simulation {
         id: u64,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) {
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
@@ -499,7 +614,7 @@ impl Simulation {
             y: location.y,
             z: X::ftol_i32_low_masked(X::sub(X::load_i32(location.z), drop)),
         };
-        self.foot_set_location_marked(id, moved, rules, registry, effects);
+        self.foot_set_location_marked(id, moved, rules, registry);
         let frame = self.session.binary_frame();
         if frame % 6 == 0 {
             // An unset trailer takes AnimTypeClass::Find("SMOKEY"), null
@@ -509,7 +624,30 @@ impl Simulation {
                 None => anim_type_exists(rules, "SMOKEY").then_some("SMOKEY"),
             };
             if let Some(trailer) = trailer {
-                super::spawn_super_anim(self, rules, trailer, [location.x, location.y, location.z]);
+                super::spawn_super_anim(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    &mut self.overlay_grid,
+                    &mut self.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
+                    rules,
+                    trailer,
+                    [location.x, location.y, location.z],
+                );
             }
         }
         let (Some(weapon), Some(destination)) = (locomotor.weapon.as_deref(), pod.destination())
@@ -529,7 +667,6 @@ impl Simulation {
     /// `Apply_area_damage @ 0x00489280` deals twice the weapon's Damage with
     /// its Warhead from the Foot, and the Warhead's explosion for that damage
     /// on Clear plays there (`0x0048A4F0`, `0x2600`).
-    #[allow(clippy::too_many_arguments)]
     fn drop_pod_strafe(
         &mut self,
         id: u64,
@@ -538,7 +675,7 @@ impl Simulation {
         location: DriveCoord,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) {
         let Some(owner) = self.substrate.entities.get(id).map(|entity| entity.owner()) else {
             return;
@@ -546,7 +683,9 @@ impl Simulation {
         let nearest_owner =
             Self::map_coord_cell(&self.resolved_terrain, destination.x, destination.y)
                 .and_then(|cell| {
-                    self.nearest_cell_object(
+                    nearest_cell_object(
+                        &self.substrate.occupancy,
+                        &self.substrate.entities,
                         cell,
                         crate::sim::movement::locomotor::MovementLayer::Ground,
                         None,
@@ -565,7 +704,11 @@ impl Simulation {
             return;
         }
         let (x, y) = crate::sim::combat::inviso_scatter::random_direction_coord(
-            self.cell_grid(),
+            cell_grid(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.resolved_terrain.as_ref(),
+            ),
             &mut self.scenario_rng,
             destination.x,
             destination.y,
@@ -577,10 +720,10 @@ impl Simulation {
         let draw = self.main_rng.next_u32();
         if let Some(sound) = weapon.and_then(|weapon| {
             let count = weapon.report.len();
-            (count != 0).then(|| weapon.report[draw as usize % count].clone())
+            (count != 0).then(|| weapon.report[draw as usize % count].as_str())
         }) {
             self.sound_events.emit(SimSoundEvent::voc_at_world_coord(
-                sound,
+                rules.sound_name(sound),
                 crate::sim::anim_class::AnimWorldCoord {
                     x: location.x,
                     y: location.y,
@@ -604,7 +747,6 @@ impl Simulation {
     /// warhead's explosion for that damage on Clear at the coordinate
     /// (`0x0048A4F0`, flags `0x2600`, the `0x0048ACE0` Z adjust): the strafe
     /// and a refused landing (100 `C4Warhead=`).
-    #[allow(clippy::too_many_arguments)]
     fn drop_pod_blast(
         &mut self,
         id: u64,
@@ -613,7 +755,7 @@ impl Simulation {
         warhead: &crate::rules::warhead_type::WarheadType,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) {
         let warhead_ref = self.interner.intern(&warhead.id);
         let receipt = crate::sim::combat::world_receiver::apply_area_damage(
@@ -627,8 +769,12 @@ impl Simulation {
             (id, None, warhead_ref),
             effects,
         );
-        if let Some(effect) = crate::sim::combat::detonation_anim::effect(
-            self,
+        if let Some(effect) = crate::sim::combat::detonation_anim::explosion_effect(
+            &mut self.interner,
+            &mut self.scenario_rng,
+            self.resolved_terrain.as_ref(),
+            &self.shared_cell_dummy,
+            &self.lightning_storm,
             rules,
             warhead,
             damage,
@@ -637,7 +783,31 @@ impl Simulation {
             coord,
             receipt.crit_active,
         ) {
-            crate::sim::world::damage_consequences::admit_explosion_effect(self, rules, effect);
+            crate::sim::world::damage_consequences::admit_explosion_effect(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.houses,
+                &self.effect_anims,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                rules,
+                effect,
+            );
         }
     }
 
@@ -648,9 +818,9 @@ impl Simulation {
         pod: DropPodFlight,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) {
-        self.set_object_height(id, 0, rules, registry, effects);
+        self.set_object_height(id, 0, rules, effects);
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
         };
@@ -658,10 +828,7 @@ impl Simulation {
             entity,
             self.resolved_terrain.as_ref(),
         );
-        let _ = self.techno_limbo_with_context(
-            id,
-            UninitContext::new(rules, registry).with_effects(effects),
-        );
+        let _ = self.techno_limbo_with_context(id, UninitContext::new(rules).with_effects(effects));
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             entity.end_ares_drop_pod();
         }
@@ -686,14 +853,60 @@ impl Simulation {
         }
         let locomotor = &rules.ares_drop_pod().locomotor;
         if let Some(puff) = locomotor.puff.as_deref() {
-            super::spawn_super_anim(self, rules, puff, at);
+            super::spawn_super_anim(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                rules,
+                puff,
+                at,
+            );
         }
         if let Some(anim) = locomotor.anims.get(usize::from(pod.out_of_map)) {
-            super::spawn_super_anim(self, rules, anim, at);
+            super::spawn_super_anim(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                rules,
+                anim,
+                at,
+            );
         }
         // Mark(DOWN) refuses the Foot the Unlimbo marked.
-        let _ = self.foot_mark_put(id, rules, registry, effects);
-        self.set_object_height(id, 0, rules, registry, effects);
+        let _ = self.foot_mark_put(id, rules, registry);
+        self.set_object_height(id, 0, rules, effects);
         crate::sim::world::enter_idle_mode(self, id, rules, registry, effects);
         let now = self.session.binary_frame();
         let _ = self.substrate.mission_commence_exact(id, now);

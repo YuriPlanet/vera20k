@@ -3,6 +3,15 @@
 
 use crate::sim::animation::SequenceKind;
 use crate::sim::movement::infantry_action::{DO_FIRE_FLY, DO_FLY, DO_HOVER};
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::trigger_runtime::cell_trigger_tag_for_test;
+use crate::sim::trigger_runtime::classify_map_triggers;
+use crate::sim::trigger_runtime::initialize_trigger_definitions;
+use crate::sim::trigger_runtime::install_authored_cell_trigger_tags;
+use crate::sim::world::display_registry::entity_display_layer;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
+use crate::sim::world::sim_state_access::reconstruct_cellclass_dummy_for_map_resize;
 
 /// One frame of a Rocketeer: its locomotor state, speed fraction (Foot
 /// `+0x578`), Doing and displayed sequence.
@@ -82,7 +91,7 @@ pub(super) fn retail_dustbowl_rocketeer()
                 (y - 1..=y + 1).all(|cy| {
                     crate::sim::cell_rect::cell_is_in_playfield_height_aware(
                         (i32::from(cx), i32::from(cy)),
-                        sim.playfield_bounds,
+                        *sim.playfield_bounds,
                         Some(terrain),
                     ) && terrain.cell(cx, cy).is_some_and(|cell| {
                         cell.level == level
@@ -101,7 +110,7 @@ pub(super) fn retail_dustbowl_rocketeer()
                 y,
                 64,
                 &resources.rules,
-                &resources.overlay_registry,
+                resources.rules.overlay_registry(),
             )?;
             Some((rocketeer, x, y))
         })
@@ -118,9 +127,20 @@ pub(super) fn retail_dustbowl_rocketeer()
             .filter(|&(px, py)| px.abs_diff(x + 8).max(py.abs_diff(y)) >= 24)
             .find_map(|(px, py)| {
                 crate::sim::build_site::can_place_building_at(
-                    sim,
+                    sim.playfield_bounds(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
                     &resources.rules,
-                    Some(&resources.overlay_registry),
+                    Some(resources.rules.overlay_registry()),
                     plant_type,
                     (px as i16, py as i16),
                     Some(owner_id),
@@ -143,7 +163,7 @@ pub(super) fn retail_dustbowl_rocketeer()
             .or_default()
             .insert(ally.to_string());
     }
-    sim.resolve_type_handles(&resources.rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &resources.rules);
     (scenario, rocketeer, x, y)
 }
 
@@ -158,7 +178,7 @@ pub(super) fn retail_frame(
             &orders,
             crate::headless_scenario::SIM_TICK_MS,
             super::TickLane::Ordinary,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .expect("retail frame")
 }
@@ -186,15 +206,30 @@ fn retail_rocketeer_hover_raises_its_cell_tag_on_absolute_frames_after_restore()
         u32::from(target.1) * 1000 + u32::from(target.0)
     );
     let map = crate::map::map_file::MapFile::from_bytes(map_text.as_bytes()).unwrap();
-    sim.initialize_trigger_definitions(
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
         &map,
         &crate::rules::team_ai_ini::TeamAiIniRegistry::default(),
         None,
         None,
         None,
     );
-    sim.install_authored_cell_trigger_tags(&map);
-    sim.classify_map_triggers(&scenario.runtime.resources.rules);
+    install_authored_cell_trigger_tags(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.resolved_terrain,
+        &mut sim.trigger_runtime,
+        &map,
+    );
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        &scenario.runtime.resources.rules,
+    );
     let americans = sim.interner.intern("Americans");
     let mut orders = vec![CommandEnvelope::new(
         americans,
@@ -230,10 +265,23 @@ fn retail_rocketeer_hover_raises_its_cell_tag_on_absolute_frames_after_restore()
         if restore {
             let mut loaded = GameSnapshot::load(&saved).unwrap().sim;
             loaded.bind_shared_cell_dummy(crate::map::resolved_terrain::SharedCellDummy::fresh());
-            loaded.reconstruct_cellclass_dummy_for_map_resize();
+            reconstruct_cellclass_dummy_for_map_resize(
+                &mut loaded.substrate.raw_cell_occupation,
+                &mut loaded.substrate.base_reservations,
+                loaded.resolved_terrain.as_ref(),
+                &loaded.shared_cell_dummy,
+                &mut loaded.trigger_runtime,
+            );
             loaded.restore_after_snapshot_load().unwrap();
             let resources = &scenario.runtime.resources;
-            loaded.rebuild_caches_after_load(
+            rebuild_caches_after_load(
+                &mut loaded.interner,
+                &loaded.terrain_objects,
+                &mut loaded.resolved_terrain,
+                &loaded.shared_cell_dummy,
+                &mut loaded.bridge_explosions,
+                &mut loaded.metallic_debris,
+                &mut loaded.terrain_speed_config,
                 scenario
                     .runtime
                     .simulation
@@ -247,11 +295,15 @@ fn retail_rocketeer_hover_raises_its_cell_tag_on_absolute_frames_after_restore()
             loaded
                 .restore_map_authority_after_snapshot_load(
                     &resources.rules,
-                    &resources.overlay_registry,
+                    resources.rules.overlay_registry(),
                     None,
                 )
                 .unwrap();
-            loaded.resolve_type_handles(&resources.rules);
+            resolve_type_handles(
+                &mut loaded.interner,
+                &mut loaded.rule_handles,
+                &resources.rules,
+            );
             scenario.runtime.replace_simulation(loaded);
         }
         let mut messages = Vec::new();
@@ -285,21 +337,36 @@ fn retail_rocketeer_hover_raises_its_cell_tag_on_absolute_frames_after_restore()
     )
     .unwrap();
     let sim = &mut scenario.runtime.simulation;
-    sim.initialize_trigger_definitions(
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
         &once,
         &crate::rules::team_ai_ini::TeamAiIniRegistry::default(),
         None,
         None,
         None,
     );
-    sim.install_authored_cell_trigger_tags(&once);
-    sim.classify_map_triggers(&scenario.runtime.resources.rules);
+    install_authored_cell_trigger_tags(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.resolved_terrain,
+        &mut sim.trigger_runtime,
+        &once,
+    );
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        &scenario.runtime.resources.rules,
+    );
     let cell = sim
         .resolved_terrain
         .as_ref()
         .unwrap()
         .native_cell_identity((target.0 as i16, target.1 as i16));
-    assert!(sim.cell_trigger_tag_for_test(cell).is_some());
+    assert!(cell_trigger_tag_for_test(&sim.trigger_runtime, cell).is_some());
     let mut count = 0;
     for _ in 0..64 {
         let output = retail_frame(&mut scenario, Vec::new());
@@ -310,11 +377,7 @@ fn retail_rocketeer_hover_raises_its_cell_tag_on_absolute_frames_after_restore()
     }
     assert_eq!(count, 1);
     assert!(
-        scenario
-            .runtime
-            .simulation
-            .cell_trigger_tag_for_test(cell)
-            .is_none()
+        cell_trigger_tag_for_test(&scenario.runtime.simulation.trigger_runtime, cell).is_none()
     );
 }
 
@@ -390,10 +453,10 @@ fn retail_dustbowl_rocketeer_flies_hovers_and_fires_in_its_airborne_poses() {
             y,
             192,
             &resources.rules,
-            &resources.overlay_registry,
+            resources.rules.overlay_registry(),
         )
         .expect("conscript");
-    sim.resolve_type_handles(&resources.rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &resources.rules);
     let attack = CommandEnvelope::new(
         americans,
         sim.session.tick() + 1,
@@ -540,10 +603,10 @@ fn retail_dustbowl_parked_rocketeer_engages_nearby_enemies() {
             y,
             192,
             &resources.rules,
-            &resources.overlay_registry,
+            resources.rules.overlay_registry(),
         )
         .expect("conscript");
-    sim.resolve_type_handles(&resources.rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &resources.rules);
     let mut shots = Vec::new();
     for _ in 0..300 {
         let output = retail_frame(&mut scenario, Vec::new());
@@ -646,7 +709,14 @@ fn a_parked_rocketeer_scans_and_fires_on_move() {
         enemy.position.set_ry_for_test(52);
     }
     sim.add_entity_occupancy(shooter);
-    let rearm = sim.substrate.entities.get(1).unwrap().rearm_timer.timer();
+    let rearm = sim
+        .substrate
+        .entities
+        .get(1)
+        .unwrap()
+        .seldom
+        .rearm_timer
+        .timer();
     let mut acquired = false;
     let mut fired = false;
     for _ in 0..120 {
@@ -657,7 +727,7 @@ fn a_parked_rocketeer_scans_and_fires_on_move() {
         assert_eq!(entity.mission.current().known(), Some(MissionType::Move));
         acquired |=
             entity.attack_target.target() == Some(crate::sim::combat::TargetKind::Entity(shooter));
-        fired |= entity.rearm_timer.timer() != rearm;
+        fired |= entity.seldom.rearm_timer.timer() != rearm;
         if fired {
             break;
         }
@@ -687,7 +757,7 @@ fn a_grounded_rocketeer_fidgets_and_turns_to_the_fidgets_facing() {
         1,
         &rules,
         None,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     );
     assert_eq!(
         sim.substrate
@@ -785,7 +855,7 @@ fn retail_dustbowl_shot_down_rocketeer_falls_and_leaves_no_body() {
     let flak = sim
         .spawn_object("HTK", "Russians", x + 14, y + 1, 192, &resources.rules)
         .expect("Flak Track");
-    sim.resolve_type_handles(&resources.rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &resources.rules);
     let russians = sim.interner.intern("Russians");
     let attack = CommandEnvelope::new(
         russians,
@@ -815,7 +885,7 @@ fn retail_dustbowl_shot_down_rocketeer_falls_and_leaves_no_body() {
             .iter()
             .filter(|event| {
                 matches!(event, super::SimSoundEvent::AnimationStarted { anim_id, sound_id, .. }
-                    if *anim_id == rocketeer && sound_id == "RocketeerDie")
+                    if *anim_id == rocketeer && sound_id.name_in(&scenario.runtime.resources.rules) == "RocketeerDie")
             })
             .count();
         let entity = sim
@@ -827,7 +897,7 @@ fn retail_dustbowl_shot_down_rocketeer_falls_and_leaves_no_body() {
             pose: entity.map(|_| pose(sim, rocketeer)),
             health: entity.map_or(0, |entity| entity.health.current()),
             crashing: entity.is_some_and(|entity| entity.crash.is_crashing()),
-            rearm: entity.map(|entity| entity.rearm_timer.timer()),
+            rearm: entity.map(|entity| entity.seldom.rearm_timer.timer()),
             anims,
             crash_sounds,
         });
@@ -990,16 +1060,18 @@ fn rocketeer_crash_fixture(
         },
     ));
     let mut sim = super::Simulation::with_seed(0);
-    sim.scenario_rng = crate::sim::rng::SimRng::new(31);
+    *sim.scenario_rng = crate::sim::rng::SimRng::new(31);
     install_common_raw_terrain(&mut sim, 70, 70, 0, None);
-    sim.playfield_bounds = Some(crate::sim::cell_rect::PlayfieldBounds {
+    *sim.playfield_bounds = Some(crate::sim::cell_rect::PlayfieldBounds {
         base: 64,
         off_fc: 0,
         off_100: 0,
         off_104: 64,
         off_108: 64,
     });
-    sim.playfield_size_height = Some(64);
+    *sim.playfield_size_height = Some(64);
+    // Infantry's walk-or-fly choice (0x005221D0) asks the movement zones.
+    crate::sim::arena_fixture::supply_native_map(&mut sim);
     sim.session.set_binary_frame_for_test(1000);
     // Both Houses human: the native harness steps objects alone, so no
     // computer House update draws from the Scenario stream.
@@ -1096,16 +1168,7 @@ fn rocketeer_crash_fixture(
     // The row's action, started by Do_Action (forced) as the oracle starts it.
     let doing = input["doing"].as_i64().unwrap() as i32;
     if doing != -1 {
-        assert!(
-            sim.infantry_do_action(
-                1,
-                doing,
-                true,
-                &rules,
-                crate::sim::world::FrameEffects::default()
-            )
-            .unwrap()
-        );
+        assert!(sim.infantry_do_action(1, doing, true, &rules).unwrap());
     }
     let shooter_type = sim.interner.intern("SHOOTER");
     let soviets = sim.interner.intern("Soviets");
@@ -1127,8 +1190,41 @@ fn rocketeer_crash_fixture(
     entity.lifecycle.set_in_limbo_for_test(true);
     sim.substrate.entities.insert(entity);
     reveal(&mut sim, shooter, 40, 40);
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     (sim, rules, shooter)
+}
+
+#[test]
+fn a_shot_down_rocketeer_finishes_on_the_fixed_bridge_deck() {
+    use crate::map::bridge_facts::{BridgeFlagStamp, BridgeStampFamily};
+    use crate::sim::movement::infantry_action::DO_AIR_DEATH_FINISH;
+
+    let input = serde_json::json!({
+        "doing": 23,
+        "height": 1080,
+        "owner": {"phase": 2, "moving": true},
+    });
+    let (mut sim, rules, shooter) = rocketeer_crash_fixture(&input);
+    let terrain = sim.resolved_terrain.as_mut().unwrap();
+    terrain.cell_mut_for_test(52, 52).unwrap().level = 2;
+    let anchor = terrain.native_cell_identity((52, 52));
+    terrain.set_authored_high_bridge_deck(anchor, 10);
+    terrain.apply_runtime_bridge_mark_stamp(
+        BridgeFlagStamp::new((52, 52), 0, true),
+        BridgeStampFamily::Nesw,
+    );
+    shoot_the_rocketeer(&mut sim, &rules, shooter);
+    let grid = crate::sim::pathfinding::PathGrid::test_all_passable(70, 70);
+    for frame in 1001..=1030 {
+        sim.session.set_binary_frame_for_test(frame);
+        sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
+        let rocketeer = sim.substrate.entities.get(1).unwrap();
+        if rocketeer.mission_leaf.as_infantry().unwrap().doing() == DO_AIR_DEATH_FINISH {
+            assert_eq!(rocketeer.position.exact_z_leptons(), Some(1040));
+            return;
+        }
+    }
+    panic!("the shot-down Rocketeer did not reach AirDeathFinish");
 }
 
 /// Update's facing tail (`0x0054D60D..0x0054D692`): hovering in state 2 with a
@@ -1158,14 +1254,16 @@ fn a_hovering_jumpjet_turn_infantryman_aims_his_locomotor_at_his_target() {
             .jumpjet_runtime_mut()
             .unwrap();
         *runtime = runtime.clone().with_destination_for_test(here);
-        sim.tick_jumpjet_cruise_one(1, &rules, None, crate::sim::world::FrameEffects::default())
+        sim.tick_jumpjet_cruise_one(1, &rules, &mut crate::sim::world::FrameEffects::default())
             .unwrap();
         let frame = sim.session.binary_frame();
         let entity = sim.substrate.entities.get(1).unwrap();
         let toward = crate::sim::movement::turret::facing_toward_target(
             entity,
             &crate::sim::combat::TargetKind::Entity(shooter),
-            &sim,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
         )
         .unwrap();
         assert_ne!(toward, 0x4000);
@@ -1208,7 +1306,7 @@ fn shoot_the_rocketeer(
                 arg6: false,
             },
         ),
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     );
 }
 
@@ -1449,7 +1547,14 @@ fn a_rocketeer_lifting_off_leaves_his_cell_list_at_two_levels() {
             rocketeer,
             sim.resolved_terrain.as_ref(),
         );
-        let layer = sim.entity_display_layer(1, &rules).unwrap();
+        let layer = entity_display_layer(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.resolved_terrain.as_ref(),
+            1,
+            &rules,
+        )
+        .unwrap();
         let listed = sim
             .substrate
             .occupancy
@@ -1504,15 +1609,14 @@ fn grounded_rocketeer() -> (super::Simulation, crate::rules::ruleset::RuleSet, u
 #[test]
 fn a_ground_route_order_gives_a_rocketeer_his_navcom_and_move_to() {
     let (mut sim, rules, _) = grounded_rocketeer();
-    sim.path_grid = Some(std::sync::Arc::new(
+    *sim.path_grid = Some(std::sync::Arc::new(
         crate::sim::pathfinding::PathGrid::test_all_passable(70, 70),
     ));
     sim.assign_destination_represented(
         1,
         Some(crate::sim::components::NavTargetRef::cell(60, 52)),
         &rules,
-        None,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     )
     .unwrap();
     let rocketeer = sim.substrate.entities.get(1).unwrap();
@@ -1581,7 +1685,7 @@ fn assert_rocketeer_flies_near(sim: &super::Simulation, near: (u16, u16)) {
 #[test]
 fn an_object_order_flies_a_rocketeer_with_the_order() {
     let (mut sim, rules, shooter) = grounded_rocketeer();
-    sim.path_grid = Some(std::sync::Arc::new(
+    *sim.path_grid = Some(std::sync::Arc::new(
         crate::sim::pathfinding::PathGrid::test_all_passable(70, 70),
     ));
     move_shooter(&mut sim, shooter, (46, 44));
@@ -1589,8 +1693,7 @@ fn an_object_order_flies_a_rocketeer_with_the_order() {
         1,
         Some(crate::sim::components::NavTargetRef::object(shooter)),
         &rules,
-        None,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     )
     .unwrap();
     assert_rocketeer_flies_near(&sim, (46, 44));
@@ -1610,7 +1713,7 @@ fn the_class_setter_flies_a_rocketeer_to_an_object() {
             crate::sim::components::NavTargetRef::object(shooter),
             &rules,
             None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         ),
         Ok(true)
     );
@@ -1629,8 +1732,7 @@ fn the_mission_destination_setter_flies_a_rocketeer() {
         1,
         Some(crate::sim::components::NavTargetRef::cell(60, 52)),
         &rules,
-        None,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     )
     .unwrap();
     assert_rocketeer_flies_near(&sim, (60, 52));
@@ -1648,7 +1750,7 @@ fn an_order_to_a_rocketeers_own_cell_is_ignored() {
             crate::sim::components::NavTargetRef::cell(52, 52),
             &rules,
             None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         ),
         Ok(true),
         "the void setter still dispatched"
@@ -1678,7 +1780,7 @@ fn an_object_order_into_a_rocketeers_own_cell_is_ignored() {
             crate::sim::components::NavTargetRef::object(shooter),
             &rules,
             None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         ),
         Ok(true)
     );
@@ -1719,8 +1821,7 @@ fn the_mission_destination_setter_reorders_a_moving_rocketeer() {
             1,
             Some(crate::sim::components::NavTargetRef::cell(cell.0, cell.1)),
             &rules,
-            None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
     };
@@ -1766,7 +1867,7 @@ fn a_moving_rocketeers_reorder_runs_stop_driver_first() {
                     crate::sim::components::NavTargetRef::cell(cell.0, cell.1),
                     rules,
                     None,
-                    crate::sim::world::FrameEffects::default(),
+                    &mut crate::sim::world::FrameEffects::default(),
                 ),
                 Ok(true)
             );
@@ -1822,7 +1923,7 @@ fn foot_admission_refuses_a_rocketeers_order_during_a_locomotor_swap() {
             crate::sim::components::NavTargetRef::cell(60, 52),
             &rules,
             None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         ),
         Ok(true),
         "the void setter still dispatched"
@@ -1927,7 +2028,7 @@ fn a_rocketeer_taken_over_in_flight_stops_over_his_cell() {
         soviets,
         &rules,
         None,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     );
     let rocketeer = sim.substrate.entities.get(1).unwrap();
     let here = (

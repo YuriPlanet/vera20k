@@ -10,6 +10,7 @@ use crate::sim::combat::EntityDamageEvent;
 use crate::sim::combat::world_receiver::{ReceiverRun, commit_entities};
 use crate::sim::house_state::HouseState;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::util::fixed_math::SimFixed;
 
 /// The fixture's burst word (7) after a NULL target: Assign_Target resets it
@@ -36,9 +37,19 @@ impl WallScene {
         let mut sim = Simulation::new();
         let mut terrain = test_flat_ground_grid(32);
         terrain.set_land_speed_rules_for_test(&rules.terrain_rules);
-        sim.install_resolved_terrain_for_new_map(terrain);
+        install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.resolved_terrain,
+            &mut sim.shared_cell_dummy,
+            &mut sim.real_cell_bridge_flags_0x1180,
+            &mut sim.dynamic_terrain_cells,
+            &mut sim.ice_cracks,
+            terrain,
+        );
         crate::sim::arena_fixture::supply_native_map(&mut sim);
-        sim.overlay_grid = Some(OverlayGrid::new(32, 32));
+        *sim.overlay_grid = Some(OverlayGrid::new(32, 32));
         for (name, side) in [("Americans", 0), ("Russians", 1)] {
             let owner = sim.intern(name);
             sim.houses
@@ -100,7 +111,7 @@ impl WallScene {
             .attack_target
             .set_for_test(Some(TargetKind::Entity(self.target)));
         for _ in 0..7 {
-            entity.weapon_burst.advance();
+            entity.seldom.weapon_burst.advance();
         }
     }
 
@@ -155,8 +166,7 @@ fn retail_pillbox_target_assignment_observes_wall_geometry() {
                 scene.building,
                 Some(requested),
                 &scene.rules,
-                Some(&scene.registry),
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
         let blocked = wall_owner.is_some() && !endpoint;
@@ -167,7 +177,7 @@ fn retail_pillbox_target_assignment_observes_wall_geometry() {
         );
         let entity = scene.sim.substrate.entities.get(scene.building).unwrap();
         assert_eq!(
-            entity.weapon_burst.index(),
+            entity.seldom.weapon_burst.index(),
             if blocked { cleared(&scene.rules) } else { 7 }
         );
         assert_eq!(
@@ -193,16 +203,20 @@ fn a_player_attack_order_cannot_keep_a_pillbox_target_behind_a_wall() {
     };
     scene.wall("Russians", (12, 20));
     scene.old_target();
-    assert!(scene.sim.apply_command_with_overlays(
-        "Americans",
-        &Command::Attack {
-            attacker_id: scene.building,
-            target_id: scene.target,
-        },
-        &scene.rules,
-        Some(&scene.registry),
-        crate::sim::world::FrameEffects::default()
-    ));
+    assert!(
+        (scene.sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Americans",
+            &Command::Attack {
+                attacker_id: scene.building,
+                target_id: scene.target,
+            },
+            &scene.rules,
+            Some(&scene.registry),
+            &mut crate::sim::world::FrameEffects::default()
+        ))
+        .is_ok()
+    );
     assert_eq!(scene.target(), None);
     let entity = scene.sim.substrate.entities.get(scene.building).unwrap();
     assert_eq!(
@@ -220,6 +234,7 @@ fn a_player_attack_order_cannot_keep_a_pillbox_target_behind_a_wall() {
             .entities
             .get(scene.building)
             .unwrap()
+            .seldom
             .weapon_burst
             .index(),
         cleared(&scene.rules)
@@ -262,8 +277,7 @@ fn generic_retaliation_archives_and_overrides_before_wall_target_admission() {
             scene.building,
             scene.target,
             &scene.rules,
-            Some(&scene.registry),
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         ));
         let entity = scene.sim.substrate.entities.get(scene.building).unwrap();
         assert_eq!(
@@ -275,7 +289,7 @@ fn generic_retaliation_archives_and_overrides_before_wall_target_admission() {
             MissionId::from_known(MissionType::Guard)
         );
         assert_eq!(
-            entity.suspended_attack_target.target(),
+            entity.seldom.suspended_attack_target.target(),
             Some(TargetKind::Entity(scene.target))
         );
         assert_eq!(
@@ -283,7 +297,7 @@ fn generic_retaliation_archives_and_overrides_before_wall_target_admission() {
             (!blocked).then_some(TargetKind::Entity(scene.target))
         );
         assert_eq!(
-            entity.weapon_burst.index(),
+            entity.seldom.weapon_burst.index(),
             if blocked { cleared(&scene.rules) } else { 7 }
         );
     }
@@ -299,8 +313,7 @@ fn canonical_restore_rechecks_a_wall_added_after_the_target_was_archived() {
         scene.building,
         scene.target,
         &scene.rules,
-        Some(&scene.registry),
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     ));
     scene.wall("Russians", (12, 20));
     assert!(
@@ -309,14 +322,13 @@ fn canonical_restore_rechecks_a_wall_added_after_the_target_was_archived() {
             .mission_restore_represented(
                 scene.building,
                 &scene.rules,
-                Some(&scene.registry),
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap()
     );
     assert_eq!(scene.target(), None);
     let entity = scene.sim.substrate.entities.get(scene.building).unwrap();
-    assert_eq!(entity.weapon_burst.index(), cleared(&scene.rules));
+    assert_eq!(entity.seldom.weapon_burst.index(), cleared(&scene.rules));
     assert_eq!(
         entity.mission.current(),
         MissionId::from_known(MissionType::Guard)
@@ -345,6 +357,7 @@ fn damage_retaliation_keeps_wall_geometry_through_the_mission_override() {
         None,
         &scene.rules,
         Some(&scene.registry),
+        &mut Vec::new(),
     );
     assert_eq!(
         scene.target(),

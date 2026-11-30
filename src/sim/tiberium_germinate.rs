@@ -10,7 +10,12 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::tiberium_cell::{GerminatedCell, spread_cell_germinate_without_randomization};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::tiberium_type::TiberiumTypeRegistry;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
 
 /// Logging/test receipt of one generated final `InitCellAttributes(1)` pass.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -32,17 +37,27 @@ pub(super) struct GeneratedCellAttributesReceipt {
 /// seed growth and spread from the painted cells, then germinate those same
 /// live cells (0x0059939B..0x0059944C). The generated total is diagnostic.
 pub(super) fn finish_generated_ore(
-    sim: &mut crate::sim::world::Simulation,
+    occupancy: &OccupancyGrid,
+    terrain_objects: &TerrainObjectStore,
+    ore_growth_config: &mut OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlay_grid: &mut Option<OverlayGrid>,
     rules: &crate::rules::ruleset::RuleSet,
     overlay_registry: &OverlayTypeRegistry,
     basic: &crate::map::basic::BasicSection,
-    special_flags: &crate::map::basic::SpecialFlagsSection,
     native_rect: (u16, u16),
 ) -> Result<GeneratedCellAttributesReceipt, crate::rules::overlay_types::TiberiumImageError> {
     let queues = crate::sim::runtime::initialize_native_tiberium_queues(
-        sim,
+        occupancy,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        terrain,
+        overlay_grid.as_ref(),
         basic,
-        special_flags,
         rules,
         overlay_registry,
         native_rect,
@@ -54,10 +69,8 @@ pub(super) fn finish_generated_ore(
         queues.spread_entries,
     );
     let receipt = run_generated_final_cell_attributes(
-        sim.resolved_terrain
-            .as_ref()
-            .expect("generated population installed its terrain"),
-        sim.overlay_grid
+        terrain.expect("generated population installed its terrain"),
+        overlay_grid
             .as_mut()
             .expect("generated population installed its cell overlay grid"),
         &rules.tiberium_types,
@@ -172,7 +185,7 @@ mod tests {
     use super::*;
     use crate::map::tiberium_cell::ORE_DENSITY_BY_NEIGHBOR_COUNT;
 
-    use crate::map::basic::{BasicSection, SpecialFlagsSection};
+    use crate::map::basic::BasicSection;
     use crate::map::resolved_terrain::ResolvedTerrainCell;
     use crate::rules::ini_parser::IniFile;
     use crate::rules::ruleset::RuleSet;
@@ -375,15 +388,21 @@ mod tests {
         let scenario_before = sim.scenario_rng.state();
         let main_before = sim.main_rng.state();
         let basic = BasicSection::default();
-        let special_flags = SpecialFlagsSection::default();
+        sim.session.set_tiberium_grows_flag_for_test(true);
+        sim.session.set_tiberium_spreads_flag_for_test(true);
 
-        sim.overlay_grid = Some(grid);
+        *sim.overlay_grid = Some(grid);
         let receipt = finish_generated_ore(
-            &mut sim,
+            &sim.substrate.occupancy,
+            &sim.terrain_objects,
+            &mut sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.overlay_grid,
             &rules,
             &registry,
             &basic,
-            &special_flags,
             (MAP_WIDTH, MAP_HEIGHT),
         )
         .unwrap();

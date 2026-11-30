@@ -20,6 +20,10 @@ use crate::sim::production::{
     build_options_for_owner, placement_preview_for_owner_with_overlays, power_balance_for_owner,
     queue_view_for_owner, ready_building_entity_for_owner,
 };
+use crate::sim::superweapon::chronosphere::super_placement_anims;
+use crate::sim::world::cell_objects;
+use crate::sim::world::cost_of;
+use crate::sim::world::foot_can_enter;
 use crate::sim::world::{FrameEffects, Simulation, TickLane};
 use crate::skirmish_launch::{AiDifficulty, LaunchCountry, LaunchStartPosition};
 
@@ -75,7 +79,7 @@ fn advance(scene: &mut HeadlessScenario, command: Option<Command>) {
             &commands,
             22,
             TickLane::Ordinary,
-            FrameEffects::default().with_production_strip(&visits, &|_| {}),
+            &mut FrameEffects::default().with_production_strip(&visits),
         )
         .expect("ordinary bound-resource frame");
 }
@@ -119,8 +123,8 @@ fn wait_for(
                 entity.mission.queued(),
                 entity.navigation.nav_com(),
                 entity.locomotor.as_ref().map(|loco| loco.active_kind()),
-                entity.radio_contacts.slot(0),
-                entity.tether.partner(),
+                entity.seldom.radio_contacts.slot(0),
+                entity.seldom.tether.partner(),
             )
         })
         .collect();
@@ -151,7 +155,7 @@ fn placed_type(sim: &Simulation, owner: InternedId, name: &str) -> Option<u64> {
 fn placement(scene: &HeadlessScenario, name: &str, anchor: (u16, u16)) -> (u16, u16) {
     let sim = scene.sim();
     let rules = &scene.runtime.resources.rules;
-    let registry = &scene.runtime.resources.overlay_registry;
+    let registry = scene.runtime.resources.rules.overlay_registry();
     let terrain = sim.resolved_terrain.as_ref().unwrap();
     let resources: Vec<_> = terrain
         .cells()
@@ -210,7 +214,9 @@ fn buy_building(scene: &mut HeadlessScenario, name: &str, anchor: (u16, u16)) ->
     let owner = sim.interner.get(OWNER).unwrap();
     let type_id = sim.interner.get(name).unwrap();
     let paid_before = sim.houses[&owner].economy().spent_credits();
-    let price = sim.cost_of(
+    let price = cost_of(
+        &sim.interner,
+        &sim.houses,
         owner,
         scene.runtime.resources.rules.object(name).unwrap(),
         &scene.runtime.resources.rules,
@@ -241,7 +247,7 @@ fn buy_building(scene: &mut HeadlessScenario, name: &str, anchor: (u16, u16)) ->
             name,
             rx,
             ry,
-            Some(&scene.runtime.resources.overlay_registry),
+            Some(scene.runtime.resources.rules.overlay_registry()),
         )
         .unwrap()
         .valid
@@ -256,7 +262,7 @@ fn buy_building(scene: &mut HeadlessScenario, name: &str, anchor: (u16, u16)) ->
                 .unwrap()
                 .cell(rx, ry)
                 .overlay_id
-                .and_then(|id| scene.runtime.resources.overlay_registry.flags(id))
+                .and_then(|id| scene.runtime.resources.rules.overlay_registry().flags(id))
                 .is_some_and(|flags| flags.wall)
         } else {
             scene
@@ -382,7 +388,7 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
         "paid AMCV finishes factory exit",
         |scene| {
             scene.sim().entities().get(mover).is_some_and(|entity| {
-                entity.radio_contacts.is_empty() && entity.tether.partner().is_none()
+                entity.seldom.radio_contacts.is_empty() && entity.seldom.tether.partner().is_none()
             })
         },
     );
@@ -412,7 +418,16 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
         .filter(|cell| !cell.outside_playfield && cell.level == 0 && cell.slope_type == 0)
         .map(|cell| (cell.rx, cell.ry))
         .filter(|&(x, y)| x.abs_diff(wall.0) + y.abs_diff(wall.1) >= 4)
-        .filter(|&at| sim.cell_objects(at, MovementLayer::Ground).next().is_none())
+        .filter(|&at| {
+            cell_objects(
+                &sim.substrate.occupancy,
+                &sim.terrain_objects,
+                at,
+                MovementLayer::Ground,
+            )
+            .next()
+            .is_none()
+        })
         .filter(|&at| isolated_source(sim, mover, at))
         .collect();
     let from = sim.entities().get(mover).unwrap();
@@ -422,12 +437,27 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
         .into_iter()
         .find(|&at| {
             at != from
-                && sim.foot_can_enter(
+                && foot_can_enter(
+                    sim.playfield_bounds(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &sim.team_script_vm,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    &sim.ares_firestorm,
                     mover,
                     terrain.native_cell_identity((at.0 as i16, at.1 as i16)),
                     InfantryEntryArgs::REPAIR,
                     rules,
-                    Some(&scene.runtime.resources.overlay_registry),
                 ) == Ok(0)
         })
         .expect("ordinary empty AMCV source choice");
@@ -482,9 +512,14 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
         "no native Cell bridge flag"
     );
     assert!(
-        sim.cell_objects(wall, MovementLayer::Ground)
-            .next()
-            .is_none(),
+        cell_objects(
+            &sim.substrate.occupancy,
+            &sim.terrain_objects,
+            wall,
+            MovementLayer::Ground
+        )
+        .next()
+        .is_none(),
         "paid wall is overlay only; no Building/Terrain retarget blocker"
     );
     let overlay = sim.overlay_grid.as_ref().unwrap().cell(wall.0, wall.1);
@@ -492,17 +527,33 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
     let flags = scene
         .runtime
         .resources
-        .overlay_registry
+        .rules
+        .overlay_registry()
         .flags(overlay.overlay_id.unwrap())
         .unwrap();
     assert!(flags.wall && !flags.crushable);
     assert_eq!(
-        sim.foot_can_enter(
+        foot_can_enter(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
             mover,
             target_cell,
             InfantryEntryArgs::REPAIR,
             &scene.runtime.resources.rules,
-            Some(&scene.runtime.resources.overlay_registry)
         ),
         Ok(7)
     );
@@ -530,7 +581,7 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
         }),
     );
     let sim = scene.sim();
-    assert!(sim.super_placement_anims().is_empty());
+    assert!(super_placement_anims(&sim.substrate.anims, &sim.super_weapons).is_empty());
     assert!(!sim.super_weapons[&owner][&sphere].is_ready);
     assert_eq!(sim.super_weapons[&owner][&sphere].charge_duration, 6300);
     let entity = sim.entities().get(mover).unwrap();

@@ -13,12 +13,14 @@ use super::{SimSoundEvent, Simulation, UninitContext};
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimWorldCoord;
+use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::components::AnimClassSpawnDescriptor;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::ground_pose::{ground_surface_z_at, position_world_coord};
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::sim_combat_commit::dispatch_unit_lost_events;
 
 /// Native callers of a living, still-marked hull's sink transition.
 pub(crate) enum LivingSinkTrigger {
@@ -28,12 +30,24 @@ pub(crate) enum LivingSinkTrigger {
 
 /// Techno constructor6F2F2B/6F2F31 initializes both bytes to zero. Kept
 /// separate from Foot+425/+426 (`GameEntity::crashing` and its sound edge).
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
-)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SinkingState {
     active: bool,
     sound_edge_seen: bool,
+    /// Sinking through broken ice (Firestorm 2.0 Unit+0x1F4, docs/ts-ice.md):
+    /// Unit AI drifts the hull down instead of the ship sink's fall.
+    ice: bool,
+}
+
+/// `ice` joins the hash only when set, so a game without ice hashes as before.
+impl std::hash::Hash for SinkingState {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.active.hash(state);
+        self.sound_edge_seen.hash(state);
+        if self.ice {
+            self.ice.hash(state);
+        }
+    }
 }
 
 impl SinkingState {
@@ -49,6 +63,11 @@ impl SinkingState {
     fn sound_edge_seen(self) -> bool {
         self.sound_edge_seen
     }
+
+    #[cfg(test)]
+    pub(crate) fn is_ice(self) -> bool {
+        self.ice
+    }
 }
 
 impl Simulation {
@@ -60,7 +79,7 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &RuleSet,
-        frame_effects: FrameEffects<'_>,
+        frame_effects: &mut FrameEffects<'_>,
     ) {
         let Some(entity) = self.substrate.entities.get_mut(id) else {
             return;
@@ -68,10 +87,7 @@ impl Simulation {
         entity.health.set(1);
         entity.lifecycle.restore_alive();
         entity.sinking.active = true;
-        self.stun(
-            id,
-            UninitContext::with_rules(rules).with_effects(frame_effects),
-        );
+        self.stun(id, UninitContext::new(rules).with_effects(frame_effects));
     }
 
     /// PostWarpValidation (`0x00718968..0x00718977`, `0x00718ABF..0x00718ACE`)
@@ -83,7 +99,7 @@ impl Simulation {
         id: u64,
         trigger: LivingSinkTrigger,
         rules: &RuleSet,
-        frame_effects: FrameEffects<'_>,
+        frame_effects: &mut FrameEffects<'_>,
     ) {
         let Some(entity) = self.substrate.entities.get_mut(id) else {
             return;
@@ -105,18 +121,34 @@ impl Simulation {
                 )
             });
             if let Some(event) = announcement {
-                self.dispatch_unit_lost_events(&[event]);
+                dispatch_unit_lost_events(
+                    &mut self.interner,
+                    &self.session,
+                    &mut self.sound_events,
+                    &self.houses,
+                    &[event],
+                );
             }
         }
-        self.stun(
-            id,
-            UninitContext::with_rules(rules).with_effects(frame_effects),
-        );
+        self.stun(id, UninitContext::new(rules).with_effects(frame_effects));
+    }
+
+    /// A unit sinking through broken ice (docs/ts-ice.md): Firestorm 2.0
+    /// sets Unit+0x1F4 and calls Stun (vt+0x2E4) from Break_Ice
+    /// (0x520c06..0x520c0c) and from Per_Cell_Process (0x651963..0x65196a).
+    pub(crate) fn begin_ice_sinking(&mut self, id: u64, context: UninitContext<'_>) {
+        let Some(entity) = self.substrate.entities.get_mut(id) else {
+            return;
+        };
+        entity.sinking.active = true;
+        entity.sinking.ice = true;
+        self.stun(id, context);
     }
 
     /// Foot4DABC7..4DACD7: voice first (no local-player gate), then the type
     /// SinkingSound or Rules+208 on Foot's existing sound handle. The falling
     /// edge releases that handle only when MoveSoundActive+53C is clear.
+    /// `sound_events` is written only for an event (`util::forked`).
     pub(crate) fn sinking_edge_sounds(
         interner: &StringInterner,
         substrate: &mut ObjectSubstrate,
@@ -131,16 +163,18 @@ impl Simulation {
         if state.active == state.sound_edge_seen {
             return;
         }
-        if state.active {
+        if state.ice {
+            // Firestorm's ice sink plays no sound; only the latch follows.
+        } else if state.active {
             let object = interner.object_type(entity.type_ref(), rules);
-            let voice = object.and_then(|object| object.voice_sinking.clone());
+            let voice = object.and_then(|object| object.voice_sinking.as_deref());
             let sound = object
-                .and_then(|object| object.sinking_sound.clone())
-                .or_else(|| rules.general.sinking_sound.clone());
+                .and_then(|object| object.sinking_sound.as_deref())
+                .or(rules.general.sinking_sound.as_deref());
             let coord = position_world_coord(&entity.position);
             if let Some(sound_id) = voice {
                 sound_events.emit(SimSoundEvent::VocAt {
-                    sound_id,
+                    sound_id: rules.sound_name(sound_id),
                     audible_to: None,
                     rx: entity.position.rx(),
                     ry: entity.position.ry(),
@@ -152,7 +186,7 @@ impl Simulation {
             if let Some(sound) = sound {
                 sound_events.emit(SimSoundEvent::AnimationStarted {
                     anim_id: id,
-                    sound_id: sound,
+                    sound_id: rules.sound_name(sound),
                     world: AnimWorldCoord {
                         x: coord.x,
                         y: coord.y,
@@ -178,7 +212,7 @@ impl Simulation {
         id: u64,
         rules: &RuleSet,
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        frame_effects: FrameEffects<'_>,
+        frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
         let Some(entity) = self.substrate.entities.get(id) else {
             return false;
@@ -189,6 +223,9 @@ impl Simulation {
         ) || !entity.sinking.active
         {
             return false;
+        }
+        if entity.sinking.ice {
+            return self.tick_ice_sinking(id, rules, registry, frame_effects);
         }
         let mut coord = position_world_coord(&entity.position);
         let floor = ground_surface_z_at(
@@ -204,7 +241,7 @@ impl Simulation {
         // Chrono Warp's sink leaves the hull marked, so it takes the marked
         // arm. Both rejoin the changed-coordinate/OpenTopped tail, not a
         // separate raw-Z setter. Native execution: naval_sink_tick.json.
-        self.foot_set_location_marked(id, coord, rules, registry, frame_effects);
+        self.foot_set_location_marked(id, coord, rules, registry);
         if coord.z.wrapping_sub(floor) < -400 {
             // Unit736500/Aircraft414E15 call their actual RecordKill(NULL)
             // callback before UnInit. A fatal-receiver ship already recorded
@@ -213,12 +250,9 @@ impl Simulation {
                 id,
                 crate::sim::combat::KillSource::Techno(None),
                 crate::sim::combat::KillCallback::Terminal,
-                UninitContext::new(rules, registry).with_effects(frame_effects),
+                UninitContext::new(rules).with_effects(frame_effects),
             );
-            self.uninit_with_context(
-                id,
-                UninitContext::new(rules, registry).with_effects(frame_effects),
-            );
+            self.uninit_with_context(id, UninitContext::new(rules).with_effects(frame_effects));
             self.sound_events
                 .emit(SimSoundEvent::ObjectSoundReleased { owner: id });
             return true;
@@ -239,7 +273,30 @@ impl Simulation {
                 draw_flags: 0x600,
                 ..AnimClassSpawnDescriptor::new(type_id, rx, ry, sub_x, sub_y, z)
             };
-            if let Err(error) = self.spawn_anim_at_world(rules, descriptor, wake) {
+            if let Err(error) = spawn_anim_at_world(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                rules,
+                descriptor,
+                wake,
+            ) {
                 log::debug!(
                     "sinking wake [{}] did not construct: {error}",
                     rules.general.wake.name
@@ -247,6 +304,62 @@ impl Simulation {
             }
         }
         false
+    }
+
+    /// Firestorm 2.0 UnitClass::AI 0x64dfa3..0x64e122, after Foot AI: a unit
+    /// sinking through ice moves three leptons along its body facing's
+    /// eighth (table 0x80f818, whose north-west row is zero) and nine down
+    /// through Set_Coord (vt+0x188). Below -400 leptons (Height_AGL,
+    /// vt+0x19C) it records a kill with no attacker (vt+0xD0) and is deleted
+    /// (vt+0xE4). No draw, wake or sound.
+    fn tick_ice_sinking(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        const DRIFT: [(i32, i32); 8] = [
+            (0, -1),
+            (1, -1),
+            (1, 0),
+            (1, 1),
+            (0, 1),
+            (-1, 1),
+            (-1, 0),
+            (0, 0),
+        ];
+        let Some(entity) = self.substrate.entities.get(id) else {
+            return false;
+        };
+        let facing = entity.body_facing_current(self.session.binary_frame());
+        let (dx, dy) = DRIFT[super::ice::facing_eighth(facing)];
+        let on_bridge = entity.on_bridge();
+        let mut coord = position_world_coord(&entity.position);
+        coord.x = coord.x.wrapping_add(3 * dx);
+        coord.y = coord.y.wrapping_add(3 * dy);
+        coord.z = coord.z.wrapping_sub(9);
+        self.foot_set_location_marked(id, coord, rules, registry);
+        let floor = ground_surface_z_at(
+            [coord.x, coord.y],
+            on_bridge,
+            self.resolved_terrain.as_ref(),
+            None,
+        )
+        .unwrap_or(0);
+        if coord.z.wrapping_sub(floor) >= -400 {
+            return false;
+        }
+        self.record_the_kill(
+            id,
+            crate::sim::combat::KillSource::Techno(None),
+            crate::sim::combat::KillCallback::Terminal,
+            UninitContext::new(rules).with_effects(frame_effects),
+        );
+        self.uninit_with_context(id, UninitContext::new(rules).with_effects(frame_effects));
+        self.sound_events
+            .emit(SimSoundEvent::ObjectSoundReleased { owner: id });
+        true
     }
 }
 

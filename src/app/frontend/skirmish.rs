@@ -13,11 +13,10 @@ use crate::map::overlay::{OverlayEntry, TerrainObject};
 use crate::render::batch::BatchRenderer;
 use crate::render::bridge_atlas::{self, BridgeAtlas};
 use crate::render::gpu::GpuContext;
-use crate::render::overlay_assets::{render_overlay_names, resolve_overlay_name_for_render};
+use crate::render::overlay_assets::render_overlay_names;
 use crate::render::overlay_atlas::{self, OverlayAtlas};
 use crate::rules::color_scheme::{ColorSchemeEntry, scheme_entry_by_name};
 use crate::rules::house_colors::{DEFAULT_SCHEME_ENTRY, HouseColorIndex};
-use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::skirmish_colors::SkirmishColorMode;
 use crate::sim::scenario_bootstrap::normalized_launch_slots;
@@ -87,54 +86,31 @@ pub(crate) fn build_overlay_presentation(
     theater_ext: &str,
     theater_name: &str,
     rules: &RuleSet,
-    overlay_registry: &OverlayTypeRegistry,
     theater_iso_palette: Option<&Palette>,
     theater_unit_palette: Option<&Palette>,
     theater_tiberium_palette: Option<&Palette>,
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    match_types: Option<&std::collections::HashSet<String>>,
 ) -> OverlayPresentationAssets {
-    let force_tib_remap_enabled: bool = std::env::var("RA2_FORCE_TIB3_TO_TIB01")
-        .ok()
-        .map(|v| {
-            let n = v.trim().to_ascii_lowercase();
-            n == "1" || n == "true" || n == "yes" || n == "on"
-        })
-        .unwrap_or(false);
-    if force_tib_remap_enabled {
-        log::warn!("Debug overlay remap enabled: TIB3_20 -> TIB01");
-    }
-    let tib_id_offset: isize = std::env::var("RA2_TIB_ID_OFFSET")
-        .ok()
-        .and_then(|s| s.parse::<isize>().ok())
-        .unwrap_or(0);
-    if tib_id_offset != 0 {
-        log::warn!(
-            "Debug resource ID offset enabled: RA2_TIB_ID_OFFSET={}",
-            tib_id_offset
-        );
-    }
-
+    let overlay_registry = rules.overlay_registry();
     let art_registry = rules.art();
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     let rubble_arts: Vec<_> = rules.building_rubble_arts().cloned().collect();
-
-    // Log first 20 overlay types for diagnostic verification.
-    let max_diag: usize = 20.min(overlay_registry.len());
-    for i in 0..max_diag {
-        if let Some(name) = overlay_registry.name(i as u8) {
-            let mapped = resolve_overlay_name_for_render(overlay_registry, i as u8)
-                .unwrap_or_else(|| name.to_string());
-            let flags = overlay_registry.flags(i as u8);
-            let tib: bool = flags.map(|f| f.tiberium).unwrap_or(false);
-            let wall: bool = flags.map(|f| f.wall).unwrap_or(false);
-            log::info!(
-                "  OverlayType[{:3}] = {:20} mapped={:20} tib={} wall={}",
-                i,
-                name,
-                mapped,
-                tib,
-                wall
-            );
-        }
-    }
+    // The browser build's: every SHP rubble, as on the desktop, and the
+    // picture rubble of the building types this match fields alone
+    // (`sprite_atlas_demand::match_object_types`: the map's, and every type
+    // a playing country owns or those deploy into). The overlay and bridge
+    // atlases decode and keep each picture one, whole building shadows
+    // among them, and every civilian and tech building of the rules and the
+    // other sides' bases is most of them. Neither atlas grows, so another
+    // type's rubble would draw nothing; no match makes one (a building is
+    // on the map or a playing house builds it).
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let rubble_arts: Vec<_> = rules
+        .building_rubble_arts_by_type()
+        .filter(|(id, art)| crate::render::sprite_atlas_demand::keeps_rubble(id, art, match_types))
+        .map(|(_, art)| art.clone())
+        .collect();
 
     // Every registered type is named: a cell draws whichever identity it holds,
     // whether the map authored it or the simulation wrote it after load.
@@ -153,39 +129,21 @@ pub(crate) fn build_overlay_presentation(
         );
     }
 
-    // Log resource overlays for diagnostic visibility.
-    for (id, name) in &overlay_names {
-        let flags = overlay_registry.flags(*id);
-        let tib: bool = flags.map(|f| f.tiberium).unwrap_or(false);
-        if tib {
-            log::info!("  Resource overlay: id={} name={}", id, name);
-        }
-    }
-
     // Use theater-provided palettes if available, otherwise fall back to search.
-    let theater_palette: Option<Palette> = theater_iso_palette.cloned().or_else(|| {
-        let pal_names: &[&str] = &["isotem.pal", "isosno.pal", "isourb.pal", "temperat.pal"];
-        pal_names.iter().find_map(|name| {
-            let data: Vec<u8> = asset_manager.get(name)?;
-            Palette::from_bytes(&data).ok()
-        })
-    });
-    let unit_palette: Option<Palette> = theater_unit_palette.cloned().or_else(|| {
-        let pal_names: &[&str] = &["unittem.pal", "unitsno.pal", "uniturb.pal", "unit.pal"];
-        pal_names.iter().find_map(|name| {
-            let data: Vec<u8> = asset_manager.get(name)?;
-            Palette::from_bytes(&data).ok()
-        })
-    });
+    let first_palette = |names: &[&str]| {
+        (names.iter()).find_map(|name| Palette::from_bytes(asset_manager.get_ref(name)?).ok())
+    };
+    let theater_palette = theater_iso_palette
+        .cloned()
+        .or_else(|| first_palette(&["isotem.pal", "isosno.pal", "isourb.pal", "temperat.pal"]));
+    let unit_palette = theater_unit_palette
+        .cloned()
+        .or_else(|| first_palette(&["unittem.pal", "unitsno.pal", "uniturb.pal", "unit.pal"]));
     // Tiberium palette: the original engine uses a dedicated palette (e.g., temperat.pal) for
     // ore/gem overlays, distinct from both the iso palette and the unit palette.
-    let tiberium_palette: Option<Palette> = theater_tiberium_palette.cloned().or_else(|| {
-        let pal_names: &[&str] = &["temperat.pal", "snow.pal", "urban.pal"];
-        pal_names.iter().find_map(|name| {
-            let data: Vec<u8> = asset_manager.get(name)?;
-            Palette::from_bytes(&data).ok()
-        })
-    });
+    let tiberium_palette = theater_tiberium_palette
+        .cloned()
+        .or_else(|| first_palette(&["temperat.pal", "snow.pal", "urban.pal"]));
 
     let overlay_radar_colors: HashMap<(u8, u8), [u8; 3]> =
         overlay_atlas::compute_overlay_radar_colors(
@@ -198,6 +156,11 @@ pub(crate) fn build_overlay_presentation(
             art_registry,
         );
 
+    // The browser build's rubble shadow stencils, read by the overlay atlas
+    // beside its rubble frames for the bridge atlas, so each rubble picture
+    // is decoded once.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let mut rubble_shadows = Vec::new();
     let atlas: Option<OverlayAtlas> = theater_palette.as_ref().and_then(|theater_pal| {
         // If no unit palette, fall back to theater palette for everything.
         let unit_pal: &Palette = unit_palette.as_ref().unwrap_or(theater_pal);
@@ -218,6 +181,8 @@ pub(crate) fn build_overlay_presentation(
             rules,
             Some(&rules.smudge_types),
             &rubble_arts,
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            &mut rubble_shadows,
         )
     });
 
@@ -234,7 +199,10 @@ pub(crate) fn build_overlay_presentation(
             theater_ext,
             theater_name,
             overlay_registry,
+            rules.art(),
             &rubble_arts,
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            std::mem::take(&mut rubble_shadows),
         )
     });
 
@@ -328,10 +296,7 @@ mod tests {
 
         apply_launch_shroud_option(
             &mut sim,
-            crate::sim::world::UninitContext::new(
-                crate::rules::ruleset::RuleSet::empty_for_test(),
-                None,
-            ),
+            crate::sim::world::UninitContext::new(crate::rules::ruleset::RuleSet::empty_for_test()),
         );
 
         for (rx, ry) in [(0, 0), (7, 0), (0, 5), (7, 5), (3, 2)] {
@@ -354,11 +319,10 @@ mod tests {
         shrouded
             .houses_mut_for_test()
             .register(HouseState::new(human, 0, None, true, 10_000, 10));
-        let context = crate::sim::world::UninitContext::new(
-            crate::rules::ruleset::RuleSet::empty_for_test(),
-            None,
-        );
-        apply_launch_shroud_option(&mut shrouded, context);
+        let context = || {
+            crate::sim::world::UninitContext::new(crate::rules::ruleset::RuleSet::empty_for_test())
+        };
+        apply_launch_shroud_option(&mut shrouded, context());
         assert!(!shrouded.fog().is_cell_revealed(human, 7, 5));
 
         // RevealEntireMap(NULL) reveals to PlayerPtr alone.
@@ -366,7 +330,7 @@ mod tests {
             .session_mut_for_test()
             .game_options_mut_for_test()
             .shroud = false;
-        apply_launch_shroud_option(&mut shrouded, context);
+        apply_launch_shroud_option(&mut shrouded, context());
         assert!(!shrouded.fog().is_cell_revealed(human, 7, 5));
         assert!(!shrouded.fog().whole_map_revealed_for_owner(human));
     }
@@ -1478,7 +1442,9 @@ mod tests {
             difficulty: Default::default(),
         });
         let slots = normalized_launch_slots(&session);
-        let alliances = launch_alliance_map(&slots, &session.mode);
+        let policy = crate::sim::scenario_session::ScenarioGameMode::Skirmish
+            .stock_rule_policy(Some(session.mode.class));
+        let alliances = launch_alliance_map(&slots, policy);
 
         assert!(
             alliances
@@ -1513,7 +1479,9 @@ mod tests {
         });
         let slots = normalized_launch_slots(&session);
 
-        let alliances = launch_alliance_map(&slots, &session.mode);
+        let policy = crate::sim::scenario_session::ScenarioGameMode::Lan
+            .stock_rule_policy(Some(session.mode.class));
+        let alliances = launch_alliance_map(&slots, policy);
 
         assert!(
             alliances
@@ -2216,7 +2184,7 @@ mod tests {
                     .overlay_blocks = true;
             }
         }
-        let bounds = NativeStartBounds::from_session(&sim, &terrain);
+        let bounds = NativeStartBounds::from_session(sim.session(), &terrain);
         let mut expected_rng = sim.scenario_rng().clone();
         assert_eq!(STARTING_EXTRA_UNIT_MAX_PLACEMENT_FAILURES, 20);
         for _ in 0..20 {

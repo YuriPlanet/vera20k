@@ -1,30 +1,38 @@
 //! Movie list dialog `0x129` model: the retail movie table, the campaign
 //! movie unlock progress, list rows and the retained selection.
 //!
-//! Table `0x00832C20`: `{file, CSF label, CD}` triples. The intro row is
+//! YR table `0x00832C20`: `{file, CSF label, CD}` triples. The intro row is
 //! always listed; the Soviet (`0x00832CA0`) and Allied (`0x00832C30`) rows are
 //! listed up to OptionsClass `+0x4C` / `+0x50`. Those progress fields default
 //! to -1 (OptionsClass__SetDefaults `0x005FA3C7`), persist in RA2MD.INI as the
 //! obfuscated `[Network] NetID` (owned by the options profile), and are raised
 //! by `0x005FBF80` whenever Play_Movie resolves a campaign movie name.
 
-use crate::ui::shell::descriptor::DialogId;
-use crate::ui::shell::geom::{
-    RectPx, SHELL_BASE_H, SHELL_BASE_W, ScaledRects, ShellScale, dlu_rect,
-};
-use crate::ui::shell::list::ListBoxState;
+use vera20k_gui::{Gui, NodeId, NodeKind, NodeSpec, Prop, Value};
+
+use crate::ui::shell::controller::DialogController;
+use crate::ui::shell::descriptor::DialogResourceId;
+use crate::ui::shell::geom::{RectPx, ShellAlign, dlu_rect};
 use crate::ui::shell::menu_page::{self, MenuPageButtonSpec, MenuPageLayout, MenuPageSpec};
+use vera20k_gui::shell::list::list_box_rect;
 
-pub const MOVIE_LIST_DIALOG: DialogId = DialogId(0x0129);
+pub const MOVIE_LIST_DIALOG: DialogResourceId = DialogResourceId(0x0129);
 
-/// Owner-draw ListBox `0x744`.
-pub const MOVIE_LIST_CONTROL: u16 = 0x0744;
 /// Play Movie button `0x745`.
 pub const PLAY_MOVIE_CONTROL: u16 = 0x0745;
 /// Status help the shell writes to `0x695` while the list is hovered.
 pub const MOVIE_LIST_TOOLTIP_KEY: &str = "GUI:SelectMovie";
 /// Static `0x40C` caption (kind 0: drawn at once, centered, top-aligned).
 pub const MOVIE_LIST_PROMPT_KEY: &str = "GUI:SelectMovie";
+/// The prompt static `0x40C`.
+pub const MOVIE_LIST_PROMPT: u16 = 0x040C;
+
+/// The movie list's host id, which it takes once the page's other widgets
+/// are built ([`crate::ui::shell::page::ensure_built`] counts any id): past
+/// the dialog's 16-bit control ids, so the page's rect sync
+/// ([`menu_page::sync_nodes`]) leaves its window alone and no button press
+/// names it; the painter finds its rows by it.
+pub const FAMILY_LIST_ID: i32 = 0x1_0000;
 
 /// RT_DIALOG `0x129` right-panel buttons. Dialog proc `0x0052D870` writes
 /// the selected row's item data (its movie table entry) for Play Movie and
@@ -32,20 +40,13 @@ pub const MOVIE_LIST_PROMPT_KEY: &str = "GUI:SelectMovie";
 pub const MOVIE_LIST_PAGE: MenuPageSpec = MenuPageSpec {
     dialog: MOVIE_LIST_DIALOG,
     title_key: "GUI:Blank",
-    stacked: &[MenuPageButtonSpec {
-        id: PLAY_MOVIE_CONTROL,
-        dlu_top: 122,
-        csf_key: "GUI:PlayMovie",
-        tooltip_key: "GUI:PlayMovie",
-        result: None,
-    }],
-    back: MenuPageButtonSpec {
-        id: 0x0686,
-        dlu_top: 346,
-        csf_key: "GUI:Back",
-        tooltip_key: "STT:MsnDltButtonBack",
-        result: Some(-1),
-    },
+    stacked: &[MenuPageButtonSpec::new(
+        PLAY_MOVIE_CONTROL,
+        122,
+        "GUI:PlayMovie",
+        "GUI:PlayMovie",
+    )],
+    back: MenuPageButtonSpec::new(0x0686, 346, "GUI:Back", "STT:MsnDltButtonBack").returning(-1),
 };
 
 /// Dialog `0x129` geometry. The list `0x744` and prompt `0x40C` are in none
@@ -67,32 +68,116 @@ pub fn compute_movie_list_layout(screen_w: u32, screen_h: u32) -> MovieListLayou
     }
 }
 
-/// The responsive variant of [`compute_movie_list_layout`]: the verified
-/// 800x600 `0x129` scaled to fit the window, keeping its shape. Identity at the
-/// base size. Rows grow with the scale, so the list shows the rows it shows at
-/// 800x600.
-pub fn compute_responsive_movie_list_layout(screen_w: u32, screen_h: u32) -> MovieListLayout {
-    let scale = ShellScale::from_screen(screen_w as i32, screen_h as i32);
-    let base = compute_movie_list_layout(SHELL_BASE_W as u32, SHELL_BASE_H as u32);
-    MovieListLayout {
-        page: menu_page::compute_responsive_layout(&MOVIE_LIST_PAGE, screen_w, screen_h),
-        list: base.list.scaled_rects(scale),
-        prompt: base.prompt.scaled_rects(scale),
+vera20k_gui::scaled_rects!(MovieListLayout { page, list, prompt });
+
+impl MovieListLayout {
+    /// Where control `id` of [`movie_list_nodes`] sits.
+    pub fn rect_of(&self, id: u16) -> Option<RectPx> {
+        match id {
+            MOVIE_LIST_PROMPT => Some(self.prompt),
+            _ => self.page.button_rect(id),
+        }
     }
 }
 
-/// One `0x129` instance: rows from `0x005FC000` and the subclass selection.
-pub type MovieListState = ListBoxState<MovieEntry>;
+/// `0x129`'s widgets but its list ([`build_family_list`]): the column's
+/// buttons and the prompt.
+pub fn movie_list_nodes() -> NodeSpec {
+    let centred = Value::Int(ShellAlign::H_CENTER.0.into());
+    MOVIE_LIST_PAGE.nodes().child(
+        NodeSpec::new(NodeKind::Text)
+            .id(MOVIE_LIST_PROMPT.into())
+            .label(MOVIE_LIST_PROMPT_KEY)
+            .with(Prop::Align, centred),
+    )
+}
 
-impl MovieListState {
-    /// Populate and apply the retained `DAT_00825C80` selection.
-    pub fn open(progress: MovieProgress, retained_selection: i32) -> Self {
-        let rows = active_movie_entries(progress);
-        let selected = usize::try_from(retained_selection)
-            .ok()
-            .filter(|index| *index < rows.len());
-        Self::new(rows, selected)
+/// The list box (subclass `0x0061A948`) as a `List` node under `parent`:
+/// window `rect` (its `Rect` the paint surface, [`list_box_rect`]), `rows`
+/// the page paints itself, `selected` and `top`. The node holds the selection from then
+/// on: the subclass's LB_SETCURSEL handler (`0x0061A534..0x0061A5F5`) always
+/// returns 0, so the proc's fallback `LB_SETCURSEL(0)` never runs and a
+/// fresh process opens with nothing selected.
+pub fn build_family_list(
+    gui: &mut Gui,
+    parent: NodeId,
+    rect: RectPx,
+    rows: usize,
+    selected: Option<usize>,
+    top: usize,
+) -> Option<NodeId> {
+    let node = gui.create(NodeKind::List, Some(parent)).ok()?;
+    gui.set(node, Prop::Rect, Value::Rect(list_box_rect(rect)))
+        .ok()?;
+    set_family_list(gui, node, rows, selected, top);
+    Some(node)
+}
+
+/// The host's own change of the list's rows, selection and top.
+pub fn set_family_list(
+    gui: &mut Gui,
+    node: NodeId,
+    rows: usize,
+    selected: Option<usize>,
+    top: usize,
+) {
+    let int = |v: usize| Value::Int(i32::try_from(v).unwrap_or(i32::MAX));
+    let _ = gui.set(node, Prop::RowCount, int(rows));
+    let _ = gui.set(node, Prop::Selected, selected.map_or(Value::Int(-1), int));
+    let _ = gui.set(node, Prop::Top, int(top));
+}
+
+/// The family page `dialog`'s `List` node, wherever its instance sits on
+/// the stack.
+pub fn find_family_list(controller: &DialogController, dialog: DialogResourceId) -> Option<NodeId> {
+    let root = controller.root_in(dialog)?;
+    let gui = controller.gui();
+    gui.tree()
+        .children(root)
+        .ok()?
+        .iter()
+        .copied()
+        .find(|node| gui.tree().kind(*node) == Ok(NodeKind::List))
+}
+
+/// The row the family page `dialog`'s list has selected.
+pub fn family_list_selected(
+    controller: &DialogController,
+    dialog: DialogResourceId,
+) -> Option<usize> {
+    controller
+        .gui()
+        .list_view(find_family_list(controller, dialog)?)?
+        .selected
+}
+
+/// The family page `dialog`'s `List` node, built with `rows`, `selected`
+/// and `top` as a new instance's when the dialog instance has none yet; its
+/// window follows `rect`.
+pub fn family_list_node(
+    controller: &mut DialogController,
+    dialog: DialogResourceId,
+    rect: RectPx,
+    (rows, selected, top): (usize, Option<usize>, usize),
+) -> Option<NodeId> {
+    if let Some(node) = find_family_list(controller, dialog) {
+        let _ = controller
+            .gui_mut()
+            .set(node, Prop::Rect, Value::Rect(list_box_rect(rect)));
+        return Some(node);
     }
+    let root = controller.root_in(dialog)?;
+    build_family_list(controller.gui_mut(), root, rect, rows, selected, top)
+}
+
+/// One `0x129` instance's rows, from `0x005FC000`.
+pub type MovieListState = Vec<MovieEntry>;
+
+/// The row the retained `DAT_00825C80` selection names, if any.
+pub fn retained_movie_row(rows: &[MovieEntry], retained_selection: i32) -> Option<usize> {
+    usize::try_from(retained_selection)
+        .ok()
+        .filter(|index| *index < rows.len())
 }
 
 /// One row of the retail movie table.
@@ -116,7 +201,7 @@ const fn entry(file: &'static str, label_key: &'static str, cd: i32) -> MovieEnt
 
 const INTRO_MOVIE: MovieEntry = entry("A00_F00E", "Name:IntroMovie", -1);
 
-const SOVIET_MOVIES: [MovieEntry; 8] = [
+const YR_SOVIET_MOVIES: [MovieEntry; 8] = [
     entry("S01_F00e", "Name:Sov01MD", 2),
     entry("S02_F00e", "Name:Sov02MD", 2),
     entry("S03_F00e", "Name:Sov03MD", 2),
@@ -127,7 +212,7 @@ const SOVIET_MOVIES: [MovieEntry; 8] = [
     entry("S08_F00e", "Name:SovFinalMovie", 2),
 ];
 
-const ALLIED_MOVIES: [MovieEntry; 8] = [
+const YR_ALLIED_MOVIES: [MovieEntry; 8] = [
     entry("A01_F00e", "Name:All01MD", 2),
     entry("A02_F00e", "Name:All02MD", 2),
     entry("A03_F00e", "Name:All03MD", 2),
@@ -136,6 +221,38 @@ const ALLIED_MOVIES: [MovieEntry; 8] = [
     entry("A06_F00e", "Name:All06MD", 2),
     entry("A07_F00e", "Name:All07MD", 2),
     entry("A08_F00e", "Name:AllFinalMovie", 2),
+];
+
+// RA2 game.exe stores the intro at 0x007E8248, Allied rows at 0x007E8258
+// and Soviet rows at 0x007E82F8. Mission twelve is the last on each side.
+const RA2_SOVIET_MOVIES: [MovieEntry; 12] = [
+    entry("S01_F00e", "Name:Sov01", 1),
+    entry("S02_F00e", "Name:Sov02", 1),
+    entry("S03_F00e", "Name:Sov03", 1),
+    entry("S04_F00e", "Name:Sov04", 1),
+    entry("S05_F00e", "Name:Sov05", 1),
+    entry("S06_F00e", "Name:Sov06", 1),
+    entry("S07_F00e", "Name:Sov07", 1),
+    entry("S08_F00e", "Name:Sov08", 1),
+    entry("S09_F00e", "Name:Sov09", 1),
+    entry("S10_F00e", "Name:Sov10", 1),
+    entry("S11_F00e", "Name:Sov11", 1),
+    entry("S12_F00e", "Name:Sov12", 1),
+];
+
+const RA2_ALLIED_MOVIES: [MovieEntry; 12] = [
+    entry("A01_F00e", "Name:All01", 0),
+    entry("A02_F00e", "Name:All02", 0),
+    entry("A03_F00e", "Name:All03", 0),
+    entry("A04_F00e", "Name:All04", 0),
+    entry("A05_F00e", "Name:All05", 0),
+    entry("A06_F00e", "Name:All06", 0),
+    entry("A07_F00e", "Name:All07", 0),
+    entry("A08_F00e", "Name:All08", 0),
+    entry("A09_F00e", "Name:All09", 0),
+    entry("A10_F00e", "Name:All10", 0),
+    entry("A11_F00e", "Name:All11", 0),
+    entry("A12_F00e", "Name:All12", 0),
 ];
 
 /// Campaign movie unlock progress (OptionsClass `+0x4C` Soviet, `+0x50`
@@ -162,43 +279,103 @@ fn table_index(table: &[MovieEntry], stem: &str) -> i32 {
         .map_or(-1, |index| index as i32)
 }
 
-impl MovieProgress {
-    /// `0x005FBF80`: raise each side's progress to the `_stricmp` table index
-    /// of `stem` (the movie name truncated at its first `.`).
-    pub fn note_played(&mut self, stem: &str) {
-        self.soviet = self.soviet.max(table_index(&SOVIET_MOVIES, stem));
-        self.allied = self.allied.max(table_index(&ALLIED_MOVIES, stem));
-    }
+/// The movie table of the edition selected at launch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MovieCatalog {
+    YurisRevenge = 0,
+    RedAlert2 = 1,
 }
 
-/// Rows added by `0x005FC000`, in insertion order: the intro, then Soviet
-/// rows `0..=soviet`, then Allied rows `0..=allied`.
-pub fn active_movie_entries(progress: MovieProgress) -> Vec<MovieEntry> {
-    let take = |progress: i32| usize::try_from(progress.saturating_add(1)).unwrap_or(0);
-    std::iter::once(INTRO_MOVIE)
-        .chain(SOVIET_MOVIES.iter().copied().take(take(progress.soviet)))
-        .chain(ALLIED_MOVIES.iter().copied().take(take(progress.allied)))
-        .collect()
+impl MovieCatalog {
+    pub fn for_launch() -> Self {
+        if crate::util::ra2_launch::enabled() {
+            Self::RedAlert2
+        } else {
+            Self::YurisRevenge
+        }
+    }
+
+    fn campaigns(self) -> (&'static [MovieEntry], &'static [MovieEntry]) {
+        match self {
+            Self::YurisRevenge => (&YR_SOVIET_MOVIES, &YR_ALLIED_MOVIES),
+            Self::RedAlert2 => (&RA2_SOVIET_MOVIES, &RA2_ALLIED_MOVIES),
+        }
+    }
+
+    pub fn full_progress(self) -> MovieProgress {
+        let (soviet, allied) = self.campaigns();
+        MovieProgress {
+            soviet: soviet.len() as i32 - 1,
+            allied: allied.len() as i32 - 1,
+        }
+    }
+
+    /// OptionsClass__UnlockCampaignMovie (gamemd 0x005FBF80, RA2 0x005DA3F0)
+    /// raises the progress for the side that played this movie.
+    pub fn note_played(self, progress: &mut MovieProgress, stem: &str) {
+        let (soviet, allied) = self.campaigns();
+        progress.soviet = progress.soviet.max(table_index(soviet, stem));
+        progress.allied = progress.allied.max(table_index(allied, stem));
+    }
+
+    /// OptionsClass__FillMovieList (gamemd 0x005FC000, RA2 0x005DA470)
+    /// lists the intro, then unlocked Soviet and Allied rows.
+    pub fn entries(self, progress: MovieProgress) -> Vec<MovieEntry> {
+        let (soviet, allied) = self.campaigns();
+        let take = |index: i32| usize::try_from(index.saturating_add(1)).unwrap_or(0);
+        std::iter::once(INTRO_MOVIE)
+            .chain(soviet.iter().copied().take(take(progress.soviet)))
+            .chain(allied.iter().copied().take(take(progress.allied)))
+            .collect()
+    }
 }
 
 #[cfg(all(test, tests_ui))]
 mod tests {
     use super::*;
-    use crate::ui::shell::list::ListMetrics;
-    use crate::util::time::{Duration, Instant};
+    use vera20k_gui::{DialogKind, InputEvent, MouseButton, UiEvent};
+
+    /// A retail `0x129` list as the page builds it, with nothing selected.
+    fn list_page() -> (Gui, NodeId) {
+        let mut gui = Gui::new(8);
+        let root = gui.create(NodeKind::Dialog, None).unwrap();
+        let list = MovieCatalog::YurisRevenge.entries(MovieProgress::default());
+        let node = build_family_list(
+            &mut gui,
+            root,
+            compute_movie_list_layout(800, 600).list,
+            list.len(),
+            retained_movie_row(&list, -1),
+            0,
+        )
+        .unwrap();
+        gui.push_dialog(root, DialogKind::Page).unwrap();
+        (gui, node)
+    }
+
+    /// The row a press at `now` selects, as the list reports it.
+    fn press(gui: &mut Gui, x: i32, y: i32, now: u64) -> Option<u32> {
+        let button = MouseButton::Left;
+        gui.input(InputEvent::PointerDown { x, y, button }, now);
+        gui.input(InputEvent::PointerUp { x, y, button }, now);
+        gui.drain_events()
+            .into_iter()
+            .find_map(|event| match event {
+                UiEvent::ListSelected { row, .. } => Some(row),
+                _ => None,
+            })
+    }
 
     #[test]
     fn second_press_inside_the_double_click_window_is_not_a_selection_press() {
-        let limits = (Duration::from_millis(500), 4, 4);
-        let mut list = MovieListState::open(MovieProgress::default(), -1);
-        let t0 = Instant::now();
-        assert!(!list.is_double_click(t0, 150, 137, limits));
-        assert!(list.is_double_click(t0 + Duration::from_millis(300), 151, 138, limits));
+        let (mut gui, _) = list_page();
+        assert_eq!(press(&mut gui, 150, 137, 0), Some(0));
+        assert_eq!(press(&mut gui, 151, 138, 300), None);
         // The double-click ended the sequence: a third press starts anew.
-        assert!(!list.is_double_click(t0 + Duration::from_millis(400), 151, 138, limits));
+        assert_eq!(press(&mut gui, 151, 138, 400), Some(0));
         // Too slow or too far is a fresh press.
-        assert!(!list.is_double_click(t0 + Duration::from_millis(1000), 151, 138, limits));
-        assert!(!list.is_double_click(t0 + Duration::from_millis(1100), 160, 138, limits));
+        assert_eq!(press(&mut gui, 151, 138, 1000), Some(0));
+        assert_eq!(press(&mut gui, 160, 138, 1100), Some(0));
     }
 
     #[test]
@@ -219,23 +396,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn press_hit_uses_client_y_without_border_correction() {
-        let list = RectPx::new(120, 128, 399, 304);
-        let state = MovieListState::open(MovieProgress::default(), -1);
-        assert_eq!(state.row_at(list, ListMetrics::RETAIL, 150, 128), Some(0));
-        assert_eq!(state.row_at(list, ListMetrics::RETAIL, 150, 146), Some(0));
-        assert_eq!(
-            state.row_at(list, ListMetrics::RETAIL, 150, 147),
-            None,
-            "row 1 does not exist"
-        );
-        assert_eq!(state.row_at(list, ListMetrics::RETAIL, 119, 130), None);
-        assert_eq!(state.row_at(list, ListMetrics::RETAIL, 519, 130), None);
-    }
-
     fn files(progress: MovieProgress) -> Vec<&'static str> {
-        active_movie_entries(progress)
+        MovieCatalog::YurisRevenge
+            .entries(progress)
             .iter()
             .map(|movie| movie.file)
             .collect()
@@ -244,7 +407,7 @@ mod tests {
     #[test]
     fn playing_a_campaign_movie_unlocks_its_prefix_case_insensitively() {
         let mut progress = MovieProgress::default();
-        progress.note_played("s03_f00e");
+        MovieCatalog::YurisRevenge.note_played(&mut progress, "s03_f00e");
         assert_eq!(
             progress,
             MovieProgress {
@@ -252,9 +415,9 @@ mod tests {
                 allied: -1
             }
         );
-        progress.note_played("S01_F00E");
+        MovieCatalog::YurisRevenge.note_played(&mut progress, "S01_F00E");
         assert_eq!(progress.soviet, 2, "progress never decreases");
-        progress.note_played("A08_F00e");
+        MovieCatalog::YurisRevenge.note_played(&mut progress, "A08_F00e");
         assert_eq!(
             files(progress),
             [
@@ -267,8 +430,8 @@ mod tests {
     #[test]
     fn intro_and_sneak_peek_do_not_unlock() {
         let mut progress = MovieProgress::default();
-        progress.note_played("A00_F00E");
-        progress.note_played("RENEGADE");
+        MovieCatalog::YurisRevenge.note_played(&mut progress, "A00_F00E");
+        MovieCatalog::YurisRevenge.note_played(&mut progress, "RENEGADE");
         assert_eq!(progress, MovieProgress::default());
     }
 }

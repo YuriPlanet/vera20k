@@ -7,7 +7,7 @@ use crate::{
     rules::ruleset::RuleSet,
     sim::{
         bounty::BountyText, cloak_disguise::VisualCharacterQuery, components::DriveCoord,
-        projectile::ProjectileCoord, world::Simulation,
+        projectile::ProjectileCoord, world::ClientWorld,
     },
 };
 
@@ -28,7 +28,7 @@ pub(crate) struct FlyingCredits {
 impl FlyingCredits {
     ///10044497..1004459D has already consumed the pending sum/deadline.
     /// Test visibility at GetCoords BEFORE adding the text's height lift.
-    pub(crate) fn admit(&mut self, sim: &Simulation, rules: &RuleSet, event: BountyText) {
+    pub(crate) fn admit(&mut self, sim: ClientWorld<'_>, rules: &RuleSet, event: BountyText) {
         let Some(viewer) = sim.session().current_house() else {
             return;
         };
@@ -61,7 +61,7 @@ impl FlyingCredits {
         if actor.visual_character(
             observer.cloaking_stages,
             observer.invisible,
-            actor.discovery.owned_by_current_house(),
+            actor.seldom.discovery.owned_by_current_house(),
             VisualCharacterQuery::screen(
                 true,
                 observer.observer_present,
@@ -127,6 +127,11 @@ impl FlyingCredits {
         viewport: [u32; 4],
     ) -> Vec<SpriteInstance> {
         let mut out = Vec::new();
+        // The texts' built-in template (`health_templates`) may hide or move them.
+        use crate::app::presentation::health_templates::{Mark, family, shifted};
+        let Some(offset) = family(Mark::FlyingCredits) else {
+            return out;
+        };
         for record in &self.live {
             let (x, y) = crate::util::lepton::absolute_leptons_to_screen(
                 record.coord.x,
@@ -136,8 +141,7 @@ impl FlyingCredits {
             // The world attachment is already composited through wheel zoom
             // before Tactical's text pass. Keep glyph size/rise in frame pixels
             // while placing the anchor on the same zoomed map point.
-            let x = (x - camera[0]) * zoom;
-            let y = (y - camera[1]) * zoom;
+            let (x, y) = shifted(((x - camera[0]) * zoom, (y - camera[1]) * zoom), offset);
             let [left, top, width, height] = viewport.map(|side| side as f32);
             if x >= left && y >= top && x < left + width && y < top + height {
                 let rise = (record.life - 70).min(0);
@@ -192,14 +196,14 @@ mod tests {
             z_offset: 256,
         };
         let mut credits = FlyingCredits::default();
-        credits.admit(&sim, &rules, event);
+        credits.admit(sim.client_world(), &rules, event);
         assert!(credits.live.is_empty(), "unmapped origin refuses a label");
         sim.fog_mut_for_test().reveal_all_for_owner(viewer);
-        credits.admit(&sim, &rules, event);
+        credits.admit(sim.client_world(), &rules, event);
         assert_eq!(credits.live[0].text, "+$30");
         assert_eq!(credits.live[0].rgb, [0, 255, 0]);
         credits.admit(
-            &sim,
+            sim.client_world(),
             &rules,
             BountyText {
                 amount: -7,
@@ -237,7 +241,7 @@ mod tests {
             assert!(composite(&mut credits, [1e6, 1e6], [0, 0, 1, 1]).is_empty());
         }
         assert!(credits.live.is_empty(), "offscreen labels still expire");
-        credits.admit(&sim, &rules, event);
+        credits.admit(sim.client_world(), &rules, event);
         credits.clear_on_load();
         assert!(credits.live.is_empty());
     }

@@ -9,6 +9,7 @@ use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
 use crate::sim::superweapon::chronosphere_tests::{
     charge_super, click, retail_rules_binding, world_with,
 };
+use crate::sim::world::install_session_admission;
 use crate::sim::world::{SimSoundEvent, Simulation};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -71,7 +72,31 @@ fn the_launch_matches_native() {
             .unwrap()
             .is_ready = charged;
         OBSERVED.set(Some(Vec::new()));
-        let launched = launch(&mut sim, &rules, owner, target.0, target.1, sw_type);
+        let launched = launch(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.sound_events,
+            &mut sim.houses,
+            &sim.reveal_viewers,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.super_weapons,
+            &sim.trigger_runtime,
+            &rules,
+            owner,
+            target.0,
+            target.1,
+            sw_type,
+        );
         let observed = OBSERVED.take().unwrap();
         assert_eq!(launched, charged, "{row}");
 
@@ -224,10 +249,41 @@ fn ares_whole_map_launch_from_the_cameo_explores_the_playable_diamond() {
     let (rules, mut sim, owner) = ares_scene("-1");
     assert!(rules.super_weapon(REVEAL).unwrap().action.is_none());
     click(&mut sim, &rules, owner, REVEAL, (0, 0));
-    assert!(sim.sound_events.iter().any(|event| matches!(event, SimSoundEvent::VocAtCoord { sound_id, .. } if sound_id == "RevealCue")));
+    assert!(sim.sound_events.iter().any(|event| matches!(event, SimSoundEvent::VocAtCoord { sound_id, .. } if sound_id.name_in(&rules) == "RevealCue")));
     assert!(sim.fog.is_cell_revealed(owner, 40, 25));
     assert!(sim.fog.is_cell_revealed(owner, 12, 18));
     assert!(!sim.fog.is_cell_revealed(owner, 3, 3));
+}
+
+#[test]
+fn ares_reveal_exclusions_follow_the_admitted_rules_in_network_play() {
+    use crate::sim::scenario_session::ScenarioGameMode;
+    use crate::skirmish_modes::MpModeClass;
+
+    let class = Some(MpModeClass::Battle);
+    let lan = ScenarioGameMode::Lan;
+    let local = ScenarioGameMode::Skirmish;
+    let stock = lan.stock_rule_policy(class);
+    for (mode, policy, reveals_excluded_cell) in [
+        (lan, stock, false),
+        (lan, stock.with_ares_psychic_reveal_exclusions(false), true),
+        (local, local.stock_rule_policy(class), true),
+    ] {
+        let (rules, mut sim, owner) = ares_scene("3,3");
+        install_session_admission(&mut sim.session, &mut sim.mapgen_rng, mode, class, policy);
+        // This direct launch omits the frame's fog-dimension update.
+        *sim.fog = crate::sim::vision::FogState::new(64, 64);
+        let sw_type = sim.interner.get(REVEAL).unwrap();
+        let sw = rules.super_weapon(REVEAL).unwrap();
+        super::ares_launch(&mut sim, &rules, owner, sw_type, sw, (7, 29));
+
+        // With Size=(24,24), (7,29) is one of RevealHelper's excluded cells.
+        assert_eq!(
+            sim.fog.is_cell_revealed(owner, 7, 29),
+            reveals_excluded_cell
+        );
+        assert!(sim.fog.is_cell_revealed(owner, 8, 29));
+    }
 }
 
 #[test]

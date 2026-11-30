@@ -10,6 +10,12 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
+use crate::sim::world::shroud_refresh::reset_shroud_for_owner;
+use crate::sim::world::shroud_refresh::reveal_map_for_owner;
+use crate::sim::world::shroud_refresh::update_object_sight_in_view;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_frame_upkeep::reconcile_active_vision_structures;
+use crate::sim::world::sim_frame_upkeep::refresh_fog;
 use crate::util::save_codec;
 
 fn spy_sat_rules() -> RuleSet {
@@ -68,13 +74,14 @@ fn insert_structure(
     // These aggregate/map controls supply already-discovered providers.
     // Controlled campaign Houses require this retained +41B (508FCE).
     entity
+        .seldom
         .discovery
         .set_discovered_by_current_house_for_test(true);
     sim.set_next_stable_object_id_for_test(sim.next_stable_object_id().max(stable_id + 1));
     sim.substrate.entities.insert(entity);
     sim.add_entity_occupancy(stable_id);
     // Unlimbo's House+0x68 append, which the SpySat scan walks.
-    sim.append_house_base_building_for_test(stable_id);
+    append_house_base_building_for_test(&sim.substrate, &mut sim.houses, stable_id);
 }
 
 fn insert_sight_unit(sim: &mut Simulation, stable_id: u64, owner: InternedId, rx: u16, ry: u16) {
@@ -103,7 +110,21 @@ fn insert_sight_unit(sim: &mut Simulation, stable_id: u64, owner: InternedId, rx
 /// The sight reveal of the Unlimbo an inserted fixture stands for
 /// (`0x006F6D27`), through the sight owner.
 fn reveal_inserted_sight(sim: &mut Simulation, stable_id: u64) {
-    sim.update_object_sight_in_view(
+    update_object_sight_in_view(
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
         stable_id,
         0,
         None,
@@ -126,12 +147,12 @@ fn set_missions(entity: &mut GameEntity, current: MissionId, queued: MissionId) 
     });
 }
 
-fn take_centered_cues(sim: &mut Simulation) -> Vec<String> {
+fn take_centered_cues(rules: &RuleSet, sim: &mut Simulation) -> Vec<String> {
     sim.sound_events
         .take_for_test()
         .into_iter()
         .filter_map(|event| match event {
-            SimSoundEvent::VocCentered { sound_id } => Some(sound_id),
+            SimSoundEvent::VocCentered { sound_id } => Some(sound_id.name_in(rules).to_string()),
             // Canonical UnInit also retires this object's retained loop owner.
             SimSoundEvent::GattlingLoopRelease { .. } => None,
             other => panic!("unexpected uplink output {other:?}"),
@@ -153,38 +174,228 @@ fn gsi_04_18_local_uplink_edges_emit_registered_centered_cues() {
         "[SoundList]\n0=Online\n1=Offline\n",
     ));
     rules.bind_type_sound_references(&references, &sounds);
-    sim.reconcile_active_vision_structures(&rules);
-    assert!(take_centered_cues(&mut sim).is_empty());
+    reconcile_active_vision_structures(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &rules,
+    );
+    assert!(take_centered_cues(&rules, &mut sim).is_empty());
     insert_structure(&mut sim, 1, owner, "GASPYSAT", 6);
-    sim.reconcile_active_vision_structures(&rules);
+    reconcile_active_vision_structures(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &rules,
+    );
     assert!(sim.houses[&owner].spy_sat_active() && sim.houses[&owner].map_is_clear());
     assert!(sim.fog.is_cell_revealed(owner, 23, 23));
-    assert_eq!(take_centered_cues(&mut sim), ["Online"]);
+    assert_eq!(take_centered_cues(&rules, &mut sim), ["Online"]);
 
-    sim.reconcile_active_vision_structures(&rules);
+    reconcile_active_vision_structures(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &rules,
+    );
     insert_structure(&mut sim, 2, owner, "GASPYSAT", 8);
-    sim.reconcile_active_vision_structures(&rules);
+    reconcile_active_vision_structures(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &rules,
+    );
     sim.uninit(1);
-    sim.reconcile_active_vision_structures(&rules);
+    reconcile_active_vision_structures(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &rules,
+    );
     assert!(
-        take_centered_cues(&mut sim).is_empty(),
+        take_centered_cues(&rules, &mut sim).is_empty(),
         "one surviving provider retains the aggregate"
     );
 
     sim.uninit(2);
-    sim.reconcile_active_vision_structures(&rules);
+    reconcile_active_vision_structures(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &rules,
+    );
     assert!(!sim.houses[&owner].spy_sat_active() && !sim.houses[&owner].map_is_clear());
     assert!(!sim.fog.is_cell_revealed(owner, 23, 23));
-    assert_eq!(take_centered_cues(&mut sim), ["Offline"]);
+    assert_eq!(take_centered_cues(&rules, &mut sim), ["Offline"]);
     insert_structure(&mut sim, 3, owner, "GASPYSAT", 10);
-    sim.reconcile_active_vision_structures(&rules);
-    assert_eq!(take_centered_cues(&mut sim), ["Online"]);
+    reconcile_active_vision_structures(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &rules,
+    );
+    assert_eq!(take_centered_cues(&rules, &mut sim), ["Online"]);
 
     // Shared crate/infiltration map callbacks are not SpySat aggregate edges.
-    sim.reset_shroud_for_owner(owner, &rules);
-    sim.reveal_map_for_owner(owner, &rules);
-    sim.reconcile_active_vision_structures(&rules);
-    assert!(take_centered_cues(&mut sim).is_empty());
+    reset_shroud_for_owner(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        owner,
+        &rules,
+    );
+    reveal_map_for_owner(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        owner,
+        &rules,
+    );
+    reconcile_active_vision_structures(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &rules,
+    );
+    assert!(take_centered_cues(&rules, &mut sim).is_empty());
 }
 
 #[test]
@@ -202,28 +413,104 @@ fn gsi_04_18_remote_unbound_and_retained_active_uplinks_are_silent() {
     sim.houses
         .register(HouseState::new(viewer, 1, None, true, 10_000, 10));
     sim.session.set_current_house_for_test(Some(viewer));
-    sim.reconcile_active_vision_structures(&rules);
+    reconcile_active_vision_structures(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &rules,
+    );
     assert!(sim.houses[&owner].spy_sat_active());
     assert!(
-        take_centered_cues(&mut sim).is_empty(),
+        take_centered_cues(&rules, &mut sim).is_empty(),
         "human remote House is not PlayerPtr"
     );
     sim.session.set_current_house_for_test(Some(owner));
-    sim.reconcile_active_vision_structures(&rules);
+    reconcile_active_vision_structures(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &rules,
+    );
     assert!(
-        take_centered_cues(&mut sim).is_empty(),
+        take_centered_cues(&rules, &mut sim).is_empty(),
         "retained active state does not replay the gain"
     );
 
     // Missing fixed-catalog references suppress audio, not map/latch effects.
     let rules = spy_sat_rules();
     sim.uninit(1);
-    sim.reconcile_active_vision_structures(&rules);
+    reconcile_active_vision_structures(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &rules,
+    );
     assert!(!sim.houses[&owner].spy_sat_active());
     insert_structure(&mut sim, 2, owner, "GASPYSAT", 8);
-    sim.reconcile_active_vision_structures(&rules);
+    reconcile_active_vision_structures(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &rules,
+    );
     assert!(sim.houses[&owner].spy_sat_active());
-    assert!(take_centered_cues(&mut sim).is_empty());
+    assert!(take_centered_cues(&rules, &mut sim).is_empty());
 }
 
 #[test]
@@ -238,7 +525,26 @@ fn gsi_04_18_spy_sat_candidate_is_independent_of_low_or_offline_power() {
     power.set_is_low_power_for_test(true);
     power.start_blackout(sim.session.binary_frame(), 30);
 
-    sim.reconcile_active_vision_structures(&rules);
+    reconcile_active_vision_structures(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &rules,
+    );
 
     assert!(sim.houses[&owner].spy_sat_active());
     assert!(sim.houses[&owner].map_is_clear());
@@ -250,7 +556,26 @@ fn gsi_04_18_sale_waits_for_the_next_house_rung_before_reshrouding() {
     let (mut sim, mut rules, owner) = fixture();
     rules.set_buildup_control_for_test("GASPYSAT", [0, 25, 2]);
     insert_structure(&mut sim, 1, owner, "GASPYSAT", 6);
-    sim.reconcile_active_vision_structures(&rules);
+    reconcile_active_vision_structures(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &rules,
+    );
     assert!(sim.fog.is_cell_revealed(owner, 23, 23));
 
     assert!(crate::sim::production::sell_building_now_for_test(
@@ -263,7 +588,26 @@ fn gsi_04_18_sale_waits_for_the_next_house_rung_before_reshrouding() {
         "EventClass sale must not bypass the earlier House-rung aggregate scan"
     );
 
-    sim.reconcile_active_vision_structures(&rules);
+    reconcile_active_vision_structures(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &rules,
+    );
     assert!(!sim.houses[&owner].spy_sat_active());
     assert!(!sim.houses[&owner].map_is_clear());
     assert!(!sim.fog.is_cell_revealed(owner, 23, 23));
@@ -280,7 +624,26 @@ fn gsi_04_18_first_warping_candidate_blocks_later_uplink_but_selling_is_skipped(
         .unwrap()
         .install_building_up(BuildingUp::completing_in_ticks(20, 0), 0);
 
-    sim.reconcile_active_vision_structures(&rules);
+    reconcile_active_vision_structures(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &rules,
+    );
     assert!(sim.houses[&owner].spy_sat_active());
     assert!(sim.houses[&owner].map_is_clear());
 
@@ -291,7 +654,26 @@ fn gsi_04_18_first_warping_candidate_blocks_later_uplink_but_selling_is_skipped(
         .unwrap()
         .set_temporal_for_test(crate::sim::temporal::TemporalState::warped_by_for_test(2));
 
-    sim.reconcile_active_vision_structures(&rules);
+    reconcile_active_vision_structures(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &rules,
+    );
     assert!(!sim.houses[&owner].spy_sat_active());
     assert!(!sim.houses[&owner].map_is_clear());
 
@@ -301,7 +683,26 @@ fn gsi_04_18_first_warping_candidate_blocks_later_uplink_but_selling_is_skipped(
         MissionId::NONE,
         selling,
     );
-    sim.reconcile_active_vision_structures(&rules);
+    reconcile_active_vision_structures(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &rules,
+    );
     assert!(
         sim.houses[&owner].spy_sat_active(),
         "queued Selling skips the first uplink, and BuildingUp does not exclude the second"
@@ -312,7 +713,26 @@ fn gsi_04_18_first_warping_candidate_blocks_later_uplink_but_selling_is_skipped(
         selling,
         MissionId::NONE,
     );
-    sim.reconcile_active_vision_structures(&rules);
+    reconcile_active_vision_structures(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &rules,
+    );
     assert!(
         sim.houses[&owner].spy_sat_active(),
         "current Selling also skips to the later eligible uplink"
@@ -353,19 +773,81 @@ fn shroud_current_sight_world_collector_and_native_frame_restore() {
     let (mut sim, rules, owner) = fixture();
     let gapper = sim.interner.intern("Soviet");
     insert_structure(&mut sim, 1, gapper, "GAGAP", 12);
-    sim.visit_building_operational(1, &rules, None, crate::sim::world::FrameEffects::default());
+    sim.visit_building_operational(
+        1,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
     insert_sight_unit(&mut sim, 2, owner, 12, 12);
     reveal_inserted_sight(&mut sim, 1);
     reveal_inserted_sight(&mut sim, 2);
-    sim.refresh_fog(&vision::VisionConfig::default(), &rules);
-    sim.reconcile_active_vision_structures(&rules);
+    refresh_fog(
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.path_grid,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &vision::VisionConfig::default(),
+        &rules,
+    );
+    reconcile_active_vision_structures(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &rules,
+    );
     assert!(sim.fog.is_cell_visible(owner, 12, 12));
     assert!(!sim.fog.is_cell_gap_covered(owner, 12, 12));
     // Actual entity-source departure occurs after an early frame120 sweep:
     // the frame's object work Limbos the source, whose ReReveal leaves.
     sim.session.set_binary_frame_for_test(120);
     sim.advance_tick(&[], None, None, None, 67);
-    sim.release_object_sight_with_context(2, UninitContext::default());
+    release_object_sight_with_context(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        2,
+        UninitContext::default(),
+    );
     sim.substrate
         .entities
         .get_mut(2)
@@ -376,11 +858,49 @@ fn shroud_current_sight_world_collector_and_native_frame_restore() {
         sim.fog.is_cell_revealed(owner, 12, 12),
         "current-pass departure waits for the next boundary"
     );
-    sim.reconcile_active_vision_structures(&rules);
+    reconcile_active_vision_structures(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &rules,
+    );
     sim.uninit(1);
-    sim.reconcile_active_vision_structures(&rules); // pending survives generator removal
+    reconcile_active_vision_structures(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &rules,
+    ); // pending survives generator removal
     // Native Scenario deserialization resets only this RNG to Seed(0).
-    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let hash = sim.state_hash();
     let bytes = GameSnapshot::save(&sim, 0, 0, "shroud-current-sight", 0);
     let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
@@ -401,20 +921,100 @@ fn shroud_current_sight_new_generator_identity_consumes_pending() {
     let (mut sim, rules, owner) = fixture();
     let gapper = sim.interner.intern("Soviet");
     insert_structure(&mut sim, 1, gapper, "GAGAP", 12);
-    sim.visit_building_operational(1, &rules, None, crate::sim::world::FrameEffects::default());
+    sim.visit_building_operational(
+        1,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
     insert_sight_unit(&mut sim, 2, owner, 12, 12);
     reveal_inserted_sight(&mut sim, 1);
     reveal_inserted_sight(&mut sim, 2);
-    sim.refresh_fog(&vision::VisionConfig::default(), &rules);
-    sim.release_object_sight_with_context(2, UninitContext::default());
+    refresh_fog(
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.path_grid,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &vision::VisionConfig::default(),
+        &rules,
+    );
+    release_object_sight_with_context(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        2,
+        UninitContext::default(),
+    );
     sim.substrate
         .entities
         .get_mut(2)
         .unwrap()
         .lifecycle
         .set_in_limbo_for_test(true);
-    sim.refresh_fog(&vision::VisionConfig::default(), &rules);
-    sim.reconcile_active_vision_structures(&rules);
+    refresh_fog(
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.path_grid,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &vision::VisionConfig::default(),
+        &rules,
+    );
+    reconcile_active_vision_structures(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &rules,
+    );
     assert!(
         sim.fog.is_cell_revealed(owner, 12, 12),
         "same generator is materialized twice, not activated twice"
@@ -423,7 +1023,26 @@ fn shroud_current_sight_new_generator_identity_consumes_pending() {
     let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
         .unwrap()
         .sim;
-    restored.reconcile_active_vision_structures(&rules);
+    reconcile_active_vision_structures(
+        restored.playfield_bounds(),
+        restored.playfield_size_height(),
+        restored.object_placement_scope_depth(),
+        &mut restored.substrate,
+        &restored.interner,
+        &restored.session,
+        &mut restored.fog,
+        &restored.house_alliances,
+        &mut restored.sound_events,
+        &mut restored.houses,
+        &restored.reveal_viewers,
+        &restored.path_grid,
+        &restored.resolved_terrain,
+        &mut restored.native_allocated_cell_cursor,
+        &mut restored.dirty_cells,
+        &mut restored.power_states,
+        &restored.trigger_runtime,
+        &rules,
+    );
     assert!(
         restored.fog.is_cell_revealed(owner, 12, 12),
         "restored admission must not become a fresh native write"
@@ -435,9 +1054,28 @@ fn shroud_current_sight_new_generator_identity_consumes_pending() {
         3,
         &rules,
         None,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     );
-    restored.reconcile_active_vision_structures(&rules);
+    reconcile_active_vision_structures(
+        restored.playfield_bounds(),
+        restored.playfield_size_height(),
+        restored.object_placement_scope_depth(),
+        &mut restored.substrate,
+        &restored.interner,
+        &restored.session,
+        &mut restored.fog,
+        &restored.house_alliances,
+        &mut restored.sound_events,
+        &mut restored.houses,
+        &restored.reveal_viewers,
+        &restored.path_grid,
+        &restored.resolved_terrain,
+        &mut restored.native_allocated_cell_cursor,
+        &mut restored.dirty_cells,
+        &mut restored.power_states,
+        &restored.trigger_runtime,
+        &rules,
+    );
     assert!(!restored.fog.is_cell_revealed(owner, 12, 12));
 }
 
@@ -448,13 +1086,78 @@ fn shroud_current_sight_psychic_under_existing_gap_waits_for_native_boundary() {
     let sw = charge_psychic_reveal(&mut sim, owner);
     sim.fog.reveal_all_for_owner(owner);
     insert_structure(&mut sim, 1, gapper, "GAGAP", 12);
-    sim.visit_building_operational(1, &rules, None, crate::sim::world::FrameEffects::default());
-    sim.reconcile_active_vision_structures(&rules);
+    sim.visit_building_operational(
+        1,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    reconcile_active_vision_structures(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &rules,
+    );
     assert!(!sim.fog.is_cell_revealed(owner, 12, 12));
     assert!(crate::sim::superweapon::psychic_reveal::launch(
-        &mut sim, &rules, owner, 12, 12, sw
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.super_weapons,
+        &sim.trigger_runtime,
+        &rules,
+        owner,
+        12,
+        12,
+        sw
     ));
-    sim.reconcile_active_vision_structures(&rules);
+    reconcile_active_vision_structures(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &rules,
+    );
     assert!(sim.fog.is_cell_revealed(owner, 12, 12));
     assert!(!sim.fog.is_cell_gap_covered(owner, 12, 12));
     sim.session.set_binary_frame_for_test(119);
@@ -488,22 +1191,128 @@ fn shroud_current_sight_fresh_direct_allied_psychic_reaches_authoritative_view()
         sim.fog.reveal_all_for_owner(owner);
     }
     insert_structure(&mut sim, 1, gapper, "GAGAP", 12);
-    sim.visit_building_operational(1, &rules, None, crate::sim::world::FrameEffects::default());
-    sim.reconcile_active_vision_structures(&rules);
+    sim.visit_building_operational(
+        1,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    reconcile_active_vision_structures(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &rules,
+    );
     assert!(!sim.fog.is_cell_revealed(a, 12, 12));
     assert!(crate::sim::superweapon::psychic_reveal::launch(
-        &mut sim, &rules, a, 12, 12, sw
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.super_weapons,
+        &sim.trigger_runtime,
+        &rules,
+        a,
+        12,
+        12,
+        sw
     ));
-    sim.reconcile_active_vision_structures(&rules);
+    reconcile_active_vision_structures(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &rules,
+    );
     assert!(sim.fog.is_cell_revealed(b, 12, 12));
     assert!(
         !sim.fog.is_cell_revealed(c, 12, 12),
         "A's fresh reveal may reach B, never B's ally C"
     );
     assert!(crate::sim::superweapon::psychic_reveal::launch(
-        &mut sim, &rules, b, 12, 12, sw
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.super_weapons,
+        &sim.trigger_runtime,
+        &rules,
+        b,
+        12,
+        12,
+        sw
     ));
-    sim.reconcile_active_vision_structures(&rules);
+    reconcile_active_vision_structures(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &rules,
+    );
     assert!(
         sim.fog.is_cell_revealed(a, 12, 12),
         "fresh direct ally mapping opens the current gap"
@@ -511,12 +1320,72 @@ fn shroud_current_sight_fresh_direct_allied_psychic_reaches_authoritative_view()
     assert!(!sim.fog.is_cell_gap_covered(a, 12, 12));
     sim.fog.flush_pending_gap_conceal(120);
     sim.uninit(1);
-    sim.reconcile_active_vision_structures(&rules);
+    reconcile_active_vision_structures(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &rules,
+    );
     assert!(!sim.fog.is_cell_revealed(a, 12, 12));
     assert!(crate::sim::superweapon::psychic_reveal::launch(
-        &mut sim, &rules, b, 12, 12, sw
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.super_weapons,
+        &sim.trigger_runtime,
+        &rules,
+        b,
+        12,
+        12,
+        sw
     ));
-    sim.reconcile_active_vision_structures(&rules);
+    reconcile_active_vision_structures(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &rules,
+    );
     assert!(
         sim.fog.is_cell_revealed(a, 12, 12),
         "fresh direct ally mapping also reaches retained post-gap knowledge authority"
@@ -557,15 +1426,75 @@ fn shroud_current_sight_psychic_never_gapped_and_mixed_views_are_nontransitive()
                 1,
                 &rules,
                 None,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             );
         }
-        sim.reconcile_active_vision_structures(&rules);
+        reconcile_active_vision_structures(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.sound_events,
+            &mut sim.houses,
+            &sim.reveal_viewers,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &mut sim.native_allocated_cell_cursor,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            &rules,
+        );
         assert!(crate::sim::superweapon::psychic_reveal::launch(
-            &mut sim, &rules, a, 16, 12, sw
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.sound_events,
+            &mut sim.houses,
+            &sim.reveal_viewers,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.super_weapons,
+            &sim.trigger_runtime,
+            &rules,
+            a,
+            16,
+            12,
+            sw
         ));
         for _ in 0..3 {
-            sim.reconcile_active_vision_structures(&rules);
+            reconcile_active_vision_structures(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.session,
+                &mut sim.fog,
+                &sim.house_alliances,
+                &mut sim.sound_events,
+                &mut sim.houses,
+                &sim.reveal_viewers,
+                &sim.path_grid,
+                &sim.resolved_terrain,
+                &mut sim.native_allocated_cell_cursor,
+                &mut sim.dirty_cells,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
+                &rules,
+            );
             for x in [12, 20] {
                 assert!(sim.fog.is_cell_revealed(b, x, 12));
                 assert!(sim.fog.is_cell_visible(b, x, 12));
@@ -636,7 +1565,21 @@ fn shroud_current_sight_live_foot_timer_keeps_viewer_histories_and_snapshot() {
         entity.locomotor = Some(loco);
     }
     Simulation::set_object_height_unmarked(&mut sim.substrate, &sim.resolved_terrain, 2, 208);
-    sim.update_object_sight_in_view(
+    update_object_sight_in_view(
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
         2,
         0,
         None,
@@ -644,23 +1587,127 @@ fn shroud_current_sight_live_foot_timer_keeps_viewer_histories_and_snapshot() {
         None,
         UninitContext::default(),
     );
-    sim.refresh_fog(&vision::VisionConfig::default(), &rules);
+    refresh_fog(
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.path_grid,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &vision::VisionConfig::default(),
+        &rules,
+    );
     insert_structure(&mut sim, 1, gapper, "GAGAP", 12);
-    sim.visit_building_operational(1, &rules, None, crate::sim::world::FrameEffects::default());
-    sim.reconcile_active_vision_structures(&rules);
+    sim.visit_building_operational(
+        1,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    reconcile_active_vision_structures(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &rules,
+    );
     // The fixture models native ReReveal before leaving, not a frame
     // discovering an absent source and inventing its lifecycle event.
-    sim.release_object_sight_with_context(2, UninitContext::default());
+    release_object_sight_with_context(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        2,
+        UninitContext::default(),
+    );
     sim.substrate
         .entities
         .get_mut(2)
         .unwrap()
         .lifecycle
         .set_in_limbo_for_test(true);
-    sim.refresh_fog(&vision::VisionConfig::default(), &rules);
+    refresh_fog(
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.path_grid,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &vision::VisionConfig::default(),
+        &rules,
+    );
     insert_structure(&mut sim, 3, gapper, "GAGAP", 12);
-    sim.visit_building_operational(3, &rules, None, crate::sim::world::FrameEffects::default());
-    sim.reconcile_active_vision_structures(&rules);
+    sim.visit_building_operational(
+        3,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    reconcile_active_vision_structures(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &rules,
+    );
     sim.substrate
         .entities
         .get_mut(2)
@@ -669,7 +1716,21 @@ fn shroud_current_sight_live_foot_timer_keeps_viewer_histories_and_snapshot() {
         .set_in_limbo_for_test(false);
     // Re-entry is an explicit UpdateReveal event. Unchanged frames may
     // not resurrect a retained inactive250 cache.
-    sim.update_object_sight_in_view(
+    update_object_sight_in_view(
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
         2,
         0,
         None,
@@ -677,19 +1738,38 @@ fn shroud_current_sight_live_foot_timer_keeps_viewer_histories_and_snapshot() {
         None,
         UninitContext::default(),
     );
-    sim.refresh_fog(&vision::VisionConfig::default(), &rules);
+    refresh_fog(
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.path_grid,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &vision::VisionConfig::default(),
+        &rules,
+    );
     {
         let clocks = &mut sim
             .substrate
             .entities
             .get_mut(2)
             .unwrap()
+            .seldom
             .sight_refresh_timers;
         clocks.reload(a, 104);
         clocks.reload(b, 119);
     }
     // Native Scenario deserialization resets only this RNG to Seed(0).
-    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let hash = sim.state_hash();
     let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "foot-sight-timer", 0);
     let mut sim = crate::sim::snapshot::GameSnapshot::load(&bytes)
@@ -697,25 +1777,58 @@ fn shroud_current_sight_live_foot_timer_keeps_viewer_histories_and_snapshot() {
         .sim;
     assert_eq!(sim.state_hash(), hash);
     // Passive House and restore cannot consume either clock.
-    sim.reconcile_active_vision_structures(&rules);
+    reconcile_active_vision_structures(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &rules,
+    );
     assert_eq!(
         sim.substrate
             .entities
             .get(2)
             .unwrap()
+            .seldom
             .sight_refresh_timers
             .timer(a),
         CdTimer::started(104, 15)
     );
     sim.session.set_binary_frame_for_test(119);
-    sim.set_logic_order_for_test(vec![2]);
+    set_logic_order_for_test(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        vec![2],
+    );
     sim.advance_live_object_pass(
         crate::rules::ruleset::RuleSet::empty_for_test(),
         None,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     )
     .expect("fixture frame must complete");
-    let clocks = &sim.substrate.entities.get(2).unwrap().sight_refresh_timers;
+    let clocks = &sim
+        .substrate
+        .entities
+        .get(2)
+        .unwrap()
+        .seldom
+        .sight_refresh_timers;
     assert_eq!(clocks.timer(a), CdTimer::started(119, 15));
     assert_eq!(clocks.timer(b), CdTimer::started(119, 15));
     assert_eq!(
@@ -775,18 +1888,25 @@ fn shroud_current_sight_live_foot_timer_keeps_viewer_histories_and_snapshot() {
     sim.refresh_high_flying_sight_before_process(
         2,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     );
     assert_eq!(
         sim.substrate
             .entities
             .get(2)
             .unwrap()
+            .seldom
             .sight_refresh_timers
             .timer(c),
         CdTimer::started(119, 15)
     );
-    let clocks = &sim.substrate.entities.get(2).unwrap().sight_refresh_timers;
+    let clocks = &sim
+        .substrate
+        .entities
+        .get(2)
+        .unwrap()
+        .seldom
+        .sight_refresh_timers;
     // Process advanced the physical height after a's earlier sight visit.
     // The newly allied client samples that current height, not a's history.
     assert_eq!(clocks.last_height(c), 213);
@@ -809,7 +1929,7 @@ fn shroud_current_sight_live_refresh_gates_preserve_or_reload_native_timer() {
     use crate::util::fixed_math::SimFixed;
     let (mut sim, _rules, owner) = fixture();
     // A live map: the reveal leaves test the stored playfield byte.
-    sim.playfield_bounds = Some(crate::sim::arena_fixture::OPEN_PLAYFIELD);
+    *sim.playfield_bounds = Some(crate::sim::arena_fixture::OPEN_PLAYFIELD);
     insert_sight_unit(&mut sim, 2, owner, 13, 13);
     let mut loco = LocomotorState::for_test_kind(LocomotorKind::Fly);
     loco.set_layer_for_test(MovementLayer::Air);
@@ -822,13 +1942,14 @@ fn shroud_current_sight_live_refresh_gates_preserve_or_reload_native_timer() {
     sim.refresh_high_flying_sight_before_process(
         2,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     );
     assert_eq!(
         sim.substrate
             .entities
             .get(2)
             .unwrap()
+            .seldom
             .sight_refresh_timers
             .timer(owner),
         CdTimer::started(0, 0),
@@ -851,13 +1972,14 @@ fn shroud_current_sight_live_refresh_gates_preserve_or_reload_native_timer() {
     sim.refresh_high_flying_sight_before_process(
         2,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     );
     assert_eq!(
         sim.substrate
             .entities
             .get(2)
             .unwrap()
+            .seldom
             .sight_refresh_timers
             .timer(owner),
         CdTimer::started(0, 0),
@@ -878,13 +2000,14 @@ fn shroud_current_sight_live_refresh_gates_preserve_or_reload_native_timer() {
     sim.refresh_high_flying_sight_before_process(
         2,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     );
     assert_eq!(
         sim.substrate
             .entities
             .get(2)
             .unwrap()
+            .seldom
             .sight_refresh_timers
             .timer(owner),
         CdTimer::started(119, 15)
@@ -900,13 +2023,14 @@ fn shroud_current_sight_live_refresh_gates_preserve_or_reload_native_timer() {
     sim.refresh_high_flying_sight_before_process(
         2,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     );
     assert_eq!(
         sim.substrate
             .entities
             .get(2)
             .unwrap()
+            .seldom
             .sight_refresh_timers
             .timer(owner),
         CdTimer::started(119, 15),
@@ -916,18 +2040,19 @@ fn shroud_current_sight_live_refresh_gates_preserve_or_reload_native_timer() {
         let entity = sim.substrate.entities.get_mut(2).unwrap();
         entity.lifecycle.set_in_limbo_for_test(false);
         entity.set_in_playfield(true);
-        entity.sight.stamp_type_sight(-1);
+        entity.seldom.sight.stamp_type_sight(-1);
     }
     sim.refresh_high_flying_sight_before_process(
         2,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     );
     assert_eq!(
         sim.substrate
             .entities
             .get(2)
             .unwrap()
+            .seldom
             .sight_refresh_timers
             .timer(owner),
         CdTimer::started(134, 15)
@@ -958,9 +2083,24 @@ fn shroud_current_sight_spy_sat_event_preserves_registration_order_and_restore()
             .entities
             .get_mut(source)
             .unwrap()
+            .seldom
             .discovery
             .set_discovered_by_current_house_for_test(true);
-        sim.update_object_sight_in_view(
+        update_object_sight_in_view(
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.houses,
+            &sim.reveal_viewers,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
             source,
             0,
             None,
@@ -968,28 +2108,127 @@ fn shroud_current_sight_spy_sat_event_preserves_registration_order_and_restore()
             None,
             UninitContext::default(),
         );
-        sim.refresh_fog(&vision::VisionConfig::default(), &rules);
+        refresh_fog(
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.houses,
+            &mut sim.reveal_viewers,
+            &sim.path_grid,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            &vision::VisionConfig::default(),
+            &rules,
+        );
         insert_structure(&mut sim, first_gap, gapper, "GAGAP", 12);
         sim.visit_building_operational(
             first_gap,
             &rules,
             None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
-        sim.reconcile_active_vision_structures(&rules);
+        reconcile_active_vision_structures(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.sound_events,
+            &mut sim.houses,
+            &sim.reveal_viewers,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &mut sim.native_allocated_cell_cursor,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            &rules,
+        );
         // The fixture models native ReReveal before leaving, not a frame
         // discovering an absent source and inventing its lifecycle event.
-        sim.release_object_sight_with_context(source, UninitContext::default());
+        release_object_sight_with_context(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.houses,
+            &sim.reveal_viewers,
+            &sim.path_grid,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            source,
+            UninitContext::default(),
+        );
         sim.substrate
             .entities
             .get_mut(source)
             .unwrap()
             .lifecycle
             .set_in_limbo_for_test(true);
-        sim.refresh_fog(&vision::VisionConfig::default(), &rules);
+        refresh_fog(
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.houses,
+            &mut sim.reveal_viewers,
+            &sim.path_grid,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            &vision::VisionConfig::default(),
+            &rules,
+        );
         insert_structure(&mut sim, 3, gapper, "GAGAP", 12);
-        sim.visit_building_operational(3, &rules, None, crate::sim::world::FrameEffects::default());
-        sim.reconcile_active_vision_structures(&rules);
+        sim.visit_building_operational(
+            3,
+            &rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        reconcile_active_vision_structures(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.sound_events,
+            &mut sim.houses,
+            &sim.reveal_viewers,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &mut sim.native_allocated_cell_cursor,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            &rules,
+        );
         sim.substrate
             .entities
             .get_mut(source)
@@ -998,7 +2237,21 @@ fn shroud_current_sight_spy_sat_event_preserves_registration_order_and_restore()
             .set_in_limbo_for_test(false);
         // Re-entry is an explicit UpdateReveal event. Unchanged frames may
         // not resurrect a retained inactive250 cache.
-        sim.update_object_sight_in_view(
+        update_object_sight_in_view(
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.houses,
+            &sim.reveal_viewers,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
             source,
             0,
             None,
@@ -1006,11 +2259,48 @@ fn shroud_current_sight_spy_sat_event_preserves_registration_order_and_restore()
             None,
             UninitContext::default(),
         );
-        sim.refresh_fog(&vision::VisionConfig::default(), &rules);
+        refresh_fog(
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.houses,
+            &mut sim.reveal_viewers,
+            &sim.path_grid,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            &vision::VisionConfig::default(),
+            &rules,
+        );
         // Actual House transition invokes the map bracket before577A changes.
         // This uplink's own sight is outside the observed cell.
         insert_structure(&mut sim, 4, owner, "GASPYSAT", 2);
-        sim.reconcile_active_vision_structures(&rules);
+        reconcile_active_vision_structures(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.sound_events,
+            &mut sim.houses,
+            &sim.reveal_viewers,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &mut sim.native_allocated_cell_cursor,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            &rules,
+        );
         assert!(sim.houses[&owner].spy_sat_active());
         assert!(
             !sim.fog.whole_map_revealed_for_owner(owner),
@@ -1041,7 +2331,26 @@ fn shroud_current_sight_spy_sat_event_preserves_registration_order_and_restore()
             "original {case_name}"
         );
         for _ in 0..2 {
-            sim.reconcile_active_vision_structures(&rules);
+            reconcile_active_vision_structures(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.session,
+                &mut sim.fog,
+                &sim.house_alliances,
+                &mut sim.sound_events,
+                &mut sim.houses,
+                &sim.reveal_viewers,
+                &sim.path_grid,
+                &sim.resolved_terrain,
+                &mut sim.native_allocated_cell_cursor,
+                &mut sim.dirty_cells,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
+                &rules,
+            );
             assert_eq!(
                 sim.fog.is_cell_revealed(owner, 12, 12),
                 expected,
@@ -1049,7 +2358,7 @@ fn shroud_current_sight_spy_sat_event_preserves_registration_order_and_restore()
             );
         }
         // Native Scenario deserialization resets only this RNG to Seed(0).
-        sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+        *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
         let hash = sim.state_hash();
         let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "spysat-map-latch", 0);
         let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
@@ -1057,7 +2366,26 @@ fn shroud_current_sight_spy_sat_event_preserves_registration_order_and_restore()
             .sim;
         assert_eq!(restored.state_hash(), hash);
         restored.restore_after_snapshot_load().unwrap();
-        restored.reconcile_active_vision_structures(&rules);
+        reconcile_active_vision_structures(
+            restored.playfield_bounds(),
+            restored.playfield_size_height(),
+            restored.object_placement_scope_depth(),
+            &mut restored.substrate,
+            &restored.interner,
+            &restored.session,
+            &mut restored.fog,
+            &restored.house_alliances,
+            &mut restored.sound_events,
+            &mut restored.houses,
+            &restored.reveal_viewers,
+            &restored.path_grid,
+            &restored.resolved_terrain,
+            &mut restored.native_allocated_cell_cursor,
+            &mut restored.dirty_cells,
+            &mut restored.power_states,
+            &restored.trigger_runtime,
+            &rules,
+        );
         assert_eq!(
             restored.fog.is_cell_revealed(owner, 12, 12),
             expected,
@@ -1070,7 +2398,26 @@ fn shroud_current_sight_spy_sat_event_preserves_registration_order_and_restore()
             .unwrap()
             .lifecycle
             .set_in_limbo_for_test(true);
-        restored.reconcile_active_vision_structures(&rules);
+        reconcile_active_vision_structures(
+            restored.playfield_bounds(),
+            restored.playfield_size_height(),
+            restored.object_placement_scope_depth(),
+            &mut restored.substrate,
+            &restored.interner,
+            &restored.session,
+            &mut restored.fog,
+            &restored.house_alliances,
+            &mut restored.sound_events,
+            &mut restored.houses,
+            &restored.reveal_viewers,
+            &restored.path_grid,
+            &restored.resolved_terrain,
+            &mut restored.native_allocated_cell_cursor,
+            &mut restored.dirty_cells,
+            &mut restored.power_states,
+            &restored.trigger_runtime,
+            &rules,
+        );
         assert!(!restored.houses[&owner].spy_sat_active());
         assert!(!restored.fog.whole_map_revealed_for_owner(owner));
         assert!(
@@ -1101,22 +2448,120 @@ fn shroud_current_sight_spy_sat_replays_allied_buildings_but_not_mobile_admissio
             insert_sight_unit(&mut sim, 1, ally, 12, 12);
         }
         reveal_inserted_sight(&mut sim, 1);
-        sim.refresh_fog(&vision::VisionConfig::default(), &rules);
+        refresh_fog(
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.houses,
+            &mut sim.reveal_viewers,
+            &sim.path_grid,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            &vision::VisionConfig::default(),
+            &rules,
+        );
         let admission = sim.fog.sight_admissions_for_test()[&(1, viewer)].clone();
         insert_structure(&mut sim, 2, hostile, "GAGAP", 12);
-        sim.visit_building_operational(2, &rules, None, crate::sim::world::FrameEffects::default());
-        sim.reconcile_active_vision_structures(&rules);
+        sim.visit_building_operational(
+            2,
+            &rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        reconcile_active_vision_structures(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.sound_events,
+            &mut sim.houses,
+            &sim.reveal_viewers,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &mut sim.native_allocated_cell_cursor,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            &rules,
+        );
         assert!(sim.fog.is_cell_visible(viewer, 12, 12));
         insert_structure(&mut sim, 3, viewer, "GASPYSAT", 2);
-        sim.reconcile_active_vision_structures(&rules);
+        reconcile_active_vision_structures(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.sound_events,
+            &mut sim.houses,
+            &sim.reveal_viewers,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &mut sim.native_allocated_cell_cursor,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            &rules,
+        );
         //4ADEE0/4ADCD0 replay the directional allied Building arm only.
         //Untouched mobile latch survives, but577D90 overwrote its raw counter;
         //the later Gap callback therefore conceals that viewer's cell.
         assert_eq!(sim.fog.is_cell_revealed(viewer, 12, 12), building);
         assert_eq!(sim.fog.sight_admissions_for_test()[&(1, viewer)], admission);
         for _ in 0..2 {
-            sim.refresh_fog(&vision::VisionConfig::default(), &rules);
-            sim.reconcile_active_vision_structures(&rules);
+            refresh_fog(
+                sim.object_placement_scope_depth(),
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &mut sim.substrate.discovery_follow_ups,
+                &sim.interner,
+                &sim.session,
+                &mut sim.fog,
+                &sim.house_alliances,
+                &mut sim.houses,
+                &mut sim.reveal_viewers,
+                &sim.path_grid,
+                sim.resolved_terrain.as_ref(),
+                &mut sim.dirty_cells,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
+                &vision::VisionConfig::default(),
+                &rules,
+            );
+            reconcile_active_vision_structures(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.session,
+                &mut sim.fog,
+                &sim.house_alliances,
+                &mut sim.sound_events,
+                &mut sim.houses,
+                &sim.reveal_viewers,
+                &sim.path_grid,
+                &sim.resolved_terrain,
+                &mut sim.native_allocated_cell_cursor,
+                &mut sim.dirty_cells,
+                &mut sim.power_states,
+                &sim.trigger_runtime,
+                &rules,
+            );
             assert_eq!(
                 sim.fog.is_cell_revealed(viewer, 12, 12),
                 building,
@@ -1125,9 +2570,46 @@ fn shroud_current_sight_spy_sat_replays_allied_buildings_but_not_mobile_admissio
             assert_eq!(sim.fog.is_cell_visible(viewer, 12, 12), building);
         }
         let bytes = save_codec::serialize(&sim.fog).unwrap();
-        sim.fog = save_codec::deserialize(&bytes).unwrap();
-        sim.refresh_fog(&vision::VisionConfig::default(), &rules);
-        sim.reconcile_active_vision_structures(&rules);
+        *sim.fog = save_codec::deserialize(&bytes).unwrap();
+        refresh_fog(
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.discovery_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.houses,
+            &mut sim.reveal_viewers,
+            &sim.path_grid,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            &vision::VisionConfig::default(),
+            &rules,
+        );
+        reconcile_active_vision_structures(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &sim.house_alliances,
+            &mut sim.sound_events,
+            &mut sim.houses,
+            &sim.reveal_viewers,
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &mut sim.native_allocated_cell_cursor,
+            &mut sim.dirty_cells,
+            &mut sim.power_states,
+            &sim.trigger_runtime,
+            &rules,
+        );
         assert_eq!(sim.fog.is_cell_revealed(viewer, 12, 12), building);
         assert_eq!(sim.fog.sight_admissions_for_test()[&(1, viewer)], admission);
     }
@@ -1155,18 +2637,75 @@ fn reset_shroud_replays_own_sight_and_allied_buildings() {
         .entities
         .get_mut(1)
         .unwrap()
+        .seldom
         .discovery
         .set_discovered_by_current_house_for_test(true);
     insert_structure(&mut sim, 2, ally, "GSI418SIGHT", 18);
     reveal_inserted_sight(&mut sim, 1);
     reveal_inserted_sight(&mut sim, 2);
-    sim.refresh_fog(&vision::VisionConfig::default(), &rules);
+    refresh_fog(
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &mut sim.substrate.discovery_follow_ups,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.path_grid,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        &vision::VisionConfig::default(),
+        &rules,
+    );
     assert!(sim.fog.is_cell_visible(viewer, 18, 12));
-    sim.reveal_map_for_owner(viewer, &rules);
+    reveal_map_for_owner(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        viewer,
+        &rules,
+    );
     assert!(sim.houses[&viewer].map_is_clear());
     assert!(sim.fog.is_cell_revealed(viewer, 23, 23));
 
-    sim.reset_shroud_for_owner(viewer, &rules);
+    reset_shroud_for_owner(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        viewer,
+        &rules,
+    );
 
     assert!(!sim.houses[&viewer].map_is_clear());
     assert!(!sim.fog.is_cell_revealed(viewer, 23, 23));
@@ -1186,9 +2725,47 @@ fn a_computer_houses_map_reveal_opens_no_plane() {
     let computer = sim.interner.intern("Soviet");
     sim.houses
         .register(HouseState::new(computer, 1, None, false, 0, 10));
-    sim.reveal_map_for_owner(computer, &rules);
+    reveal_map_for_owner(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        computer,
+        &rules,
+    );
     assert!(sim.houses[&computer].map_is_clear());
     assert!(!sim.fog.by_owner().contains_key(&computer));
-    sim.reveal_map_for_owner(owner, &rules);
+    reveal_map_for_owner(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.houses,
+        &sim.reveal_viewers,
+        &sim.path_grid,
+        &sim.resolved_terrain,
+        &mut sim.native_allocated_cell_cursor,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        owner,
+        &rules,
+    );
     assert!(sim.fog.is_cell_revealed(owner, 23, 23));
 }

@@ -32,6 +32,7 @@ use super::{FrameEffects, SimSoundEvent, Simulation};
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimWorldCoord;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
@@ -62,7 +63,7 @@ impl Simulation {
         &self,
         id: u64,
         rules: &RuleSet,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) {
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
@@ -87,7 +88,7 @@ impl Simulation {
         id: u64,
         operational: bool,
         rules: &RuleSet,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) {
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
@@ -107,7 +108,7 @@ impl Simulation {
         let owner = working_sound_owner(id);
         self.sound_events
             .emit(SimSoundEvent::ObjectSoundDetached { owner });
-        if let Some(sound_id) = sound.clone() {
+        if let Some(sound_id) = sound.as_deref().map(|sound| rules.sound_name(sound)) {
             self.sound_events.emit(SimSoundEvent::AnimationStarted {
                 anim_id: owner,
                 sound_id,
@@ -116,16 +117,20 @@ impl Simulation {
         }
         effects.flush_sound(self, rules);
     }
+}
 
-    /// The `0x00750D40` re-drive coordinate of a `+0x6B4` owner: the
-    /// building's `Location` for as long as it exists.
-    pub(super) fn working_sound_owner_coord(&self, owner: u64) -> Option<AnimWorldCoord> {
-        self.substrate
-            .entities
-            .get(working_sound_building(owner)?)
-            .map(Self::movement_sound_world)
-    }
+/// The `0x00750D40` re-drive coordinate of a `+0x6B4` owner: the
+/// building's `Location` for as long as it exists.
+pub(super) fn working_sound_owner_coord(
+    entities: &EntityStore,
+    owner: u64,
+) -> Option<AnimWorldCoord> {
+    entities
+        .get(working_sound_building(owner)?)
+        .map(crate::sim::world::Simulation::movement_sound_world)
+}
 
+impl Simulation {
     /// The destructor's Release (`0x0043BD1A`), for a building whose type
     /// can have given the handle a sound.
     pub(super) fn release_building_working_sound(

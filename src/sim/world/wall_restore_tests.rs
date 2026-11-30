@@ -4,6 +4,11 @@ use crate::sim::combat::TargetKind;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::components::NavTargetRef;
 use crate::sim::mission::MissionType;
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_map_services::set_input_delay_ticks;
+use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
 
 /// Drive4B3BE9 suspends the Move to attack an uncrushable wall. The bullet's
 /// AreaDamage4896BA restores it through Foot4D8F99 before returning, after
@@ -20,10 +25,10 @@ fn retail_blocking_wall_restores_the_move_in_the_detonation_frame() {
         Some(&retail.fixed_art),
     );
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 43);
-    sim.set_input_delay_ticks(0);
-    sim.intern_rule_type_ids(rules);
-    sim.resolve_type_handles(rules);
-    sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    set_input_delay_ticks(&mut sim.input_delay_ticks, 0);
+    intern_rule_type_ids(&mut sim.interner, rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
+    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
     let wall = registry.id_for_name("GAWALL").unwrap();
     assert!(!registry.flags(wall).unwrap().crushable);
     // A complete enemy wall line makes shooting the wall the admitted route;
@@ -52,8 +57,8 @@ fn retail_blocking_wall_restores_the_move_in_the_detonation_frame() {
     ));
     let mut blocker = None;
     for _ in 0..3600 {
-        let commands = sim.take_due_commands();
-        let grid = sim.path_grid_snapshot().unwrap();
+        let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
+        let grid = path_grid_snapshot(&sim.path_grid).unwrap();
         sim.advance_tick(&commands, Some(rules), Some(&grid), Some(&registry), 33);
         let actor = sim.substrate.entities.get(tank).unwrap();
         if blocker.is_none()
@@ -117,9 +122,9 @@ fn ore_removal_runs_the_outer_sweep_but_an_empty_cell_does_not() {
         Some(&retail.fixed_art),
     );
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 43);
-    sim.intern_rule_type_ids(rules);
-    sim.resolve_type_handles(rules);
-    sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    intern_rule_type_ids(&mut sim.interner, rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
+    *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
     let ore = registry.id_for_name("TIB01").unwrap();
     let flags = registry.flags(ore).unwrap();
     assert!(flags.tiberium && flags.chain_reaction && !flags.wall);
@@ -129,13 +134,13 @@ fn ore_removal_runs_the_outer_sweep_but_an_empty_cell_does_not() {
         .spawn_object_with_overlay_registry("MTNK", "Americans", 12, 16, 64, rules, &registry)
         .unwrap();
     let target = Some(TargetKind::Cell(16, 16));
-    let effects = crate::sim::world::FrameEffects::default();
+    let mut effects = crate::sim::world::FrameEffects::default();
     let he = sim.interner.intern("HE");
     sim.overlay_grid
         .as_mut()
         .unwrap()
         .place_overlay(16, 16, ore, 0);
-    sim.assign_target_represented(tank, target, rules, Some(&registry), effects)
+    sim.assign_target_represented(tank, target, rules, &mut effects)
         .unwrap();
     let removed = crate::sim::combat::world_receiver::collect_area(
         &mut sim,
@@ -148,7 +153,7 @@ fn ore_removal_runs_the_outer_sweep_but_an_empty_cell_does_not() {
         (crate::sim::combat::RAD_NO_ATTACKER, None, he),
         None,
         0,
-        effects,
+        &mut effects,
     );
     assert_eq!(
         sim.overlay_grid.as_ref().unwrap().cell(16, 16).overlay_id,
@@ -166,7 +171,7 @@ fn ore_removal_runs_the_outer_sweep_but_an_empty_cell_does_not() {
         None
     );
 
-    sim.assign_target_represented(tank, target, rules, Some(&registry), effects)
+    sim.assign_target_represented(tank, target, rules, &mut effects)
         .unwrap();
     let empty = crate::sim::combat::world_receiver::collect_area(
         &mut sim,
@@ -179,7 +184,7 @@ fn ore_removal_runs_the_outer_sweep_but_an_empty_cell_does_not() {
         (crate::sim::combat::RAD_NO_ATTACKER, None, he),
         None,
         0,
-        effects,
+        &mut effects,
     );
     assert!(empty.cell_target_detaches.is_empty());
     assert_eq!(

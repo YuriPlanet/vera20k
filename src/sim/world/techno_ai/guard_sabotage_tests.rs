@@ -5,6 +5,9 @@ use crate::sim::combat::TargetKind;
 use crate::sim::house_state::HouseState;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_state_access::rng_state;
 use crate::sim::world::{ObjectAiCtx, Simulation};
 
 /// On retail rules a computer's Tanya (`TANY`, `C4=yes`) guarding with an
@@ -20,8 +23,8 @@ fn a_computer_tanya_guarding_with_a_building_target_queues_sabotage() {
     assert!(rules.object("TANY").unwrap().c4);
     assert!(!rules.object("E1").unwrap().c4);
     let mut sim = Simulation::with_seed(9);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     for (name, side, human) in [("Americans", 0, true), ("Russians", 1, false)] {
         let id = sim.interner.intern(name);
         sim.houses
@@ -51,7 +54,7 @@ fn a_computer_tanya_guarding_with_a_building_target_queues_sabotage() {
         entity
             .attack_target
             .set_for_test(Some(TargetKind::Entity(barracks)));
-        crate::sim::world::dispatch_foot_mission(&mut sim, id, &rules, ObjectAiCtx::default())
+        crate::sim::world::dispatch_foot_mission(&mut sim, id, &rules, &mut ObjectAiCtx::default())
             .unwrap();
         sim.substrate
             .entities
@@ -79,8 +82,8 @@ fn area_guard_sabotage_precedes_the_leash_and_draws_nothing() {
     };
     let rules = retail.rules;
     let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 9, 64);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let building = sim
         .spawn_object_at_height("GAPOWR", "Americans", 16, 10, 0, 0, &rules)
         .unwrap();
@@ -103,9 +106,9 @@ fn area_guard_sabotage_precedes_the_leash_and_draws_nothing() {
     });
     entity.set_archive_target(Some(post));
     entity.attack_target.set_for_test(Some(target));
-    let before = sim.rng_state();
+    let before = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
 
-    crate::sim::world::dispatch_foot_mission(&mut sim, tanya, &rules, ObjectAiCtx::default())
+    crate::sim::world::dispatch_foot_mission(&mut sim, tanya, &rules, &mut ObjectAiCtx::default())
         .unwrap();
 
     let entity = sim.substrate.entities.get(tanya).unwrap();
@@ -118,5 +121,8 @@ fn area_guard_sabotage_precedes_the_leash_and_draws_nothing() {
     assert_eq!(entity.attack_target.target(), Some(target));
     assert_eq!(entity.navigation.nav_com(), None);
     assert_eq!(entity.archive_target(), Some(post));
-    assert_eq!(sim.rng_state(), before);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        before
+    );
 }

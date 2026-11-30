@@ -20,17 +20,24 @@
 //! build-time factors), and `sim/world::Simulation` (read-only) for the inputs.
 //! NEVER on render/ui/audio/net (sim invariant #1).
 
-use std::collections::{BTreeMap, VecDeque};
+mod state;
+pub use state::ProductionState;
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::hash::{Hash, Hasher};
 
 use crate::rules::object_type::{BuildCategory, FactoryType, ObjectType};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::economy::Economy;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::house_tracking::FactorySlot;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
+use crate::sim::power_system::PowerStates;
 use crate::sim::production::production_tech::production_category_for_object;
 use crate::sim::production::production_types::ProductionCategory;
 use crate::sim::timer::CdTimer;
+use crate::sim::world::entity_object_type;
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
 
 /// Build completes at exactly this many progress steps (the engine's step count).
@@ -545,18 +552,41 @@ pub fn ares_type_build_time(cost: i32, build_speed: NativeF64Bits) -> i32 {
 
 /// TechnoType vt+0x88 for `obj`: [`type_base_build_time`], or when Ares plays
 /// [`ares_type_build_time`] over its `BuildTime.Cost`/`BuildTime.Speed`.
-pub fn type_build_time(obj: &ObjectType, rules: &RuleSet) -> i32 {
+/// `live` holds the `BuildSpeed=` in force (`live_rules`).
+pub fn type_build_time(
+    obj: &ObjectType,
+    rules: &RuleSet,
+    live: &crate::sim::production::LiveProductionRules,
+) -> i32 {
+    let build_speed = live.build_speed(rules);
     if rules.ares_form() {
         let ext = obj.ares_production();
         ares_type_build_time(
             ext.build_time_cost().unwrap_or(obj.cost),
-            ext.build_time_speed()
-                .unwrap_or(rules.production.build_speed),
+            ext.build_time_speed().unwrap_or(build_speed),
         )
     } else {
-        type_base_build_time(obj.cost, rules.production.build_speed)
+        type_base_build_time(obj.cost, build_speed)
     }
 }
+
+/// A factory category's bit in a Wasm module's factory-kind mask, the
+/// `Factory.<Kind>` order of [`vera20k_wasm_ext::FACTORY_KINDS`] (Building,
+/// Defense, Infantry, Vehicle, Naval, Aircraft).
+pub(crate) const fn factory_kind_bit(category: ProductionCategory) -> u8 {
+    1 << match category {
+        ProductionCategory::Building => 0,
+        ProductionCategory::Defense => 1,
+        ProductionCategory::Infantry => 2,
+        ProductionCategory::Vehicle => 3,
+        ProductionCategory::Ship => 4,
+        ProductionCategory::Aircraft => 5,
+    }
+}
+
+/// Every factory kind: [`FactoryEdit::complete_now`] for all of a house's
+/// builds.
+pub(crate) const ALL_FACTORY_KINDS: u8 = 0b11_1111;
 
 /// Resume4C9EEF and GetRate4C9FC0 share the signed total/54 clamp.
 fn build_step_rate(time_to_build: i32) -> u16 {
@@ -714,16 +744,31 @@ pub fn ares_time_to_build(
 /// `TechnoClass::Time_To_Build @ 0x006F47A0` for `owner` building `obj`:
 /// [`time_to_build`], or when Ares plays its replacement [`ares_time_to_build`].
 pub(super) fn object_time_to_build(
-    sim: &crate::sim::world::Simulation,
+    interner: &StringInterner,
+    houses: &crate::sim::houses::Houses,
+    power_states: &PowerStates,
+    live: &crate::sim::production::LiveProductionRules,
     rules: &RuleSet,
     owner: InternedId,
     obj: &ObjectType,
 ) -> i32 {
-    let inputs = time_to_build_inputs(sim, rules, owner, obj);
-    if rules.ares_form() {
+    let inputs = time_to_build_inputs(interner, houses, power_states, live, rules, owner, obj);
+    let time = if rules.ares_form() {
         ares_time_to_build(&inputs, obj.ares_production())
     } else {
         time_to_build(&inputs)
+    };
+    // VERA extension, RFC 0001 0.3.0: the owner's Wasm module
+    // `BuildTimeMultiplier` (Q16.16) scales the finished time, truncated
+    // (the 54-step rate clamp still makes one frame per step the fastest);
+    // without a modifier the native time is kept bit for bit.
+    let factor = houses
+        .get(&owner)
+        .map_or(1 << 16, |house| house.module_build_time_factor());
+    if factor == 1 << 16 {
+        time
+    } else {
+        (i64::from(time) * factor >> 16).clamp(0, i64::from(i32::MAX)) as i32
     }
 }
 
@@ -731,30 +776,32 @@ pub(super) fn object_time_to_build(
 /// and type fields, the owner's country multiplier (`0x0050C0A0`), power
 /// (House `+0x53A4`/`+0x53A8`) and factory count (`GetFactoryCount @
 /// 0x00500910`, called at `0x006F48CF` with the object's class and, for a
-/// unit, its type's `Naval=`).
+/// unit, its type's `Naval=`). `BuildSpeed=` and `BuildTimeMultiplier=`
+/// are the values in force (`live_rules`).
 pub(super) fn time_to_build_inputs(
-    sim: &crate::sim::world::Simulation,
+    interner: &StringInterner,
+    houses: &crate::sim::houses::Houses,
+    power_states: &PowerStates,
+    live: &crate::sim::production::LiveProductionRules,
     rules: &RuleSet,
     owner: InternedId,
     obj: &ObjectType,
 ) -> TimeToBuildInputs {
-    let country_multiplier = sim.houses.get(&owner).map_or(NativeF32Bits::ONE, |house| {
-        rules.country_build_time_mult_for_type(sim.interner.resolve(house.house_type_id()), obj)
+    let country_multiplier = houses.get(&owner).map_or(NativeF32Bits::ONE, |house| {
+        rules.country_build_time_mult_for_type(interner.resolve(house.house_type_id()), obj)
     });
-    let (power_output, power_drain) = sim
-        .power_states
+    let (power_output, power_drain) = power_states
         .get(&owner)
         .map_or((0, 0), |power| power.effective_totals());
     let slot = FactorySlot::of(FactoryType::for_category(obj.category), obj.naval);
-    let factory_count = sim
-        .houses
+    let factory_count = houses
         .get(&owner)
         .map_or(0, |house| house.tracking().factory_count(slot));
     TimeToBuildInputs {
         cost: obj.cost,
-        build_speed: rules.production.build_speed,
+        build_speed: live.build_speed(rules),
         country_multiplier,
-        build_time_multiplier: obj.build_time_multiplier,
+        build_time_multiplier: live.build_time_multiplier(obj),
         power_output,
         power_drain,
         low_power_penalty: rules.production.low_power_penalty_modifier,
@@ -772,15 +819,28 @@ pub(super) fn time_to_build_inputs(
 /// original House retains the Factory and a producer. Both GetRate4C9FB0
 /// and Resume4C9EEF/UpdateBuildRate4CA705 call this same Techno receiver.
 pub(super) fn held_time_to_build(
-    sim: &crate::sim::world::Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &crate::sim::houses::Houses,
+    power_states: &PowerStates,
+    live: &crate::sim::production::LiveProductionRules,
     rules: &RuleSet,
     held: &PendingObject,
 ) -> i32 {
     held.entity_id
-        .and_then(|id| sim.substrate.entities.get(id))
+        .and_then(|id| entities.get(id))
         .and_then(|entity| {
-            sim.entity_object_type(entity, rules)
-                .map(|object| object_time_to_build(sim, rules, entity.owner(), object))
+            entity_object_type(interner, entity, rules).map(|object| {
+                object_time_to_build(
+                    interner,
+                    houses,
+                    power_states,
+                    live,
+                    rules,
+                    entity.owner(),
+                    object,
+                )
+            })
         })
         .unwrap_or(0)
 }
@@ -830,7 +890,7 @@ fn seeded_balance(cost: i32) -> i32 {
     cost.max(0)
 }
 
-/// Outcome of a `FactoryRegistry::cancel_one`. Serde-free — the same no-hash
+/// Outcome of a `FactoryEdit::cancel_one`. Serde-free — the same no-hash
 /// discipline as `StepOutcome`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)] // NO serde
 pub enum CancelOutcome {
@@ -850,7 +910,7 @@ pub enum CancelOutcome {
     AbandonedActive(AbandonedObject),
 }
 
-/// Outcome of a `FactoryRegistry::enqueue`.
+/// Outcome of a House production admission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum EnqueueOutcome {
     /// A new active object was armed; its Techno still has to be constructed.
@@ -888,9 +948,17 @@ impl<'a> FactoryView<'a> {
     /// An empty Factory supplies zero duration, which the shared clamp maps
     /// to one. Evidence: tools/sidebar_oracle/pending_production.md.
     pub fn build_step_rate(&self, sim: &crate::sim::world::Simulation, rules: &RuleSet) -> u16 {
-        let duration = self
-            .object
-            .map_or(0, |held| held_time_to_build(sim, rules, held));
+        let duration = self.object.map_or(0, |held| {
+            held_time_to_build(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                &sim.power_states,
+                sim.production.live_rules(),
+                rules,
+                held,
+            )
+        });
         build_step_rate(duration)
     }
 
@@ -944,11 +1012,81 @@ pub enum FactoryHolder {
 /// Deterministic registry of all factories, keyed by their holder rather
 /// than gamemd's global factory array, so it needs no fixed-size player array.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(from = "SavedFactoryRegistry")]
 pub struct FactoryRegistry {
+    factories: BTreeMap<FactoryHolder, Factory>,
+    /// gamemd's Factories vector order: each factory's construction order
+    /// (`insertion_seq`) with its holder, in the order `LogicClass` runs
+    /// `FactoryClass::AI`. An index derived from `factories`: only
+    /// [`Self::insert`] and [`Self::remove`] change either, a load rebuilds
+    /// it ([`SavedFactoryRegistry`]), and saves and the state hash leave it
+    /// out. Two factories of one construction order (the strictly increasing
+    /// enqueue stamp never makes them) follow holder order.
+    #[serde(skip)]
+    construction_order: BTreeSet<(u64, FactoryHolder)>,
+}
+
+/// A saved [`FactoryRegistry`]: its factories, from which a load rebuilds the
+/// construction-order index.
+#[derive(serde::Deserialize)]
+#[serde(rename = "FactoryRegistry")]
+struct SavedFactoryRegistry {
     factories: BTreeMap<FactoryHolder, Factory>,
 }
 
+impl From<SavedFactoryRegistry> for FactoryRegistry {
+    fn from(saved: SavedFactoryRegistry) -> Self {
+        let mut registry = Self::default();
+        for (holder, factory) in saved.factories {
+            registry.insert(holder, factory);
+        }
+        registry
+    }
+}
+
+/// An edit of existing factories cannot replace the registry or create a
+/// factory with a caller-supplied construction order.
+pub(super) struct FactoryEdit<'a> {
+    registry: &'a mut FactoryRegistry,
+}
+
 impl FactoryRegistry {
+    fn edit(&mut self) -> FactoryEdit<'_> {
+        FactoryEdit { registry: self }
+    }
+
+    /// Register `factory` under `holder`, in its construction order. A
+    /// factory it replaces leaves the order with it.
+    fn insert(&mut self, holder: FactoryHolder, factory: Factory) {
+        let order = factory.insertion_seq;
+        if let Some(replaced) = self.factories.insert(holder, factory) {
+            self.construction_order
+                .remove(&(replaced.insertion_seq, holder));
+        }
+        self.construction_order.insert((order, holder));
+    }
+
+    fn remove(&mut self, holder: FactoryHolder) -> Option<Factory> {
+        let factory = self.factories.remove(&holder)?;
+        self.construction_order
+            .remove(&(factory.insertion_seq, holder));
+        Some(factory)
+    }
+
+    /// Supply a specific construction order to attachment and placement fixtures.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn create_building_factory_for_test(
+        &mut self,
+        building: u64,
+        owner: InternedId,
+        category: ProductionCategory,
+        type_id: InternedId,
+        order: u64,
+        cost: i32,
+    ) {
+        self.create_building_factory(building, owner, category, type_id, order, cost);
+    }
+
     /// Saved keys participate in factory identity; restoration must validate
     /// them against the embedded values before accepting world relationships.
     pub(super) fn keyed_factories(&self) -> impl Iterator<Item = (&FactoryHolder, &Factory)> {
@@ -985,12 +1123,32 @@ impl FactoryRegistry {
             .map(Factory::view)
     }
 
+    /// The factory producing `category` for `owner`: its House slot (a
+    /// player's production), else the first factory a building of that
+    /// owner holds for the category in construction order (a computer
+    /// house's, `BuildingClass+0x524`).
+    pub(crate) fn owner_view(
+        &self,
+        owner: InternedId,
+        category: ProductionCategory,
+    ) -> Option<FactoryView<'_>> {
+        self.view(owner, category).or_else(|| {
+            self.holders_insertion_ordered()
+                .find(|(holder, factory)| {
+                    matches!(holder, FactoryHolder::Building(_))
+                        && factory.owner() == owner
+                        && factory.category() == category
+                })
+                .map(|(_, factory)| factory.view())
+        })
+    }
+
     /// FactoryClass::PointerExpired4CA580, called by Dispatch725957 for
     /// either expiry control: only a matching held product (+58) is cleared.
     /// The factory, queue, stage, balance, rates and timers remain intact.
     /// Source: cameo_order.md current/saved product-expiry histories.
     /// Answers whether any factory held `entity_id`.
-    pub(crate) fn pointer_expired(&mut self, entity_id: u64) -> bool {
+    fn pointer_expired(&mut self, entity_id: u64) -> bool {
         let mut held = false;
         for factory in self.factories.values_mut() {
             if factory
@@ -1034,52 +1192,47 @@ impl FactoryRegistry {
         self.factories.is_empty()
     }
 
-    /// Iterate factories in construction (`insertion_seq`) order, the order
-    /// `LogicClass` runs `FactoryClass::AI` in (not the BTreeMap key order).
+    /// The factories in construction (`insertion_seq`) order, the order
+    /// `LogicClass` runs `FactoryClass::AI` in (not the BTreeMap key order),
+    /// as a list for validation and diagnostics; a walk takes
+    /// [`Self::holders_insertion_ordered`], which allocates nothing.
     pub fn iter_insertion_ordered(&self) -> Vec<&Factory> {
-        self.holders_insertion_ordered()
-            .into_iter()
-            .map(|(_, f)| f)
-            .collect()
+        self.holders_insertion_ordered().map(|(_, f)| f).collect()
     }
 
-    /// [`Self::iter_insertion_ordered`] with each factory's holder.
-    pub(crate) fn holders_insertion_ordered(&self) -> Vec<(FactoryHolder, &Factory)> {
-        let mut all: Vec<(FactoryHolder, &Factory)> = self
-            .factories
+    /// [`Self::iter_insertion_ordered`] with each factory's holder, read from
+    /// the stored construction order.
+    pub(crate) fn holders_insertion_ordered(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = (FactoryHolder, &Factory)> {
+        debug_assert_eq!(self.construction_order.len(), self.factories.len());
+        self.construction_order
             .iter()
-            .map(|(&holder, f)| (holder, f))
-            .collect();
-        all.sort_by_key(|(_, f)| f.insertion_seq);
-        all
+            .filter_map(|&(_, holder)| Some((holder, self.factories.get(&holder)?)))
     }
 
-    /// The House-slot factories in construction order: a player's production,
-    /// which the house revalidates and delivers.
-    fn house_factories_insertion_ordered(&self) -> impl Iterator<Item = &Factory> {
-        self.holders_insertion_ordered()
-            .into_iter()
-            .filter(|(holder, _)| matches!(holder, FactoryHolder::House(..)))
-            .map(|(_, f)| f)
-    }
-
-    /// Each House factory's owner and category with its types: the object's,
-    /// then each queued one not yet listed, in construction order.
+    /// Each of `owner`'s House-slot factories (a player's production, which
+    /// the house revalidates and delivers), in construction order, with its
+    /// category and types: the object's, then each queued one not yet listed.
     pub(super) fn house_build_types(
         &self,
-    ) -> Vec<(InternedId, ProductionCategory, Vec<InternedId>)> {
-        self.house_factories_insertion_ordered()
-            .map(|f| {
-                let mut types: Vec<InternedId> = Vec::new();
-                let held = f.object.iter().map(|o| o.type_id);
-                for type_id in held.chain(f.queue.iter().map(|e| e.type_id)) {
-                    if !types.contains(&type_id) {
-                        types.push(type_id);
-                    }
-                }
-                (f.owner, f.category, types)
+        owner: InternedId,
+    ) -> impl Iterator<Item = (ProductionCategory, impl Iterator<Item = InternedId>)> {
+        self.holders_insertion_ordered()
+            .filter_map(move |(holder, f)| {
+                (matches!(holder, FactoryHolder::House(..)) && f.owner == owner).then_some(f)
             })
-            .collect()
+            .map(|f| {
+                let types = move || {
+                    let held = f.object.iter().map(|o| o.type_id);
+                    held.chain(f.queue.iter().map(|e| e.type_id))
+                };
+                let first_listings = types()
+                    .enumerate()
+                    .filter(move |&(index, type_id)| !types().take(index).any(|t| t == type_id))
+                    .map(|(_, type_id)| type_id);
+                (f.category, first_listings)
+            })
     }
 
     pub(super) fn factory(&self, holder: FactoryHolder) -> Option<&Factory> {
@@ -1106,30 +1259,13 @@ impl FactoryRegistry {
         self.factories.get(&FactoryHolder::Building(building))
     }
 
-    /// Move the existing Building+524 attachment to an empty building slot.
-    /// ExitObject44451F..444552 temporarily lends the selected factory to its
-    /// alternate receiver, then restores it after that receiver's ExitObject.
-    /// The Factory itself, its insertion order, held object and accounting do
-    /// not change. An absent source or occupied destination leaves both intact.
-    pub(super) fn transfer_building_factory_attachment(&mut self, from: u64, to: u64) -> bool {
-        let destination = FactoryHolder::Building(to);
-        if self.factories.contains_key(&destination) {
-            return false;
-        }
-        let Some(factory) = self.factories.remove(&FactoryHolder::Building(from)) else {
-            return false;
-        };
-        self.factories.insert(destination, factory);
-        true
-    }
-
     /// `new FactoryClass` for building `building` (`0x0045036C..0x00450387`,
     /// ctor `0x004C98B0` appending it to the factory vector) and the create
     /// path of `FactoryClass::StartProduction @ 0x004C9C70` for `type_id`
     /// (`0x004C9D6E..0x004C9DEA`): the object is held with no rate yet and
     /// the Balance seeded from `cost`, the owner's Cost_Of. The caller
     /// constructs the object and starts its rate.
-    pub(super) fn create_building_factory(
+    fn create_building_factory(
         &mut self,
         building: u64,
         owner: InternedId,
@@ -1138,7 +1274,7 @@ impl FactoryRegistry {
         insertion_seq: u64,
         cost: i32,
     ) {
-        self.factories.insert(
+        self.insert(
             FactoryHolder::Building(building),
             Factory {
                 owner,
@@ -1157,51 +1293,18 @@ impl FactoryRegistry {
         );
     }
 
-    /// Delete building `building`'s factory without abandoning it: the
-    /// failed StartProduction (`0x004503A7 -> 0x004502DC`, no object held)
-    /// and the placed object's release (`FactoryClass::CompletedProduction
-    /// @ 0x004CA1A0` lets the object go before the delete at `0x004501C6`).
-    pub(super) fn remove_building_factory(&mut self, building: u64) -> Option<Factory> {
-        self.factories.remove(&FactoryHolder::Building(building))
-    }
-
     pub(super) fn pending_abandonment(&self, holder: FactoryHolder) -> Option<AbandonedObject> {
         self.factories.get(&holder)?.pending_abandonment()
-    }
-
-    pub(super) fn reset_for_abandon(&mut self, holder: FactoryHolder, frame: u32) {
-        if let Some(factory) = self.factories.get_mut(&holder) {
-            let _ = factory.abandon_production(frame);
-        }
-    }
-
-    /// Explicit held=NULL4CA0FF follows the product destructor, within the
-    /// caller's ScenarioInit depth. PointerExpired may already have cleared it.
-    pub(super) fn finish_abandon(&mut self, holder: FactoryHolder) {
-        if let Some(factory) = self.factories.get_mut(&holder) {
-            factory.object = None;
-        }
-    }
-
-    /// The Factory delete (`vt+0x20`, `FactoryClass::ScalarDeletingDestructor
-    /// @ 0x004CA770` around `FactoryClass::Destructor @ 0x004C9A10`). Its
-    /// in-game AbandonProduction (`0x004C9A8A`) finds no object here: every
-    /// caller has already abandoned or released the held product.
-    pub(super) fn remove_factory(&mut self, holder: FactoryHolder) {
-        self.factories.remove(&holder);
     }
 
     /// The holders of the factories house `owner` owns (`Factory+0x6C`),
     /// from the last in construction order to the first.
     pub(super) fn owner_holders_last_first(&self, owner: InternedId) -> Vec<FactoryHolder> {
-        let mut holders: Vec<FactoryHolder> = self
-            .holders_insertion_ordered()
-            .into_iter()
+        self.holders_insertion_ordered()
+            .rev()
             .filter(|(_, factory)| factory.owner == owner)
             .map(|(holder, _)| holder)
-            .collect();
-        holders.reverse();
-        holders
+            .collect()
     }
 
     /// Test-only mutable access to the first factory in sweep order (the `factories`
@@ -1261,6 +1364,14 @@ impl FactoryRegistry {
     /// (the caller's `HouseClass::CheckBuildLimit`, `0x004C9CEA`, asked
     /// before the append).
     ///
+    /// The limit is asked on the start arm too, not only on the append: native
+    /// `StartProduction` reads `CheckBuildLimit` at `0x004C9CEA` before it
+    /// arms anything, and an idle factory is the case where the limit binds
+    /// hardest — a house at its `AirportDocks=` keeps an empty aircraft line,
+    /// and every frame's PRODUCE would start another. `force` is
+    /// StartNextQueued's own reissue of a type the house already paid for, and
+    /// it does not waive the limit.
+    ///
     /// Idle means `0x004C9C95..0x004C9CCF`: no held object, rate clear or
     /// +70 set, and an empty queue, unless `force` (StartNextQueued's
     /// Begin_Production, `0x004CA60A`, passes it as `shouldQueue`). So a
@@ -1278,8 +1389,7 @@ impl FactoryRegistry {
     /// A freshly-armed build has no rate yet; the caller constructs its Techno
     /// and [`Factory::resume`] arms it. `cost` is resolved by the caller
     /// (which holds `&rules`) so this stays `&sim`-free.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn enqueue(
+    fn enqueue(
         &mut self,
         owner: InternedId,
         category: ProductionCategory,
@@ -1294,6 +1404,13 @@ impl FactoryRegistry {
         if let Some(f) = self.factories.get_mut(&holder) {
             let idle = f.object.is_none()
                 && (force || (f.queue.is_empty() && (f.step_rate_frames == 0 || f.suspended)));
+            // 0x004C9CEA reads CheckBuildLimit before either arm. An idle line
+            // is where it binds hardest: nothing is building, so the house asks
+            // again every frame, and an AirportBound aircraft at its
+            // AirportDocks would otherwise start one more each time.
+            if idle && at_build_limit {
+                return EnqueueOutcome::AppendRefused;
+            }
             if !idle {
                 if i32::try_from(f.queue.len()).unwrap_or(i32::MAX) >= max_queued || at_build_limit
                 {
@@ -1320,8 +1437,14 @@ impl FactoryRegistry {
             f.changed = true;
             return EnqueueOutcome::Started;
         }
-        // No factory yet -> create one with the active build armed.
-        self.factories.insert(
+        // No factory yet -> create one with the active build armed, under the
+        // same 0x004C9CEA limit. Native StartProduction reads CheckBuildLimit
+        // before its create arm too, so a house at its limit keeps its line
+        // from being armed even though FindFactory answered.
+        if at_build_limit {
+            return EnqueueOutcome::AppendRefused;
+        }
+        self.insert(
             holder,
             Factory {
                 owner,
@@ -1344,38 +1467,6 @@ impl FactoryRegistry {
             },
         );
         EnqueueOutcome::Started
-    }
-
-    /// The SUSPEND event: `HouseClass::Suspend_Production @ 0x004FA910` holds
-    /// whatever the category's factory is building (`Suspend(1)` at
-    /// `0x004FA9A5`; the event's type is not checked). Returns whether a
-    /// running build was put on hold.
-    pub(super) fn suspend(
-        &mut self,
-        owner: InternedId,
-        category: ProductionCategory,
-        frame: u32,
-        user: bool,
-    ) -> bool {
-        self.factories
-            .get_mut(&FactoryHolder::House(owner, category))
-            .is_some_and(|f| f.suspend(user, frame))
-    }
-
-    /// The sole registry entry to FactoryResume4C9EA0 for both House and
-    /// Building holders. Callers supply the existing TimeToBuild and
-    /// AvailableMoney owners; the Factory owns admission and every write.
-    pub(super) fn resume(
-        &mut self,
-        holder: FactoryHolder,
-        time_to_build: i32,
-        frame: u32,
-        held_start: bool,
-        available_money: i32,
-    ) -> bool {
-        self.factories.get_mut(&holder).is_some_and(|factory| {
-            factory.resume(time_to_build, frame, held_start, available_money)
-        })
     }
 
     /// House509275..509287 only recovers a system-held head. A user hold,
@@ -1402,6 +1493,119 @@ impl FactoryRegistry {
         Some((object.type_id, f.suspended))
     }
 
+    /// Headless fixtures explicitly supply a strip; ordinary frame effects
+    /// never infer one from Factory state. Fixture ordering is category order.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn strip_visits_for_test(&self, owner: InternedId) -> Vec<super::ProductionFactoryVisit> {
+        let mut visits: Vec<_> = self
+            .factories
+            .iter()
+            .filter_map(|(holder, factory)| {
+                if !matches!(holder, FactoryHolder::House(house, _) if *house == owner) {
+                    return None;
+                }
+                Some(super::ProductionFactoryVisit {
+                    type_id: factory.object.as_ref()?.type_id,
+                    category: factory.category,
+                    construction_order: factory.insertion_seq,
+                })
+            })
+            .collect();
+        visits.sort_by_key(|visit| visit.category);
+        visits
+    }
+}
+
+impl FactoryEdit<'_> {
+    pub(super) fn set_build_rate(&mut self, holder: FactoryHolder, time_to_build: i32) {
+        if let Some(factory) = self.registry.factories.get_mut(&holder) {
+            factory.set_rate(time_to_build);
+        }
+    }
+
+    /// Move the existing Building+524 attachment to an empty building slot.
+    /// ExitObject44451F..444552 temporarily lends the selected factory to its
+    /// alternate receiver, then restores it after that receiver's ExitObject.
+    /// The Factory itself, its insertion order, held object and accounting do
+    /// not change. An absent source or occupied destination leaves both intact.
+    pub(super) fn transfer_building_factory_attachment(&mut self, from: u64, to: u64) -> bool {
+        let destination = FactoryHolder::Building(to);
+        if self.registry.factories.contains_key(&destination) {
+            return false;
+        }
+        let Some(factory) = self.registry.remove(FactoryHolder::Building(from)) else {
+            return false;
+        };
+        self.registry.insert(destination, factory);
+        true
+    }
+
+    /// Delete building `building`'s factory without abandoning it: the
+    /// failed StartProduction (`0x004503A7 -> 0x004502DC`, no object held)
+    /// and the placed object's release (`FactoryClass::CompletedProduction
+    /// @ 0x004CA1A0` lets the object go before the delete at `0x004501C6`).
+    pub(super) fn remove_building_factory(&mut self, building: u64) -> Option<Factory> {
+        self.registry.remove(FactoryHolder::Building(building))
+    }
+
+    pub(super) fn reset_for_abandon(&mut self, holder: FactoryHolder, frame: u32) {
+        if let Some(factory) = self.registry.factories.get_mut(&holder) {
+            let _ = factory.abandon_production(frame);
+        }
+    }
+
+    /// Explicit held=NULL4CA0FF follows the product destructor, within the
+    /// caller's ScenarioInit depth. PointerExpired may already have cleared it.
+    pub(super) fn finish_abandon(&mut self, holder: FactoryHolder) {
+        if let Some(factory) = self.registry.factories.get_mut(&holder) {
+            factory.object = None;
+        }
+    }
+
+    /// The Factory delete (`vt+0x20`, `FactoryClass::ScalarDeletingDestructor
+    /// @ 0x004CA770` around `FactoryClass::Destructor @ 0x004C9A10`). Its
+    /// in-game AbandonProduction (`0x004C9A8A`) finds no object here: every
+    /// caller has already abandoned or released the held product.
+    pub(super) fn remove_factory(&mut self, holder: FactoryHolder) {
+        self.registry.remove(holder);
+    }
+
+    /// The SUSPEND event: `HouseClass::Suspend_Production @ 0x004FA910` holds
+    /// whatever the category's factory is building (`Suspend(1)` at
+    /// `0x004FA9A5`; the event's type is not checked). Returns whether a
+    /// running build was put on hold.
+    pub(super) fn suspend(
+        &mut self,
+        owner: InternedId,
+        category: ProductionCategory,
+        frame: u32,
+        user: bool,
+    ) -> bool {
+        self.registry
+            .factories
+            .get_mut(&FactoryHolder::House(owner, category))
+            .is_some_and(|f| f.suspend(user, frame))
+    }
+
+    /// The sole registry entry to FactoryResume4C9EA0 for both House and
+    /// Building holders. Callers supply the existing TimeToBuild and
+    /// AvailableMoney owners; the Factory owns admission and every write.
+    pub(super) fn resume(
+        &mut self,
+        holder: FactoryHolder,
+        time_to_build: i32,
+        frame: u32,
+        held_start: bool,
+        available_money: i32,
+    ) -> bool {
+        self.registry
+            .factories
+            .get_mut(&holder)
+            .is_some_and(|factory| {
+                factory.resume(time_to_build, frame, held_start, available_money)
+            })
+    }
+
     /// CompletedProduction4CA1A0 releases a stage54 product without
     /// removing its House slot or queue. Balance retains its value;
     /// stage/rate/timer/suspension follow4CA1BA..4CA1DB. The +71 latch is
@@ -1413,6 +1617,7 @@ impl FactoryRegistry {
         frame: u32,
     ) -> bool {
         let Some(factory) = self
+            .registry
             .factories
             .get_mut(&FactoryHolder::House(owner, category))
         else {
@@ -1435,7 +1640,8 @@ impl FactoryRegistry {
         owner: InternedId,
         category: ProductionCategory,
     ) -> Option<InternedId> {
-        self.factories
+        self.registry
+            .factories
             .get_mut(&FactoryHolder::House(owner, category))?
             .start_next_queued()
     }
@@ -1447,6 +1653,7 @@ impl FactoryRegistry {
         index: usize,
     ) {
         if let Some(factory) = self
+            .registry
             .factories
             .get_mut(&FactoryHolder::House(owner, category))
         {
@@ -1463,7 +1670,7 @@ impl FactoryRegistry {
         entity_id: u64,
         start_price: i32,
     ) -> Option<u64> {
-        let factory = self.factories.get_mut(&holder)?;
+        let factory = self.registry.factories.get_mut(&holder)?;
         let object = factory.object.as_mut()?;
         if object.entity_id.is_none() {
             object.entity_id = Some(entity_id);
@@ -1484,6 +1691,7 @@ impl FactoryRegistry {
         category: ProductionCategory,
     ) -> bool {
         let Some(factory) = self
+            .registry
             .factories
             .get_mut(&FactoryHolder::House(owner, category))
         else {
@@ -1505,12 +1713,13 @@ impl FactoryRegistry {
     /// Strip6A8DD3 calls HasChanged4C9C60 before IsComplete4CA130. Validate
     /// the borrowed foreign identity before consuming +5D, even for an
     /// unfinished head. Repeated/stale cameo links cannot consume a new Factory.
-    pub(crate) fn take_changed_complete(
+    pub(super) fn take_changed_complete(
         &mut self,
         owner: InternedId,
         visit: super::ProductionFactoryVisit,
     ) -> bool {
         let Some(factory) = self
+            .registry
             .factories
             .get_mut(&FactoryHolder::House(owner, visit.category))
         else {
@@ -1520,60 +1729,6 @@ impl FactoryRegistry {
             && std::mem::take(&mut factory.changed)
             && factory.progress >= PRODUCTION_STEPS
             && factory.object.is_some()
-    }
-
-    /// Headless fixtures explicitly supply a strip; ordinary frame effects
-    /// never infer one from Factory state. Fixture ordering is category order.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn strip_visits_for_test(&self, owner: InternedId) -> Vec<super::ProductionFactoryVisit> {
-        let mut visits: Vec<_> = self
-            .factories
-            .iter()
-            .filter_map(|(holder, factory)| {
-                if !matches!(holder, FactoryHolder::House(house, _) if *house == owner) {
-                    return None;
-                }
-                Some(super::ProductionFactoryVisit {
-                    type_id: factory.object.as_ref()?.type_id,
-                    category: factory.category,
-                    construction_order: factory.insertion_seq,
-                })
-            })
-            .collect();
-        visits.sort_by_key(|visit| visit.category);
-        visits
-    }
-
-    /// `HouseClass::RecalcFactoryRates @ 0x004CA6E0`, called by the
-    /// reached House power assessment at508D88. The whole global Factory
-    /// array is walked in construction order, filtering only Owner. Held,
-    /// suspended and completed objects still receive SetRate; a null object
-    /// receives1. SetRate never restarts the already armed timer.
-    /// Native comparisons: engineer-repair power/rate consumer packet.
-    pub(super) fn refresh_rates_for_house(
-        &mut self,
-        sim: &crate::sim::world::Simulation,
-        rules: &RuleSet,
-        owner: InternedId,
-    ) {
-        let order: Vec<FactoryHolder> = self
-            .holders_insertion_ordered()
-            .into_iter()
-            .map(|(holder, _)| holder)
-            .collect();
-        for holder in order {
-            let Some(factory) = self.factories.get_mut(&holder) else {
-                continue;
-            };
-            if factory.owner != owner {
-                continue;
-            }
-            let rate = factory
-                .object
-                .as_ref()
-                .map_or(0, |held| held_time_to_build(sim, rules, held));
-            factory.set_rate(rate);
-        }
     }
 
     /// The authoritative per-tick factory sweep (the charge flip). Walks the registry in
@@ -1588,15 +1743,11 @@ impl FactoryRegistry {
     /// reached House power-assessment receivers, after this global sweep.
     pub(super) fn step_all(&mut self, houses: &mut crate::sim::houses::Houses, frame: u32) {
         // Sweep order = construction order (a strictly monotonic enqueue stamp at each
-        // creation -> no ties -> total order -> deterministic).
-        let order: Vec<FactoryHolder> = self
-            .holders_insertion_ordered()
-            .into_iter()
-            .map(|(holder, _)| holder)
-            .collect();
-
-        for holder in order {
-            let Some(f) = self.factories.get_mut(&holder) else {
+        // creation -> no ties -> total order -> deterministic). The sweep
+        // creates and removes no factory, so it walks the stored order.
+        let registry = &mut *self.registry;
+        for (_, holder) in &registry.construction_order {
+            let Some(f) = registry.factories.get_mut(holder) else {
                 continue;
             };
             let owner = f.owner;
@@ -1640,25 +1791,31 @@ impl FactoryRegistry {
         }
     }
 
-    /// Optional developer fast-forward through the existing payment/completion
-    /// owner. Held/paused factories stay held; delivery still runs normally.
-    #[cfg(feature = "debug-tools")]
-    pub(super) fn debug_complete(
+    /// Instant production, VERA-only (the developer trainer's Instant Build
+    /// and a Wasm module's `InstantProduction`, RFC 0001 appendix 7.5): the
+    /// owner's running builds of the factory kinds in `kinds` (bits in
+    /// [`vera20k_wasm_ext::FACTORY_KINDS`] order, [`factory_kind_bit`])
+    /// finish this frame, every remaining step paid through the existing
+    /// payment/completion owner (`advance_one_step`). Held/paused factories
+    /// stay held, a short wallet puts the build on hold as a step would, and
+    /// delivery still runs normally.
+    pub(super) fn complete_now(
         &mut self,
         houses: &mut crate::sim::houses::Houses,
         frame: u32,
         owner: InternedId,
+        kinds: u8,
     ) {
-        let order: Vec<_> = self
-            .holders_insertion_ordered()
-            .into_iter()
-            .map(|(holder, _)| holder)
-            .collect();
-        for holder in order {
-            let Some(factory) = self.factories.get_mut(&holder) else {
+        let registry = &mut *self.registry;
+        for (_, holder) in &registry.construction_order {
+            let Some(factory) = registry.factories.get_mut(holder) else {
                 continue;
             };
-            if factory.owner != owner || factory.object.is_none() || factory.suspended {
+            if factory.owner != owner
+                || factory.object.is_none()
+                || factory.suspended
+                || kinds & factory_kind_bit(factory.category) == 0
+            {
                 continue;
             }
             let Some(house) = houses.get_mut(&owner) else {
@@ -1699,8 +1856,10 @@ impl FactoryRegistry {
         type_id: Option<InternedId>,
         all: bool,
         build_cat: Option<BuildCategory>,
+        building_queue: bool,
     ) -> CancelOutcome {
         let Some(f) = self
+            .registry
             .factories
             .get_mut(&FactoryHolder::House(owner, category))
         else {
@@ -1717,20 +1876,23 @@ impl FactoryRegistry {
         // stores 0 otherwise, as it does for a negative index at
         // `0x004FAA29`. A `BuildingType` with no `BuildCat=` is 0 too
         // (constructor `0x0045DD9A`/`0x0045DDC7`), which is VERA's `None`.
-        // The rewrite is unconditional, so it follows the `phobos` feature and
-        // not `[General] BuildingProductionQueue=`.
-        const PHOBOS_STRUCTURE_ABANDON: bool = cfg!(feature = "phobos");
+        // The rewrite is unconditional in Phobos. VERA's own building queue
+        // option reproduces it in a default build: with a multi-copy structure
+        // queue, ABANDON_ALL must drain every queued copy of the clicked type
+        // before abandoning the active build. Without either, a nonzero
+        // BuildCat skips the arm and only the held product goes (`0x004FABF6`).
+        let structure_abandon = cfg!(feature = "phobos") || building_queue;
         // Phobos' own guard inside that rewrite: a single cancel on a structure
         // strip holding no product skips the removal and takes the null-held
         // admit at `0x004FAB64`.
         let null_held_structure_skip = build_cat.is_some() && !all && f.object.is_none();
         let removes_queued_copies =
-            build_cat.is_none() || (PHOBOS_STRUCTURE_ABANDON && !null_held_structure_skip);
+            build_cat.is_none() || (structure_abandon && !null_held_structure_skip);
         // The rewrite is only reached past `0x004FAAC5..0x004FAAD2` (a queued
         // entry and an index). Its structure ABANDON_ALL ends at CheckSame
         // (`0x004FAB3D`), whose null-held test (`0x004FAB45`) returns at
         // `0x004FAC9B`, so with nothing held it never reaches the admit.
-        let rewrite_returns_null_held = PHOBOS_STRUCTURE_ABANDON
+        let rewrite_returns_null_held = structure_abandon
             && build_cat.is_some()
             && all
             && f.object.is_none()
@@ -1943,7 +2105,9 @@ mod tests {
                 let frame = phase["after"]["frame"].as_u64().unwrap() as u32;
                 let label = format!("{} {name}", row["name"]);
                 let ((), draws) = trace_draws(|| match name {
-                    "system_suspend_kernel" => assert!(reg.suspend(owner, category, frame, false)),
+                    "system_suspend_kernel" => {
+                        assert!(reg.edit().suspend(owner, category, frame, false))
+                    }
                     "external_spend_wallet" => {
                         let economy = houses.get_mut(&owner).unwrap().economy_mut();
                         economy.spend_money(economy.credits());
@@ -1963,7 +2127,7 @@ mod tests {
                             .as_u64()
                             .unwrap()
                             != 0;
-                        let actual = reg.resume(
+                        let actual = reg.edit().resume(
                             holder,
                             time_to_build,
                             frame,
@@ -1973,7 +2137,7 @@ mod tests {
                         assert_eq!(actual, native_return, "{label}");
                     }
                     "same_frame_factory_ai" | "next_frame_factory_ai" => {
-                        reg.step_all(&mut houses, frame)
+                        reg.edit().step_all(&mut houses, frame)
                     }
                     other => panic!("unconsumed native phase {other}"),
                 });
@@ -2015,11 +2179,11 @@ mod tests {
             insertion_seq: 0,
             ..Factory::default()
         };
-        reg.factories.insert(
+        reg.insert(
             FactoryHolder::House(owner, ProductionCategory::Building),
             fa,
         );
-        reg.factories.insert(
+        reg.insert(
             FactoryHolder::House(owner, ProductionCategory::Infantry),
             fb,
         );
@@ -2032,6 +2196,39 @@ mod tests {
             ordered,
             vec![0, 1],
             "iteration is insertion_seq order, not map key order"
+        );
+    }
+
+    #[test]
+    fn construction_order_survives_a_lent_factory_a_removal_and_a_load() {
+        let owner = InternedId::default();
+        let ty = InternedId::default();
+        let mut reg = FactoryRegistry::default();
+        reg.create_building_factory(30, owner, ProductionCategory::Vehicle, ty, 2, 100);
+        reg.create_building_factory(10, owner, ProductionCategory::Infantry, ty, 5, 100);
+        reg.create_building_factory(20, owner, ProductionCategory::Aircraft, ty, 9, 100);
+        // ExitObject lends building 30's factory to building 5, whose holder
+        // sorts first, and building 20's factory is deleted.
+        assert!(reg.edit().transfer_building_factory_attachment(30, 5));
+        reg.edit().remove_factory(FactoryHolder::Building(20));
+        let walk = |reg: &FactoryRegistry| -> Vec<(u64, FactoryHolder)> {
+            reg.holders_insertion_ordered()
+                .map(|(holder, factory)| (factory.insertion_seq, holder))
+                .collect()
+        };
+        let expected = vec![
+            (2, FactoryHolder::Building(5)),
+            (5, FactoryHolder::Building(10)),
+        ];
+        assert_eq!(walk(&reg), expected);
+        let bytes = crate::util::save_codec::serialize(&reg).unwrap();
+        let loaded: FactoryRegistry = crate::util::save_codec::deserialize(&bytes).unwrap();
+        assert_eq!(walk(&loaded), expected);
+        assert_eq!(loaded, reg);
+        assert_eq!(
+            bytes,
+            crate::util::save_codec::serialize(&reg.factories).unwrap(),
+            "a save holds the factories alone"
         );
     }
 
@@ -2140,25 +2337,31 @@ mod tests {
                 false,
             );
             producer.lifecycle.set_in_limbo_for_test(false);
-            producer.tracking_facts = crate::sim::house_tracking::TrackingFacts::of(
+            *producer.tracking_facts_mut_for_test() = crate::sim::house_tracking::TrackingFacts::of(
                 EntityCategory::Structure,
                 rules.object("PRODUCER"),
                 &rules,
             );
             sim.substrate.entities.insert(producer);
-            crate::sim::world::Simulation::update_house_tracking(
+            crate::sim::house_tracking::HouseTracking::register_factory(
                 &mut sim.substrate,
                 &mut sim.houses,
                 1,
-                |tracking, entity| tracking.increment_factory_count(entity),
             );
             let mut power = PowerState::default();
             power.set_total_output_for_test(input["power_output"].as_i64().unwrap() as i32);
             power.set_total_drain_for_test(input["power_drain"].as_i64().unwrap() as i32);
             sim.power_states.map_mut_for_test().insert(owner, power);
             let type_id = sim.interner.intern("PENDING");
-            let inputs =
-                time_to_build_inputs(&sim, &rules, owner, rules.object("PENDING").unwrap());
+            let inputs = time_to_build_inputs(
+                &sim.interner,
+                &sim.houses,
+                &sim.power_states,
+                sim.production.live_rules(),
+                &rules,
+                owner,
+                rules.object("PENDING").unwrap(),
+            );
             // Pin inputs independently of the resulting rate. The shared
             // numeric owner is already compared by time_to_build.json.
             let supplied = native_time_to_build_inputs(input);
@@ -2207,7 +2410,7 @@ mod tests {
                         ));
                     id
                 });
-                registry.factories.insert(
+                registry.insert(
                     FactoryHolder::Building(100 + index as u64),
                     Factory {
                         owner: head_owner,
@@ -2233,7 +2436,17 @@ mod tests {
                 );
             }
             let prior = registry.clone();
-            registry.refresh_rates_for_house(&sim, &rules, owner);
+            *sim.production.factories_mut_for_test() = registry;
+            super::super::factory_lifecycle::refresh_factory_rates_for_house(
+                &sim.substrate.entities,
+                &sim.interner,
+                &mut sim.production,
+                &sim.houses,
+                &sim.power_states,
+                &rules,
+                owner,
+            );
+            let registry = sim.production.factories();
             for (index, actual) in registry.iter_insertion_ordered().iter().enumerate() {
                 assert_eq!(
                     i64::from(actual.step_rate_frames),
@@ -2344,11 +2557,11 @@ mod tests {
                 };
                 match phase["name"].as_str().unwrap() {
                     "suspend_receive" => {
-                        assert!(reg.suspend(owner, category, frame, true));
+                        assert!(reg.edit().suspend(owner, category, frame, true));
                     }
                     "rate_refresh" => reg.factories.get_mut(&holder).unwrap().set_rate(ttb()),
                     "resume_receive" => {
-                        reg.resume(
+                        reg.edit().resume(
                             holder,
                             ttb(),
                             frame,
@@ -2358,14 +2571,20 @@ mod tests {
                     }
                     "completed_same_type_begin" => {
                         // Native Resume refuses before reading Time_To_Build.
-                        reg.resume(holder, 0, frame, false, houses[&owner].economy().credits());
+                        reg.edit().resume(
+                            holder,
+                            0,
+                            frame,
+                            false,
+                            houses[&owner].economy().credits(),
+                        );
                     }
                     "spend_wallet" => {
                         let economy = houses.get_mut(&owner).unwrap().economy_mut();
                         economy.spend_money(economy.credits());
                     }
                     "paused_ai" | "refreshed_paused_ai" | "same_frame_ai" | "next_frame_ai" => {
-                        reg.step_all(&mut houses, frame)
+                        reg.edit().step_all(&mut houses, frame)
                     }
                     "right_select" | "left_select" => {}
                     name => panic!("unconsumed native phase {name}"),
@@ -2405,7 +2624,7 @@ mod tests {
             let mut initial = armed_factory(inputs.cost);
             initial.suspended = true;
             let mut reg = reg_with(owner, category, initial);
-            reg.resume(
+            reg.edit().resume(
                 FactoryHolder::House(owner, category),
                 time_to_build(&inputs),
                 start_frame,
@@ -2443,9 +2662,9 @@ mod tests {
                 // same-type build start, which VERA takes only for a user hold.
                 for &(_, kind) in orders.iter().filter(|(at, _)| *at == frame) {
                     let accepted = if kind == "suspend" {
-                        reg.suspend(owner, category, frame, true)
+                        reg.edit().suspend(owner, category, frame, true)
                     } else {
-                        reg.resume(
+                        reg.edit().resume(
                             FactoryHolder::House(owner, category),
                             time_to_build(&inputs),
                             frame,
@@ -2468,7 +2687,7 @@ mod tests {
                 let before = reg.factories[&FactoryHolder::House(owner, category)]
                     .step_timer
                     .start_frame();
-                reg.step_all(&mut houses, frame);
+                reg.edit().step_all(&mut houses, frame);
                 let f = &reg.factories[&FactoryHolder::House(owner, category)];
                 if f.step_timer.start_frame() != before {
                     let credits = houses[&owner].economy().credits();
@@ -2570,7 +2789,7 @@ mod tests {
     /// `factories` map is private but in-module).
     fn reg_with(owner: InternedId, category: ProductionCategory, f: Factory) -> FactoryRegistry {
         let mut reg = FactoryRegistry::default();
-        reg.factories.insert(
+        reg.insert(
             FactoryHolder::House(owner, category),
             Factory {
                 owner,
@@ -2697,7 +2916,14 @@ mod tests {
             ..Factory::default()
         };
         let mut reg = reg_with(owner, ProductionCategory::Vehicle, f);
-        let outcome = reg.cancel_one(owner, ProductionCategory::Vehicle, Some(a), false, None);
+        let outcome = reg.edit().cancel_one(
+            owner,
+            ProductionCategory::Vehicle,
+            Some(a),
+            false,
+            None,
+            false,
+        );
         assert_eq!(outcome, CancelOutcome::QueuedRemoved);
         let q: Vec<InternedId> = reg
             .view(owner, ProductionCategory::Vehicle)
@@ -2729,7 +2955,14 @@ mod tests {
             ..Factory::default()
         };
         let mut reg = reg_with(owner, ProductionCategory::Vehicle, f);
-        let outcome = reg.cancel_one(owner, ProductionCategory::Vehicle, Some(a), false, None);
+        let outcome = reg.edit().cancel_one(
+            owner,
+            ProductionCategory::Vehicle,
+            Some(a),
+            false,
+            None,
+            false,
+        );
         assert_eq!(
             outcome,
             CancelOutcome::QueuedRemoved,
@@ -2766,12 +2999,13 @@ mod tests {
             ..Factory::default()
         };
         let mut reg = reg_with(owner, ProductionCategory::Building, f);
-        let outcome = reg.cancel_one(
+        let outcome = reg.edit().cancel_one(
             owner,
             ProductionCategory::Building,
             Some(a),
             false,
             Some(BuildCategory::Power),
+            false,
         );
         let view = reg.view(owner, ProductionCategory::Building).unwrap();
         if cfg!(feature = "phobos") {
@@ -2813,12 +3047,13 @@ mod tests {
                 ..Factory::default()
             };
             let mut reg = reg_with(owner, ProductionCategory::Building, f);
-            let outcome = reg.cancel_one(
+            let outcome = reg.edit().cancel_one(
                 owner,
                 ProductionCategory::Building,
                 Some(a),
                 all,
                 Some(BuildCategory::Power),
+                false,
             );
             let queued = reg
                 .view(owner, ProductionCategory::Building)
@@ -2861,12 +3096,13 @@ mod tests {
             ..Factory::default()
         };
         let mut reg = reg_with(owner, ProductionCategory::Building, f);
-        let outcome = reg.cancel_one(
+        let outcome = reg.edit().cancel_one(
             owner,
             ProductionCategory::Building,
             Some(a),
             true,
             Some(BuildCategory::Power),
+            false,
         );
         let queue: Vec<InternedId> = reg
             .view(owner, ProductionCategory::Building)
@@ -2881,6 +3117,65 @@ mod tests {
         } else {
             assert!(matches!(outcome, CancelOutcome::AbandonedActive(_)));
             assert_eq!(queue, vec![a, b, a], "vanilla leaves the queue intact");
+        }
+    }
+
+    /// VERA's Building Production Queue is a player option available in a
+    /// default build. Shift + right-click sends ABANDON_ALL for the clicked
+    /// type, which must drain every queued copy of that type before the held
+    /// product, exactly as Phobos' unconditional rewrite does. Without the
+    /// option the default build keeps vanilla's queue-intact behavior.
+    #[test]
+    fn building_queue_option_drains_copies_in_a_default_build() {
+        let owner = InternedId::default();
+        let a = InternedId::from_index(1);
+        let b = InternedId::from_index(2);
+        let factory = || Factory {
+            owner,
+            category: ProductionCategory::Building,
+            object: Some(PendingObject {
+                type_id: a,
+                entity_id: None,
+                completion_accounted: false,
+            }),
+            balance: 600,
+            progress: 20,
+            queue: std::collections::VecDeque::from(vec![qe(a), qe(b), qe(a)]),
+            ..Factory::default()
+        };
+        let drain = |building_queue: bool| {
+            let mut reg = reg_with(owner, ProductionCategory::Building, factory());
+            let outcome = reg.edit().cancel_one(
+                owner,
+                ProductionCategory::Building,
+                Some(a),
+                true,
+                Some(BuildCategory::Power),
+                building_queue,
+            );
+            let queue: Vec<InternedId> = reg
+                .view(owner, ProductionCategory::Building)
+                .unwrap()
+                .queue
+                .iter()
+                .map(|e| e.type_id)
+                .collect();
+            (outcome, queue)
+        };
+
+        // With the option on, both A copies drain before the active A is
+        // abandoned, and B stays — in every build, Phobos or default.
+        let (outcome, queue) = drain(true);
+        assert!(matches!(outcome, CancelOutcome::AbandonedActive(_)));
+        assert_eq!(queue, vec![b], "all copies of the clicked type drain");
+
+        // With it off, only a default build keeps vanilla's queue intact;
+        // Phobos drains regardless because its rewrite is unconditional.
+        let (_, queue) = drain(false);
+        if cfg!(feature = "phobos") {
+            assert_eq!(queue, vec![b]);
+        } else {
+            assert_eq!(queue, vec![a, b, a], "no option keeps vanilla behavior");
         }
     }
 
@@ -2916,7 +3211,14 @@ mod tests {
 
         let mut reg = reg_with(owner, ProductionCategory::Infantry, factory(a));
         assert_eq!(
-            reg.cancel_one(owner, ProductionCategory::Infantry, Some(a), true, None),
+            reg.edit().cancel_one(
+                owner,
+                ProductionCategory::Infantry,
+                Some(a),
+                true,
+                None,
+                false
+            ),
             CancelOutcome::AbandonedActive(AbandonedObject {
                 type_id: a,
                 balance: 150,
@@ -2933,7 +3235,14 @@ mod tests {
 
         let mut reg = reg_with(owner, ProductionCategory::Infantry, factory(b));
         assert_eq!(
-            reg.cancel_one(owner, ProductionCategory::Infantry, Some(a), true, None),
+            reg.edit().cancel_one(
+                owner,
+                ProductionCategory::Infantry,
+                Some(a),
+                true,
+                None,
+                false
+            ),
             CancelOutcome::QueuedRemoved,
             "another type's active build stays"
         );
@@ -3040,22 +3349,26 @@ mod tests {
             reg.enqueue(owner, vehicle, tank, 2, 700, 5, false, false),
             EnqueueOutcome::Queued
         );
-        reg.reset_for_abandon(FactoryHolder::House(owner, vehicle), 0);
-        reg.finish_abandon(FactoryHolder::House(owner, vehicle));
-        assert_eq!(reg.start_next_queued(owner, vehicle), Some(tank));
+        reg.edit()
+            .reset_for_abandon(FactoryHolder::House(owner, vehicle), 0);
+        reg.edit()
+            .finish_abandon(FactoryHolder::House(owner, vehicle));
+        assert_eq!(reg.edit().start_next_queued(owner, vehicle), Some(tank));
         assert_eq!(
             reg.enqueue(owner, vehicle, tank, 2, 700, 5, false, true),
             EnqueueOutcome::Started
         );
-        reg.resume(FactoryHolder::House(owner, vehicle), 540, 100, false, 13);
-        reg.resume(FactoryHolder::House(owner, infantry), 540, 100, false, 13);
+        reg.edit()
+            .resume(FactoryHolder::House(owner, vehicle), 540, 100, false, 13);
+        reg.edit()
+            .resume(FactoryHolder::House(owner, infantry), 540, 100, false, 13);
         // The first steps charge 700 / 53 = 13 and 200 / 53 = 3; the house has 13.
         let mut houses = [crate::sim::house_state::HouseState::new(
             owner, 0, None, true, 13, 10,
         )]
         .into_iter()
         .collect::<crate::sim::houses::Houses>();
-        reg.step_all(&mut houses, 110);
+        reg.edit().step_all(&mut houses, 110);
         let (tank_factory, soldier_factory) = (
             &reg.factories[&FactoryHolder::House(owner, vehicle)],
             &reg.factories[&FactoryHolder::House(owner, infantry)],
@@ -3155,9 +3468,8 @@ mod tests {
             "land Unit independently binds HouseClass Primary_ForVehicles"
         );
     }
-    #[cfg(feature = "debug-tools")]
     #[test]
-    fn debug_completion_preserves_payment_and_explicit_hold() {
+    fn complete_now_preserves_payment_and_explicit_hold() {
         let owner = InternedId::from_index(1);
         let mut reg = reg_with(owner, ProductionCategory::Infantry, armed_factory(540));
         let mut houses = crate::sim::houses::Houses::default();
@@ -3168,7 +3480,8 @@ mod tests {
             .get_mut(&FactoryHolder::House(owner, ProductionCategory::Infantry))
             .unwrap()
             .suspended = false;
-        reg.debug_complete(&mut houses, 10, owner);
+        reg.edit()
+            .complete_now(&mut houses, 10, owner, ALL_FACTORY_KINDS);
         assert_eq!(
             reg.view(owner, ProductionCategory::Infantry)
                 .unwrap()
@@ -3186,12 +3499,139 @@ mod tests {
         let mut held = armed_factory(540);
         held.suspended = true;
         let mut reg = reg_with(owner, ProductionCategory::Infantry, held);
-        reg.debug_complete(&mut houses, 10, owner);
+        reg.edit()
+            .complete_now(&mut houses, 10, owner, ALL_FACTORY_KINDS);
         assert_eq!(
             reg.view(owner, ProductionCategory::Infantry)
                 .unwrap()
                 .progress,
             0
         );
+    }
+
+    /// Instant production (the trainer's Instant Build, a module's
+    /// `InstantProduction`) finishes the running build of a kind in its
+    /// mask, paying every step, and leaves the other kinds alone.
+    #[test]
+    fn complete_now_finishes_only_the_kinds_in_its_mask() {
+        let owner = InternedId::from_index(1);
+        let infantry = ProductionCategory::Infantry;
+        let mut reg = reg_with(owner, infantry, armed_factory(540));
+        let mut houses = [crate::sim::house_state::HouseState::new(
+            owner, 0, None, true, 1000, 10,
+        )]
+        .into_iter()
+        .collect::<crate::sim::houses::Houses>();
+        let holder = FactoryHolder::House(owner, infantry);
+        reg.edit().complete_now(
+            &mut houses,
+            7,
+            owner,
+            factory_kind_bit(ProductionCategory::Vehicle),
+        );
+        assert_eq!(reg.factories[&holder].progress, 0);
+        reg.edit()
+            .complete_now(&mut houses, 7, owner, factory_kind_bit(infantry));
+        assert_eq!(reg.factories[&holder].progress, PRODUCTION_STEPS);
+        assert_eq!(reg.factories[&holder].balance, 0);
+        assert_eq!(houses[&owner].economy().credits(), 1000 - 540);
+    }
+
+    /// A house's module `BuildTimeMultiplier` scales the finished
+    /// Time_To_Build, truncating; without one the native time stands.
+    #[test]
+    fn a_module_build_time_factor_scales_the_finished_time() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::sim::house_state::HouseState;
+        use crate::sim::world::Simulation;
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nBuildSpeed=.7\n[Countries]\n0=Americans\n\
+             [Americans]\nSide=GDI\n[VehicleTypes]\n0=PENDING\n\
+             [PENDING]\nCost=1000\nStrength=100\n",
+        ))
+        .unwrap();
+        let mut sim = Simulation::with_seed(31);
+        let owner = sim.interner.intern("Americans");
+        sim.houses
+            .register(HouseState::new(owner, 0, Some(owner), true, 5000, 10));
+        let object = rules.object("PENDING").unwrap();
+        let time = |sim: &Simulation| {
+            object_time_to_build(
+                &sim.interner,
+                &sim.houses,
+                &sim.power_states,
+                sim.production.live_rules(),
+                &rules,
+                owner,
+                object,
+            )
+        };
+        let native = time(&sim);
+        assert!(native > 0);
+        sim.houses
+            .get_mut(&owner)
+            .unwrap()
+            .set_module_build_time(Some(0x4CCD));
+        assert_eq!(time(&sim), (i64::from(native) * 0x4CCD >> 16) as i32);
+        sim.houses
+            .get_mut(&owner)
+            .unwrap()
+            .set_module_build_time(None);
+        assert_eq!(time(&sim), native);
+    }
+
+    /// A live `BuildSpeed=` and `BuildTimeMultiplier=` reach the
+    /// Time_To_Build inputs, read by the native readers; writing the reader
+    /// value back leaves no live value.
+    #[test]
+    fn live_rules_feed_the_time_to_build_inputs() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::sim::house_state::HouseState;
+        use crate::sim::production::{LiveProductionRules, LiveWrite};
+        use crate::sim::world::Simulation;
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nBuildSpeed=.7\n[Countries]\n0=Americans\n\
+             [Americans]\nSide=GDI\n[VehicleTypes]\n0=PENDING\n\
+             [PENDING]\nCost=1000\nStrength=100\n",
+        ))
+        .unwrap();
+        let mut sim = Simulation::with_seed(31);
+        let owner = sim.interner.intern("Americans");
+        sim.houses
+            .register(HouseState::new(owner, 0, Some(owner), true, 5000, 10));
+        let object = rules.object("PENDING").unwrap();
+        let mut live = LiveProductionRules::default();
+        assert_eq!(
+            live.write(&rules, "general", "buildspeed", "0.1"),
+            LiveWrite::Written
+        );
+        assert_eq!(
+            live.write(&rules, "pending", "BuildTimeMultiplier", "0.5"),
+            LiveWrite::Written
+        );
+        assert_eq!(
+            live.write(&rules, "General", "Cost", "1"),
+            LiveWrite::NotAllowed
+        );
+        assert_eq!(
+            live.write(&rules, "NOSUCH", "BuildTimeMultiplier", "1"),
+            LiveWrite::NoSuchType
+        );
+        let inputs = time_to_build_inputs(
+            &sim.interner,
+            &sim.houses,
+            &sim.power_states,
+            &live,
+            &rules,
+            owner,
+            object,
+        );
+        // The rules load's own reader, whose ReadDouble rounds as gamemd's.
+        let read = RuleSet::from_ini(&IniFile::from_str("[General]\nBuildSpeed=0.1\n")).unwrap();
+        assert_eq!(inputs.build_speed, read.production.build_speed);
+        assert_eq!(inputs.build_time_multiplier.bits(), 0.5f32.to_bits());
+        live.write(&rules, "General", "BuildSpeed", ".7");
+        live.write(&rules, "PENDING", "BuildTimeMultiplier", "1");
+        assert!(live.is_empty());
     }
 }

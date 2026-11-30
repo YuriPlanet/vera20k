@@ -129,6 +129,7 @@ fn destination(sim: &mut Simulation, rules: &RuleSet, dock_contact: bool) -> boo
             .entities
             .get_mut(1)
             .unwrap()
+            .seldom
             .radio_contacts
             .set_slot(0, 2);
     }
@@ -137,7 +138,7 @@ fn destination(sim: &mut Simulation, rules: &RuleSet, dock_contact: bool) -> boo
         crate::sim::components::NavTargetRef::cell(12, 8),
         rules,
         true,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     )
 }
 
@@ -160,9 +161,27 @@ fn foot_ai_restore_retires_same_drive_fields_as_direct_destination() {
     let (mut sim, _) = fixture();
     activate_drive(sim.substrate.entities.get_mut(1).unwrap());
 
-    assert!(sim.try_end_piggyback(1, crate::rules::ruleset::RuleSet::empty_for_test()));
+    assert!(try_end_piggyback(
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        1,
+        crate::rules::ruleset::RuleSet::empty_for_test()
+    ));
     assert_retired(sim.substrate.entities.get(1).unwrap());
-    assert!(!sim.try_end_piggyback(1, crate::rules::ruleset::RuleSet::empty_for_test()));
+    assert!(!try_end_piggyback(
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        1,
+        crate::rules::ruleset::RuleSet::empty_for_test()
+    ));
 }
 
 /// The arm's can't-end branch (`0x0074258C..0x007425C6`): a Drive still on
@@ -187,12 +206,21 @@ fn refused_restore_keeps_live_head_and_forced_segment() {
                 DriveCoord::cell(9, 8, 731),
                 crate::rules::ruleset::RuleSet::empty_for_test(),
                 None,
-                crate::sim::world::FrameEffects::default()
+                &mut crate::sim::world::FrameEffects::default()
             ));
         }
 
         assert!(destination(&mut sim, &rules, true));
-        assert!(!sim.try_end_piggyback(1, crate::rules::ruleset::RuleSet::empty_for_test()));
+        assert!(!try_end_piggyback(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            1,
+            crate::rules::ruleset::RuleSet::empty_for_test()
+        ));
         let entity = sim.substrate.entities.get(1).unwrap();
         let locomotor = entity.locomotor.as_ref().unwrap();
         assert_eq!(locomotor.active_kind(), LocomotorKind::Drive);
@@ -211,7 +239,7 @@ fn refused_restore_keeps_live_head_and_forced_segment() {
             entity.navigation.nav_com(),
             Some(crate::sim::components::NavTargetRef::cell(12, 8))
         );
-        assert!(entity.setter_force_reassign.is_raised());
+        assert!(entity.seldom.setter_force_reassign.is_raised());
         assert_eq!(
             entity.mission.current(),
             crate::sim::mission::MissionId::NONE
@@ -235,7 +263,16 @@ fn out_of_contact_destination_installs_fresh_drive_without_previous_instance_sta
     let mut track = loco.track_progress(TrackFamily::Drive).unwrap();
     track.set_turn_index(0x47);
     loco.store_track_progress(TrackFamily::Drive, track);
-    assert!(sim.try_end_piggyback(1, crate::rules::ruleset::RuleSet::empty_for_test()));
+    assert!(try_end_piggyback(
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        1,
+        crate::rules::ruleset::RuleSet::empty_for_test()
+    ));
 
     assert!(destination(&mut sim, &rules, false));
 
@@ -265,7 +302,7 @@ fn reusing_active_drive_keeps_complete_instance_including_forced_track() {
         DriveCoord::cell(9, 8, 731),
         crate::rules::ruleset::RuleSet::empty_for_test(),
         None,
-        crate::sim::world::FrameEffects::default()
+        &mut crate::sim::world::FrameEffects::default()
     ));
     let entity = sim.substrate.entities.get_mut(1).unwrap();
     let before = owned_state(entity);
@@ -338,8 +375,26 @@ fn refused_installation_and_absent_stash_preserve_instance_and_foot_state() {
         let before = owned_state(entity);
 
         assert!(!begin_drive_for_teleporter(entity, 37));
-        assert!(!sim.try_end_piggyback(1, crate::rules::ruleset::RuleSet::empty_for_test()));
-        assert!(!sim.end_admitted_piggyback(1, crate::rules::ruleset::RuleSet::empty_for_test()));
+        assert!(!try_end_piggyback(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            1,
+            crate::rules::ruleset::RuleSet::empty_for_test()
+        ));
+        assert!(!end_admitted_piggyback(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            1,
+            crate::rules::ruleset::RuleSet::empty_for_test()
+        ));
         assert_eq!(owned_state(sim.substrate.entities.get(1).unwrap()), before);
     }
 }
@@ -372,7 +427,16 @@ fn refused_miner_order_leaves_teleport_payload_untouched() {
         let (mut sim, rules) = fixture();
         if retired_drive {
             activate_drive(sim.substrate.entities.get_mut(1).unwrap());
-            assert!(sim.try_end_piggyback(1, crate::rules::ruleset::RuleSet::empty_for_test()));
+            assert!(try_end_piggyback(
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                1,
+                crate::rules::ruleset::RuleSet::empty_for_test()
+            ));
         }
         let entity = sim.substrate.entities.get_mut(1).unwrap();
         let mut path_runtime = crate::sim::components::FootPathRuntime::at_frame(0);
@@ -387,15 +451,14 @@ fn refused_miner_order_leaves_teleport_payload_untouched() {
         let mut grid = PathGrid::test_all_blocked(16, 16);
         grid.set_blocked(8, 8, false);
         grid.set_blocked(12, 8, false);
-        sim.path_grid = Some(std::sync::Arc::new(grid));
+        *sim.path_grid = Some(std::sync::Arc::new(grid));
 
         crate::sim::miner::miner_system::assign_miner_cell_destination(
             &mut sim,
             &rules,
             1,
             (12, 8),
-            None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
 
         let entity = sim.substrate.entities.get(1).unwrap();
@@ -419,7 +482,16 @@ fn foot_queue_survives_drive_retirement_construction_and_reuse() {
     ));
     let queue = entity.navigation.path_replay().clone();
     let speed = entity.foot_speed.clone();
-    assert!(sim.try_end_piggyback(1, crate::rules::ruleset::RuleSet::empty_for_test()));
+    assert!(try_end_piggyback(
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        1,
+        crate::rules::ruleset::RuleSet::empty_for_test()
+    ));
     let entity = sim.substrate.entities.get_mut(1).unwrap();
     assert_retired(entity);
     assert_eq!(entity.navigation.path_replay().clone(), queue);
@@ -437,7 +509,7 @@ fn foot_speed_without_class_payload_roundtrips_and_hashes_each_field() {
     let (mut sim, _) = fixture();
     // Scenario RNG is deliberately reset by the production deserializer.
     // Normalize this fixture to that load state before comparing whole hashes.
-    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let mut expected = crate::sim::components::FootSpeedState::default();
     expected.set_speed_fraction(SimFixed::lit("0.625"));
     assert!(
@@ -541,9 +613,16 @@ fn foot_speed_ownership_matches_original_helper_witnesses() {
                         .to_bits()
                 ))
             );
-            assert!(
-                sim.end_admitted_piggyback(1, crate::rules::ruleset::RuleSet::empty_for_test())
-            );
+            assert!(end_admitted_piggyback(
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                1,
+                crate::rules::ruleset::RuleSet::empty_for_test()
+            ));
             let entity = sim.substrate.entities.get(1).unwrap();
             assert_retired(entity);
             assert_eq!(entity.foot_speed, owner_speed);
@@ -680,7 +759,16 @@ fn foot_queue_operations_match_original_memory_witnesses() {
         } else if operation == "foot_stop" {
             entity.navigation.stop_moving();
         } else if operation == "drive_end" {
-            assert!(sim.try_end_piggyback(1, crate::rules::ruleset::RuleSet::empty_for_test()));
+            assert!(try_end_piggyback(
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                1,
+                crate::rules::ruleset::RuleSet::empty_for_test()
+            ));
         } else {
             entity.navigation.path_replay_mut().consume(1);
         }
@@ -728,7 +816,16 @@ fn drive_end_uses_native_gates_and_preserves_owner_state() {
         let before = owned_state(entity);
         let speed = entity.foot_speed.clone();
         assert_eq!(
-            sim.try_end_piggyback(1, crate::rules::ruleset::RuleSet::empty_for_test()),
+            try_end_piggyback(
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                1,
+                crate::rules::ruleset::RuleSet::empty_for_test()
+            ),
             denied == 0
         );
         let entity = sim.substrate.entities.get(1).unwrap();
@@ -748,7 +845,7 @@ fn drive_end_denial_flags_survive_save_and_block_generic_restore() {
         let (mut sim, _) = fixture();
         // Production load resets Scenario RNG; normalize the fixture before
         // comparing whole hashes, as in the Foot speed roundtrip above.
-        sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+        *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
         let entity = sim.substrate.entities.get_mut(1).unwrap();
         activate_drive(entity);
         entity
@@ -760,7 +857,16 @@ fn drive_end_denial_flags_survive_save_and_block_generic_restore() {
         let bytes = GameSnapshot::save(&sim, 0, 0, "drive_end_gate", 0);
         let mut loaded = GameSnapshot::load(&bytes).unwrap().sim;
         assert_eq!(loaded.state_hash(), sim.state_hash());
-        assert!(!loaded.try_end_piggyback(1, crate::rules::ruleset::RuleSet::empty_for_test()));
+        assert!(!try_end_piggyback(
+            &loaded.substrate.occupancy,
+            &mut loaded.substrate.entities,
+            &loaded.interner,
+            &loaded.houses,
+            loaded.resolved_terrain.as_ref(),
+            loaded.session.binary_frame(),
+            1,
+            crate::rules::ruleset::RuleSet::empty_for_test()
+        ));
         let before = loaded.state_hash();
         let entity = loaded.substrate.entities.get_mut(1).unwrap();
         entity
@@ -770,7 +876,16 @@ fn drive_end_denial_flags_survive_save_and_block_generic_restore() {
             .store_drive_end_permission(true);
         entity.lift.set_swap_active_for_test(false);
         assert_ne!(loaded.state_hash(), before);
-        assert!(loaded.try_end_piggyback(1, crate::rules::ruleset::RuleSet::empty_for_test()));
+        assert!(try_end_piggyback(
+            &loaded.substrate.occupancy,
+            &mut loaded.substrate.entities,
+            &loaded.interner,
+            &loaded.houses,
+            loaded.resolved_terrain.as_ref(),
+            loaded.session.binary_frame(),
+            1,
+            crate::rules::ruleset::RuleSet::empty_for_test()
+        ));
     }
 }
 

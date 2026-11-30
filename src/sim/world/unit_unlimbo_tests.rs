@@ -32,6 +32,14 @@ use crate::sim::radio::{self, RadioMessage, RadioPayload};
 use crate::sim::rng::SimRng;
 use crate::sim::stage::StageClass;
 use crate::sim::timer::CdTimer;
+use crate::sim::world::lifecycle::object_placement_scope_active;
+use crate::sim::world::object_entry::foot_can_enter;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_frame_upkeep::install_fixture_path_grid;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
+use crate::sim::world::sim_state_access::rng_state;
 use serde_json::{Value, json};
 
 fn corpus() -> &'static Value {
@@ -79,8 +87,8 @@ fn retail_rules() -> Option<(RuleSet, OverlayTypeRegistry, TerrainRules)> {
 /// this exercises admission/Mark, not the full native map-load hierarchy.
 fn retail_world(rules: &RuleSet, terrain_rules: &TerrainRules) -> Simulation {
     let mut sim = Simulation::with_seed(0);
-    sim.intern_rule_type_ids(rules);
-    sim.resolve_type_handles(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
     let road = terrain_rules.semantics_for_land_type(1).unwrap();
     let cells = (0..128)
         .flat_map(|ry| {
@@ -97,8 +105,8 @@ fn retail_world(rules: &RuleSet, terrain_rules: &TerrainRules) -> Simulation {
         .collect();
     let terrain = ResolvedTerrainGrid::from_cells(128, 128, cells);
     let path = PathGrid::from_resolved_terrain(&terrain);
-    sim.install_fixture_path_grid(Some(&path));
-    sim.playfield_bounds = Some(crate::map::playfield::PlayfieldBounds {
+    install_fixture_path_grid(&mut sim.path_grid, Some(&path));
+    *sim.playfield_bounds = Some(crate::map::playfield::PlayfieldBounds {
         base: 0,
         off_fc: -128,
         off_100: -128,
@@ -107,7 +115,17 @@ fn retail_world(rules: &RuleSet, terrain_rules: &TerrainRules) -> Simulation {
     });
     sim.session.set_map_width_for_test(128);
     sim.session.set_map_height_for_test(128);
-    sim.install_resolved_terrain_for_new_map(terrain);
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        terrain,
+    );
     let owner = sim.interner.intern("Americans");
     sim.houses
         .register(HouseState::new(owner, 0, None, true, 50_000, 10));
@@ -157,7 +175,7 @@ fn assert_actor(sim: &Simulation, id: u64, native: &Value, name: &str) {
         ("marked", u8::from(actor.lifecycle.cell_marked())),
         (
             "logic_registered",
-            u8::from(actor.in_logic_vector.is_member()),
+            u8::from(actor.seldom.in_logic_vector.is_member()),
         ),
     ] {
         assert_eq!(json!(actual), native[label], "{name}: {label}");
@@ -302,13 +320,13 @@ fn assert_radio_pair(sim: &Simulation, ids: (u64, u64), native: &Value, name: &s
             "{name}: {role} Location"
         );
         assert_eq!(
-            json!(endpoint.radio_contacts.capacity()),
+            json!(endpoint.seldom.radio_contacts.capacity()),
             expected["contact_capacity"],
             "{name}: {role} sparse contact capacity"
         );
-        let actual_contacts: Vec<_> = (0..endpoint.radio_contacts.capacity())
+        let actual_contacts: Vec<_> = (0..endpoint.seldom.radio_contacts.capacity())
             .map(|slot| {
-                endpoint.radio_contacts.slot(slot).map(|target| {
+                endpoint.seldom.radio_contacts.slot(slot).map(|target| {
                     if target == ids.0 {
                         "unit"
                     } else {
@@ -329,7 +347,7 @@ fn assert_radio_pair(sim: &Simulation, ids: (u64, u64), native: &Value, name: &s
             "{name}: {role} Contacts"
         );
         assert_eq!(
-            endpoint.tether.partner(),
+            endpoint.seldom.tether.partner(),
             (expected["tether"] == 1).then_some(peer),
             "{name}: {role} tether owner"
         );
@@ -441,7 +459,7 @@ fn compare_factory_radio_call(
 ) {
     assert_radio_pair(sim, ids, &native["before"], name);
     assert_rng(sim, &native["rng"], "before_hex", name);
-    let prior_rng = sim.rng_state();
+    let prior_rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     let _ = radio::take_transmit_log();
     let scope = native["before"]["scope_counter"].as_u64().unwrap() as u32;
     let reply = in_scopes(sim, scope, &mut |sim| {
@@ -453,7 +471,7 @@ fn compare_factory_radio_call(
                 RadioMessage::RequestClearance,
                 RadioPayload::default(),
                 rules,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
         } else {
             // The caller-CMP control stops after Unit73A943's original CMP
@@ -465,11 +483,11 @@ fn compare_factory_radio_call(
                 ids.0,
                 RadioMessage::RequestClearance,
                 rules,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
         };
         assert_eq!(
-            sim.object_placement_scope_active(),
+            object_placement_scope_active(*sim.object_placement_scope_depth),
             scope != 0,
             "{name}: radio preserves the enclosing placement scope"
         );
@@ -484,11 +502,13 @@ fn compare_factory_radio_call(
         native["before"]["scope_counter"],
         native["after"]["scope_counter"]
     );
-    assert!(!sim.object_placement_scope_active());
+    assert!(!object_placement_scope_active(
+        *sim.object_placement_scope_depth
+    ));
     assert_radio_pair(sim, ids, &native["after"], name);
     assert_radio_transmits(native, ids, name);
     assert_eq!(
-        sim.rng_state(),
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
         prior_rng,
         "{name}: all RNG owners unchanged"
     );
@@ -514,7 +534,7 @@ fn retail_unit_unlimbo_matches_original_admission_and_caller_pose() {
                 0,
                 0,
                 &rules,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
         assert_actor(&sim, id, &row["before"]["actor"], name);
@@ -535,7 +555,7 @@ fn retail_unit_unlimbo_matches_original_admission_and_caller_pose() {
             .get_mut(id)
             .unwrap()
             .set_on_bridge(input["caller_on_bridge"].as_bool().unwrap());
-        let prior_rng = sim.rng_state();
+        let prior_rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         let placed = in_scopes(
             &mut sim,
             input["scenario_init_counter"].as_u64().unwrap() as u32,
@@ -547,7 +567,7 @@ fn retail_unit_unlimbo_matches_original_admission_and_caller_pose() {
                     PlacementEvidence::EvaluateMark,
                     &rules,
                     Some(&registry),
-                    crate::sim::world::FrameEffects::default(),
+                    &mut crate::sim::world::FrameEffects::default(),
                 )
             },
         );
@@ -557,7 +577,7 @@ fn retail_unit_unlimbo_matches_original_admission_and_caller_pose() {
             "{name}: original Unit return"
         );
         assert!(
-            !sim.object_placement_scope_active(),
+            !object_placement_scope_active(*sim.object_placement_scope_depth),
             "{name}: restored placement scope"
         );
         let native = &row["after_unlimbo"];
@@ -579,7 +599,7 @@ fn retail_unit_unlimbo_matches_original_admission_and_caller_pose() {
             name,
         );
         assert_eq!(
-            sim.rng_state(),
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
             prior_rng,
             "{name}: all represented RNG owners unchanged"
         );
@@ -642,7 +662,7 @@ fn retail_authored_unit_high_matches_original_pose_scope_and_lists() {
                     Some(&registry),
                 );
                 assert!(
-                    sim.object_placement_scope_active(),
+                    object_placement_scope_active(*sim.object_placement_scope_depth),
                     "{name}: retain the outer scope"
                 );
                 count
@@ -670,7 +690,7 @@ fn retail_authored_unit_high_matches_original_pose_scope_and_lists() {
                     0,
                     0,
                     &rules,
-                    crate::sim::world::FrameEffects::default(),
+                    &mut crate::sim::world::FrameEffects::default(),
                 )
                 .unwrap();
             assert_actor(&sim, id, &row["before"], name);
@@ -687,7 +707,7 @@ fn retail_authored_unit_high_matches_original_pose_scope_and_lists() {
                 PlacementEvidence::EvaluateMark,
                 &rules,
                 Some(&registry),
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             );
             assert_eq!(
                 json!(u8::from(result.is_some())),
@@ -697,7 +717,7 @@ fn retail_authored_unit_high_matches_original_pose_scope_and_lists() {
             id
         };
         assert!(
-            !sim.object_placement_scope_active(),
+            !object_placement_scope_active(*sim.object_placement_scope_depth),
             "{name}: restore all caller scopes"
         );
         assert_actor(&sim, id, &row["after"], name);
@@ -757,7 +777,7 @@ fn exact_unit_placement_input_z_matches_existing_original_ramp_controls() {
                 0,
                 0,
                 &rules,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
         let on_bridge = case["on_bridge"].as_bool().unwrap();
@@ -789,7 +809,7 @@ fn exact_unit_placement_input_z_matches_existing_original_ramp_controls() {
                     PlacementEvidence::EvaluateMark,
                     &rules,
                     Some(&registry),
-                    crate::sim::world::FrameEffects::default(),
+                    &mut crate::sim::world::FrameEffects::default(),
                 )
                 .is_some()
             }),
@@ -924,7 +944,7 @@ fn retail_reused_unit_unlimbo_matches_original_stage_and_rng_tail() {
                 0,
                 0,
                 &base_rules,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
         let initial = &row["initial_placement"];
@@ -940,14 +960,14 @@ fn retail_reused_unit_unlimbo_matches_original_stage_and_rng_tail() {
                 PlacementEvidence::EvaluateMark,
                 &base_rules,
                 Some(&registry),
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .is_some()
         );
         assert_stage(&sim, id, &initial["stage_after"], name);
         assert_stage(&sim, id, &row["limbo"]["stage_before"], name);
         assert_eq!(
-            sim.techno_limbo_with_rules(id, &base_rules, Some(&registry)),
+            sim.techno_limbo_with_rules(id, &base_rules),
             super::ConcealOutcome::Concealed,
             "{name}: shared Limbo owner prepares the reused object"
         );
@@ -966,17 +986,16 @@ fn retail_reused_unit_unlimbo_matches_original_stage_and_rng_tail() {
             ));
         sim.session
             .set_binary_frame_for_test(input["frame"].as_u64().unwrap() as u32);
-        sim.main_rng = serde_json::from_value::<SimRng>(row["rng_before"]["main"].clone())
-            .unwrap()
-            .into();
-        sim.scenario_rng =
+        *sim.main_rng =
+            serde_json::from_value::<SimRng>(row["rng_before"]["main"].clone()).unwrap();
+        *sim.scenario_rng =
             serde_json::from_value::<SimRng>(row["rng_before"]["scenario"].clone()).unwrap();
-        sim.mapgen_rng =
+        *sim.mapgen_rng =
             serde_json::from_value::<SimRng>(row["rng_before"]["mapgen"].clone()).unwrap();
         apply_cell_inputs(&mut sim, cell, input);
         assert_stage(&sim, id, &row["stage_before"], name);
         assert_rng(&sim, &row["rng"], "before_hex", name);
-        let before_rng = sim.rng_state();
+        let before_rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         let result = sim.reveal_constructed_object_at_coord_with_overlay_context(
             id,
             requested,
@@ -984,7 +1003,7 @@ fn retail_reused_unit_unlimbo_matches_original_stage_and_rng_tail() {
             PlacementEvidence::EvaluateMark,
             &rules,
             Some(&registry),
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
         assert_eq!(
             json!(u8::from(result.is_some())),
@@ -996,7 +1015,7 @@ fn retail_reused_unit_unlimbo_matches_original_stage_and_rng_tail() {
         if row["returned_al"] == 0 {
             refused += 1;
             assert_eq!(
-                sim.rng_state(),
+                rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
                 before_rng,
                 "{name}: refused Stage keeps all RNG owners"
             );
@@ -1111,7 +1130,7 @@ fn retail_land_factory_delivery_matches_original_unit_unlimbo_suffix() {
                 0,
                 0,
                 &rules,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
         let producer_coord = coord(&input["producer_xyz"]);
@@ -1202,7 +1221,7 @@ fn retail_land_factory_delivery_matches_original_unit_unlimbo_suffix() {
                 .factories_mut()
                 .test_arm_ready(owner, ProductionCategory::Vehicle)
         );
-        let prior_rng = sim.rng_state();
+        let prior_rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         let prior_tick = sim.session.tick();
         let prior_frame = sim.session.binary_frame();
         assert_eq!(
@@ -1219,10 +1238,10 @@ fn retail_land_factory_delivery_matches_original_unit_unlimbo_suffix() {
                 id,
                 (0, 0),
                 Some(&registry),
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             );
             assert_eq!(
-                sim.object_placement_scope_active(),
+                object_placement_scope_active(*sim.object_placement_scope_depth),
                 scope_start != 0,
                 "{name}: delivery restores the enclosing scope"
             );
@@ -1244,7 +1263,7 @@ fn retail_land_factory_delivery_matches_original_unit_unlimbo_suffix() {
             "{name}: native caller scope restored"
         );
         assert!(
-            !sim.object_placement_scope_active(),
+            !object_placement_scope_active(*sim.object_placement_scope_depth),
             "{name}: fixture outer scopes restored"
         );
         assert_actor(&sim, id, &row["after"], name);
@@ -1260,8 +1279,8 @@ fn retail_land_factory_delivery_matches_original_unit_unlimbo_suffix() {
         );
         assert_eq!(
             json!([
-                actor.rearm_timer.start_frame(),
-                actor.rearm_timer.duration()
+                actor.seldom.rearm_timer.start_frame(),
+                actor.seldom.rearm_timer.duration()
             ]),
             row["after"]["rearm"],
             "{name}: original ExitObject rearm timer"
@@ -1281,7 +1300,7 @@ fn retail_land_factory_delivery_matches_original_unit_unlimbo_suffix() {
             "{name}: Radio HELLO contact"
         );
         assert_eq!(
-            actor.tether.partner(),
+            actor.seldom.tether.partner(),
             Some(producer_id),
             "{name}: Radio TETHER receiver"
         );
@@ -1316,7 +1335,7 @@ fn retail_land_factory_delivery_matches_original_unit_unlimbo_suffix() {
         ]);
         assert_planes(&sim, id, cell, &json!([plane[2], plane[3]]), &lists, name);
         assert_eq!(
-            sim.rng_state(),
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
             prior_rng,
             "{name}: all represented RNG owners unchanged"
         );
@@ -1327,7 +1346,7 @@ fn retail_land_factory_delivery_matches_original_unit_unlimbo_suffix() {
             owner,
             ProductionCategory::Vehicle,
             production::ProductionCancellation::Category(ProductionCategory::Vehicle),
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
         assert!(
             sim.production
@@ -1342,7 +1361,7 @@ fn retail_land_factory_delivery_matches_original_unit_unlimbo_suffix() {
             "{name}: ExitObject and caller release do not advance a frame"
         );
         assert_eq!(
-            sim.rng_state(),
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
             prior_rng,
             "{name}: caller release does not add RNG draws"
         );
@@ -1382,7 +1401,7 @@ fn retail_factory_exit_radio_matches_original_reciprocal_cleanup() {
                 0,
                 0,
                 &rules,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
         let producer = sim
@@ -1394,7 +1413,7 @@ fn retail_factory_exit_radio_matches_original_reciprocal_cleanup() {
                 0,
                 0,
                 &rules,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
         let ids = (unit, producer);
@@ -1432,7 +1451,7 @@ fn retail_factory_exit_radio_matches_original_reciprocal_cleanup() {
                 PlacementEvidence::EvaluateMark,
                 &rules,
                 Some(&registry),
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .is_some()
         }));
@@ -1452,7 +1471,7 @@ fn retail_factory_exit_radio_matches_original_reciprocal_cleanup() {
                 RadioMessage::Hello,
                 RadioPayload::default(),
                 &rules,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .code(),
             1,
@@ -1466,7 +1485,7 @@ fn retail_factory_exit_radio_matches_original_reciprocal_cleanup() {
                 RadioMessage::Tether,
                 RadioPayload::default(),
                 &rules,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .code(),
             1,
@@ -1482,6 +1501,7 @@ fn retail_factory_exit_radio_matches_original_reciprocal_cleanup() {
                 .entities
                 .get_mut(unit)
                 .unwrap()
+                .seldom
                 .radio_contacts
                 .remove(producer);
         }
@@ -1512,10 +1532,10 @@ fn unit_entry_scope_and_actual_game_mode_match_independent_original_controls() {
             "{} scope{} mode{}",
             input["kind"], input["scenario_init_counter"], input["actual_game_mode"]
         );
-        let (mut sim, rules, registry) = entry_test_fixture::fixture_with_rules(
+        let (mut sim, rules, _registry) = entry_test_fixture::fixture_with_rules(
             "[VehicleTypes]\n0=MOVER\n[MOVER]\nSpeedType=Track\n[O0]\nCrate=yes\n",
         );
-        sim.mapgen_rng = crate::sim::rng::SimRng::new(31);
+        *sim.mapgen_rng = crate::sim::rng::SimRng::new(31);
         let owner = sim.interner.intern("Americans");
         sim.houses
             .register(HouseState::new(owner, 0, None, false, 0, 10));
@@ -1530,7 +1550,7 @@ fn unit_entry_scope_and_actual_game_mode_match_independent_original_controls() {
             .mission_assign_exact(90, MissionId::from_known(MissionType::Guard), 100)
             .unwrap();
         let bounds = &input["fixture"]["bounds"];
-        sim.playfield_bounds = Some(crate::map::playfield::PlayfieldBounds {
+        *sim.playfield_bounds = Some(crate::map::playfield::PlayfieldBounds {
             base: int(&bounds[0]),
             off_fc: int(&bounds[1]),
             off_100: int(&bounds[2]),
@@ -1549,24 +1569,45 @@ fn unit_entry_scope_and_actual_game_mode_match_independent_original_controls() {
             ),
         );
         assert_rng(&sim, &row["rng"], "before_hex", &name);
-        let before = sim.rng_state();
+        let before = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         let result = in_scopes(
             &mut sim,
             input["scenario_init_counter"].as_u64().unwrap() as u32,
             &mut |sim| {
                 let cell = NativeCellQuery::canonical(sim.resolved_terrain.as_ref().unwrap())
                     .lookup((11, 10));
-                sim.foot_can_enter(90, cell, InfantryEntryArgs::REPAIR, &rules, Some(&registry))
-                    .unwrap()
+                foot_can_enter(
+                    sim.playfield_bounds(),
+                    sim.object_placement_scope_depth(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &sim.fog,
+                    &sim.house_alliances,
+                    &sim.team_script_vm,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.overlay_grid.as_ref(),
+                    &sim.ares_firestorm,
+                    90,
+                    cell,
+                    InfantryEntryArgs::REPAIR,
+                    &rules,
+                )
+                .unwrap()
             },
         );
         assert_eq!(json!(result), row["result"], "{name}");
         assert!(
-            !sim.object_placement_scope_active(),
+            !object_placement_scope_active(*sim.object_placement_scope_depth),
             "{name}: restored caller scope"
         );
         assert_eq!(
-            sim.rng_state(),
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
             before,
             "{name}: all represented RNG unchanged"
         );
@@ -1578,9 +1619,11 @@ fn unit_entry_scope_and_actual_game_mode_match_independent_original_controls() {
 fn nested_placement_scope_restores_the_caller_after_failed_reveal() {
     let rules = RuleSet::from_ini(&IniFile::from_str("")).unwrap();
     let mut sim = Simulation::new();
-    let before = sim.rng_state();
+    let before = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     sim.with_object_placement_scope(|sim| {
-        assert!(sim.object_placement_scope_active());
+        assert!(object_placement_scope_active(
+            *sim.object_placement_scope_depth
+        ));
         let result = in_scopes(sim, 3, &mut |sim| {
             sim.reveal_constructed_object_at_height(
                 999,
@@ -1590,15 +1633,20 @@ fn nested_placement_scope_restores_the_caller_after_failed_reveal() {
                 0,
                 PlacementEvidence::RejectedEarly,
                 &rules,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
         });
         assert!(result.is_none());
         assert!(
-            sim.object_placement_scope_active(),
+            object_placement_scope_active(*sim.object_placement_scope_depth),
             "retain the enclosing caller scope"
         );
     });
-    assert!(!sim.object_placement_scope_active());
-    assert_eq!(sim.rng_state(), before);
+    assert!(!object_placement_scope_active(
+        *sim.object_placement_scope_depth
+    ));
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        before
+    );
 }

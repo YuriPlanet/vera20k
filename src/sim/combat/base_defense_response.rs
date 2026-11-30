@@ -256,8 +256,7 @@ impl ResponseSelection {
                         responder.entity_id,
                         Some(TargetKind::Entity(attacker_id)),
                         rules,
-                        None,
-                        FrameEffects::default(),
+                        &mut FrameEffects::default(),
                     )
                     .expect(
                         "selected responder remains present during synchronous target assignment",
@@ -288,7 +287,7 @@ impl ResponseSelection {
         if accumulated > budget
             && let Some(attacker) = world.substrate.entities.get_mut(attacker_id)
         {
-            attacker.base_defense_response.cooldown.start(
+            attacker.seldom.base_defense_response.cooldown.start(
                 current_frame,
                 response_delay_frames(rules.general.base_defense_delay_minutes),
             );
@@ -322,6 +321,8 @@ pub(crate) fn add_assigned_threat(accumulated: i32, threat: i32, budget: i32) ->
 mod admission;
 
 use super::combat_weapon::is_armed;
+use crate::sim::movement::foot_should_be_on_bridge;
+use crate::sim::world::owner_is_human;
 use admission::{
     candidate_admitted, current_target_disposition, destination_cell, primary_range_leptons,
 };
@@ -426,7 +427,7 @@ pub(crate) fn respond_to_base_attack(
     rules: &RuleSet,
     victim_id: u64,
     attacker_id: u64,
-    frame_effects: FrameEffects<'_>,
+    frame_effects: &mut FrameEffects<'_>,
 ) {
     let entities = &world.substrate.entities;
     let interner = &world.interner;
@@ -447,6 +448,7 @@ pub(crate) fn respond_to_base_attack(
     let budget = live_threat_posed(attacker, Some(attacker_object), entities, rules, interner)
         .wrapping_mul(rules.general.computer_base_defense_response);
     let current_frame = world.session.binary_frame() as i32;
+    let campaign_base_defense = world.session.rule_policy().uses_campaign_base_defense();
 
     if world
         .house_alliances
@@ -454,19 +456,20 @@ pub(crate) fn respond_to_base_attack(
         // gamemd.exe, RespondToBaseAttack @ 0x00708080 (call at 0x007080F9):
         // HouseClass::IsControlledByHuman @ 0x0050B730 also rejects campaign
         // PlayerControl, before suspension, responder RNG and cooldown writes.
-        || world.owner_is_human(victim_owner)
+        || owner_is_human(&world.session, &world.houses, victim_owner)
         || attacker.lifecycle.in_limbo()
         // `0x00708114`: `[g_GameMode 0x00A8B238] == 0 && this->Is_Armed
         // (vt+0x2AC)` — an armed victim in that game mode defends itself
         // instead of calling for help.
-        || (!world.session.game_mode_nonzero() && is_armed(victim, victim_object, entities, rules, interner))
+        || (campaign_base_defense
+            && is_armed(victim, victim_object, entities, rules, interner))
         || !matches!(
             attacker.category(),
             EntityCategory::Unit | EntityCategory::Infantry
         )
         || victim_object.insignificant
         || !attacker
-            .base_defense_response
+            .seldom.base_defense_response
             .cooldown
             .expired(current_frame)
     {
@@ -527,7 +530,28 @@ pub(crate) fn respond_to_base_attack(
             else {
                 continue;
             };
-            if !candidate_admitted(sim, rules, candidate, candidate_object, victim, attacker_id) {
+            if !candidate_admitted(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.active_wave_links,
+                &sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.power_states,
+                rules,
+                candidate,
+                candidate_object,
+                victim,
+                attacker_id,
+                campaign_base_defense,
+            ) {
                 continue;
             }
 
@@ -538,19 +562,35 @@ pub(crate) fn respond_to_base_attack(
             // Original70829C/7082DB (Infantry) and7084F4/708533 (Unit)
             // resolve the victim before the candidate. Source-layer queries
             // use the same Foot/ground owners as movement, never NavCom.
-            let Ok(victim_destination) =
-                destination_cell(victim, sim, Some(terrain), rules, &sim.interner)
-            else {
+            let Ok(victim_destination) = destination_cell(
+                victim,
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.terrain_objects,
+                Some(terrain),
+                rules,
+                &sim.interner,
+            ) else {
                 continue;
             };
-            let Ok(destination) =
-                destination_cell(candidate, sim, Some(terrain), rules, &sim.interner)
-            else {
+            let Ok(destination) = destination_cell(
+                candidate,
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.terrain_objects,
+                Some(terrain),
+                rules,
+                &sim.interner,
+            ) else {
                 continue;
             };
             let cells = NativeCellQuery::canonical(terrain);
             // Foot4DDC40 short-circuits before virtual+4C in a Tube.
-            let Ok(source_should_be_on_bridge) = sim.foot_should_be_on_bridge(candidate_id) else {
+            let Ok(source_should_be_on_bridge) = foot_should_be_on_bridge(
+                &sim.substrate.entities,
+                sim.resolved_terrain.as_ref(),
+                candidate_id,
+            ) else {
                 continue;
             };
             let bounds = sim
@@ -594,10 +634,14 @@ pub(crate) fn respond_to_base_attack(
                     &sim.interner,
                 ),
                 //4D985F/4D986E read virtual+38C=70EFE0, the retained
-                // type Speed+678. The shared reader conversion supplies its
-                // integer budget; Foot4DB1A0's live fractions are a different
-                // getter and do not enter this score.
-                speed_leptons_per_frame: ra2_speed_to_leptons_per_frame(candidate_object.speed),
+                // type Speed+678, which a Tiberian Sun limpet lowers
+                // (`sim::limpet::max_speed`). The shared reader conversion
+                // supplies its integer budget; Foot4DB1A0's live fractions
+                // are a different getter and do not enter this score.
+                speed_leptons_per_frame: crate::sim::limpet::max_speed(
+                    candidate,
+                    ra2_speed_to_leptons_per_frame(candidate_object.speed),
+                ),
                 current_coord: [current_coord.x, current_coord.y, current_coord.z],
                 attacker_coord: Some(attacker_coord),
                 primary_range_leptons: primary_range_leptons(
@@ -627,7 +671,7 @@ pub(crate) fn respond_to_base_attack(
             // Original7085A4/7085A9 evaluate threat first;7085AD then
             // refuses a Unit for a slave victim. Earlier rejection would
             // lose this candidate's shared-Dummy coordinate/layer/zone writes.
-            if class == ResponderClass::Unit && victim.slave.owner().is_some() {
+            if class == ResponderClass::Unit && victim.seldom.slave.owner().is_some() {
                 continue;
             }
             selection.consider(candidate_id, raw_score, class, victim_is_self_anchor);

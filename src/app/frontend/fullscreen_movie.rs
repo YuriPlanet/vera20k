@@ -16,13 +16,17 @@
 
 use anyhow::Result;
 
+use crate::app::match_runtime::session::SessionMode;
+use crate::app::movie_playback::MovieActivity;
 use crate::app::movie_subtitles::{BAND_HEIGHT, BAND_WIDTH, SubtitleTrack, text_origin};
+use crate::app::state::PlatformState;
 use crate::render::batch::SpriteInstance;
 use crate::render::bink_movie::BinkMovieSurface;
 use crate::render::bit_font::BitFont;
 use crate::render::native_surface_format::{ACTIVE_RETAIL_RGB565_PRESENTATION, RGB565};
 use crate::render::shell_paint::{MOVIE_DEPTH, TEXT_DEPTH};
-use crate::render::shell_text::{ScissorRect, ShellAlign, ShellTextDraw, TextRect};
+use crate::render::shell_text::{ScissorRect, ShellTextDraw, TextRect};
+use crate::ui::shell::geom::ShellAlign;
 
 /// `Init_Game` `0x0052C5E2..0x0052C5EE`: the logo Play_Movie plays on every
 /// launch, before the startup splash (name `0x825F20`).
@@ -101,6 +105,17 @@ pub(crate) fn movie_rect(screen_w: i32, screen_h: i32, movie_w: i32, movie_h: i3
     [(screen_w - w) / 2, (screen_h - h) / 2, w, h]
 }
 
+impl MovieReturn {
+    pub(crate) fn activity(&self, platform: &PlatformState, session: SessionMode) -> MovieActivity {
+        match self {
+            Self::StartupLogo | Self::StartupIntro | Self::MoviesAndCredits | Self::MovieList => {
+                platform.movie_activity(None)
+            }
+            _ => platform.movie_activity(Some(session)),
+        }
+    }
+}
+
 pub(crate) struct FullscreenMovie {
     playback: crate::app::movie_playback::MoviePlayback,
     return_to: MovieReturn,
@@ -113,6 +128,7 @@ impl FullscreenMovie {
         voice_volume: f32,
         subtitles: Option<SubtitleTrack>,
         return_to: MovieReturn,
+        activity: MovieActivity,
     ) -> Self {
         Self {
             playback: crate::app::movie_playback::MoviePlayback::new(
@@ -120,6 +136,7 @@ impl FullscreenMovie {
                 mixer,
                 voice_volume,
                 subtitles,
+                activity,
             ),
             return_to,
         }
@@ -127,10 +144,19 @@ impl FullscreenMovie {
     pub(crate) fn into_return(self) -> MovieReturn {
         self.return_to
     }
-    pub(crate) fn set_active(&mut self, active: bool) {
-        self.playback.set_active(active);
+    pub(crate) fn return_to(&self) -> &MovieReturn {
+        &self.return_to
     }
-    pub(crate) fn step(&mut self, gpu: &crate::render::gpu::GpuContext) -> Result<bool> {
+    pub(crate) fn sync_window(&mut self, platform: &PlatformState, session: SessionMode) {
+        self.playback
+            .set_activity(self.return_to.activity(platform, session));
+    }
+    pub(crate) fn step(
+        &mut self,
+        gpu: &crate::render::gpu::GpuContext,
+        voice_volume: f32,
+    ) -> Result<bool> {
+        self.playback.set_voice_volume(voice_volume);
         self.playback.step(gpu)
     }
     pub(crate) fn abort(&mut self) {

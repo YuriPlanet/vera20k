@@ -81,8 +81,8 @@ pub(crate) fn load_sidebar_cameo_palette(asset_manager: &AssetManager) -> Option
         "temperat.pal",
     ];
     for name in palette_names {
-        if let Some(data) = asset_manager.get_ref(name)
-            && let Ok(palette) = Palette::from_bytes(data)
+        if let Some(palette) =
+            crate::render::sidebar_cameo_atlas::load_cameo_palette(asset_manager, name)
         {
             log::info!("Sidebar cameos using palette {}", name);
             return Some(palette);
@@ -205,10 +205,6 @@ pub(crate) fn cells_by_distance_from(cells: &[(u16, u16)], anchor: (u16, u16)) -
 /// Build a texture atlas from pre-loaded theater data and the terrain grid.
 /// `terrain_deformation` is the scenario rules' `[CombatDamage]
 /// TerrainDeformation=`.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "theater inputs, the grid, the GPU pair and the deformation switch"
-)]
 pub(crate) fn build_tile_atlas(
     asset_manager: &AssetManager,
     lookup: &theater::TilesetLookup,
@@ -258,10 +254,36 @@ pub(crate) fn build_tile_atlas(
             needed.len() - before,
         );
     }
+    // The Firestorm ice chain cracks, breaks and regrows any of its three
+    // families' tiles (docs/ts-ice.md).
+    if !grid.ice_tiles.is_empty() {
+        let before = needed.len();
+        for &tile_id in &grid.ice_tiles {
+            if let Err(error) =
+                theater::inject_template_tiles(&mut needed, tile_id, lookup, asset_manager)
+            {
+                log::debug!("Ice tile_id {tile_id} not pre-loaded: {error}");
+            }
+        }
+        log::info!(
+            "Atlas pre-load: injected {} ice TileKeys",
+            needed.len() - before,
+        );
+    }
     log::info!("Map uses {} unique tile keys", needed.len());
 
     let images: HashMap<TileKey, TileImage> =
         theater::load_tile_images(asset_manager, lookup, palette, &needed);
+    // VERA's HD art terrain collection: every tile of the theater, not only
+    // the map's, for the offline upscaler (`render::hd_terrain`).
+    if std::env::var_os("VERA20K_HD_DUMP_TERRAIN").is_some() {
+        let mut all: HashSet<TileKey> = HashSet::new();
+        for tile_id in 0..lookup.len().min(usize::from(u16::MAX)) {
+            let _ = theater::inject_template_tiles(&mut all, tile_id as u16, lookup, asset_manager);
+        }
+        let every = theater::load_tile_images(asset_manager, lookup, palette, &all);
+        crate::render::hd_terrain::dump_tiles(every.values());
+    }
     if images.is_empty() {
         log::warn!("No tile images loaded — falling back to single tile");
         return None;
@@ -346,9 +368,67 @@ pub(crate) fn bind_rules_art_metadata(
 ) {
     // ARTMD is read the way the game's Rules were (`ares_switch::ares_way`).
     let _ares_way = crate::rules::ares_switch::read_ares_way(rules.reads_ares_way());
-    rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(fixed_art));
+    // This load's art problems, shown once its match has loaded
+    // (`input::messages::post_art_problems`), start here.
+    crate::rules::art_problems::begin();
+    let mut art = crate::rules::art_data::ArtRegistry::from_ini(fixed_art);
+    adopt_game_folder_pictures(&mut art, assets, theater_ext, theater_name);
+    rules.install_art_data(art);
     let (populated, fallback) = rules.populate_anim_frame_dims(assets, theater_ext, theater_name);
     log::info!("Anim frame dims: {populated} populated, {fallback} fallback (defaults to 30x30)");
+}
+
+/// The largest game-folder art INI [`adopt_game_folder_pictures`] reads.
+const GAME_FOLDER_ART_MAX: usize = 64 << 20;
+
+/// VERA (docs/picture-model-art.md, "Pictures a game folder declares"): a
+/// game whose art is not the game folder's own (a mod's `artmd.ini`, or
+/// RA2 Mode's art) draws the pictures the game folder's art root and
+/// `artmd.ini` declare for the sections whose SHP neither the mod nor the
+/// game folder holds ([`ArtRegistry::adopt_game_folder_pictures`]), the
+/// first file declaring a section winning. A picture pack leaves out the
+/// SHPs its pictures replace, so without this those sections draw nothing.
+fn adopt_game_folder_pictures(
+    art: &mut crate::rules::art_data::ArtRegistry,
+    assets: &AssetManager,
+    theater_ext: &str,
+    theater_name: &str,
+) {
+    let root = assets.ini_roots().art();
+    if !assets.mod_selected() && root.eq_ignore_ascii_case("artmd.ini") {
+        return;
+    }
+    let mut names = vec![root];
+    if !root.eq_ignore_ascii_case("artmd.ini") {
+        names.push("artmd.ini");
+    }
+    for name in names {
+        let Some((bytes, source)) = assets
+            .base_asset_candidates(name, GAME_FOLDER_ART_MAX)
+            .next()
+        else {
+            continue;
+        };
+        let folder_art = match IniFile::from_bytes(bytes) {
+            Ok(ini) => ini,
+            Err(error) => {
+                log::warn!("Game folder {name} from {source} does not read ({error})");
+                continue;
+            }
+        };
+        let adopted =
+            art.adopt_game_folder_pictures(&folder_art, theater_ext, theater_name, |file| {
+                assets.contains(file)
+            });
+        if !adopted.is_empty() {
+            log::info!(
+                "{} art sections without their SHP draw the pictures the game folder's {name} \
+                 ({source}) declares, such as {}",
+                adopted.len(),
+                adopted[..adopted.len().min(8)].join(", ")
+            );
+        }
+    }
 }
 
 /// The common post-terrain asset binding order. Saved loading supplies the
@@ -359,7 +439,6 @@ pub(crate) fn bind_rules_art_metadata(
 /// bind join that closure.
 pub(crate) fn bind_rules_asset_closure(
     rules: &mut RuleSet,
-    overlay_registry: &crate::rules::overlay_types::OverlayTypeRegistry,
     roots: &[String],
     authored_anim_roots: &[String],
     assets: &AssetManager,
@@ -379,7 +458,7 @@ pub(crate) fn bind_rules_asset_closure(
     rules.bind_building_buildup_assets(assets, theater_name);
     rules.bind_building_rubble_assets(assets, theater_ext, theater_name);
     rules.bind_terrain_assets(assets, theater_ext, terrain_phase);
-    rules.bind_alpha_images(overlay_registry, assets);
+    rules.bind_alpha_images(assets);
     Ok(())
 }
 
@@ -388,8 +467,8 @@ pub(crate) fn bind_rules_asset_closure(
 /// earlier in the loading funnel, so live-object discovery alone is too late.
 pub(crate) fn startup_crate_anim_remap_keys(
     rules: &RuleSet,
-    overlay_registry: &crate::rules::overlay_types::OverlayTypeRegistry,
 ) -> HashSet<sprite_atlas::AnimRemapKey> {
+    let overlay_registry = rules.overlay_registry();
     [
         rules.crate_rules.wood_crate_img.as_deref(),
         rules.crate_rules.crate_img.as_deref(),
@@ -443,7 +522,8 @@ pub(crate) struct PresentationManifest {
 
 /// Build the voxel and SHP sprite atlases, and the palette set, for a fully
 /// constructed simulation. A load builds them once; sprites the world needs
-/// later go onto the atlases' growth pages.
+/// later go onto the atlases' growth pages. Fails when the map's data cannot
+/// build the sprite atlas.
 pub(crate) fn build_presentation_manifest(
     sim: &Simulation,
     asset_manager: &AssetManager,
@@ -452,11 +532,10 @@ pub(crate) fn build_presentation_manifest(
     theater_ext: &str,
     theater_name: &str,
     rules: Option<&RuleSet>,
-    overlay_registry: &crate::rules::overlay_types::OverlayTypeRegistry,
     house_colors: &HouseColorMap,
     theater_unit_palette: Option<&Palette>,
     theater_iso_palette: Option<&Palette>,
-) -> PresentationManifest {
+) -> anyhow::Result<PresentationManifest> {
     prepare_presentation_manifest(
         sim,
         asset_manager,
@@ -465,7 +544,6 @@ pub(crate) fn build_presentation_manifest(
         theater_ext,
         theater_name,
         rules,
-        overlay_registry,
         house_colors,
         theater_unit_palette,
         theater_iso_palette,
@@ -481,7 +559,6 @@ pub(crate) fn prepare_presentation_manifest(
     theater_ext: &str,
     theater_name: &str,
     rules: Option<&RuleSet>,
-    overlay_registry: &crate::rules::overlay_types::OverlayTypeRegistry,
     house_colors: &HouseColorMap,
     theater_unit_palette: Option<&Palette>,
     theater_iso_palette: Option<&Palette>,
@@ -495,9 +572,10 @@ pub(crate) fn prepare_presentation_manifest(
     // drawn the first time a frame shows it.
     let mut unit_atlas = None;
     if palette.is_some() {
-        unit_atlas::admit_world_models(
+        unit_atlas::admit_world_and_image_models(
             &mut unit_atlas,
             sim.entities(),
+            sim.ext_module_images(),
             asset_manager,
             rules,
             Some(sim.interner()),
@@ -510,7 +588,7 @@ pub(crate) fn prepare_presentation_manifest(
     if let Some(rules) = rules {
         coverage
             .anim_remap_keys
-            .extend(startup_crate_anim_remap_keys(rules, overlay_registry));
+            .extend(startup_crate_anim_remap_keys(rules));
     }
     let sprite_work = palette.map(|pal| {
         sprite_atlas::prepare_sprite_atlas(
@@ -523,13 +601,15 @@ pub(crate) fn prepare_presentation_manifest(
             rules,
             art,
             house_colors,
-            &coverage.extra_buildings,
+            &coverage.extra_types,
             &coverage.anim_remap_keys,
             &coverage.cell_drawer_type_ids,
             &coverage.frozen_keys,
             theater_iso_palette,
             None, // initial build — no existing cache
             Some(sim.interner()),
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            &coverage.anim_demand,
         )
     });
     // Init_Game52BFCE..52C075 builds the global 53-row plain Convert
@@ -580,10 +660,6 @@ fn read_match_layouts(asset_manager: &AssetManager) -> Option<crate::rules::ini_
 /// No simulation state, HVA metadata, AI registry or overlay frame is written.
 /// Optional missing assets retain the ordinary fresh-load fallback policy;
 /// all returned resources belong to the incoming world, never the outgoing one.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "combines prepared world projections without owning gameplay"
-)]
 pub(crate) fn finish_presentation_assets(
     gpu: &GpuContext,
     batch: &BatchRenderer,
@@ -641,6 +717,12 @@ pub(crate) fn finish_presentation_assets(
         asset_manager,
         rules,
         simulation.session().scenario_side(),
+        crate::app::presentation::sidebar_render::project_sidebar_side(
+            Some(simulation),
+            crate::app::match_runtime::state::scenario_local_owner(simulation),
+            rules.ares(),
+        ),
+        match_layout_ini.as_ref(),
     )?;
     // `Game_LoadUI_LoadSideData` (0x1002F4A0) hands the local side's
     // `GraphicalText.Image=` / `.Palette=` to the overlay slot writer at
@@ -695,11 +777,7 @@ pub(crate) fn finish_presentation_assets(
             }
         }
     };
-    let fnt_file = asset_manager.get_ref("GAME.FNT").and_then(|data| {
-        crate::assets::fnt_file::FntFile::from_bytes(data)
-            .map_err(|error| log::warn!("Failed to parse GAME.FNT: {error}"))
-            .ok()
-    });
+    let fnt_file = crate::render::shell_ui_style_assets::load_game_font(asset_manager);
     let building_zshape =
         crate::render::building_zshape::BuildingZShape::load(gpu, batch, asset_manager);
     if building_zshape.is_none() {
@@ -713,9 +791,15 @@ pub(crate) fn finish_presentation_assets(
             batch,
             asset_manager,
             rules.ares_mouse_cursors(),
+            crate::render::interface_picture::PictureSizes::Art(rules.art()),
         )
     } else {
-        crate::render::cursor_atlas::build_software_cursor(gpu, batch, asset_manager)
+        crate::render::cursor_atlas::build_software_cursor(
+            gpu,
+            batch,
+            asset_manager,
+            crate::render::interface_picture::PictureSizes::Art(rules.art()),
+        )
     };
     if software_cursor.is_some() {
         log::info!("Software cursor loaded from mouse.sha — OS cursor will be hidden");
@@ -775,6 +859,10 @@ fn voxel_palette_demand(
     use crate::rules::house_colors::HouseColorIndex;
     let mut colors: Vec<_> = house_colors.values().copied().collect();
     if let Some(rules) = rules {
+        // The team-colour view (Alt+T) paints enemy houses in colours no
+        // active house carries, so their ramp rows must be uploaded up front
+        // like the relation bands' are.
+        colors.extend(rules.enemy_team_palette.entries().iter().copied());
         colors.extend(
             rules
                 .projectiles_iter()
@@ -818,11 +906,7 @@ mod tests {
             !roots.iter().any(|root| root == "GHOST_A"),
             "an unregistered art animation is no root at all: {roots:?}"
         );
-        let strict = crate::map::resolved_terrain::scheduler_anim_roots(
-            &rules,
-            &crate::rules::overlay_types::OverlayTypeRegistry::empty(),
-            &[],
-        );
+        let strict = crate::map::resolved_terrain::scheduler_anim_roots(&rules, &[]);
         assert!(
             !strict.iter().any(|root| root == "KNOWN_A"),
             "building animations must not be required assets"
@@ -880,8 +964,6 @@ mod tests {
              [CrateRules]\nCrateImg=STARTBOX\nWoodCrateImg=STARTBOX\nWaterCrateImg=STARTBOX\n",
         );
         let rules = RuleSet::from_ini(&ini).expect("rules");
-        let overlay_registry =
-            crate::rules::overlay_types::OverlayTypeRegistry::from_ini(&ini, None);
         let tiles = vec![
             TerrainTileAnimation {
                 rx: 4,
@@ -904,7 +986,7 @@ mod tests {
         ];
 
         assert_eq!(
-            scheduler_anim_roots(&rules, &overlay_registry, &tiles),
+            scheduler_anim_roots(&rules, &tiles),
             vec![
                 "CRATE_SPARK",
                 "CUSTOM_FALLS",
@@ -929,8 +1011,7 @@ mod tests {
         );
         let ini = crate::rules::tiberium_type::with_tiberium_image_slots(&ini);
         let rules = RuleSet::from_ini(&ini).expect("rules");
-        let overlay_registry =
-            crate::rules::overlay_types::OverlayTypeRegistry::from_ini(&ini, None);
+        let overlay_registry = rules.overlay_registry();
 
         assert_eq!(
             rules.crate_rules.crate_img.as_deref(),
@@ -952,7 +1033,7 @@ mod tests {
         assert_eq!(tiberium.color_scheme(), 3);
 
         assert_eq!(
-            startup_crate_anim_remap_keys(&rules, &overlay_registry),
+            startup_crate_anim_remap_keys(&rules),
             HashSet::from([(
                 "CRATE_SPARK".to_string(),
                 crate::render::sprite_atlas::ShpPaletteContext::SelectedScheme,

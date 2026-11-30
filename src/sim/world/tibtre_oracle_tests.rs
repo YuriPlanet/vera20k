@@ -10,6 +10,8 @@ use crate::sim::terrain_spawn::{
 // Direct stock-context spreads remain stock in a Phobos build; only an
 // active terrain-spawner context selects the replacement scan.
 use crate::sim::tiberium::spread_tiberium;
+use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
 use crate::util::native_x87::NativeF32Bits;
 use serde_json::{Value, json};
 
@@ -211,8 +213,8 @@ fn fixture(input: &Value, stock: &Value) -> (Scene, Vec<(u16, u16)>) {
     }
     // Native controls supply already-constructed adjacent objects and seed
     // Scenario at the measured boundary; exclude Rust fixture constructors.
-    s.sim.scenario_rng = crate::sim::rng::SimRng::new(input["seed"].as_u64().unwrap_or(1));
-    s.sim.native_unique_ids =
+    *s.sim.scenario_rng = crate::sim::rng::SimRng::new(input["seed"].as_u64().unwrap_or(1));
+    *s.sim.native_unique_ids =
         Some(crate::sim::native_identity::NativeUniqueIdCursor::test_at_current_value(0));
     (s, coords)
 }
@@ -305,7 +307,6 @@ fn terrain_ai_timelines_match_native_stage_timers_ore_queues_and_rng() {
                 id,
                 &s.rules,
                 Some(registry()),
-                crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
             compare(
@@ -337,21 +338,13 @@ fn forced_spread_matches_original_admission_placement_queues_and_rng() {
         s.sim
             .session
             .set_binary_frame_for_test(case["input"]["frame"].as_u64().unwrap_or(200) as u32);
-        s.sim.ore_growth_config = crate::sim::ore_growth::OreGrowthConfig::for_test(
+        *s.sim.ore_growth_config = crate::sim::ore_growth::OreGrowthConfig::for_test(
             true,
             case["input"]["spreads"] != false,
             s.sim.ore_growth_config.tiberium_grows_flag(),
         );
-        let result = spread_tiberium(
-            &mut s.sim,
-            &s.rules,
-            registry(),
-            coords[0],
-            true,
-            None,
-            crate::sim::world::FrameEffects::default(),
-        )
-        .unwrap();
+        let result =
+            spread_tiberium(&mut s.sim, &s.rules, registry(), coords[0], true, None).unwrap();
         let succeeded = result.is_some();
         assert_eq!(
             json!(u8::from(succeeded)),
@@ -429,14 +422,8 @@ fn same_frame_ore_terrain_ai_publishes_the_path_view_before_return() {
         .find(|(_, object)| object.cell() == (16, 16))
         .map(|(&id, _)| id)
         .unwrap();
-    crate::sim::terrain_spawn::tick_terrain_object_ai(
-        &mut s.sim,
-        tree,
-        &s.rules,
-        Some(&registry),
-        crate::sim::world::FrameEffects::default(),
-    )
-    .unwrap();
+    crate::sim::terrain_spawn::tick_terrain_object_ai(&mut s.sim, tree, &s.rules, Some(&registry))
+        .unwrap();
     let (x, y, _) = s
         .sim
         .overlay_grid
@@ -472,9 +459,9 @@ fn tibtre_spawned_ore_grows_is_harvested_and_reaches_refinery_credits() {
     let corpus = corpus();
     let stock = &corpus["retail_inputs"]["rows"][0];
     let (mut s, _) = fixture(&json!({"seed":4}), stock);
-    s.sim.ore_growth_config = OreGrowthConfig::disabled();
+    *s.sim.ore_growth_config = OreGrowthConfig::disabled();
     let frame = |s: &mut Scene| {
-        let path = s.sim.path_grid_snapshot();
+        let path = path_grid_snapshot(&s.sim.path_grid);
         assert!(
             s.sim
                 .advance_tick(&[], Some(&s.rules), path.as_deref(), Some(registry()), 67)
@@ -513,7 +500,7 @@ fn tibtre_spawned_ore_grows_is_harvested_and_reaches_refinery_credits() {
     );
     // A queued cell reaches the existing global growth driver; the stock
     // Growth=2200 timer must expire without seeding replacement ore.
-    s.sim.ore_growth_config = OreGrowthConfig::for_test(true, false, true);
+    *s.sim.ore_growth_config = OreGrowthConfig::for_test(true, false, true);
     for _ in 0..1600 {
         frame(&mut s);
         if s.sim
@@ -537,7 +524,7 @@ fn tibtre_spawned_ore_grows_is_harvested_and_reaches_refinery_credits() {
             > 3,
         "spawned ore grows from its actual retained queue"
     );
-    s.sim.ore_growth_config = OreGrowthConfig::disabled();
+    *s.sim.ore_growth_config = OreGrowthConfig::disabled();
     let before = s
         .sim
         .overlay_grid
@@ -545,17 +532,21 @@ fn tibtre_spawned_ore_grows_is_harvested_and_reaches_refinery_credits() {
         .unwrap()
         .cell(at.0, at.1)
         .overlay_data;
-    assert!(s.sim.apply_command_with_overlays(
-        "Americans",
-        &Command::clicked_mission(
-            s.miner,
-            crate::sim::mission::MissionType::Harvest,
-            crate::sim::combat::TargetKind::Cell(at.0, at.1)
-        ),
-        &s.rules,
-        Some(registry()),
-        crate::sim::world::FrameEffects::default()
-    ));
+    assert!(
+        (s.sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Americans",
+            &Command::clicked_mission(
+                s.miner,
+                crate::sim::mission::MissionType::Harvest,
+                crate::sim::combat::TargetKind::Cell(at.0, at.1)
+            ),
+            &s.rules,
+            Some(registry()),
+            &mut crate::sim::world::FrameEffects::default()
+        ))
+        .is_ok()
+    );
     for _ in 0..1600 {
         frame(&mut s);
         if !s
@@ -597,17 +588,21 @@ fn tibtre_spawned_ore_grows_is_harvested_and_reaches_refinery_credits() {
     );
     let owner = s.sim.interner.get("Americans").unwrap();
     let balance = s.sim.houses[&owner].economy().credits();
-    assert!(s.sim.apply_command_with_overlays(
-        "Americans",
-        &Command::clicked_mission(
-            s.miner,
-            crate::sim::mission::MissionType::Enter,
-            crate::sim::combat::TargetKind::Entity(s.refinery)
-        ),
-        &s.rules,
-        Some(registry()),
-        crate::sim::world::FrameEffects::default()
-    ));
+    assert!(
+        (s.sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Americans",
+            &Command::clicked_mission(
+                s.miner,
+                crate::sim::mission::MissionType::Enter,
+                crate::sim::combat::TargetKind::Entity(s.refinery)
+            ),
+            &s.rules,
+            Some(registry()),
+            &mut crate::sim::world::FrameEffects::default()
+        ))
+        .is_ok()
+    );
     for _ in 0..1800 {
         frame(&mut s);
         if s.sim.houses[&owner].economy().credits() > balance {
@@ -627,10 +622,10 @@ fn tibtre_active_stage_survives_snapshot_and_removal_clears_its_owner() {
     use crate::sim::snapshot::GameSnapshot;
     let corpus = corpus();
     let (mut s, coords) = fixture(&json!({"seed":4}), &corpus["retail_inputs"]["rows"][0]);
-    s.sim.ore_growth_config = OreGrowthConfig::disabled();
+    *s.sim.ore_growth_config = OreGrowthConfig::disabled();
     let at = coords[0];
     for _ in 0..2000 {
-        let path = s.sim.path_grid_snapshot();
+        let path = path_grid_snapshot(&s.sim.path_grid);
         s.sim
             .advance_tick(&[], Some(&s.rules), path.as_deref(), Some(registry()), 67);
         let a = &s.sim.terrain_objects.animations()[&s.sim.terrain_objects.cell_index()[&at]];
@@ -643,21 +638,28 @@ fn tibtre_active_stage_survives_snapshot_and_removal_clears_its_owner() {
     );
     // Save loading intentionally reseeds Scenario RNG; compare both
     // continuations under that existing owner policy.
-    s.sim.scenario_rng = SimRng::new(0);
+    *s.sim.scenario_rng = SimRng::new(0);
     let base_terrain = s.sim.resolved_terrain.as_ref().unwrap().clone();
     let bytes = GameSnapshot::save(&s.sim, 0, 0, "TIBTRE continuation", 0);
     let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
     restored.restore_after_snapshot_load().unwrap();
-    restored.rebuild_caches_after_load(
+    rebuild_caches_after_load(
+        &mut restored.interner,
+        &restored.terrain_objects,
+        &mut restored.resolved_terrain,
+        &restored.shared_cell_dummy,
+        &mut restored.bridge_explosions,
+        &mut restored.metallic_debris,
+        &mut restored.terrain_speed_config,
         base_terrain,
         crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
         &s.rules,
     );
     for _ in 0..40 {
-        let path = s.sim.path_grid_snapshot();
+        let path = path_grid_snapshot(&s.sim.path_grid);
         s.sim
             .advance_tick(&[], Some(&s.rules), path.as_deref(), Some(registry()), 67);
-        let path = restored.path_grid_snapshot();
+        let path = path_grid_snapshot(&restored.path_grid);
         restored.advance_tick(&[], Some(&s.rules), path.as_deref(), Some(registry()), 67);
         assert_eq!(
             s.sim.terrain_objects.animations(),
@@ -679,7 +681,7 @@ fn tibtre_active_stage_survives_snapshot_and_removal_clears_its_owner() {
     }
     let id = s.sim.terrain_objects.cell_index()[&at];
     s.sim
-        .uninit_with_context(id, super::UninitContext::new(&s.rules, Some(registry())));
+        .uninit_with_context(id, super::UninitContext::new(&s.rules));
     assert!(!s.sim.terrain_objects.animations().contains_key(&id));
     assert!(!s.sim.terrain_objects.spawning_cells().contains(&at));
 }
@@ -693,7 +695,7 @@ fn forced_terrain_enqueue_rebuild_uses_live_scenario_flags_through_advance_tick(
         &json!({"seed":1, "stage":[10,0,0,0,1]}),
         &corpus["retail_inputs"]["rows"][0],
     );
-    s.sim.ore_growth_config = OreGrowthConfig::disabled();
+    *s.sim.ore_growth_config = OreGrowthConfig::disabled();
     let grid = s.sim.overlay_grid.as_mut().unwrap();
     grid.place_overlay(10, 10, registry().id_for_name("TIB01").unwrap(), 2);
     // Prepared drained-heap prestate models a valid long-running append array.
@@ -707,8 +709,8 @@ fn forced_terrain_enqueue_rebuild_uses_live_scenario_flags_through_advance_tick(
     ]);
     saved["native_tiberium"]["classes"][0]["growth"]["heap"]["slots"] = json!([]);
     saved["native_tiberium"]["classes"][0]["growth_bitmap"] = json!([[10, 10]]);
-    s.sim.ore_growth_state = serde_json::from_value(saved).unwrap();
-    let path = s.sim.path_grid_snapshot();
+    *s.sim.ore_growth_state = serde_json::from_value(saved).unwrap();
+    let path = path_grid_snapshot(&s.sim.path_grid);
     s.sim
         .advance_tick(&[], Some(&s.rules), path.as_deref(), Some(registry()), 67);
     let saved = serde_json::to_value(&s.sim.ore_growth_state).unwrap();

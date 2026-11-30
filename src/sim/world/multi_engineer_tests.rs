@@ -53,10 +53,9 @@ fn enter(sim: &mut Simulation, rules: &RuleSet, building: u64) -> bool {
         },
         rules,
         None,
-        FrameEffects::default(),
     );
     let result = sim
-        .infantry_per_cell_building_entry(engineer, rules, None, FrameEffects::default())
+        .infantry_per_cell_building_entry(engineer, rules, None, &mut FrameEffects::default())
         .unwrap();
     assert!(result.return_before_foot);
     sim.substrate

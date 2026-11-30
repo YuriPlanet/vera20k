@@ -12,16 +12,29 @@ pub(crate) struct PresentationAtlasJob {
 }
 
 impl PreparedManifest {
+    pub(crate) fn has_picture_batches(&self) -> bool {
+        self.sprite_work
+            .as_ref()
+            .is_some_and(sprite_atlas::PreparedSpriteAtlas::has_picture_batches)
+    }
+
     /// Saved-game preparation retains its synchronous transaction. The same
     /// derived inputs and atlas owners also serve the yielding fresh-load path.
-    pub(crate) fn finish(self, gpu: &GpuContext, batch: &BatchRenderer) -> PresentationManifest {
-        PresentationManifest {
+    /// A sprite atlas the map's data cannot build fails the load.
+    pub(crate) fn finish(
+        self,
+        gpu: &GpuContext,
+        batch: &BatchRenderer,
+    ) -> anyhow::Result<PresentationManifest> {
+        let sprite_atlas = match self.sprite_work {
+            Some(work) => work.finish(&gpu.device, &gpu.queue, batch)?,
+            None => None,
+        };
+        Ok(PresentationManifest {
             unit_atlas: self.unit_atlas,
-            sprite_atlas: self
-                .sprite_work
-                .and_then(|work| work.finish(&gpu.device, &gpu.queue, batch)),
+            sprite_atlas,
             palette_set: self.palette_set,
-        }
+        })
     }
 
     pub(crate) fn start_loading(
@@ -48,10 +61,11 @@ impl PresentationAtlasJob {
     pub(crate) fn poll(
         &mut self,
         gpu: &GpuContext,
+        batch: &BatchRenderer,
         presentation: &mut crate::app::loading::init::PresentationLoadAssets,
     ) -> anyhow::Result<bool> {
         if let Some(sprite) = &mut self.sprite
-            && let Poll::Ready(atlas) = sprite.poll(&gpu.device, &gpu.queue)?
+            && let Poll::Ready(atlas) = sprite.poll(&gpu.device, &gpu.queue, batch)?
         {
             presentation.sprite_atlas = atlas;
             self.sprite = None;

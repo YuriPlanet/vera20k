@@ -5,7 +5,7 @@
 //! sends the local commands. Simulation owns the OutList and DoList
 //! (`sim::command_queue`).
 
-use std::num::NonZeroU32;
+use std::num::{NonZeroU8, NonZeroU32};
 
 use crate::sim::game_options::GAME_SPEED_90_TPS;
 
@@ -45,8 +45,8 @@ pub struct WolIpxTiming {
 pub struct WolStartTiming {
     /// MaxAhead `0xA8B550`.
     pub max_ahead: i32,
-    /// FrameSendRate `0xA8B554`.
-    pub frame_send_rate: i32,
+    /// FrameSendRate `0xA8B554`: 10 or 5.
+    pub frame_send_rate: NonZeroU8,
     /// PreCalcMaxAhead `0xA8B56C`.
     pub precalc_max_ahead: i32,
     /// PreCalcFrameRate `0xA8B570`.
@@ -84,9 +84,9 @@ pub fn wol_start_timing(
     let (max_ahead, owner_frame_rate) = speed_frame_budget(game_speed);
     let frame_send_rate =
         if matches!(game_speed, 0 | 1) || game_speed == i32::from(GAME_SPEED_90_TPS) {
-            10
+            const { NonZeroU8::new(10).unwrap() }
         } else {
-            5
+            const { NonZeroU8::new(5).unwrap() }
         };
     let ping = pings.into_iter().fold(0, i32::max);
     let mut timing = WolStartTiming {
@@ -148,10 +148,12 @@ fn speed_frame_budget(game_speed: i32) -> (i32, i32) {
 /// The launch speed whose PreCalcFrameRate row is `frames_per_second`: the
 /// inverse of [`speed_frame_budget`] over selectable speeds. The VERA
 /// lobby signs this rate into relay ordering certificates
-/// (docs/lobby-protocol.md, retail rows plus VERA's 90-tick preset).
+/// (docs/lobby-protocol.md, retail rows plus VERA's 90-tick preset), and the
+/// relay admits only `vera20k_relay_protocol::FRAME_RATES`.
 pub fn game_speed_for_frame_rate(frames_per_second: u16) -> Option<i32> {
-    (0..=i32::from(crate::sim::game_options::IN_GAME_OPTIONS_MAX_SPEED))
-        .chain([i32::from(GAME_SPEED_90_TPS)])
+    (0..=u8::MAX)
+        .filter(|&speed| crate::sim::game_options::is_selectable_game_speed(speed))
+        .map(i32::from)
         .find(|&speed| speed_frame_budget(speed).1 == i32::from(frames_per_second))
 }
 
@@ -241,6 +243,7 @@ mod tests {
         FRAMEINFO_EVENT_OPCODE, FrameInfo, FrameInfoCompareGate, MultiplayerChecksumHistory,
         SemanticEventHeader,
     };
+    use crate::sim::game_options::is_selectable_game_speed;
     use crate::sim::intern::InternedId;
 
     #[test]
@@ -264,16 +267,14 @@ mod tests {
             assert_eq!(
                 result,
                 case["max_ahead"].as_u64().unwrap() as i32,
-                "{} {}",
-                case["name"],
-                case["role"]
+                "{}",
+                case["name"]
             );
             assert_eq!(
-                reads,
-                case["calls"].as_array().unwrap().len(),
-                "{} {}",
-                case["name"],
-                case["role"]
+                reads as u64,
+                case["reads"].as_u64().unwrap(),
+                "{}",
+                case["name"]
             );
         }
     }
@@ -314,27 +315,37 @@ mod tests {
         let speed = i32::from(super::GAME_SPEED_90_TPS);
         let timing = super::wol_start_timing(speed, [0; 2], true);
         assert_eq!(timing.precalc_frame_rate, 90);
-        assert_eq!(timing.frame_send_rate, 10);
+        assert_eq!(timing.frame_send_rate.get(), 10);
         assert_eq!((timing.max_ahead, timing.precalc_max_ahead), (60, 60));
-        assert_eq!(super::game_speed_for_frame_rate(90), Some(speed));
-        assert_eq!(super::game_speed_for_frame_rate(60), Some(0));
-        assert_eq!(super::game_speed_for_frame_rate(45), Some(1));
         assert_eq!(super::speed_frame_budget(7), (10, 10));
+    }
+
+    /// The lobby signs the host speed's rate into the ordering certificate,
+    /// and the relay admits only `FRAME_RATES`: each selectable speed has its
+    /// own admitted rate, and each admitted rate names a speed.
+    #[test]
+    fn selectable_speeds_run_at_exactly_the_rates_the_relay_certifies() {
+        let mut rates = Vec::new();
+        for speed in (0..=u8::MAX).filter(|&speed| is_selectable_game_speed(speed)) {
+            let rate = u16::try_from(super::speed_frame_budget(i32::from(speed)).1).unwrap();
+            assert_eq!(
+                super::game_speed_for_frame_rate(rate),
+                Some(i32::from(speed))
+            );
+            rates.push(rate);
+        }
+        rates.sort_unstable_by(|a, b| b.cmp(a));
+        assert_eq!(rates, vera20k_relay_protocol::FRAME_RATES);
     }
 
     #[test]
     fn wol_start_timing_matches_original_start_game_now_block() {
         let corpus = crate::test_fixture::json("tools/storage_oracle/wol_shell.json");
         let cases = corpus["timing"].as_array().unwrap();
+        assert!(!cases.is_empty());
         let int = |value: &serde_json::Value| i32::try_from(value.as_i64().unwrap()).unwrap();
-        let mut checked = 0;
         for case in cases {
             let name = case["name"].as_str().unwrap();
-            // The command-line debug byte 0xA8E2C8 is dormant; its controls
-            // only document the native +20/x2 branch.
-            if case["debug"].as_bool().unwrap() {
-                continue;
-            }
             let pings: Vec<i32> = case["pings"].as_array().unwrap().iter().map(int).collect();
             let result = super::wol_start_timing(
                 int(&case["game_speed"]),
@@ -351,7 +362,10 @@ mod tests {
                 });
             let expected = super::WolStartTiming {
                 max_ahead: int(&case["max_ahead"]),
-                frame_send_rate: int(&case["frame_send_rate"]),
+                frame_send_rate: NonZeroU8::new(
+                    u8::try_from(case["frame_send_rate"].as_u64().unwrap()).unwrap(),
+                )
+                .unwrap(),
                 precalc_max_ahead: int(&case["precalc_max_ahead"]),
                 precalc_frame_rate: int(&case["precalc_frame_rate"]),
                 max_max_ahead: int(&case["max_max_ahead"]),
@@ -359,9 +373,7 @@ mod tests {
                 set_timing,
             };
             assert_eq!(result, expected, "{name}");
-            checked += 1;
         }
-        assert_eq!(checked, cases.len() - 3, "three dormant debug controls");
     }
 
     #[test]

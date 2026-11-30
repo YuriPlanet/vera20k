@@ -5,32 +5,42 @@
 //! state 3 returns a one-tick delay. States 4..9 run through the receiver
 //! (`combat::aircraft_release`), in the same dispatch.
 use super::{FrameEffects, Simulation};
-use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::attack_mission;
 use crate::sim::combat::TargetKind;
 use crate::sim::combat::{combat_weapon, fire_coord};
 use crate::sim::components::NavTargetRef;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::aircraft_fire_location::aircraft_find_fire_location;
+use crate::sim::world::aircraft_fire_location::fire_location_center;
 use crate::sim::world::edge_cell::Edge;
+use crate::sim::world::fly_orders::aircraft_edge_cell;
+use crate::sim::world::fly_orders::aircraft_house_waypoint_edge;
+use crate::sim::world::sim_house_ownership::owner_is_human;
+
+///418006..418030: raw Target presence chooses1/10, preserving pending ammo.
+/// The caller already cleared readiness. Search belongs to the next visit.
+/// Each visit returns Mission+0xBC and the frames it returns.
+pub(crate) fn aircraft_begin_attack(
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    id: u64,
+) -> (u8, i32) {
+    let present = crate::sim::combat::target_present(
+        entities
+            .get(id)
+            .expect("aircraft dispatch")
+            .attack_target
+            .target(),
+        entities,
+        terrain_objects,
+    );
+    (if present { 1 } else { 10 }, 1)
+}
 
 impl Simulation {
-    ///418006..418030: raw Target presence chooses1/10, preserving pending ammo.
-    /// The caller already cleared readiness. Search belongs to the next visit.
-    /// Each visit returns Mission+0xBC and the frames it returns.
-    pub(crate) fn aircraft_begin_attack(&self, id: u64) -> (u8, i32) {
-        let present = crate::sim::combat::target_present(
-            self.substrate
-                .entities
-                .get(id)
-                .expect("aircraft dispatch")
-                .attack_target
-                .target(),
-            self,
-        );
-        (if present { 1 } else { 10 }, 1)
-    }
-
     ///418031..41809C, after enter_attack_state consumes pending ammo/clears
     /// readiness. A refused void destination setter can retain the OLD NavCom;
     /// neither FindFireLocation's result nor Fly MoveTo's adapter bool decides
@@ -39,17 +49,37 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &RuleSet,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) -> (u8, i32) {
         let entity = self.substrate.entities.get(id).expect("aircraft dispatch");
         let target = entity
             .attack_target
             .target()
-            .filter(|&target| crate::sim::combat::target_present(Some(target), self))
+            .filter(|&target| {
+                crate::sim::combat::target_present(
+                    Some(target),
+                    &self.substrate.entities,
+                    &self.terrain_objects,
+                )
+            })
             .map(NavTargetRef::from);
         let ammo = entity.ammo().map_or(-1, |a| a.current());
         let state = if target.is_some() && ammo != 0 {
-            let destination = self.aircraft_find_fire_location(id, target, rules);
+            let destination = aircraft_find_fire_location(
+                self.playfield_bounds(),
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &mut self.scenario_rng,
+                &self.fog,
+                self.resolved_terrain.as_ref(),
+                id,
+                target,
+                rules,
+            );
             self.assign_aircraft_destination(id, destination, rules, effects);
             if self
                 .substrate
@@ -86,7 +116,7 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &RuleSet,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) -> (u8, i32) {
         (self.advance_aircraft_approach(id, rules, effects), 1)
     }
@@ -95,18 +125,20 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &RuleSet,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) -> u8 {
         let entity = self
             .substrate
             .entities
             .get(id)
             .expect("aircraft approach owner");
-        let Some(target) = entity
-            .attack_target
-            .target()
-            .filter(|&target| crate::sim::combat::target_present(Some(target), self))
-        else {
+        let Some(target) = entity.attack_target.target().filter(|&target| {
+            crate::sim::combat::target_present(
+                Some(target),
+                &self.substrate.entities,
+                &self.terrain_objects,
+            )
+        }) else {
             return 10;
         };
         if entity.ammo().is_some_and(|a| a.current() == 0) {
@@ -120,9 +152,15 @@ impl Simulation {
             let weapon = combat_weapon::primary_for_tier(object, entity.veterancy.rank())
                 .and_then(|name| rules.weapon(name))
                 .expect("strafe classifier's weapon");
-            let distance =
-                crate::sim::combat::object_distance_to(entity.stable_id(), &target, self)
-                    .expect("live aircraft Target");
+            let distance = crate::sim::combat::object_distance_to(
+                entity.stable_id(),
+                &target,
+                &self.substrate.entities,
+                &self.terrain_objects,
+                &self.projectiles,
+                self.resolved_terrain.as_ref(),
+            )
+            .expect("live aircraft Target");
             if distance < weapon.range_leptons {
                 return 4;
             }
@@ -145,30 +183,48 @@ impl Simulation {
         let distance = crate::sim::combat::object_distance_to(
             entity.stable_id(),
             &TargetKind::from(nav),
-            self,
+            &self.substrate.entities,
+            &self.terrain_objects,
+            &self.projectiles,
+            self.resolved_terrain.as_ref(),
         )
         .expect("live aircraft NavCom");
         let facing = if distance < 512 {
-            crate::sim::movement::turret::facing_toward_target(entity, &target, self)
-                .expect("live approach Target")
+            crate::sim::movement::turret::facing_toward_target(
+                entity,
+                &target,
+                &self.substrate.entities,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+            )
+            .expect("live approach Target")
         } else {
             let object = self.interner.object_type(entity.type_ref(), rules).unwrap();
             let snap = crate::sim::combat::build_attacker_snapshot(entity, target, None);
             let origin = fire_coord::fire_coordinate(
-                self,
+                &self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
                 rules,
                 &fire_coord::FireSource::from(&snap),
                 object,
                 0,
-                entity.weapon_burst.index() as u8,
+                entity.seldom.weapon_burst.index() as u8,
                 crate::rules::flh::Flh::default(),
             )
             .coord;
             //4181F6..41828E: Nav+48 and GetFLH(weapon0, additive zero XYZ).
             // Reuse the muzzle owner, including its documented tilt residual.
-            let destination = self
-                .fire_location_center(nav)
-                .expect("live approach NavCom");
+            let destination = fire_location_center(
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                nav,
+            )
+            .expect("live approach NavCom");
             crate::util::direction_tables::facing16_between(
                 [origin.x, origin.y],
                 [destination.x, destination.y],
@@ -194,15 +250,18 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) -> (u8, i32) {
         let entity = self.substrate.entities.get(id).expect("aircraft dispatch");
         let facts = attack_mission::ExitFacts {
             ammo: entity.ammo().map_or(-1, |a| a.current()),
-            target: crate::sim::combat::target_present(entity.attack_target.target(), self),
+            target: crate::sim::combat::target_present(
+                entity.attack_target.target(),
+                &self.substrate.entities,
+                &self.terrain_objects,
+            ),
             leaves_map: entity.is_mission_only(),
-            human: self.owner_is_human(entity.owner()),
+            human: owner_is_human(&self.session, &self.houses, entity.owner()),
             airstrike: entity.airstrike_link().is_some(),
         };
         let visit = attack_mission::exit_visit(
@@ -211,8 +270,7 @@ impl Simulation {
                 sim: self,
                 id,
                 rules,
-                registry,
-                effects,
+                effects: effects.reborrow(),
             },
         );
         if let Some(latch) = visit.latch
@@ -230,25 +288,33 @@ struct WorldExit<'a> {
     sim: &'a mut Simulation,
     id: u64,
     rules: &'a RuleSet,
-    registry: Option<&'a OverlayTypeRegistry>,
     effects: FrameEffects<'a>,
 }
 
 impl attack_mission::ExitHost for WorldExit<'_> {
     fn clear_target(&mut self) {
         self.sim
-            .assign_target_represented(self.id, None, self.rules, None, FrameEffects::default())
+            .assign_target_represented(self.id, None, self.rules, &mut FrameEffects::default())
             .expect("aircraft dispatch");
     }
 
     fn assign_edge_destination(&mut self) {
-        let edge = Edge::own_edge(self.sim.aircraft_house_waypoint_edge(self.id));
-        if let Some((rx, ry)) = self.sim.aircraft_edge_cell(edge) {
+        let edge = Edge::own_edge(aircraft_house_waypoint_edge(
+            &self.sim.substrate.entities,
+            &self.sim.houses,
+            self.id,
+        ));
+        if let Some((rx, ry)) = aircraft_edge_cell(
+            self.sim.playfield_bounds(),
+            &mut self.sim.scenario_rng,
+            self.sim.resolved_terrain.as_ref(),
+            edge,
+        ) {
             self.sim.assign_aircraft_destination(
                 self.id,
                 Some(NavTargetRef::cell(rx, ry)),
                 self.rules,
-                self.effects,
+                &mut self.effects,
             );
         }
     }
@@ -268,8 +334,7 @@ impl attack_mission::ExitHost for WorldExit<'_> {
             self.sim,
             self.id,
             self.rules,
-            self.registry,
-            self.effects,
+            &mut self.effects,
         );
     }
 }

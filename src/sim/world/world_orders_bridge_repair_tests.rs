@@ -19,6 +19,10 @@ use crate::sim::combat::Health;
 use crate::sim::command::Command;
 use crate::sim::components::NavTargetRef;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::world::command_schedule::take_due_commands;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::command_schedule::take_frame_commands_for_test;
+use crate::sim::world::sim_construction::resolve_type_handles;
 
 /// Minimal 20x20 synthetic terrain for command admission and C4 fallback
 /// controls. Live ordinary repair uses the shared resident entry fixture.
@@ -47,10 +51,10 @@ fn bridge_repair_test_rules() -> RuleSet {
 fn build_sim() -> (Simulation, RuleSet) {
     let mut sim = Simulation::new();
     let rules = bridge_repair_test_rules();
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let terrain = dummy_resolved_terrain();
-    sim.overlay_grid = Some(OverlayGrid::new(terrain.width(), terrain.height()));
-    sim.resolved_terrain = Some(terrain);
+    *sim.overlay_grid = Some(OverlayGrid::new(terrain.width(), terrain.height()));
+    *sim.resolved_terrain = Some(terrain);
     (sim, rules)
 }
 
@@ -78,7 +82,7 @@ fn build_ordinary_c4_sim(
             .unwrap()
             .place_overlay(17, y, overlay, 0);
     }
-    sim.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
+    *sim.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
         sim.resolved_terrain.as_ref().unwrap(),
         true,
         300,
@@ -169,7 +173,7 @@ fn seed_destroyed_bridge(sim: &mut Simulation) {
     for &(rx, ry) in BRIDGE_CELLS {
         overlays.cell_mut_for_test(rx, ry).overlay_id = Some(0xE7);
     }
-    sim.bridge_state = Some(BridgeRuntimeState::default());
+    *sim.bridge_state = Some(BridgeRuntimeState::default());
 }
 
 /// Make `cell` the fallback's ramp: a concrete BridgeMiddle1 tile at sub-tile
@@ -197,7 +201,7 @@ fn fallback_anchor_state(sim: &Simulation) -> u8 {
 }
 
 fn seed_hut_fallback_bridgehead_layout(sim: &mut Simulation) {
-    sim.bridge_state = Some(BridgeRuntimeState::default());
+    *sim.bridge_state = Some(BridgeRuntimeState::default());
     let terrain = sim
         .resolved_terrain
         .as_mut()
@@ -227,7 +231,8 @@ fn seed_hut_fallback_bridgehead_layout(sim: &mut Simulation) {
 
 fn seed_terminal_overlay_with_fallback_trap(sim: &mut Simulation, overlay_byte: u8) {
     seed_hut_fallback_bridgehead_layout(sim);
-    sim.overlay_cell_mut_for_test(10, 10).overlay_id = Some(overlay_byte);
+    overlay_cell_mut_for_test(sim.resolved_terrain.as_ref(), &mut sim.overlay_grid, 10, 10)
+        .overlay_id = Some(overlay_byte);
 }
 
 fn seed_hut_fallback_without_starter(sim: &mut Simulation) {
@@ -242,7 +247,7 @@ fn seed_hut_fallback_without_starter(sim: &mut Simulation) {
 }
 
 fn step(sim: &mut Simulation, rules: &RuleSet) -> TickResult {
-    let due = sim.take_due_commands();
+    let due = take_due_commands(&sim.session, &mut sim.pending_commands);
     sim.advance_tick(&due, Some(rules), None, None, 67)
 }
 
@@ -251,7 +256,7 @@ fn step_with_overlay_registry(
     rules: &RuleSet,
     registry: &crate::rules::overlay_types::OverlayTypeRegistry,
 ) -> TickResult {
-    let due = sim.take_due_commands();
+    let due = take_due_commands(&sim.session, &mut sim.pending_commands);
     sim.advance_tick(&due, Some(rules), None, Some(registry), 67)
 }
 
@@ -369,7 +374,8 @@ fn ordinary_friendly_repair_uses_capture_event_without_hut_exception() {
         );
         assert_eq!(sim.state_hash(), before, "object-action query is read-only");
         assert!(
-            sim.apply_command_with_overlays(
+            (sim.apply_command_with_overlays(
+                crate::sim::command::CommandSender::Player(None),
                 "Americans",
                 &Command::CaptureBuilding {
                     engineer_id: engineer,
@@ -377,8 +383,9 @@ fn ordinary_friendly_repair_uses_capture_event_without_hut_exception() {
                 },
                 &rules,
                 Some(&registry),
-                crate::sim::world::FrameEffects::default(),
-            ),
+                &mut crate::sim::world::FrameEffects::default(),
+            ))
+            .is_ok(),
             "target_owner={target_owner}"
         );
         let actor = sim.substrate.entities.get(engineer).unwrap();
@@ -445,7 +452,13 @@ fn queued_hut_capture_survives_repair_before_event_execution() {
             },
         ));
         for &(rx, ry) in BRIDGE_CELLS {
-            sim.overlay_cell_mut_for_test(rx, ry).overlay_id = Some(0xD4);
+            overlay_cell_mut_for_test(
+                sim.resolved_terrain.as_ref(),
+                &mut sim.overlay_grid,
+                rx,
+                ry,
+            )
+            .overlay_id = Some(0xD4);
         }
         assert!(!super::bridge_orchestrator::bridge_hut_can_repair(
             &sim,
@@ -453,7 +466,16 @@ fn queued_hut_capture_survives_repair_before_event_execution() {
         ));
         // Exercise the delayed receiver without an intervening world AI pass.
         // Production frame ingress deliberately leaves tail commands queued.
-        let due = sim.take_frame_commands_for_test();
+        let due = take_frame_commands_for_test(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &mut sim.pending_commands,
+            &mut sim.local_commands,
+            &sim.dispatch_reserved_slots,
+            &mut sim.frame_command_admissions,
+            *sim.replaying_recorded_commands,
+        );
         assert_eq!(due.len(), 1);
         let rng_before = (
             sim.scenario_rng.logical_state(),
@@ -461,13 +483,15 @@ fn queued_hut_capture_survives_repair_before_event_execution() {
             sim.mapgen_rng.logical_state(),
         );
         assert!(
-            sim.apply_command_with_overlays(
+            (sim.apply_command_with_overlays(
+                crate::sim::command::CommandSender::Player(None),
                 "Americans",
                 &due[0].payload,
                 &rules,
                 Some(&registry),
-                crate::sim::world::FrameEffects::default(),
-            ),
+                &mut crate::sim::world::FrameEffects::default(),
+            ))
+            .is_ok(),
             "relation={relation}"
         );
         let actor = sim.substrate.entities.get(engineer).unwrap();
@@ -606,13 +630,12 @@ fn c4_on_cabhut_collapses_bridge_and_hut_survives() {
 /// `seal`'s C4 charge on `target`, planted this frame.
 fn plant_c4(sim: &mut Simulation, rules: &RuleSet, target: u64, seal: u64) {
     let frame = sim.session.binary_frame() as i32;
-    sim.substrate
-        .entities
-        .get_mut(target)
-        .unwrap()
+    let entity = sim.substrate.entities.get_mut(target).unwrap();
+    let note = entity.note_names();
+    entity
         .building
         .pending_c4_detonation
-        .plant(frame, rules.c4_delay_frames(), seal);
+        .plant(frame, rules.c4_delay_frames(), seal, note);
 }
 
 /// C4 on a CABHUT with nothing for its bridge sweep to drop clears the charge
@@ -624,7 +647,7 @@ fn plant_c4(sim: &mut Simulation, rules: &RuleSet, target: u64, seal: u64) {
 fn c4_on_cabhut_without_a_collapsible_bridge_changes_nothing() {
     let cases: [(&str, &dyn Fn(&mut Simulation)); 4] = [
         ("no bridge", &|sim: &mut Simulation| {
-            sim.bridge_state = Some(BridgeRuntimeState::default());
+            *sim.bridge_state = Some(BridgeRuntimeState::default());
         }),
         (
             "anchor or direction flags alone",
@@ -815,7 +838,7 @@ fn assert_live_repair_strip(sim: &Simulation, engineer: u64, expected_overlay: u
 
 #[test]
 fn ordinary_engineer_repair_consumes_mapgen_only_and_preserves_overlay_metadata() {
-    let (mut sim, rules, registry, engineer) = live_repair_fixture();
+    let (mut sim, rules, _registry, engineer) = live_repair_fixture();
     let scenario_before = sim.scenario_rng.logical_state();
     let main_before = sim.main_rng.logical_state();
     let mut expected_mapgen = crate::sim::rng::SimRng::new(0);
@@ -825,9 +848,8 @@ fn ordinary_engineer_repair_consumes_mapgen_only_and_preserves_overlay_metadata(
         crate::sim::world::bridge_orchestrator::repair_from_engineer(
             &mut sim,
             &rules,
-            Some(&registry),
             engineer,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .expect("live repair must complete its Recalc and navigation callbacks")
     );
@@ -859,8 +881,8 @@ fn generated_map_bridge_repair_continues_post_rmg_mapgen_stream() {
     };
     let mut expected = crate::sim::rng::SimRng::from_mapgen_continuation(continuation());
     let expected_variant = expected.next_high_two_bits();
-    let (mut sim, rules, registry, engineer) = live_repair_fixture();
-    sim.mapgen_rng = crate::sim::rng::SimRng::from_mapgen_continuation(continuation());
+    let (mut sim, rules, _registry, engineer) = live_repair_fixture();
+    *sim.mapgen_rng = crate::sim::rng::SimRng::from_mapgen_continuation(continuation());
     let scenario_before = sim.scenario_rng.logical_state();
     let main_before = sim.main_rng.logical_state();
 
@@ -868,9 +890,8 @@ fn generated_map_bridge_repair_continues_post_rmg_mapgen_stream() {
         crate::sim::world::bridge_orchestrator::repair_from_engineer(
             &mut sim,
             &rules,
-            Some(&registry),
             engineer,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .expect("live repair must retain the installed MapGen continuation")
     );
@@ -885,7 +906,7 @@ fn generated_map_bridge_repair_continues_post_rmg_mapgen_stream() {
 fn two_identical_sims_repair_with_identical_hash_and_streams() {
     let (mut sim_a, rules_a, registry_a, engineer_a) = live_repair_fixture();
     let (mut sim_b, rules_b, registry_b, engineer_b) = live_repair_fixture();
-    for (sim, rules, registry, engineer) in [
+    for (sim, rules, _registry, engineer) in [
         (&mut sim_a, &rules_a, &registry_a, engineer_a),
         (&mut sim_b, &rules_b, &registry_b, engineer_b),
     ] {
@@ -893,9 +914,8 @@ fn two_identical_sims_repair_with_identical_hash_and_streams() {
             crate::sim::world::bridge_orchestrator::repair_from_engineer(
                 sim,
                 rules,
-                Some(registry),
                 engineer,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .expect("live repair must complete")
         );

@@ -14,8 +14,34 @@ directories (docs/spawn.md). Nothing here is used by ordinary play.
   `match/resume`; `start_confirmed`, `timing_confirmed`, `relay_renewed`).
   Grants and ordering certificates are signed by `relay_grant.mjs` in the
   lobby's format (docs/lobby-protocol.md): `VO1C`, or `VO2C` with
-  `--pacing on|off` (`run.sh`: `PACING=on|off`). Results go to `OUT/results.json`.
+  `--pacing on|off|continuous` (`run.sh`: `PACING=on|off|continuous`). Results go to `OUT/results.json`.
+* `SLOW=K` makes source K a slow PC. The spawn-only switches
+  `VERA20K_SPAWN_SLOW_DRAW_MS` and `VERA20K_SPAWN_SLOW_TICK_MS` (`run.sh`:
+  `SLOW_DRAW_MS`, `SLOW_TICK_MS`) add that many milliseconds to each drawn
+  picture and to each simulation tick throughout, the tick's inside its
+  reported cost. The switch `VERA20K_SPAWN_SLOW_PLAN` (`run.sh`:
+  `SLOW_PLAN`), which may be set as well (tick delays add up), is
+  `second:draw_ms:tick_ms[:unreported_ms]` points, comma separated, from the
+  match's start; that many milliseconds go on each frame pass (drawn or not,
+  so hidden windows pay it too) and each simulation tick (inside its
+  reported cost), and the optional last on each tick outside that cost (a
+  PC whose ticks look quick but run slowly, as 1e9fac21's did), linear
+  between points and held after the last. `0:0:20` is a PC whose
+  simulation is slow throughout; `0:0:0,300:0:3:12` one that slows as the
+  match grows. Catching up runs the same ticks, so it slows too.
+  `SPEED=0` plays at 60 frames a second. Each client's `External launch result`
+  line carries its `network_quality` (catch-up seconds, largest backlog,
+  slowdowns).
   `run.sh` takes `RELAY_PORT` and `SERVICE_PORT` when 5000 or 8787 is in use.
+* `run.sh relay` with `WATCHERS=N` also writes `OUT/w0..` (docs/spawn.md "Watching"): source 0's
+  file with a watch ticket and a watch token, which the mock answers on `/v1/events` with
+  `watch_renewed` and refuses everywhere else. The watchers start `WATCH_AFTER` seconds (default
+  0) after p0's match is on screen, and `run.sh` waits for them and prints their results too.
+  A watcher's log says `Relay spawn: … watch=true`, then `External launch: frame N` lines; the
+  mock logs each `watch renewal`.
+* `AI=N` adds N computer houses after the humans; in relay mode `PLAYERS=1 AI=N` is one person
+  against AI, and `ALONE=on` signs its certificate as a `VO2C` the relay orders alone, so the
+  match runs through the relay and can be watched (`WATCHERS=1`).
 * `run.sh` builds nothing; it starts the relay (relay mode) and the mock, then
   both clients, waits for both processes to exit, and prints each client's
   exit status and `spawn_result.json` (docs/spawn.md "Results"; exit status 0
@@ -32,11 +58,19 @@ directories (docs/spawn.md). Nothing here is used by ordinary play.
   ACT seconds into the match (source 1; the others ACT+BOUND). Logs:
   `OUT/pN/browser.log` (console), `OUT/pN/events.jsonl` (lifecycle events,
   whose `match-ended` carries `network_quality`), `OUT/gateway.log`. Exit
-  status 0 means every page ended its match and exited. A `--threads`
-  package is served cross-origin isolated and starts its worker pool;
+  status 0 means every page ended its match and exited. Pages are served
+  cross-origin isolated, since the engine reads the retail files through
+  shared memory; a `--threads` package also starts its worker pool;
   `SIM_THREAD=1|always`, or one value per source (`always,0`), turns on its
   pages' simulation worker (`set_simulation_thread`, docs/sim-thread.md
   "The browser"); it is off by default.
+* `BROWSERS=1` (browser mode) makes only those sources pages and starts the
+  others as desktop clients: a mixed room. The desktop build must match the
+  package's features (`--no-default-features --features wasm-net`, set with
+  `VERA20K_BIN`), or the relay refuses the start (`AgreementMismatch`).
+  `MOD=FOLDER` (any mode) copies a mod folder into every player's `Mods` and
+  plays it; pages import it (`import_mod_file`, `set_mod`). The pages'
+  summary goes to `OUT/browsers.log`.
 
 Clients never show a window: `run.sh` sets `VERA20K_SPAWN_HIDDEN_WINDOW=1`,
 which (for `-SPAWN` launches only) creates the window invisible, keeps the
@@ -46,6 +80,37 @@ activation policy (no Dock icon or menu bar). Never run these clients without
 it on a shared screen. `python3 -I tools/spawn/winwatch.py SECONDS`, run
 beside `run.sh`, samples the CoreGraphics on-screen window list for the client
 PIDs and prints any visible window.
+
+Two more test hooks time a match instead of testing its network, and are read
+by every `-SPAWN` launch, one human against computer houses included
+(`python -m tools.scale_bench client` uses both,
+[the scale benchmark](../../docs/scale-benchmark.md)):
+
+* `VERA20K_SPAWN_LEAVE_AT_FRAME=N` presses Leave once the match has reached
+  simulation frame N, then Continue on the score page, so the game ends by
+  itself after a set stretch of the match.
+* `VERA20K_SPAWN_FRAME_COST=N` counts, from simulation frame N on, what the
+  match costs the game's main thread, in that thread's own CPU time, so a wait
+  for the display or for a tick on the simulation thread costs nothing.
+  `spawn_result.json` then carries `frame_cost`: `draw_ms` (the mean drawn
+  picture, with `draw_p50_ms` and `draw_p99_ms`), `service_ms` (the match
+  service of one simulation frame: the finished tick's tail and the frame and
+  world copy the next tick leaves for drawing, without any tick it ran
+  itself), `frame_ms` (their sum: one picture of one simulation frame),
+  `tick_ms` and `tick_p99_ms` (a simulation frame's own wall time, on
+  whichever thread ran it), the counts `pictures`, `ticks` and `lent_ticks`
+  (ticks run on the simulation thread), and the frames it spans
+  (`first_frame`, `last_frame`).
+  It also reports `present_p99_ms` between battlefield hand-offs
+  and `intermediate_pictures` showing interpolated unit movement. The latter includes
+  `jumpjet_pictures` and `fly_pictures` for voxel aircraft or vehicles, and
+  `infantry_pictures` for hand-offs with a submitted infantry sprite origin strictly
+  between its endpoints. The same positional test counts `ship_pictures`,
+  `hover_pictures` and `shp_drive_pictures` for vessels, hover units and
+  SHP Drive vehicles. At native zoom those origins are whole pixels. `fewest_mobile` gives the lowest live mobile population
+  sampled every 100 logic frames. `buffered_voxels` counts unkeyed stable body draws
+  that use the native shared voxel depth. `atlas` reuses an existing colour
+  image, `gpu` paints the accepted stores, and `cpu` uses the software raster.
 
 The test hook `VERA20K_SPAWN_LEAVE_AFTER_SECONDS=N` presses the abort box's
 Leave N seconds after the match appears. It is read only by external
@@ -86,7 +151,7 @@ A launcher can copy `version`, `rules_digest` and `map.source_sha256` into
 index) and `selectable` (the menu offers it), so a launcher can offer a mod's
 countries as the game does.
 `rules_digest` is Battle's. A network launch plays each player's own Terrain Deformation
-and Superweapon Limit, which the digest covers. Without these keys, players whose
+and Superweapon Limit, which the digest covers, and never the Building Production Queue. Without these keys, players whose
 builds or rules differ still never play together: a relay launch ends at its start
 with `agreement_mismatch`, a direct one as the launcher notes below say.
 `[Settings] Ares=Auto|On|Off` replaces the player's [Ares setting](../../docs/ares.md#the-ares-setting)

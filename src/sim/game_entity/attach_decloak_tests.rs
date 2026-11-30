@@ -1,5 +1,7 @@
 //! ForceDecloak's common new/refresh tail calls the existing cloak owner.
 use crate::rules::ruleset::RuleSet;
+use crate::sim::game_entity::attach_effect::receiver::update_ares_attach_effects;
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::{cloak_disguise::CloakRuntime, projectile::ProjectileCoord, world::Simulation};
 
 fn scene() -> (Simulation, RuleSet, u64, u64) {
@@ -15,7 +17,7 @@ fn scene() -> (Simulation, RuleSet, u64, u64) {
     );
     let rules = RuleSet::from_ini(&ini).unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     let target = sim
         .spawn_object("VICTIM", "Russians", 10, 10, 0, &rules)
         .unwrap();
@@ -83,6 +85,7 @@ fn attached_force_decloak_new_hit_and_refresh_preserve_the_transition_clock() {
         sim.entities()
             .get(target)
             .unwrap()
+            .seldom
             .ares
             .attach_effects
             .entries
@@ -123,12 +126,39 @@ fn attached_force_decloak_reverses_cloaking_but_not_visible_or_flag_off_targets(
     let reversed = cloak(&sim, target);
     assert_eq!(reversed.state(), 3, "a refresh reaches the common tail too");
     for _ in 0..6 {
-        sim.update_ares_attach_effects(target, &rules);
+        update_ares_attach_effects(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            target,
+            &rules,
+        );
     }
     assert!(
         sim.entities()
             .get(target)
             .unwrap()
+            .seldom
             .ares
             .attach_effects
             .entries

@@ -33,7 +33,7 @@ fn scene(rules: &RuleSet) -> (Simulation, u64) {
     entity.lifecycle.set_in_limbo_for_test(false);
     entity.lifecycle.set_cell_marked_for_test(true);
     let shield = rules.shield_type("TestShield").expect("fixture type");
-    entity.shield = Some(ShieldState::new(
+    entity.seldom.shield = Some(ShieldState::new(
         "TestShield".to_owned(),
         shield.initial_strength(),
         shield.strength(),
@@ -55,7 +55,7 @@ fn hit(sim: &mut Simulation, rules: &RuleSet, damage: i32) {
             None,
             warhead,
         )],
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
 }
 
@@ -64,6 +64,7 @@ fn shield(sim: &Simulation) -> &ShieldState {
         .entities
         .get(1)
         .unwrap()
+        .seldom
         .shield
         .as_ref()
         .unwrap()
@@ -202,16 +203,31 @@ fn self_healing_restores_points_on_its_rate() {
         .entities
         .get_mut(1)
         .unwrap()
+        .seldom
         .shield
         .as_mut()
         .unwrap()
         .hp = 40;
     sim.session.set_binary_frame_for_test(0);
 
-    super::tick(&mut sim, 1, &rules);
+    super::tick(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.power_states,
+        sim.session.binary_frame(),
+        1,
+        &rules,
+    );
     assert_eq!(shield(&sim).hp(), 40, "the first visit starts the timer");
     sim.session.set_binary_frame_for_test(180);
-    super::tick(&mut sim, 1, &rules);
+    super::tick(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.power_states,
+        sim.session.binary_frame(),
+        1,
+        &rules,
+    );
     assert_eq!(shield(&sim).hp(), 65, "0.2 minutes = 180 frames adds 25");
 }
 
@@ -223,10 +239,24 @@ fn broken_shield_respawns_after_its_rate() {
     hit(&mut sim, &rules, 150);
     assert_eq!(shield(&sim).hp(), 0);
 
-    super::tick(&mut sim, 1, &rules);
+    super::tick(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.power_states,
+        sim.session.binary_frame(),
+        1,
+        &rules,
+    );
     assert_eq!(shield(&sim).hp(), 0, "the respawn timer is still running");
     sim.session.set_binary_frame_for_test(90);
-    super::tick(&mut sim, 1, &rules);
+    super::tick(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.power_states,
+        sim.session.binary_frame(),
+        1,
+        &rules,
+    );
     assert_eq!(
         shield(&sim).hp(),
         50,
@@ -234,17 +264,14 @@ fn broken_shield_respawns_after_its_rate() {
     );
 }
 
-/// TemporalClass::Update's Phobos hook calls `ShieldClass::AI_Temporal`;
-/// the frozen leaf then skips Techno AI (`UnitClass::AI @ 0x736204`).
-#[test]
-fn temporal_freeze_preserves_recovery_time_until_the_object_resumes() {
+fn temporal_shield_scene() -> (RuleSet, Simulation, u64, u64) {
     let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
         "[VehicleTypes]\n0=TEST\n1=WARPER\n\
-         [Warheads]\n0=WH\n\
+         [Warheads]\n0=WH\n1=WarpWH\n\
          [TEST]\nStrength=200\nArmor=heavy\nShieldType=TestShield\n\
          [WARPER]\nStrength=100\nPrimary=Beam\n\
-         [Beam]\nDamage=1\nWarhead=WH\n\
-         [WH]\nTemporal=yes\n{VERSES}\n\
+         [Beam]\nDamage=1\nWarhead=WarpWH\n\
+         [WarpWH]\nTemporal=yes\n{VERSES}\n[WH]\n{VERSES}\n\
          [ShieldTypes]\n0=TestShield\n\
          [TestShield]\nStrength=100\nSelfHealing=0.25\nSelfHealing.Rate=0.1\nRespawn=0.5\nRespawn.Rate=0.1\n"
     ))).unwrap();
@@ -255,11 +282,20 @@ fn temporal_freeze_preserves_recovery_time_until_the_object_resumes() {
     let warper = sim
         .spawn_object("WARPER", "Neutral", 11, 10, 0, &rules)
         .unwrap();
+    (rules, sim, target, warper)
+}
+
+/// TemporalClass::Update's Phobos hook calls `ShieldClass::AI_Temporal`;
+/// the frozen leaf then skips Techno AI (`UnitClass::AI @ 0x736204`).
+#[test]
+fn temporal_freeze_preserves_recovery_time_until_the_object_resumes() {
+    let (rules, mut sim, target, warper) = temporal_shield_scene();
     let points = |sim: &Simulation| {
         sim.substrate
             .entities
             .get(target)
             .unwrap()
+            .seldom
             .shield
             .as_ref()
             .unwrap()
@@ -269,17 +305,31 @@ fn temporal_freeze_preserves_recovery_time_until_the_object_resumes() {
         .entities
         .get_mut(target)
         .unwrap()
+        .seldom
         .shield
         .as_mut()
         .unwrap()
         .hp = 40;
-    super::tick(&mut sim, target, &rules);
+    super::tick(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.power_states,
+        sim.session.binary_frame(),
+        target,
+        &rules,
+    );
     sim.session.set_binary_frame_for_test(30);
-    sim.temporal_initiate_warp(warper, Some(target), &rules, None, FrameEffects::default());
+    sim.temporal_initiate_warp(
+        warper,
+        Some(target),
+        &rules,
+        None,
+        &mut FrameEffects::default(),
+    );
     assert!(sim.substrate.entities.get(target).unwrap().ai_frozen());
-    sim.object_ai_visit_one(target, Some(&rules), ObjectAiCtx::default());
+    sim.object_ai_visit_one(target, Some(&rules), &mut ObjectAiCtx::default());
     sim.session.set_binary_frame_for_test(300);
-    sim.object_ai_visit_one(target, Some(&rules), ObjectAiCtx::default());
+    sim.object_ai_visit_one(target, Some(&rules), &mut ObjectAiCtx::default());
     assert_eq!(
         points(&sim),
         40,
@@ -292,13 +342,96 @@ fn temporal_freeze_preserves_recovery_time_until_the_object_resumes() {
         warper,
         rules.ares_form(),
     );
-    sim.object_ai_visit_one(target, Some(&rules), ObjectAiCtx::default());
+    sim.object_ai_visit_one(target, Some(&rules), &mut ObjectAiCtx::default());
     sim.session.set_binary_frame_for_test(359);
-    super::tick(&mut sim, target, &rules);
+    super::tick(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.power_states,
+        sim.session.binary_frame(),
+        target,
+        &rules,
+    );
     assert_eq!(points(&sim), 40, "the saved recovery time has not elapsed");
     sim.session.set_binary_frame_for_test(360);
-    super::tick(&mut sim, target, &rules);
+    super::tick(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.power_states,
+        sim.session.binary_frame(),
+        target,
+        &rules,
+    );
     assert_eq!(points(&sim), 65, "recovery resumes at the saved deadline");
+}
+
+#[test]
+fn thawed_target_resumes_shield_recovery_under_a_living_erase_head() {
+    let (rules, mut sim, target, warper) = temporal_shield_scene();
+    hit(&mut sim, &rules, 60);
+    super::tick(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.power_states,
+        sim.session.binary_frame(),
+        target,
+        &rules,
+    );
+    sim.session.set_binary_frame_for_test(30);
+    sim.temporal_initiate_warp(
+        warper,
+        Some(target),
+        &rules,
+        None,
+        &mut FrameEffects::default(),
+    );
+    sim.object_ai_visit_one(target, Some(&rules), &mut ObjectAiCtx::default());
+    assert!(shield(&sim).temporal);
+
+    sim.session.set_binary_frame_for_test(300);
+    sim.substrate
+        .entities
+        .get_mut(target)
+        .unwrap()
+        .set_warped_out(false);
+    sim.object_ai_visit_one(target, Some(&rules), &mut ObjectAiCtx::default());
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(target)
+            .unwrap()
+            .temporal
+            .chain_head(),
+        Some(warper)
+    );
+    assert!(!shield(&sim).temporal);
+    sim.session.set_binary_frame_for_test(360);
+    sim.object_ai_visit_one(target, Some(&rules), &mut ObjectAiCtx::default());
+    assert_eq!(shield(&sim).hp(), 65);
+}
+
+#[test]
+fn splash_damage_uses_the_shield_temporal_flag_between_object_visits() {
+    let (rules, mut sim, target, warper) = temporal_shield_scene();
+    sim.temporal_initiate_warp(
+        warper,
+        Some(target),
+        &rules,
+        None,
+        &mut FrameEffects::default(),
+    );
+    hit(&mut sim, &rules, 20); // Warp just began; AI_Temporal has not run yet.
+    assert_eq!((health(&sim), shield(&sim).hp()), (200, 80));
+    sim.object_ai_visit_one(target, Some(&rules), &mut ObjectAiCtx::default());
+    Simulation::temporal_let_go(
+        &mut sim.substrate,
+        &mut sim.houses,
+        &mut sim.power_states,
+        warper,
+        rules.ares_form(),
+    );
+    hit(&mut sim, &rules, 20); // The ordinary Shield AI has not cleared its flag.
+    assert_eq!((health(&sim), shield(&sim).hp()), (180, 80));
 }
 
 #[test]
@@ -309,16 +442,31 @@ fn chronosphere_launch_latch_suppresses_due_recovery_before_warp_out() {
         .entities
         .get_mut(1)
         .unwrap()
+        .seldom
         .shield
         .as_mut()
         .unwrap()
         .hp = 40;
-    super::tick(&mut sim, 1, &rules);
+    super::tick(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.power_states,
+        sim.session.binary_frame(),
+        1,
+        &rules,
+    );
     sim.session.set_binary_frame_for_test(90);
     arm_chrono_warp(&mut sim);
     assert!(sim.substrate.entities.get(1).unwrap().chrono_warp_latch());
     assert!(!sim.substrate.entities.get(1).unwrap().is_warped_out());
-    super::tick(&mut sim, 1, &rules);
+    super::tick(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.power_states,
+        sim.session.binary_frame(),
+        1,
+        &rules,
+    );
     assert_eq!(shield(&sim).hp(), 40, "IsImmobilized gates the due heal");
 }
 
@@ -332,35 +480,55 @@ fn chronosphere_skips_recovery_but_keeps_the_original_countdown() {
         .entities
         .get_mut(1)
         .unwrap()
+        .seldom
         .shield
         .as_mut()
         .unwrap()
         .hp = 40;
-    super::tick(&mut sim, 1, &rules);
+    super::tick(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.power_states,
+        sim.session.binary_frame(),
+        1,
+        &rules,
+    );
     sim.session.set_binary_frame_for_test(30);
     arm_chrono_warp(&mut sim);
-    sim.process_chrono_warp(1, &rules, ObjectAiCtx::default())
+    sim.process_chrono_warp(1, &rules, &mut ObjectAiCtx::default())
         .unwrap();
     assert!(sim.substrate.entities.get(1).unwrap().is_warped_out());
-    super::tick(&mut sim, 1, &rules);
+    super::tick(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.power_states,
+        sim.session.binary_frame(),
+        1,
+        &rules,
+    );
     sim.session.set_binary_frame_for_test(90);
-    super::tick(&mut sim, 1, &rules);
+    super::tick(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.power_states,
+        sim.session.binary_frame(),
+        1,
+        &rules,
+    );
     assert_eq!(shield(&sim).hp(), 40, "a frozen leaf cannot heal yet");
     // State 2 (0x7198DA..0x7198EE) clears the latch and warp-out byte,
     // keeping WarpingIn set: normal Shield AI may now run.
-    sim.substrate
-        .entities
-        .get_mut(1)
-        .unwrap()
-        .locomotor
-        .as_mut()
-        .unwrap()
-        .teleport_runtime_mut()
-        .unwrap()
-        .chrono_mut()
-        .unwrap()
-        .set_bytes(false, false, true);
-    super::tick(&mut sim, 1, &rules);
+    let mut ctx = ObjectAiCtx::default();
+    sim.process_chrono_warp(1, &rules, &mut ctx).unwrap(); // state 1 timer expires
+    sim.process_chrono_warp(1, &rules, &mut ctx).unwrap(); // state 2 clears +270
+    super::tick(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.power_states,
+        sim.session.binary_frame(),
+        1,
+        &rules,
+    );
     assert_eq!(shield(&sim).hp(), 65, "the pre-warp deadline remains due");
 }
 
@@ -374,7 +542,7 @@ fn construction_binds_the_shield_type() {
     let shield = sim
         .entities()
         .get(id)
-        .and_then(|entity| entity.shield.as_ref())
+        .and_then(|entity| entity.seldom.shield.as_ref())
         .expect("ShieldType= allocated the shield");
     assert_eq!(shield.hp(), 100);
 }
@@ -387,6 +555,7 @@ fn an_offline_shield_absorbs_nothing() {
         .entities
         .get_mut(1)
         .unwrap()
+        .seldom
         .shield
         .as_mut()
         .unwrap()
@@ -417,7 +586,18 @@ fn ignore_defenses_skips_the_shield_stage() {
         target.phobos_armor_multiplier(),
     );
     assert!(
-        pre_receive_damage(&mut sim, &rules, &event, input, &divisors).is_none(),
+        pre_receive_damage(
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            &rules,
+            &event,
+            input,
+            &divisors
+        )
+        .is_none(),
         "the installed hook sits inside `if (!IgnoreDefenses)`"
     );
     assert_eq!(shield(&sim).hp(), 100);
@@ -427,7 +607,7 @@ fn ignore_defenses_skips_the_shield_stage() {
 fn control_hit_reaches_health_without_a_shield() {
     let rules = rules("", "");
     let (mut sim, _) = scene(&rules);
-    sim.substrate.entities.get_mut(1).unwrap().shield = None;
+    sim.substrate.entities.get_mut(1).unwrap().seldom.shield = None;
     hit(&mut sim, &rules, 40);
     assert_eq!(health(&sim), 160);
 }
@@ -449,8 +629,18 @@ fn pre_stage_absorbs_before_the_receiver() {
         &sim.houses,
         target.phobos_armor_multiplier(),
     );
-    let receipt = pre_receive_damage(&mut sim, &rules, &event, input, &divisors)
-        .expect("a shield owns the hit");
+    let receipt = pre_receive_damage(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        &rules,
+        &event,
+        input,
+        &divisors,
+    )
+    .expect("a shield owns the hit");
     assert_eq!(receipt.remaining, 0);
     assert_eq!(shield(&sim).hp(), 60);
 }
@@ -494,36 +684,46 @@ fn a_warhead_that_cannot_target_the_owners_house_skips_absorption() {
     let enemy = sim.interner.intern("Other");
     let warhead = rules.warhead("WH").unwrap();
 
-    assert!(!can_target_house(warhead, Some(owner), owner, &sim));
-    assert!(can_target_house(warhead, Some(enemy), owner, &sim));
+    assert!(!can_target_house(
+        warhead,
+        Some(owner),
+        owner,
+        &sim.interner,
+        &sim.house_alliances,
+        &sim.houses
+    ));
+    assert!(can_target_house(
+        warhead,
+        Some(enemy),
+        owner,
+        &sim.interner,
+        &sim.house_alliances,
+        &sim.houses
+    ));
 }
 
-/// The wave lookahead reads the surviving damage without consuming the
-/// shield; the commit path then absorbs the hit exactly once.
 #[test]
-fn the_wave_preview_reports_the_surviving_damage_without_consuming_the_shield() {
+fn the_dispatched_receiver_returns_the_damage_left_by_the_shield() {
+    use crate::sim::combat::{combat_aoe::AreaDamageReceiver, world_receiver};
     let rules = rules("", "");
     let (mut sim, _) = scene(&rules);
-    let warhead_ref = sim.interner.intern("WH");
-    let event = EntityDamageEvent::area(1, 40, 0, RAD_NO_ATTACKER, None, warhead_ref);
-
-    assert_eq!(preview_receive_damage(&sim, &rules, &event, 40), Some(0));
-    assert_eq!(shield(&sim).hp(), 100, "the preview wrote no state");
-
-    let target = sim.substrate.entities.get(1).unwrap();
-    let target_type = sim.interner.object_type(target.type_ref(), &rules);
-    let divisors = crate::sim::combat::receiver_divisors(
-        target,
-        target_type,
+    let warhead = sim.interner.intern("WH");
+    let event = EntityDamageEvent::area(1, 40, 0, RAD_NO_ATTACKER, None, warhead);
+    let (_, packet) = world_receiver::commit_receiver(
+        &mut sim,
+        &mut world_receiver::ReceiverRun::default(),
+        AreaDamageReceiver::Entity(event),
         &rules,
-        &sim.interner,
-        &sim.houses,
-        target.phobos_armor_multiplier(),
+        None,
+        &mut Vec::new(),
     );
-    let receipt =
-        pre_receive_damage(&mut sim, &rules, &event, 40, &divisors).expect("a shield owns the hit");
-    assert_eq!(receipt.remaining, 0);
-    assert_eq!(shield(&sim).hp(), 60);
+    assert_eq!(packet, 0);
+    assert_eq!(health(&sim), 200);
+    assert_eq!(
+        shield(&sim).hp(),
+        60,
+        "one receiver absorbed the 40-point hit once"
+    );
 }
 
 /// `IsBrokenAndNonRespawning` gates the shield bar: a broken shield with no
@@ -586,16 +786,37 @@ fn absorbed_psychedelic_damage_restarts_both_combat_delays() {
         7,
     );
     sim.session.set_binary_frame_for_test(40);
-    super::tick(&mut sim, 1, &rules);
+    super::tick(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.power_states,
+        sim.session.binary_frame(),
+        1,
+        &rules,
+    );
     sim.session.set_binary_frame_for_test(129);
-    super::tick(&mut sim, 1, &rules);
+    super::tick(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.power_states,
+        sim.session.binary_frame(),
+        1,
+        &rules,
+    );
     assert_eq!(
         shield(&sim).hp(),
         40,
         "the restarted healing rate is not due"
     );
     sim.session.set_binary_frame_for_test(130);
-    super::tick(&mut sim, 1, &rules);
+    super::tick(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.power_states,
+        sim.session.binary_frame(),
+        1,
+        &rules,
+    );
     assert_eq!(shield(&sim).hp(), 65);
 }
 

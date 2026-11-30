@@ -10,6 +10,13 @@ use crate::rules::sound_ini::SoundRegistry;
 use crate::sim::combat::Health;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::terrain_object::TerrainObjectState;
+use crate::sim::trigger_runtime::classify_map_triggers;
+use crate::sim::trigger_runtime::initialize_trigger_definitions;
+use crate::sim::world::sim_map_services::looping_sound_owner_coord;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
+use crate::sim::world::sim_state_access::install_session_mode;
+use crate::sim::world::sim_state_access::install_waypoints;
+use crate::sim::world::sim_state_access::rng_state;
 
 fn sounds() -> SoundRegistry {
     SoundRegistry::from_ini(&IniFile::from_str(
@@ -36,20 +43,29 @@ fn sim_with_actions(count: usize, action: &str) -> (Simulation, crate::map::map_
     );
     let map = crate::map::map_file::MapFile::from_bytes(text.as_bytes()).unwrap();
     let mut sim = Simulation::new();
-    sim.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
+    *sim.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
         32,
         32,
         crate::map::resolved_terrain::test_clear_cell,
     ));
     sim.session.install_waypoints(&map.waypoints);
-    sim.initialize_trigger_definitions(
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
         &map,
         &crate::rules::team_ai_ini::TeamAiIniRegistry::default(),
         None,
         Some(&sounds()),
         None,
     );
-    sim.classify_map_triggers(crate::rules::ruleset::RuleSet::empty_for_test());
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        crate::rules::ruleset::RuleSet::empty_for_test(),
+    );
     (sim, map)
 }
 
@@ -57,7 +73,7 @@ fn poll(sim: &mut Simulation) {
     sim.advance_triggers(
         crate::rules::ruleset::RuleSet::empty_for_test(),
         None,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
 }
 
@@ -98,7 +114,7 @@ fn event_8_springs_on_the_first_logic_poll_and_plays_action_99_at_the_waypoint()
     assert!(matches!(
         sim.sound_events.as_slice(),
         [SimSoundEvent::VocAtCoord { sound_id, coordinate, flags: 1 }]
-            if sound_id == "TestAmbient" && *coordinate == WAYPOINT_COORD
+            if sound_id.resolve(None) == Some("TestAmbient") && *coordinate == WAYPOINT_COORD
     ));
     // Repeat 0: the Tag is gone, so later polls play nothing.
     sim.sound_events.clear_for_test();
@@ -123,20 +139,32 @@ fn action_99_gives_the_waypoint_building_its_custom_sound_for_object_ai_to_play(
     sim.object_ai_sounds(
         40,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     let world = Simulation::movement_sound_world(sim.substrate.entities.get(40).unwrap());
     assert!(matches!(
         sim.sound_events.as_slice(),
         [SimSoundEvent::AnimationStarted { anim_id, sound_id, world: at }]
-            if *anim_id == custom_sound_owner(40) && sound_id == "TestAmbient" && *at == world
+            if *anim_id == custom_sound_owner(40) && sound_id.resolve(None) == Some("TestAmbient") && *at == world
     ));
     // PlayAt on each visit drives the handle; no 750D40 owner coordinate.
     assert_eq!(
-        sim.object_sound_owner_alive(custom_sound_owner(40)),
+        object_sound_owner_alive(
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            custom_sound_owner(40)
+        ),
         Some(true)
     );
-    assert_eq!(sim.looping_sound_owner_coord(custom_sound_owner(40)), None);
+    assert_eq!(
+        looping_sound_owner_coord(
+            &sim.substrate.entities,
+            &sim.substrate.anims,
+            sim.resolved_terrain.as_ref(),
+            custom_sound_owner(40)
+        ),
+        None
+    );
 
     // ObjectClass::AI skips both handles while the object is in Limbo, and
     // Limbo detaches the custom handle but keeps +0x64.
@@ -150,12 +178,16 @@ fn action_99_gives_the_waypoint_building_its_custom_sound_for_object_ai_to_play(
     sim.object_ai_sounds(
         40,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     assert!(sim.sound_events.is_empty());
     assert!(sim.object_custom_sounds.contains_key(&40));
     assert_eq!(
-        sim.object_sound_owner_alive(custom_sound_owner(40)),
+        object_sound_owner_alive(
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            custom_sound_owner(40)
+        ),
         Some(false)
     );
 }
@@ -202,13 +234,13 @@ fn action_99_takes_the_cell_terrain_without_a_building_and_its_uninit_detaches()
     sim.object_ai_sounds(
         41,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     assert!(matches!(
         sim.sound_events.as_slice(),
         [SimSoundEvent::AnimationStarted { anim_id, sound_id, world }]
             if *anim_id == custom_sound_owner(41)
-                && sound_id == "TestAmbient"
+                && sound_id.resolve(None) == Some("TestAmbient")
                 && (world.x, world.y, world.z) == (WAYPOINT_COORD.x, WAYPOINT_COORD.y, 0)
     ));
 
@@ -226,13 +258,19 @@ fn action_116_clears_the_first_building_instead_of_terrain_or_coordinate_request
     let (mut sim, _) = sim_with_trigger("116,0,0,0,0,0,0,B");
     insert_tree(&mut sim, 41, (5, 6));
     insert_structure(&mut sim, 40, "CAWASH18", (5, 6));
-    sim.set_custom_sound(
+    set_custom_sound(
+        &mut sim.substrate.entities,
+        &mut sim.sound_events,
+        &mut sim.object_custom_sounds,
         40,
         Some(&crate::rules::sound_ini::SoundReference::Name(
             "TestAmbient".into(),
         )),
     );
-    sim.set_custom_sound(
+    set_custom_sound(
+        &mut sim.substrate.entities,
+        &mut sim.sound_events,
+        &mut sim.object_custom_sounds,
         41,
         Some(&crate::rules::sound_ini::SoundReference::Name(
             "CowAmbient".into(),
@@ -255,13 +293,13 @@ fn action_116_clears_the_first_building_instead_of_terrain_or_coordinate_request
     sim.object_ai_sounds(
         40,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     assert!(sim.sound_events.is_empty());
     sim.object_ai_sounds(
         41,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     assert!(matches!(sim.sound_events.as_slice(),
         [SimSoundEvent::AnimationStarted { anim_id, .. }] if *anim_id == custom_sound_owner(41)));
@@ -270,14 +308,17 @@ fn action_116_clears_the_first_building_instead_of_terrain_or_coordinate_request
 #[test]
 fn action_116_without_an_object_preserves_full_waypoint_and_request_flags() {
     let (mut sim, _) = sim_with_trigger("116,0,0,0,0,0,0,B");
-    let before = sim.rng_state();
+    let before = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     poll(&mut sim);
     assert!(matches!(
         sim.sound_events.as_slice(),
         [SimSoundEvent::VocStopAtCoord { coordinate, flags: 1 }]
             if *coordinate == WAYPOINT_COORD
     ));
-    assert_eq!(sim.rng_state(), before);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        before
+    );
 }
 
 #[test]
@@ -310,20 +351,28 @@ fn a_type_ambient_sound_plays_every_visit_and_limbo_hard_stops_it() {
     let world = Simulation::movement_sound_world(sim.substrate.entities.get(50).unwrap());
     for _ in 0..2 {
         sim.sound_events.clear_for_test();
-        sim.object_ai_sounds(50, &rules, FrameEffects::default());
+        sim.object_ai_sounds(50, &rules, &mut FrameEffects::default());
         assert!(matches!(
             sim.sound_events.as_slice(),
             [SimSoundEvent::AnimationStarted { anim_id, sound_id, world: at }]
-                if *anim_id == ambient_sound_owner(50) && sound_id == "CowAmbient" && *at == world
+                if *anim_id == ambient_sound_owner(50) && sound_id.name_in(&rules) == "CowAmbient" && *at == world
         ));
     }
     // A type without AmbientSound plays nothing.
     insert_structure(&mut sim, 51, "CAWASH18", (8, 8));
     sim.sound_events.clear_for_test();
-    sim.object_ai_sounds(51, &rules, FrameEffects::default());
+    sim.object_ai_sounds(51, &rules, &mut FrameEffects::default());
     assert!(sim.sound_events.is_empty());
 
-    sim.object_sound_conceal(50, &rules);
+    object_sound_conceal(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &mut sim.sound_events,
+        &sim.object_custom_sounds,
+        50,
+        &rules,
+    );
     assert!(matches!(
         sim.sound_events.as_slice(),
         [SimSoundEvent::AnimationStopped { anim_id, stop_sound_id: None, .. }]
@@ -364,9 +413,9 @@ fn retail_terrain_ambient_reaches_logic_saved_load_and_lethal_cleanup() {
         .into_parts()
         .0;
     let mut sim = Simulation::new();
-    sim.playfield_bounds =
+    *sim.playfield_bounds =
         Some(crate::map::playfield::PlayfieldBounds::from_normalized_local_size(8, 0, 0, 8, 8));
-    sim.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
+    *sim.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(
         32,
         32,
         crate::map::resolved_terrain::test_clear_cell,
@@ -386,22 +435,36 @@ fn retail_terrain_ambient_reaches_logic_saved_load_and_lethal_cleanup() {
         sim.terrain_objects.get(id).unwrap(),
         sim.resolved_terrain.as_mut(),
     );
-    assert!(sim.rebuild_dynamic_navigation(&rules));
+    assert!(rebuild_dynamic_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        sim.resolved_terrain.as_ref(),
+        sim.bridge_state.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &rules
+    ));
     assert_eq!(sim.live_object_order_snapshot(), [id]);
-    sim.set_custom_sound(
+    set_custom_sound(
+        &mut sim.substrate.entities,
+        &mut sim.sound_events,
+        &mut sim.object_custom_sounds,
         id,
         Some(&crate::rules::sound_ini::SoundReference::Name(
             "CowAmbient".into(),
         )),
     );
-    sim.advance_live_object_pass(&rules, None, FrameEffects::default())
+    sim.advance_live_object_pass(&rules, None, &mut FrameEffects::default())
         .unwrap();
     let starts = |events: &[SimSoundEvent]| {
         assert!(matches!(events, [
             SimSoundEvent::AnimationStarted { anim_id: ambient, sound_id, world },
             SimSoundEvent::AnimationStarted { anim_id: custom, sound_id: custom_sound, .. },
-        ] if *ambient == ambient_sound_owner(id) && sound_id == "OreMineExtract"
-            && *custom == custom_sound_owner(id) && custom_sound == "CowAmbient"
+        ] if *ambient == ambient_sound_owner(id) && sound_id.name_in(&rules) == "OreMineExtract"
+            && *custom == custom_sound_owner(id) && custom_sound.name_in(&rules) == "CowAmbient"
             && (world.x, world.y, world.z) == (WAYPOINT_COORD.x, WAYPOINT_COORD.y, 0)));
     };
     starts(sim.sound_events.as_slice());
@@ -416,8 +479,19 @@ fn retail_terrain_ambient_reaches_logic_saved_load_and_lethal_cleanup() {
     let processed = crate::util::save_codec::deserialize(&saved).unwrap();
     let loaded_rules = owner.project_saved_scenario_rules(&processed).unwrap();
     // The app restores the resolved map separately from retained save state.
-    restored.resolved_terrain = sim.resolved_terrain.clone();
-    assert!(restored.rebuild_dynamic_navigation(&loaded_rules));
+    *restored.resolved_terrain = (*sim.resolved_terrain).clone();
+    assert!(rebuild_dynamic_navigation(
+        restored.playfield_bounds(),
+        &restored.substrate.entities,
+        &restored.interner,
+        &mut restored.zone_grid,
+        &mut restored.path_grid,
+        &mut restored.structure_navigation_cells,
+        restored.resolved_terrain.as_ref(),
+        restored.bridge_state.as_ref(),
+        restored.overlay_grid.as_ref(),
+        &loaded_rules
+    ));
     let zone_slots = |world: &Simulation| {
         let graph = world
             .zone_grid()
@@ -429,7 +503,7 @@ fn retail_terrain_ambient_reaches_logic_saved_load_and_lethal_cleanup() {
     let initial_slots = zone_slots(&sim);
     assert_eq!(zone_slots(&restored), initial_slots);
     restored
-        .advance_live_object_pass(&loaded_rules, None, FrameEffects::default())
+        .advance_live_object_pass(&loaded_rules, None, &mut FrameEffects::default())
         .unwrap();
     starts(restored.sound_events.as_slice());
     restored.sound_events.clear_for_test();
@@ -447,7 +521,13 @@ fn retail_terrain_ambient_reaches_logic_saved_load_and_lethal_cleanup() {
         stopped: std::cell::Cell<bool>,
     }
     impl crate::sim::world::SoundBoundary for StopBoundary {
-        fn consume(&self, sim: &Simulation, _: &RuleSet, events: &[SimSoundEvent]) {
+        fn consume(
+            &mut self,
+            sim: crate::sim::world::ClientWorld<'_>,
+            _: &RuleSet,
+            events: &[SimSoundEvent],
+        ) {
+            let sim = sim.world_for_test();
             for event in events.iter().skip(self.delivered.get()) {
                 if matches!(event, SimSoundEvent::AnimationStopped { anim_id, .. }
                     if *anim_id == ambient_sound_owner(self.id))
@@ -472,12 +552,12 @@ fn retail_terrain_ambient_reaches_logic_saved_load_and_lethal_cleanup() {
         delivered: Default::default(),
         stopped: Default::default(),
     };
-    let direct = boundary();
+    let mut direct = boundary();
     assert!(
         sim.retire_non_entity_object(
             id,
-            crate::sim::world::UninitContext::with_rules(&rules)
-                .with_effects(FrameEffects::for_sound(&direct))
+            crate::sim::world::UninitContext::new(&rules)
+                .with_effects(&mut FrameEffects::for_sound(&mut direct))
         )
     );
     assert!(direct.stopped.get());
@@ -488,7 +568,7 @@ fn retail_terrain_ambient_reaches_logic_saved_load_and_lethal_cleanup() {
         "installed hierarchy must exercise local repair"
     );
     let warhead_ref = restored.intern("AP");
-    let lethal = boundary();
+    let mut lethal = boundary();
     restored.commit_noncombat_aoe_receivers(
         &loaded_rules,
         None,
@@ -504,7 +584,7 @@ fn retail_terrain_ambient_reaches_logic_saved_load_and_lethal_cleanup() {
                 near_center_ic_isolation_eligible: false,
             },
         )],
-        FrameEffects::for_sound(&lethal),
+        &mut FrameEffects::for_sound(&mut lethal),
     );
     assert!(lethal.stopped.get());
     stops(restored.sound_events.as_slice());
@@ -517,7 +597,7 @@ fn retail_terrain_ambient_reaches_logic_saved_load_and_lethal_cleanup() {
     assert!(restored.live_object_order_snapshot().is_empty());
     restored.sound_events.clear_for_test();
     restored
-        .advance_live_object_pass(&loaded_rules, None, FrameEffects::default())
+        .advance_live_object_pass(&loaded_rules, None, &mut FrameEffects::default())
         .unwrap();
     assert!(restored.sound_events.is_empty());
 }
@@ -751,7 +831,7 @@ fn waypoint_cue_random_sound_matches_original_selection_and_rng_without_terrain(
             assert!(sim.trigger_play_sound_at_random_waypoint(
                 reference.as_ref(),
                 crate::rules::ruleset::RuleSet::empty_for_test(),
-                FrameEffects::default()
+                &mut FrameEffects::default()
             ));
             assert_eq!(
                 crate::util::sha256::sha256_hex(sim.scenario_rng.native_state_hex().as_bytes()),
@@ -762,7 +842,7 @@ fn waypoint_cue_random_sound_matches_original_selection_and_rng_without_terrain(
             if sound.is_some() {
                 assert!(
                     matches!(sim.sound_events.as_slice(), [SimSoundEvent::VocAtCoord { sound_id, coordinate, flags:0 }]
-                    if sound_id=="TestAmbient" && [coordinate.x,coordinate.y,coordinate.z]==expected)
+                    if sound_id.resolve(None)==Some("TestAmbient") && [coordinate.x,coordinate.y,coordinate.z]==expected)
                 );
             } else {
                 assert!(
@@ -775,18 +855,39 @@ fn waypoint_cue_random_sound_matches_original_selection_and_rng_without_terrain(
 }
 
 #[test]
+fn random_waypoint_sound_can_select_the_last_extended_slot() {
+    let mut sim = Simulation::with_seed(0);
+    let ini = IniFile::from_str("[Waypoints]\n18277=17012\n");
+    install_waypoints(
+        &mut sim.session,
+        &crate::map::waypoints::parse_waypoints(&ini),
+    );
+    let sound = crate::rules::sound_ini::SoundReference::Name("TestAmbient".into());
+    assert!(sim.trigger_play_sound_at_random_waypoint(
+        Some(&sound),
+        crate::rules::ruleset::RuleSet::empty_for_test(),
+        &mut FrameEffects::default(),
+    ));
+    assert!(matches!(
+        sim.sound_events.as_slice(),
+        [SimSoundEvent::VocAtCoord { coordinate, .. }]
+            if (coordinate.x, coordinate.y, coordinate.z) == (3200, 4480, 0)
+    ));
+}
+
+#[test]
 fn waypoint_cue_sound_actions_share_literal_and_named_catalog_through_live_tags() {
     for kind in [19, 98, 99] {
         for (parameter, token) in [(0, "1"), (11, "1"), (7, "cowambient")] {
             let (mut sim, _) = sim_with_trigger(&format!("{kind},{parameter},{token},0,0,0,0,B"));
-            let rng = sim.rng_state();
+            let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
             poll(&mut sim);
             match kind {
                 19 => assert!(
-                    matches!(sim.sound_events.as_slice(),[SimSoundEvent::VocCentered {sound_id}] if sound_id=="CowAmbient")
+                    matches!(sim.sound_events.as_slice(),[SimSoundEvent::VocCentered {sound_id}] if sound_id.resolve(None)==Some("CowAmbient"))
                 ),
                 98 => assert!(
-                    matches!(sim.sound_events.as_slice(),[SimSoundEvent::VocAtCoord {sound_id,coordinate,flags:0}] if sound_id=="CowAmbient" && *coordinate==WAYPOINT_COORD)
+                    matches!(sim.sound_events.as_slice(),[SimSoundEvent::VocAtCoord {sound_id,coordinate,flags:0}] if sound_id.resolve(None)==Some("CowAmbient") && *coordinate==WAYPOINT_COORD)
                 ),
                 99 => {
                     // Parameter11 leaves +44 at its constructor slot0;
@@ -801,13 +902,13 @@ fn waypoint_cue_sound_actions_share_literal_and_named_catalog_through_live_tags(
                         WAYPOINT_COORD
                     };
                     assert!(
-                        matches!(sim.sound_events.as_slice(),[SimSoundEvent::VocAtCoord {sound_id,coordinate,flags:1}] if sound_id=="CowAmbient" && *coordinate==expected)
+                        matches!(sim.sound_events.as_slice(),[SimSoundEvent::VocAtCoord {sound_id,coordinate,flags:1}] if sound_id.resolve(None)==Some("CowAmbient") && *coordinate==expected)
                     );
                 }
                 _ => unreachable!(),
             }
             assert_eq!(
-                sim.rng_state(),
+                rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
                 rng,
                 "single-waypoint selection takes no RNG draw"
             );
@@ -844,15 +945,24 @@ fn network_named_audio_keeps_equal_worlds_with_missing_local_catalog_entries() {
     let actions = "99,7,TestAmbient,0,0,0,0,B,19,7,CowAmbient,0,0,0,0,A,21,6,Alert,0,0,0,0,A,20,8,Second,0,0,0,0,A,98,7,CowAmbient,0,0,0,0,A";
     let build = |sounds, eva, themes| {
         let (mut sim, map) = sim_with_actions(5, actions);
-        sim.install_session_mode(ScenarioGameMode::Lan);
-        sim.initialize_trigger_definitions(
+        install_session_mode(&mut sim.session, &mut sim.mapgen_rng, ScenarioGameMode::Lan);
+        initialize_trigger_definitions(
+            &sim.session,
+            &mut sim.trigger_runtime,
             &map,
             &Default::default(),
             Some(eva),
             Some(sounds),
             themes,
         );
-        sim.classify_map_triggers(crate::rules::ruleset::RuleSet::empty_for_test());
+        classify_map_triggers(
+            &sim.interner,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.houses,
+            &mut sim.trigger_runtime,
+            crate::rules::ruleset::RuleSet::empty_for_test(),
+        );
         insert_structure(&mut sim, 40, "MARKER", (5, 6));
         sim
     };
@@ -875,27 +985,36 @@ fn network_named_audio_keeps_equal_worlds_with_missing_local_catalog_entries() {
         right.object_custom_sounds.get(&40)
     );
     assert_eq!(
-        left.rng_state(),
-        right.rng_state(),
+        rng_state(&left.scenario_rng, &left.main_rng, &left.mapgen_rng),
+        rng_state(&right.scenario_rng, &right.main_rng, &right.mapgen_rng),
         "action 98 keeps its native draw"
     );
     let saved = crate::sim::snapshot::GameSnapshot::save(&right, 0, 0, "network audio", 0);
     let restored = crate::sim::snapshot::GameSnapshot::load(&saved)
         .unwrap()
         .sim;
-    assert_eq!(restored.object_custom_sounds, right.object_custom_sounds);
+    assert_eq!(*restored.object_custom_sounds, *right.object_custom_sounds);
 
     // The same catalog operand is gameplay state when SetTimer consumes it.
     let (_, timer_map) = sim_with_trigger("27,7,CowAmbient,0,0,0,0,A");
     for (sim, catalog) in [(&mut left, &full), (&mut right, &absent)] {
-        sim.initialize_trigger_definitions(
+        initialize_trigger_definitions(
+            &sim.session,
+            &mut sim.trigger_runtime,
             &timer_map,
             &Default::default(),
             None,
             Some(catalog),
             None,
         );
-        sim.classify_map_triggers(crate::rules::ruleset::RuleSet::empty_for_test());
+        classify_map_triggers(
+            &sim.interner,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.houses,
+            &mut sim.trigger_runtime,
+            crate::rules::ruleset::RuleSet::empty_for_test(),
+        );
     }
     assert_ne!(
         left.state_hash(),
@@ -917,9 +1036,24 @@ fn network_numeric_custom_sound_keeps_the_authored_slot_and_negative_clears_it()
     let second = SoundRegistry::default();
     let build = |sounds| {
         let (mut sim, map) = sim_with_trigger("99,0,1,0,0,0,0,B");
-        sim.install_session_mode(ScenarioGameMode::Lan);
-        sim.initialize_trigger_definitions(&map, &Default::default(), None, Some(sounds), None);
-        sim.classify_map_triggers(crate::rules::ruleset::RuleSet::empty_for_test());
+        install_session_mode(&mut sim.session, &mut sim.mapgen_rng, ScenarioGameMode::Lan);
+        initialize_trigger_definitions(
+            &sim.session,
+            &mut sim.trigger_runtime,
+            &map,
+            &Default::default(),
+            None,
+            Some(sounds),
+            None,
+        );
+        classify_map_triggers(
+            &sim.interner,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.houses,
+            &mut sim.trigger_runtime,
+            crate::rules::ruleset::RuleSet::empty_for_test(),
+        );
         insert_structure(&mut sim, 40, "MARKER", (5, 6));
         sim
     };
@@ -935,7 +1069,7 @@ fn network_numeric_custom_sound_keeps_the_authored_slot_and_negative_clears_it()
     right.object_ai_sounds(
         40,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     assert!(matches!(
         right.sound_events.as_slice().last(),
@@ -945,8 +1079,23 @@ fn network_numeric_custom_sound_keeps_the_authored_slot_and_negative_clears_it()
         })
     ));
     let (_, clear) = sim_with_trigger("99,0,-1,0,0,0,0,B");
-    right.initialize_trigger_definitions(&clear, &Default::default(), None, Some(&second), None);
-    right.classify_map_triggers(crate::rules::ruleset::RuleSet::empty_for_test());
+    initialize_trigger_definitions(
+        &right.session,
+        &mut right.trigger_runtime,
+        &clear,
+        &Default::default(),
+        None,
+        Some(&second),
+        None,
+    );
+    classify_map_triggers(
+        &right.interner,
+        &right.session,
+        &mut right.scenario_rng,
+        &mut right.houses,
+        &mut right.trigger_runtime,
+        crate::rules::ruleset::RuleSet::empty_for_test(),
+    );
     poll(&mut right);
     assert!(!right.object_custom_sounds.contains_key(&40));
 }

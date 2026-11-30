@@ -7,6 +7,7 @@ use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_targeting::{HouseMask, TargetMask};
 use crate::sim::superweapon::chronosphere_tests::{charge_chronosphere, click, step, world_with};
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 /// Retail rules with `patch` merged over RULESMD, the Chronosphere anims
@@ -285,7 +286,7 @@ fn ares_nuke_without_a_silo_drops_its_payload() {
         typ,
         cell,
         None,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
         false,
     ));
     let bullets: Vec<_> = sim.projectiles.iter().collect();
@@ -294,7 +295,7 @@ fn ares_nuke_without_a_silo_drops_its_payload() {
     assert_eq!(bullet.payload().base_damage, 77);
     assert_eq!(sim.interner.resolve(bullet.payload().warhead), "NUKE");
     assert_eq!(bullet.ares_nuke_sw(), Some(typ));
-    let deck = super::deck_coords(&sim, cell);
+    let deck = super::deck_coords(sim.resolved_terrain.as_ref(), cell);
     assert_eq!(
         [
             bullet.launch_origin().x,
@@ -321,7 +322,7 @@ fn ares_nuke_without_a_silo_drops_its_payload() {
     )));
     assert!(events.iter().any(|event| matches!(
         event,
-        SimSoundEvent::VocAtCoord { sound_id, .. } if sound_id == "DigCue"
+        SimSoundEvent::VocAtCoord { sound_id, .. } if sound_id.name_in(&rules) == "DigCue"
     )));
 }
 
@@ -335,7 +336,7 @@ fn ares_nuke_impact_follows_the_bullet_and_its_warhead() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let rules = nuke_rules("[NukeSpecial]\nLight.Enabled=no\n[Blast]\nVerses=100%\n");
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     let typ = sim.interner.intern("NukeSpecial");
     let ball = |sim: &mut Simulation, warhead: &str, nuke_sw| {
         let warhead = sim.interner.intern(warhead);
@@ -478,7 +479,7 @@ fn ares_dominator_captures_through_its_state_machine() {
             typ,
             cell,
             None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
             false,
         )
     };
@@ -488,7 +489,7 @@ fn ares_dominator_captures_through_its_state_machine() {
             sim,
             &rules,
             None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
     };
     tick(&mut sim);
@@ -505,7 +506,7 @@ fn ares_dominator_captures_through_its_state_machine() {
     assert_eq!(sim.psychic_dominator.status_number(), 3);
     let captured = sim.substrate.entities.get(tank).unwrap();
     assert_eq!(captured.owner(), americans);
-    assert!(!captured.mind_control.permanent());
+    assert!(!captured.seldom.mind_control.permanent());
     assert_eq!(
         sim.substrate.entities.get(immune).unwrap().owner(),
         russians
@@ -560,7 +561,7 @@ fn ares_mutator_spares_cyborgs_and_kills_natural_infantry() {
         typ,
         cell,
         None,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
         false,
     ));
     assert!(
@@ -814,7 +815,7 @@ fn ares_american_paradrop_sends_its_vehicles_in_one_plane() {
         panic!("one plane: {}", planes.len());
     };
     let cargo: Vec<_> = plane
-        .passenger_role
+        .passenger_role()
         .cargo()
         .unwrap()
         .passengers()

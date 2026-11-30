@@ -4,9 +4,11 @@ use super::lifecycle_tests::{insert_entity, install_common_raw_terrain};
 use super::{PlacementEvidence, RevealOutcome, RevealPosition, RevealRequest, Simulation};
 use crate::map::entities::EntityCategory;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+use crate::sim::movement::foot_navigation_coordinate;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::passenger::{PassengerCargo, PassengerRole};
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::world::sim_state_access::retain_process_state_for_load;
 use crate::util::fixed_math::SimFixed;
 
 fn vectors() -> Vec<serde_json::Value> {
@@ -91,11 +93,18 @@ fn fixture(row: &serde_json::Value) -> (Simulation, RuleSet) {
     if flag("loaded") {
         assert_eq!(sim.substrate.allocate_stable_id(), 2);
         insert_entity(&mut sim, 2, EntityCategory::Infantry);
-        sim.substrate.entities.get_mut(2).unwrap().passenger_role =
-            PassengerRole::inside_for_test(1, false);
+        sim.substrate
+            .entities
+            .get_mut(2)
+            .unwrap()
+            .set_passenger_role_for_test(PassengerRole::inside_for_test(1, false));
         let mut cargo = PassengerCargo::new(1, 0.0);
         cargo.board_forced_chain(&[(2, 1.0)]);
-        sim.substrate.entities.get_mut(1).unwrap().passenger_role = PassengerRole::transport(cargo);
+        sim.substrate
+            .entities
+            .get_mut(1)
+            .unwrap()
+            .set_passenger_role_for_test(PassengerRole::transport(cargo));
     }
     let entity = sim.substrate.entities.get_mut(1).unwrap();
     entity
@@ -135,7 +144,7 @@ fn healthy_native_height_vectors_reach_production_coordinates() {
             1,
             &rules,
             None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
         let entity = sim.substrate.entities.get(1).unwrap();
@@ -163,7 +172,9 @@ fn healthy_native_height_vectors_reach_production_coordinates() {
             row["input"]
         );
         assert_eq!(
-            sim.foot_navigation_coordinate(1).unwrap().z,
+            foot_navigation_coordinate(&sim.substrate.entities, sim.resolved_terrain.as_ref(), 1)
+                .unwrap()
+                .z,
             expected_z,
             "{}",
             row["input"]
@@ -186,12 +197,20 @@ fn fly_integer_target_flags_and_cargo_survive_save_and_continuation() {
             .find(|r| r["input"]["name"] == name)
             .unwrap();
         let (mut sim, rules) = fixture(&row);
-        let terrain = sim.resolved_terrain.clone();
-        sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+        let terrain = (*sim.resolved_terrain).clone();
+        *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
         let bytes = GameSnapshot::save(&sim, 0, 0, "Fly native height continuation", 0);
         let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-        restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
-        restored.resolved_terrain = terrain;
+        retain_process_state_for_load(
+            &mut restored.substrate.raw_cell_occupation,
+            &mut restored.session,
+            &mut restored.main_rng,
+            &mut restored.mapgen_rng,
+            &mut restored.resolved_terrain,
+            &mut restored.shared_cell_dummy,
+            crate::sim::world::SnapshotProcessState::Live(&sim),
+        );
+        *restored.resolved_terrain = terrain;
         restored.restore_after_snapshot_load().unwrap();
         assert_eq!(restored.state_hash(), sim.state_hash(), "{name}");
         assert_eq!(
@@ -222,7 +241,7 @@ fn fly_integer_target_flags_and_cargo_survive_save_and_continuation() {
                         1,
                         &rules,
                         None,
-                        crate::sim::world::FrameEffects::default(),
+                        &mut crate::sim::world::FrameEffects::default(),
                     )
                     .unwrap();
             }
@@ -370,7 +389,7 @@ fn landing_base_fixture(row: &serde_json::Value) -> (Simulation, RuleSet) {
         slots.remove(id);
     }
     let entity = sim.substrate.entities.get_mut(1).unwrap();
-    entity.radio_contacts = slots;
+    entity.seldom.radio_contacts = slots;
     entity.mission.apply_test_fixture(MissionTestFixture {
         current: MissionId::from_raw(input["current"].as_i64().unwrap_or(7) as i32),
         queued: MissionId::from_raw(input["queued"].as_i64().unwrap_or(-1) as i32),
@@ -398,7 +417,7 @@ fn landing_base_fixture(row: &serde_json::Value) -> (Simulation, RuleSet) {
     if input["missing_cell"].as_bool().unwrap_or(false) {
         let terrain = crate::map::resolved_terrain::ResolvedTerrainGrid::from_cells(0, 0, vec![]);
         terrain.shared_cell_dummy().stamp_coord(-7, -8);
-        sim.resolved_terrain = Some(terrain);
+        *sim.resolved_terrain = Some(terrain);
     }
     (sim, rules)
 }
@@ -501,12 +520,19 @@ fn carryall_landing_base_is_recomputed_from_saved_cargo_contacts_and_mission() {
                 })
                 .unwrap();
             let (mut sim, rules) = landing_base_fixture(row);
-            sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+            *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
             let bytes = GameSnapshot::save(&sim, 0, 0, "Carryall move continuation", 0);
             let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-            restored
-                .retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
-            restored.resolved_terrain = sim.resolved_terrain.clone();
+            retain_process_state_for_load(
+                &mut restored.substrate.raw_cell_occupation,
+                &mut restored.session,
+                &mut restored.main_rng,
+                &mut restored.mapgen_rng,
+                &mut restored.resolved_terrain,
+                &mut restored.shared_cell_dummy,
+                crate::sim::world::SnapshotProcessState::Live(&sim),
+            );
+            *restored.resolved_terrain = (*sim.resolved_terrain).clone();
             restored.restore_after_snapshot_load().unwrap();
             assert_eq!(restored.state_hash(), sim.state_hash());
             assert_native_move_takeoff(&mut sim, &rules, row);
@@ -700,11 +726,19 @@ fn fly_retained_destination_drives_subcell_arrival_after_save_and_restore() {
     entity.position.set_sub_x_for_test(SimFixed::from_num(135));
     entity.position.set_sub_y_for_test(SimFixed::from_num(139));
     sim.add_entity_occupancy(1);
-    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let bytes = GameSnapshot::save(&sim, 0, 0, "Fly retained destination", 0);
     let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-    restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
-    restored.resolved_terrain = sim.resolved_terrain.clone();
+    retain_process_state_for_load(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.session,
+        &mut restored.main_rng,
+        &mut restored.mapgen_rng,
+        &mut restored.resolved_terrain,
+        &mut restored.shared_cell_dummy,
+        crate::sim::world::SnapshotProcessState::Live(&sim),
+    );
+    *restored.resolved_terrain = (*sim.resolved_terrain).clone();
     restored.restore_after_snapshot_load().unwrap();
     assert_eq!(restored.state_hash(), sim.state_hash());
     for instance in [&mut sim, &mut restored] {
@@ -713,7 +747,7 @@ fn fly_retained_destination_drives_subcell_arrival_after_save_and_restore() {
                 1,
                 &rules,
                 None,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
         let entity = instance.substrate.entities.get(1).unwrap();
@@ -758,11 +792,19 @@ fn fly_destination_is_hashed_and_persisted_in_active_and_stashed_runtime() {
                 .unwrap();
             assert!(loco.begin_piggyback(LocomotorKind::Drive, 0));
         }
-        sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+        *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
         let bytes = GameSnapshot::save(&sim, 0, 0, "Fly active/stashed destination", 0);
         let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-        restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
-        restored.resolved_terrain = sim.resolved_terrain.clone();
+        retain_process_state_for_load(
+            &mut restored.substrate.raw_cell_occupation,
+            &mut restored.session,
+            &mut restored.main_rng,
+            &mut restored.mapgen_rng,
+            &mut restored.resolved_terrain,
+            &mut restored.shared_cell_dummy,
+            crate::sim::world::SnapshotProcessState::Live(&sim),
+        );
+        *restored.resolved_terrain = (*sim.resolved_terrain).clone();
         restored.restore_after_snapshot_load().unwrap();
         assert_eq!(restored.state_hash(), sim.state_hash());
         let loco = restored
@@ -928,8 +970,12 @@ fn fly_takeoff_phase_matches_native_display_reordering_and_gates() {
             None,
         );
         let rng = sim.scenario_rng.logical_state();
-        let admitted =
-            sim.complete_fly_phase(1, &rules, None, crate::sim::world::FrameEffects::default());
+        let admitted = sim.complete_fly_phase(
+            1,
+            &rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
         assert_eq!(
             admitted,
             !row["phase_calls"].as_array().unwrap().is_empty(),
@@ -1012,7 +1058,7 @@ fn fly_nonlandable_phase_matches_native_without_display_resubmission() {
             1,
             &rules,
             None,
-            crate::sim::world::FrameEffects::default()
+            &mut crate::sim::world::FrameEffects::default()
         ));
         assert_native_takeoff_result(&sim, &row);
         let entity = sim.substrate.entities.get(1).unwrap();
@@ -1074,7 +1120,7 @@ fn fly_nonlandable_production_tick_replaces_landing_target_and_restores() {
         1,
         &rules,
         None,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     )
     .unwrap();
     let entity = sim.substrate.entities.get(1).unwrap();
@@ -1089,8 +1135,16 @@ fn fly_nonlandable_production_tick_replaces_landing_target_and_restores() {
     assert_eq!(state.target_height(), 40000);
     let bytes = GameSnapshot::save(&sim, 0, 0, "Non-Landable Fly continuation", 0);
     let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-    restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
-    restored.resolved_terrain = sim.resolved_terrain.clone();
+    retain_process_state_for_load(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.session,
+        &mut restored.main_rng,
+        &mut restored.mapgen_rng,
+        &mut restored.resolved_terrain,
+        &mut restored.shared_cell_dummy,
+        crate::sim::world::SnapshotProcessState::Live(&sim),
+    );
+    *restored.resolved_terrain = (*sim.resolved_terrain).clone();
     restored.restore_after_snapshot_load().unwrap();
     assert_eq!(restored.state_hash(), sim.state_hash());
     for frame in 101..105 {
@@ -1101,7 +1155,7 @@ fn fly_nonlandable_production_tick_replaces_landing_target_and_restores() {
                     1,
                     &rules,
                     None,
-                    crate::sim::world::FrameEffects::default(),
+                    &mut crate::sim::world::FrameEffects::default(),
                 )
                 .unwrap();
             assert_eq!(
@@ -1142,7 +1196,7 @@ fn fly_phase_outer_health_power_and_life_gates_precede_nonlandable_override() {
             1,
             &rules,
             None,
-            crate::sim::world::FrameEffects::default()
+            &mut crate::sim::world::FrameEffects::default()
         ));
         assert_eq!(sim.state_hash(), before, "{gate}");
     }
@@ -1180,7 +1234,7 @@ fn fly_landing_state_hashes_and_restores_active_and_stashed_instances() {
                         .unwrap();
                     assert!(loco.begin_piggyback(LocomotorKind::Drive, 0));
                 }
-                instance.scenario_rng = crate::sim::rng::SimRng::new(0);
+                *instance.scenario_rng = crate::sim::rng::SimRng::new(0);
             }
             assert_ne!(
                 before.state_hash(),
@@ -1189,10 +1243,16 @@ fn fly_landing_state_hashes_and_restores_active_and_stashed_instances() {
             );
             let bytes = GameSnapshot::save(&changed, 0, 0, "Fly landing state", 0);
             let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-            restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(
-                &changed,
-            ));
-            restored.resolved_terrain = changed.resolved_terrain.clone();
+            retain_process_state_for_load(
+                &mut restored.substrate.raw_cell_occupation,
+                &mut restored.session,
+                &mut restored.main_rng,
+                &mut restored.mapgen_rng,
+                &mut restored.resolved_terrain,
+                &mut restored.shared_cell_dummy,
+                crate::sim::world::SnapshotProcessState::Live(&changed),
+            );
+            *restored.resolved_terrain = (*changed.resolved_terrain).clone();
             restored.restore_after_snapshot_load().unwrap();
             assert_eq!(
                 changed.state_hash(),
@@ -1274,7 +1334,7 @@ fn fly_production_process_resets_enter_mode_using_native_mission_precedence() {
             1,
             &rules,
             None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
         let mode = sim
@@ -1309,11 +1369,19 @@ fn fly_production_tick_uses_primary_current_and_continues_after_restore() {
         .unwrap()
         .set_fly_target_height(900);
     let primary = sim.substrate.entities.get(1).unwrap().body_facing;
-    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let bytes = GameSnapshot::save(&sim, 0, 0, "Fly takeoff continuation", 0);
     let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-    restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
-    restored.resolved_terrain = sim.resolved_terrain.clone();
+    retain_process_state_for_load(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.session,
+        &mut restored.main_rng,
+        &mut restored.mapgen_rng,
+        &mut restored.resolved_terrain,
+        &mut restored.shared_cell_dummy,
+        crate::sim::world::SnapshotProcessState::Live(&sim),
+    );
+    *restored.resolved_terrain = (*sim.resolved_terrain).clone();
     restored.restore_after_snapshot_load().unwrap();
     for frame in 100..104 {
         for instance in [&mut sim, &mut restored] {
@@ -1323,7 +1391,7 @@ fn fly_production_tick_uses_primary_current_and_continues_after_restore() {
                     1,
                     &rules,
                     None,
-                    crate::sim::world::FrameEffects::default(),
+                    &mut crate::sim::world::FrameEffects::default(),
                 )
                 .unwrap();
             let entity = instance.substrate.entities.get(1).unwrap();
@@ -1440,12 +1508,19 @@ fn fly_paid_step_matches_native_math_and_production_type_speed() {
             .set_current_speed_for_test(fraction);
         sim.session.set_binary_frame_for_test(frame);
         let mut restored = if input["name"] == "turn_5_100" {
-            sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+            *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
             let bytes = GameSnapshot::save(&sim, 0, 0, "Fly paid movement", 0);
             let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-            restored
-                .retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
-            restored.resolved_terrain = sim.resolved_terrain.clone();
+            retain_process_state_for_load(
+                &mut restored.substrate.raw_cell_occupation,
+                &mut restored.session,
+                &mut restored.main_rng,
+                &mut restored.mapgen_rng,
+                &mut restored.resolved_terrain,
+                &mut restored.shared_cell_dummy,
+                crate::sim::world::SnapshotProcessState::Live(&sim),
+            );
+            *restored.resolved_terrain = (*sim.resolved_terrain).clone();
             restored.restore_after_snapshot_load().unwrap();
             assert_eq!(restored.state_hash(), sim.state_hash());
             Some(restored)
@@ -1457,7 +1532,7 @@ fn fly_paid_step_matches_native_math_and_production_type_speed() {
             1,
             &rules,
             None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
         let actual = position_world_coord(&sim.substrate.entities.get(1).unwrap().position);
@@ -1473,7 +1548,7 @@ fn fly_paid_step_matches_native_math_and_production_type_speed() {
                     1,
                     &rules,
                     None,
-                    crate::sim::world::FrameEffects::default(),
+                    &mut crate::sim::world::FrameEffects::default(),
                 )
                 .unwrap();
             assert_eq!(restored.state_hash(), sim.state_hash());
@@ -1485,7 +1560,7 @@ fn fly_paid_step_matches_native_math_and_production_type_speed() {
                             1,
                             &rules,
                             None,
-                            crate::sim::world::FrameEffects::default(),
+                            &mut crate::sim::world::FrameEffects::default(),
                         )
                         .unwrap();
                 }

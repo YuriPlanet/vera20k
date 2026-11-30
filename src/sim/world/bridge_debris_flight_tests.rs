@@ -5,6 +5,11 @@
 use super::*;
 use crate::map::resolved_terrain::{ResolvedTerrainGrid, test_flat_cell};
 use crate::sim::bounce::BounceState;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::lifecycle::clear_lifecycle_test_events_for_test;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_state_access::overlay_cell_mut_for_test;
 
 fn flight_rules(producer: &Value, inputs: &Value) -> Option<RuleSet> {
     let mut rules = retail_rules(producer)?;
@@ -312,16 +317,27 @@ fn flight_fixture(rules: &RuleSet, input: &Value) -> (Simulation, BTreeSet<(u16,
             cell.bridge_facts.native_anchor = Some(anchor);
         }
     }
-    sim.bridge_state = Some(
+    *sim.bridge_state = Some(
         crate::sim::bridge_state::BridgeRuntimeState::from_resolved_terrain(
             &terrain,
             true,
             rules.bridge_rules.strength,
         ),
     );
-    sim.install_resolved_terrain_for_new_map(terrain);
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        terrain,
+    );
     if bridge {
-        let anchor = sim.overlay_cell_mut_for_test(0, 0);
+        let anchor =
+            overlay_cell_mut_for_test(sim.resolved_terrain.as_ref(), &mut sim.overlay_grid, 0, 0);
         anchor.overlay_id = Some(0x18);
         anchor.overlay_data = 255;
     }
@@ -402,7 +418,32 @@ fn native_bridge_producer_primary_flight_landing_and_rng_continuation() {
             sim.scenario_rng.native_state_hex(),
             row["producer_rng_before"].as_str().unwrap()
         );
-        spawn_bridge_debris(&mut sim, &rules, &source);
+        spawn_bridge_debris(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &sim.bridge_explosions,
+            &sim.metallic_debris,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            &rules,
+            &source,
+            None,
+        );
         assert_eq!(
             sim.scenario_rng.native_state_hex(),
             row["producer_rng_after"].as_str().unwrap(),
@@ -440,8 +481,13 @@ fn native_bridge_producer_primary_flight_landing_and_rng_continuation() {
             let context = format!("{input}, tick {number}");
             sim.session.set_binary_frame_for_test(1000 + number as u32);
             assert!(
-                !sim.visit_anim(id, &rules, None, crate::sim::world::FrameEffects::default())
-                    .unwrap(),
+                !sim.visit_anim(
+                    id,
+                    &rules,
+                    None,
+                    &mut crate::sim::world::FrameEffects::default()
+                )
+                .unwrap(),
                 "false bridge-driver fixture: {context}"
             );
             let anim = sim
@@ -582,7 +628,7 @@ fn native_bridge_producer_primary_flight_landing_and_rng_continuation() {
             row["drain"]["scalar_deletions"].as_array().unwrap().len(),
             1
         );
-        sim.clear_lifecycle_test_events_for_test();
+        clear_lifecycle_test_events_for_test(&mut sim.lifecycle_test_events);
         sim.process_pending_delete();
         assert!(sim.anim(id).is_none(), "{input}: physical removal");
         assert!(sim.substrate.pending_delete.is_empty(), "{input}: drain");

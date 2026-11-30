@@ -18,6 +18,9 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::mission::MissionDispatchTimer;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::rng::SimRng;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
+use crate::sim::world::world_spawn::building_enter_idle_mode;
 
 #[path = "building_wall_target_tests.rs"]
 mod wall_targets;
@@ -104,7 +107,17 @@ pub(super) fn fixture(
     target_cell: (u16, u16),
 ) -> (Simulation, u64, u64) {
     let mut sim = Simulation::new();
-    sim.install_resolved_terrain_for_new_map(test_flat_ground_grid(16));
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        test_flat_ground_grid(16),
+    );
     crate::sim::arena_fixture::supply_native_map(&mut sim);
     let building = sim.spawn_object(kind, "Americans", 5, 5, 0, rules).unwrap();
     let target = sim
@@ -287,13 +300,13 @@ fn mission_guard_matches_the_original() {
         if flag("target") {
             aim_at(&mut sim, building, target);
         }
-        sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap_or(1));
+        *sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap_or(1));
         let returns = with_draws(&mut sim, row, |sim| {
             mission_guard(
                 sim,
                 building,
                 &rules,
-                crate::sim::world::ObjectAiCtx::default(),
+                &mut crate::sim::world::ObjectAiCtx::default(),
             )
         });
         assert_eq!(
@@ -338,7 +351,9 @@ fn mission_attack_matches_the_original() {
             crate::sim::movement::turret::facing_toward_target(
                 entity,
                 &TargetKind::Entity(target),
-                &sim,
+                &sim.substrate.entities,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref(),
             )
             .unwrap()
         };
@@ -363,7 +378,7 @@ fn mission_attack_matches_the_original() {
                     target,
                     weapon,
                     code,
-                    ObjectAiCtx::default(),
+                    &mut ObjectAiCtx::default(),
                     &mut false,
                 )
             })
@@ -461,8 +476,7 @@ fn set_target_matches_the_original() {
             building,
             requested,
             &rules,
-            None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
         assert_eq!(
@@ -476,7 +490,24 @@ fn set_target_matches_the_original() {
             "{name}"
         );
         assert_eq!(
-            sim.building_admits_target(building, requested, &rules, None),
+            building_admits_target(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &sim.active_wave_links,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                &sim.power_states,
+                building,
+                requested,
+                &rules
+            ),
             row["target"].is_string() || requested.is_none(),
             "{name} admission"
         );
@@ -518,10 +549,34 @@ fn enter_idle_mode_matches_the_unlimbo_rows() {
         let enter = |sim: &mut Simulation| {
             if bypass {
                 sim.with_buildup_bypass(|sim| {
-                    sim.building_enter_idle_mode(building, initial, &rules)
+                    building_enter_idle_mode(
+                        &sim.substrate.occupancy,
+                        &mut sim.substrate.entities,
+                        &sim.interner,
+                        *sim.object_placement_scope_depth,
+                        *sim.buildup_bypass,
+                        &sim.houses,
+                        sim.resolved_terrain.as_ref(),
+                        sim.session.binary_frame(),
+                        building,
+                        initial,
+                        &rules,
+                    )
                 })
             } else {
-                sim.building_enter_idle_mode(building, initial, &rules)
+                building_enter_idle_mode(
+                    &sim.substrate.occupancy,
+                    &mut sim.substrate.entities,
+                    &sim.interner,
+                    *sim.object_placement_scope_depth,
+                    *sim.buildup_bypass,
+                    &sim.houses,
+                    sim.resolved_terrain.as_ref(),
+                    sim.session.binary_frame(),
+                    building,
+                    initial,
+                    &rules,
+                )
             }
         };
         let returned = if input["scenario_init"] == 1 {
@@ -570,8 +625,8 @@ fn enter_idle_mode_matches_the_unlimbo_rows() {
     assert_eq!(entity.mission.queued(), mission_of("guard"));
     assert_eq!(entity.building_body_state(), Some(1));
     assert_eq!(ready_latch(&sim, building), 1);
-    sim.session
-        .set_binary_frame_for_test(sim.session.binary_frame() + 1);
+    let session = &mut *sim.session;
+    session.set_binary_frame_for_test(session.binary_frame() + 1);
     object_ai_visit(&mut sim, building, &rules);
     let entity = sim.substrate.entities.get(building).unwrap();
     assert_eq!(entity.mission.current(), mission_of("guard"));
@@ -582,7 +637,7 @@ fn enter_idle_mode_matches_the_unlimbo_rows() {
 }
 
 fn object_ai_visit(sim: &mut Simulation, id: u64, rules: &RuleSet) {
-    sim.object_ai_visit_one(id, Some(rules), ObjectAiCtx::default());
+    sim.object_ai_visit_one(id, Some(rules), &mut ObjectAiCtx::default());
 }
 
 fn assert_hidden_startup_state(sim: &Simulation, id: u64, expected: &Value, context: &str) {
@@ -652,7 +707,19 @@ fn hidden_startup_matches_original_mission_and_rng() {
         let (mut sim, building, _) = fixture(&rules, "DEF", (15, 5));
         set_mission(&mut sim, building, MissionId::NONE, 0);
         sim.with_object_placement_scope(|sim| {
-            sim.building_enter_idle_mode(building, true, &rules);
+            building_enter_idle_mode(
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &sim.interner,
+                *sim.object_placement_scope_depth,
+                *sim.buildup_bypass,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                building,
+                true,
+                &rules,
+            );
         });
         let entity = sim.substrate.entities.get_mut(building).unwrap();
         // The existing startup adapter applies ScenarioInit's immediate Idle
@@ -661,12 +728,11 @@ fn hidden_startup_matches_original_mission_and_rng() {
         entity
             .mission_leaf
             .set_building_ready_latch(input["ready"].as_u64().unwrap() as u8);
-        sim.scenario_rng =
+        *sim.scenario_rng =
             SimRng::from_native_state_hex_for_test(row["rng_before"]["scenario"].as_str().unwrap());
-        sim.main_rng =
-            SimRng::from_native_state_hex_for_test(row["rng_before"]["main"].as_str().unwrap())
-                .into();
-        sim.mapgen_rng =
+        *sim.main_rng =
+            SimRng::from_native_state_hex_for_test(row["rng_before"]["main"].as_str().unwrap());
+        *sim.mapgen_rng =
             SimRng::from_native_state_hex_for_test(row["rng_before"]["mapgen"].as_str().unwrap());
         assert_hidden_startup_state(&sim, building, &row["initial"], name);
         assert_eq!(
@@ -707,7 +773,7 @@ fn the_update_tail_drops_a_target_out_of_range() {
     let rules = rules(".016", 20);
     let (mut sim, building, target) = fixture(&rules, "DEF", (15, 5));
     aim_at(&mut sim, building, target);
-    range_drop(&mut sim, building, &rules, ObjectAiCtx::default());
+    range_drop(&mut sim, building, &rules, &mut ObjectAiCtx::default());
     assert!(
         sim.substrate
             .entities
@@ -720,7 +786,7 @@ fn the_update_tail_drops_a_target_out_of_range() {
 
     let (mut sim, building, target) = fixture(&rules, "DEF", (8, 5));
     aim_at(&mut sim, building, target);
-    range_drop(&mut sim, building, &rules, ObjectAiCtx::default());
+    range_drop(&mut sim, building, &rules, &mut ObjectAiCtx::default());
     assert!(
         sim.substrate
             .entities
@@ -765,7 +831,17 @@ fn building_dispatch_cadence_matches_the_original() {
         assert_eq!(input["start"], "map");
         let rules = rules(".016", input["rof"].as_u64().unwrap() as u32);
         let mut sim = Simulation::new();
-        sim.install_resolved_terrain_for_new_map(test_flat_ground_grid(16));
+        install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.resolved_terrain,
+            &mut sim.shared_cell_dummy,
+            &mut sim.real_cell_bridge_flags_0x1180,
+            &mut sim.dynamic_terrain_cells,
+            &mut sim.ice_cracks,
+            test_flat_ground_grid(16),
+        );
         crate::sim::arena_fixture::supply_native_map(&mut sim);
         let building = sim
             .spawn_object("DEF", "Americans", 5, 5, 0, &rules)
@@ -788,7 +864,7 @@ fn building_dispatch_cadence_matches_the_original() {
                 (event[0].as_u64().unwrap(), kind)
             })
             .collect();
-        sim.scenario_rng = SimRng::new(1);
+        *sim.scenario_rng = SimRng::new(1);
         // The object pass of the frame `advance_tick` commits as `start + k`
         // runs at `base + k`, the frame its timers record.
         let start = sim.session.binary_frame();
@@ -819,8 +895,7 @@ fn building_dispatch_cadence_matches_the_original() {
                         building,
                         Some(TargetKind::Entity(target)),
                         &rules,
-                        None,
-                        crate::sim::world::FrameEffects::default(),
+                        &mut crate::sim::world::FrameEffects::default(),
                     )
                     .unwrap();
                 }
@@ -829,8 +904,7 @@ fn building_dispatch_cadence_matches_the_original() {
                         building,
                         None,
                         &rules,
-                        None,
-                        crate::sim::world::FrameEffects::default(),
+                        &mut crate::sim::world::FrameEffects::default(),
                     )
                     .unwrap();
                 }
@@ -901,6 +975,7 @@ fn building_dispatch_cadence_matches_the_original() {
                     .entities
                     .get_mut(building)
                     .unwrap()
+                    .seldom
                     .rearm_timer
                     .start((base + k as i64) as i32, rof);
             }
@@ -1016,7 +1091,17 @@ fn retail_bunker_and_airfield_guard_answer_a_contact_without_a_draw() {
     ] {
         for in_enter in [true, false] {
             let mut sim = Simulation::new();
-            sim.install_resolved_terrain_for_new_map(test_flat_ground_grid(16));
+            install_resolved_terrain_for_new_map(
+                &mut sim.terrain_objects,
+                &mut sim.houses,
+                &mut sim.movement_pass_cache,
+                &mut sim.resolved_terrain,
+                &mut sim.shared_cell_dummy,
+                &mut sim.real_cell_bridge_flags_0x1180,
+                &mut sim.dynamic_terrain_cells,
+                &mut sim.ice_cracks,
+                test_flat_ground_grid(16),
+            );
             crate::sim::arena_fixture::supply_native_map(&mut sim);
             let building = sim.spawn_object(kind, owner, 5, 5, 0, &rules).unwrap();
             let unit = sim
@@ -1058,11 +1143,12 @@ fn retail_bunker_and_airfield_guard_answer_a_contact_without_a_draw() {
                 ai_counter: 0,
                 dispatch_timer: MissionDispatchTimer::from_raw(FRAME as i32, 0),
             });
-            entity.radio_contacts.insert(building).unwrap();
+            entity.seldom.radio_contacts.insert(building).unwrap();
             sim.substrate
                 .entities
                 .get_mut(building)
                 .unwrap()
+                .seldom
                 .radio_contacts
                 .insert(unit)
                 .unwrap();
@@ -1071,7 +1157,7 @@ fn retail_bunker_and_airfield_guard_answer_a_contact_without_a_draw() {
                 &mut sim,
                 building,
                 &rules,
-                crate::sim::world::ObjectAiCtx::default(),
+                &mut crate::sim::world::ObjectAiCtx::default(),
             );
             let queued = sim
                 .substrate
@@ -1154,7 +1240,17 @@ fn retail_airfield_guard_requeues_repair_for_a_contact_that_needs_reloading() {
     ];
     for (name, slot, mission, target, ammo, sent, repair) in rows {
         let mut sim = Simulation::new();
-        sim.install_resolved_terrain_for_new_map(test_flat_ground_grid(16));
+        install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.resolved_terrain,
+            &mut sim.shared_cell_dummy,
+            &mut sim.real_cell_bridge_flags_0x1180,
+            &mut sim.dynamic_terrain_cells,
+            &mut sim.ice_cracks,
+            test_flat_ground_grid(16),
+        );
         crate::sim::arena_fixture::supply_native_map(&mut sim);
         let airfield = sim
             .spawn_object("GAAIRC", "Americans", 5, 5, 0, &rules)
@@ -1181,11 +1277,12 @@ fn retail_airfield_guard_requeues_repair_for_a_contact_that_needs_reloading() {
             dispatch_timer: MissionDispatchTimer::from_raw(FRAME as i32, 0),
         });
         entity.ammo_mut().unwrap().set_current_for_test(ammo);
-        entity.radio_contacts.insert(airfield).unwrap();
+        entity.seldom.radio_contacts.insert(airfield).unwrap();
         sim.substrate
             .entities
             .get_mut(airfield)
             .unwrap()
+            .seldom
             .radio_contacts
             .set_slot(slot, harrier);
         if target {
@@ -1197,7 +1294,7 @@ fn retail_airfield_guard_requeues_repair_for_a_contact_that_needs_reloading() {
             &mut sim,
             airfield,
             &rules,
-            crate::sim::world::ObjectAiCtx::default(),
+            &mut crate::sim::world::ObjectAiCtx::default(),
         );
         let log: Vec<_> = crate::sim::radio::take_transmit_log()
             .into_iter()
@@ -1248,7 +1345,17 @@ fn retail_airfield_alternates_guard_and_repair_for_a_stopped_contact_in_enter() 
     };
     let rules = RuleSet::from_ini(&rules_ini).unwrap();
     let mut sim = Simulation::new();
-    sim.install_resolved_terrain_for_new_map(test_flat_ground_grid(16));
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        test_flat_ground_grid(16),
+    );
     crate::sim::arena_fixture::supply_native_map(&mut sim);
     let airfield = sim
         .spawn_object("GAAIRC", "Americans", 5, 5, 0, &rules)
@@ -1273,11 +1380,12 @@ fn retail_airfield_alternates_guard_and_repair_for_a_stopped_contact_in_enter() 
         dispatch_timer: MissionDispatchTimer::from_raw(now as i32, 100_000),
     });
     entity.ammo_mut().unwrap().set_current_for_test(0);
-    entity.radio_contacts.insert(airfield).unwrap();
+    entity.seldom.radio_contacts.insert(airfield).unwrap();
     sim.substrate
         .entities
         .get_mut(airfield)
         .unwrap()
+        .seldom
         .radio_contacts
         .insert(harrier)
         .unwrap();
@@ -1312,7 +1420,7 @@ fn retail_airfield_alternates_guard_and_repair_for_a_stopped_contact_in_enter() 
     assert_eq!(building.mission.current().known(), repair);
     let entity = sim.substrate.entities.get(harrier).unwrap();
     assert_eq!(entity.mission.current().known(), Some(MissionType::Enter));
-    assert!(building.radio_contacts.contains(harrier));
+    assert!(building.seldom.radio_contacts.contains(harrier));
 }
 
 /// Retail Dustbowl with a `kind` base defence of `owner` at the returned cell
@@ -1407,7 +1515,7 @@ pub(super) fn retail_dustbowl_defence(
                 y,
                 0,
                 rules,
-                &resources.overlay_registry,
+                resources.rules.overlay_registry(),
             )?;
             let defence = sim
                 .spawn_object_with_overlay_registry(
@@ -1417,7 +1525,7 @@ pub(super) fn retail_dustbowl_defence(
                     y,
                     0,
                     rules,
-                    &resources.overlay_registry,
+                    resources.rules.overlay_registry(),
                 )
                 .expect("the defence stands where the MCV does");
             Some((defence, truck, x, y))
@@ -1435,7 +1543,7 @@ pub(super) fn retail_dustbowl_defence(
                     py,
                     0,
                     rules,
-                    &resources.overlay_registry,
+                    resources.rules.overlay_registry(),
                 )
             })
             .unwrap_or_else(|| panic!("room for {plant}"));
@@ -1451,7 +1559,7 @@ pub(super) fn retail_dustbowl_defence(
             .or_default()
             .insert(ally.to_string());
     }
-    sim.resolve_type_handles(rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
     (scenario, defence, truck, (x, y))
 }
 
@@ -1465,7 +1573,7 @@ pub(super) fn retail_frame(
             &orders,
             crate::headless_scenario::SIM_TICK_MS,
             crate::sim::world::TickLane::Ordinary,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .expect("retail frame")
 }
@@ -1491,10 +1599,10 @@ fn retail_spawn(
             cell.1,
             0,
             &resources.rules,
-            &resources.overlay_registry,
+            resources.rules.overlay_registry(),
         )
         .expect("spawns");
-    sim.resolve_type_handles(&resources.rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &resources.rules);
     id
 }
 
@@ -1793,11 +1901,11 @@ fn retail_dustbowl_prism_towers_forward_their_charge() {
                     py,
                     0,
                     &resources.rules,
-                    &resources.overlay_registry,
+                    resources.rules.overlay_registry(),
                 )
             })
             .expect("room for a second GAPOWR");
-        sim.resolve_type_handles(&resources.rules);
+        resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &resources.rules);
     }
     assert!(retail_distance(&scenario, near, mcv) > 2048);
     assert!(retail_distance(&scenario, far, mcv) > 2048);
@@ -1808,6 +1916,7 @@ fn retail_dustbowl_prism_towers_forward_their_charge() {
             rules.general.prism_support,
             crate::rules::ruleset::PrismSupportRules {
                 modifier: 150,
+                npatch_modifier: 150,
                 max: 8,
                 delay: 45,
                 duration: 15,
@@ -1876,7 +1985,7 @@ fn retail_dustbowl_prism_towers_forward_their_charge() {
                 (Some(DelayedFire::SupportBeam { .. }), None) => {
                     let entity = scenario.sim().substrate.entities.get(id).unwrap();
                     assert_eq!(
-                        entity.rearm_timer.timer(),
+                        entity.seldom.rearm_timer.timer(),
                         crate::sim::timer::CdTimer::started(binary_frame, 45),
                         "the downtime starts on the beam's frame"
                     );
@@ -1978,60 +2087,28 @@ fn retail_dustbowl_ore_cell_spawn_admission_matches_native_gates() {
 
     // A defence refuses the ore cell through the live overlay table.
     assert!(
-        sim.spawn_object_with_overlay_registry(
-            "GAPILL",
-            "Americans",
-            69,
-            40,
-            0,
-            rules,
-            &resources.overlay_registry,
-        )
-        .is_none(),
+        sim.spawn_object_with_map_overlays("GAPILL", "Americans", 69, 40, 0, rules)
+            .is_none(),
         "Is_Clear_To_Build refuses a building on an ore overlay"
     );
 
     // Through the live table the ore cell admits infantry and vehicles, and
     // the infantryman stands on his requested cell.
     let engineer = sim
-        .spawn_object_with_overlay_registry(
-            "E2",
-            "Americans",
-            69,
-            40,
-            0,
-            rules,
-            &resources.overlay_registry,
-        )
+        .spawn_object_with_map_overlays("E2", "Americans", 69, 40, 0, rules)
         .expect("ore admits infantry through the live overlay table");
     let placed = sim.substrate.entities.get(engineer).unwrap();
     assert_eq!((placed.position.rx(), placed.position.ry()), (69, 40));
     assert!(
-        sim.spawn_object_with_overlay_registry(
-            "SMCV",
-            "Russians",
-            69,
-            41,
-            0,
-            rules,
-            &resources.overlay_registry,
-        )
-        .is_some(),
+        sim.spawn_object_with_map_overlays("SMCV", "Russians", 69, 41, 0, rules)
+            .is_some(),
         "ore admits vehicles through the live overlay table"
     );
 
     // On the overlay-free ground both classes stand.
     assert!(
-        sim.spawn_object_with_overlay_registry(
-            "GAPILL",
-            "Americans",
-            76,
-            40,
-            0,
-            rules,
-            &resources.overlay_registry,
-        )
-        .is_some(),
+        sim.spawn_object_with_map_overlays("GAPILL", "Americans", 76, 40, 0, rules)
+            .is_some(),
         "overlay-free Rough ground admits a building"
     );
 }
@@ -2044,7 +2121,7 @@ fn retail_dustbowl_ore_cell_spawn_admission_matches_native_gates() {
 fn turret_building_opens_slot_9_and_holds_the_frame_of_its_heading() {
     let (mut sim, rules, id) =
         crate::sim::building_art::slot_test_fixture_with("Turret=yes\nTurretAnim=N\n");
-    sim.grand_opening(id, false, true, &rules, None, Default::default());
+    sim.grand_opening(id, false, true, &rules, None, &mut Default::default());
     let turret = sim.entities().get(id).unwrap().building_art.anim_slots()[9].unwrap();
     let held = |sim: &Simulation| {
         let runtime = sim.anim(turret).unwrap().runtime();

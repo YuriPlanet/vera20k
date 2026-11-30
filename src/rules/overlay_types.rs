@@ -299,7 +299,7 @@ impl OverlayTypeRegistry {
     /// loads project their already processed owner with from_processed_rules.
     pub fn from_ini(ini: &IniFile, art_ini: Option<&IniFile>) -> Self {
         let empty_art = IniFile::empty();
-        let processed = crate::rules::native_processing::RulesLayerStack::new(ini.clone())
+        let processed = match crate::rules::native_processing::RulesLayerStack::new(ini.clone())
             .process_with_fixed_art_and_registry_state_recovering(
                 art_ini.unwrap_or(&empty_art),
                 crate::rules::native_processing::NativeRulesRegistryState::default(),
@@ -309,13 +309,20 @@ impl OverlayTypeRegistry {
                 },
                 &crate::rules::sound_ini::EvaRegistry::default(),
                 &crate::rules::sound_ini::SoundRegistry::default(),
-            )
-            .unwrap_or_else(|failure| {
-                panic!(
-                    "Overlay fixture must satisfy native Rules processing: {}",
+            ) {
+            Ok(processed) => processed,
+            Err(failure) => {
+                // The game's own loads project their processed rules through
+                // `from_processed_rules` and have refused this input already;
+                // this fresh read serves the shell's drive distances and the
+                // tests, and a refused rules file gets an empty registry.
+                log::error!(
+                    "Overlay types: the rules did not process: {}",
                     failure.into_parts().0
-                )
-            });
+                );
+                return Self::from_ini(&IniFile::empty(), None);
+            }
+        };
         Self::from_processed_rules(&processed)
     }
 
@@ -545,6 +552,23 @@ impl OverlayTypeRegistry {
             .iter()
             .position(|n| n == name)
             .and_then(|i| self.flags.get(i))
+    }
+
+    /// VERA-only, experimental (`docs/picture-model-art.md`): the art section
+    /// overlay type `name` reads its image through (its rules `Image=`, else
+    /// its own name) and that section's `Picture=`, when it declares one. Such
+    /// an overlay's frames are the picture's and its SHP is never opened.
+    pub fn declared_picture<'a>(
+        &self,
+        name: &str,
+        art: &'a crate::rules::art_data::ArtRegistry,
+    ) -> Option<(&'a str, &'a crate::rules::art_data::PictureDecl)> {
+        let index = self
+            .names
+            .iter()
+            .position(|id| id.eq_ignore_ascii_case(name))?;
+        let image = self.images.get(index).map_or("", |image| image.image());
+        art.resolve_declared_picture(&self.names[index], image)
     }
 
     /// Look up overlay_id by name (case-insensitive). Returns None if not found.

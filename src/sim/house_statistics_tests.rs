@@ -1,6 +1,7 @@
 //! House statistics, produced items and score (`Economy::score`) through
-//! native House save/load values. Native field retention is compared;
-//! per-house kill-table aggregation is not newly certified by these tests.
+//! native House save/load values. Native field retention is compared; the
+//! Kills total counts every victim House, including those beyond native's
+//! 20-entry kill tables.
 
 use super::*;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
@@ -8,6 +9,8 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::rng::SimRng;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::Simulation;
+use crate::sim::world::retain_process_state_for_load;
+use crate::sim::world::rng_state;
 use serde_json::Value;
 
 fn capture_accounting_corpus() -> &'static Value {
@@ -95,9 +98,11 @@ fn native_null_record_kill_books_each_live_callback_immediately() {
         victim
             .health
             .set_for_test(i32::try_from(row["before"]["health"].as_i64().unwrap()).unwrap());
-        victim.tracking_facts.set_dont_score_for_test(dont_score);
+        victim
+            .tracking_facts_mut_for_test()
+            .set_dont_score_for_test(dont_score);
         sim.substrate.entities.insert(victim);
-        let before_rng = sim.rng_state();
+        let before_rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         assert_eq!(
             row["observation"]["rng_before"], row["observation"]["rng_after"],
             "{name}: native NULL control made no draw"
@@ -113,7 +118,7 @@ fn native_null_record_kill_books_each_live_callback_immediately() {
                 1,
                 crate::sim::combat::KillSource::Techno(None),
                 crate::sim::combat::KillCallback::OwnerChange,
-                crate::sim::world::UninitContext::with_rules(&rules),
+                crate::sim::world::UninitContext::new(&rules),
             );
             assert_eq!(
                 house_totals(&sim.houses[&owner]),
@@ -128,10 +133,14 @@ fn native_null_record_kill_books_each_live_callback_immediately() {
                 "{name}"
             );
             assert!(
-                !victim.kill_record.is_recorded(),
+                !victim.seldom.kill_record.is_recorded(),
                 "{name}: live capture is not death"
             );
-            assert_eq!(sim.rng_state(), before_rng, "{name}");
+            assert_eq!(
+                rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+                before_rng,
+                "{name}"
+            );
         }
         compared.push(name);
     }
@@ -171,14 +180,19 @@ fn native_change_owner_score_and_kill_counter_wrap() {
     let mut economy = crate::sim::economy::Economy::new(0);
     economy.set_score_for_test(score);
     economy.add_score(i32::try_from(native_price).unwrap());
-    // The table slot that changed is the old owner's House index.
+    // Native increments one entry of the building kill table; VERA keeps the
+    // same total for every victim House, so only the changed slot is checked.
     let slot = row["before"]["new"]["building_kills"]
         .as_array()
         .unwrap()
         .iter()
         .zip(row["after"]["new"]["building_kills"].as_array().unwrap())
         .position(|(before, after)| before != after);
-    stats.record_kill(crate::map::entities::EntityCategory::Structure, slot);
+    assert!(
+        slot.is_some(),
+        "capture_wrap must change a kill table entry"
+    );
+    stats.record_kill(crate::map::entities::EntityCategory::Structure);
     assert_eq!(
         (stats, economy.score()),
         capture_totals(&row["after"]["new"])
@@ -388,7 +402,7 @@ fn native_house_statistics_survive_snapshot_and_retained_ship_terminal_record() 
             .set_map_name_for_test("HOUSE-STATS.MAP".to_owned());
         // Whole Scenario load has its own seed-zero contract. The native
         // comparison here establishes the House fields across its Save/Load.
-        sim.scenario_rng = SimRng::new(0);
+        *sim.scenario_rng = SimRng::new(0);
         let owner = sim.interner.intern("Americans");
         let mut house = HouseState::new(owner, 0, None, false, 0, 10);
         let (stats, score) = native_totals(&row["before"]);
@@ -421,7 +435,15 @@ fn native_house_statistics_survive_snapshot_and_retained_ship_terminal_record() 
         let mut restored = GameSnapshot::load_validated(&bytes, 1, 2, "HOUSE-STATS.MAP")
             .unwrap()
             .sim;
-        restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
+        retain_process_state_for_load(
+            &mut restored.substrate.raw_cell_occupation,
+            &mut restored.session,
+            &mut restored.main_rng,
+            &mut restored.mapgen_rng,
+            &mut restored.resolved_terrain,
+            &mut restored.shared_cell_dummy,
+            crate::sim::world::SnapshotProcessState::Live(&sim),
+        );
         restored.restore_after_snapshot_load().unwrap();
         assert_eq!(
             house_totals(&restored.houses[&owner]),
@@ -442,20 +464,38 @@ fn native_house_statistics_survive_snapshot_and_retained_ship_terminal_record() 
             }
         }
         assert_eq!(restored.state_hash(), sim.state_hash());
-        assert_eq!(restored.rng_state(), sim.rng_state());
+        assert_eq!(
+            rng_state(
+                &restored.scenario_rng,
+                &restored.main_rng,
+                &restored.mapgen_rng
+            ),
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng)
+        );
         if let Some(expected) = row["terminal_record_loss"].as_u64() {
-            let rng = restored.rng_state();
+            let rng = rng_state(
+                &restored.scenario_rng,
+                &restored.main_rng,
+                &restored.mapgen_rng,
+            );
             restored.record_the_kill(
                 id,
                 crate::sim::combat::KillSource::Techno(None),
                 crate::sim::combat::KillCallback::Terminal,
-                crate::sim::world::UninitContext::with_rules(&rules),
+                crate::sim::world::UninitContext::new(&rules),
             );
             assert_eq!(
                 u64::from(restored.houses[&owner].stats.units_lost()),
                 expected
             );
-            assert_eq!(restored.rng_state(), rng);
+            assert_eq!(
+                rng_state(
+                    &restored.scenario_rng,
+                    &restored.main_rng,
+                    &restored.mapgen_rng
+                ),
+                rng
+            );
         }
     }
 }
@@ -464,7 +504,7 @@ fn native_house_statistics_survive_snapshot_and_retained_ship_terminal_record() 
 fn saved_live_statistics_preserve_terminal_score_and_rng_continuation() {
     let mut sim = Simulation::new();
     sim.session.set_map_name_for_test("SCORE.MAP".to_owned());
-    sim.scenario_rng = SimRng::new(0);
+    *sim.scenario_rng = SimRng::new(0);
     let owner = sim.interner.intern("Americans");
     let mut house = HouseState::new(owner, 0, None, false, 0, 10);
     house.stats = MatchStatistics {
@@ -482,9 +522,17 @@ fn saved_live_statistics_preserve_terminal_score_and_rng_continuation() {
     let mut restored = GameSnapshot::load_validated(&bytes, 1, 2, "SCORE.MAP")
         .unwrap()
         .sim;
-    restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
+    retain_process_state_for_load(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.session,
+        &mut restored.main_rng,
+        &mut restored.mapgen_rng,
+        &mut restored.resolved_terrain,
+        &mut restored.shared_cell_dummy,
+        crate::sim::world::SnapshotProcessState::Live(&sim),
+    );
     restored.restore_after_snapshot_load().unwrap();
-    let before_rng = sim.rng_state();
+    let before_rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     assert!(Simulation::finalize_terminal_score_snapshot(
         &sim.session,
         &mut sim.scenario_rng,
@@ -498,7 +546,7 @@ fn saved_live_statistics_preserve_terminal_score_and_rng_continuation() {
         &restored.houses
     ));
     assert_ne!(
-        sim.rng_state(),
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
         before_rng,
         "positive score consumes its existing bonus draw"
     );
@@ -506,25 +554,13 @@ fn saved_live_statistics_preserve_terminal_score_and_rng_continuation() {
         restored.terminal_score_snapshot(),
         sim.terminal_score_snapshot()
     );
-    assert_eq!(restored.rng_state(), sim.rng_state());
-    assert_eq!(restored.state_hash(), sim.state_hash());
-}
-
-/// Each 20-entry kill table is followed by its loss counter (`+0x5434`,
-/// `+0x5488`), so kills of House 20 and later land past the tables the score
-/// screen and Diplomacy dialog sum (`0x005C996D`, `0x00658330`).
-#[test]
-fn kills_of_house_twenty_and_later_land_past_the_kill_tables() {
-    use crate::map::entities::EntityCategory;
-    let mut stats = MatchStatistics::default();
-    stats.record_kill(EntityCategory::Unit, Some(19));
-    stats.record_kill(EntityCategory::Structure, Some(19));
-    stats.record_kill(EntityCategory::Unit, Some(20));
-    stats.record_kill(EntityCategory::Structure, Some(20));
-    stats.record_kill(EntityCategory::Infantry, Some(21));
-    stats.record_kill(EntityCategory::Structure, Some(21));
     assert_eq!(
-        (stats.kills(), stats.units_lost(), stats.buildings_lost()),
-        (3, 1, 1)
+        rng_state(
+            &restored.scenario_rng,
+            &restored.main_rng,
+            &restored.mapgen_rng
+        ),
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng)
     );
+    assert_eq!(restored.state_hash(), sim.state_hash());
 }

@@ -4,6 +4,7 @@
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::house_state::HouseState;
+use crate::sim::world::intern_rule_type_ids;
 
 const OWNER: &str = "Americans";
 const REVEAL: &str = "RevealSpecial";
@@ -29,14 +30,22 @@ fn rules() -> RuleSet {
 
 fn world(rules: &RuleSet) -> Simulation {
     let mut sim = Simulation::with_seed(23);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let owner = sim.interner.intern(OWNER);
     sim.houses
         .register(HouseState::new(owner, 0, None, true, 2000, 10));
-    construct_house_supers(&mut sim, rules, owner, false);
+    construct_house_supers(
+        &mut sim.interner,
+        &mut sim.native_unique_ids,
+        &mut sim.super_weapons,
+        sim.session.binary_frame(),
+        rules,
+        owner,
+        false,
+    );
     sim.session.game_options_mut_for_test().super_weapons = true;
-    sim.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(32, 32, |x, y| {
+    *sim.resolved_terrain = Some(crate::map::resolved_terrain::test_grid(32, 32, |x, y| {
         super::cell_receiver_tests::test_terrain_cell(x, y)
     }));
     sim.set_playfield_bounds_for_test(Some(super::cell_receiver_tests::test_playfield_bounds()));
@@ -49,7 +58,7 @@ fn build(sim: &mut Simulation, rules: &RuleSet, name: &str, x: u16) -> u64 {
         .spawn_object_at_height(name, OWNER, x, 10, 0, 0, rules)
         .unwrap();
     let owner = sim.interner.get(OWNER).unwrap();
-    sim.recheck_house_tech_tree(owner, rules);
+    sim.recheck_house_tech_tree(owner, rules, &mut Default::default());
     id
 }
 
@@ -75,9 +84,9 @@ fn recharge(rules: &RuleSet) -> i32 {
 /// A building leaves the map: its charges leave with it. Limbo is what the
 /// live-building walk reads, and the tech tree recheck syncs the charges.
 fn remove(sim: &mut Simulation, rules: &RuleSet, id: u64) {
-    sim.techno_limbo_with_rules(id, rules, None);
+    sim.techno_limbo_with_rules(id, rules);
     let owner = sim.interner.get(OWNER).unwrap();
-    sim.recheck_house_tech_tree(owner, rules);
+    sim.recheck_house_tech_tree(owner, rules, &mut Default::default());
 }
 
 /// [`rules`] with the charge animations a silo plays, and a `ChargedAnimTime`
@@ -115,14 +124,22 @@ fn reveal(sim: &Simulation) -> &SuperWeaponInstance {
 fn fire(sim: &mut Simulation, rules: &RuleSet, name: &str, cell: (u16, u16)) -> bool {
     let owner = sim.interner.get(OWNER).unwrap();
     let id = sim.interner.get(name).unwrap();
-    sim.fire_super_weapon(rules, owner, id, cell, None, FrameEffects::default(), false)
+    sim.fire_super_weapon(
+        rules,
+        owner,
+        id,
+        cell,
+        None,
+        &mut FrameEffects::default(),
+        false,
+    )
 }
 
 /// One SuperClass::AI frame for the house's Supers at `frame`.
 fn tick(sim: &mut Simulation, rules: &RuleSet, frame: u32) {
     sim.session.set_binary_frame_for_test(frame);
     let owner = sim.interner.get(OWNER).unwrap();
-    tick_house_superweapon_instances(sim, rules, owner);
+    tick_house_superweapon_instances(sim, rules, owner, &mut Default::default());
 }
 
 #[test]
@@ -391,7 +408,15 @@ fn the_next_missile_leaves_the_silo_that_holds_the_ready_charge() {
     // The first silo holds the House's shot until a launch spends it.
     assert_eq!(super_of(&sim, "NukeSpecial").charge_owner(), Some(first));
     assert_eq!(
-        super::nuke::find_charged_silo(&sim, owner, sw_type, silo_type),
+        super::nuke::find_charged_silo(
+            &sim.substrate.entities,
+            &sim.houses,
+            &sim.super_weapons,
+            sim.session.binary_frame(),
+            owner,
+            sw_type,
+            silo_type
+        ),
         Some(first)
     );
     // ClickFire's recharge half: the fired silo starts over empty, the fullest
@@ -402,11 +427,19 @@ fn the_next_missile_leaves_the_silo_that_holds_the_ready_charge() {
     // Building order still starts at the idle first silo, which is exactly the
     // building a launch must not use.
     assert_eq!(
-        super::nuke::find_idle_silo(&sim, owner, silo_type),
+        super::nuke::find_idle_silo(&sim.substrate.entities, &sim.houses, owner, silo_type),
         Some(first)
     );
     assert_eq!(
-        super::nuke::find_charged_silo(&sim, owner, sw_type, silo_type),
+        super::nuke::find_charged_silo(
+            &sim.substrate.entities,
+            &sim.houses,
+            &sim.super_weapons,
+            sim.session.binary_frame(),
+            owner,
+            sw_type,
+            silo_type
+        ),
         Some(second)
     );
 }
@@ -442,7 +475,15 @@ fn an_enemy_draws_only_the_lines_its_timer_list_draws() {
     let enemy = sim.interner.intern("SOVIETS");
     sim.houses
         .register(HouseState::new(enemy, 1, None, false, 2000, 10));
-    construct_house_supers(&mut sim, &rules, enemy, false);
+    construct_house_supers(
+        &mut sim.interner,
+        &mut sim.native_unique_ids,
+        &mut sim.super_weapons,
+        sim.session.binary_frame(),
+        &rules,
+        enemy,
+        false,
+    );
     // The nuke made the timer list at its grant; the fixture's reveal type
     // leaves `ShowTimer=` unset, so its grant keeps no timer place.
     let nuke = sim.interner.get("NukeSpecial").unwrap();
@@ -462,13 +503,13 @@ fn an_enemy_draws_only_the_lines_its_timer_list_draws() {
     let enemy_silo = sim
         .spawn_object_at_height("SILO", "SOVIETS", 14, 10, 0, 0, &rules)
         .unwrap();
-    sim.recheck_house_tech_tree(enemy, &rules);
+    sim.recheck_house_tech_tree(enemy, &rules, &mut Default::default());
     assert!(lines(&sim, enemy_silo).is_empty());
 
     let enemy_nukes = sim
         .spawn_object_at_height("NUKES", "SOVIETS", 16, 10, 0, 0, &rules)
         .unwrap();
-    sim.recheck_house_tech_tree(enemy, &rules);
+    sim.recheck_house_tech_tree(enemy, &rules, &mut Default::default());
     let nuke_lines = lines(&sim, enemy_nukes);
     assert_eq!(nuke_lines.len(), 1, "{nuke_lines:?}");
     assert_eq!(nuke_lines[0].super_id, nuke);
@@ -482,7 +523,15 @@ fn an_enemy_draws_only_the_lines_its_timer_list_draws() {
     let friend = sim.interner.intern("ALLIES");
     sim.houses
         .register(HouseState::new(friend, 2, None, false, 2000, 10));
-    construct_house_supers(&mut sim, &rules, friend, false);
+    construct_house_supers(
+        &mut sim.interner,
+        &mut sim.native_unique_ids,
+        &mut sim.super_weapons,
+        sim.session.binary_frame(),
+        &rules,
+        friend,
+        false,
+    );
     sim.house_alliances_mut_for_test()
         .entry(crate::map::houses::normalize_house_name("Americans"))
         .or_default()
@@ -490,6 +539,6 @@ fn an_enemy_draws_only_the_lines_its_timer_list_draws() {
     let friend_silo = sim
         .spawn_object_at_height("SILO", "ALLIES", 18, 10, 0, 0, &rules)
         .unwrap();
-    sim.recheck_house_tech_tree(friend, &rules);
+    sim.recheck_house_tech_tree(friend, &rules, &mut Default::default());
     assert_eq!(lines(&sim, friend_silo).len(), 1);
 }

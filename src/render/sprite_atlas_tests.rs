@@ -63,13 +63,18 @@ fn loading_job_publishes_the_same_index_pages_after_gpu_retirement() {
         };
         PreparedSpriteAtlas::Raster(work, empty_upload(true))
     };
-    let expected = prepare().finish(&gpu.device, &gpu.queue, &batch).unwrap();
+    let expected = prepare()
+        .finish(&gpu.device, &gpu.queue, &batch)
+        .unwrap()
+        .unwrap();
     let mut pending = prepare()
         .start_loading(&gpu.device, &gpu.queue, &batch)
         .unwrap();
     let deadline = Instant::now() + std::time::Duration::from_secs(5);
     let actual = loop {
-        if let std::task::Poll::Ready(atlas) = pending.poll(&gpu.device, &gpu.queue).unwrap() {
+        if let std::task::Poll::Ready(atlas) =
+            pending.poll(&gpu.device, &gpu.queue, &batch).unwrap()
+        {
             break atlas.unwrap();
         }
         assert!(Instant::now() < deadline, "loading band did not retire");
@@ -102,6 +107,9 @@ fn empty_upload(initial: bool) -> ShpAtlasUpload {
         new_objects: HashSet::new(),
         new_remaps: HashSet::new(),
         load_harvest_overlay: false,
+        pictures: Default::default(),
+        picture_batches: Default::default(),
+        picture_unrenderable: Vec::new(),
     }
 }
 
@@ -198,6 +206,69 @@ impl StoredFrameTestDirectory {
 impl Drop for StoredFrameTestDirectory {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn browser_picture_batches_bound_decoded_canvases_and_keep_frame_aliases() {
+    use crate::render::picture_atlas::PictureFrameId;
+    use crate::rules::art_data::PictureDecl;
+
+    let directory = StoredFrameTestDirectory::new();
+    let png =
+        crate::assets::picture_file::encode_frames(2, 2, &[vec![255; 16], vec![0; 16]]).unwrap();
+    let mut sources = Vec::new();
+    for file in ["A.png", "B.png"] {
+        std::fs::write(directory.0.join(file), &png).unwrap();
+        sources.push(PictureSource {
+            decl: PictureDecl {
+                file: file.into(),
+                size: Some([1, 1]),
+            },
+            section: file.into(),
+        });
+    }
+    let assets = AssetManager::from_loose_root_for_test(&directory.0);
+    let mut requests = Vec::new();
+    for source in &sources {
+        for (frame, deferred) in [(0, false), (0, true), (1, false)] {
+            requests.push((
+                PictureFrameId {
+                    file: source.decl.file.clone(),
+                    size: source.decl.size,
+                    frame,
+                    deferred,
+                },
+                source,
+            ));
+        }
+    }
+    // Each file costs two 1x1 game frames and four 2x2 RGBA canvases.
+    // Multiple render keys for one file must share that estimate.
+    let batches = PictureBatch::plan(requests, &assets, 74);
+    assert_eq!(batches.len(), 2);
+    drop(assets);
+    let mut buffered = BufferedPictureFrames::default();
+    let count = batches.len();
+    for (index, group) in batches.into_iter().enumerate() {
+        let mut result = group.draw();
+        assert_eq!(result.frames.len(), 2);
+        assert_eq!(result.empty.len(), 1);
+        assert_eq!(result.empty[0].frame, 1);
+        assert_eq!(result.hd_sources.len(), 1);
+        for (id, frame) in &result.frames {
+            assert_eq!(frame.sprite.rgba, [255; 4]);
+            assert_eq!(frame.sprite.house.is_some(), id.deferred);
+        }
+        let last = index + 1 == count;
+        buffered.coalesce(&mut result, last);
+        if last {
+            let pages = crate::render::picture_atlas::pack_picture_pages(result.frames, 64);
+            assert_eq!(pages.len(), 1);
+            assert_eq!(pages[0].frames.len(), 4);
+        } else {
+            assert!(result.frames.is_empty());
+        }
     }
 }
 
@@ -357,10 +428,64 @@ fn make_shp_key(type_id: &str, facing: u8) -> ShpSpriteKey {
     }
 }
 
+/// A map-load raster whose required cell-drawer frame has no source is the
+/// load's error, which names the animation.
 #[test]
-#[should_panic(expected = "required initial sprite failed")]
-fn required_initial_build_failure_remains_fail_fast() {
-    abandon_sprite_atlas_refresh(true, "required initial sprite failed");
+fn a_map_load_raster_missing_a_required_frame_is_an_error() {
+    let work = ShpRasterWork {
+        keys: vec![ShpRasterKey {
+            key: make_shp_key("MISSING", 0),
+            source: 0,
+            palette: 0,
+            infantry: false,
+            required: true,
+        }],
+        sources: vec![None],
+        render_palettes: vec![Palette::from_rgb(|i| [i, i, i])],
+        rows: ShpPalettes::default(),
+        harvest_overlay: None,
+        max_rows: 8192,
+    };
+    let failure = empty_upload(true)
+        .drawn(work.render())
+        .err()
+        .expect("a missing required frame abandons the build");
+    assert!(failure.contains("[MISSING]"), "{failure}");
+}
+
+/// A map-load build whose map binds a terrain animation with no SHP is
+/// abandoned with a message, before any GPU work.
+#[test]
+fn a_map_load_build_missing_a_cell_drawer_shp_is_abandoned() {
+    let ini = crate::rules::ini_parser::IniFile::from_str("[General]\nDamageFireTypes=\n");
+    let mut rules = RuleSet::from_ini(&ini).expect("rules");
+    let directory = StoredFrameTestDirectory::new();
+    let assets = AssetManager::from_loose_root_for_test(&directory.0);
+    let mut art = ArtRegistry::from_ini(&ini);
+    art.bind_scheduler_anim_assets(&["NO_SHP_FALLS".into()], &assets, "TEM", "TEMPERATE");
+    rules.replace_art_registry_for_test(art);
+    let prepared = prepare_sprite_atlas(
+        8192,
+        &crate::sim::entity_store::EntityStore::new(),
+        &assets,
+        &Palette::from_rgb(|i| [i, i, i]),
+        "tem",
+        "TEMPERATE",
+        Some(&rules),
+        Some(rules.art()),
+        &HouseColorMap::new(),
+        &[],
+        &HashSet::new(),
+        &HashSet::from(["NO_SHP_FALLS".to_string()]),
+        &HashSet::new(),
+        None,
+        None,
+        None,
+    );
+    let PreparedSpriteAtlas::Abandoned(failure) = prepared else {
+        panic!("a map load with a missing cell-drawer SHP is abandoned");
+    };
+    assert!(failure.contains("[NO_SHP_FALLS]"), "{failure}");
 }
 
 /// One placed object of `type_id` owned by "Americans", and the interner
@@ -412,6 +537,7 @@ fn retail_shp_vehicle_keys_include_the_native_embedded_shadow_half() {
             "TEMPERATE",
             Some(&rules),
             Some(rules.art()),
+            None,
         );
         let source = sources
             .get(&(ShpImageKind::Object, type_id.to_owned()))
@@ -520,6 +646,7 @@ fn a_turreted_shp_unit_registers_the_turret_frames_after_its_body_blocks() {
             "TEMPERATE",
             Some(&rules),
             Some(rules.art()),
+            None,
         );
         for frame in 0..48u16 {
             let key = ShpSpriteKey {
@@ -591,6 +718,7 @@ fn deploy_targets_get_the_same_keys_as_placed_structures() {
         "TEMPERATE",
         Some(&rules),
         Some(&art),
+        None,
     );
 
     let frames = |type_id: &str| -> HashSet<u16> {
@@ -859,6 +987,7 @@ fn registered_underscore_building_requests_make_frames_from_buildup_asset() {
         Some(&rules),
         rules.art(),
         "TEMPERATE",
+        None,
     );
 
     assert_eq!(make_frame_counts.get("GAGATE_A_MAKE"), Some(&10));
@@ -930,6 +1059,7 @@ fn gate_structure_keys_cover_every_stage_and_damaged_stage_frame() {
         "TEMPERATE",
         Some(&rules),
         Some(rules.art()),
+        None,
     );
     assert_eq!(
         sources[&(ShpImageKind::Object, "GAGATE_A".to_owned())]
@@ -974,7 +1104,15 @@ fn a_counting_shp_unit_draws_death_frames_the_atlas_holds() {
     rules.install_art_data(ArtRegistry::from_ini(&art_ini));
     let set = rules.animation_sequence("DTH").expect("SHP unit layout");
     let frame = |death, moving| {
-        crate::sim::animation::resolve_shp_vehicle_body_frame(set, 0, 4, -1, death, moving, false)
+        crate::sim::animation::resolve_shp_vehicle_body_frame(
+            set,
+            crate::sim::animation::shp_vehicle_facing_slot(8, 0, false, false),
+            4,
+            -1,
+            death,
+            moving,
+            true,
+        )
     };
     assert_eq!(frame(3, false), Some(41));
     assert_eq!(frame(9, false), Some(42), "held on the last death frame");
@@ -996,6 +1134,7 @@ fn a_counting_shp_unit_draws_death_frames_the_atlas_holds() {
         "TEMPERATE",
         Some(&rules),
         Some(rules.art()),
+        None,
     );
     let has = |frame| {
         needed
@@ -1247,6 +1386,7 @@ fn raw_infantry_atlas_keeps_guard_and_actions_without_sequence_kinds() {
             "TEMPERATE",
             Some(&rules),
             Some(&art),
+            None,
         );
         assert_eq!(sources.len(), 1, "one decoded source for both colours");
         let source = sources[&(ShpImageKind::Object, "RAWGI".to_owned())]
@@ -1297,6 +1437,7 @@ fn raw_infantry_atlas_bounds_signed_records_without_aliasing_indices() {
             "TEMPERATE",
             Some(&rules),
             Some(&art),
+            None,
         );
         assert_eq!(
             sources[&(ShpImageKind::Object, "RAWGI".to_owned())]
@@ -1473,6 +1614,7 @@ fn raw_infantry_atlas_missing_source_has_no_invented_frame_fallback() {
         "TEMPERATE",
         Some(&rules),
         Some(&art),
+        None,
     );
     assert_eq!(sources.len(), 1);
     assert!(sources[&(ShpImageKind::Object, "RAWGI".to_owned())].is_none());
@@ -1686,6 +1828,7 @@ fn building_anim_shadow_frames_follow_each_attached_palette_context() {
                 color,
                 "tem",
                 "TEMPERATE",
+                None,
             );
             for frame in 0..4 {
                 assert!(needed.contains(&ShpSpriteKey {
@@ -1731,6 +1874,7 @@ fn retail_refinery_anim_loads_its_physical_shadow_companions() {
         HouseColorIndex(1),
         "tem",
         "TEMPERATE",
+        None,
     );
     assert_eq!(counts["YAREFN_A"], (2, 4));
     assert_eq!(
@@ -3488,6 +3632,7 @@ fn custom_harvest_uses_bound_theater_shape_all_frames_and_own_placement() {
         Some(rules.art()),
         "tem",
         "TEMPERATE",
+        None,
     );
     let file = &files[&(ShpImageKind::Animation, "GATHER".to_owned())];
     assert_eq!(file, "OREIMAGE.TEM");
@@ -3702,7 +3847,7 @@ fn building_type_bounds_publish_with_color_growth_type_growth_and_abort() {
         panic!("a palette overflow is found while drawing");
     };
     assert!(
-        upload.drawn(work.render()).is_none(),
+        upload.drawn(work.render()).is_err(),
         "palette overflow abandons the refresh"
     );
     let old = colored;
@@ -3758,7 +3903,7 @@ fn retail_spy_atlas_loads_its_default_disguise_without_a_real_infantryman() {
         .spawn_object_at_height("SPY", "Americans", 10, 10, 0, 0, &rules)
         .unwrap();
     let entity = sim.entities().get(spy).unwrap();
-    let disguise = entity.disguise.as_ref().unwrap();
+    let disguise = entity.seldom.disguise.as_ref().unwrap();
     let worn = sim.interner().resolve(disguise.type_id().unwrap());
     assert_eq!(worn, "E1");
     assert_eq!(sim.entities().len(), 1);
@@ -3777,6 +3922,7 @@ fn retail_spy_atlas_loads_its_default_disguise_without_a_real_infantryman() {
         "TEMPERATE",
         Some(&rules),
         Some(rules.art()),
+        None,
     );
     let source = sources
         .get(&(ShpImageKind::Object, worn.to_owned()))
@@ -3818,8 +3964,9 @@ fn spy_atlas_growth_tracks_each_active_disguise_and_its_house_color() {
     let e1 = crate::sim::intern::test_intern("E1");
     let e2 = crate::sim::intern::test_intern("E2");
     world
-        .get_mut(1)
+        .get_mut_for_test(1)
         .unwrap()
+        .seldom
         .disguise
         .as_mut()
         .unwrap()
@@ -3834,6 +3981,7 @@ fn spy_atlas_growth_tracks_each_active_disguise_and_its_house_color() {
     );
     second.set_is_voxel_for_test(false);
     second
+        .seldom
         .disguise
         .as_mut()
         .unwrap()
@@ -3873,8 +4021,9 @@ fn spy_atlas_growth_tracks_each_active_disguise_and_its_house_color() {
         .insert(HouseColorIndex(5));
     assert!(covered(&atlas, &world));
     world
-        .get_mut(2)
+        .get_mut_for_test(2)
         .unwrap()
+        .seldom
         .disguise
         .as_mut()
         .unwrap()
@@ -4012,4 +4161,359 @@ fn a_fogged_anim_frame_past_its_shp_requests_no_sprite() {
     .map(|key| key.frame)
     .collect();
     assert_eq!(frames, [3]);
+}
+
+/// VERA-only, experimental (docs/picture-model-art.md): a building whose art
+/// declares `Picture=` draws its body, Buildup and bib from pictures. Its keys
+/// land in the upload's pictures and none reaches the SHP raster; its frame
+/// counts and render bounds (`0x00465570`) are the pictures', though SHPs of
+/// the same names with other frame counts lie beside them.
+#[test]
+fn a_picture_building_draws_body_buildup_and_bib_from_pictures() {
+    use crate::rules::ini_parser::IniFile;
+    let directory = StoredFrameTestDirectory::new();
+    // A 4x4 frame drawn in `[x, y, w, h]`, transparent elsewhere.
+    let frame = |[x0, y0, w, h]: [u32; 4]| {
+        let mut rgba = vec![0u8; 4 * 4 * 4];
+        for y in y0..y0 + h {
+            for x in x0..x0 + w {
+                let at = ((y * 4 + x) * 4) as usize;
+                rgba[at..at + 4].copy_from_slice(&[200, 100, 50, 255]);
+            }
+        }
+        rgba
+    };
+    let write = |name: &str, frames: Vec<Vec<u8>>| {
+        let bytes = crate::assets::picture_file::encode_frames(4, 4, &frames).unwrap();
+        std::fs::write(directory.0.join(name), bytes).unwrap();
+    };
+    write("PICBLD.png", vec![frame([1, 1, 2, 2]); 4]);
+    write("PICMK.png", vec![frame([0, 0, 1, 1]), frame([0, 0, 0, 0])]);
+    write("PICBIB.png", vec![frame([3, 3, 1, 1])]);
+    for name in ["PICBLD.SHP", "PICMK.SHP", "PICBIB.SHP"] {
+        std::fs::write(directory.0.join(name), raw_shp(&[([2, 2], 1); 6])).unwrap();
+    }
+    let art_ini =
+        IniFile::from_str("[PICBLD]\nPicture=PICBLD.png\nBuildup=PICMK\nBibShape=PICBIB\n");
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str("[BuildingTypes]\n0=PICBLD\n[PICBLD]\nStrength=100\n"),
+        &art_ini,
+    )
+    .expect("rules");
+    rules.install_art_data(ArtRegistry::from_ini(&art_ini));
+    let assets = AssetManager::from_loose_root_for_test(&directory.0);
+    let color = HouseColorIndex(2);
+    let colors = HouseColorMap::from([("Americans".to_string(), color)]);
+    let entities = crate::sim::entity_store::EntityStore::new();
+    let PreparedSpriteAtlas::Raster(work, upload) = prepare_sprite_atlas(
+        8192,
+        &entities,
+        &assets,
+        &Palette::from_rgb(|i| [i, i, i]),
+        "tem",
+        "TEMPERATE",
+        Some(&rules),
+        Some(rules.art()),
+        &colors,
+        &["PICBLD"],
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+        None,
+        None,
+        None,
+    ) else {
+        panic!("the picture building's keys are prepared");
+    };
+
+    assert!(
+        work.keys
+            .iter()
+            .all(|raster| !raster.key.type_id.starts_with("PIC")),
+        "no picture key reaches the SHP raster"
+    );
+    assert!(
+        upload
+            .shp_files
+            .keys()
+            .all(|(_, name)| !name.starts_with("PIC")),
+        "no SHP file is registered for a picture key"
+    );
+    let placed: HashSet<(&str, u16)> = upload
+        .pictures
+        .keys
+        .iter()
+        .map(|picture| (picture.key.type_id.as_str(), picture.key.frame))
+        .collect();
+    assert_eq!(
+        placed,
+        HashSet::from([
+            ("PICBLD", 0),
+            ("PICBLD", 1),
+            ("PICBLD", 2),
+            ("PICBLD", 3),
+            ("PICBLD_MAKE", 0),
+            ("PICBIB", 0),
+        ]),
+        "body frames 0/1 and their shadow half, the Buildup and the bib"
+    );
+    assert!(
+        upload
+            .picture_unrenderable
+            .iter()
+            .any(|key| key.type_id == "PICBLD_MAKE" && key.frame == 1),
+        "an empty picture frame draws nothing, as an empty SHP frame"
+    );
+    let body = upload
+        .pictures
+        .keys
+        .iter()
+        .find(|picture| picture.key.type_id == "PICBLD" && picture.key.frame == 0)
+        .unwrap();
+    assert_eq!(
+        body.frame.deferred,
+        body.house.is_some(),
+        "a key that takes a house colour draws the deferred frame"
+    );
+    let (_, frame) = upload
+        .pictures
+        .frames
+        .iter()
+        .find(|(id, _)| *id == body.frame)
+        .expect("the body's frame is drawn");
+    assert_eq!(
+        (frame.sprite.scale, frame.sprite.texel_size),
+        (1, frame.sprite.size),
+        "the page holds 1x art at its game pixels, once"
+    );
+    let (offset, canvas_rect) = body.placement(frame.canvas, frame.sprite.origin);
+    assert_eq!(offset, [-1.0, -1.0], "canvas centred, frame origin added");
+    assert_eq!(canvas_rect, [-2.0, -2.0, 4.0, 4.0]);
+    for (name, count) in [("PICBLD", 4), ("PICBLD_MAKE", 2), ("PICBIB", 1)] {
+        assert_eq!(
+            upload.object_shp_frame_counts.get(name),
+            Some(&count),
+            "{name}"
+        );
+    }
+    assert_eq!(upload.make_frame_counts.get("PICBLD_MAKE"), Some(&1));
+    // Body [1,1,2,2], Buildup [0,0,1,1] then empty, bib [3,3,1,1], folded
+    // with the native strict-edge +1 and centred by the 4x4 body canvas.
+    assert_eq!(
+        upload.building_type_bounds.get("PICBLD"),
+        Some(&[-2, -2, 5, 5])
+    );
+}
+
+/// VERA-only, experimental (docs/picture-model-art.md): a declared picture
+/// needs no SHP. A building body and the `[General] Parachute=` AnimType
+/// (counted at map load from its file, `effect_asset_catalog`) draw and count
+/// their frames from `Picture=` alone, with no SHP of either name present.
+#[test]
+fn a_picture_building_and_parachute_draw_with_no_shp() {
+    use crate::rules::ini_parser::IniFile;
+    let directory = StoredFrameTestDirectory::new();
+    let mut rgba = vec![0u8; 2 * 2 * 4];
+    rgba[..4].copy_from_slice(&[200, 100, 50, 255]);
+    let write = |name: &str, count: usize| {
+        let bytes =
+            crate::assets::picture_file::encode_frames(2, 2, &vec![rgba.clone(); count]).unwrap();
+        std::fs::write(directory.0.join(name), bytes).unwrap();
+    };
+    write("PICBLD.png", 2);
+    write("PICPARA.png", 3);
+    let art_ini =
+        IniFile::from_str("[PICBLD]\nPicture=PICBLD.png\n[PICPARA]\nPicture=PICPARA.png\n");
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(
+            "[BuildingTypes]\n0=PICBLD\n[PICBLD]\nStrength=100\n\
+             [Animations]\n0=PICPARA\n[General]\nParachute=PICPARA\n",
+        ),
+        &art_ini,
+    )
+    .expect("rules");
+    rules.install_art_data(ArtRegistry::from_ini(&art_ini));
+    assert_eq!(rules.general.parachute_shp.as_deref(), Some("PICPARA"));
+    let assets = AssetManager::from_loose_root_for_test(&directory.0);
+    let colors = HouseColorMap::from([("Americans".to_string(), HouseColorIndex(2))]);
+    let entities = crate::sim::entity_store::EntityStore::new();
+    let PreparedSpriteAtlas::Raster(work, upload) = prepare_sprite_atlas(
+        8192,
+        &entities,
+        &assets,
+        &Palette::from_rgb(|i| [i, i, i]),
+        "tem",
+        "TEMPERATE",
+        Some(&rules),
+        Some(rules.art()),
+        &colors,
+        &["PICBLD"],
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+        None,
+        None,
+        None,
+    ) else {
+        panic!("the picture keys are prepared");
+    };
+    assert!(
+        work.keys
+            .iter()
+            .all(|raster| !raster.key.type_id.starts_with("PIC"))
+    );
+    let placed: HashSet<(&str, u16)> = upload
+        .pictures
+        .keys
+        .iter()
+        .map(|picture| (picture.key.type_id.as_str(), picture.key.frame))
+        .collect();
+    for key in [("PICBLD", 0), ("PICBLD", 1), ("PICPARA", 0), ("PICPARA", 2)] {
+        assert!(placed.contains(&key), "{key:?} in {placed:?}");
+    }
+    assert_eq!(upload.object_shp_frame_counts.get("PICBLD"), Some(&2));
+    assert_eq!(upload.active_anim_frame_counts.get("PICPARA"), Some(&3));
+}
+
+/// VERA-only, experimental (docs/picture-model-art.md): a war factory whose
+/// art declares `Picture=` reads its `DeployingAnim=` and `UnderDoorAnim=`
+/// (raw SHP names, `0x0045F31D`/`0x0045F55A`) as `NAME.png` pictures: every
+/// frame is placed from the picture and counted from it, though SHPs of the
+/// same names with other frame counts lie beside them.
+#[test]
+fn a_picture_factory_draws_its_door_art_from_pictures() {
+    use crate::rules::ini_parser::IniFile;
+    let directory = StoredFrameTestDirectory::new();
+    let mut rgba = vec![0u8; 4 * 4 * 4];
+    rgba[..4].copy_from_slice(&[200, 100, 50, 255]);
+    let write = |name: &str, count: usize| {
+        let bytes =
+            crate::assets::picture_file::encode_frames(4, 4, &vec![rgba.clone(); count]).unwrap();
+        std::fs::write(directory.0.join(name), bytes).unwrap();
+    };
+    write("PICWEAP.png", 2);
+    write("PICDOOR.png", 4);
+    write("PICUND.png", 2);
+    for name in ["PICDOOR.SHP", "PICUND.SHP"] {
+        std::fs::write(directory.0.join(name), raw_shp(&[([2, 2], 1); 6])).unwrap();
+    }
+    let art_ini = IniFile::from_str(
+        "[PICWEAP]\nPicture=PICWEAP.png\nDeployingAnim=PICDOOR\nUnderDoorAnim=PICUND\n",
+    );
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str("[BuildingTypes]\n0=PICWEAP\n[PICWEAP]\nStrength=100\n"),
+        &art_ini,
+    )
+    .expect("rules");
+    rules.install_art_data(ArtRegistry::from_ini(&art_ini));
+    let assets = AssetManager::from_loose_root_for_test(&directory.0);
+    let colors = HouseColorMap::from([("Americans".to_string(), HouseColorIndex(2))]);
+    let entities = crate::sim::entity_store::EntityStore::new();
+    let PreparedSpriteAtlas::Raster(work, upload) = prepare_sprite_atlas(
+        8192,
+        &entities,
+        &assets,
+        &Palette::from_rgb(|i| [i, i, i]),
+        "tem",
+        "TEMPERATE",
+        Some(&rules),
+        Some(rules.art()),
+        &colors,
+        &["PICWEAP"],
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+        None,
+        None,
+        None,
+    ) else {
+        panic!("the picture factory's keys are prepared");
+    };
+
+    assert!(
+        work.keys
+            .iter()
+            .all(|raster| !raster.key.type_id.starts_with("PIC")),
+        "no door key reaches the SHP raster"
+    );
+    assert!(
+        upload
+            .shp_files
+            .keys()
+            .all(|(_, name)| !name.starts_with("PIC")),
+        "no door SHP is registered"
+    );
+    for (name, count) in [("PICDOOR", 4u16), ("PICUND", 2)] {
+        assert_eq!(
+            upload.object_shp_frame_counts.get(name),
+            Some(&count),
+            "{name}"
+        );
+        let placed: HashSet<u16> = upload
+            .pictures
+            .keys
+            .iter()
+            .filter(|picture| picture.key.type_id == name)
+            .map(|picture| picture.key.frame)
+            .collect();
+        assert_eq!(placed, (0..count).collect(), "{name}");
+    }
+}
+
+/// VERA-only, experimental (docs/zoom-one-pass.md, "picture streaming"): a
+/// 4x picture's frames reach the atlas's pages at game pixels, one texel
+/// each, and its file is handed on to stream at 4x while zoomed in.
+#[test]
+fn a_4x_picture_is_paged_at_game_pixels_and_streams_its_resolution() {
+    use crate::rules::ini_parser::IniFile;
+    let directory = StoredFrameTestDirectory::new();
+    // 8x8 picture pixels on a 2x2 canvas: each game pixel drawn.
+    let frames = vec![[200u8, 100, 50, 255].repeat(64); 2];
+    let bytes = crate::assets::picture_file::encode_frames(8, 8, &frames).unwrap();
+    std::fs::write(directory.0.join("PICBIG.png"), bytes).unwrap();
+    let art_ini = IniFile::from_str("[PICBIG]\nPicture=PICBIG.png\nPictureSize=2,2\n");
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str("[BuildingTypes]\n0=PICBIG\n[PICBIG]\nStrength=100\n"),
+        &art_ini,
+    )
+    .expect("rules");
+    rules.install_art_data(ArtRegistry::from_ini(&art_ini));
+    let assets = AssetManager::from_loose_root_for_test(&directory.0);
+    let colors = HouseColorMap::from([("Americans".to_string(), HouseColorIndex(2))]);
+    let entities = crate::sim::entity_store::EntityStore::new();
+    let PreparedSpriteAtlas::Raster(_, upload) = prepare_sprite_atlas(
+        8192,
+        &entities,
+        &assets,
+        &Palette::from_rgb(|i| [i, i, i]),
+        "tem",
+        "TEMPERATE",
+        Some(&rules),
+        Some(rules.art()),
+        &colors,
+        &["PICBIG"],
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+        None,
+        None,
+        None,
+    ) else {
+        panic!("the picture building's keys are prepared");
+    };
+
+    let pictures = &upload.pictures;
+    assert!(!pictures.frames.is_empty());
+    for (_, frame) in &pictures.frames {
+        assert_eq!(frame.canvas, [2, 2]);
+        assert_eq!(
+            (frame.sprite.scale, frame.sprite.texel_size),
+            (1, frame.sprite.size),
+            "one texel a game pixel"
+        );
+    }
+    assert_eq!(pictures.hd_sources.len(), 1, "one file streams");
+    let (file, source) = &pictures.hd_sources[0];
+    assert!(file.0.eq_ignore_ascii_case("PICBIG.png"));
+    assert_eq!((source.canvas, source.scale), ([2, 2], 4));
 }

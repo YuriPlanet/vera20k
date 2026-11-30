@@ -18,6 +18,12 @@
 //! Native registry allocation and ordered RulesClass passes live in
 //! `rules::native_processing`; typed gameplay projection lives in `ruleset`.
 
+// Outside data reaches this module: it refuses bad input, never panics.
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::panic, clippy::unreachable)
+)]
+
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::LazyLock;
@@ -210,25 +216,24 @@ impl IniSection {
             let Some(value) = patch.get(key) else {
                 continue;
             };
-            let Some(index) = self.fresh_index.as_ref() else {
+            let Some(index) = self.fresh_index.as_mut() else {
                 self.set(key, value);
                 continue;
             };
-            match find_crc_index_value(index, ini_name_crc(key)).copied() {
+            let crc = ini_name_crc(key);
+            match find_crc_index_value(index, crc).copied() {
                 Some(PhysicalEntry::First(at)) => {
-                    *self.entries.get_mut(&self.key_order[at]).unwrap() = value.to_owned();
+                    *self
+                        .entries
+                        .get_mut(&self.key_order[at])
+                        .expect("every key_order key has its entry") = value.to_owned();
                 }
                 Some(PhysicalEntry::Duplicate(at)) => {
                     self.duplicate_entries[at].2 = value.to_owned();
                 }
                 None => {
-                    let at = self.key_order.len();
+                    insert_source_index(index, crc, PhysicalEntry::First(self.key_order.len()));
                     self.insert_initial(key, value);
-                    insert_source_index(
-                        self.fresh_index.as_mut().unwrap(),
-                        ini_name_crc(key),
-                        PhysicalEntry::First(at),
-                    );
                 }
             }
         }
@@ -264,6 +269,18 @@ impl IniSection {
     /// Every loaded entry in file order, without resolving lookup winners.
     fn physical_entries(&self) -> impl Iterator<Item = (&str, &str)> {
         self.physical_slots().map(|slot| self.physical_entry(slot))
+    }
+
+    /// [`Self::physical_entries`] but those keyed `dropped`; None when the
+    /// section held entries and every one was dropped, so it is left out.
+    fn kept_entries(&self, dropped: &[&str]) -> Option<Vec<(&str, &str)>> {
+        let mut any = false;
+        let kept: Vec<_> = self
+            .physical_entries()
+            .inspect(|_| any = true)
+            .filter(|(key, _)| !dropped.contains(key))
+            .collect();
+        (!kept.is_empty() || !any).then_some(kept)
     }
 
     /// GetEntryCount/GetEntryName's physical walk, including duplicate keys
@@ -389,6 +406,10 @@ pub struct IniFile {
     /// which nothing loads into again, does not keep it.
     #[serde(skip)]
     next_iterator_key: i32,
+    /// The text loaded into this INI and the Ares `[Child]:[Base]` copies
+    /// charged against it. Only loads read it, like the `+` counter.
+    #[serde(skip)]
+    ares_copies: ares_syntax::CopyBudget,
 }
 
 impl<'de> serde::Deserialize<'de> for IniFile {
@@ -407,6 +428,7 @@ impl<'de> serde::Deserialize<'de> for IniFile {
             first_section,
             fresh_section_index: None,
             next_iterator_key: 0,
+            ares_copies: ares_syntax::CopyBudget::default(),
         })
     }
 }
@@ -418,6 +440,7 @@ impl IniFile {
             first_section: HashMap::new(),
             fresh_section_index: None,
             next_iterator_key: 0,
+            ares_copies: ares_syntax::CopyBudget::default(),
         }
     }
 
@@ -694,7 +717,9 @@ impl IniFile {
             if patch.first_section.get(&section.name) != Some(&patch_index) {
                 continue;
             }
-            let selected = patch.section(&section.name).unwrap();
+            let selected = patch
+                .section(&section.name)
+                .expect("the name is one of patch's own sections");
             if let Some(index) = self.section_position(&section.name) {
                 self.sections[index].overlay_source(selected);
             } else if add_sections {
@@ -719,7 +744,9 @@ impl IniFile {
             }
             // The typed pass must consume the same section as its native
             // readers, even when the CRC index selects a later occurrence.
-            let patch_section = patch.section(&physical.name).unwrap();
+            let patch_section = patch
+                .section(&physical.name)
+                .expect("the name is one of patch's own sections");
             if let Some(index) = self.first_section.get(&physical.name).copied() {
                 self.sections[index].overlay_rules_pass(patch_section);
             } else {
@@ -796,19 +823,28 @@ impl IniFile {
     /// per entry, in list order, with `\r\n` before every section but the
     /// first. `skip` names a section the load removed first.
     fn save_to_pipe(&self, skip: Option<&str>) -> Vec<u8> {
+        self.save_to_pipe_without(skip, &[])
+    }
+
+    /// [`Self::save_to_pipe`] without the entries keyed `dropped`, and
+    /// without a section those were all it held ([`IniSection::kept_entries`]).
+    fn save_to_pipe_without(&self, skip: Option<&str>, dropped: &[&str]) -> Vec<u8> {
         let skipped = skip.and_then(|name| self.section_position(name));
         let mut bytes = Vec::new();
         for (index, section) in self.sections.iter().enumerate() {
             if Some(index) == skipped {
                 continue;
             }
+            let Some(entries) = section.kept_entries(dropped) else {
+                continue;
+            };
             if !bytes.is_empty() {
                 bytes.extend_from_slice(b"\r\n");
             }
             bytes.push(b'[');
             bytes.extend(crate::util::native_string::narrow_widened(&section.name));
             bytes.extend_from_slice(b"]\r\n");
-            for (key, value) in section.physical_entries() {
+            for (key, value) in entries {
                 bytes.extend(crate::util::native_string::narrow_widened(key));
                 bytes.push(b'=');
                 bytes.extend(crate::util::native_string::narrow_widened(value));
@@ -818,10 +854,57 @@ impl IniFile {
         bytes
     }
 
+    /// VERA: the names of the sections whose entries differ between this
+    /// file and `other`, added and removed ones too, in byte order. Entries
+    /// compare as [`Self::multiplayer_digest`] reads them: every physical
+    /// entry in order, a section's repeated headers as one.
+    pub fn differing_sections(&self, other: &IniFile) -> Vec<String> {
+        self.differing_sections_without(other, &[])
+    }
+
+    /// VERA: [`Self::differing_sections`] as
+    /// [`Self::multiplayer_digest_without`] reads both files: without the
+    /// entries keyed `dropped`, nor a section those were all it held.
+    pub fn differing_sections_without(&self, other: &IniFile, dropped: &[&str]) -> Vec<String> {
+        use std::collections::BTreeMap;
+        fn entries<'a>(
+            ini: &'a IniFile,
+            dropped: &[&str],
+        ) -> BTreeMap<&'a str, Vec<(&'a str, &'a str)>> {
+            let mut sections: BTreeMap<&str, Vec<_>> = BTreeMap::new();
+            for section in &ini.sections {
+                if let Some(kept) = section.kept_entries(dropped) {
+                    sections
+                        .entry(section.name.as_str())
+                        .or_default()
+                        .extend(kept);
+                }
+            }
+            sections
+        }
+        let (mine, theirs) = (entries(self, dropped), entries(other, dropped));
+        let mut names: Vec<&str> = mine.keys().chain(theirs.keys()).copied().collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+            .into_iter()
+            .filter(|name| mine.get(name) != theirs.get(name))
+            .map(str::to_owned)
+            .collect()
+    }
+
     /// `CCINIClass::GetCRC` (`0x00476D80`): `CRCEngine` (`0x004A1DE0`) over
     /// the SHA-1 digest (`0x0069E9E0`) of the INI's `SaveToPipe` bytes.
     pub fn native_crc(&self) -> u32 {
         crc_of_pipe(&self.save_to_pipe(None))
+    }
+
+    /// VERA: [`Self::native_crc`] over the bytes
+    /// [`Self::multiplayer_digest_without`] reads: without the entries keyed
+    /// `dropped`, nor a section those were all it held. A file with none of
+    /// those keys gives [`Self::native_crc`].
+    pub fn native_crc_without(&self, dropped: &[&str]) -> u32 {
+        crc_of_pipe(&self.save_to_pipe_without(None, dropped))
     }
 
     /// Collision-resistant agreement for VERA peers over the same ordered
@@ -830,6 +913,14 @@ impl IniFile {
     /// This extends the network protocol, not the native GetCRC result.
     pub fn multiplayer_digest(&self) -> String {
         crate::util::sha256::sha256_hex(&self.save_to_pipe(None))
+    }
+
+    /// VERA: [`Self::multiplayer_digest`] without the entries keyed
+    /// `dropped` (exact case, as the readers take them), and without a
+    /// section those were all it held; a section the file leaves empty still
+    /// counts. Peers agree whatever they set those keys to.
+    pub fn multiplayer_digest_without(&self, dropped: &[&str]) -> String {
+        crate::util::sha256::sha256_hex(&self.save_to_pipe_without(None, dropped))
     }
 
     /// GetCRC after a digest-checked load (`ReadCCFile(file, 1, 0)`,
@@ -964,7 +1055,8 @@ fn insert_source_index<T: Copy>(pairs: &mut Vec<(i32, T)>, crc: i32, value: T) {
     let mut selected = Vec::with_capacity(pairs.len() + 1);
     for &(existing, _) in pairs.iter() {
         if selected.last().is_none_or(|&(last, _)| last != existing) {
-            selected.push((existing, *find_crc_index_value(pairs, existing).unwrap()));
+            let value = find_crc_index_value(pairs, existing).expect("existing is a CRC in pairs");
+            selected.push((existing, *value));
         }
     }
     let at = selected.partition_point(|&(existing, _)| existing < crc);

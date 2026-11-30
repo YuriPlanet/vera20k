@@ -1,6 +1,7 @@
 //! Installed Ares TechnoClass_Update1004B320, through the ordinary AI host.
 use super::*;
 use crate::rules::terrain_rules::LandType;
+use crate::sim::world::sim_construction::take_looks;
 
 #[test]
 fn surface_conversion_ai_handles_water_beach_bridge_and_land_in_place() {
@@ -42,7 +43,7 @@ fn check_surface_conversion(ares: bool) {
         .unwrap()
         .land_type = LandType::Water.as_index();
     sim.take_lifecycle_outputs_for_test();
-    sim.take_looks();
+    take_looks(&mut sim.substrate.entities, &mut sim.substrate.anims);
     // The new descriptor reaches attached effects in the same AI head.
     for frame in 100..103 {
         sim.session.set_binary_frame_for_test(frame);
@@ -64,7 +65,7 @@ fn check_surface_conversion(ares: bool) {
         );
         // The atlas check learns of the new model.
         assert_eq!(
-            sim.take_looks().entities,
+            take_looks(&mut sim.substrate.entities, &mut sim.substrate.anims).entities,
             crate::sim::Touched::Ids(vec![id])
         );
         // A self pointer must not call ConvertTechno again and overwrite

@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::world::intern_rule_type_ids;
 
 fn fixture(
     factory_fields: &str,
@@ -17,7 +18,7 @@ fn fixture(
     )))
     .unwrap();
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let owner = sim.interner.intern("HUMAN");
     let country = sim.interner.intern("BUYER");
@@ -50,14 +51,38 @@ fn campaign_does_not_apply_the_ares_skirmish_superweapon_shell_gate() {
     assert!(!rules.is_build_tech("TARGET"));
     factory(&mut sim, &rules, 1, "YARD");
     sim.session.game_options_mut_for_test().super_weapons = false;
-    for (nonzero_mode, expected) in [(false, CanBuild::Yes), (true, CanBuild::No)] {
-        sim.session.set_game_mode(
-            crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(nonzero_mode),
-        );
+    use crate::sim::scenario_session::ScenarioGameMode::{Campaign, Skirmish};
+
+    let campaign = Campaign.stock_rule_policy(None);
+    for (mode, policy, expected) in [
+        (Campaign, campaign, CanBuild::Yes),
+        (Skirmish, Skirmish.stock_rule_policy(None), CanBuild::No),
+        (
+            Campaign,
+            campaign.with_uses_room_options(true),
+            CanBuild::No,
+        ),
+    ] {
+        sim.session.install_admission(mode, None, policy);
         // Native10021A00 returns false immediately for mode0. Otherwise it
         //may refuse this Type. All other production prerequisites are supplied.
         assert_eq!(
-            can_build(&sim, &rules, owner, target, false, true),
+            can_build(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.production,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.houses,
+                &sim.trigger_runtime,
+                &sim.ext_modules,
+                &rules,
+                owner,
+                target,
+                false,
+                true
+            ),
             expected
         );
     }
@@ -88,7 +113,22 @@ fn negative_one_tech_level_is_human_only_in_installed_ares_qualification() {
             CanBuild::No
         };
         assert_eq!(
-            can_build(&sim, &rules, owner, target, false, true),
+            can_build(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.production,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.houses,
+                &sim.trigger_runtime,
+                &sim.ext_modules,
+                &rules,
+                owner,
+                target,
+                false,
+                true
+            ),
             expected,
             "{}",
             input["name"]
@@ -101,7 +141,22 @@ fn negative_one_tech_level_is_human_only_in_installed_ares_qualification() {
                 .unwrap()
                 .set_building_online_for_test(false);
             assert_eq!(
-                can_build(&sim, &rules, owner, target, false, true),
+                can_build(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.type_tech_levels,
+                    &sim.production,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &sim.houses,
+                    &sim.trigger_runtime,
+                    &sim.ext_modules,
+                    &rules,
+                    owner,
+                    target,
+                    false,
+                    true
+                ),
                 CanBuild::AtLimit
             );
         }
@@ -122,7 +177,7 @@ fn ares_build_limit_matches_executed_signed_capacity_and_held_object_controls() 
         )))
         .unwrap();
         let mut sim = Simulation::new();
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         sim.session.set_game_mode(
             crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
@@ -174,7 +229,15 @@ fn ares_build_limit_matches_executed_signed_capacity_and_held_object_controls() 
         };
         assert_eq!(
             can_build(
-                &sim,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.production,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.houses,
+                &sim.trigger_runtime,
+                &sim.ext_modules,
                 &rules,
                 owner,
                 target,
@@ -201,7 +264,7 @@ fn ares_owned_count_matches_executed_conversion_and_installed_slot_controls() {
     ))
     .unwrap();
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let owner = sim.interner.intern("HUMAN");
     let country = sim.interner.intern("COUNTRY");
@@ -252,7 +315,8 @@ fn ares_owned_count_matches_executed_conversion_and_installed_slot_controls() {
             .set_tracking_for_test(tracking);
         assert_eq!(
             i64::from(ares_owned_build_limit_count(
-                &sim,
+                &sim.substrate.entities,
+                &sim.interner,
                 &rules,
                 &sim.houses[&owner],
                 rules.object(target).unwrap()
@@ -275,12 +339,42 @@ fn passing_factory_country_is_not_final_permission_without_an_available_factory(
         .unwrap()
         .acquire_factory_plan(source);
     assert_eq!(
-        can_build(&sim, &rules, owner, target, false, true),
+        can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            target,
+            false,
+            true
+        ),
         CanBuild::No
     );
     factory(&mut sim, &rules, 1, "YARD");
     assert_eq!(
-        can_build(&sim, &rules, owner, target, false, true),
+        can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            target,
+            false,
+            true
+        ),
         CanBuild::Yes
     );
     sim.substrate
@@ -289,7 +383,22 @@ fn passing_factory_country_is_not_final_permission_without_an_available_factory(
         .unwrap()
         .set_building_online_for_test(false);
     assert_eq!(
-        can_build(&sim, &rules, owner, target, false, true),
+        can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            target,
+            false,
+            true
+        ),
         CanBuild::AtLimit
     );
     sim.substrate
@@ -304,13 +413,43 @@ fn passing_factory_country_is_not_final_permission_without_an_available_factory(
         .deactivated
         .set_for_test(true);
     assert_eq!(
-        can_build(&sim, &rules, owner, target, false, true),
+        can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            target,
+            false,
+            true
+        ),
         CanBuild::AtLimit
     );
     // FindFactory's include-CanBuild flag asks only the build limit, so it
     //cannot recursively consume either source qualification or the factory scan.
     assert_eq!(
-        can_build(&sim, &rules, owner, target, true, true),
+        can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            target,
+            true,
+            true
+        ),
         CanBuild::Yes
     );
 }
@@ -322,13 +461,37 @@ fn built_at_overrides_explicit_only_and_an_offline_tail_does_not_hide_an_online_
     let target = rules.object("TARGET").unwrap();
     factory(&mut sim, &rules, 1, "YARD");
     assert_eq!(
-        find_factory(&sim, &rules, owner, target, true, true, false),
+        find_factory(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            target,
+            true,
+            true,
+            false
+        ),
         Some(1)
     );
     let (_, implicit, _) = fixture("Factory.ExplicitOnly=yes", "", 1);
     assert_eq!(
         find_factory(
-            &sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
             &implicit,
             owner,
             implicit.object("TARGET").unwrap(),
@@ -341,7 +504,15 @@ fn built_at_overrides_explicit_only_and_an_offline_tail_does_not_hide_an_online_
     let (_, other_only, _) = fixture("Factory.ExplicitOnly=yes", "BuiltAt=OTHER", 1);
     assert_eq!(
         find_factory(
-            &sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
             &other_only,
             owner,
             other_only.object("TARGET").unwrap(),
@@ -358,7 +529,24 @@ fn built_at_overrides_explicit_only_and_an_offline_tail_does_not_hide_an_online_
         .unwrap()
         .set_building_online_for_test(false);
     assert_eq!(
-        query_factory(&sim, &rules, owner, target, true, true, false, false),
+        query_factory(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            target,
+            true,
+            true,
+            false,
+            false
+        ),
         FactorySearch::Online(1)
     );
     sim.substrate
@@ -367,11 +555,44 @@ fn built_at_overrides_explicit_only_and_an_offline_tail_does_not_hide_an_online_
         .unwrap()
         .set_building_online_for_test(true);
     assert_eq!(
-        find_factory(&sim, &rules, owner, target, true, true, false),
+        find_factory(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            target,
+            true,
+            true,
+            false
+        ),
         Some(2)
     );
     assert_eq!(
-        query_factory(&sim, &rules, owner, target, true, true, false, true),
+        query_factory(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            target,
+            true,
+            true,
+            false,
+            true
+        ),
         FactorySearch::Online(1)
     );
 }

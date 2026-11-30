@@ -10,6 +10,7 @@ use crate::sim::combat::TargetKind;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::world::house_is_human_player;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 
 const TRACK: &str = "Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\nSpeed=6\nSpeedType=Track\n";
@@ -70,7 +71,7 @@ fn grind(sim: &mut Simulation, rules: &RuleSet, foot: u64, grinder: u64) {
     entity
         .attack_target
         .set_for_test(Some(TargetKind::Entity(grinder)));
-    assert!(sim.foot_per_cell_eaten(foot, rules, None, FrameEffects::default()));
+    assert!(sim.foot_per_cell_eaten(foot, rules, None, &mut FrameEffects::default()));
 }
 
 fn eva_lines(sim: &mut Simulation) -> Vec<&'static str> {
@@ -102,7 +103,7 @@ fn a_grinder_reverse_engineers_a_vehicle_once_as_its_reversed_type() {
     assert!(house.has_ares_reverse_engineered(ObjectCategory::Vehicle, "HEAVY"));
     assert!(!house.has_ares_reverse_engineered(ObjectCategory::Vehicle, "TANK"));
     assert!(house.tech_recheck_pending());
-    let spoken: &[&str] = if sim.house_is_human_player(owner) {
+    let spoken: &[&str] = if house_is_human_player(&sim.session, &sim.houses, owner) {
         &["EVA_ReverseEngineeredVehicle", "EVA_NewTechnologyAcquired"]
     } else {
         &[]
@@ -146,6 +147,7 @@ fn a_ground_hijacked_vehicle_refunds_its_hijacker() {
             .entities
             .get_mut(tank)
             .unwrap()
+            .seldom
             .capture_infantry_type_index
             .record(captor);
         let before = sim.houses[&owner].economy().credits();

@@ -3,6 +3,7 @@
 //! Tests coordinate mapping, owner color logic, pixel setting, and viewport math.
 //! Explicit retail/GPU integration lives in the adjacent minimap_gpu_tests module.
 
+use super::super::helpers::test_radar_session;
 use super::*;
 use crate::map::houses::HouseAllianceMap;
 use crate::map::playfield::PlayfieldBounds;
@@ -12,6 +13,7 @@ use crate::rules::color_scheme::ColorSchemeEntry;
 use crate::rules::house_colors::{HouseColorIndex, HouseColorRamps};
 use crate::sim::components::Position;
 use crate::sim::intern::test_intern;
+use crate::sim::scenario_session::ScenarioGameMode;
 use crate::sim::vision::FogState;
 use std::collections::{BTreeSet, HashMap};
 
@@ -65,6 +67,7 @@ fn playfield_projection_grid(side: u16) -> TerrainGrid {
         origin_y: 0.0,
         bridge_middle_tiles: None,
         deformation_tiles: Vec::new(),
+        ice_tiles: Vec::new(),
     }
 }
 
@@ -594,6 +597,21 @@ fn radar_frame(
     )
 }
 
+fn radar_frame_on_terrain(
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    terrain: &crate::map::resolved_terrain::ResolvedTerrainGrid,
+) -> crate::app::presentation::frame::PresentationFrame {
+    let mut sim = crate::sim::world::Simulation::new();
+    *sim.interner_mut_for_test() = interner.clone();
+    *sim.entities_mut_for_test() = entities.clone();
+    *sim.resolved_terrain_mut_for_test() = Some(terrain.clone());
+    crate::app::presentation::frame::PresentationFrame::of_test(
+        &sim,
+        crate::rules::ruleset::RuleSet::empty_for_test(),
+    )
+}
+
 /// [`radar_frame`]'s record of `entity` alone.
 fn radar_record(
     entity: &crate::sim::game_entity::GameEntity,
@@ -637,6 +655,228 @@ fn radar_gate_fixture(
     (entities, interner, houses)
 }
 
+#[test]
+fn radar_dummy_free_projection_checks_the_odd_raised_second_cell() {
+    let terrain = flat_resolved_terrain(1);
+    let mut entity = crate::sim::game_entity::GameEntity::test_default(1, "DOT", "Enemy", 1, 1);
+    entity.lifecycle.set_in_limbo_for_test(false);
+    entity
+        .position
+        .set_exact_z_leptons_for_test(Some(crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS));
+    let mut entities = crate::sim::entity_store::EntityStore::new();
+    entities.insert(entity);
+    let interner = crate::sim::intern::test_interner();
+    let frame = radar_frame_on_terrain(&entities, &interner, &terrain);
+    let record = frame.object(1).unwrap();
+    let projection = RadarProjectionFacts {
+        native_surface: None,
+        world_origin_x: 0.0,
+        world_origin_y: 0.0,
+        world_width: 1.0,
+        world_height: 1.0,
+        map_offset_x: 0.0,
+        map_offset_y: 0.0,
+        map_pixel_w: MINIMAP_WIDTH as f32,
+        map_pixel_h: MINIMAP_HEIGHT as f32,
+    };
+    let local = test_intern("Local");
+    assert!(
+        !super::super::visibility::radar_object_update_is_dummy_free(
+            record,
+            Some(local),
+            false,
+            projection,
+            None,
+            Some(&terrain),
+        ),
+        "the odd raised lattice also looks up the next cell"
+    );
+    assert!(super::super::visibility::radar_object_update_is_dummy_free(
+        record,
+        Some(local),
+        true,
+        projection,
+        None,
+        Some(&terrain),
+    ));
+}
+
+#[test]
+fn radar_parallel_projection_keeps_dummy_objects_serial_and_ordered() {
+    let terrain = flat_resolved_terrain(64);
+    let bounds = Some(PlayfieldBounds::from_normalized_local_size(
+        32, 0, 0, 127, 127,
+    ));
+    let mut entities = crate::sim::entity_store::EntityStore::new();
+    for (id, rx, ry) in [(1, 30, 30), (2, 31, 31), (3, 30, 30), (4, 70, 70)] {
+        let mut entity =
+            crate::sim::game_entity::GameEntity::test_default(id, "DOT", "Enemy", rx, ry);
+        entity.set_in_playfield(true);
+        entity.lifecycle.set_in_limbo_for_test(false);
+        let kind = if id == 3 {
+            crate::rules::locomotor_type::LocomotorKind::Walk
+        } else {
+            crate::rules::locomotor_type::LocomotorKind::Teleport
+        };
+        entity.locomotor =
+            Some(crate::sim::movement::locomotor::LocomotorState::for_test_kind(kind));
+        if id == 3 {
+            entity
+                .locomotor
+                .as_mut()
+                .unwrap()
+                .set_step_head_for_test(Some(crate::sim::components::DriveCoord::cell(70, 70, 0)));
+        }
+        entities.insert(entity);
+    }
+    let interner = crate::sim::intern::test_interner();
+    let frame = radar_frame_on_terrain(&entities, &interner, &terrain);
+    let surface =
+        crate::render::radar::geometry::NativeRadarSurfaceGeometry::from_raw_rect(0, 0, 2, 1)
+            .unwrap();
+    let projection = RadarProjectionFacts {
+        native_surface: Some(surface),
+        world_origin_x: 0.0,
+        world_origin_y: 0.0,
+        world_width: 1.0,
+        world_height: 1.0,
+        map_offset_x: 0.0,
+        map_offset_y: 0.0,
+        map_pixel_w: MINIMAP_WIDTH as f32,
+        map_pixel_h: MINIMAP_HEIGHT as f32,
+    };
+    assert!(super::super::visibility::radar_object_update_is_dummy_free(
+        frame.object(1).unwrap(),
+        None,
+        true,
+        projection,
+        bounds,
+        Some(&terrain),
+    ));
+    assert!(
+        !super::super::visibility::radar_object_update_is_dummy_free(
+            frame.object(3).unwrap(),
+            None,
+            true,
+            projection,
+            bounds,
+            Some(&terrain),
+        )
+    );
+    let rules = RuleSet::empty_for_test();
+    let fog = FogState::default();
+    let alliances = Default::default();
+    let houses = crate::sim::houses::Houses::default();
+    let session = test_radar_session(ScenarioGameMode::Skirmish);
+    let control = ControlProjection::for_native_view(&session, &houses);
+    let logic_order = [1, 3, 2, 99, 4];
+    let serial_cells = crate::map::resolved_terrain::NativeCellQuery::isolated(&terrain);
+    serial_cells.lookup((70, 70));
+    let mut serial_tracker = super::super::tracker::RetainedRadarTracker::default();
+    let mut serial_updates = Vec::new();
+    let mut serial_events = Vec::new();
+    for &id in &logic_order {
+        let Some(entity) = frame.object(id) else {
+            continue;
+        };
+        let update = build_radar_object_update(
+            entity,
+            None,
+            &fog,
+            &alliances,
+            true,
+            &control,
+            Some(&rules),
+            Some(&interner),
+            projection,
+            bounds,
+            Some(&serial_cells),
+        );
+        serial_updates.push(update);
+        if let Some(event) = serial_tracker.update_object(update, false) {
+            serial_events.push(event);
+        }
+    }
+    let serial_winners = serial_tracker.visible_winners(|_| true);
+    assert_eq!(
+        serial_updates[0].surface_edge.unwrap().in_playfield_origin,
+        serial_updates[1].surface_edge.unwrap().in_playfield_origin,
+    );
+    assert!(
+        serial_updates[0]
+            .surface_edge
+            .unwrap()
+            .in_playfield_origin
+            .is_some()
+    );
+    assert!(serial_winners.iter().any(|entry| entry.stable_id == 1));
+    assert!(!serial_winners.iter().any(|entry| entry.stable_id == 3));
+    for threads in [1, 4] {
+        let pool = crate::sim::parallel::worker_pool()
+            .num_threads(threads)
+            .build()
+            .unwrap();
+        let (winners, events, dummy) = pool.install(|| {
+            let prepared = prepare_logic_order_updates(
+                &frame,
+                &logic_order,
+                None,
+                &fog,
+                &alliances,
+                true,
+                &control,
+                Some(&rules),
+                Some(&interner),
+                projection,
+                bounds,
+                Some(&terrain),
+            );
+            assert!(prepared[0].is_some());
+            assert!(prepared[1].is_none());
+            assert!(prepared[2].is_some());
+            assert!(prepared[3].is_none());
+            assert!(prepared[4].is_none());
+            assert_eq!(prepared[0], Some(serial_updates[0]));
+            assert_eq!(prepared[2], Some(serial_updates[2]));
+            let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(&terrain);
+            cells.lookup((70, 70));
+            let mut tracker = super::super::tracker::RetainedRadarTracker::default();
+            let mut events = Vec::new();
+            for (&id, prepared) in logic_order.iter().zip(prepared) {
+                let Some(entity) = frame.object(id) else {
+                    continue;
+                };
+                let update = prepared.unwrap_or_else(|| {
+                    build_radar_object_update(
+                        entity,
+                        None,
+                        &fog,
+                        &alliances,
+                        true,
+                        &control,
+                        Some(&rules),
+                        Some(&interner),
+                        projection,
+                        bounds,
+                        Some(&cells),
+                    )
+                });
+                if let Some(event) = tracker.update_object(update, false) {
+                    events.push(event);
+                }
+            }
+            (
+                tracker.visible_winners(|_| true),
+                events,
+                cells.dummy().snapshot(),
+            )
+        });
+        assert_eq!(winners, serial_winners);
+        assert_eq!(events, serial_events);
+        assert_eq!(dummy, serial_cells.dummy().snapshot());
+    }
+}
+
 /// RenderCellPixel (`0x00655D06..0x00655D5B`) asks IsShrouded at the radar
 /// Cell's centre raised to its floor: a level-4 Cell at (10, 10) is tested at
 /// (8, 8).
@@ -669,7 +909,10 @@ fn radar_pixel_shroud_is_tested_at_the_cells_floor() {
             &fog,
             &Default::default(),
             false,
-            true,
+            &ControlProjection::for_native_view(
+                &test_radar_session(ScenarioGameMode::Skirmish),
+                &houses,
+            ),
             Some(&rules),
             Some(&interner),
             pixel_cell,
@@ -684,7 +927,7 @@ fn radar_pixel_shroud_is_tested_at_the_cells_floor() {
 }
 
 #[test]
-fn radar_pixel_shroud_exception_distinguishes_local_pointer_from_singleplayer_human() {
+fn radar_pixel_player_identity_is_independent_of_discovery_policy() {
     let local = test_intern("Local");
     let (entities, interner, mut houses) = radar_gate_fixture("SecondHuman");
     let second = test_intern("SecondHuman");
@@ -699,34 +942,96 @@ fn radar_pixel_shroud_exception_distinguishes_local_pointer_from_singleplayer_hu
     };
     let rules = radar_gate_rules("");
 
-    assert!(radar_pixel_candidate_eligible(
-        entry,
-        &radar_frame(&entities, &interner, None, 0),
-        &houses,
-        Some(local),
-        &fog,
-        &Default::default(),
-        false,
-        false,
-        Some(&rules),
-        Some(&interner),
-        Some((0, 0)),
-        None,
-    ));
-    assert!(!radar_pixel_candidate_eligible(
-        entry,
-        &radar_frame(&entities, &interner, None, 0),
-        &houses,
-        Some(local),
-        &fog,
-        &Default::default(),
-        false,
-        true,
-        Some(&rules),
-        Some(&interner),
-        Some((0, 0)),
-        None,
-    ));
+    let mut sim = crate::sim::world::Simulation::new();
+    let frame = radar_frame(&entities, &interner, None, 0);
+    for (mode, campaign_discovery, expected) in [
+        (ScenarioGameMode::Campaign, true, true),
+        (ScenarioGameMode::Campaign, false, true),
+        (ScenarioGameMode::Skirmish, false, false),
+        (ScenarioGameMode::Skirmish, true, false),
+    ] {
+        let policy = mode
+            .stock_rule_policy(None)
+            .with_uses_campaign_discovery(campaign_discovery);
+        sim.install_session_admission(mode, None, policy);
+        assert_eq!(
+            radar_pixel_candidate_eligible(
+                entry,
+                &frame,
+                &houses,
+                Some(local),
+                &fog,
+                &Default::default(),
+                false,
+                &ControlProjection::for_native_view(sim.session(), &houses),
+                Some(&rules),
+                Some(&interner),
+                Some((0, 0)),
+                None,
+            ),
+            expected,
+            "{mode:?} with campaign discovery {campaign_discovery}"
+        );
+    }
+}
+
+#[test]
+fn a_control_grant_does_not_reveal_the_ordered_house_on_radar() {
+    use crate::sim::control_authority::{ControlGrant, ControlGrantLevel};
+
+    let ini = crate::sim::arena_fixture::clear_ground_ini(
+        "[VehicleTypes]\n0=DOT\n[DOT]\nStrength=100\nSpeed=4\nSight=0\nSpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n",
+    );
+    let rules = RuleSet::from_ini(&ini).unwrap();
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let local = sim.interner().get("Americans").unwrap();
+    let granted = sim.interner().get("Russians").unwrap();
+    let tank = sim
+        .spawn_object("DOT", "Russians", 6, 6, 0, &rules)
+        .unwrap();
+    sim.session_mut_for_test()
+        .set_game_mode(ScenarioGameMode::Lan);
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(local));
+    sim.install_network_timing(10);
+    sim.network_command_queues()
+        .install_timing(0, std::num::NonZeroU8::new(5).unwrap(), [1]);
+    sim.install_control_grants(vec![ControlGrant {
+        source: 1,
+        house: 0,
+        level: ControlGrantLevel::UnitsOnly,
+    }])
+    .unwrap();
+    let projection = sim.control_projection();
+    assert!(projection.can_order(granted));
+
+    let fog = FogState::new(32, 32);
+    let frame = radar_frame(sim.entities(), sim.interner(), None, 0);
+    let entry = RadarTrackerEntry {
+        stable_id: tank,
+        x: 0,
+        y: 0,
+    };
+    let pixel_visible = |viewer| {
+        radar_pixel_candidate_eligible(
+            entry,
+            &frame,
+            sim.houses(),
+            Some(viewer),
+            &fog,
+            sim.house_alliances(),
+            false,
+            &projection,
+            Some(&rules),
+            Some(sim.interner()),
+            Some((6, 6)),
+            None,
+        )
+    };
+    assert!(!pixel_visible(local));
+    assert!(pixel_visible(granted));
 }
 
 #[test]
@@ -750,7 +1055,10 @@ fn radar_pixel_radar_invisible_precedes_radar_visible_but_alliance_restores() {
         &fog,
         &test_alliances(alliances.clone()),
         true,
-        true,
+        &ControlProjection::for_native_view(
+            &test_radar_session(ScenarioGameMode::Skirmish),
+            &houses
+        ),
         Some(&rules),
         Some(&interner),
         Some((0, 0)),
@@ -768,7 +1076,10 @@ fn radar_pixel_radar_invisible_precedes_radar_visible_but_alliance_restores() {
         &fog,
         &test_alliances(alliances.clone()),
         true,
-        true,
+        &ControlProjection::for_native_view(
+            &test_radar_session(ScenarioGameMode::Skirmish),
+            &houses
+        ),
         Some(&rules),
         Some(&interner),
         Some((0, 0)),
@@ -790,7 +1101,10 @@ fn radar_pixel_radar_invisible_precedes_radar_visible_but_alliance_restores() {
         &fog,
         &test_alliances(alliances.clone()),
         true,
-        true,
+        &ControlProjection::for_native_view(
+            &test_radar_session(ScenarioGameMode::Skirmish),
+            &houses
+        ),
         Some(&rules),
         Some(&interner),
         Some((0, 0)),
@@ -823,7 +1137,10 @@ fn radar_pixel_insignificant_passive_owner_requires_radar_visible() {
         &fog,
         &Default::default(),
         true,
-        true,
+        &ControlProjection::for_native_view(
+            &test_radar_session(ScenarioGameMode::Skirmish),
+            &houses
+        ),
         Some(&hidden),
         Some(&interner),
         Some((0, 0)),
@@ -837,7 +1154,10 @@ fn radar_pixel_insignificant_passive_owner_requires_radar_visible() {
         &fog,
         &Default::default(),
         true,
-        true,
+        &ControlProjection::for_native_view(
+            &test_radar_session(ScenarioGameMode::Skirmish),
+            &houses
+        ),
         Some(&restored),
         Some(&interner),
         Some((0, 0)),
@@ -869,7 +1189,10 @@ fn radar_pixel_fogged_but_explored_cell_passes_render_gate_without_gap_proxy() {
         &fog,
         &Default::default(),
         false,
-        true,
+        &ControlProjection::for_native_view(
+            &test_radar_session(ScenarioGameMode::Skirmish),
+            &houses
+        ),
         Some(&radar_gate_rules("")),
         Some(&interner),
         Some((0, 0)),
@@ -903,7 +1226,7 @@ fn radar_tracker_color_uses_active_disguise_house_without_changing_priority_owne
     let soviet = test_intern("Soviet");
     let mut disguise = crate::sim::cloak_disguise::DisguiseRuntime::default();
     disguise.acquire(0, None, Some(soviet));
-    entity.disguise = Some(disguise);
+    entity.seldom.disguise = Some(disguise);
     let interner = crate::sim::intern::test_interner();
     let mut colors = HouseColorMap::new();
     colors.insert("Americans".to_string(), HouseColorIndex(1));
@@ -934,7 +1257,12 @@ fn radar_disguise_house_preserves_owner_alliance_and_spy_null_fallback() {
         ("Soviet".to_owned(), HouseColorIndex(2)),
     ]);
     let ramps = test_ramps();
-    entity.disguise.as_mut().unwrap().acquire(0, None, None);
+    entity
+        .seldom
+        .disguise
+        .as_mut()
+        .unwrap()
+        .acquire(0, None, None);
     assert_eq!(
         radar_entity_owner_color(
             &radar_record(&entity, &interner, Some(observer), 0),
@@ -987,7 +1315,7 @@ fn mirage_radar_house_and_null_pixel_match_original_executable() {
     for row in corpus["observer"].as_array().unwrap() {
         let input = &row["input"];
         let disguised = input["raw_disguised"].as_bool().unwrap();
-        let disguise = entity.disguise.as_mut().unwrap();
+        let disguise = entity.seldom.disguise.as_mut().unwrap();
         if disguised {
             disguise.acquire(0, None, None);
         } else {
@@ -1054,7 +1382,7 @@ fn the_radar_combat_flash_inverts_on_odd_periods_for_the_current_player() {
         &crate::rules::ini_parser::IniFile::from_str("[General]\nFlashFrameTime=7\n"),
     )
     .unwrap();
-    entity.radar_combat_flash = crate::sim::timer::CdTimer::started(100, 49);
+    entity.seldom.radar_combat_flash = crate::sim::timer::CdTimer::started(100, 49);
     let inverted = |entity: &crate::sim::game_entity::GameEntity, frame: u32, viewer| {
         crate::render::radar::tracker::radar_combat_flash_inverts(
             &radar_record(entity, &interner, Some(viewer), frame),

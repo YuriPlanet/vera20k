@@ -1,7 +1,6 @@
 //! Production integration tests — end-to-end tests for build completion, unit spawning,
 //! harvester auto-creation, and sell/undeploy flows through the full production pipeline.
 
-use super::production_spawn::mark_war_factory_spawn_contact;
 use super::{ProductionCategory, STARTING_CREDITS, credits_for_owner};
 use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid};
 use crate::rules::ini_parser::IniFile;
@@ -10,6 +9,15 @@ use crate::sim::combat::Health;
 use crate::sim::occupancy::CellListInsertion;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::world::Simulation;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::append_house_base_building_for_test;
+use crate::sim::world::house_added_to_game;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::install_fixture_path_grid;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::owned_object_counts;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_next_stable_object_id_for_test;
 use crate::util::save_codec;
 
 pub(super) fn basic_infantry_rules() -> RuleSet {
@@ -568,7 +576,7 @@ pub(super) fn spawn_structure(
     ge.set_in_playfield(true);
     ge.finish_building_construction_for_test();
     ge.building_art.set_actually_placed_for_test(true);
-    ge.tracking_facts = crate::sim::house_tracking::TrackingFacts::of(
+    *ge.tracking_facts_mut_for_test() = crate::sim::house_tracking::TrackingFacts::of(
         crate::map::entities::EntityCategory::Structure,
         rules.object(type_id),
         rules,
@@ -577,25 +585,30 @@ pub(super) fn spawn_structure(
     stamp_type_foundation(sim, rules, sid);
     // Use the lifecycle boundary so the fixture is a placed (not factory-held)
     // structure and raw-store consumers see the same Mark state as gameplay.
-    let _ = sim.mark_entity_put(sid, crate::sim::world::UninitContext::with_rules(rules));
-    sim.append_house_base_building_for_test(sid);
+    let _ = sim.mark_entity_put(sid, crate::sim::world::UninitContext::new(rules));
+    append_house_base_building_for_test(&sim.substrate, &mut sim.houses, sid);
     // Its house counts it as tracked and on the map, as CanBuild's
     // prerequisites read them.
-    Simulation::update_house_tracking(
+    crate::sim::house_tracking::HouseTracking::register_object(
         &mut sim.substrate,
         &mut sim.houses,
         sid,
-        crate::sim::house_tracking::HouseTracking::add_tracking,
     );
-    sim.house_added_to_game(sid, rules);
-    Simulation::update_house_tracking(
+    house_added_to_game(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &mut sim.houses,
+        &mut sim.power_states,
+        sid,
+        rules,
+    );
+    crate::sim::house_tracking::HouseTracking::register_factory(
         &mut sim.substrate,
         &mut sim.houses,
         sid,
-        |tracking, entity| tracking.increment_factory_count(entity),
     );
     if sim.next_stable_object_id() <= sid {
-        sim.set_next_stable_object_id_for_test(sid + 1);
+        set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, sid + 1);
     }
 }
 
@@ -619,6 +632,7 @@ pub(super) fn stamp_type_foundation(sim: &mut Simulation, rules: &RuleSet, sid: 
         .entities
         .get_mut(sid)
         .expect("a spawned structure")
+        .seldom
         .type_facts
         .set_foundation_for_test(foundation.into());
 }
@@ -702,13 +716,7 @@ fn war_factory_spawn_contact_is_marked_per_produced_mover() {
         .spawn_object("MTNK", "Americans", 30, 30, 64, &rules)
         .expect("unrelated tank should spawn");
 
-    mark_war_factory_spawn_contact(
-        &mut sim,
-        &rules,
-        10,
-        produced,
-        crate::sim::world::FrameEffects::default(),
-    );
+    sim.mark_war_factory_spawn_contact_for_test(&rules, 10, produced);
     assert!(
         sim.substrate
             .entities
@@ -730,6 +738,7 @@ fn war_factory_spawn_contact_is_marked_per_produced_mover() {
             .entities
             .get(produced)
             .unwrap()
+            .seldom
             .tether
             .partner(),
         Some(10),
@@ -740,6 +749,7 @@ fn war_factory_spawn_contact_is_marked_per_produced_mover() {
             .entities
             .get(unrelated)
             .unwrap()
+            .seldom
             .tether
             .partner(),
         None,
@@ -757,8 +767,8 @@ fn naval_factory_spawn_uses_water_exit_and_defers_unload_only_without_contacts()
         let mut sim = Simulation::new();
         let terrain = water_terrain_with_yard_exit(32, 32);
         let grid = PathGrid::from_resolved_terrain(&terrain);
-        sim.install_fixture_path_grid(Some(&grid));
-        sim.resolved_terrain = Some(terrain);
+        install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
+        *sim.resolved_terrain = Some(terrain);
         sim.set_playfield_bounds_for_test(Some(crate::sim::cell_rect::PlayfieldBounds {
             base: 32,
             off_fc: -100,
@@ -782,6 +792,7 @@ fn naval_factory_spawn_uses_water_exit_and_defers_unload_only_without_contacts()
             .entities
             .get_mut(1)
             .unwrap()
+            .seldom
             .radio_contacts
             .set_capacity(2);
         // Stock GAYARD has one slot. This supplied two-slot array tests the
@@ -795,11 +806,12 @@ fn naval_factory_spawn_uses_water_exit_and_defers_unload_only_without_contacts()
                 .entities
                 .get_mut(1)
                 .unwrap()
+                .seldom
                 .radio_contacts
                 .set_slot(slot, contact);
         }
         let yard = sim.substrate.entities.get(1).unwrap();
-        let contacts_before = yard.radio_contacts.clone();
+        let contacts_before = yard.seldom.radio_contacts.clone();
         let mission_before = yard.mission.clone();
         let produced = sim
             .construct_object_limbo_at_height(
@@ -810,7 +822,7 @@ fn naval_factory_spawn_uses_water_exit_and_defers_unload_only_without_contacts()
                 0,
                 0,
                 &rules,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .expect("construct the original ExitObject receiver");
         assert_eq!(
@@ -821,7 +833,7 @@ fn naval_factory_spawn_uses_water_exit_and_defers_unload_only_without_contacts()
                 produced,
                 (0, 0),
                 None,
-                crate::sim::world::FrameEffects::default()
+                &mut crate::sim::world::FrameEffects::default()
             ),
             crate::sim::ai_base_building::BuildingExit::Placed,
             "naval factory delivers its actual held Unit through shared ExitObject"
@@ -833,7 +845,7 @@ fn naval_factory_spawn_uses_water_exit_and_defers_unload_only_without_contacts()
             "FNPC from the 4x4 yard's centre finds its sole unoccupied exit"
         );
         let yard = sim.substrate.entities.get(1).unwrap();
-        assert_eq!(yard.radio_contacts, contacts_before);
+        assert_eq!(yard.seldom.radio_contacts, contacts_before);
         if occupied_slots.is_empty() {
             assert_eq!(
                 yard.mission.queued(),
@@ -886,8 +898,8 @@ fn mixed_land_and_naval_factories_bind_independent_vehicle_and_ship_slots() {
     let land_exit = terrain.cell_mut_for_test(6, 5).unwrap();
     land_exit.land_type = crate::rules::terrain_rules::LandType::Clear.as_index();
     let grid = PathGrid::test_all_passable(40, 40);
-    sim.install_fixture_path_grid(Some(&grid));
-    sim.resolved_terrain = Some(terrain);
+    install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
+    *sim.resolved_terrain = Some(terrain);
     sim.set_playfield_bounds_for_test(Some(crate::sim::cell_rect::PlayfieldBounds {
         base: 40,
         off_fc: -100,
@@ -906,8 +918,24 @@ fn mixed_land_and_naval_factories_bind_independent_vehicle_and_ship_slots() {
     stamp_type_foundation(&mut sim, &rules, 2);
     // Direct fixture insertion bypasses Building::Unlimbo's 448070 call.
     // Publish both native primary slots before testing delivery selection.
-    super::initialize_factory_primary(&mut sim, &rules, 1);
-    super::initialize_factory_primary(&mut sim, &rules, 2);
+    super::initialize_factory_primary(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.production,
+        &mut sim.houses,
+        &rules,
+        1,
+    );
+    super::initialize_factory_primary(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.production,
+        &mut sim.houses,
+        &rules,
+        2,
+    );
     let vehicle_candidates = super::producer_candidates_for_owner_category(
         &sim.substrate.entities,
         &rules,
@@ -942,7 +970,15 @@ fn mixed_land_and_naval_factories_bind_independent_vehicle_and_ship_slots() {
     let americans = sim.interner.intern("Americans");
     assert_eq!(
         super::find_factory(
-            &sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
             &rules,
             americans,
             rules.object("MTNK").unwrap(),
@@ -955,7 +991,15 @@ fn mixed_land_and_naval_factories_bind_independent_vehicle_and_ship_slots() {
     );
     assert_eq!(
         super::find_factory(
-            &sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
             &rules,
             americans,
             rules.object("DEST").unwrap(),
@@ -1008,7 +1052,7 @@ fn mixed_land_and_naval_factories_bind_independent_vehicle_and_ship_slots() {
     );
 
     assert!(super::dispatch_production_changes_for_tests(
-        &mut sim, &rules, None
+        &mut sim, &rules
     ));
     let destroyer = sim
         .substrate
@@ -1060,8 +1104,8 @@ fn naval_delivery_nonzero_canenter_refunds_without_trying_second_producer() {
         cell.base_speed_costs.float = Some(crate::util::native_x87::NativeF32Bits::ONE);
     }
     let grid = PathGrid::from_resolved_terrain(&terrain);
-    sim.install_fixture_path_grid(Some(&grid));
-    sim.resolved_terrain = Some(terrain);
+    install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
+    *sim.resolved_terrain = Some(terrain);
     sim.set_playfield_bounds_for_test(Some(crate::sim::cell_rect::PlayfieldBounds {
         base: 40,
         off_fc: -100,
@@ -1076,8 +1120,24 @@ fn naval_delivery_nonzero_canenter_refunds_without_trying_second_producer() {
     spawn_structure(&mut sim, &rules, 2, "Americans", "GAYARD", 20, 20);
     stamp_type_foundation(&mut sim, &rules, 1);
     stamp_type_foundation(&mut sim, &rules, 2);
-    super::initialize_factory_primary(&mut sim, &rules, 1);
-    super::initialize_factory_primary(&mut sim, &rules, 2);
+    super::initialize_factory_primary(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.production,
+        &mut sim.houses,
+        &rules,
+        1,
+    );
+    super::initialize_factory_primary(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.production,
+        &mut sim.houses,
+        &rules,
+        2,
+    );
     sim.substrate
         .mission_assign_exact(
             1,
@@ -1103,7 +1163,17 @@ fn naval_delivery_nonzero_canenter_refunds_without_trying_second_producer() {
     );
     assert_eq!(
         super::production_spawn::naval_exit_cell(
-            &sim,
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.zone_grid.as_ref(),
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
             1,
             crate::rules::locomotor_type::SpeedType::Float,
         ),
@@ -1129,7 +1199,7 @@ fn naval_delivery_nonzero_canenter_refunds_without_trying_second_producer() {
     let held = super::lifecycle_tests::held_id(&sim, americans, ProductionCategory::Ship);
     let credits = credits_for_owner(&sim, "Americans");
     assert!(
-        !super::dispatch_production_changes_for_tests(&mut sim, &rules, None),
+        !super::dispatch_production_changes_for_tests(&mut sim, &rules),
         "nonzero Unit CanEnter rejects the selected producer's one attempt"
     );
     let selected = sim.substrate.entities.get(1).unwrap();
@@ -1204,8 +1274,8 @@ fn naval_empty_fnpc_refunds_then_a_fresh_successor_records_delivery_once() {
     assert_eq!(retained_dummy.snapshot().coord, (-7, 5));
 
     let grid = PathGrid::from_resolved_terrain(&terrain);
-    sim.install_fixture_path_grid(Some(&grid));
-    sim.resolved_terrain = Some(terrain);
+    install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
+    *sim.resolved_terrain = Some(terrain);
     sim.set_playfield_bounds_for_test(Some(crate::sim::cell_rect::PlayfieldBounds {
         base: 40,
         off_fc: -100,
@@ -1230,8 +1300,24 @@ fn naval_empty_fnpc_refunds_then_a_fresh_successor_records_delivery_once() {
     spawn_structure(&mut sim, &rules, 2, "Americans", "GAYARD", 20, 20);
     stamp_type_foundation(&mut sim, &rules, 1);
     stamp_type_foundation(&mut sim, &rules, 2);
-    super::initialize_factory_primary(&mut sim, &rules, 1);
-    super::initialize_factory_primary(&mut sim, &rules, 2);
+    super::initialize_factory_primary(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.production,
+        &mut sim.houses,
+        &rules,
+        1,
+    );
+    super::initialize_factory_primary(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.production,
+        &mut sim.houses,
+        &rules,
+        2,
+    );
     arm_build_via(
         &mut sim,
         &rules,
@@ -1255,11 +1341,11 @@ fn naval_empty_fnpc_refunds_then_a_fresh_successor_records_delivery_once() {
     );
     let refused = super::lifecycle_tests::held_id(&sim, americans, ProductionCategory::Ship);
     let entity_count = sim.substrate.entities.len();
-    let owned_units = sim.owned_object_counts(americans).1;
+    let owned_units = owned_object_counts(&sim.substrate.entities, americans).1;
     let credits = credits_for_owner(&sim, "Americans");
     let mut expected = sim.scenario_rng.clone();
     assert!(!super::dispatch_production_changes_for_tests(
-        &mut sim, &rules, None
+        &mut sim, &rules
     ));
     assert_eq!(
         sim.substrate.entities.get(1).unwrap().mission.queued(),
@@ -1288,7 +1374,10 @@ fn naval_empty_fnpc_refunds_then_a_fresh_successor_records_delivery_once() {
     assert!(object.lifecycle.in_limbo() && !object.lifecycle.cell_marked());
     super::lifecycle_tests::assert_constructor_words(&sim, successor, &mut expected);
     assert_eq!(sim.substrate.entities.len(), entity_count);
-    assert_eq!(sim.owned_object_counts(americans).1, owned_units);
+    assert_eq!(
+        owned_object_counts(&sim.substrate.entities, americans).1,
+        owned_units
+    );
     assert_eq!(credits_for_owner(&sim, "Americans"), credits + 1000);
     assert_eq!(sim.houses[&americans].stats().built(), 0);
 
@@ -1297,7 +1386,7 @@ fn naval_empty_fnpc_refunds_then_a_fresh_successor_records_delivery_once() {
     *sim.production.factories_mut() = save_codec::deserialize(&bytes).unwrap();
     // Publishing alone does not invent another PLACE for an unfinished successor.
     assert!(!super::dispatch_production_changes_for_tests(
-        &mut sim, &rules, None
+        &mut sim, &rules
     ));
     assert_eq!(
         super::lifecycle_tests::held_id(&sim, americans, ProductionCategory::Ship),
@@ -1311,14 +1400,14 @@ fn naval_empty_fnpc_refunds_then_a_fresh_successor_records_delivery_once() {
         cell.base_speed_costs.float = Some(crate::util::native_x87::NativeF32Bits::ONE);
     }
     let grid = PathGrid::from_resolved_terrain(sim.resolved_terrain.as_ref().unwrap());
-    sim.path_grid = Some(std::sync::Arc::new(grid));
+    *sim.path_grid = Some(std::sync::Arc::new(grid));
     assert!(
         sim.production
             .factories_mut()
             .test_arm_ready(americans, ProductionCategory::Ship)
     );
     assert!(super::dispatch_production_changes_for_tests(
-        &mut sim, &rules, None
+        &mut sim, &rules
     ));
     let delivered = sim.substrate.entities.get(successor).unwrap();
     assert!(delivered.lifecycle.cell_marked() && !delivered.lifecycle.in_limbo());
@@ -1328,7 +1417,10 @@ fn naval_empty_fnpc_refunds_then_a_fresh_successor_records_delivery_once() {
         "Record_Last_Built4FB4B7 follows only the successor's successful exit"
     );
     assert_eq!(sim.substrate.entities.len(), entity_count);
-    assert_eq!(sim.owned_object_counts(americans).1, owned_units);
+    assert_eq!(
+        owned_object_counts(&sim.substrate.entities, americans).1,
+        owned_units
+    );
     assert!(
         sim.production
             .factories()
@@ -1343,8 +1435,8 @@ fn naval_yard_with_rally(rules: &RuleSet) -> Simulation {
     let mut sim = Simulation::new();
     let terrain = water_terrain(40, 40);
     let grid = PathGrid::from_resolved_terrain(&terrain);
-    sim.install_fixture_path_grid(Some(&grid));
-    sim.resolved_terrain = Some(terrain);
+    install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
+    *sim.resolved_terrain = Some(terrain);
     sim.set_playfield_bounds_for_test(Some(crate::sim::cell_rect::PlayfieldBounds {
         base: 40,
         off_fc: -100,
@@ -1360,7 +1452,8 @@ fn naval_yard_with_rally(rules: &RuleSet) -> Simulation {
     sim.remove_entity_occupancy(1);
     {
         let yard = sim.substrate.entities.get_mut(1).unwrap();
-        yard.type_facts
+        yard.seldom
+            .type_facts
             .set_foundation_for_test("4x4".to_string().into());
         yard.set_archive_target(Some(crate::sim::combat::TargetKind::Cell(20, 10)));
     }
@@ -1378,9 +1471,7 @@ fn deliver_naval_yard_ship(sim: &mut Simulation, rules: &RuleSet) -> (u16, u16) 
             .factories_mut()
             .test_arm_ready(americans, ProductionCategory::Ship)
     );
-    assert!(super::dispatch_production_changes_for_tests(
-        sim, rules, None
-    ));
+    assert!(super::dispatch_production_changes_for_tests(sim, rules));
     sim.substrate
         .entities
         .values()
@@ -1421,12 +1512,7 @@ fn an_infantry_corpse_in_the_rally_cell_refuses_the_naval_fast_path() {
         Some(0),
         CellListInsertion::PrependNonBuilding,
     );
-    sim.begin_infantry_death_sequence(
-        50,
-        crate::sim::world::InfantryDeathSequence::Die1,
-        &rules,
-        crate::sim::world::FrameEffects::default(),
-    );
+    sim.begin_infantry_death_sequence(50, crate::sim::world::InfantryDeathSequence::Die1, &rules);
     let corpse = sim.substrate.entities.get(50).unwrap();
     assert_eq!(corpse.mission_leaf.as_infantry().unwrap().doing(), 11);
     assert_ne!(deliver_naval_yard_ship(&mut sim, &rules), (14, 12));
@@ -1456,7 +1542,7 @@ fn naval_delivery_success_uses_producer_rally_then_move_and_recentres() {
 
     sim.clear_lifecycle_test_events_for_test();
     assert!(super::dispatch_production_changes_for_tests(
-        &mut sim, &rules, None
+        &mut sim, &rules
     ));
     let produced = sim
         .substrate
@@ -1563,8 +1649,8 @@ fn naval_rally_destination_and_move_survive_beyond_the_path_grid() {
     // distant rally lies outside the deliberately truncated path grid; the
     // Ship setter publishes it without a search.
     let grid = PathGrid::test_all_passable(15, 15);
-    sim.install_fixture_path_grid(Some(&grid));
-    sim.resolved_terrain = Some(terrain);
+    install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
+    *sim.resolved_terrain = Some(terrain);
     sim.set_playfield_bounds_for_test(Some(crate::sim::cell_rect::PlayfieldBounds {
         base: 40,
         off_fc: -100,
@@ -1580,7 +1666,8 @@ fn naval_rally_destination_and_move_survive_beyond_the_path_grid() {
     sim.remove_entity_occupancy(1);
     {
         let yard = sim.substrate.entities.get_mut(1).unwrap();
-        yard.type_facts
+        yard.seldom
+            .type_facts
             .set_foundation_for_test("4x4".to_string().into());
         yard.set_archive_target(Some(crate::sim::combat::TargetKind::Cell(39, 39)));
     }
@@ -1601,7 +1688,7 @@ fn naval_rally_destination_and_move_survive_beyond_the_path_grid() {
     );
 
     assert!(super::dispatch_production_changes_for_tests(
-        &mut sim, &rules, None
+        &mut sim, &rules
     ));
     let produced = sim
         .substrate

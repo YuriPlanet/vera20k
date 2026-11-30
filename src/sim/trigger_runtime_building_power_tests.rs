@@ -3,6 +3,11 @@ use super::*;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::intern::InternedId;
+use crate::sim::light_sources::rebuild_lighting_sources_after_load;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::assess_power_for_test;
+use crate::sim::world::building_operational_state;
+use crate::sim::world::rng_state;
 
 fn fixture() -> (Simulation, RuleSet, OverlayTypeRegistry, [InternedId; 3]) {
     let (mut sim, rules, registry, houses) = tests::event_ingress_fixture_with_rules(
@@ -45,12 +50,28 @@ fn new_building_drain_blocks_an_earlier_houses_full_power_trigger() {
     );
     spawn(&mut sim, &rules, "LOAD", "House1", 15);
     assert_eq!(sim.power_states[&houses[1]].total_drain(), 10);
-    sim.raise_house_tags(houses[0], &rules, Some(&registry), FrameEffects::default());
+    sim.raise_house_tags(
+        houses[0],
+        &rules,
+        Some(&registry),
+        &mut FrameEffects::default(),
+    );
     assert!(!sim.trigger_runtime.globals_set.contains(&42));
 
     spawn(&mut sim, &rules, "PRODUCER", "House1", 17);
-    sim.assess_power_for_test(&rules);
-    sim.raise_house_tags(houses[0], &rules, Some(&registry), FrameEffects::default());
+    assess_power_for_test(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &mut sim.power_states,
+        sim.session.binary_frame(),
+        &rules,
+    );
+    sim.raise_house_tags(
+        houses[0],
+        &rules,
+        Some(&registry),
+        &mut FrameEffects::default(),
+    );
     assert!(sim.trigger_runtime.globals_set.contains(&42));
 }
 
@@ -63,12 +84,18 @@ fn captured_building_adds_new_owner_drain_before_old_owner_reassessment() {
         houses[2],
         &rules,
         Some(&registry),
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     // Removed_From_Game5027FA only invalidates; Added_To_Game adds at once.
     assert_eq!(sim.power_states[&houses[1]].total_drain(), 10);
     assert_eq!(sim.power_states[&houses[2]].total_drain(), 10);
-    sim.assess_power_for_test(&rules);
+    assess_power_for_test(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &mut sim.power_states,
+        sim.session.binary_frame(),
+        &rules,
+    );
     assert_eq!(sim.power_states[&houses[1]].total_drain(), 0);
     assert_eq!(sim.power_states[&houses[2]].total_drain(), 10);
 }
@@ -100,7 +127,7 @@ fn run(
         &mut Vec::new(),
         rules,
         Some(registry),
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     )
 }
 
@@ -118,7 +145,13 @@ fn building_toggle_scans_tagged_live_marked_unlimboed_buildings_and_returns_a_re
     let untagged = spawn(&mut sim, &rules, "LOAD", "House0", 27);
     let unit = spawn(&mut sim, &rules, "TAGUNIT", "House0", 16);
     for id in [local, foreign, producer, unmarked, dead, limbo, unit] {
-        sim.attach_object_trigger_tag(id, Some("CONTROLTAG"));
+        attach_object_trigger_tag(
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.trigger_runtime,
+            id,
+            Some("CONTROLTAG"),
+        );
     }
     sim.substrate
         .entities
@@ -144,7 +177,7 @@ fn building_toggle_scans_tagged_live_marked_unlimboed_buildings_and_returns_a_re
         .unwrap()
         .lifecycle
         .set_in_limbo_for_test(true);
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     sim.sound_events.clear_for_test();
     assert!(!run(&mut sim, &rules, &registry, 61, false));
     assert!(run(&mut sim, &rules, &registry, 61, true));
@@ -187,18 +220,32 @@ fn building_toggle_scans_tagged_live_marked_unlimboed_buildings_and_returns_a_re
         !run(&mut sim, &rules, &registry, 62, true),
         "no offline tagged candidate remains"
     );
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
 }
 
 #[test]
 fn counted_tag_runs_off_and_on_in_order_without_a_second_state_or_rng_draws() {
     let (mut sim, rules, registry, houses) = fixture();
     let load = spawn(&mut sim, &rules, "LOAD", "House0", 15);
-    sim.attach_object_trigger_tag(load, Some("CONTROLTAG"));
-    let rng = sim.rng_state();
+    attach_object_trigger_tag(
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.trigger_runtime,
+        load,
+        Some("CONTROLTAG"),
+    );
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     sim.sound_events.clear_for_test();
     sim.session.set_binary_frame_for_test(8);
-    sim.raise_house_tags(houses[0], &rules, Some(&registry), FrameEffects::default());
+    sim.raise_house_tags(
+        houses[0],
+        &rules,
+        Some(&registry),
+        &mut FrameEffects::default(),
+    );
     assert!(sim.entities().get(load).unwrap().building_online());
     assert!(
         sim.entities()
@@ -221,7 +268,10 @@ fn counted_tag_runs_off_and_on_in_order_without_a_second_state_or_rng_draws() {
             .collect::<Vec<_>>(),
         ["EVA_BuildingOffLine", "EVA_BuildingOnLine"]
     );
-    assert_eq!(sim.rng_state(), rng);
+    assert_eq!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+        rng
+    );
 }
 
 #[test]
@@ -267,18 +317,18 @@ fn authored_power_flag_and_needs_engineer_use_distinct_latches_and_survive_save_
             .stuff_enabled(),
         "NeedsEngineer does not clear660"
     );
-    assert!(sim.go_building_offline(tech, &rules, FrameEffects::default()));
+    assert!(sim.go_building_offline(tech, &rules, &mut FrameEffects::default()));
     // GoOnline (`0x00452271`) refuses while the EMP counter `+0x504` runs.
     sim.entities_mut_for_test()
         .get_mut(tech)
         .unwrap()
         .set_emp_remaining_for_test(3);
-    assert!(!sim.go_building_online(tech, &rules, FrameEffects::default()));
+    assert!(!sim.go_building_online(tech, &rules, &mut FrameEffects::default()));
     sim.entities_mut_for_test()
         .get_mut(tech)
         .unwrap()
         .set_emp_remaining_for_test(0);
-    assert!(sim.go_building_online(tech, &rules, FrameEffects::default()));
+    assert!(sim.go_building_online(tech, &rules, &mut FrameEffects::default()));
     assert!(
         sim.entities()
             .get(tech)
@@ -287,9 +337,19 @@ fn authored_power_flag_and_needs_engineer_use_distinct_latches_and_survive_save_
             .stuff_enabled(),
         "GoOnline does not reapply the map's HasEngineer gate"
     );
-    assert_eq!(sim.building_operational_state(tech, &rules), Some(false));
+    assert_eq!(
+        building_operational_state(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.power_states,
+            sim.session.binary_frame(),
+            tech,
+            &rules
+        ),
+        Some(false)
+    );
     assert!(
-        sim.go_building_offline(powered, &rules, FrameEffects::default()),
+        sim.go_building_offline(powered, &rules, &mut FrameEffects::default()),
         "Powered accepts zero drain"
     );
     let hash = sim.state_hash();
@@ -299,7 +359,13 @@ fn authored_power_flag_and_needs_engineer_use_distinct_latches_and_survive_save_
         .sim;
     restored.restore_after_snapshot_load().unwrap();
     restored.resolve_type_handles(&rules);
-    restored.rebuild_lighting_sources_after_load(&rules);
+    rebuild_lighting_sources_after_load(
+        &restored.substrate.entities,
+        &restored.interner,
+        &restored.session,
+        &mut restored.lighting_sources,
+        &rules,
+    );
     assert!(!restored.entities().get(load).unwrap().building_online());
     assert_eq!(
         restored
@@ -312,7 +378,7 @@ fn authored_power_flag_and_needs_engineer_use_distinct_latches_and_survive_save_
     assert!(!restored.entities().get(powered).unwrap().building_online());
     assert!(run(&mut restored, &rules, &registry, 62, true));
     assert!(restored.entities().get(load).unwrap().building_online());
-    assert!(sim.go_building_online(load, &rules, FrameEffects::default()));
+    assert!(sim.go_building_online(load, &rules, &mut FrameEffects::default()));
     assert_ne!(sim.state_hash(), hash);
 }
 

@@ -14,10 +14,19 @@ use glam::{IVec3, Mat4, Vec3};
 use thiserror::Error;
 
 use super::{Particle, ParticleSystem};
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::particle_type::ParticleType;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::LifecycleOutput;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
+use crate::sim::world::particle_rng;
+use crate::sim::world::unlimbo_particle_alpha_shape;
 use crate::util::native_random::RANDOM_RANGED_UNIT_SCALE;
 use crate::util::native_x87::{
     NativeF32Bits, NativeF64Bits, NativeX87Error, X87Chop53 as Fpu, X87Ordering, X87Value,
@@ -49,7 +58,15 @@ pub(crate) enum RailgunParticleError {
 /// then dispatch every particle and run the backward destroy walk.
 pub(super) fn tick_system(sys: &mut ParticleSystem, sim: &mut Simulation, rules: &RuleSet) {
     if !sys.done_spawning && sys.particles.is_empty() {
-        if let Err(error) = lay_spiral(sys, sim, rules) {
+        if let Err(error) = lay_spiral(
+            sys,
+            &mut sim.substrate,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.alpha_shapes,
+            rules,
+        ) {
             log::warn!(
                 "particles: Railgun system {} spiral failed: {error}",
                 sys.stable_id
@@ -57,7 +74,13 @@ pub(super) fn tick_system(sys: &mut ParticleSystem, sim: &mut Simulation, rules:
         }
         let pst = rules.particle_system_type(sys.type_id);
         if pst.laser {
-            draw_laser(sim, pst, sys.coords, sys.target_coords);
+            draw_laser(
+                &sim.session,
+                &mut sim.lifecycle_outputs,
+                pst,
+                sys.coords,
+                sys.target_coords,
+            );
         }
         sys.mark_done_spawning();
     }
@@ -74,7 +97,8 @@ pub(super) fn tick_system(sys: &mut ParticleSystem, sim: &mut Simulation, rules:
 /// 0.5 over 10 frames. Ares' UpdateRailgun (`100277AC..10027851`) passes the
 /// same arguments.
 pub(super) fn draw_laser(
-    sim: &mut Simulation,
+    session: &ScenarioSession,
+    lifecycle_outputs: &mut FrameChannel<LifecycleOutput>,
     pst: &crate::rules::particle_system_type::ParticleSystemType,
     from: IVec3,
     to: IVec3,
@@ -82,8 +106,8 @@ pub(super) fn draw_laser(
     let point =
         |coord: IVec3| crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z);
     let birth = crate::sim::combat::laser::construct(
-        &sim.session,
-        &mut sim.lifecycle_outputs,
+        session,
+        &mut *lifecycle_outputs,
         point(from),
         point(to),
         0,
@@ -123,7 +147,11 @@ pub(super) fn rail_rotation(
 /// The spawn half of `AI_Railgun` (`0x0062F25E..0x0062F87C`).
 fn lay_spiral(
     sys: &mut ParticleSystem,
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    scenario_rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
 ) -> Result<(), RailgunParticleError> {
     let pst = rules.particle_system_type(sys.type_id);
@@ -221,7 +249,7 @@ fn lay_spiral(
         ];
         // 62F4B3..62F5A4: three position draws; the third perturbs X on the
         // x87 stack, the second Y and the first Z through float stores.
-        let rng = sim.particle_rng();
+        let rng = particle_rng(&mut substrate.particle_systems, &mut *scenario_rng);
         let first = rng.next_range_u32_inclusive(0, MAX_SAMPLE);
         let second = rng.next_range_u32_inclusive(0, MAX_SAMPLE);
         let third = rng.next_range_u32_inclusive(0, MAX_SAMPLE);
@@ -258,13 +286,16 @@ fn lay_spiral(
             point,
             point,
             particle_type,
-            sim,
-            |sim, x, y| super::spark_world::constructor_ground_height(sim, x, y),
+            substrate,
+            scenario_rng,
+            native_unique_ids_slot,
+            resolved_terrain,
+            |terrain, x, y| super::spark_world::constructor_ground_height(terrain, x, y),
         )?;
 
         // 62F658..62F7AF: the drift direction is the ring vector plus three
         // movement draws (the third on X), normalized when non-zero.
-        let rng = sim.particle_rng();
+        let rng = particle_rng(&mut substrate.particle_systems, &mut *scenario_rng);
         let first = rng.next_range_u32_inclusive(0, MAX_SAMPLE);
         let second = rng.next_range_u32_inclusive(0, MAX_SAMPLE);
         let third = rng.next_range_u32_inclusive(0, MAX_SAMPLE);
@@ -296,7 +327,8 @@ fn lay_spiral(
         // 62F7B7..62F870: the speed draw, centred on the previous particle's,
         // capped at VelocityPerturbationCoefficient and floored at minus
         // MovementPerturbationCoefficient (native reads +0x2E8 for the floor).
-        let sample = sim.particle_rng().next_range_u32_inclusive(0, MAX_SAMPLE);
+        let sample = particle_rng(&mut substrate.particle_systems, &mut *scenario_rng)
+            .next_range_u32_inclusive(0, MAX_SAMPLE);
         let velocity_limit = Fpu::load_f64(pst.velocity_perturbation_coefficient)?;
         let wobble = Fpu::mul(
             Fpu::sub(
@@ -328,7 +360,8 @@ fn lay_spiral(
         ))?;
 
         particle.direction = direction;
-        Simulation::reveal_particle(&mut sim.substrate, particle.stable_id());
+        Simulation::reveal_particle(&mut *substrate, particle.stable_id());
+        unlimbo_particle_alpha_shape(&mut *alpha_shapes, &particle, rules);
         sys.particles.push(particle);
     }
     Ok(())

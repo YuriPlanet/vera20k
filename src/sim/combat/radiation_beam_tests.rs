@@ -14,6 +14,8 @@ use crate::sim::world::{LifecycleOutput, Simulation};
 use serde_json::Value;
 
 use super::radiation_beam::CopiedBeamMode;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::path_grid_snapshot;
 
 fn native() -> &'static Value {
     crate::test_fixture::json("tools/procedural_drawing_oracle/rad_beam.json")
@@ -109,10 +111,10 @@ fn retail_deso_attack_emits_a_copied_straight_radiation_beam() {
     assert_eq!(rules.radiation.color, (0, 255, 0));
 
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 0xC29D_E500);
-    sim.fog = FogState::new(32, 32);
+    *sim.fog = FogState::new(32, 32);
     let owner = sim.interner.intern("Americans");
     sim.session.set_current_house_for_test(Some(owner));
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let source = sim
         .spawn_object("DESO", "Americans", 16, 16, 64, rules)
@@ -134,7 +136,7 @@ fn retail_deso_attack_emits_a_copied_straight_radiation_beam() {
         Some(rules),
     ));
     sim.lifecycle_outputs.clear_for_test();
-    let grid = sim.path_grid_snapshot().unwrap();
+    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
     for _ in 0..32 {
         sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
         if let Some(shot) = sim
@@ -189,10 +191,10 @@ fn retail_cleg_first_attack_emits_a_copied_chrono_beam() {
     );
 
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 0xC30C_1E60);
-    sim.fog = FogState::new(32, 32);
+    *sim.fog = FogState::new(32, 32);
     let owner = sim.interner.intern("Americans");
     sim.session.set_current_house_for_test(Some(owner));
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let source = sim
         .spawn_object("CLEG", "Americans", 16, 16, 64, rules)
@@ -217,7 +219,7 @@ fn retail_cleg_first_attack_emits_a_copied_chrono_beam() {
         Some(rules)
     ));
     sim.lifecycle_outputs.clear_for_test();
-    let grid = sim.path_grid_snapshot().unwrap();
+    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
     for _ in 0..32 {
         sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
         if let Some(shot) = sim
@@ -452,22 +454,31 @@ fn assert_native_births(
         source_entity
             .body_facing
             .snap(u16::try_from(integer(&input["heading"])).unwrap(), 200);
-        assert_eq!(source_entity.weapon_burst.index(), integer(&input["burst"]));
+        assert_eq!(
+            source_entity.seldom.weapon_burst.index(),
+            integer(&input["burst"])
+        );
         assert_eq!(source_entity.veterancy.rank(), 0, "{name} rookie input");
         let facing_before = source_entity.body_facing;
         let rng_before = &native["birth_rng_before"];
-        sim.main_rng =
-            SimRng::from_native_state_hex_for_test(rng_before["main"].as_str().unwrap()).into();
-        sim.scenario_rng =
+        *sim.main_rng =
+            SimRng::from_native_state_hex_for_test(rng_before["main"].as_str().unwrap());
+        *sim.scenario_rng =
             SimRng::from_native_state_hex_for_test(rng_before["scenario"].as_str().unwrap());
-        sim.mapgen_rng =
+        *sim.mapgen_rng =
             SimRng::from_native_state_hex_for_test(rng_before["mapgen"].as_str().unwrap());
         let id_before = sim.native_unique_ids.as_ref().unwrap().current_raw();
         let stable_before = sim.next_stable_object_id();
         let logic_before = sim.live_object_order_snapshot();
         sim.lifecycle_outputs.clear_for_test();
         super::radiation_beam::create(
-            &mut sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &mut sim.lifecycle_outputs,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.session.binary_frame(),
             &rules,
             source,
             ProjectileTarget::Entity(target),
@@ -551,7 +562,7 @@ fn assert_native_births(
             "{name} facing timer unchanged"
         );
         assert_eq!(
-            source_entity.weapon_burst.index(),
+            source_entity.seldom.weapon_burst.index(),
             integer(&input["burst"]),
             "{name} burst unchanged"
         );
@@ -579,10 +590,10 @@ fn an_eruption_shot_creates_eight_kind2_beams_around_the_firer() {
     assert_eq!(warhead.cell_spread_f64, 10.0);
 
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 0xC29D_E500);
-    sim.fog = FogState::new(32, 32);
+    *sim.fog = FogState::new(32, 32);
     let owner = sim.interner.intern("Americans");
     sim.session.set_current_house_for_test(Some(owner));
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let source = sim
         .spawn_object("DESO", "Americans", 16, 16, 64, rules)
@@ -600,7 +611,7 @@ fn an_eruption_shot_creates_eight_kind2_beams_around_the_firer() {
         Some(rules),
     ));
     sim.lifecycle_outputs.clear_for_test();
-    let grid = sim.path_grid_snapshot().unwrap();
+    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
     for _ in 0..32 {
         sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
         if !sim
@@ -610,7 +621,14 @@ fn an_eruption_shot_creates_eight_kind2_beams_around_the_firer() {
         {
             continue;
         }
-        let from = super::world_fire::object_get_coords(&sim, source).unwrap();
+        let from = super::world_fire::object_get_coords(
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            source,
+        )
+        .unwrap();
         let births: Vec<_> = sim
             .lifecycle_outputs
             .iter()
@@ -664,10 +682,21 @@ fn native_eruption_births_and_main_draws_match_the_original() {
             cell_mut.slope_type = cell["slope"].as_u64().unwrap() as u8;
         }
         let source = place_native_actor(&mut sim, rules, "DESO", "Americans", &input["source"]);
-        sim.main_rng =
-            SimRng::from_native_state_hex_for_test(row["main_rng_before"].as_str().unwrap()).into();
+        *sim.main_rng =
+            SimRng::from_native_state_hex_for_test(row["main_rng_before"].as_str().unwrap());
         sim.lifecycle_outputs.clear_for_test();
-        super::radiation_beam::erupted(&mut sim, rules, source, weapon);
+        super::radiation_beam::erupted(
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.terrain_objects,
+            &mut sim.main_rng,
+            &mut sim.lifecycle_outputs,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            rules,
+            source,
+            weapon,
+        );
         let births: Vec<_> = sim
             .lifecycle_outputs
             .iter()
@@ -728,7 +757,7 @@ fn ares_beam_keys_and_weapon_index_shape_the_copied_beam() {
     )
     .unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let source = sim
         .spawn_object("BEAMER", "Americans", 16, 16, 64, &rules)
@@ -739,7 +768,13 @@ fn ares_beam_keys_and_weapon_index_shape_the_copied_beam() {
     let mut birth = |index: i32, weapon: &str| {
         sim.lifecycle_outputs.clear_for_test();
         super::radiation_beam::create(
-            &mut sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &mut sim.lifecycle_outputs,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.session.binary_frame(),
             &rules,
             source,
             ProjectileTarget::Entity(target),

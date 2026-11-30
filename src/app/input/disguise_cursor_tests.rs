@@ -28,6 +28,7 @@ fn scene(patch: &str) -> Option<(RuleSet, OverlayTypeRegistry, Simulation, u64, 
         sim.entities()
             .get(mirage)
             .unwrap()
+            .seldom
             .disguise
             .as_ref()
             .unwrap()
@@ -40,9 +41,9 @@ fn scene(patch: &str) -> Option<(RuleSet, OverlayTypeRegistry, Simulation, u64, 
         let owner = sim.interner().get(name).unwrap();
         sim.fog_mut_for_test().reveal_all_for_owner(owner);
     }
-    sim.entities_mut_for_test()
-        .get_mut(actor)
+    sim.entity_mut_for_test(actor)
         .unwrap()
+        .seldom
         .selection
         .set_selected_for_test(true);
     Some((rules, overlays, sim, actor, mirage))
@@ -85,6 +86,7 @@ fn cursor(
     let source = PresentedWorld {
         sim,
         rules: Some(rules),
+        unit_motion: None,
         translucent_viewer: None,
     };
     let (x, y) = source.screen_position(sim.entities().get(target).unwrap());
@@ -101,6 +103,7 @@ fn cursor(
         OrderModifier::Normal,
         false,
         false,
+        &mut Default::default(),
     ))
 }
 
@@ -149,12 +152,13 @@ fn attack_cursor_disguise_rule_and_firing_blink_reach_click_admission() {
         },
         &rules,
         Some(&overlays),
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
     );
     let timer = sim
         .entities()
         .get(mirage)
         .unwrap()
+        .seldom
         .disguise
         .as_ref()
         .unwrap()
@@ -200,9 +204,9 @@ fn attack_cursor_disguise_keeps_permanent_and_terrain_weapon_exceptions() {
     assert!(rules.object("MGTK").unwrap().perma_disguise);
     let kind = sim.entities().get(actor).unwrap().type_ref();
     let frame = sim.session().binary_frame();
-    sim.entities_mut_for_test()
-        .get_mut(mirage)
+    sim.entity_mut_for_test(mirage)
         .unwrap()
+        .seldom
         .disguise
         .as_mut()
         .unwrap()

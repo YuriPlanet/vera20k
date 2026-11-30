@@ -2,7 +2,7 @@
 //! producer, retail resources and production replay. Location, HP, selection,
 //! hover and surface planes are consumer inputs, not lifecycle parity claims.
 use super::draw_plan_lowering::{
-    NativeDisplayOrder, PlannedObjectInstance, lower_ground_object_instances,
+    NativeDisplayOrder, OwnedPlannedObject, lower_ground_object_instances,
 };
 use crate::app::presentation::frame::ObjectRecord;
 use crate::app::presentation::ui_overlays::{StatusViewport, techno_extras_for_parent};
@@ -33,7 +33,6 @@ fn wheel_zoom_keeps_infantry_health_pixels_identical() {
 }
 
 fn wheel_zoom_health_pixels(type_name: &str, category: EntityCategory) {
-    use crate::render::upscale_pass::WorldZoomPass;
     let retail = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
         .expect("physical Battle rules");
     let (_, assets) = crate::rules::retail_ini_fixture::retail_assets().unwrap();
@@ -41,7 +40,13 @@ fn wheel_zoom_health_pixels(type_name: &str, category: EntityCategory) {
     let format = wgpu::TextureFormat::Bgra8UnormSrgb;
     let size = [256, 256];
     let mut batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, format);
-    let overlay = SelectionOverlay::new_on_device(&gpu.device, &gpu.queue, &batch, Some(&assets));
+    let overlay = SelectionOverlay::new_on_device(
+        &gpu.device,
+        &gpu.queue,
+        &batch,
+        Some(&assets),
+        crate::render::interface_picture::PictureSizes::None,
+    );
     let mut sim = Simulation::new();
     let owner = sim.intern("Americans");
     let object = retail.rules.object(type_name).unwrap();
@@ -66,8 +71,11 @@ fn wheel_zoom_health_pixels(type_name: &str, category: EntityCategory) {
         false,
     );
     entity.lifecycle.set_in_limbo_for_test(false);
-    entity.discovery.set_owned_by_current_house_for_test(true);
-    entity.selection.set_selected_for_test(true);
+    entity
+        .seldom
+        .discovery
+        .set_owned_by_current_house_for_test(true);
+    entity.seldom.selection.set_selected_for_test(true);
     sim.entities_mut_for_test().insert(entity);
     sim.resubmit_entity_display_for_test(1);
     let entity = sim.entities().get(1).unwrap();
@@ -86,12 +94,10 @@ fn wheel_zoom_health_pixels(type_name: &str, category: EntityCategory) {
     for zoom in [1.0, 1.25, 0.8, 1.0 / 1.5] {
         cam.zoom = zoom;
         batch.write_camera(&gpu.queue, cam);
-        let resolve =
-            (zoom != 1.0).then(|| WorldZoomPass::new(&gpu.device, &gpu.queue, format, size, zoom));
-        let source_size = resolve.as_ref().map_or(size, WorldZoomPass::source_size);
-        if resolve.is_some() {
-            batch.set_native_world_resolution(&gpu.queue, source_size);
-        }
+        // The world camera draws the target at the zoom
+        // (`docs/zoom-one-pass.md`); the A plane covers the world pixels it
+        // shows.
+        let world = size.map(|v| (v as f32 / zoom).ceil() as u32);
         let status = techno_extras_for_parent(
             &sim,
             &ObjectRecord::of_test_sim(&sim, &retail.rules, 1),
@@ -122,7 +128,7 @@ fn wheel_zoom_health_pixels(type_name: &str, category: EntityCategory) {
         assert_eq!(status.fills.len(), visible_pips);
         let display = NativeDisplayOrder::new(&[1]);
         let draw = display.object_draw(1, SpriteEncoding::Plain).unwrap();
-        let mut parent = PlannedObjectInstance::object(draw, vec![]);
+        let mut parent = OwnedPlannedObject::object(draw, vec![]);
         parent.status = Some(status);
         let mut layer = lower_ground_object_instances(vec![parent]);
         super::object_extras::defer_health_to_frame(&mut layer, cam.camera_pos, zoom);
@@ -136,17 +142,17 @@ fn wheel_zoom_health_pixels(type_name: &str, category: EntityCategory) {
         let a = ShroudBuffer::fixture(
             &gpu.device,
             &gpu.queue,
-            source_size,
+            world,
             cam.camera_pos,
             // The mobile border straddles an A boundary at its parent point.
             // It must still sample live A in frame pixels, while fills bypass A.
-            &(0..source_size[0] * source_size[1])
-                .map(|index| if index % source_size[0] < 63 { 0 } else { 127 })
+            &(0..world[0] * world[1])
+                .map(|index| if index % world[0] < 63 { 0 } else { 127 })
                 .collect::<Vec<_>>(),
         );
         batch.bind_shroud(&gpu.device, Some(&a));
-        let color = gpu.target(source_size, format);
-        let depth = gpu.target(source_size, wgpu::TextureFormat::Depth32Float);
+        let color = gpu.target(size, format);
+        let depth = gpu.target(size, wgpu::TextureFormat::Depth32Float);
         let cv = color.create_view(&Default::default());
         let dv = depth.create_view(&Default::default());
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
@@ -164,42 +170,30 @@ fn wheel_zoom_health_pixels(type_name: &str, category: EntityCategory) {
             &cv,
             &dv,
             &mut terrain,
-            [0, 0, source_size[0], source_size[1]],
+            [0, 0, size[0], size[1]],
             &batch,
             Some(&overlay),
             pool.get("object_extras").map(|(buffer, _)| buffer),
             None,
             &layer,
         );
-        let output = if let Some(resolve) = &resolve {
-            resolve.composite(
-                &gpu.device,
-                &mut encoder,
-                &color,
-                [0, 0, size[0], size[1]],
-                wgpu::Color::BLACK,
-            );
+        if zoom != 1.0 {
             let cameras = batch.create_frame_world_cameras(&gpu.device, zoom, Some(&a));
-            {
-                let mut pass = crate::app::presentation::sidebar_render::begin_main_load_pass(
-                    &mut encoder,
-                    resolve.color_view(),
-                    resolve.frame_depth_view(),
-                );
-                super::object_extras::draw_frame_health(
-                    &mut pass,
-                    &batch,
-                    Some(&overlay),
-                    pool.get("object_extras").map(|(buffer, _)| buffer),
-                    &layer,
-                    [&cameras[0], &cameras[1]],
-                );
-            }
-            resolve.color_texture()
-        } else {
-            &color
-        };
-        let read = gpu.read(&mut encoder, output);
+            let mut pass = crate::app::presentation::sidebar_render::begin_main_load_pass(
+                &mut encoder,
+                &cv,
+                &dv,
+            );
+            super::object_extras::draw_frame_health(
+                &mut pass,
+                &batch,
+                Some(&overlay),
+                pool.get("object_extras").map(|(buffer, _)| buffer),
+                &layer,
+                [&cameras[0], &cameras[1]],
+            );
+        }
+        let read = gpu.read(&mut encoder, &color);
         let pixels = gpu.finish(encoder, &[read], size).remove(0);
         let mut bounds = [size[0], size[1], 0, 0];
         for (index, pixel) in pixels.chunks_exact(4).enumerate() {
@@ -290,7 +284,13 @@ fn a_selected_mobile_shield_background_keeps_its_pipbrd_binding() {
     let format = wgpu::TextureFormat::Bgra8UnormSrgb;
     let size = [128, 96];
     let mut batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, format);
-    let overlay = SelectionOverlay::new_on_device(&gpu.device, &gpu.queue, &batch, Some(&assets));
+    let overlay = SelectionOverlay::new_on_device(
+        &gpu.device,
+        &gpu.queue,
+        &batch,
+        Some(&assets),
+        crate::render::interface_picture::PictureSizes::None,
+    );
     let mut sim = Simulation::new();
     let owner = sim.intern("Americans");
     sim.houses_mut_for_test()
@@ -306,13 +306,16 @@ fn a_selected_mobile_shield_background_keeps_its_pipbrd_binding() {
             0,
             0,
             &retail.rules,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
-    let entity = sim.entities_mut_for_test().get_mut(id).unwrap();
+    let entity = sim.entity_mut_for_test(id).unwrap();
     entity.lifecycle.set_in_limbo_for_test(false);
-    entity.discovery.set_owned_by_current_house_for_test(true);
-    entity.selection.set_selected_for_test(true);
+    entity
+        .seldom
+        .discovery
+        .set_owned_by_current_house_for_test(true);
+    entity.seldom.selection.set_selected_for_test(true);
     // The held constructor binds the shield but deliberately skips Unlimbo's
     // Display submission. Establish that drawing prior for this consumer test.
     sim.resubmit_entity_display_for_test(id);
@@ -365,7 +368,7 @@ fn a_selected_mobile_shield_background_keeps_its_pipbrd_binding() {
             ..Default::default()
         },
     ] {
-        let mut parent = PlannedObjectInstance::object(
+        let mut parent = OwnedPlannedObject::object(
             display.object_draw(id, SpriteEncoding::Plain).unwrap(),
             vec![],
         );
@@ -427,7 +430,13 @@ fn bracket_delta_moves_the_health_bar_but_not_the_scale_pips() {
         &gpu.queue,
         wgpu::TextureFormat::Bgra8UnormSrgb,
     );
-    let overlay = SelectionOverlay::new_on_device(&gpu.device, &gpu.queue, &batch, Some(&assets));
+    let overlay = SelectionOverlay::new_on_device(
+        &gpu.device,
+        &gpu.queue,
+        &batch,
+        Some(&assets),
+        crate::render::interface_picture::PictureSizes::None,
+    );
     let strip = |delta: i32| {
         let retail = crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch(
             "XMP03T4.MAP",
@@ -451,13 +460,16 @@ fn bracket_delta_moves_the_health_bar_but_not_the_scale_pips() {
                 0,
                 0,
                 &retail.rules,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
-        let entity = sim.entities_mut_for_test().get_mut(id).unwrap();
+        let entity = sim.entity_mut_for_test(id).unwrap();
         entity.lifecycle.set_in_limbo_for_test(false);
-        entity.discovery.set_owned_by_current_house_for_test(true);
-        entity.selection.set_selected_for_test(true);
+        entity
+            .seldom
+            .discovery
+            .set_owned_by_current_house_for_test(true);
+        entity.seldom.selection.set_selected_for_test(true);
         entity.install_ammo_for_test(Some(crate::sim::ammo::TechnoAmmo::new(3)));
         sim.resubmit_entity_display_for_test(id);
         *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(64, 64);
@@ -513,7 +525,13 @@ fn a_hovered_enemy_mirage_worn_as_terrain_draws_no_health_strip() {
         &gpu.queue,
         wgpu::TextureFormat::Bgra8UnormSrgb,
     );
-    let overlay = SelectionOverlay::new_on_device(&gpu.device, &gpu.queue, &batch, Some(&assets));
+    let overlay = SelectionOverlay::new_on_device(
+        &gpu.device,
+        &gpu.queue,
+        &batch,
+        Some(&assets),
+        crate::render::interface_picture::PictureSizes::None,
+    );
     let center = crate::util::lepton::absolute_leptons_to_screen(20 * 256 + 128, 20 * 256 + 128, 0);
     let health_fills = |name: &str, selected: bool| {
         let mut sim = Simulation::new();
@@ -538,10 +556,10 @@ fn a_hovered_enemy_mirage_worn_as_terrain_draws_no_health_strip() {
             false,
         );
         entity.lifecycle.set_in_limbo_for_test(false);
-        entity.selection.set_selected_for_test(selected);
+        entity.seldom.selection.set_selected_for_test(selected);
         let mut disguise = crate::sim::cloak_disguise::DisguiseRuntime::new(0);
         disguise.acquire(0, None, None);
-        entity.disguise = Some(disguise);
+        entity.seldom.disguise = Some(disguise);
         *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(64, 64);
         sim.fog_mut_for_test().reveal_all_for_owner(player);
         sim.entities_mut_for_test().insert(entity);
@@ -666,7 +684,13 @@ fn native_self_heal_draw_fault_order() {
         &gpu.queue,
         wgpu::TextureFormat::Bgra8UnormSrgb,
     );
-    let overlay = SelectionOverlay::new_on_device(&gpu.device, &gpu.queue, &batch, Some(&assets));
+    let overlay = SelectionOverlay::new_on_device(
+        &gpu.device,
+        &gpu.queue,
+        &batch,
+        Some(&assets),
+        crate::render::interface_picture::PictureSizes::None,
+    );
     let mut checked = 0;
     for row in native["divide_controls"].as_array().unwrap() {
         if row["path"] != "draw" {
@@ -710,8 +734,11 @@ fn native_self_heal_draw_fault_order() {
             false,
         );
         entity.lifecycle.set_in_limbo_for_test(false);
-        entity.selection.set_selected_for_test(true);
-        entity.discovery.set_owned_by_current_house_for_test(true);
+        entity.seldom.selection.set_selected_for_test(true);
+        entity
+            .seldom
+            .discovery
+            .set_owned_by_current_house_for_test(true);
         *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(64, 64);
         sim.fog_mut_for_test().reveal_all_for_owner(owner);
         sim.entities_mut_for_test().insert(entity);
@@ -884,8 +911,13 @@ fn native_building_status_labels(fixture: &'static str) {
         wgpu::TextureFormat::Rgba8UnormSrgb,
     ] {
         let mut batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, format);
-        let overlay =
-            SelectionOverlay::new_on_device(&gpu.device, &gpu.queue, &batch, Some(&assets));
+        let overlay = SelectionOverlay::new_on_device(
+            &gpu.device,
+            &gpu.queue,
+            &batch,
+            Some(&assets),
+            crate::render::interface_picture::PictureSizes::None,
+        );
         let fnt = crate::assets::fnt_file::FntFile::from_bytes(
             assets.get_ref("GAME.FNT").expect("physical GAME.FNT"),
         )
@@ -991,6 +1023,7 @@ fn native_building_status_labels(fixture: &'static str) {
                     false,
                 );
                 entity
+                    .seldom
                     .type_facts
                     .set_foundation_for_test(object.foundation.clone().into());
                 entity.position.put_location(DriveCoord {
@@ -1003,6 +1036,7 @@ fn native_building_status_labels(fixture: &'static str) {
                     .lifecycle
                     .set_cell_marked_for_test(actor["marked"].as_bool().unwrap());
                 entity
+                    .seldom
                     .selection
                     .set_selected_for_test(actor["selected"].as_bool().unwrap());
                 sim.entities_mut_for_test().insert(entity);
@@ -1045,6 +1079,7 @@ fn native_building_status_labels(fixture: &'static str) {
                 rules,
                 // The native comparison draws gamemd's labels only.
                 false,
+                false, // VERA convenience help off for the native comparison
             );
             assert_eq!(
                 labels.runs.len(),
@@ -1242,8 +1277,13 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
         wgpu::TextureFormat::Rgba8UnormSrgb,
     ] {
         let mut batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, format);
-        let overlay =
-            SelectionOverlay::new_on_device(&gpu.device, &gpu.queue, &batch, Some(&assets));
+        let overlay = SelectionOverlay::new_on_device(
+            &gpu.device,
+            &gpu.queue,
+            &batch,
+            Some(&assets),
+            crate::render::interface_picture::PictureSizes::None,
+        );
         let mut pool = InstanceBufferPool::new();
         let font = native.get("native_font").map(|_| {
             let fnt = crate::assets::fnt_file::FntFile::from_bytes(
@@ -1425,6 +1465,7 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                     false,
                 );
                 entity
+                    .seldom
                     .type_facts
                     .set_foundation_for_test(object.foundation.clone().into());
                 entity.position.put_location(DriveCoord {
@@ -1437,9 +1478,10 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                     crate::sim::arena_fixture::install_status_repair(&mut entity, repairing);
                 }
                 entity
+                    .seldom
                     .selection
                     .set_selected_for_test(actor["selected"].as_bool().unwrap());
-                entity.discovery.set_owned_by_current_house_for_test(
+                entity.seldom.discovery.set_owned_by_current_house_for_test(
                     actor["owned_by_current_house"].as_bool().unwrap_or(true),
                 );
                 if let Some(state) = actor["cloak_state"].as_i64() {
@@ -1462,7 +1504,7 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                             .unwrap_or(false)
                             .then_some(owner),
                     );
-                    entity.disguise = Some(disguise);
+                    entity.seldom.disguise = Some(disguise);
                 }
                 let cell = ((xyz[0] / 256) as u16, (xyz[1] / 256) as u16);
                 if let Some(bits) = input["cell_bits"].as_u64() {
@@ -1622,10 +1664,10 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                         // Retain the same supplied drawing order in its
                         // canonical store; transport rows still own Cargo.
                         entity
-                            .passenger_role
+                            .passenger_role_mut_for_test()
                             .set_occupants_for_test(cargo.passengers().to_vec(), 0);
                     } else {
-                        entity.passenger_role = PassengerRole::transport(cargo);
+                        entity.set_passenger_role_for_test(PassengerRole::transport(cargo));
                     }
                 }
                 if let Some(count) = actor["capture_count"].as_u64() {
@@ -1803,7 +1845,11 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                     );
                 }
                 if actor["sinking"].as_bool().unwrap_or(false) {
-                    sim.begin_ship_sinking(id, rules, crate::sim::world::FrameEffects::default());
+                    sim.begin_ship_sinking(
+                        id,
+                        rules,
+                        &mut crate::sim::world::FrameEffects::default(),
+                    );
                 }
                 let mut strip = techno_extras_for_parent(
                     &sim,
@@ -1826,6 +1872,7 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                     // Extras replay for the separate native body compositions.
                     strip = crate::app::presentation::ui_overlays::TechnoExtras {
                         bomb_clock: strip.bomb_clock,
+                        bomb_image: strip.bomb_image,
                         wrench: strip.wrench,
                         ..Default::default()
                     };
@@ -2064,9 +2111,9 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                 }
                 let draw = display.object_draw(id, SpriteEncoding::Plain).unwrap();
                 let mut parent = if actor_category == EntityCategory::Structure {
-                    PlannedObjectInstance::building(draw, vec![])
+                    OwnedPlannedObject::building(draw, vec![])
                 } else {
-                    PlannedObjectInstance::object(draw, vec![])
+                    OwnedPlannedObject::object(draw, vec![])
                 };
                 parent.status = Some(strip);
                 if wrench_composed && actor["selected"] == true {
@@ -2326,6 +2373,7 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                         fenced.extras_runs.push(ObjectExtrasRun::Status {
                             parent,
                             bomb_clock: None,
+                            bomb_image: None,
                             wrench: None,
                             power_off: None,
                             rank: *rank,

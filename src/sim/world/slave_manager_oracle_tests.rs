@@ -47,8 +47,10 @@ use crate::sim::combat::TargetKind;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::miner::{CargoBale, ResourceType};
 use crate::sim::mission::authority::LiveReadyInputProvider;
+use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::rng::SimRng;
+use crate::sim::slave_manager::slave_deposit;
 use crate::sim::slave_manager::{DeployCellSearch, ManagerState, SlaveLink, SlaveNode, SlaveState};
 use crate::sim::timer::CdTimer;
 use crate::sim::world::{
@@ -235,6 +237,7 @@ pub(super) fn row_scene_edited(
             .unwrap_or_else(|| panic!("slave miner for {}", input["name"]));
         let entity = sim.substrate.entities.get_mut(smin).unwrap();
         entity
+            .seldom
             .mcv_deploy_pending
             .set_for_test(input["deploy_pending"] == true);
         if let Some((nx, ny)) = input.get("owner_nav").map(cell) {
@@ -308,7 +311,7 @@ pub(super) fn row_scene_edited(
             nodes,
             CdTimer::started(frame as i32, 10),
         );
-    sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap_or(1));
+    *sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap_or(1));
     SlaveScene {
         scene,
         master,
@@ -337,7 +340,7 @@ fn place_slave(
             0,
             0,
             rules,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .expect("slave");
     // make_slave supplies Object+9C's full XYZ after construction, including
@@ -365,7 +368,7 @@ fn place_slave(
                 placement: PlacementEvidence::MarkSucceeded,
                 logic_eligible: true,
             },
-            UninitContext::with_rules(rules),
+            UninitContext::new(rules),
         );
         assert!(
             matches!(outcome, RevealOutcome::Revealed { .. }),
@@ -377,7 +380,13 @@ fn place_slave(
         .mission_assign_exact(id, MissionId::from_known(current), frame)
         .unwrap();
     if let Some(queued) = node["queued"].as_str() {
-        sim.mission_queue_exact(
+        mission_queue_exact(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
             id,
             MissionId::from_known(mission(queued)),
             0,
@@ -414,7 +423,7 @@ fn place_slave(
             });
         }
     }
-    entity.slave = SlaveLink::for_test(Some(master), cargo);
+    entity.seldom.slave = SlaveLink::for_test(Some(master), cargo);
     id
 }
 
@@ -525,7 +534,7 @@ fn compare_state(s: &SlaveScene, row: &Value, context: &str) {
         };
         assert_eq!(nav, expected["nav"], "{context}: owner NavCom");
         assert_eq!(
-            u64::from(owner.mcv_deploy_pending.is_pending()),
+            u64::from(owner.seldom.mcv_deploy_pending.is_pending()),
             expected["deploy_pending"].as_u64().unwrap(),
             "{context}: owner deploy pending"
         );
@@ -609,6 +618,7 @@ fn compare_state(s: &SlaveScene, row: &Value, context: &str) {
         );
         let count = |kind| {
             entity
+                .seldom
                 .slave
                 .cargo()
                 .iter()
@@ -632,7 +642,7 @@ fn compare_state(s: &SlaveScene, row: &Value, context: &str) {
             "{context}: EstimatedHealth"
         );
         assert_eq!(
-            entity.slave.owner() == Some(holder),
+            entity.seldom.slave.owner() == Some(holder),
             expected["owner"].as_bool().unwrap(),
             "{context}: SlaveOwner"
         );
@@ -721,7 +731,7 @@ fn ai_update_matches_the_original_node_machine() {
                 s.master,
                 &s.scene.rules,
                 Some(registry()),
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
         compare_state(&s, row, &name);
@@ -743,7 +753,7 @@ fn manager_machine_matches_the_original_owner_states_and_relocation() {
             // map it needs and FindDeployCell answers the same (0,0) (read at
             // 0x006B00F0).
             if group == "relocation" && row["input"]["passable"] == serde_json::json!([null]) {
-                s.scene.sim.zone_grid = None;
+                *s.scene.sim.zone_grid = None;
             }
             s.scene
                 .sim
@@ -751,7 +761,7 @@ fn manager_machine_matches_the_original_owner_states_and_relocation() {
                     s.master,
                     &s.scene.rules,
                     Some(registry()),
-                    crate::sim::world::FrameEffects::default(),
+                    &mut crate::sim::world::FrameEffects::default(),
                 )
                 .unwrap();
             compare_state(&s, row, &name);
@@ -769,7 +779,7 @@ fn placed_hand_off_matches_the_original() {
         s.scene.sim.slave_manager_hand_off(
             s.master,
             &s.scene.rules,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
         compare_state(&s, row, &name);
     }
@@ -784,7 +794,7 @@ fn deploy_slaves_matches_the_original_unlimbo_and_scatter() {
             s.master,
             &s.scene.rules,
             Some(registry()),
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         );
         compare_state(&s, row, &name);
     }
@@ -803,23 +813,27 @@ fn slave_mission_harvest_matches_the_original_dig() {
                 slave,
                 &s.scene.rules,
                 Some(registry()),
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
         if guard {
             let frame = s.scene.sim.session.binary_frame();
-            s.scene
-                .sim
-                .mission_queue_exact(
-                    slave,
-                    MissionId::from_known(MissionType::Guard),
-                    0,
-                    frame,
-                    &LiveReadyInputProvider {
-                        rules: crate::rules::ruleset::RuleSet::empty_for_test(),
-                    },
-                )
-                .unwrap();
+            mission_queue_exact(
+                &s.scene.sim.substrate.occupancy,
+                &mut s.scene.sim.substrate.entities,
+                &s.scene.sim.interner,
+                &s.scene.sim.houses,
+                s.scene.sim.resolved_terrain.as_ref(),
+                s.scene.sim.session.binary_frame(),
+                slave,
+                MissionId::from_known(MissionType::Guard),
+                0,
+                frame,
+                &LiveReadyInputProvider {
+                    rules: crate::rules::ruleset::RuleSet::empty_for_test(),
+                },
+            )
+            .unwrap();
         }
         assert_eq!(
             i64::from(delay),
@@ -836,7 +850,23 @@ fn slave_deposit_matches_the_original_payment() {
     for (row, name) in rows(&corpus, "deposit") {
         let mut s = row_scene(&row["input"]);
         let slave = s.slaves[&0];
-        s.scene.sim.slave_deposit(slave, s.master, &s.scene.rules);
+        slave_deposit(
+            &mut s.scene.sim.substrate,
+            &s.scene.sim.interner,
+            &mut s.scene.sim.terrain_objects,
+            &s.scene.sim.session,
+            &mut s.scene.sim.native_unique_ids,
+            &mut s.scene.sim.lifecycle_test_events,
+            &mut s.scene.sim.projectiles,
+            &mut s.scene.sim.waves,
+            &mut s.scene.sim.houses,
+            s.scene.sim.resolved_terrain.as_ref(),
+            s.scene.sim.smudge_grid.as_ref(),
+            &mut s.scene.sim.alpha_shapes,
+            slave,
+            s.master,
+            &s.scene.rules,
+        );
         compare_state(&s, row, &name);
     }
 }
@@ -859,16 +889,20 @@ fn slave_miner_helpers_match_the_original() {
                     "{name}: ShouldRecallSlaves"
                 );
             }
-            "begin_hunt" => {
-                sim.begin_slave_hunt(master, rules, crate::sim::world::FrameEffects::default())
-            }
-            "reset" => {
-                sim.reset_slave_manager(master, rules, crate::sim::world::FrameEffects::default())
-            }
+            "begin_hunt" => sim.begin_slave_hunt(
+                master,
+                rules,
+                &mut crate::sim::world::FrameEffects::default(),
+            ),
+            "reset" => sim.reset_slave_manager(
+                master,
+                rules,
+                &mut crate::sim::world::FrameEffects::default(),
+            ),
             "handle_returned" => sim.handle_returned_slaves(
                 master,
                 rules,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             ),
             other => panic!("{name}: helper {other}"),
         }
@@ -890,7 +924,7 @@ fn slave_miner_kick_matches_the_original_guard_and_area_guard() {
                 mission,
                 &s.scene.rules,
                 Some(registry()),
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
         assert_eq!(

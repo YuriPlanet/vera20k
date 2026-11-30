@@ -7,7 +7,10 @@ use crate::map::resolved_terrain::{
     NativeCellQuery, NativeLocalCellCursor, ResolvedTerrainGrid, test_clear_cell, test_grid,
 };
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+use crate::sim::trigger_runtime::dispatch::trigger_action_context;
 use crate::sim::vision::{FogState, OwnerVisibility};
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::install_fixture_path_grid;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
@@ -130,15 +133,15 @@ fn native_reveal_zone_dispatch_uses_literal_waypoint_raw_zone_and_radius_two() {
         }))
         .unwrap();
         let mut sim = Simulation::with_seed(31);
-        sim.zone_grid = Some(zones);
+        *sim.zone_grid = Some(zones);
         sim.install_resolved_terrain_for_new_map(terrain);
-        sim.install_fixture_path_grid(Some(&path));
+        install_fixture_path_grid(&mut sim.path_grid, Some(&path));
         sim.set_playfield_bounds_for_test(Some(bounds(row)));
         sim.set_playfield_size_height_for_test(Some(number(&row["size"][1])));
         let player = sim.interner.intern("Player");
         let other = sim.interner.intern("Other");
         sim.session.set_current_house_for_test(Some(player));
-        sim.fog = FogState::new(128, 128);
+        *sim.fog = FogState::new(128, 128);
         if row["input"]["latch"] == 1 {
             sim.fog.reveal_all_for_owner(player);
         }
@@ -191,7 +194,7 @@ fn native_reveal_zone_dispatch_uses_literal_waypoint_raw_zone_and_radius_two() {
             "[General]\nRevealTriggerRadius=0\nRevealByHeight=yes\n",
         ))
         .unwrap();
-        sim.mapgen_rng = crate::sim::rng::SimRng::new(31);
+        *sim.mapgen_rng = crate::sim::rng::SimRng::new(31);
         assert_eq!(
             rng_hashes(&sim),
             row["rng_before"],
@@ -206,11 +209,19 @@ fn native_reveal_zone_dispatch_uses_literal_waypoint_raw_zone_and_radius_two() {
         let (returned, draws) = crate::sim::rng::trace_draws(|| {
             sim.apply_live_trigger_action(
                 &action,
-                sim.trigger_action_context(typ, None, TagEventInput::default(), &rules),
+                trigger_action_context(
+                    &sim.interner,
+                    &sim.houses,
+                    &sim.trigger_runtime,
+                    typ,
+                    None,
+                    TagEventInput::default(),
+                    &rules,
+                ),
                 &mut effects,
                 &rules,
                 None,
-                FrameEffects::default(),
+                &mut FrameEffects::default(),
             )
         });
         assert_eq!(i32::from(returned), number(&row["returned_al"]), "{name}");

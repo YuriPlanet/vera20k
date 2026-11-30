@@ -19,6 +19,28 @@ use super::production_spawn::{
 };
 use super::production_tech::production_category_for_object;
 use super::production_types::*;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
+use crate::sim::mission::authority::mission_queue_exact;
+use crate::sim::movement::foot_mark::foot_mark_remove;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::production::ProductionState;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::building_operational_state;
+use crate::sim::world::control_projection;
+use crate::sim::world::encode_place_mobile_record;
+use crate::sim::world::entity_object_type;
+use crate::sim::world::house_return_cell;
+use crate::sim::world::lifecycle::unmark_entity_remove;
 
 /// `owner`'s Available_Money, by house name; 0 for a house that does not
 /// exist.
@@ -32,11 +54,12 @@ pub fn credits_for_owner(sim: &Simulation, owner: &str) -> i32 {
 /// when the test never made one.
 #[cfg(any(test, feature = "test-support"))]
 pub(in crate::sim) fn house_for_test<'a>(
-    sim: &'a mut Simulation,
+    interner: &'a mut StringInterner,
+    houses: &'a mut Houses,
     owner: &str,
 ) -> &'a mut crate::sim::house_state::HouseState {
-    let key = sim.interner.intern(owner);
-    sim.houses.get_or_register_for_test(key, || {
+    let key = interner.intern(owner);
+    houses.get_or_register_for_test(key, || {
         crate::sim::house_state::HouseState::new(key, 0, None, true, STARTING_CREDITS, 10)
     })
 }
@@ -90,7 +113,8 @@ pub fn build_options_for_owner(sim: &Simulation, rules: &RuleSet, owner: &str) -
                     "[BUILD-DIAG]   structure '{}' building_up={} factory_type={:?}",
                     ts,
                     e.building_up(),
-                    rules.factory_type(ts)
+                    entity_object_type(&sim.interner, e, rules)
+                        .and_then(|object| object.factory_type())
                 );
             }
         }
@@ -120,15 +144,15 @@ pub fn build_options_for_owner(sim: &Simulation, rules: &RuleSet, owner: &str) -
 pub fn publish_production_changes(
     sim: &mut Simulation,
     rules: &RuleSet,
-    effects: FrameEffects<'_>,
+    effects: &mut FrameEffects<'_>,
 ) {
-    let Some(owner) = sim.session.current_house() else {
+    let Some(owner) = control_projection(&sim.session, &sim.houses).local_command_house() else {
         return;
     };
     for &visit in effects.production_factories() {
         if !sim
             .production
-            .factories_mut()
+            .edit_factories()
             .take_changed_complete(owner, visit)
         {
             continue;
@@ -144,10 +168,14 @@ pub fn publish_production_changes(
         // StripAI6A8E48 -> SetSidebarTabObject734250 follows every admitted
         // changed+complete Building, even after once-only accounting/EVA.
         // Class and BuildCat come from the actual held entity's type.
-        if let Some(stable_id) = factory_lifecycle::active_entity_id(sim, owner, visit.category)
-            && let Some(entity) = sim.substrate.entities.get(stable_id)
+        if let Some(stable_id) = factory_lifecycle::active_entity_id(
+            &sim.substrate.entities,
+            &sim.production,
+            owner,
+            visit.category,
+        ) && let Some(entity) = sim.substrate.entities.get(stable_id)
             && entity.category() == EntityCategory::Structure
-            && let Some(object_type) = sim.entity_object_type(entity, rules)
+            && let Some(object_type) = entity_object_type(&sim.interner, entity, rules)
         {
             sim.lifecycle_outputs.emit(
                 crate::sim::world::LifecycleOutput::ProductionBuildingReady {
@@ -160,7 +188,15 @@ pub fn publish_production_changes(
             // not enter the mobile PLACE/request-clear tail.
             continue;
         }
-        let Some(record) = sim.encode_place_mobile_record(owner, visit.category, rules) else {
+        let Some(record) = encode_place_mobile_record(
+            &sim.interner,
+            &sim.production,
+            &sim.session,
+            &sim.houses,
+            owner,
+            visit.category,
+            rules,
+        ) else {
             continue;
         };
         let _ = sim.issue_local_command(crate::sim::command::CommandEnvelope::synchronized(
@@ -185,7 +221,7 @@ pub fn publish_production_changes_for_tests(
     publish_production_changes(
         sim,
         rules,
-        FrameEffects::default().with_production_strip(&visits, &|_| {}),
+        &mut FrameEffects::default().with_production_strip(&visits),
     );
     sim.session.set_current_house_for_test(previous);
 }
@@ -194,15 +230,10 @@ pub fn publish_production_changes_for_tests(
 /// without running unrelated world AI. The ordinary production runtime uses
 /// publish_production_changes plus the world's existing scheduled tail.
 #[cfg(any(test, feature = "test-support"))]
-pub fn dispatch_production_changes_for_tests(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-) -> bool {
-    sim.session
-        .set_tick_for_test(sim.session.tick().saturating_add(1));
-    sim.session
-        .set_binary_frame_for_test(sim.session.binary_frame().wrapping_add(1));
+pub fn dispatch_production_changes_for_tests(sim: &mut Simulation, rules: &RuleSet) -> bool {
+    let session = &mut *sim.session;
+    session.set_tick_for_test(session.tick().saturating_add(1));
+    session.set_binary_frame_for_test(session.binary_frame().wrapping_add(1));
     let owners: Vec<_> = sim.houses.iter().map(|(&owner, _)| owner).collect();
     for owner in owners {
         publish_production_changes_for_tests(sim, rules, owner);
@@ -213,8 +244,7 @@ pub fn dispatch_production_changes_for_tests(
         &due,
         rules,
         sim.session.tick().saturating_add(1),
-        overlay_registry,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     );
     spawned
 }
@@ -231,7 +261,7 @@ pub(in crate::sim) fn exit_produced_object(
     stable_id: u64,
     exit_cell: (i16, i16),
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    effects: FrameEffects<'_>,
+    effects: &mut FrameEffects<'_>,
 ) -> crate::sim::ai_base_building::BuildingExit {
     use crate::sim::ai_base_building::{self, BuildingExit};
     use crate::sim::ai_unit_choice::UnitChoiceKind;
@@ -266,7 +296,7 @@ pub(in crate::sim) fn exit_produced_object(
             .entities
             .get(producer_id)
             .and_then(|producer| {
-                sim.entity_object_type(producer, rules)
+                entity_object_type(&sim.interner, producer, rules)
                     .map(|object| (producer.owner(), object))
             })
     else {
@@ -274,7 +304,8 @@ pub(in crate::sim) fn exit_produced_object(
     };
     // NPSE 2.0 Exit_Object C33940..C33998 reads the producer's Naval,
     // unlike capped starts and abandonment, which read the product's type.
-    let Some(kind) = UnitChoiceKind::of(product_type.category, producer_type.naval) else {
+    let Some(kind) = UnitChoiceKind::of(product_type.category, producer_type.naval, rules.npatch())
+    else {
         return BuildingExit::Failed;
     };
     //444096..4440D7 skips FreeRadio65ADC0 for Hospital, Armory and WeaponsFactory.
@@ -289,7 +320,7 @@ pub(in crate::sim) fn exit_produced_object(
             .substrate
             .entities
             .get(producer_id)
-            .is_some_and(|producer| producer.radio_contacts.first_free().is_none())
+            .is_some_and(|producer| producer.seldom.radio_contacts.first_free().is_none())
     {
         return BuildingExit::TryLater;
     }
@@ -309,11 +340,19 @@ pub(in crate::sim) fn exit_produced_object(
         );
         if let Some(house) = sim.houses.get_mut(&owner_id) {
             house.ai_unit_choices_mut().clear(kind);
-            // Phobos `BuildingClass_KickOutUnit_UnitType/InfantryType/
-            // AircraftType` (`0x444119`, `0x444131`, `0x443CCA`) clears the
-            // house's factory slot at this prefix, before FreeRadio and
-            // placement retries can leave the product held.
-            if rules.parallel_ai_queues_act() {
+            // `BuildingClass_KickOutUnit_UnitType/InfantryType/AircraftType`
+            // (`0x444119`, `0x444131`, `0x443CCA`) clears the house's factory
+            // slot at this prefix, before FreeRadio and placement retries can
+            // leave the product held. Ares (`10024DC0`, `10024DA0`,
+            // `10024D60`) clears it whoever holds it, a Unit's by its own
+            // `Naval=`; Phobos only while it names this producer.
+            if rules.serial_ai_queues_act() {
+                let slot = crate::sim::ai_base_building::AiFactorySlot::for_product(
+                    product_type.category,
+                    product_type.naval,
+                );
+                house.ai_production_mut().set_parallel_factory(slot, None);
+            } else if rules.parallel_ai_queues_act() {
                 let slot = crate::sim::ai_base_building::AiFactorySlot::for_product(
                     product_type.category,
                     producer_type.naval,
@@ -325,10 +364,11 @@ pub(in crate::sim) fn exit_produced_object(
             // NPSE 2.0 C2EF95 (aircraft), C3395E/C3397F (vehicle),
             // C2F184 (infantry): release at this prefix, before later
             // placement/FreeRadio retries can leave the object held.
-            #[cfg(feature = "npatch")]
-            house
-                .ai_production_mut()
-                .release_parallel(product_type.category, producer_type.naval);
+            if rules.npatch() {
+                house
+                    .ai_production_mut()
+                    .release_parallel(product_type.category, producer_type.naval);
+            }
         }
     }
     if kind == UnitChoiceKind::Aircraft {
@@ -411,7 +451,7 @@ fn exit_naval(
     stable_id: u64,
     speed_type: crate::rules::locomotor_type::SpeedType,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    effects: FrameEffects<'_>,
+    effects: &mut FrameEffects<'_>,
 ) -> crate::sim::ai_base_building::BuildingExit {
     use crate::sim::ai_base_building::BuildingExit;
     // 444175/65AE30 scans every actual radio slot. This request precedes
@@ -420,7 +460,7 @@ fn exit_naval(
         .substrate
         .entities
         .get(producer_id)
-        .is_some_and(|producer| producer.radio_contacts.is_empty())
+        .is_some_and(|producer| producer.seldom.radio_contacts.is_empty())
     {
         let _ = sim.mission_queue_exact(
             producer_id,
@@ -430,7 +470,21 @@ fn exit_naval(
             &crate::sim::mission::authority::LiveReadyInputProvider { rules },
         );
     }
-    let Some(cell) = naval_exit_cell(sim, producer_id, speed_type) else {
+    let Some(cell) = naval_exit_cell(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        sim.zone_grid.as_ref(),
+        sim.path_grid.as_deref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        sim.session.binary_frame(),
+        producer_id,
+        speed_type,
+    ) else {
         return BuildingExit::Failed;
     };
     let Some(spawned) =
@@ -456,7 +510,6 @@ fn exit_naval(
             spawned,
             Some(crate::sim::components::NavTargetRef::cell(tx, ty)),
             rules,
-            overlay_registry,
             effects,
         ) {
             log::warn!("Rally destination {spawned}: {cause}");
@@ -471,7 +524,20 @@ fn exit_naval(
     }
     // 44443F..44447A: the explicit outer marks repeat Cell list/raw
     // occupation effects, even though Unlimbo already placed this ship.
-    sim.foot_mark_remove(spawned, rules, overlay_registry, effects);
+    foot_mark_remove(
+        sim.playfield_bounds(),
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.lifecycle_test_events,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        &mut sim.overlay_grid,
+        spawned,
+        rules,
+        overlay_registry,
+    );
     let coord = crate::sim::movement::target_cell_coord(
         cell.0,
         cell.1,
@@ -480,8 +546,8 @@ fn exit_naval(
             .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
             .as_ref(),
     );
-    sim.foot_set_location_marked(spawned, coord, rules, overlay_registry, effects);
-    sim.foot_mark_put(spawned, rules, overlay_registry, effects);
+    sim.foot_set_location_marked(spawned, coord, rules, overlay_registry);
+    sim.foot_mark_put(spawned, rules, overlay_registry);
     BuildingExit::Placed
 }
 
@@ -495,7 +561,7 @@ fn exit_land(
     producer_id: u64,
     stable_id: u64,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    effects: FrameEffects<'_>,
+    effects: &mut FrameEffects<'_>,
 ) -> crate::sim::ai_base_building::BuildingExit {
     use crate::sim::ai_base_building::BuildingExit;
     let Some(producer) = sim.substrate.entities.get(producer_id) else {
@@ -585,7 +651,7 @@ fn exit_land(
         if attached
             && !sim
                 .production
-                .factories_mut()
+                .edit_factories()
                 .transfer_building_factory_attachment(producer_id, alternate_id)
         {
             return BuildingExit::Failed;
@@ -603,7 +669,7 @@ fn exit_land(
         if attached {
             assert!(
                 sim.production
-                    .factories_mut()
+                    .edit_factories()
                     .transfer_building_factory_attachment(alternate_id, producer_id),
                 "ExitObject must restore its lent factory attachment"
             );
@@ -639,9 +705,22 @@ fn exit_land(
         )?;
         // The native successful suffix44459F..4445C9 re-marks around the
         // second coordinate write. Use the shared Mark/SetLocation owners.
-        let context =
-            crate::sim::world::UninitContext::new(rules, overlay_registry).with_effects(effects);
-        sim.unmark_entity_remove(spawned, context);
+        let mut context = crate::sim::world::UninitContext::new(rules).with_effects(effects);
+        unmark_entity_remove(
+            sim.playfield_bounds(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.lifecycle_test_events,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &mut sim.structure_navigation_cells,
+            &mut sim.resolved_terrain,
+            sim.bridge_state.as_ref(),
+            &mut sim.overlay_grid,
+            spawned,
+            context.reborrow(),
+        );
         crate::sim::movement::ground_pose::foot_set_location(
             &mut sim.substrate.entities,
             spawned,
@@ -650,7 +729,20 @@ fn exit_land(
             &sim.interner,
         );
         sim.mark_entity_put(spawned, context);
-        mark_war_factory_spawn_contact(sim, rules, producer_id, spawned, effects);
+        mark_war_factory_spawn_contact(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.ares_tunnels,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            &mut sim.lifecycle_test_events,
+            producer_id,
+            spawned,
+            rules,
+        );
         //4445F0 queues producer Unload16. Its existing Building mission
         //owner opens the shared Door and forces the native exit track.
         let _ = sim.mission_queue_exact(
@@ -691,7 +783,7 @@ fn exit_at_dock(
     exit_cell: (i16, i16),
     product_type: &crate::rules::object_type::ObjectType,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    effects: FrameEffects<'_>,
+    effects: &mut FrameEffects<'_>,
 ) -> crate::sim::ai_base_building::BuildingExit {
     use crate::sim::ai_base_building::BuildingExit;
     if arm == ExitArm::Infantry {
@@ -711,12 +803,27 @@ fn exit_at_dock(
         (0, 0)
     };
     let Some(exit) = dock_exit(
-        sim,
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.ares_firestorm,
         rules,
         producer_id,
         stable_id,
         offered,
-        overlay_registry,
     ) else {
         return BuildingExit::Failed;
     };
@@ -758,15 +865,7 @@ fn exit_at_dock(
                 effects,
             );
         } else {
-            generic_exit_tail(
-                sim,
-                rules,
-                producer_id,
-                spawned,
-                exit.cell,
-                overlay_registry,
-                effects,
-            );
+            generic_exit_tail(sim, rules, producer_id, spawned, exit.cell, effects);
         }
         Some(spawned)
     });
@@ -798,14 +897,14 @@ fn kick_out_ares_clones(
     producer_id: u64,
     product_id: u64,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    effects: FrameEffects<'_>,
+    effects: &mut FrameEffects<'_>,
 ) {
     use crate::rules::object_type::{FactoryType, ObjectCategory};
     let Some(producer) = sim.substrate.entities.get(producer_id) else {
         return;
     };
     let owner = producer.owner();
-    let Some(producer_type) = sim.entity_object_type(producer, rules) else {
+    let Some(producer_type) = entity_object_type(&sim.interner, producer, rules) else {
         return;
     };
     let factory = producer_type.factory_type();
@@ -817,7 +916,7 @@ fn kick_out_ares_clones(
         .substrate
         .entities
         .get(product_id)
-        .and_then(|product| sim.entity_object_type(product, rules))
+        .and_then(|product| entity_object_type(&sim.interner, product, rules))
     else {
         return;
     };
@@ -833,17 +932,22 @@ fn kick_out_ares_clones(
     else {
         return;
     };
+    // A copy of the House's Building vector, as `vat_ids` below: each
+    // clone's constructor and exit run through the whole simulation, whose
+    // callbacks (a Unlimbo's triggers among them) can add or remove buildings
+    // while it is walked.
     let sources: Vec<u64> = sim
         .houses
         .get(&owner)
-        .map(|house| house.base_projection().buildings().to_vec())
+        .map(|house| house.base_projection().buildings())
         .unwrap_or_default()
-        .into_iter()
+        .iter()
+        .copied()
         .filter(|&id| {
             sim.substrate
                 .entities
                 .get(id)
-                .and_then(|building| sim.entity_object_type(building, rules))
+                .and_then(|building| entity_object_type(&sim.interner, building, rules))
                 .is_some_and(|source| {
                     if !ext.cloned_at().is_empty() {
                         source.category == ObjectCategory::Building
@@ -860,25 +964,24 @@ fn kick_out_ares_clones(
                 })
         })
         .collect();
-    let owner_name = sim.interner.resolve(owner).to_owned();
     for source in sources {
         let admitted = sim.substrate.entities.get(source).is_some_and(|building| {
             !building.lifecycle.in_limbo()
                 && building.lifecycle.object_alive()
                 && !building.is_warped_out()
-        }) && sim.building_operational_state(source, rules) == Some(true);
+        }) && building_operational_state(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.power_states,
+            sim.session.binary_frame(),
+            source,
+            rules,
+        ) == Some(true);
         if !admitted {
             continue;
         }
         let Some(clone_id) = sim.construct_resolved_object_limbo_at_height(
-            clone_type,
-            &owner_name,
-            0,
-            0,
-            0,
-            0,
-            rules,
-            effects,
+            clone_type, owner, 0, 0, 0, 0, rules, effects,
         ) else {
             continue;
         };
@@ -916,22 +1019,22 @@ fn exit_cloning_vat_copies(
     producer_id: u64,
     product_type: &crate::rules::object_type::ObjectType,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    effects: FrameEffects<'_>,
+    effects: &mut FrameEffects<'_>,
 ) {
     let Some(producer) = sim.substrate.entities.get(producer_id) else {
         return;
     };
     let owner = producer.owner();
-    let clones = sim
-        .entity_object_type(producer, rules)
-        .is_some_and(|producer_type| {
-            producer_type.factory_type()
-                == Some(crate::rules::object_type::FactoryType::InfantryType)
-                && !producer_type.cloning
-        });
+    let clones = entity_object_type(&sim.interner, producer, rules).is_some_and(|producer_type| {
+        producer_type.factory_type() == Some(crate::rules::object_type::FactoryType::InfantryType)
+            && !producer_type.cloning
+    });
     if !clones {
         return;
     }
+    // A copy of the House's Building vector: each clone's constructor and
+    // exit run through the whole simulation, whose callbacks (a Unlimbo's
+    // triggers among them) can add or remove buildings while it is walked.
     let vat_ids = sim
         .houses
         .get(&owner)
@@ -940,7 +1043,7 @@ fn exit_cloning_vat_copies(
     for vat_id in vat_ids {
         let Some((vat_owner, is_cloning_vat)) =
             sim.substrate.entities.get(vat_id).and_then(|vat| {
-                let object = sim.entity_object_type(vat, rules)?;
+                let object = entity_object_type(&sim.interner, vat, rules)?;
                 Some((vat.owner(), object.cloning))
             })
         else {
@@ -949,12 +1052,11 @@ fn exit_cloning_vat_copies(
         if !is_cloning_vat {
             continue;
         }
-        let vat_owner_name = sim.interner.resolve(vat_owner).to_owned();
         // Create_Object takes only the vat's House (`0x00444A24..0x00444A2B`);
         // the new object waits in limbo for the vat's exit to place it.
         let Some(clone_id) = sim.construct_resolved_object_limbo_at_height(
             product_type,
-            &vat_owner_name,
+            vat_owner,
             0,
             0,
             0,
@@ -993,7 +1095,7 @@ fn infantry_exit_tail(
     dock: (u16, u16),
     product_type: &crate::rules::object_type::ObjectType,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    effects: FrameEffects<'_>,
+    effects: &mut FrameEffects<'_>,
 ) {
     let nav = sim
         .substrate
@@ -1020,7 +1122,6 @@ fn infantry_exit_tail(
             spawned,
             Some(crate::sim::components::NavTargetRef::cell(dock.0, dock.1)),
             rules,
-            overlay_registry,
             effects,
         ) {
             log::debug!("{spawned} factory exit destination: {cause}");
@@ -1066,15 +1167,40 @@ fn infantry_exit_post(
     producer_id: u64,
     spawned: u64,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    effects: FrameEffects<'_>,
+    effects: &mut FrameEffects<'_>,
 ) {
-    let Some(producer) = ExitProducer::of(sim, rules, producer_id) else {
+    let Some(producer) = ExitProducer::of(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        rules,
+        producer_id,
+    ) else {
         return;
     };
     if !producer.computer && !producer.hospital {
         return;
     }
-    if let Some(post) = exit_post(sim, rules, &producer, spawned) {
+    if let Some(post) = exit_post(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &mut sim.scenario_rng,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.path_grid.as_deref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        sim.session.binary_frame(),
+        rules,
+        &producer,
+        spawned,
+    ) {
         sim.queue_navigation_list(spawned, post, rules, overlay_registry, effects);
     }
 }
@@ -1093,15 +1219,22 @@ struct ExitProducer {
 }
 
 impl ExitProducer {
-    fn of(sim: &Simulation, rules: &RuleSet, producer_id: u64) -> Option<Self> {
-        let producer = sim.substrate.entities.get(producer_id)?;
+    fn of(
+        entities: &EntityStore,
+        interner: &StringInterner,
+        session: &ScenarioSession,
+        houses: &Houses,
+        rules: &RuleSet,
+        producer_id: u64,
+    ) -> Option<Self> {
+        let producer = entities.get(producer_id)?;
         let house = producer.owner();
-        let object = sim.entity_object_type(producer, rules);
+        let object = entity_object_type(interner, producer, rules);
         Some(Self {
             house,
-            computer: sim.houses.get(&house).is_some_and(|house| {
-                !house.is_controlled_by_human(sim.session.game_mode_nonzero())
-            }),
+            computer: houses
+                .get(&house)
+                .is_some_and(|house| !house.is_controlled_by_human(session.rule_policy())),
             // Ares 3.0 BuildingClass_KickOutUnit_ArmoryExitBug 10014100
             // (hook 0x00444D26) tests `Hospital= || Armory=` here, so an
             // Armory's trainee also takes the post.
@@ -1123,24 +1256,58 @@ impl ExitProducer {
 /// a producer with `Factory=` becomes the object's ArchiveTarget and is
 /// returned; otherwise the ArchiveTarget is cleared.
 fn exit_post(
-    sim: &mut Simulation,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    rng: &mut SimRng,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
     rules: &RuleSet,
     producer: &ExitProducer,
     spawned: u64,
 ) -> Option<crate::sim::components::NavTargetRef> {
     use crate::sim::mission::{MissionId, MissionType, authority::LiveReadyInputProvider};
-    let _ = sim.mission_queue_exact(
+    let _ = mission_queue_exact(
+        occupancy,
+        entities,
+        interner,
+        houses,
+        terrain,
+        binary_frame,
         spawned,
         MissionId::from_known(MissionType::AreaGuard),
         0,
-        sim.session.binary_frame(),
+        binary_frame,
         &LiveReadyInputProvider { rules },
     );
-    let post = sim
-        .house_return_cell(producer.house, spawned)
-        .filter(|_| producer.factory)
-        .map(|(x, y)| crate::sim::components::NavTargetRef::cell(x, y));
-    if let Some(entity) = sim.substrate.entities.get_mut(spawned) {
+    let post = house_return_cell(
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        &*entities,
+        terrain_objects,
+        rng,
+        houses,
+        zone_grid,
+        path_grid,
+        terrain,
+        overlays,
+        binary_frame,
+        producer.house,
+        spawned,
+    )
+    .filter(|_| producer.factory)
+    .map(|(x, y)| crate::sim::components::NavTargetRef::cell(x, y));
+    if let Some(entity) = entities.get_mut(spawned) {
         entity.set_archive_target(post.map(Into::into));
     }
     post
@@ -1157,8 +1324,7 @@ fn generic_exit_tail(
     producer_id: u64,
     spawned: u64,
     dock: (u16, u16),
-    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    effects: FrameEffects<'_>,
+    effects: &mut FrameEffects<'_>,
 ) {
     use crate::sim::mission::{MissionId, MissionType, authority::LiveReadyInputProvider};
     let _ = sim.mission_queue_exact(
@@ -1172,15 +1338,38 @@ fn generic_exit_tail(
         spawned,
         Some(crate::sim::components::NavTargetRef::cell(dock.0, dock.1)),
         rules,
-        overlay_registry,
         effects,
     ) {
         log::debug!("{spawned} factory exit destination: {cause}");
     }
-    if let Some(producer) = ExitProducer::of(sim, rules, producer_id)
-        && producer.computer
+    if let Some(producer) = ExitProducer::of(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &sim.houses,
+        rules,
+        producer_id,
+    ) && producer.computer
     {
-        exit_post(sim, rules, &producer, spawned);
+        exit_post(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &mut sim.scenario_rng,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
+            rules,
+            &producer,
+            spawned,
+        );
     }
 }
 
@@ -1211,7 +1400,7 @@ fn exit_aircraft(
     stable_id: u64,
     airport_bound: bool,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    effects: FrameEffects<'_>,
+    effects: &mut FrameEffects<'_>,
 ) -> crate::sim::ai_base_building::BuildingExit {
     use crate::sim::ai_base_building::BuildingExit;
     use crate::sim::radio::{self, RadioMessage, RadioPayload};
@@ -1219,26 +1408,33 @@ fn exit_aircraft(
         .substrate
         .entities
         .get(producer_id)
-        .is_some_and(|producer| producer.radio_contacts.has_free_or(stable_id));
+        .is_some_and(|producer| producer.seldom.radio_contacts.has_free_or(stable_id));
     if !linkable {
         return BuildingExit::Failed;
     }
-    sim.set_object_z(stable_id, 0, rules, overlay_registry, effects);
-    let dock_coordinate = |sim: &Simulation| {
+    sim.set_object_z(stable_id, 0, rules, overlay_registry);
+    let dock_coordinate = |entities: &EntityStore,
+                           terrain: Option<&ResolvedTerrainGrid>,
+                           interner: &StringInterner| {
         crate::sim::movement::building_dock_coordinate(
-            &sim.substrate.entities,
+            entities,
             producer_id,
             Some(stable_id),
-            sim.resolved_terrain.as_ref(),
+            terrain,
             rules,
-            &sim.interner,
+            interner,
         )
         .expect("an aircraft factory has a dock coordinate")
     };
     let placed = sim.with_object_placement_scope(|sim| {
+        let dock = dock_coordinate(
+            &sim.substrate.entities,
+            sim.resolved_terrain.as_ref(),
+            &sim.interner,
+        );
         let spawned = sim.reveal_constructed_object_at_coord_with_overlay_context(
             stable_id,
-            dock_coordinate(sim),
+            dock,
             rules.general.pose_dir as u8,
             crate::sim::world::PlacementEvidence::EvaluateMark,
             rules,
@@ -1256,8 +1452,12 @@ fn exit_aircraft(
                 effects,
             );
         }
-        let pad = dock_coordinate(sim);
-        sim.foot_set_location_marked(spawned, pad, rules, overlay_registry, effects);
+        let pad = dock_coordinate(
+            &sim.substrate.entities,
+            sim.resolved_terrain.as_ref(),
+            &sim.interner,
+        );
+        sim.foot_set_location_marked(spawned, pad, rules, overlay_registry);
         sim.substrate.set_aircraft_dock(spawned, Some(producer_id));
         let rally = sim
             .substrate
@@ -1302,7 +1502,7 @@ pub fn queue_view_for_owner(sim: &Simulation, rules: &RuleSet, owner: &str) -> V
     // (category, stamp, type_id, state, progress); progress feeds only the
     // test-support view field.
     let mut items: Vec<(ProductionCategory, u64, InternedId, BuildQueueState, u16)> = Vec::new();
-    for f in sim.production.factories().iter_insertion_ordered() {
+    for (_, f) in sim.production.factories().holders_insertion_ordered() {
         if f.owner() != owner_id {
             continue;
         }
@@ -1351,19 +1551,20 @@ pub fn queue_view_for_owner(sim: &Simulation, rules: &RuleSet, owner: &str) -> V
 /// Buildings and Defenses factories once `FactoryClass::IsComplete @
 /// 0x004CA130` answers, which the sidebar strip also reads to draw "Ready".
 pub fn ready_buildings_for_owner(
-    sim: &Simulation,
+    interner: &StringInterner,
+    production: &ProductionState,
     rules: &RuleSet,
     owner: &str,
 ) -> Vec<ReadyBuildingView> {
-    let Some(owner_id) = sim.interner.get(owner) else {
+    let Some(owner_id) = interner.get(owner) else {
         return Vec::new();
     };
     [ProductionCategory::Building, ProductionCategory::Defense]
         .into_iter()
         .filter_map(|category| {
-            let factory = sim.production.factories().view(owner_id, category)?;
+            let factory = production.factories().view(owner_id, category)?;
             let type_id = factory.complete_object()?.type_id;
-            let type_str = sim.interner.resolve(type_id);
+            let type_str = interner.resolve(type_id);
             let obj = rules.object(type_str)?;
             Some(ReadyBuildingView {
                 type_id,

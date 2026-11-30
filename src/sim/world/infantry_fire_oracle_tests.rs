@@ -99,7 +99,7 @@ fn firing_fixture(case: &Value, rules: &RuleSet) -> SuppliedFootFixture {
         signed(&words[3]),
         signed(&words[4]),
     ));
-    actor.rearm_timer.set_for_test(CdTimer::from_raw(
+    actor.seldom.rearm_timer.set_for_test(CdTimer::from_raw(
         signed(&before["rearm_timer_words"][0]),
         signed(&before["rearm_timer_words"][2]),
     ));
@@ -277,8 +277,8 @@ fn assert_source(fixture: &SuppliedFootFixture, expected: &Value, name: &str) {
     );
     assert_eq!(
         (
-            actor.rearm_timer.start_frame(),
-            actor.rearm_timer.duration()
+            actor.seldom.rearm_timer.start_frame(),
+            actor.seldom.rearm_timer.duration()
         ),
         (
             signed(&expected["rearm_timer_words"][0]),
@@ -327,8 +327,7 @@ fn command_attack(fixture: &mut SuppliedFootFixture, case: &Value, rules: &RuleS
             fixture.actor,
             target,
             rules,
-            None,
-            crate::sim::world::FrameEffects::default(),
+            &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
     let queue = &case["input"]["attack_queue"];
@@ -352,9 +351,19 @@ fn command_attack(fixture: &mut SuppliedFootFixture, case: &Value, rules: &RuleS
 fn recorded_fire_error(fixture: &SuppliedFootFixture, case: &Value, rules: &RuleSet) -> i32 {
     let actor = fixture.sim.substrate.entities.get(fixture.actor).unwrap();
     FireSubject {
-        world: &fixture.sim,
+        occupancy: &fixture.sim.substrate.occupancy,
+        entities: &fixture.sim.substrate.entities,
+        voxel_anims: &fixture.sim.substrate.voxel_anims,
+        interner: &fixture.sim.interner,
+        terrain_objects: &fixture.sim.terrain_objects,
+        session: &fixture.sim.session,
+        alliances: &fixture.sim.house_alliances,
+        active_wave_links: &fixture.sim.active_wave_links,
+        houses: &fixture.sim.houses,
+        terrain: fixture.sim.resolved_terrain.as_ref(),
+        overlays: fixture.sim.overlay_grid.as_ref(),
+        power_states: &fixture.sim.power_states,
         rules,
-        overlay_registry: None,
         fog: None,
         firer: actor,
         obj: fixture
@@ -369,7 +378,7 @@ fn recorded_fire_error(fixture: &SuppliedFootFixture, case: &Value, rules: &Rule
 }
 
 fn source_ai_visit(sim: &mut Simulation, actor: u64, rules: &RuleSet) {
-    sim.advance_live_object_turn(actor, rules, ObjectAiCtx::default())
+    sim.advance_live_object_turn(actor, rules, &mut ObjectAiCtx::default())
         .unwrap();
 }
 
@@ -948,8 +957,7 @@ fn original_single_listener_expiry_clears_pending_shot_and_shortens_passive_time
                     Some(owner),
                     PointerExpiryControl::Uninit,
                     &rules,
-                    None,
-                    crate::sim::world::FrameEffects::default(),
+                    &mut crate::sim::world::FrameEffects::default(),
                 );
                 assert_source(&fixture, &expiry["after"], name);
                 assert_rng(&fixture.sim, &expiry["rng_after"], name);
@@ -1066,7 +1074,7 @@ fn original_whole_ai_shot_dynamic_logic_damage_and_deferred_lifetimes_match_nati
                 case["original_actor_prefix"]["count"].as_u64().unwrap() + 1,
                 &rules,
                 None,
-                crate::sim::world::FrameEffects::default()
+                &mut crate::sim::world::FrameEffects::default()
             ));
             assert_emission_boundary(&fixture, &suffix["after_pass"], &ids, name);
             let start = suffix["event_range"][0].as_u64().unwrap() as usize;
@@ -1084,14 +1092,11 @@ fn original_whole_ai_shot_dynamic_logic_damage_and_deferred_lifetimes_match_nati
             );
             // The original caller increments A8ED84 before725C70. Object AI
             // and both clocks saw the previous absolute frame throughout.
-            fixture
-                .sim
-                .session
-                .set_binary_frame_for_test(fixture.sim.session.binary_frame() + 1);
+            let session = &mut *fixture.sim.session;
+            session.set_binary_frame_for_test(session.binary_frame() + 1);
             fixture.sim.process_pending_delete_with(
                 &rules,
-                None,
-                crate::sim::world::FrameEffects::default(),
+                &mut crate::sim::world::FrameEffects::default(),
                 1,
                 false,
             );

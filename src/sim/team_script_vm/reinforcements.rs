@@ -11,113 +11,198 @@
 
 use super::{TeamScriptAction, TeamTarget, TeamTypeHouse};
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::{LocomotorKind, MovementZone};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::tiberium_type::TiberiumTypeId;
 use crate::sim::components::DriveCoord;
+use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
 use crate::sim::miner::CargoBale;
 use crate::sim::mission::MissionType;
+use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
 use crate::sim::movement::teleport_movement::ChronoWarp;
+use crate::sim::movement::tunnel_move_to;
 use crate::sim::movement::tunnel_movement::TUNNEL_DEPTH_Z;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::team_script_vm::actions::canonical_team_cell;
+use crate::sim::team_script_vm::actions::team_air_transports;
+use crate::sim::team_script_vm::orders::team_member_queue_mission;
+use crate::sim::team_script_vm::team_ai::team_target_coord;
 use crate::sim::tiberium::resource_type_for_tiberium_slot;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::trigger_runtime::attach_team_trigger_tag;
+#[cfg(any(test, feature = "dev-overlays"))]
+use crate::sim::trigger_runtime::trace_placement_refused;
+use crate::sim::world::aircraft_edge_cell;
+use crate::sim::world::house_by_country_index;
+use crate::sim::world::house_by_trigger_selector;
+use crate::sim::world::lifecycle::object_placement_scope_active;
+use crate::sim::world::map_cell_in_bounds;
+use crate::sim::world::mover_can_enter;
 use crate::sim::world::{FrameEffects, PlacementEvidence, Simulation, UninitContext};
 use crate::util::native_x87::NativeF64Bits;
 
+/// VERA's bound on the members one TaskForce entry gives a reinforcement.
+/// CreateMembers (`0x0065DD30`) constructs the entry's count (`N,TYPE`,
+/// `sscanf("%d")` with no upper bound, from AIMD.INI or the map), so a count
+/// near `i32::MAX` constructs until the tick hangs. The bound applies only to
+/// this loop; recruitment and full strength still compare the raw count.
+/// Retail TaskForces ask for far fewer.
+const REINFORCEMENT_ENTRY_LIMIT: i32 = 1024;
+
+/// GetHouse6F2070: fixed Country attachment, otherwise the native
+/// Scenario1180 start-slot mapping used by Player@A..H510ED0 (VERA
+/// extends this to A..AD). Country
+/// resolution uses House array order502D30, never sorted owner names.
+fn team_type_house(
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    team_type: InternedId,
+    rules: &RuleSet,
+) -> Option<InternedId> {
+    match teams.team_type_ini.get(&team_type)?.house? {
+        TeamTypeHouse::Country(country) => house_by_country_index(interner, houses, country, rules),
+        TeamTypeHouse::PlayerAt(slot) => house_by_trigger_selector(
+            interner,
+            session,
+            houses,
+            crate::rules::native_processing::HOUSE_TYPE_PLAYER_AT_SELECTORS.start + i32::from(slot),
+            rules,
+        ),
+    }
+}
+
+/// Ares 3.0 TeamTypeClass_ValidateHouse (1005D170, hooks 0x65D8FB and
+/// 0x65EC4A), at the entry of both reinforcement owners: the TeamType's
+/// House (GetHouse) must exist, and unless the TeamType names a Country
+/// (`+0xC4`) or this is a campaign, must not be defeated.
+fn ares_reinforcement_house_valid(
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    team_type: InternedId,
+    rules: &RuleSet,
+) -> bool {
+    let Some(house) = team_type_house(interner, session, teams, houses, team_type, rules) else {
+        return false;
+    };
+    let country = teams
+        .team_type_ini
+        .get(&team_type)
+        .is_some_and(|metadata| matches!(metadata.house, Some(TeamTypeHouse::Country(_))));
+    country
+        || !session.rule_policy().uses_house_team_rules()
+        || !houses.get(&house).is_some_and(|state| state.is_defeated())
+}
+
+fn team_initial_zone(
+    session: &ScenarioSession,
+    teams: &TeamScriptVm,
+    terrain: Option<&ResolvedTerrainGrid>,
+    team_type: InternedId,
+) -> Option<TeamTarget> {
+    let waypoint = teams.team_type_ini.get(&team_type)?.waypoint;
+    session
+        .waypoint_cell(waypoint)
+        .filter(|&cell| cell != (0, 0))
+        .map(|cell| canonical_team_cell(terrain, cell))
+}
+
 impl Simulation {
-    /// GetHouse6F2070: fixed Country attachment, otherwise the native
-    /// Scenario1180 start-slot mapping used by Player@A..H510ED0 (VERA
-    /// extends this to A..AD). Country
-    /// resolution uses House array order502D30, never sorted owner names.
-    fn team_type_house(&self, team_type: InternedId, rules: &RuleSet) -> Option<InternedId> {
-        match self.team_script_vm.team_type_ini.get(&team_type)?.house? {
-            TeamTypeHouse::Country(country) => self.house_by_country_index(country, rules),
-            TeamTypeHouse::PlayerAt(slot) => self.house_by_trigger_selector(
-                crate::rules::native_processing::HOUSE_TYPE_PLAYER_AT_SELECTORS.start
-                    + i32::from(slot),
-                rules,
-            ),
-        }
-    }
-
-    /// Ares 3.0 TeamTypeClass_ValidateHouse (1005D170, hooks 0x65D8FB and
-    /// 0x65EC4A), at the entry of both reinforcement owners: the TeamType's
-    /// House (GetHouse) must exist, and unless the TeamType names a Country
-    /// (`+0xC4`) or this is a campaign, must not be defeated.
-    fn ares_reinforcement_house_valid(&self, team_type: InternedId, rules: &RuleSet) -> bool {
-        let Some(house) = self.team_type_house(team_type, rules) else {
-            return false;
-        };
-        let country = self
-            .team_script_vm
-            .team_type_ini
-            .get(&team_type)
-            .is_some_and(|metadata| matches!(metadata.house, Some(TeamTypeHouse::Country(_))));
-        country
-            || !self.session.game_mode_nonzero()
-            || !self
-                .houses
-                .get(&house)
-                .is_some_and(|state| state.is_defeated())
-    }
-
-    fn team_initial_zone(&self, team_type: InternedId) -> Option<TeamTarget> {
-        let waypoint = self.team_script_vm.team_type_ini.get(&team_type)?.waypoint;
-        self.session
-            .waypoint_cell(waypoint)
-            .filter(|&cell| cell != (0, 0))
-            .map(|cell| self.canonical_team_cell(cell))
-    }
-
     /// Original CreateTeam6F09C0 owner. The VM performs its shared Max gate
     /// and sole6E8A90 constructor; the Simulation resolves House and the
     /// Scenario-owned initial waypoint. Trigger4 calls with no explicit House,
     /// while House AI supplies itself, as4F8AAD does.
+    #[cfg(test)]
     pub(crate) fn create_team(
         &mut self,
         team_type: InternedId,
         explicit_owner: Option<InternedId>,
         rules: &RuleSet,
     ) -> Option<u64> {
-        let owner = explicit_owner.or_else(|| self.team_type_house(team_type, rules))?;
-        let zone = self.team_initial_zone(team_type);
-        let placement_scope_active = self.object_placement_scope_active();
-        let id = self.team_script_vm.construct_team(
+        create_team(
+            self.object_placement_scope_depth(),
+            &self.interner,
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.team_script_vm,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            &mut self.trigger_runtime,
             team_type,
-            owner,
-            self.session.game_mode_nonzero(),
-            self.session.binary_frame() as i32,
-            placement_scope_active,
-            zone,
-        )?;
-        // The trigger definition owner retains the actual6F1341-resolved
-        // TagType ordinal; never re-find it through a copied raw name.
-        self.attach_team_trigger_tag(id, team_type);
-        Some(id)
+            explicit_owner,
+            rules,
+        )
     }
+}
 
-    /// `TeamClass::TeamClass @ 0x006E8A90` called directly, with no `Max=`
-    /// gate: Reinforcement65DD30 and team script action 18 (`0x006E96E4`).
-    /// The constructor takes the TeamType's initial waypoint and its own Tag.
-    pub(crate) fn construct_team_unlimited(
-        &mut self,
-        team_type: InternedId,
-        owner: InternedId,
-    ) -> Option<u64> {
-        let zone = self.team_initial_zone(team_type);
-        let team = self.team_script_vm.construct_team_instance(
-            team_type,
-            owner,
-            self.session.binary_frame() as i32,
-            zone,
-        )?;
-        self.attach_team_trigger_tag(team, team_type);
-        Some(team)
-    }
+/// Original CreateTeam6F09C0 owner. The VM performs its shared Max gate
+/// and sole6E8A90 constructor; the Simulation resolves House and the
+/// Scenario-owned initial waypoint. Trigger4 calls with no explicit House,
+/// while House AI supplies itself, as4F8AAD does.
+pub(crate) fn create_team(
+    object_placement_scope_depth: u32,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    teams: &mut TeamScriptVm,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    triggers: &mut TriggerRuntime,
+    team_type: InternedId,
+    explicit_owner: Option<InternedId>,
+    rules: &RuleSet,
+) -> Option<u64> {
+    let owner = explicit_owner
+        .or_else(|| team_type_house(interner, session, &*teams, houses, team_type, rules))?;
+    let zone = team_initial_zone(session, &*teams, terrain, team_type);
+    let placement_scope_active = object_placement_scope_active(object_placement_scope_depth);
+    let id = teams.construct_team(
+        team_type,
+        owner,
+        session.rule_policy().team_creation_limit_scope(),
+        session.binary_frame() as i32,
+        placement_scope_active,
+        zone,
+    )?;
+    // The trigger definition owner retains the actual6F1341-resolved
+    // TagType ordinal; never re-find it through a copied raw name.
+    attach_team_trigger_tag(interner, session, &mut *rng, &mut *triggers, id, team_type);
+    Some(id)
+}
 
+/// `TeamClass::TeamClass @ 0x006E8A90` called directly, with no `Max=`
+/// gate: Reinforcement65DD30 and team script action 18 (`0x006E96E4`).
+/// The constructor takes the TeamType's initial waypoint and its own Tag.
+pub(crate) fn construct_team_unlimited(
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    teams: &mut TeamScriptVm,
+    terrain: Option<&ResolvedTerrainGrid>,
+    triggers: &mut TriggerRuntime,
+    team_type: InternedId,
+    owner: InternedId,
+) -> Option<u64> {
+    let zone = team_initial_zone(session, &*teams, terrain, team_type);
+    let team =
+        teams.construct_team_instance(team_type, owner, session.binary_frame() as i32, zone)?;
+    attach_team_trigger_tag(interner, session, rng, triggers, team, team_type);
+    Some(team)
+}
+
+impl Simulation {
     /// Trigger4 original6DEB6B brackets CreateTeam with A8E7AC. Recruiting
     /// remains in TeamAI's normal same-frame visit, using real class arrays.
     pub(crate) fn trigger_create_team(
@@ -125,9 +210,23 @@ impl Simulation {
         team_type: InternedId,
         rules: &RuleSet,
         _registry: Option<&OverlayTypeRegistry>,
-        _effects: FrameEffects<'_>,
+        _effects: &mut FrameEffects<'_>,
     ) -> Option<u64> {
-        self.with_object_placement_scope(|sim| sim.create_team(team_type, None, rules))
+        self.with_object_placement_scope(|sim| {
+            create_team(
+                sim.object_placement_scope_depth(),
+                &sim.interner,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.team_script_vm,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &mut sim.trigger_runtime,
+                team_type,
+                None,
+                rules,
+            )
+        })
     }
 
     /// Normal SpawnReinforcements65D8E0. The action's native override is -1;
@@ -140,9 +239,18 @@ impl Simulation {
         waypoint_override: i32,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) -> (bool, Option<(i16, i16)>) {
-        if rules.ares_form() && !self.ares_reinforcement_house_valid(team_type, rules) {
+        if rules.ares_form()
+            && !ares_reinforcement_house_valid(
+                &self.interner,
+                &self.session,
+                &self.team_script_vm,
+                &self.houses,
+                team_type,
+                rules,
+            )
+        {
             return (false, None);
         }
         let Some(definition) = self.team_script_vm.team_types.get(&team_type).copied() else {
@@ -162,7 +270,7 @@ impl Simulation {
             .team_script_vm
             .team_type_ini
             .get(&team_type)
-            .cloned()
+            .copied()
             .unwrap_or_default();
         //65D90F..65D970: an empty referenced program gains Guard(0), in
         //that same ScriptType owner. No duplicate fallback Script instance.
@@ -175,11 +283,17 @@ impl Simulation {
                 argument: 0,
             });
         }
-        let Some(members) = self.create_reinforcement_members(team_type, rules, registry, effects)
-        else {
+        let Some(members) = self.create_reinforcement_members(team_type, rules, effects) else {
             return (false, None);
         };
-        let Some(owner) = self.team_type_house(team_type, rules) else {
+        let Some(owner) = team_type_house(
+            &self.interner,
+            &self.session,
+            &self.team_script_vm,
+            &self.houses,
+            team_type,
+            rules,
+        ) else {
             return (false, None);
         };
         let waypoint = if waypoint_override == -1 {
@@ -233,7 +347,18 @@ impl Simulation {
                         .get(building)
                         .is_some_and(|building| building.health.current() > 0)
                         && crate::sim::docking::building_dock::building_has_clear_foundation_exit(
-                            self, building, rules,
+                            self.playfield_bounds(),
+                            self.playfield_size_height(),
+                            &self.substrate.occupancy,
+                            &self.substrate.raw_cell_occupation,
+                            &self.substrate.entities,
+                            &self.interner,
+                            &self.terrain_objects,
+                            self.zone_grid.as_ref(),
+                            self.resolved_terrain.as_ref(),
+                            self.overlay_grid.as_ref(),
+                            building,
+                            rules,
                         )
                     {
                         receiver = Some(building);
@@ -258,6 +383,9 @@ impl Simulation {
                         rules,
                         effects,
                     );
+                    // Wasm module `Birth` (RFC 0001 appendix 4.3), the
+                    // building it left as producer.
+                    self.raise_module_birth(rules, effects, member, Some(receiver));
                     placed_any = true;
                 } else {
                     //65DB07 invokes the scalar destructor, not UnInit or
@@ -322,9 +450,18 @@ impl Simulation {
         waypoint_override: i32,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) -> (bool, Option<(i16, i16)>) {
-        if rules.ares_form() && !self.ares_reinforcement_house_valid(team_type, rules) {
+        if rules.ares_form()
+            && !ares_reinforcement_house_valid(
+                &self.interner,
+                &self.session,
+                &self.team_script_vm,
+                &self.houses,
+                team_type,
+                rules,
+            )
+        {
             return (false, None);
         }
         let Some(definition) = self.team_script_vm.team_types.get(&team_type).copied() else {
@@ -342,7 +479,7 @@ impl Simulation {
             .team_script_vm
             .team_type_ini
             .get(&team_type)
-            .cloned()
+            .copied()
             .unwrap_or_default();
         let Some(script) = self.team_script_vm.scripts.get_mut(&definition.script_id) else {
             // A missing ScriptType allocation is outside the installed VM's
@@ -356,8 +493,7 @@ impl Simulation {
                 argument: 0,
             });
         }
-        let Some(members) = self.create_reinforcement_members(team_type, rules, registry, effects)
-        else {
+        let Some(members) = self.create_reinforcement_members(team_type, rules, effects) else {
             //65ECD2 dereferences an empty returned chain before its null test.
             // This explicit diagnostic is a bounded safe refusal, not AL parity.
             log::warn!("Chrono reinforcement has no constructed members (native invalid state)");
@@ -397,10 +533,15 @@ impl Simulation {
                 .ammo()
                 .expect("concrete Foot constructor retains Ammo")
                 .current();
-            let target = self.canonical_team_cell(origin);
-            let mut initial = self
-                .team_target_coord(target)
-                .expect("native requested Cell coordinates");
+            let target = canonical_team_cell(self.resolved_terrain.as_ref(), origin);
+            let mut initial = team_target_coord(
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                target,
+            )
+            .expect("native requested Cell coordinates");
             if !unit && !aircraft {
                 initial.x = initial
                     .x
@@ -413,9 +554,9 @@ impl Simulation {
                 self.substrate
                     .entities
                     .get_mut(member)
-                    .unwrap()
+                    .expect("constructed member")
                     .ammo_mut()
-                    .unwrap()
+                    .expect("concrete Foot constructor retains Ammo")
                     .add(-1);
             }
             let mut cell = (initial.x / 256, initial.y / 256);
@@ -423,28 +564,46 @@ impl Simulation {
             //65EDF6..65EFF1: retry at most255 times. Each returned FNPC Cell
             //becomes the next attempt's seed, even after a refused subcell.
             for _ in 0..255 {
-                let nearby = self
-                    .nearby_passable_cell(
-                        cell,
-                        NearbyArgs::plain(
-                            PassabilityArgs {
-                                speed_type: speed,
-                                required_zone_id: None,
-                                movement_zone: MovementZone::Normal,
-                                bridge_aware_zone: false,
-                            },
-                            NearbyFootprint::SINGLE,
-                        ),
-                    )
-                    .unwrap_or((0, 0));
+                let nearby = nearby_passable_cell(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &self.substrate.occupancy,
+                    &self.substrate.raw_cell_occupation,
+                    &self.substrate.entities,
+                    &self.terrain_objects,
+                    self.zone_grid.as_ref(),
+                    self.path_grid.as_deref(),
+                    self.resolved_terrain.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    self.session.binary_frame(),
+                    cell,
+                    NearbyArgs::plain(
+                        PassabilityArgs {
+                            speed_type: speed,
+                            required_zone_id: None,
+                            movement_zone: MovementZone::Normal,
+                            bridge_aware_zone: false,
+                        },
+                        NearbyFootprint::SINGLE,
+                    ),
+                )
+                .unwrap_or((0, 0));
                 let identity = self
                     .resolved_terrain
                     .as_ref()
                     .expect("chrono reinforcement requires map cells")
                     .native_cell_identity((nearby.0 as i16, nearby.1 as i16));
-                let center = self
-                    .team_target_coord(self.canonical_team_cell((nearby.0 as i16, nearby.1 as i16)))
-                    .expect("native FNPC Cell coordinates");
+                let center = team_target_coord(
+                    &self.substrate.entities,
+                    &self.substrate.voxel_anims,
+                    &self.terrain_objects,
+                    self.resolved_terrain.as_ref(),
+                    canonical_team_cell(
+                        self.resolved_terrain.as_ref(),
+                        (nearby.0 as i16, nearby.1 as i16),
+                    ),
+                )
+                .expect("native FNPC Cell coordinates");
                 cell = (center.x / 256, center.y / 256);
                 landing = if !unit && !aircraft {
                     Self::place_infantry_spot_in_cell(
@@ -490,7 +649,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get_mut(member)
-                .unwrap()
+                .expect("placed reinforcement member")
                 .locomotor
                 .as_mut()
                 .expect("a placed Foot has its constructed locomotor");
@@ -501,15 +660,20 @@ impl Simulation {
             {
                 log::warn!("Chrono reinforcement Move_To: {error}");
             }
-            let entity = self.substrate.entities.get_mut(member).unwrap();
+            let entity = self
+                .substrate
+                .entities
+                .get_mut(member)
+                .expect("placed reinforcement member");
             entity
                 .locomotor
                 .as_mut()
-                .unwrap()
+                .expect("a placed Foot has its constructed locomotor")
                 .teleport_runtime_mut()
-                .unwrap()
+                .expect("begin_piggyback installed the Teleport locomotor")
                 .arm_chrono(ChronoWarp::reinforcement(coord, frame));
             entity
+                .seldom
                 .chrono_warp_delay
                 .store(rules.general.chrono_reinf_delay);
             successes.push(member);
@@ -520,24 +684,48 @@ impl Simulation {
             return (false, None);
         }
         for member in successes.into_iter().rev() {
-            self.foot_mark_remove(member, rules, registry, effects);
+            foot_mark_remove(
+                self.playfield_bounds(),
+                &mut self.substrate,
+                &self.interner,
+                &mut self.lifecycle_test_events,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                &mut self.overlay_grid,
+                member,
+                rules,
+                registry,
+            );
             //65F29F publishes pending3 after Mark0 and before Commence5B3570.
             //The same warp payload carries that pending value until state7.
             self.substrate
                 .entities
                 .get_mut(member)
-                .unwrap()
+                .expect("placed reinforcement member")
                 .locomotor
                 .as_mut()
-                .unwrap()
+                .expect("a placed Foot has its constructed locomotor")
                 .teleport_runtime_mut()
-                .unwrap()
+                .expect("begin_piggyback installed the Teleport locomotor")
                 .chrono_mut()
-                .unwrap()
+                .expect("arm_chrono armed the reinforcement warp")
                 .set_pending_state(3);
             let _ = self.substrate.mission_commence_exact(member, frame);
+            // Wasm module `Birth` (RFC 0001 appendix 4.3), once the member
+            // has commenced its warp in.
+            self.raise_module_birth(rules, effects, member, None);
         }
-        let review = self.team_type_house(team_type, rules).and_then(|owner| {
+        let review = team_type_house(
+            &self.interner,
+            &self.session,
+            &self.team_script_vm,
+            &self.houses,
+            team_type,
+            rules,
+        )
+        .and_then(|owner| {
             self.session
                 .current_house()
                 .filter(|&current| {
@@ -563,7 +751,7 @@ impl Simulation {
         target: (i16, i16),
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) -> bool {
         use crate::rules::object_type::ObjectCategory;
         use crate::sim::components::DriveCoord;
@@ -585,8 +773,12 @@ impl Simulation {
         // Ares 3.0 TeamTypeClass_CreateInstance_Plane (1003A340, hook
         // 0x65DBB3): that owner's GetParadropPlane replaces the PDPLANE
         // literal.
-        let plane_type =
-            crate::sim::superweapon::paradrop::house_paradrop_plane(self, rules, owner);
+        let plane_type = crate::sim::superweapon::paradrop::house_paradrop_plane(
+            &self.interner,
+            &self.houses,
+            rules,
+            owner,
+        );
         if rules
             .object_in_category(ObjectCategory::Aircraft, plane_type)
             .is_none()
@@ -597,18 +789,8 @@ impl Simulation {
             log::warn!("Droppod reinforcement requires native aircraft type {plane_type}");
             return false;
         }
-        let owner_name = self.interner.resolve(owner).to_string();
         let plane = self.with_object_placement_scope(|sim| {
-            sim.construct_object_limbo_at_height(
-                plane_type,
-                &owner_name,
-                0,
-                0,
-                0,
-                0,
-                rules,
-                effects,
-            )
+            sim.construct_object_limbo_at_height(plane_type, owner, 0, 0, 0, 0, rules, effects)
         });
         let Some(plane) = plane else {
             return false;
@@ -616,14 +798,15 @@ impl Simulation {
         self.substrate
             .entities
             .get_mut(plane)
-            .unwrap()
+            .expect("constructed carrier plane")
+            .seldom
             .mission_only
             .mark();
         let metadata = self
             .team_script_vm
             .team_type_ini
             .get(&team_type)
-            .cloned()
+            .copied()
             .unwrap_or_default();
         let spawn_cell = if metadata.use_transport_origin {
             // GetTransportWaypoint6F18E0: -1 produces the shared zero cell;
@@ -647,18 +830,31 @@ impl Simulation {
             let (authored, waypoint) = self.houses.get(&owner).map_or((-1, 0), |house| {
                 (house.authored_edge(), house.waypoint_edge())
             });
-            let Some(cell) =
-                self.aircraft_edge_cell(Edge::authored_or_waypoint(authored, waypoint))
-            else {
+            let Some(cell) = aircraft_edge_cell(
+                self.playfield_bounds(),
+                &mut self.scenario_rng,
+                self.resolved_terrain.as_ref(),
+                Edge::authored_or_waypoint(authored, waypoint),
+            ) else {
                 self.discard_constructed_limbo(plane, rules, effects);
                 return false;
             };
             (cell.0 as i16, cell.1 as i16)
         };
-        self.team_member_queue_mission(plane, MissionType::ParadropApproach, rules);
-        self.team_member_set_destination(plane, None, rules, registry, effects);
-        let canonical_target = self.canonical_team_cell(target);
-        self.team_member_assign_target(plane, canonical_target, rules, registry, effects);
+        team_member_queue_mission(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            plane,
+            MissionType::ParadropApproach,
+            rules,
+        );
+        self.team_member_set_destination(plane, None, rules, effects);
+        let canonical_target = canonical_team_cell(self.resolved_terrain.as_ref(), target);
+        self.team_member_assign_target(plane, canonical_target, rules, effects);
         //65DC9B..65DCC6 builds CoordStruct from the literal signed start
         //cell center with Z0 (not Cell's ground GetCoords), inside A8E7AC.
         let coord = DriveCoord {
@@ -692,7 +888,10 @@ impl Simulation {
                     .entities
                     .get(member)
                     .expect("constructed Team member");
-                let size = self.object_type(entity.type_ref(), rules).unwrap().size;
+                let size = self
+                    .object_type(entity.type_ref(), rules)
+                    .expect("resolved member type")
+                    .size;
                 (member, size)
             })
             .collect();
@@ -700,23 +899,15 @@ impl Simulation {
         // shared Cargo owner supplies its empty capability when first used.
         // Native +6C9 payload latch is the existing paradrop residual: the
         // unselectable retail PDPLANE's missions26/27 never use its fire gate.
-        let loaded = self.add_cargo_passenger_chain(
+        let loaded = self.add_cargo_members(
             plane,
             &cargo_members,
-            UninitContext::new(rules, registry).with_effects(effects),
+            UninitContext::new(rules).with_effects(effects),
         );
         assert!(
             loaded,
             "constructed paradrop carrier retains its CargoClass"
         );
-        for &member in members {
-            self.substrate
-                .entities
-                .get_mut(member)
-                .unwrap()
-                .passenger_role
-                .set_inside_transport(plane, false);
-        }
         //65DCF9 invokes Aircraft Commence41B870 directly, with no Ready
         //query, after the entire payload attaches. Use the sole mission owner.
         let _ = self
@@ -732,22 +923,17 @@ impl Simulation {
         &mut self,
         team_type: InternedId,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) -> Option<Vec<u64>> {
         let definition = *self.team_script_vm.team_types.get(&team_type)?;
         let metadata = self
             .team_script_vm
             .team_type_ini
             .get(&team_type)
-            .cloned()
+            .copied()
             .unwrap_or_default();
-        let entries = self
-            .team_script_vm
-            .task_forces
-            .get(&definition.task_force_id)?
-            .entries
-            .clone();
+        let task_force_id = definition.task_force_id;
+        let entries = &self.team_script_vm.task_forces.get(&task_force_id)?.entries;
         let full_cargo = metadata
             .full
             .then(|| {
@@ -781,8 +967,24 @@ impl Simulation {
             );
             return None;
         }
-        let owner = self.team_type_house(team_type, rules)?;
-        let team = self.construct_team_unlimited(team_type, owner)?;
+        let owner = team_type_house(
+            &self.interner,
+            &self.session,
+            &self.team_script_vm,
+            &self.houses,
+            team_type,
+            rules,
+        )?;
+        let team = construct_team_unlimited(
+            &self.interner,
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.team_script_vm,
+            self.resolved_terrain.as_ref(),
+            &mut self.trigger_runtime,
+            team_type,
+            owner,
+        )?;
         let state = self
             .team_script_vm
             .teams
@@ -793,7 +995,8 @@ impl Simulation {
         //65DDAB/65DDD1: scan all TaskForce entries, regardless of amount,
         // using the existing aircraft-transport decision6EF470. When any
         // type is Naval, only naval transports enter the carrier chain.
-        let air_transports = self.team_air_transports(team, rules);
+        let air_transports = team_air_transports(&self.interner, &self.team_script_vm, team, rules);
+        let entries = self.team_script_vm.task_force_entries_of(task_force_id);
         let any_naval = entries.iter().any(|entry| {
             rules
                 .object_in_category(
@@ -807,13 +1010,19 @@ impl Simulation {
             .scripts
             .get(&definition.script_id)
             .is_some_and(|script| script.actions.iter().any(|action| action.action_id == 8));
-        let owner_name = self.interner.resolve(owner).to_string();
         let mut members = Vec::new();
         let mut transports = Vec::new();
-        for entry in entries {
-            let type_name = self.interner.resolve(entry.member_type.id).to_string();
-            let Some(object) = rules.object_in_category(entry.member_type.category, &type_name)
-            else {
+        // Walked by index: the constructors and AddMember below take the
+        // whole simulation, and nothing they run writes TaskForce
+        // definitions (only the registry install does).
+        for index in 0..entries.len() {
+            let Some(entry) = self.team_script_vm.task_force_entry(task_force_id, index) else {
+                break;
+            };
+            let Some(object) = rules.object_in_category(
+                entry.member_type.category,
+                self.interner.resolve(entry.member_type.id),
+            ) else {
                 continue;
             };
             let full_storage = if metadata.full {
@@ -821,19 +1030,12 @@ impl Simulation {
             } else {
                 0
             };
-            for _ in 0..entry.count {
+            for _ in 0..entry.count.min(REINFORCEMENT_ENTRY_LIMIT) {
                 // CreateMembers65DE36 calls the retained TaskForce Type's
                 // CreateObject virtual, shared with the existing typed ctor.
                 let member = self.with_object_placement_scope(|sim| {
                     sim.construct_resolved_object_limbo_at_height(
-                        object,
-                        &owner_name,
-                        0,
-                        0,
-                        0,
-                        0,
-                        rules,
-                        effects,
+                        object, owner, 0, 0, 0, 0, rules, effects,
                     )
                 });
                 let Some(member) = member else {
@@ -861,7 +1063,7 @@ impl Simulation {
                     _ => {}
                 }
                 self.with_object_placement_scope(|sim| {
-                    sim.team_add_member(team, member, false, rules, registry, effects)
+                    sim.team_add_member(team, member, false, rules, effects)
                 });
                 //65DEE4 explicitly initiates each new member, even when it
                 //was not the first one AddMember prepended.
@@ -906,36 +1108,36 @@ impl Simulation {
                 let cargo_members: Vec<_> = members
                     .iter()
                     .map(|&member| {
-                        let entity = self.substrate.entities.get(member).unwrap();
-                        let size = self.object_type(entity.type_ref(), rules).unwrap().size;
+                        let entity = self
+                            .substrate
+                            .entities
+                            .get(member)
+                            .expect("constructed Team member");
+                        let size = self
+                            .object_type(entity.type_ref(), rules)
+                            .expect("resolved member type")
+                            .size;
                         (member, size)
                     })
                     .collect();
-                let loaded = self.add_cargo_passenger_chain(
+                // Native4733A0 writes only its +30 chain/+114 count/head,
+                // not a rider's +11C or OpenTopped; the hold's owner keeps
+                // VERA's inverse membership with it.
+                let loaded = self.add_cargo_members(
                     transport,
                     &cargo_members,
-                    UninitContext::new(rules, registry).with_effects(effects),
+                    UninitContext::new(rules).with_effects(effects),
                 );
                 assert!(
                     loaded,
                     "Full reinforcement cargo must remain constructor-complete"
                 );
-                // This inverse relation is the existing Cargo-owned Rust
-                // membership view. Native4733A0 itself writes only its +30
-                // chain/+114 count/head, not a rider's +11C or OpenTopped.
-                for &member in &members {
-                    self.substrate
-                        .entities
-                        .get_mut(member)
-                        .expect("loaded Full member")
-                        .passenger_role
-                        .set_inside_transport(transport, false);
-                }
                 if air_transports && has_unload_script {
                     self.substrate
                         .entities
                         .get_mut(transport)
-                        .unwrap()
+                        .expect("constructed transport")
+                        .seldom
                         .mission_only
                         .mark();
                 }
@@ -956,7 +1158,6 @@ impl Simulation {
     /// gate65E554: only OUTSIDE Size candidates reach class admission. Original
     /// execution on an already placed Unit pins all8 XY candidates and scalar
     /// cleanup; that control is not a fresh-reinforcement refusal claim.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn place_reinforcement_members(
         &mut self,
         members: &[u64],
@@ -965,7 +1166,7 @@ impl Simulation {
         nearby: bool,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) -> bool {
         let edge = self
             .houses
@@ -989,20 +1190,30 @@ impl Simulation {
                 .and_then(|member| self.object_type(member.type_ref(), rules))
                 .expect("reinforcement has its resolved TechnoType")
                 .speed_type;
-            cell = self
-                .nearby_passable_cell(
-                    (i32::from(cell.0), i32::from(cell.1)),
-                    NearbyArgs::plain(
-                        PassabilityArgs {
-                            speed_type: speed,
-                            required_zone_id: None,
-                            movement_zone: MovementZone::Normal,
-                            bridge_aware_zone: false,
-                        },
-                        NearbyFootprint::SINGLE,
-                    ),
-                )
-                .map_or((0, 0), |(x, y)| (x as i16, y as i16));
+            cell = nearby_passable_cell(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.substrate.occupancy,
+                &self.substrate.raw_cell_occupation,
+                &self.substrate.entities,
+                &self.terrain_objects,
+                self.zone_grid.as_ref(),
+                self.path_grid.as_deref(),
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                self.session.binary_frame(),
+                (i32::from(cell.0), i32::from(cell.1)),
+                NearbyArgs::plain(
+                    PassabilityArgs {
+                        speed_type: speed,
+                        required_zone_id: None,
+                        movement_zone: MovementZone::Normal,
+                        bridge_aware_zone: false,
+                    },
+                    NearbyFootprint::SINGLE,
+                ),
+            )
+            .map_or((0, 0), |(x, y)| (x as i16, y as i16));
         }
         let mut placed_any = false;
         for &member in members {
@@ -1017,7 +1228,11 @@ impl Simulation {
                 // (Object5F4EC0, Foot Mark4D3780 ->5F5850, Infantry51E027
                 // priority spot) cannot refuse a cell-centre coordinate.
                 #[cfg(any(test, feature = "dev-overlays"))]
-                self.trace_placement_refused(cell);
+                trace_placement_refused(
+                    &mut self.trigger_runtime,
+                    self.session.binary_frame(),
+                    cell,
+                );
                 self.discard_constructed_limbo(member, rules, effects);
                 continue;
             }
@@ -1038,10 +1253,15 @@ impl Simulation {
             };
             let facing = crate::util::direction_tables::round_facing16_to_8(heading);
             loop {
-                let target = self.canonical_team_cell(cell);
-                let coord = self
-                    .team_target_coord(target)
-                    .expect("native Cell center coordinate");
+                let target = canonical_team_cell(self.resolved_terrain.as_ref(), cell);
+                let coord = team_target_coord(
+                    &self.substrate.entities,
+                    &self.substrate.voxel_anims,
+                    &self.terrain_objects,
+                    self.resolved_terrain.as_ref(),
+                    target,
+                )
+                .expect("native Cell center coordinate");
                 //65E1C2..65E1CF increments A8E7AC for the complete attempt. Guard,
                 //CanEnter and the final refusal's scalarF8 still observe it;
                 //a retry decrements before restarting. Unit's destructor
@@ -1065,8 +1285,22 @@ impl Simulation {
                     };
                     if placed {
                         if !aircraft {
-                            sim.team_member_queue_mission(member, MissionType::Guard, rules);
-                            sim.team_member_commence(member, rules);
+                            team_member_queue_mission(
+                                &sim.substrate.occupancy,
+                                &mut sim.substrate.entities,
+                                &sim.interner,
+                                &sim.houses,
+                                sim.resolved_terrain.as_ref(),
+                                sim.session.binary_frame(),
+                                member,
+                                MissionType::Guard,
+                                rules,
+                            );
+                            // TeamTypeClass::Place_Reinforcement_Members at 0x0065E46B
+                            // commences Guard immediately, even at a War Factory exit.
+                            let _ = sim
+                                .substrate
+                                .mission_commence_exact(member, sim.session.binary_frame());
                         }
                         return (true, None);
                     }
@@ -1078,10 +1312,30 @@ impl Simulation {
                                 cell.0.wrapping_add(dx as i16),
                                 cell.1.wrapping_add(dy as i16),
                             );
-                            if sim.map_cell_in_bounds(candidate) {
+                            if map_cell_in_bounds(
+                                sim.playfield_bounds(),
+                                sim.playfield_size_height(),
+                                candidate,
+                            ) {
                                 return None;
                             }
-                            (sim.mover_can_enter(
+                            (mover_can_enter(
+                                sim.playfield_bounds(),
+                                sim.object_placement_scope_depth(),
+                                &sim.substrate.occupancy,
+                                &sim.substrate.raw_cell_occupation,
+                                &sim.substrate.entities,
+                                &sim.interner,
+                                &sim.terrain_objects,
+                                &sim.session,
+                                &sim.debug_tools,
+                                &sim.fog,
+                                &sim.house_alliances,
+                                &sim.team_script_vm,
+                                &sim.houses,
+                                sim.resolved_terrain.as_ref(),
+                                sim.overlay_grid.as_ref(),
+                                &sim.ares_firestorm,
                                 member,
                                 candidate,
                                 InfantryEntryArgs {
@@ -1091,7 +1345,6 @@ impl Simulation {
                                 },
                                 EntryQueryMode::CheckLocomotor,
                                 rules,
-                                registry,
                             )
                             .expect("reinforcement uses its shared class admission receiver")
                                 == 0)
@@ -1099,12 +1352,19 @@ impl Simulation {
                         });
                     if next.is_none() {
                         #[cfg(any(test, feature = "dev-overlays"))]
-                        sim.trace_placement_refused(cell);
+                        trace_placement_refused(
+                            &mut sim.trigger_runtime,
+                            sim.session.binary_frame(),
+                            cell,
+                        );
                         sim.discard_constructed_limbo(member, rules, effects);
                     }
                     (false, next)
                 });
                 if placed {
+                    // Wasm module `Birth` (RFC 0001 appendix 4.3), after
+                    // 65E010 placed the member (outside the A8E7AC scope).
+                    self.raise_module_birth(rules, effects, member, None);
                     placed_any = true;
                     break;
                 }
@@ -1125,7 +1385,6 @@ impl Simulation {
     /// the raw cell's centre at Z 0. The Tunnel, idle under the ground, leaves
     /// the cell (Mark(UP)) and digs out there. A refused Unlimbo takes the
     /// Normal arm's retry (65E506).
-    #[allow(clippy::too_many_arguments)]
     fn place_tunnel_reinforcement(
         &mut self,
         member: u64,
@@ -1135,7 +1394,7 @@ impl Simulation {
         facing: u8,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) -> bool {
         let below = DriveCoord {
             z: coord.z.wrapping_sub(0x190),
@@ -1171,20 +1430,28 @@ impl Simulation {
             },
             rules,
             registry,
-            effects,
         );
-        self.team_member_set_destination(member, Some(target), rules, registry, effects);
+        self.team_member_set_destination(member, Some(target), rules, effects);
         if let Some(entity) = self.substrate.entities.get_mut(member) {
             entity
                 .foot_speed
                 .set_speed_fraction_native_bits(NativeF64Bits::ONE.bits());
         }
-        self.tunnel_move_to(
+        tunnel_move_to(
+            self.playfield_bounds(),
+            &mut self.substrate,
+            &self.interner,
+            &mut self.lifecycle_test_events,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            &mut self.overlay_grid,
+            self.session.binary_frame(),
             member,
             DriveCoord::cell(cell.0 as u16, cell.1 as u16, 0),
             rules,
             registry,
-            effects,
         );
         true
     }

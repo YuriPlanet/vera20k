@@ -38,6 +38,7 @@ use crate::sim::mission::MissionDispatchTimer;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::projectile::{ProjectileCoord, ProjectilePayload};
 use crate::sim::timer::{CdTimer, PAUSED_START_FRAME};
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::util::fixed_math::SimFixed;
 
 /// The oracle fixture's frame (`frame0`).
@@ -165,7 +166,17 @@ impl Fixture {
             input["tower_keys"].as_str().unwrap_or(""),
         );
         let mut sim = Simulation::new();
-        sim.install_resolved_terrain_for_new_map(test_flat_ground_grid(48));
+        install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.resolved_terrain,
+            &mut sim.shared_cell_dummy,
+            &mut sim.real_cell_bridge_flags_0x1180,
+            &mut sim.dynamic_terrain_cells,
+            &mut sim.ice_cracks,
+            test_flat_ground_grid(48),
+        );
         crate::sim::arena_fixture::supply_native_map_keyed(&mut sim, "prism flat ground 48");
         let owner = sim.interner.intern("Americans");
         sim.houses
@@ -235,6 +246,7 @@ impl Fixture {
             });
             entity.mission_leaf.set_building_ready_latch(1);
             entity
+                .seldom
                 .rearm_timer
                 .set_for_test(CdTimer::started(FRAME - 100, 0));
         }
@@ -309,6 +321,7 @@ impl Fixture {
                 .as_i64()
                 .map_or(PAUSED_START_FRAME, |relative| FRAME + relative as i32);
             entity
+                .seldom
                 .rearm_timer
                 .set_for_test(CdTimer::started(start, rearm[1].as_i64().unwrap() as i32));
         }
@@ -401,8 +414,8 @@ impl Fixture {
         let rearm = &native["rearm"];
         assert_eq!(
             [
-                entity.rearm_timer.start_frame(),
-                entity.rearm_timer.duration()
+                entity.seldom.rearm_timer.start_frame(),
+                entity.seldom.rearm_timer.duration()
             ],
             [0, 1].map(|index| rearm[index].as_i64().unwrap() as i32),
             "{at} {name} rearm"
@@ -521,7 +534,7 @@ fn prism_recruitment_matches_the_original() {
             target,
             0,
             FireError::Ok,
-            ObjectAiCtx::default(),
+            &mut ObjectAiCtx::default(),
             &mut false,
         );
         assert_eq!(
@@ -577,7 +590,11 @@ fn prism_recruitment_matches_the_original() {
             );
             let master_entity = fixture.sim.substrate.entities.get(master).unwrap();
             let flh = fire_coord::fire_coordinate(
-                &fixture.sim,
+                &fixture.sim.substrate.entities,
+                &fixture.sim.interner,
+                &fixture.sim.terrain_objects,
+                fixture.sim.resolved_terrain.as_ref(),
+                fixture.sim.session.binary_frame(),
                 &fixture.rules,
                 &fire_coord::FireSource::of_entity(master_entity),
                 fixture.rules.object("TWR").unwrap(),
@@ -694,6 +711,7 @@ fn prism_support_bonus_matches_the_original() {
             Some(3) => {
                 let entity = fixture.sim.substrate.entities.get_mut(master).unwrap();
                 entity
+                    .seldom
                     .rearm_timer
                     .set_for_test(CdTimer::started(FRAME, ROF));
             }
@@ -706,7 +724,7 @@ fn prism_support_bonus_matches_the_original() {
                 &mut fixture.sim,
                 master,
                 &fixture.rules,
-                ObjectAiCtx::default(),
+                &mut ObjectAiCtx::default(),
                 &mut false,
             )
         });
@@ -823,7 +841,7 @@ fn prism_support_beam_matches_the_original() {
             &mut fixture.sim,
             supporter,
             &fixture.rules,
-            ObjectAiCtx::default(),
+            &mut ObjectAiCtx::default(),
             &mut false,
         );
         assert!(fixture.sim.fire_events.is_empty(), "{name}");
@@ -867,8 +885,7 @@ fn apply_event(fixture: &mut Fixture, action: &str, building: u64) {
                     building,
                     None,
                     &fixture.rules,
-                    None,
-                    crate::sim::world::FrameEffects::default(),
+                    &mut crate::sim::world::FrameEffects::default(),
                 )
                 .unwrap();
         }
@@ -946,7 +963,7 @@ fn prism_cadence_matches_the_original() {
                     &mut fixture.sim,
                     id,
                     &fixture.rules,
-                    ObjectAiCtx::default(),
+                    &mut ObjectAiCtx::default(),
                     &mut false,
                 );
                 let entity = fixture.sim.substrate.entities.get_mut(id).unwrap();
@@ -1005,7 +1022,7 @@ fn prism_cadence_matches_the_original() {
                         &mut fixture.sim,
                         id,
                         &fixture.rules,
-                        ObjectAiCtx::default(),
+                        &mut ObjectAiCtx::default(),
                         &mut false,
                     )
                 });
@@ -1059,19 +1076,27 @@ fn prism_general_reader_matches_the_original() {
     let golden = golden();
     let reader = rows(&golden, "reader");
     assert_eq!(reader.len(), 22);
-    let rules_of = |native: &Value| PrismSupportRules {
-        modifier: native["modifier"].as_i64().unwrap() as i32,
-        max: native["max"].as_i64().unwrap() as i32,
-        delay: native["delay"].as_i64().unwrap() as i32,
-        duration: native["duration"].as_i64().unwrap() as i32,
+    let assert_native_fields = |rules: PrismSupportRules, native: &Value, at: &str| {
+        for (key, value) in [
+            ("modifier", rules.modifier),
+            ("max", rules.max),
+            ("delay", rules.delay),
+            ("duration", rules.duration),
+        ] {
+            assert_eq!(
+                i64::from(value),
+                native[key].as_i64().unwrap(),
+                "{at} {key}"
+            );
+        }
     };
     for row in reader {
         let input = &row["input"];
         let name = input["name"].as_str().unwrap();
-        assert_eq!(
+        assert_native_fields(
             PrismSupportRules::default(),
-            rules_of(&row["defaults"]),
-            "{name} constructor"
+            &row["defaults"],
+            &format!("{name} constructor"),
         );
         let mut passes: Vec<Option<String>> = Vec::new();
         if let Some(initial) = input["initial"]["modifier"].as_i64() {
@@ -1112,7 +1137,7 @@ fn prism_general_reader_matches_the_original() {
             }
             let rules = RuleSet::from_processed_rules(&stack.process().unwrap()).unwrap();
             let at = format!("{name} pass {index}");
-            assert_eq!(rules.general.prism_support, rules_of(native), "{at}");
+            assert_native_fields(rules.general.prism_support, native, &at);
             assert_eq!(
                 rules.general.prism_type.as_deref(),
                 native["prism_type"].as_str(),
@@ -1152,6 +1177,7 @@ fn ares_prism_modifier_retains_percent_across_map_layers_and_scales_one_shot() {
             .entities
             .get_mut(master)
             .unwrap()
+            .seldom
             .ares
             .ares_prism
             .set_modifier_reserve_for_test(modifier);
@@ -1183,6 +1209,7 @@ fn network(fixture: &Fixture, id: u64) -> crate::sim::world::AresPrismForwarding
         .entities
         .get(id)
         .unwrap()
+        .seldom
         .ares
         .ares_prism
         .clone()
@@ -1198,7 +1225,7 @@ fn ares_attack(fixture: &mut Fixture, id: u64) {
         target,
         0,
         FireError::Ok,
-        ObjectAiCtx::default(),
+        &mut ObjectAiCtx::default(),
         &mut false,
     );
 }
@@ -1210,7 +1237,7 @@ fn ares_visit(fixture: &mut Fixture, ids: &[u64]) {
             &mut fixture.sim,
             id,
             &fixture.rules,
-            ObjectAiCtx::default(),
+            &mut ObjectAiCtx::default(),
             &mut false,
         );
     }
@@ -1317,7 +1344,7 @@ fn ares_prism_master_recruits_its_whole_network_in_one_visit() {
         assert!(entity.building.pending_building_fire.pending().is_none());
         let reload = entity.ammo_reload_timer();
         assert_eq!([reload.start_frame(), reload.duration()], [FRAME, 45]);
-        assert_eq!(entity.rearm_timer.remaining(FRAME), 0);
+        assert_eq!(entity.seldom.rearm_timer.remaining(FRAME), 0);
     }
     assert!(network(&fixture, master).senders().is_empty());
     assert_eq!(
@@ -1367,7 +1394,7 @@ fn ares_prism_chains_relay_their_reserves_to_the_master() {
         .sim;
     for id in [master, link, end] {
         let entity = restored.substrate.entities.get(id).unwrap();
-        assert_eq!(entity.ares.ares_prism, network(&fixture, id));
+        assert_eq!(entity.seldom.ares.ares_prism, network(&fixture, id));
     }
     let hash = restored.state_hash();
     restored
@@ -1375,6 +1402,7 @@ fn ares_prism_chains_relay_their_reserves_to_the_master() {
         .entities
         .get_mut(end)
         .unwrap()
+        .seldom
         .ares
         .ares_prism = Default::default();
     assert_ne!(restored.state_hash(), hash);
@@ -1428,13 +1456,24 @@ fn ares_prism_break_support_and_a_sale_break_up_the_network() {
         .set_for_test(Some(target));
     assert_eq!(
         fire_error_at(
-            &fixture.sim,
+            &fixture.sim.substrate.occupancy,
+            &fixture.sim.substrate.entities,
+            &fixture.sim.substrate.voxel_anims,
+            &fixture.sim.interner,
+            &fixture.sim.terrain_objects,
+            &fixture.sim.session,
+            &fixture.sim.fog,
+            &fixture.sim.house_alliances,
+            &fixture.sim.active_wave_links,
+            &fixture.sim.houses,
+            fixture.sim.resolved_terrain.as_ref(),
+            fixture.sim.overlay_grid.as_ref(),
+            &fixture.sim.power_states,
             &fixture.rules,
             breaker,
             Some(target),
             0,
             true,
-            None
         ),
         FireError::Ok
     );
@@ -1456,7 +1495,7 @@ fn ares_prism_break_support_and_a_sale_break_up_the_network() {
         master,
         crate::sim::production::SellOrder::Player,
         None,
-        crate::sim::world::FrameEffects::default(),
+        &mut crate::sim::world::FrameEffects::default(),
     );
     let entity = fixture.sim.substrate.entities.get(master).unwrap();
     assert!(entity.building.pending_building_fire.pending().is_none());
@@ -1468,4 +1507,86 @@ fn ares_prism_break_support_and_a_sale_break_up_the_network() {
     let entity = fixture.sim.substrate.entities.get(loyal).unwrap();
     assert!(entity.building.pending_building_fire.pending().is_none());
     assert!(ares_beams(&fixture).is_empty());
+}
+
+/// NPatch (NPExt changelog item 18, issue #2978): a tower in body state 0
+/// (Building+534: under construction, or selling) supplies no support beam;
+/// native's supporter walk (`0x0044B357..0x0044B4BD`) never asks it. The
+/// oracle's `x_range` row recruits tower `a`; the same tower in its
+/// Construction body does not.
+#[test]
+fn npatch_a_tower_in_its_construction_body_supplies_no_support_beam() {
+    let row = rows(golden(), "recruit")
+        .iter()
+        .find(|row| row["input"]["name"] == "x_range")
+        .unwrap();
+    let mut fixture = Fixture::new(&row["input"], "master");
+    fixture.rules.set_npatch_for_test(true);
+    let master = fixture.id("master");
+    let tower = fixture.id("a");
+    let supporter = |fixture: &Fixture| {
+        let master_entity = fixture.sim.substrate.entities.get(master).unwrap();
+        let obj = fixture
+            .sim
+            .interner
+            .object_type(master_entity.type_ref(), &fixture.rules)
+            .unwrap();
+        super::prism_supporter(
+            &fixture.sim.substrate.entities,
+            &fixture.sim.interner,
+            &fixture.sim.houses,
+            fixture.sim.session.binary_frame(),
+            master,
+            &fixture.rules,
+            obj,
+        )
+    };
+    assert_eq!(supporter(&fixture), Some(tower));
+    fixture
+        .sim
+        .substrate
+        .entities
+        .get_mut(tower)
+        .unwrap()
+        .begin_building_body(
+            crate::sim::building_construction::BuildingBodyMode::Construction,
+            FRAME,
+        );
+    assert_eq!(supporter(&fixture), None);
+}
+
+/// NPatch (NPExt bug-fix changelog item 5, issue #2928): a `[General]` pass
+/// without `PrismSupportModifier=` keeps the retained percentage exactly —
+/// keyless mode and map layers neither compound it by another 100 nor chop
+/// it (130% is not a multiple of 25, which the Ares round trip would lose 1
+/// from per pass) — and a ruleset never naming it keeps the constructor value.
+#[cfg(not(feature = "ares"))]
+#[test]
+fn npatch_prism_modifier_stays_stable_across_keyless_general_passes() {
+    let rules_layer = || {
+        IniFile::from_str(
+            "[General]\nNPatch=yes\nPrismSupportModifier=130%\nVehicleParachute=VEHCHUTE\n",
+        )
+    };
+    let modifier = |layers: RulesLayerStack| {
+        let rules = RuleSet::from_processed_rules(&layers.process().unwrap()).unwrap();
+        assert!(rules.npatch(), "the fixture key turns NPatch on");
+        rules.prism_support_modifier()
+    };
+    let read_once = modifier(RulesLayerStack::new(rules_layer()));
+    let mut layers = RulesLayerStack::new(rules_layer());
+    layers.push(
+        RulesLayerKind::GameMode,
+        IniFile::from_str("[General]\nName=Mode without a prism override\n"),
+    );
+    layers.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[General]\nName=Map without a prism override\n"),
+    );
+    assert_eq!(modifier(layers), read_once);
+
+    let never_named = modifier(RulesLayerStack::new(IniFile::from_str(
+        "[General]\nNPatch=yes\nName=No prism key anywhere\nVehicleParachute=VEHCHUTE\n",
+    )));
+    assert_eq!(never_named, 100);
 }

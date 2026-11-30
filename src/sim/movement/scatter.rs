@@ -35,6 +35,18 @@ use crate::sim::world::Simulation;
 
 use super::locomotor::MovementLayer;
 use super::scatter_cell::OctantJitter;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::find_nearby_cell::nearby_passable_cell;
+use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
+use crate::sim::movement::scatter_cell::foot_scatter_neighbor;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::world::owner_is_human;
 
 /// The two flags every Scatter call passes after its coordinate, under
 /// Westwood's names.
@@ -67,7 +79,7 @@ pub(super) fn mission_permits_scatter(entity: &GameEntity, rules: &RuleSet) -> b
 /// `UnitClass::Scatter` refusals before the coordinate
 /// (`0x00743A5C..0x00743BAA`), in native order:
 /// - `+0x28C` (`0x006F3280`): effective Sleep, Sticky or Unload, or
-///   `IsTrain=` (unparsed; no retail type sets it);
+///   a train (TechnoClass::CanScatter, 0x006F32B7);
 /// - an active Teleport locomotor (the active class, not the installed slot:
 ///   a Chrono Miner's temporary Drive is eligible);
 /// - the mission's `Scatter=` unless forced;
@@ -79,6 +91,7 @@ pub(super) fn mission_permits_scatter(entity: &GameEntity, rules: &RuleSet) -> b
 /// None draws RNG or writes state. Evidence for the flag-free prefix:
 /// tools/spatial_oracle/unit_scatter_state.{py,json,meta.json}.
 pub(super) fn unit_scatter_admitted(
+    interner: &StringInterner,
     unit: &GameEntity,
     flags: ScatterFlags,
     rules: &RuleSet,
@@ -88,7 +101,15 @@ pub(super) fn unit_scatter_admitted(
     if rules.ares_form() && unit.driver_killed() {
         return false;
     }
-    if matches!(unit.mission.effective().raw(), 0 | 6 | 16) {
+    if matches!(unit.mission.effective().raw(), 0 | 6 | 16)
+        || interner
+            .object_type_in_category(
+                unit.type_ref(),
+                crate::rules::object_type::ObjectCategory::Vehicle,
+                rules,
+            )
+            .is_some_and(|ty| ty.is_train)
+    {
         return false;
     }
     let Some(locomotor) = unit.locomotor.as_ref() else {
@@ -180,38 +201,35 @@ pub(super) fn scatter_dispatch_allowed(
 /// `CellClass::Scatter_Objects`' dispatch walk (`0x00481670`): the objects of
 /// one cell list, in list order, its gate hands `Scatter(coord, forced,
 /// no_kidding)`. Without no-kidding the list is first pre-scanned for an
-/// elite, which releases every occupant.
-pub(super) fn scatter_objects_admitted(
-    occupants: &[u64],
+/// elite, which releases every occupant. `occupants` keeps the admitted.
+pub(super) fn retain_scatter_admitted(
+    occupants: &mut Vec<u64>,
     no_kidding: bool,
     rules: &RuleSet,
     entities: &EntityStore,
     houses: &crate::sim::houses::Houses,
     interner: &StringInterner,
-) -> Vec<u64> {
-    let listed = || occupants.iter().copied();
+) {
     let eligibility = ScatterEligibility::from_rules(rules);
     let elite_in_cell = !no_kidding
-        && listed().any(|id| {
+        && occupants.iter().any(|&id| {
             entities
                 .get(id)
                 // `Scatter_Objects`' elite pre-scan: each occupant's `IsElite`.
                 .is_some_and(|entity| entity.veterancy.rank() >= RANK_ELITE_U16)
         });
-    listed()
-        .filter(|&id| {
-            entities.get(id).is_some_and(|occupant| {
-                scatter_dispatch_allowed(
-                    eligibility,
-                    no_kidding,
-                    elite_in_cell,
-                    Some(ScatterTechno::from_entity(
-                        occupant, rules, houses, interner,
-                    )),
-                )
-            })
+    occupants.retain(|&id| {
+        entities.get(id).is_some_and(|occupant| {
+            scatter_dispatch_allowed(
+                eligibility,
+                no_kidding,
+                elite_in_cell,
+                Some(ScatterTechno::from_entity(
+                    occupant, rules, houses, interner,
+                )),
+            )
         })
-        .collect()
+    });
 }
 
 /// The flags of `TechnoClass::ReceiveDamage`'s Scatter call: forced, no
@@ -252,7 +270,7 @@ fn receive_damage_scatter_admitted(
     let refused = retaliation == DamageRetaliation::Refused;
     if refused
         && (!mission_permits_scatter(entity, rules)
-            || entity.tether.partner().is_some()
+            || entity.seldom.tether.partner().is_some()
             || super::motion_query::is_moving(entity)
                 .ok_or("damage Scatter requires an active locomotor Is_Moving")?)
     {
@@ -298,20 +316,18 @@ impl Simulation {
         retaliation: DamageRetaliation,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        frame_effects: FrameEffects<'_>,
+        frame_effects: &mut FrameEffects<'_>,
     ) -> Result<bool, String> {
         let Some(entity) = self.substrate.entities.get(id) else {
             return Ok(false);
         };
-        // RESIDUAL: VERA builds no locomotor for a zero-`Speed=` Unit or
-        // Aircraft whose locomotor is neither Drive nor Ship
-        // (`should_construct_locomotor`); native always has one, whose answers
-        // would decide the gates and the Scatter body. No retail Foot type is
-        // built that way. Such a Foot never takes this Scatter.
+        // A Foot whose type the rules do not resolve owns no locomotor;
+        // native always has one, whose answers would decide the gates and the
+        // Scatter body. Such a Foot never takes this Scatter.
         if entity.locomotor.is_none() {
             return Ok(false);
         }
-        let human = self.owner_is_human(entity.owner());
+        let human = owner_is_human(&self.session, &self.houses, entity.owner());
         if !receive_damage_scatter_admitted(entity, retaliation, human, rules, &self.interner)? {
             return Ok(false);
         }
@@ -339,7 +355,7 @@ impl Simulation {
         id: u64,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        frame_effects: FrameEffects<'_>,
+        frame_effects: &mut FrameEffects<'_>,
     ) -> Result<bool, String> {
         if self.session.binary_frame() & 0x3F != 0x3F {
             return Ok(false);
@@ -388,7 +404,7 @@ impl Simulation {
         flags: ScatterFlags,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        frame_effects: FrameEffects<'_>,
+        frame_effects: &mut FrameEffects<'_>,
     ) -> Result<bool, String> {
         let Some(entity) = self.substrate.entities.get(id) else {
             return Ok(false);
@@ -400,7 +416,7 @@ impl Simulation {
                 Ok(false)
             }
             (EntityCategory::Unit, Some(source)) => {
-                self.unit_scatter_from(id, source, flags, rules, registry, frame_effects)?;
+                self.unit_scatter_from(id, source, flags, rules, frame_effects)?;
                 Ok(false)
             }
             (EntityCategory::Infantry, None) => {
@@ -419,13 +435,7 @@ impl Simulation {
             }
             (EntityCategory::Aircraft, _) => {
                 if mission_permits_scatter(entity, rules) {
-                    crate::sim::aircraft::enter_idle_mode_for(
-                        self,
-                        id,
-                        rules,
-                        registry,
-                        frame_effects,
-                    );
+                    crate::sim::aircraft::enter_idle_mode_for(self, id, rules, frame_effects);
                 }
                 Ok(false)
             }
@@ -445,15 +455,36 @@ impl Simulation {
         id: u64,
         flags: ScatterFlags,
         rules: &RuleSet,
-        frame_effects: FrameEffects<'_>,
+        frame_effects: &mut FrameEffects<'_>,
     ) {
         let Some(unit) = self.substrate.entities.get(id) else {
             return;
         };
-        if !unit_scatter_admitted(unit, flags, rules, self.session.binary_frame()) {
+        if !unit_scatter_admitted(
+            &self.interner,
+            unit,
+            flags,
+            rules,
+            self.session.binary_frame(),
+        ) {
             return;
         }
-        if let Some(cell) = self.scatter_nearby_cell(id, rules) {
+        if let Some(cell) = scatter_nearby_cell(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            self.zone_grid.as_ref(),
+            self.path_grid.as_deref(),
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            self.session.binary_frame(),
+            id,
+            rules,
+        ) {
             self.set_unit_destination(
                 id,
                 NavTargetRef::cell(cell.0, cell.1),
@@ -489,15 +520,19 @@ impl Simulation {
         source: DriveCoord,
         flags: ScatterFlags,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        frame_effects: FrameEffects<'_>,
+        frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), String> {
         let Some(unit) = self.substrate.entities.get(id) else {
             return Ok(());
         };
-        if !unit_scatter_admitted(unit, flags, rules, self.session.binary_frame())
-            || crate::sim::mission::control::current_control(rules, &unit.mission)
-                .is_some_and(|entry| entry.paralyzed)
+        if !unit_scatter_admitted(
+            &self.interner,
+            unit,
+            flags,
+            rules,
+            self.session.binary_frame(),
+        ) || crate::sim::mission::control::current_control(rules, &unit.mission)
+            .is_some_and(|entry| entry.paralyzed)
             || unit
                 .miner
                 .as_ref()
@@ -506,8 +541,11 @@ impl Simulation {
         {
             return Ok(());
         }
-        if crate::sim::combat::target_present(unit.attack_target.target(), self)
-            && !flags.forced
+        if crate::sim::combat::target_present(
+            unit.attack_target.target(),
+            &self.substrate.entities,
+            &self.terrain_objects,
+        ) && !flags.forced
             && self.scenario_rng.next_range_u32_inclusive(1, 4) != 1
         {
             return Ok(());
@@ -519,7 +557,28 @@ impl Simulation {
             OctantJitter::Unit,
             &mut self.scenario_rng,
         );
-        let Some(cell) = self.foot_scatter_neighbor(id, start, rules, registry)? else {
+        let Some(cell) = foot_scatter_neighbor(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.fog,
+            &self.house_alliances,
+            &self.team_script_vm,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            id,
+            start,
+            rules,
+        )?
+        else {
             return Ok(());
         };
         if let Some(unit) = self.substrate.entities.get_mut(id) {
@@ -537,42 +596,70 @@ impl Simulation {
         );
         Ok(())
     }
+}
 
-    /// `FootClass::Find_Nearby_Passable_Cell` as both null-coordinate Scatter
-    /// arms call it (Unit `0x00743C6B`, Infantry `0x0051D41D`, identical
-    /// arguments): from the navigation cell (`vt+0x4C`, `0x004DBDF0`), with the
-    /// type's SpeedType, zone -1, Normal, the Foot's bridge byte (`+0x8C`), a
-    /// 1x1 rectangle, flags (0,1,0,1) and a zeroed target cell. `None` when
-    /// the search finds nothing or the map has no native Size.
-    pub(super) fn scatter_nearby_cell(&self, id: u64, rules: &RuleSet) -> Option<(u16, u16)> {
-        let entity = self.substrate.entities.get(id)?;
-        let object = self.object_type(entity.type_ref(), rules)?;
-        let on_bridge = entity.on_bridge();
-        let seed = self.foot_navigation_coordinate(id).ok()?;
-        let seed = (
-            i32::from((seed.x / 256) as i16),
-            i32::from((seed.y / 256) as i16),
-        );
-        self.nearby_passable_cell(
-            seed,
-            NearbyArgs {
-                check_height: true,
-                ..NearbyArgs::plain(
-                    PassabilityArgs {
-                        speed_type: object.speed_type,
-                        required_zone_id: None,
-                        movement_zone: MovementZone::Normal,
-                        bridge_aware_zone: on_bridge,
-                    },
-                    NearbyFootprint::SINGLE,
-                )
-            },
-        )
-    }
+/// `FootClass::Find_Nearby_Passable_Cell` as both null-coordinate Scatter
+/// arms call it (Unit `0x00743C6B`, Infantry `0x0051D41D`, identical
+/// arguments): from the navigation cell (`vt+0x4C`, `0x004DBDF0`), with the
+/// type's SpeedType, zone -1, Normal, the Foot's bridge byte (`+0x8C`), a
+/// 1x1 rectangle, flags (0,1,0,1) and a zeroed target cell. `None` when
+/// the search finds nothing or the map has no native Size.
+pub(super) fn scatter_nearby_cell(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<(u16, u16)> {
+    let entity = entities.get(id)?;
+    let object = interner.object_type(entity.type_ref(), rules)?;
+    let on_bridge = entity.on_bridge();
+    let seed = foot_navigation_coordinate(entities, terrain, id).ok()?;
+    let seed = (
+        i32::from((seed.x / 256) as i16),
+        i32::from((seed.y / 256) as i16),
+    );
+    nearby_passable_cell(
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        entities,
+        terrain_objects,
+        zone_grid,
+        path_grid,
+        terrain,
+        overlays,
+        binary_frame,
+        seed,
+        NearbyArgs {
+            check_height: true,
+            ..NearbyArgs::plain(
+                PassabilityArgs {
+                    speed_type: object.speed_type,
+                    required_zone_id: None,
+                    movement_zone: MovementZone::Normal,
+                    bridge_aware_zone: on_bridge,
+                },
+                NearbyFootprint::SINGLE,
+            )
+        },
+    )
+}
 
+impl Simulation {
     /// `CellClass::Scatter_Objects @ 0x00481670` on `layer`'s list (`+0xE4`
     /// ground, `+0xE8` deck): the list is snapshotted, then each occupant
-    /// [`scatter_objects_admitted`] selects takes `Scatter(source, flags)`
+    /// [`retain_scatter_admitted`] selects takes `Scatter(source, flags)`
     /// (`vt+0x174`, [`Self::scatter`]) in list order. The gate reads nothing
     /// a receiver writes, so selecting first dispatches the same objects.
     pub(crate) fn scatter_cell_objects(
@@ -583,15 +670,15 @@ impl Simulation {
         flags: ScatterFlags,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        frame_effects: FrameEffects<'_>,
+        frame_effects: &mut FrameEffects<'_>,
     ) -> Result<bool, String> {
-        let occupants = self
+        let mut admitted = self
             .substrate
             .occupancy
             .get(cell.0, cell.1)
             .map_or_else(Vec::new, |occ| occ.snapshot_layer(layer));
-        let admitted = scatter_objects_admitted(
-            &occupants,
+        retain_scatter_admitted(
+            &mut admitted,
             flags.no_kidding,
             rules,
             &self.substrate.entities,
@@ -618,7 +705,7 @@ impl Simulation {
         target: crate::sim::combat::TargetKind,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        frame_effects: FrameEffects<'_>,
+        frame_effects: &mut FrameEffects<'_>,
     ) -> Result<bool, String> {
         let Some(actor) = self.substrate.entities.get(firer) else {
             return Ok(false);
@@ -628,9 +715,14 @@ impl Simulation {
             .resolved_terrain
             .as_ref()
             .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-        let Some(cell) = super::ground_pose::target_get_coords(target, self, cells.as_ref())
-            .and_then(|coord| Self::map_coord_cell(&self.resolved_terrain, coord.x, coord.y))
-        else {
+        let Some(cell) = super::ground_pose::target_get_coords(
+            target,
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.terrain_objects,
+            cells.as_ref(),
+        )
+        .and_then(|coord| Self::map_coord_cell(&self.resolved_terrain, coord.x, coord.y)) else {
             return Ok(false);
         };
         self.scatter_cell_objects(

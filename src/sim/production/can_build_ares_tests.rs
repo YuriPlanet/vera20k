@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::{FrameEffects, UninitContext};
 
 const PRODUCTION_FACTORY: &str = "ARES_PREREQ_FACTORY";
@@ -79,7 +80,7 @@ fn house_prerequisites_match_executed_controls() {
             alternate.join(",")
         )));
         let mut sim = Simulation::new();
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let owner = sim.interner.intern("H0");
         let country = sim.interner.intern("C0");
@@ -158,7 +159,15 @@ fn house_prerequisites_match_executed_controls() {
             .iter()
             .map(|code| entry(code.as_i64().unwrap()))
             .collect::<Vec<_>>();
-        let owns = |&entry| prerequisite_on_map(&sim, &rules, &sim.houses[&owner], entry);
+        let owns = |&entry| {
+            prerequisite_on_map(
+                &sim.substrate.entities,
+                &sim.interner,
+                &rules,
+                &sim.houses[&owner],
+                entry,
+            )
+        };
         let any = row["name"]
             .as_str()
             .unwrap()
@@ -179,7 +188,22 @@ fn house_prerequisites_match_executed_controls() {
             query.prerequisite = entries;
         }
         assert_eq!(
-            can_build(&sim, &rules, owner, &query, false, false) == CanBuild::Yes,
+            can_build(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.production,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.houses,
+                &sim.trigger_runtime,
+                &sim.ext_modules,
+                &rules,
+                owner,
+                &query,
+                false,
+                false
+            ) == CanBuild::Yes,
             result,
             "{} production",
             row["name"]
@@ -211,23 +235,83 @@ fn generic_member_follows_capture_and_limbo_through_existing_owners() {
     let product = rules.object("Q").unwrap();
     let member = sim.spawn_object("MEMBER", "H1", 10, 10, 0, &rules).unwrap();
     assert_eq!(
-        can_build(&sim, &rules, owner, product, false, false),
+        can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            product,
+            false,
+            false
+        ),
         CanBuild::No
     );
-    sim.change_owner_with_rules(member, owner, &rules, None, FrameEffects::default());
+    sim.change_owner_with_rules(member, owner, &rules, None, &mut FrameEffects::default());
     assert_eq!(
-        can_build(&sim, &rules, owner, product, false, false),
+        can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            product,
+            false,
+            false
+        ),
         CanBuild::Yes
     );
-    sim.change_owner_with_rules(member, other, &rules, None, FrameEffects::default());
+    sim.change_owner_with_rules(member, other, &rules, None, &mut FrameEffects::default());
     assert_eq!(
-        can_build(&sim, &rules, owner, product, false, false),
+        can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            product,
+            false,
+            false
+        ),
         CanBuild::No
     );
-    sim.change_owner_with_rules(member, owner, &rules, None, FrameEffects::default());
-    sim.techno_limbo_with_rules(member, &rules, None);
+    sim.change_owner_with_rules(member, owner, &rules, None, &mut FrameEffects::default());
+    sim.techno_limbo_with_rules(member, &rules);
     assert_eq!(
-        can_build(&sim, &rules, owner, product, false, false),
+        can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            product,
+            false,
+            false
+        ),
         CanBuild::No
     );
     let type_id = sim.interner.get("MEMBER").unwrap();
@@ -247,8 +331,7 @@ fn generic_member_follows_capture_and_limbo_through_existing_owners() {
     );
     sim.process_pending_delete_with(
         &rules,
-        None,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
         1,
         sim.session.started(),
     );
@@ -266,15 +349,54 @@ fn alternate_follows_owned_limbo_acquisition_and_destruction() {
     let (mut sim, rules, owner) = lifecycle_world("TechLevel=1\nPrerequisite=custom");
     let product = rules.object("Q").unwrap();
     let alternate = sim
-        .construct_object_limbo_at_height("ALT", "H1", 0, 0, 0, 0, &rules, FrameEffects::default())
+        .construct_object_limbo_at_height(
+            "ALT",
+            "H1",
+            0,
+            0,
+            0,
+            0,
+            &rules,
+            &mut FrameEffects::default(),
+        )
         .unwrap();
     assert_eq!(
-        can_build(&sim, &rules, owner, product, false, false),
+        can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            product,
+            false,
+            false
+        ),
         CanBuild::No
     );
-    sim.change_owner_with_rules(alternate, owner, &rules, None, FrameEffects::default());
+    sim.change_owner_with_rules(alternate, owner, &rules, None, &mut FrameEffects::default());
     assert_eq!(
-        can_build(&sim, &rules, owner, product, false, false),
+        can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            product,
+            false,
+            false
+        ),
         CanBuild::Yes
     );
     let type_id = sim.interner.get("ALT").unwrap();
@@ -284,9 +406,24 @@ fn alternate_follows_owned_limbo_acquisition_and_destruction() {
             .active_count(EntityCategory::Unit, type_id),
         0
     );
-    sim.discard_constructed_limbo(alternate, &rules, FrameEffects::default());
+    sim.discard_constructed_limbo(alternate, &rules, &mut FrameEffects::default());
     assert_eq!(
-        can_build(&sim, &rules, owner, product, false, false),
+        can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            product,
+            false,
+            false
+        ),
         CanBuild::No
     );
 }
@@ -299,21 +436,84 @@ fn generic_override_precedes_tech_and_prerequisites_then_checks_build_limit() {
     );
     let product = rules.object("Q").unwrap();
     let alternate = sim
-        .construct_object_limbo_at_height("ALT", "H0", 0, 0, 0, 0, &rules, FrameEffects::default())
+        .construct_object_limbo_at_height(
+            "ALT",
+            "H0",
+            0,
+            0,
+            0,
+            0,
+            &rules,
+            &mut FrameEffects::default(),
+        )
         .unwrap();
     assert_eq!(
-        can_build(&sim, &rules, owner, product, false, false),
+        can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            product,
+            false,
+            false
+        ),
         CanBuild::Yes
     );
-    sim.construct_object_limbo_at_height("Q", "H0", 0, 0, 0, 0, &rules, FrameEffects::default())
-        .unwrap();
+    sim.construct_object_limbo_at_height(
+        "Q",
+        "H0",
+        0,
+        0,
+        0,
+        0,
+        &rules,
+        &mut FrameEffects::default(),
+    )
+    .unwrap();
     assert_eq!(
-        can_build(&sim, &rules, owner, product, false, false),
+        can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            product,
+            false,
+            false
+        ),
         CanBuild::AtLimit
     );
-    sim.discard_constructed_limbo(alternate, &rules, FrameEffects::default());
+    sim.discard_constructed_limbo(alternate, &rules, &mut FrameEffects::default());
     assert_eq!(
-        can_build(&sim, &rules, owner, product, false, false),
+        can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            product,
+            false,
+            false
+        ),
         CanBuild::No
     );
 }
@@ -341,7 +541,15 @@ fn installed_upgrade_direct_and_group_requirements_follow_host_lifecycle() {
         for name in ["DIRECT", "GROUP"] {
             assert_eq!(
                 can_build(
-                    sim,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.type_tech_levels,
+                    &sim.production,
+                    &sim.session,
+                    &sim.debug_tools,
+                    &sim.houses,
+                    &sim.trigger_runtime,
+                    &sim.ext_modules,
                     &rules,
                     owner,
                     rules.object(name).unwrap(),
@@ -363,15 +571,10 @@ fn installed_upgrade_direct_and_group_requirements_follow_host_lifecycle() {
             0,
             0,
             &rules,
-            FrameEffects::default(),
+            &mut FrameEffects::default(),
         )
         .unwrap();
-    assert!(sim.try_install_building_upgrade(
-        temporary,
-        host,
-        &rules,
-        UninitContext::with_rules(&rules),
-    ));
+    assert!(sim.try_install_building_upgrade(temporary, host, &rules, UninitContext::new(&rules),));
     assert!(
         !sim.entities()
             .get(temporary)
@@ -381,14 +584,13 @@ fn installed_upgrade_direct_and_group_requirements_follow_host_lifecycle() {
     );
     sim.process_pending_delete_with(
         &rules,
-        None,
-        FrameEffects::default(),
+        &mut FrameEffects::default(),
         1,
         sim.session.started(),
     );
     assert!(sim.entities().get(temporary).is_none());
     admission(&sim, CanBuild::No);
-    sim.change_owner_with_rules(host, owner, &rules, None, FrameEffects::default());
+    sim.change_owner_with_rules(host, owner, &rules, None, &mut FrameEffects::default());
     admission(&sim, CanBuild::Yes);
     let upgrade = sim.interner.get("UPGRADE").unwrap();
     assert_eq!(
@@ -397,11 +599,14 @@ fn installed_upgrade_direct_and_group_requirements_follow_host_lifecycle() {
             .active_count(EntityCategory::Structure, upgrade),
         0
     );
-    sim.change_owner_with_rules(host, other, &rules, None, FrameEffects::default());
+    sim.change_owner_with_rules(host, other, &rules, None, &mut FrameEffects::default());
     admission(&sim, CanBuild::No);
-    sim.change_owner_with_rules(host, owner, &rules, None, FrameEffects::default());
+    sim.change_owner_with_rules(host, owner, &rules, None, &mut FrameEffects::default());
     admission(&sim, CanBuild::Yes);
-    assert_eq!(sim.power_down_building_upgrade(host, &rules), Some(upgrade));
+    assert_eq!(
+        sim.power_down_building_upgrade(host, &rules, &mut Default::default()),
+        Some(upgrade)
+    );
     admission(&sim, CanBuild::No);
 }
 
@@ -450,7 +655,15 @@ fn installed_upgrade_scan_does_not_filter_online_health_or_selling() {
     });
     assert_eq!(
         can_build(
-            &sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
             &rules,
             owner,
             rules.object("Q").unwrap(),
@@ -473,12 +686,42 @@ fn any_prerequisite_list_admits_a_human() {
     );
     let product = rules.object("Q").unwrap();
     assert_eq!(
-        can_build(&sim, &rules, owner, product, false, false),
+        can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            product,
+            false,
+            false
+        ),
         CanBuild::No
     );
     sim.spawn_object("MEMBER", "H0", 10, 10, 0, &rules).unwrap();
     assert_eq!(
-        can_build(&sim, &rules, owner, product, false, false),
+        can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            product,
+            false,
+            false
+        ),
         CanBuild::Yes
     );
 }
@@ -496,12 +739,39 @@ fn ares_requirement_gates_answer_in_dll_order() {
          Prerequisite.Negative=MEMBER\nPrerequisite.StolenTechs=3,-1,40",
     );
     let product = rules.object("Q").unwrap();
-    let status =
-        |sim: &Simulation| requirements_met(sim, &rules, owner, &sim.houses[&owner], product);
+    let status = |sim: &Simulation| {
+        requirements_met(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &rules,
+            owner,
+            &sim.houses[&owner],
+            product,
+        )
+    };
     sim.session.set_theater_for_test("TEMPERATE".into());
     assert_eq!(status(&sim), RequirementStatus::Unbuildable);
     assert_eq!(
-        can_build(&sim, &rules, owner, product, false, false),
+        can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            product,
+            false,
+            false
+        ),
         CanBuild::No
     );
     sim.session.set_theater_for_test("LUNAR".into());
@@ -519,8 +789,17 @@ fn check_build_limit_counts_the_held_object_once() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let (mut sim, rules, owner) = lifecycle_world("BuildLimit=2");
     let product = rules.object("Q").unwrap();
-    sim.construct_object_limbo_at_height("Q", "H0", 0, 0, 0, 0, &rules, FrameEffects::default())
-        .unwrap();
+    sim.construct_object_limbo_at_height(
+        "Q",
+        "H0",
+        0,
+        0,
+        0,
+        0,
+        &rules,
+        &mut FrameEffects::default(),
+    )
+    .unwrap();
     let q = sim.interner.get("Q").unwrap();
     assert!(sim.production.factories_mut().test_enqueue_kernel(
         owner,
@@ -529,10 +808,45 @@ fn check_build_limit_counts_the_held_object_once() {
         1,
         0
     ));
-    assert!(!check_build_limit(&sim, &rules, owner, product));
-    sim.construct_object_limbo_at_height("Q", "H0", 0, 0, 0, 0, &rules, FrameEffects::default())
-        .unwrap();
-    assert!(check_build_limit(&sim, &rules, owner, product));
+    assert!(!check_build_limit(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.production,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.houses,
+        &sim.trigger_runtime,
+        &sim.ext_modules,
+        &rules,
+        owner,
+        product
+    ));
+    sim.construct_object_limbo_at_height(
+        "Q",
+        "H0",
+        0,
+        0,
+        0,
+        0,
+        &rules,
+        &mut FrameEffects::default(),
+    )
+    .unwrap();
+    assert!(check_build_limit(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.production,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.houses,
+        &sim.trigger_runtime,
+        &sim.ext_modules,
+        &rules,
+        owner,
+        product
+    ));
 }
 
 /// Under its limit a type is still at it without a usable factory
@@ -545,7 +859,33 @@ fn check_build_limit_needs_a_usable_factory() {
     ));
     let (mut sim, owner) = sim_for(&json!({}), &rules);
     let product = rules.object("Q").unwrap();
-    assert!(check_build_limit(&sim, &rules, owner, product));
+    assert!(check_build_limit(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.production,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.houses,
+        &sim.trigger_runtime,
+        &sim.ext_modules,
+        &rules,
+        owner,
+        product
+    ));
     spawn_prerequisite_factory(&mut sim, &rules);
-    assert!(!check_build_limit(&sim, &rules, owner, product));
+    assert!(!check_build_limit(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.production,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.houses,
+        &sim.trigger_runtime,
+        &sim.ext_modules,
+        &rules,
+        owner,
+        product
+    ));
 }

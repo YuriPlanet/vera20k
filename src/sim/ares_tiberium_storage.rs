@@ -10,7 +10,9 @@
 //!   `TechnoExt::RefineTiberium @ 100461B0`).
 //! - `HouseClass::GiveTiberium @ 0x004F9610` is Ares'
 //!   `HouseClass_GiveTiberium_Storage @ 10024290` (hook `0x4F9610`): it
-//!   fills the House's `Storage=` buildings, or pays cash.
+//!   fills the House's `Storage=` buildings, or pays cash. Every caller
+//!   takes [`Simulation::tiberium_gift`], which picks Ares' body or the
+//!   stock one, most through [`Simulation::give_tiberium`].
 //! - The stock storage arms Ares relies on, which run on Ares' stores only
 //!   because nothing fills the stores in stock YR: Spend_Money's silo
 //!   drain (`0x004F97DD..0x004F9925`), Available_Money's storage value
@@ -20,6 +22,13 @@
 //! - Death: `BuildingClass_Destroy_Refinery @ 10023DA0` (hook `0x441B30` in
 //!   `BuildingClass::DestructionEffects @ 0x004415F0`) removes the store and
 //!   spills it with `TiberiumSpill`.
+//!
+//! One switch decides whether these stores are live: the game's money takes
+//! its Ares form ([`RuleSet::ares_form`]). The deposit, GiveTiberium
+//! ([`Simulation::tiberium_gift`]), the sale's payout, the Added_To_Game
+//! merge, the Removed_From_Game withdrawal, the death's spill and the silo
+//! nag ask it; Spend_Money's drain, Available_Money's value and
+//! Available_Storage run in every game, on stores that stay empty without it.
 //!
 //! The owner is [`AresTiberiumStorage`], kept in each House's wallet
 //! ([`crate::sim::economy::Economy`]) because Spend_Money, which drains the
@@ -36,8 +45,14 @@
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::tiberium_type::TiberiumTypeId;
+use crate::sim::economy::Economy;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::Simulation;
+use crate::sim::world::cell_grid;
 use crate::util::native_x87::{MaskedX87Chop53 as X87, MaskedX87Ordering, NativeF32Bits};
 
 /// `OwnedTiberiumStruct::Size`: a StorageClass holds four slots, one per
@@ -100,7 +115,9 @@ impl TiberiumStore {
     /// `StorageClass::GetTotalAmount @ 0x006C9650`: each slot joins an
     /// integer total through `ftol`, so every slot truncates (Ares' own
     /// `OwnedTiberiumStruct::GetTotalAmount @ 10048830` truncates each slot
-    /// before adding: the same for the non-negative amounts stored).
+    /// before adding: the same for the non-negative amounts stored). The one
+    /// port: the refinery and silo art read their store through it too
+    /// (`sim::building_art_storage`).
     pub(crate) fn total_amount(self) -> i32 {
         self.0.iter().fold(0, |total, &amount| {
             X87::ftol_i32_low_masked(X87::add(X87::load_i32(total), X87::load_f32(amount)))
@@ -444,186 +461,288 @@ fn tiberium_value(rules: &RuleSet, slot: usize) -> i32 {
         .map_or(0, |tiberium| tiberium.value)
 }
 
-impl Simulation {
-    /// The prices `owner`'s store is valued at ([`StoragePricing`]).
-    fn ares_storage_pricing(&self, owner: InternedId, rules: &RuleSet) -> StoragePricing {
-        StoragePricing {
-            values: std::array::from_fn(|slot| tiberium_value(rules, slot)),
-            income: self.ares_income_mult(owner, rules),
-        }
-    }
-
-    /// The owner's HouseType `IncomeMult` (`+0x148`).
-    fn ares_income_mult(&self, owner: InternedId, rules: &RuleSet) -> NativeF32Bits {
-        crate::sim::house_state::income_mult_for_owner(
-            &self.houses,
-            &self.interner,
-            rules,
-            self.interner.resolve(owner),
-        )
-    }
-
-    /// The `+0x33C` store the owner's ledger holds for building `id`, which
-    /// the art reads instead of the building's own while it is in game.
-    pub(crate) fn ares_ledger_store(&self, id: u64) -> Option<TiberiumStore> {
-        let owner = self.substrate.entities.get(id)?.owner();
-        self.houses
-            .get(&owner)?
-            .economy()
-            .ares_storage()
-            .building_store(id)
-    }
-
-    /// `TechnoExt::DepositTiberium @ 10044230` on the receiving `building`
-    /// (a refinery, or a slave's master): the purifier `bonus` always pays
-    /// cash; the raw `amount` pays cash too unless the building's type sets
-    /// `Refinery.UseStorage`, which gives it to the owner's House
-    /// ([`Self::ares_give_tiberium`]). The cash, each part
-    /// `ftol(amount * Value * IncomeMult)`, goes in one Add_Credits when
-    /// positive; it adds no score. `TechnoExt::RefineTiberium @ 100461B0`
-    /// (the slave's) computes the same bonus first.
-    pub(crate) fn ares_deposit_tiberium(
-        &mut self,
-        building: u64,
-        slot: TiberiumTypeId,
-        amount: NativeF32Bits,
-        bonus: NativeF32Bits,
-        rules: &RuleSet,
-    ) {
-        let Some(entity) = self.substrate.entities.get(building) else {
-            return;
-        };
-        let owner = entity.owner();
-        let use_storage = self
-            .object_type(entity.type_ref(), rules)
-            .is_some_and(|object| object.techno_combat().tiberium().refinery_use_storage());
-        let slot = usize::from(slot.0);
-        let (price, income) = (
-            tiberium_value(rules, slot),
-            self.ares_income_mult(owner, rules),
-        );
-        let mut value = 0_i32;
-        if positive(bonus) {
-            value = value.wrapping_add(worth(bonus, price, income));
-        }
-        if positive(amount) {
-            if use_storage {
-                self.ares_give_tiberium(owner, amount, slot, rules);
-            } else {
-                value = value.wrapping_add(worth(amount, price, income));
-            }
-        }
-        if value > 0 {
-            crate::sim::credit_income::add_credits(&mut self.houses, owner, value);
-        }
-    }
-
-    /// `HouseClass::GiveTiberium @ 0x004F9610` as Ares 3.0
-    /// `HouseClass_GiveTiberium_Storage @ 10024290` replaces it: the score
-    /// (`+0x54E8`) gains `ftol(amount * 5)`; a campaign House or a human one
-    /// stores the amount in its buildings ([`AresTiberiumStorage`]), any
-    /// other is paid `ftol(amount * Value * IncomeMult)` in cash.
-    pub(crate) fn ares_give_tiberium(
-        &mut self,
-        owner: InternedId,
-        amount: NativeF32Bits,
+/// One House's `HouseClass::GiveTiberium @ 0x004F9610` of one tiberium
+/// type, its inputs read once ([`Simulation::tiberium_gift`]). A gift
+/// changes none of them (the type's `Value=`, the game mode, the House's
+/// `IncomeMult`, humanity, capacity and buildings), so a caller that gives
+/// many times in a row (`[Basic] FillSilos=`) reads them once.
+pub(crate) enum TiberiumGift {
+    /// The stock body: score and cash at the type's `Value=` and the
+    /// House's `IncomeMult` ([`Economy::add_tiberium_credits`]).
+    Stock { value: i32, income: NativeF32Bits },
+    /// Ares' body (`10024290`, hook `0x4F9610`) for a House paid in cash:
+    /// the score gains `ftol(amount * 5)`, the balance
+    /// `ftol(amount * Value * IncomeMult)`.
+    AresCash { value: i32, income: NativeF32Bits },
+    /// Ares' body for a campaign or human House: the score gains
+    /// `ftol(amount * 5)` and the amount goes into its on-map `Storage=`
+    /// buildings in House+68 order, up to the free capacity (`+0x310`
+    /// minus the stored total).
+    AresStore {
         slot: usize,
-        rules: &RuleSet,
-    ) {
-        let pricing = self.ares_storage_pricing(owner, rules);
-        let campaign = !self.session.game_mode_nonzero();
-        let Some(house) = self.houses.get(&owner) else {
-            return;
-        };
-        let stores = campaign || house.is_human();
-        let capacity = house.tracking().storage_capacity();
-        let silos: Vec<(u64, i32)> = if stores {
-            house
-                .economy()
-                .ares_storage()
-                .building_ids()
-                .filter_map(|id| {
-                    let entity = self.substrate.entities.get(id)?;
-                    if entity.in_limbo() {
-                        return None;
-                    }
-                    let storage = self.object_type(entity.type_ref(), rules)?.storage;
-                    (storage > 0).then_some((id, storage))
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let Some(house) = self.houses.get_mut(&owner) else {
-            return;
-        };
-        let economy = house.economy_mut();
-        economy.add_score(X87::ftol_i32_low_masked(X87::mul(
-            X87::load_f32(amount),
-            X87::load_i32(5),
-        )));
-        if stores {
-            // A fifth type's slot lies past the four-slot store natively;
-            // VERA stores none of it.
-            if slot < STORAGE_SLOTS {
-                economy
-                    .ares_storage_mut()
-                    .give(amount, slot, &silos, capacity, pricing);
+        silos: Vec<(u64, i32)>,
+        capacity: i32,
+        pricing: StoragePricing,
+    },
+}
+
+impl TiberiumGift {
+    /// Whether the gift can fill the House store (`+0x2FC`), which
+    /// Available_Storage (`0x004F69D0`) subtracts.
+    pub(crate) fn stores(&self) -> bool {
+        matches!(self, Self::AresStore { .. })
+    }
+
+    /// Gives `amount` units to the House whose wallet `economy` is.
+    pub(crate) fn give(&self, economy: &mut Economy, amount: NativeF32Bits) {
+        let ares_score =
+            || X87::ftol_i32_low_masked(X87::mul(X87::load_f32(amount), X87::load_i32(5)));
+        match self {
+            Self::Stock { value, income } => economy.add_tiberium_credits(*value, amount, *income),
+            Self::AresCash { value, income } => {
+                economy.add_score(ares_score());
+                economy.add_credits(worth(amount, *value, *income));
             }
+            Self::AresStore {
+                slot,
+                silos,
+                capacity,
+                pricing,
+            } => {
+                economy.add_score(ares_score());
+                // A fifth type's slot lies past the four-slot store natively;
+                // VERA stores none of it.
+                if *slot < STORAGE_SLOTS {
+                    economy
+                        .ares_storage_mut()
+                        .give(amount, *slot, silos, *capacity, *pricing);
+                }
+            }
+        }
+    }
+}
+
+/// The prices `owner`'s store is valued at ([`StoragePricing`]).
+fn ares_storage_pricing(
+    interner: &StringInterner,
+    houses: &Houses,
+    owner: InternedId,
+    rules: &RuleSet,
+) -> StoragePricing {
+    StoragePricing {
+        values: std::array::from_fn(|slot| tiberium_value(rules, slot)),
+        income: owner_income_mult(interner, houses, owner, rules),
+    }
+}
+
+/// The owner's HouseType `IncomeMult` (`+0x148`).
+fn owner_income_mult(
+    interner: &StringInterner,
+    houses: &Houses,
+    owner: InternedId,
+    rules: &RuleSet,
+) -> NativeF32Bits {
+    crate::sim::house_state::income_mult_for_owner(houses, interner, rules, interner.resolve(owner))
+}
+
+/// The `+0x33C` store the owner's ledger holds for building `id`, which
+/// the art reads instead of the building's own while it is in game.
+pub(crate) fn ares_ledger_store(
+    entities: &EntityStore,
+    houses: &Houses,
+    id: u64,
+) -> Option<TiberiumStore> {
+    let owner = entities.get(id)?.owner();
+    houses
+        .get(&owner)?
+        .economy()
+        .ares_storage()
+        .building_store(id)
+}
+
+/// `TechnoExt::DepositTiberium @ 10044230` on the receiving `building`
+/// (a refinery, or a slave's master): the purifier `bonus` always pays
+/// cash; the raw `amount` pays cash too unless the building's type sets
+/// `Refinery.UseStorage`, which gives it to the owner's House
+/// ([`Self::give_tiberium`]). The cash, each part
+/// `ftol(amount * Value * IncomeMult)`, goes in one Add_Credits when
+/// positive; it adds no score. `TechnoExt::RefineTiberium @ 100461B0`
+/// (the slave's) computes the same bonus first.
+pub(crate) fn ares_deposit_tiberium(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &mut Houses,
+    building: u64,
+    slot: TiberiumTypeId,
+    amount: NativeF32Bits,
+    bonus: NativeF32Bits,
+    rules: &RuleSet,
+) {
+    let Some(entity) = entities.get(building) else {
+        return;
+    };
+    let owner = entity.owner();
+    let use_storage = interner
+        .object_type(entity.type_ref(), rules)
+        .is_some_and(|object| object.techno_combat().tiberium().refinery_use_storage());
+    let slot = usize::from(slot.0);
+    let (price, income) = (
+        tiberium_value(rules, slot),
+        owner_income_mult(interner, &*houses, owner, rules),
+    );
+    let mut value = 0_i32;
+    if positive(bonus) {
+        value = value.wrapping_add(worth(bonus, price, income));
+    }
+    if positive(amount) {
+        if use_storage {
+            give_tiberium(
+                entities, interner, session, houses, owner, amount, slot, rules,
+            );
         } else {
-            economy.add_credits(worth(amount, tiberium_value(rules, slot), pricing.income));
+            value = value.wrapping_add(worth(amount, price, income));
         }
     }
-
-    /// `HouseClass::Added_To_Game @ 0x00502B83` for a building: its store
-    /// (zero unless it left another House holding tiberium) joins its
-    /// owner's store, which then holds it.
-    pub(crate) fn ares_storage_added_to_game(&mut self, id: u64, rules: &RuleSet) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        if entity.category() != EntityCategory::Structure {
-            return;
-        }
-        let owner = entity.owner();
-        let storage = self
-            .object_type(entity.type_ref(), rules)
-            .map_or(0, |object| object.storage);
-        if !self.houses.contains_key(&owner) {
-            return;
-        }
-        let Some(entity) = self.substrate.entities.get_mut(id) else {
-            return;
-        };
-        let store = TiberiumStore::from_amounts(entity.building_art.take_storage_amounts());
-        if storage <= 0 && store.is_empty() {
-            return;
-        }
-        let pricing = self.ares_storage_pricing(owner, rules);
-        if let Some(house) = self.houses.get_mut(&owner) {
-            house
-                .economy_mut()
-                .ares_storage_mut()
-                .merge_building(id, store, pricing);
-        }
+    if value > 0 {
+        crate::sim::credit_income::add_credits(&mut *houses, owner, value);
     }
+}
 
-    /// `HouseClass::Removed_From_Game @ 0x00502801..0x00502821` for a
-    /// building: its store leaves the receiving House's (`owner`, pinned by
-    /// the caller) and stays with the building.
-    pub(crate) fn ares_storage_removed_from_game(&mut self, id: u64, owner: InternedId) {
-        let Some(store) = self
-            .houses
-            .get_mut(&owner)
-            .and_then(|house| house.economy_mut().ares_storage_mut().withdraw_building(id))
-        else {
-            return;
-        };
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            entity.building_art.restore_storage_amounts(store.amounts());
-        }
+/// `HouseClass::GiveTiberium @ 0x004F9610` (stock Add_Tiberium_Credits)
+/// for `owner`: `amount` units of tiberium type `slot`, as
+/// [`Self::tiberium_gift`] picks it. Its callers come here: the
+/// unload's two calls (`0x0073E4A9`, `0x0073E4C9`) and the slave's
+/// (`0x00522D71..0x00522E36`), Ares' DepositTiberium (`10044230`) and the
+/// sale's store payout (`0x0044A232..0x0044A285`); `[Basic] FillSilos=`
+/// (`0x00684F58`) gives one gift many times instead.
+pub(crate) fn give_tiberium(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &mut Houses,
+    owner: InternedId,
+    amount: NativeF32Bits,
+    slot: usize,
+    rules: &RuleSet,
+) {
+    let Some(gift) = tiberium_gift(entities, interner, session, &*houses, owner, slot, rules)
+    else {
+        return;
+    };
+    if let Some(house) = houses.get_mut(&owner) {
+        gift.give(house.economy_mut(), amount);
     }
+}
 
+/// What GiveTiberium (`0x004F9610`) does for `owner` and tiberium type
+/// `slot`. When the money takes its Ares form ([`RuleSet::ares_form`])
+/// it is Ares 3.0 `HouseClass_GiveTiberium_Storage @ 10024290`: a
+/// campaign House or a human one stores ([`AresTiberiumStorage`]), any
+/// other is paid cash. Otherwise it is the stock body. A slot no type
+/// fills is worth 0 (natively it reads past `TiberiumClass::Array`).
+/// None for a House not in the game.
+pub(crate) fn tiberium_gift(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    owner: InternedId,
+    slot: usize,
+    rules: &RuleSet,
+) -> Option<TiberiumGift> {
+    let house = houses.get(&owner)?;
+    let (value, income) = (
+        tiberium_value(rules, slot),
+        owner_income_mult(interner, houses, owner, rules),
+    );
+    if !rules.ares_form() {
+        return Some(TiberiumGift::Stock { value, income });
+    }
+    if session.rule_policy().uses_ai_economy() && !house.is_human() {
+        return Some(TiberiumGift::AresCash { value, income });
+    }
+    let silos = house
+        .economy()
+        .ares_storage()
+        .building_ids()
+        .filter_map(|id| {
+            let entity = entities.get(id)?;
+            if entity.in_limbo() {
+                return None;
+            }
+            let storage = interner.object_type(entity.type_ref(), rules)?.storage;
+            (storage > 0).then_some((id, storage))
+        })
+        .collect();
+    Some(TiberiumGift::AresStore {
+        slot,
+        silos,
+        capacity: house.tracking().storage_capacity(),
+        pricing: ares_storage_pricing(interner, houses, owner, rules),
+    })
+}
+
+/// `HouseClass::Added_To_Game @ 0x00502B83` for a building: its store
+/// (zero unless it left another House holding tiberium) joins its
+/// owner's store, which then holds it.
+pub(crate) fn ares_storage_added_to_game(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    houses: &mut Houses,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    if entity.category() != EntityCategory::Structure {
+        return;
+    }
+    let owner = entity.owner();
+    let storage = interner
+        .object_type(entity.type_ref(), rules)
+        .map_or(0, |object| object.storage);
+    if !houses.contains_key(&owner) {
+        return;
+    }
+    let Some(entity) = entities.get_mut(id) else {
+        return;
+    };
+    let store = TiberiumStore::from_amounts(entity.building_art.take_storage_amounts());
+    if storage <= 0 && store.is_empty() {
+        return;
+    }
+    let pricing = ares_storage_pricing(interner, &*houses, owner, rules);
+    if let Some(house) = houses.get_mut(&owner) {
+        house
+            .economy_mut()
+            .ares_storage_mut()
+            .merge_building(id, store, pricing);
+    }
+}
+
+/// `HouseClass::Removed_From_Game @ 0x00502801..0x00502821` for a
+/// building: its store leaves the receiving House's (`owner`, pinned by
+/// the caller) and stays with the building.
+pub(crate) fn ares_storage_removed_from_game(
+    entities: &mut EntityStore,
+    houses: &mut Houses,
+    id: u64,
+    owner: InternedId,
+) {
+    let Some(store) = houses
+        .get_mut(&owner)
+        .and_then(|house| house.economy_mut().ares_storage_mut().withdraw_building(id))
+    else {
+        return;
+    };
+    if let Some(entity) = entities.get_mut(id) {
+        entity.building_art.restore_storage_amounts(store.amounts());
+    }
+}
+
+impl Simulation {
     /// Ares 3.0 `BuildingClass_Destroy_Refinery @ 10023DA0` (hook
     /// `0x441B30`, after the Explodes= fires of `DestructionEffects`): the
     /// destroyed building's store leaves it and its House a whole unit up
@@ -632,12 +751,7 @@ impl Simulation {
     /// `RandomRanged(256, 768)` leptons from its Location in a random
     /// direction (`MapClass::GetRandomCoordsNear @ 0x0049F420`, cell
     /// centred: one more draw), through `CellClass::IncreaseTiberium`.
-    pub(crate) fn ares_destroy_refinery_storage(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: crate::sim::world::FrameEffects<'_>,
-    ) {
+    pub(crate) fn ares_destroy_refinery_storage(&mut self, id: u64, rules: &RuleSet) {
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
         };
@@ -656,7 +770,11 @@ impl Simulation {
         if !spill || removed.iter().all(|&bales| bales <= 0) {
             return;
         }
-        let grid = self.cell_grid();
+        let grid = cell_grid(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.resolved_terrain.as_ref(),
+        );
         self.ares_increase_tiberium_cells(rules, |sim, placed| {
             for (slot, bales) in removed.into_iter().enumerate() {
                 for _ in 0..bales.max(0) {
@@ -685,7 +803,6 @@ impl Simulation {
                             cell,
                             TiberiumTypeId(slot as u8),
                             1,
-                            effects,
                         )?
                         .map(|placement| placement.cell()),
                     );
@@ -694,23 +811,32 @@ impl Simulation {
             Ok(())
         });
     }
+}
 
-    /// The sale's store payout (`BuildingClass::Mission_Selling
-    /// 0x0044A232..0x0044A285`, after its Limbo): each non-empty slot of
-    /// the sold building's store empties into GiveTiberium as
-    /// `(float)ftol(amount)`, which Ares makes [`Self::ares_give_tiberium`]:
-    /// a storing House moves it into its other silos, as room allows.
-    pub(crate) fn ares_sale_storage_payout(&mut self, id: u64, rules: &RuleSet) {
-        let Some(entity) = self.substrate.entities.get_mut(id) else {
-            return;
-        };
-        let owner = entity.owner();
-        let mut store = TiberiumStore::from_amounts(entity.building_art.take_storage_amounts());
-        while let Some(slot) = store.first_non_empty() {
-            let removed = store.remove_amount(store.amount(slot), slot);
-            let amount = as_float(X87::ftol_i32_low_masked(X87::load_f32(removed)));
-            self.ares_give_tiberium(owner, amount, slot, rules);
-        }
+/// The sale's store payout (`BuildingClass::Mission_Selling
+/// 0x0044A232..0x0044A285`, after its Limbo): each non-empty slot of
+/// the sold building's store empties into GiveTiberium as
+/// `(float)ftol(amount)` ([`Self::give_tiberium`], Ares' body here): a
+/// storing House moves it into its other silos, as room allows.
+pub(crate) fn ares_sale_storage_payout(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &mut Houses,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = entities.get_mut(id) else {
+        return;
+    };
+    let owner = entity.owner();
+    let mut store = TiberiumStore::from_amounts(entity.building_art.take_storage_amounts());
+    while let Some(slot) = store.first_non_empty() {
+        let removed = store.remove_amount(store.amount(slot), slot);
+        let amount = as_float(X87::ftol_i32_low_masked(X87::load_f32(removed)));
+        give_tiberium(
+            &*entities, interner, session, houses, owner, amount, slot, rules,
+        );
     }
 }
 

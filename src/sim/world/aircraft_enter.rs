@@ -3,16 +3,20 @@
 //! dock coordinate and the landing step.
 use super::{FrameEffects, Simulation};
 use crate::map::entities::EntityCategory;
-use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::aircraft::aircraft_nearest_friendly_airfield_cell;
+use crate::sim::aircraft::carryall::is_carryall;
 use crate::sim::aircraft::enter_mission::{self, EnterHost, EnterNav};
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::mission::authority::LiveReadyInputProvider;
+use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::{air_movement, ground_pose};
 use crate::sim::radio::{self, RadioMessage, RadioResponse};
 use crate::sim::world::display_layers::DisplayLayer;
+use crate::sim::world::display_registry::entity_display_layer;
 
 /// How far a descending aircraft steps toward its dock per visit, in leptons
 /// along X and along Y (`0x00419F99..0x00419FC4`).
@@ -24,15 +28,13 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: FrameEffects<'_>,
+        effects: &mut FrameEffects<'_>,
     ) -> i32 {
         enter_mission::enter_visit(&mut WorldEnter {
             sim: self,
             id,
             rules,
-            registry,
-            effects,
+            effects: effects.reborrow(),
         })
     }
 }
@@ -42,7 +44,6 @@ struct WorldEnter<'a> {
     sim: &'a mut Simulation,
     id: u64,
     rules: &'a RuleSet,
-    registry: Option<&'a OverlayTypeRegistry>,
     effects: FrameEffects<'a>,
 }
 
@@ -56,7 +57,7 @@ impl WorldEnter<'_> {
     }
 
     fn transmit(&mut self, message: RadioMessage) -> RadioResponse {
-        radio::transmit_to_contact(self.sim, self.id, message, self.rules, self.effects)
+        radio::transmit_to_contact(self.sim, self.id, message, self.rules, &mut self.effects)
     }
 }
 
@@ -119,7 +120,13 @@ impl EnterHost for WorldEnter<'_> {
 
     fn queue(&mut self, mission: MissionType, start: bool) {
         let now = self.sim.session.binary_frame();
-        let _ = self.sim.mission_queue_exact(
+        let _ = mission_queue_exact(
+            &self.sim.substrate.occupancy,
+            &mut self.sim.substrate.entities,
+            &self.sim.interner,
+            &self.sim.houses,
+            self.sim.resolved_terrain.as_ref(),
+            self.sim.session.binary_frame(),
             self.id,
             MissionId::from_known(mission),
             i32::from(start),
@@ -129,7 +136,13 @@ impl EnterHost for WorldEnter<'_> {
     }
 
     fn on_ground_layer(&mut self) -> bool {
-        self.sim.entity_display_layer(self.id, self.rules) == Some(DisplayLayer::GROUND)
+        entity_display_layer(
+            &self.sim.substrate.entities,
+            &self.sim.interner,
+            self.sim.resolved_terrain.as_ref(),
+            self.id,
+            self.rules,
+        ) == Some(DisplayLayer::GROUND)
     }
 
     fn docking(&mut self) -> bool {
@@ -141,18 +154,12 @@ impl EnterHost for WorldEnter<'_> {
             self.sim,
             self.rules,
             self.id,
-            self.effects,
+            &mut self.effects,
         )
     }
 
     fn enter_idle_mode(&mut self) {
-        crate::sim::aircraft::enter_idle_mode_for(
-            self.sim,
-            self.id,
-            self.rules,
-            self.registry,
-            self.effects,
-        );
+        crate::sim::aircraft::enter_idle_mode_for(self.sim, self.id, self.rules, &mut self.effects);
     }
 
     /// Mission+0xBC as `Mission_Enter @ 0x00419C80` reads it (`0x00419DA9`).
@@ -176,7 +183,7 @@ impl EnterHost for WorldEnter<'_> {
     }
 
     fn in_radio_contact(&mut self) -> bool {
-        !self.entity().radio_contacts.is_empty()
+        !self.entity().seldom.radio_contacts.is_empty()
     }
 
     /// A missile's Rocket never Enters: no idle arm picks Enter for an
@@ -192,7 +199,7 @@ impl EnterHost for WorldEnter<'_> {
 
     fn clear_destination(&mut self) {
         self.sim
-            .assign_aircraft_destination(self.id, None, self.rules, self.effects);
+            .assign_aircraft_destination(self.id, None, self.rules, &mut self.effects);
     }
 
     /// `Mission_Enter @ 0x00419C80`'s state-7 step: NavCom `+0x5A4` (`0x00419F35`,
@@ -217,7 +224,9 @@ impl EnterHost for WorldEnter<'_> {
             ),
             None => ground_pose::target_get_coords(
                 crate::sim::combat::TargetKind::from(nav),
-                self.sim,
+                &self.sim.substrate.entities,
+                &self.sim.substrate.voxel_anims,
+                &self.sim.terrain_objects,
                 terrain
                     .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
                     .as_ref(),
@@ -234,8 +243,12 @@ impl EnterHost for WorldEnter<'_> {
             y: here.y.wrapping_add(step(target.y, here.y)),
             z: here.z,
         };
-        self.sim
-            .foot_set_location_marked(self.id, next, self.rules, self.registry, self.effects);
+        self.sim.foot_set_location_marked(
+            self.id,
+            next,
+            self.rules,
+            Some(self.rules.overlay_registry()),
+        );
     }
 
     fn dock_now(&mut self) -> i32 {
@@ -265,16 +278,21 @@ impl EnterHost for WorldEnter<'_> {
     /// loaded Carryall docking with a building whose HELLO refuses the
     /// cargo.
     fn deliver_cargo(&mut self) -> bool {
-        if !self.sim.is_carryall(self.id, self.rules) {
+        if !is_carryall(
+            &self.sim.substrate.entities,
+            &self.sim.interner,
+            self.id,
+            self.rules,
+        ) {
             return false;
         }
-        let contact = self.entity().radio_contacts.slot(0);
+        let contact = self.entity().seldom.radio_contacts.slot(0);
         let Some((cargo, size)) = self
             .sim
             .substrate
             .entities
             .get_mut(self.id)
-            .and_then(|entity| entity.passenger_role.cargo_mut())
+            .and_then(|entity| entity.passenger_role_mut().cargo_mut())
             .and_then(|hold| hold.unload_first())
         else {
             return false;
@@ -288,27 +306,61 @@ impl EnterHost for WorldEnter<'_> {
                 RadioMessage::Hello,
                 radio::RadioPayload::default(),
                 self.rules,
-                self.effects,
+                &mut self.effects,
             ) == RadioResponse::Roger
         });
-        let context = crate::sim::world::UninitContext::new(self.rules, self.registry)
-            .with_effects(self.effects);
+        let context =
+            crate::sim::world::UninitContext::new(self.rules).with_effects(&mut self.effects);
         let _ = self
             .sim
             .add_cargo_passenger_chain(self.id, &[(cargo, size)], context);
         if accepted {
+            foot_mark_remove(
+                self.sim.playfield_bounds(),
+                &mut self.sim.substrate,
+                &self.sim.interner,
+                &mut self.sim.lifecycle_test_events,
+                &mut self.sim.zone_grid,
+                &mut self.sim.path_grid,
+                &self.sim.structure_navigation_cells,
+                &mut self.sim.resolved_terrain,
+                &mut self.sim.overlay_grid,
+                self.id,
+                self.rules,
+                Some(self.rules.overlay_registry()),
+            );
+            self.sim.carryall_unload(
+                self.id,
+                self.rules,
+                Some(self.rules.overlay_registry()),
+                &mut self.effects,
+            );
             self.sim
-                .foot_mark_remove(self.id, self.rules, self.registry, self.effects);
-            self.sim
-                .carryall_unload(self.id, self.rules, self.registry, self.effects);
-            self.sim
-                .foot_mark_put(self.id, self.rules, self.registry, self.effects);
+                .foot_mark_put(self.id, self.rules, Some(self.rules.overlay_registry()));
         } else {
-            let airfield = self
-                .sim
-                .aircraft_nearest_friendly_airfield_cell(self.id, self.rules);
-            self.sim
-                .assign_aircraft_destination(self.id, Some(airfield), self.rules, self.effects);
+            let airfield = aircraft_nearest_friendly_airfield_cell(
+                self.sim.playfield_bounds(),
+                self.sim.playfield_size_height(),
+                &self.sim.substrate.occupancy,
+                &self.sim.substrate.raw_cell_occupation,
+                &self.sim.substrate.entities,
+                &self.sim.interner,
+                &self.sim.terrain_objects,
+                &self.sim.houses,
+                self.sim.zone_grid.as_ref(),
+                self.sim.path_grid.as_deref(),
+                self.sim.resolved_terrain.as_ref(),
+                self.sim.overlay_grid.as_ref(),
+                self.sim.session.binary_frame(),
+                self.id,
+                self.rules,
+            );
+            self.sim.assign_aircraft_destination(
+                self.id,
+                Some(airfield),
+                self.rules,
+                &mut self.effects,
+            );
         }
         self.queue(MissionType::Move, false);
         true

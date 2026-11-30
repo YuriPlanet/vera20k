@@ -4,6 +4,7 @@ use super::*;
 use crate::rules::art_data::ArtRegistry;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::projectile::ProjectileCoord;
+use crate::sim::world::intern_rule_type_ids;
 use crate::util::native_x87::NativeF64Bits;
 
 const VERSES_ZERO: &str = "Verses=0%,0%,0%,0%,0%,0%,0%,0%,0%,0%,0%";
@@ -29,7 +30,6 @@ fn rules_ini(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn rules_ini_full(
     parent: &str,
     child_weapon: &str,
@@ -74,7 +74,6 @@ struct Scene {
     victims: Vec<u64>,
 }
 
-#[allow(clippy::too_many_arguments)]
 fn build_scene(
     ini: &IniFile,
     source_cell: (u16, u16),
@@ -88,7 +87,7 @@ fn build_scene(
     rules.set_weapon_speed_for_test("CHILD_GUN", 50);
     rules.set_weapon_speed_for_test("PARENT_GUN", 40);
     let mut world = crate::sim::arena_fixture::rival_arena(&rules, 31);
-    world.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut world.interner, &rules);
     world.resolve_type_handles(&rules);
     world.session.set_binary_frame_for_test(100);
     let source = world
@@ -1105,7 +1104,9 @@ fn firing_effects_play_the_child_weapon_anim_and_report() {
     );
     assert!(
         scene.world.sound_events().iter().any(|event| match event {
-            crate::sim::world::SimSoundEvent::VocAt { sound_id, .. } => sound_id == "GUNRPT",
+            crate::sim::world::SimSoundEvent::VocAt { sound_id, .. } => {
+                sound_id.name_in(&scene.rules) == "GUNRPT"
+            }
             _ => false,
         }),
         "weapon Report is played"
@@ -1135,7 +1136,9 @@ fn firing_effects_play_the_child_weapon_anim_and_report() {
     detonate(&mut scene);
     assert_eq!(scene.world.anims().count(), 0);
     assert!(!scene.world.sound_events().iter().any(|event| match event {
-        crate::sim::world::SimSoundEvent::VocAt { sound_id, .. } => sound_id == "GUNRPT",
+        crate::sim::world::SimSoundEvent::VocAt { sound_id, .. } => {
+            sound_id.name_in(&scene.rules) == "GUNRPT"
+        }
         _ => false,
     }));
 }
