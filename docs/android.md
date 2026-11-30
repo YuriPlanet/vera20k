@@ -338,8 +338,11 @@ same JNI bridge as a hardware mouse; winit's Android backend would read them as
 plain touches and drop pressure, hover and buttons. In a match, a contact at or
 above `0.25` normalized `AXIS_PRESSURE` becomes a selection drag once it moves
 4 px, a lighter tap clicks on release, and a heavy press held still for the
-touch mapper's 400 ms long press right-clicks to clear the selection. A pen
-side button pans the camera like two fingers.
+touch mapper's 400 ms long press right-clicks to clear the selection. The
+threshold is read as the force builds, not only on the first sample: a Wacom
+Intuos Pro's tip reports 0.02–0.2 on `ACTION_DOWN` and passes 0.25 on the
+following moves, and its drag still starts. A pen side button pans the camera
+like two fingers.
 
 Standard `BUTTON_STYLUS_PRIMARY`/`SECONDARY` bits work as AOSP reports them.
 ColorOS Pencils (OPPO/OnePlus/Realme) report the side key as a wheel pulse from
