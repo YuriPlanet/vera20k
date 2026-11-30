@@ -1677,21 +1677,41 @@ CreateUnit.Owner=special
         // SetAnimOwnerHouseKind's LightConvert gate: MakeInfantry types always
         // remap; CreateUnit types only with CreateUnit.RemapAnim.
         let spawn = |world: &mut Simulation, effect: &ExplosionEffect| {
-            world
-                .spawn_combat_explosion_anim_with_z_adjust(
-                    &rules,
-                    effect.shp_name,
-                    effect.rx,
-                    effect.ry,
-                    effect.sub_x,
-                    effect.sub_y,
-                    effect.z,
-                    effect.world_z,
-                    effect.z_adjust,
-                    effect.owner_house,
-                    false,
-                )
-                .unwrap()
+            crate::sim::anim_class::spawn_combat_explosion_anim_with_z_adjust(
+                world.object_placement_scope_depth(),
+                &mut world.substrate,
+                &mut world.interner,
+                &mut world.terrain_objects,
+                &world.ore_growth_config,
+                &mut world.ore_growth_state,
+                &world.session,
+                &mut world.scenario_rng,
+                &mut world.native_unique_ids,
+                &mut world.lifecycle_test_events,
+                &mut world.sound_events,
+                &mut world.projectiles,
+                &mut world.waves,
+                &world.houses,
+                &world.effect_anims,
+                &mut world.resolved_terrain,
+                &world.shared_cell_dummy,
+                &mut world.overlay_grid,
+                &mut world.smudge_grid,
+                &mut world.dirty_cells,
+                &mut world.alpha_shapes,
+                &rules,
+                effect.shp_name,
+                effect.rx,
+                effect.ry,
+                effect.sub_x,
+                effect.sub_y,
+                effect.z,
+                effect.world_z,
+                effect.z_adjust,
+                effect.owner_house,
+                false,
+            )
+            .unwrap()
         };
         let make_infantry = spawn(&mut world, &effects[0]);
         assert_eq!(

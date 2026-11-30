@@ -133,7 +133,6 @@ impl Simulation {
                     input.rules,
                     input.overlay_registry,
                     player_count,
-                    &mut FrameEffects::default(),
                 )?;
                 // Startup OverlayClass::Mark completes synchronously before native
                 // proceeds to AI credits; the placement refreshed the bridge

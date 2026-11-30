@@ -585,7 +585,26 @@ impl Simulation {
                 .trailer(&head, kind, self.session.binary_frame())
         });
         if let Some((name, position)) = trailer {
-            self.spawn_named_anim(
+            spawn_named_anim(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
                 rules,
                 name,
                 crate::sim::anim_class::AnimWorldCoord {
@@ -720,11 +739,60 @@ impl Simulation {
             .expect("projectile remained present for its Logic slot");
         let terminal = !result.expired.is_empty() || !result.detonations.is_empty();
         if rules.ares() && result.ares_firestormed {
-            self.ares_burn_flying_bullet(id, rules);
+            ares_burn_flying_bullet(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                id,
+                rules,
+            );
         }
         // The rest of a `NUKE` impact precedes the slot's detonations.
         for &impact in result.nuke_impacts() {
-            crate::sim::superweapon::nuke::impact(self, rules, impact);
+            crate::sim::superweapon::nuke::impact(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &mut self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.lighting_sources,
+                &mut self.projectiles,
+                &mut self.waves,
+                &self.houses,
+                &self.effect_anims,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &self.lightning_storm,
+                &self.psychic_dominator,
+                &mut self.alpha_shapes,
+                rules,
+                impact,
+            );
         }
         outcome.bridge_state_changed |= self.commit_logic_projectile_detonations(
             rules,
@@ -967,7 +1035,6 @@ impl Simulation {
                     id,
                     rules,
                     ctx.overlay_registry,
-                    &mut ctx.effects,
                 ) {
                     outcome.frame_error = Some(super::FrameAdvanceError::new(
                         self.session.tick(),
@@ -1040,7 +1107,34 @@ impl Simulation {
             // the link when it has drifted off, then removes a ray left with
             // no link. A quiet unit drains nothing (`world::quiet_units`).
             if !self.quiet(id) {
-                crate::sim::credit_income::drain_unit_ai_step(self, id, rules);
+                crate::sim::credit_income::drain_unit_ai_step(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.building_upgrade_art_names,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.fog,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &self.houses,
+                    &mut self.expiry_listeners,
+                    &mut self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    &mut self.overlay_grid,
+                    &mut self.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.power_states,
+                    &mut self.alpha_shapes,
+                    id,
+                    rules,
+                );
             }
         }
         let Some((entity, quiet)) = self.substrate.entities.get_and_quiet(id) else {
@@ -1222,7 +1316,33 @@ fn techno_ai_shell(
     // `0x0043FE56`, whose early block consumes it. Only a structure writes it.
     let mut turret_rotate_sample = false;
     if category == EntityCategory::Structure {
-        sim.update_building_damage_fire(id, rules);
+        update_building_damage_fire(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            id,
+            rules,
+        );
         turret_rotate_sample = sample_building_turret_rotation(
             &sim.substrate.entities,
             &sim.interner,
@@ -1373,9 +1493,88 @@ fn techno_ai_shell(
             );
             // UpdateAnimation's depot raise (`0x00450A86..0x00450B34`) runs
             // just before its InfantryAbsorb block (`0x00450B34`).
-            sim.update_depot_raise_anim(id, rules);
-            sim.update_building_absorb_anim(id, rules);
-            sim.update_building_storage_anims(id, rules);
+            update_depot_raise_anim(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &mut sim.alpha_shapes,
+                id,
+                rules,
+            );
+            update_building_absorb_anim(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &mut sim.alpha_shapes,
+                id,
+                rules,
+            );
+            update_building_storage_anims(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &sim.houses,
+                &mut sim.expiry_listeners,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &mut sim.alpha_shapes,
+                id,
+                rules,
+            );
             // UpdateAnimation's slot-anim light (`0x00450A47..0x00450A77`).
             sim.substrate
                 .relight_building_anims(id, sim.session.binary_frame());
@@ -1464,7 +1663,33 @@ fn techno_ai_shell(
                 .get(id)
                 .is_some_and(|entity| entity.health.current() == 0)
             {
-                sim.clear_building_damage_fire_slots(id, rules);
+                clear_building_damage_fire_slots(
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &sim.building_upgrade_art_names,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.fog,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &mut sim.expiry_listeners,
+                    &mut sim.resolved_terrain,
+                    &sim.shared_cell_dummy,
+                    &mut sim.overlay_grid,
+                    &mut sim.smudge_grid,
+                    &mut sim.dirty_cells,
+                    &sim.power_states,
+                    &mut sim.alpha_shapes,
+                    id,
+                    rules,
+                );
                 let ready = sim.substrate.entities.get(id).is_some_and(|entity| {
                     entity
                         .building
@@ -1673,6 +1898,13 @@ use super::bridge_test_evidence;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::anim_absolute_coord;
+use crate::sim::anim_class::clear_building_damage_fire_slots;
+use crate::sim::anim_class::spawn_named_anim;
+use crate::sim::anim_class::update_building_damage_fire;
+use crate::sim::ares_firestorm::ares_burn_flying_bullet;
+use crate::sim::building_art::update_building_absorb_anim;
+use crate::sim::building_art::update_building_storage_anims;
+use crate::sim::building_art::update_depot_raise_anim;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::projectiles::module_flight_active;
 use crate::sim::house_diplomacy::HouseAlliances;

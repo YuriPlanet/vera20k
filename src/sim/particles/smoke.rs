@@ -116,7 +116,17 @@ pub(super) fn tick_system(sim: &mut Simulation, rules: &RuleSet, id: u64) {
             for sign in [1i32, -1] {
                 let coords =
                     offset_coords(p.coords, dx.wrapping_mul(sign), dy.wrapping_mul(sign), 0);
-                let mut child = Particle::new(next, coords, IVec3::ZERO, rules, sim);
+                let mut child = Particle::new(
+                    next,
+                    coords,
+                    IVec3::ZERO,
+                    rules,
+                    &mut sim.substrate,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    sim.resolved_terrain.as_ref(),
+                    &mut sim.alpha_shapes,
+                );
                 //62EF3B/62EFA0..62F003: constructor draw then one fade draw.
                 child.velocity = p.velocity;
                 child.translucency =
@@ -184,7 +194,17 @@ pub(super) fn tick_system(sim: &mut Simulation, rules: &RuleSet, id: u64) {
             .next_raw_modulo_signed(radius as u32);
         if let Some(holds) = pst.holds_what {
             let coords = offset_coords(coords, dx, dy, 10);
-            let mut p = Particle::new(holds, coords, target_coords, rules, sim);
+            let mut p = Particle::new(
+                holds,
+                coords,
+                target_coords,
+                rules,
+                &mut sim.substrate,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                sim.resolved_terrain.as_ref(),
+                &mut sim.alpha_shapes,
+            );
             if X87::compare(
                 X87::load_f32(timer),
                 X87::load_f32(pst.spawn_translucency_cutoff),

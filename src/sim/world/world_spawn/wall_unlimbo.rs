@@ -206,7 +206,6 @@ impl Simulation {
                 rules,
                 registry,
                 crate::sim::overlay_mark_host::OverlayRecalc::Immediate,
-                effects.reborrow(),
             ),
             &request,
         ) {

@@ -23,6 +23,7 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::building_art::clear_all_building_anim_slots;
 use crate::sim::combat::destruction_effects::DeathAnimSpawn;
+use crate::sim::combat::destruction_effects::admit_death_anim;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
 use crate::sim::occupancy::CellObjectMember;
@@ -142,7 +143,27 @@ impl Simulation {
         }
         if let Some(anim) = switch.anim.as_deref() {
             let type_id = self.interner.intern(anim);
-            let _ = self.admit_death_anim(
+            let _ = admit_death_anim(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.houses,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
                 rules,
                 type_id,
                 DeathAnimSpawn::at(

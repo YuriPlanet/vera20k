@@ -44,6 +44,7 @@ use crate::sim::world::Simulation;
 use crate::sim::world::damage_consequences::DamageCommitReceipt;
 use crate::sim::world::effective_shared_cell_dummy;
 use crate::sim::world::infantry_can_enter;
+use crate::sim::world::leave_dead_body;
 use crate::sim::world::object_ai_post_movement_promote_one;
 
 pub(crate) const DO_READY: i32 = 0;
@@ -722,7 +723,30 @@ impl Simulation {
                     false
                 }
                 11..=15 => {
-                    self.leave_dead_body(id, rules);
+                    leave_dead_body(
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &mut self.terrain_objects,
+                        &self.ore_growth_config,
+                        &mut self.ore_growth_state,
+                        &self.session,
+                        &mut self.scenario_rng,
+                        &mut self.native_unique_ids,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &mut self.projectiles,
+                        &mut self.waves,
+                        &mut self.houses,
+                        &mut self.resolved_terrain,
+                        &self.shared_cell_dummy,
+                        &mut self.overlay_grid,
+                        &mut self.smudge_grid,
+                        &mut self.dirty_cells,
+                        &mut self.alpha_shapes,
+                        id,
+                        rules,
+                    );
                     self.uninit_with_context(
                         id,
                         crate::sim::world::UninitContext::new(rules).with_effects(effects),

@@ -11,15 +11,35 @@ use super::{
     range_modifier_source, range_with_attach_effects, scale_i32,
 };
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
+use crate::sim::anim_class::destroy_anim_with_context;
+use crate::sim::anim_class::spawn_anim_at_world;
 #[cfg(feature = "phobos")]
 use crate::sim::attach_effect::combat::attach_effect_weapon_detonation;
+use crate::sim::building_upgrades::BuildingUpgradeArtNames;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::power_system::PowerStates;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::ExpiryListeners;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
+use crate::sim::world::gated::LifecycleTestEvents;
 
 /// The per-frame target facts `AttachEffectClass::ShouldBeDiscardedNow`
 /// reads.
@@ -628,7 +648,33 @@ impl Simulation {
                 continue;
             };
             if let Some(anim) = list.instances[index].anim.take() {
-                self.destroy_anim_with_context(anim, rules);
+                destroy_anim_with_context(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.building_upgrade_art_names,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.fog,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.expiry_listeners,
+                    &mut self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    &mut self.overlay_grid,
+                    &mut self.smudge_grid,
+                    &mut self.dirty_cells,
+                    &self.power_states,
+                    &mut self.alpha_shapes,
+                    anim,
+                    rules,
+                );
             }
             if list.instances[index].reset_if_recreatable() {
                 index += 1;
@@ -886,13 +932,65 @@ impl Simulation {
                 list.instances[index].clear_discarded();
                 if list.instances[index].reset_if_recreatable() {
                     if let Some(anim) = list.instances[index].anim.take() {
-                        self.destroy_anim_with_context(anim, rules);
+                        destroy_anim_with_context(
+                            self.object_placement_scope_depth(),
+                            &mut self.substrate,
+                            &mut self.interner,
+                            &self.building_upgrade_art_names,
+                            &mut self.terrain_objects,
+                            &self.ore_growth_config,
+                            &mut self.ore_growth_state,
+                            &self.session,
+                            &mut self.scenario_rng,
+                            &mut self.native_unique_ids,
+                            &mut self.fog,
+                            &mut self.lifecycle_test_events,
+                            &mut self.sound_events,
+                            &mut self.projectiles,
+                            &mut self.waves,
+                            &mut self.expiry_listeners,
+                            &mut self.resolved_terrain,
+                            &self.shared_cell_dummy,
+                            &mut self.overlay_grid,
+                            &mut self.smudge_grid,
+                            &mut self.dirty_cells,
+                            &self.power_states,
+                            &mut self.alpha_shapes,
+                            anim,
+                            rules,
+                        );
                     }
                     continue;
                 }
             }
             if let Some(anim) = list.instances[index].anim.take() {
-                self.destroy_anim_with_context(anim, rules);
+                destroy_anim_with_context(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.building_upgrade_art_names,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.fog,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.expiry_listeners,
+                    &mut self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    &mut self.overlay_grid,
+                    &mut self.smudge_grid,
+                    &mut self.dirty_cells,
+                    &self.power_states,
+                    &mut self.alpha_shapes,
+                    anim,
+                    rules,
+                );
             }
             list.instances.remove(index);
             records.remove(index);
@@ -971,7 +1069,30 @@ impl Simulation {
             } else {
                 owner_house
             };
-            self.maintain_phobos_attach_effect_anim(
+            maintain_phobos_attach_effect_anim(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.building_upgrade_art_names,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.expiry_listeners,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &self.power_states,
+                &mut self.alpha_shapes,
                 &mut list.instances[instance_index],
                 desired,
                 AttachEffectAnimTarget {
@@ -1014,72 +1135,143 @@ impl Simulation {
             );
         }
     }
+}
 
-    /// `CreateAnim` / `KillAnim`: keep exactly `desired` alive on the effect.
-    /// Phobos creates the animation at the owner's location, attaches it with
-    /// `SetOwnerObject`, and holds its loops; a changed cumulative type is
-    /// rebuilt here because `AnimExt::ChangeAnimType` has no VERA owner yet.
-    fn maintain_phobos_attach_effect_anim(
-        &mut self,
-        instance: &mut AttachEffectInstance,
-        desired: Option<&str>,
-        target: AttachEffectAnimTarget,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) {
-        let AttachEffectAnimTarget {
-            owner,
-            house,
+#[cfg(feature = "phobos")]
+/// `CreateAnim` / `KillAnim`: keep exactly `desired` alive on the effect.
+/// Phobos creates the animation at the owner's location, attaches it with
+/// `SetOwnerObject`, and holds its loops; a changed cumulative type is
+/// rebuilt here because `AnimExt::ChangeAnimType` has no VERA owner yet.
+fn maintain_phobos_attach_effect_anim(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    building_upgrade_art_names: &BuildingUpgradeArtNames,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    fog: &mut FogState,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    power_states: &PowerStates,
+    alpha_shapes: &mut AlphaShapes,
+    instance: &mut AttachEffectInstance,
+    desired: Option<&str>,
+    target: AttachEffectAnimTarget,
+    rules: &crate::rules::ruleset::RuleSet,
+) {
+    let AttachEffectAnimTarget {
+        owner,
+        house,
+        world,
+        paused,
+    } = target;
+    if let Some(anim) = instance.anim {
+        let keeps = desired.is_some_and(|name| {
+            substrate
+                .anims
+                .get(anim)
+                .is_some_and(|live| interner.resolve(live.type_id()).eq_ignore_ascii_case(name))
+        });
+        if !keeps {
+            destroy_anim_with_context(
+                object_placement_scope_depth,
+                substrate,
+                interner,
+                building_upgrade_art_names,
+                terrain_objects,
+                ore_growth_config,
+                ore_growth_state,
+                session,
+                rng,
+                native_unique_ids_slot,
+                fog,
+                lifecycle_test_events,
+                sounds,
+                projectiles,
+                waves,
+                expiry_listeners,
+                resolved_terrain,
+                shared_cell_dummy,
+                overlay_grid,
+                smudge_grid_slot,
+                dirty_cells,
+                power_states,
+                alpha_shapes,
+                anim,
+                rules,
+            );
+            instance.anim = None;
+        }
+    }
+    if instance.anim.is_none()
+        && let Some(name) = desired
+    {
+        let (rx, ry, sub_x, sub_y, z) = world.to_cell_sub_z();
+        let type_name = interner.intern(name);
+        let descriptor = crate::sim::components::AnimClassSpawnDescriptor {
+            draw_flags: 0x600,
+            owner: Some(owner),
+            ..crate::sim::components::AnimClassSpawnDescriptor::new(
+                type_name, rx, ry, sub_x, sub_y, z,
+            )
+        };
+        match spawn_anim_at_world(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            alpha_shapes,
+            rules,
+            descriptor,
             world,
-            paused,
-        } = target;
-        if let Some(anim) = instance.anim {
-            let keeps = desired.is_some_and(|name| {
-                self.substrate.anims.get(anim).is_some_and(|live| {
-                    self.interner
-                        .resolve(live.type_id())
-                        .eq_ignore_ascii_case(name)
-                })
-            });
-            if !keeps {
-                self.destroy_anim_with_context(anim, rules);
-                instance.anim = None;
+        ) {
+            Ok(anim) => {
+                substrate
+                    .anims
+                    .get_mut(anim)
+                    .expect("the new effect animation")
+                    .hold_loops();
+                substrate.set_anim_owner_house(anim, house);
+                instance.anim = Some(anim);
             }
+            Err(error) => log::debug!(
+                "attach effect animation [{name}] on {owner} did not construct: {error}"
+            ),
         }
-        if instance.anim.is_none()
-            && let Some(name) = desired
-        {
-            let (rx, ry, sub_x, sub_y, z) = world.to_cell_sub_z();
-            let type_name = self.interner.intern(name);
-            let descriptor = crate::sim::components::AnimClassSpawnDescriptor {
-                draw_flags: 0x600,
-                owner: Some(owner),
-                ..crate::sim::components::AnimClassSpawnDescriptor::new(
-                    type_name, rx, ry, sub_x, sub_y, z,
-                )
-            };
-            match self.spawn_anim_at_world(rules, descriptor, world) {
-                Ok(anim) => {
-                    self.substrate
-                        .anims
-                        .get_mut(anim)
-                        .expect("the new effect animation")
-                        .hold_loops();
-                    self.substrate.set_anim_owner_house(anim, house);
-                    instance.anim = Some(anim);
-                }
-                Err(error) => log::debug!(
-                    "attach effect animation [{name}] on {owner} did not construct: {error}"
-                ),
-            }
-        }
-        if let Some(anim) = instance.anim
-            && let Some(live) = self.substrate.anims.get_mut(anim)
-        {
-            if paused {
-                live.pause();
-            } else {
-                live.resume();
-            }
+    }
+    if let Some(anim) = instance.anim
+        && let Some(live) = substrate.anims.get_mut(anim)
+    {
+        if paused {
+            live.pause();
+        } else {
+            live.resume();
         }
     }
 }

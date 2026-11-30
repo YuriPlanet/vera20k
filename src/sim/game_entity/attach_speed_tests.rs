@@ -2,6 +2,9 @@
 //! attachment/crate/getter owners; a separate bounded Drive integration.
 use super::*;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+use crate::sim::game_entity::attach_effect::receiver::apply_ares_attach_effect_detonation;
+use crate::sim::game_entity::attach_effect::receiver::limbo_ares_attach_effects;
+use crate::sim::game_entity::attach_effect::receiver::update_ares_attach_effects;
 use crate::sim::game_entity::attach_effect::receiver::validate_attached_stats_after_restore;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::movement::current_speed_for_test;
@@ -52,7 +55,31 @@ fn hit(sim: &mut Simulation, rules: &RuleSet, target: u64, source: u64, wh: &str
         &sim.entities().get(target).unwrap().position,
     );
     let house = sim.entities().get(source).unwrap().owner();
-    sim.apply_ares_attach_effect_detonation(
+    apply_ares_attach_effect_detonation(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
         ProjectileCoord::new(coord.x, coord.y, coord.z),
         Some(house),
         rules.warhead(wh).unwrap(),
@@ -105,7 +132,33 @@ fn attached_speed_native_histories_include_crates_refresh_expiry_and_discard() {
                     hit(&mut sim, &rules, target, source, "SLOW");
                 }
                 "neutral_hit" => hit(&mut sim, &rules, target, source, "NEUTRAL"),
-                "tick_1" => sim.update_ares_attach_effects(target, &rules),
+                "tick_1" => update_ares_attach_effects(
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &sim.building_upgrade_art_names,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.fog,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &mut sim.expiry_listeners,
+                    &mut sim.resolved_terrain,
+                    &sim.shared_cell_dummy,
+                    &mut sim.overlay_grid,
+                    &mut sim.smudge_grid,
+                    &mut sim.dirty_cells,
+                    &sim.power_states,
+                    &mut sim.alpha_shapes,
+                    target,
+                    &rules,
+                ),
                 "sixty_visits_expire"
                 | "five_visits_neutral_expired"
                 | "sixty_total_visits_all_expired" => {
@@ -115,7 +168,33 @@ fn attached_speed_native_histories_include_crates_refresh_expiry_and_discard() {
                         _ => 55,
                     };
                     for _ in 0..count {
-                        sim.update_ares_attach_effects(target, &rules);
+                        update_ares_attach_effects(
+                            sim.object_placement_scope_depth(),
+                            &mut sim.substrate,
+                            &mut sim.interner,
+                            &sim.building_upgrade_art_names,
+                            &mut sim.terrain_objects,
+                            &sim.ore_growth_config,
+                            &mut sim.ore_growth_state,
+                            &sim.session,
+                            &mut sim.scenario_rng,
+                            &mut sim.native_unique_ids,
+                            &mut sim.fog,
+                            &mut sim.lifecycle_test_events,
+                            &mut sim.sound_events,
+                            &mut sim.projectiles,
+                            &mut sim.waves,
+                            &mut sim.expiry_listeners,
+                            &mut sim.resolved_terrain,
+                            &sim.shared_cell_dummy,
+                            &mut sim.overlay_grid,
+                            &mut sim.smudge_grid,
+                            &mut sim.dirty_cells,
+                            &sim.power_states,
+                            &mut sim.alpha_shapes,
+                            target,
+                            &rules,
+                        );
                     }
                 }
                 "speed_crate_before_hit"
@@ -167,7 +246,33 @@ fn attached_speed_native_histories_include_crates_refresh_expiry_and_discard() {
                         "the native accepted/rejected recipient continuation agrees"
                     );
                 }
-                "discard_on_entry_and_aggregate" => sim.limbo_ares_attach_effects(target, &rules),
+                "discard_on_entry_and_aggregate" => limbo_ares_attach_effects(
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &sim.building_upgrade_art_names,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.fog,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &mut sim.expiry_listeners,
+                    &mut sim.resolved_terrain,
+                    &sim.shared_cell_dummy,
+                    &mut sim.overlay_grid,
+                    &mut sim.smudge_grid,
+                    &mut sim.dirty_cells,
+                    &sim.power_states,
+                    &mut sim.alpha_shapes,
+                    target,
+                    &rules,
+                ),
                 action => panic!("unknown native speed action {action}"),
             }
             let victim = sim.entities().get(target).unwrap();

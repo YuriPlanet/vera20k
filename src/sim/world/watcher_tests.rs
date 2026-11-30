@@ -137,11 +137,8 @@ fn following_another_player_moves_only_this_games_view() {
 fn the_observers_sidebar_keeps_the_followed_house() {
     let (mut sim, ann, _, _) = watched_world(ScenarioGameMode::Wol, true);
     let shared = sim.state_hash();
-    assert!(observe(&mut sim.session, &sim.frame_continuation));
-    assert!(
-        !observe(&mut sim.session, &sim.frame_continuation),
-        "it shows it already"
-    );
+    assert!(sim.observe());
+    assert!(!sim.observe(), "it shows it already");
     assert_eq!(sim.session.current_house(), Some(ann));
     assert!(sim.session.watcher_observes() && !sim.session.is_observer_house(ann));
     assert_eq!(sim.state_hash(), shared);

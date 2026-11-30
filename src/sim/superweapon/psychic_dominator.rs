@@ -48,6 +48,8 @@
 //!   (`0x0053B186`); VERA walks only the centre cell. No retail data sets
 //!   one.
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimId;
@@ -55,20 +57,33 @@ use crate::sim::anim_class::AnimStore;
 use crate::sim::anim_class::anim_stage_and_frames;
 use crate::sim::capture_manager::can_be_perma_mind_controlled;
 use crate::sim::cell_kernel::nearest_cell_object;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::light_sources::LightingSources;
 use crate::sim::light_sources::publish_relight_profile;
 use crate::sim::light_sources::update_lighting;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::CellObjectMember;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::radar::{RadarEventRequest, RadarEventType};
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::superweapon::lightning_storm::LightningStorm;
 use crate::sim::superweapon::targeting::ares_house_relation;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::next_cell_object;
 use crate::sim::world::{SimSoundEvent, Simulation};
 use crate::util::native_x87::{NativeF64Bits, X87Chop53, X87Ordering};
@@ -194,22 +209,70 @@ pub(crate) fn tints_scenario(
 /// for the local player, the dropped selection and queued
 /// `EVA_PsychicDominatorReady` (`0x006CCE41..0x006CCE52`).
 pub(super) fn launch(
-    sim: &mut Simulation,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &mut ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    super_weapons: &SuperWeapons,
+    lightning_storm: &LightningStorm,
+    psychic_dominator: &mut crate::sim::superweapon::psychic_dominator::PsychicDominatorState,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     owner: InternedId,
     sw_type: InternedId,
     (rx, ry): (u16, u16),
 ) -> bool {
-    if !super::is_charged(&sim.super_weapons, owner, sw_type) {
+    if !super::is_charged(super_weapons, owner, sw_type) {
         return false;
     }
-    sim.sound_events.emit(SimSoundEvent::RadarEvent {
+    sounds.emit(SimSoundEvent::RadarEvent {
         radar: RadarEventRequest::new(RadarEventType::ImpactSilent, rx, ry),
     });
-    start(sim, rules, owner, (rx as i16, ry as i16));
+    start(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        lighting_sources,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        lightning_storm,
+        psychic_dominator,
+        alpha_shapes,
+        rules,
+        owner,
+        (rx as i16, ry as i16),
+    );
     // `0x006CCDFF..0x006CCE28`: the cell's GetCoords (`0x00486840`), no deck.
-    let ground = crate::sim::projectile::cell_ground_coord(sim.resolved_terrain.as_ref(), rx, ry);
-    sim.sound_events.emit(SimSoundEvent::SuperWeaponLaunched {
+    let ground = crate::sim::projectile::cell_ground_coord(resolved_terrain.as_ref(), rx, ry);
+    sounds.emit(SimSoundEvent::SuperWeaponLaunched {
         owner,
         sw_type,
         world: ground.into(),
@@ -223,38 +286,82 @@ pub(super) fn launch(
 /// row and becomes the followed anim, the status becomes 1, the ambient fade
 /// timer restarts for one frame and UpdateLighting runs. Nothing tests a
 /// Dominator already running.
-fn start(sim: &mut Simulation, rules: &RuleSet, owner: InternedId, cell: (i16, i16)) {
+fn start(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &mut ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    lightning_storm: &LightningStorm,
+    psychic_dominator: &mut crate::sim::superweapon::psychic_dominator::PsychicDominatorState,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    owner: InternedId,
+    cell: (i16, i16),
+) {
     let general = &rules.general;
     if general.dominator_first_anim.trim().is_empty()
         || general.dominator_second_anim.trim().is_empty()
     {
         return;
     }
-    sim.psychic_dominator.owner = Some(owner);
-    sim.psychic_dominator.cell = cell;
+    psychic_dominator.owner = Some(owner);
+    psychic_dominator.cell = cell;
     let crate::sim::projectile::ProjectileCoord { x, y, z } =
         crate::sim::projectile::cell_ground_coord(
-            sim.resolved_terrain.as_ref(),
+            resolved_terrain.as_ref(),
             cell.0 as u16,
             cell.1 as u16,
         );
     let anim = super::spawn_super_anim(
-        sim,
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        &*session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
         rules,
         &general.dominator_first_anim,
         [x, y, z.wrapping_add(FIRST_ANIM_LIFT)],
     );
-    sim.psychic_dominator.anim = anim;
-    sim.psychic_dominator.status = Status::Started;
-    let frame = sim.session.binary_frame() as i32;
-    sim.session
+    psychic_dominator.anim = anim;
+    psychic_dominator.status = Status::Started;
+    let frame = session.binary_frame() as i32;
+    session
         .lighting_mut()
         .restart_transition_timer(frame, START_FADE_FRAMES);
     update_lighting(
-        &mut sim.session,
-        &mut sim.lighting_sources,
-        &sim.lightning_storm,
-        &sim.psychic_dominator,
+        &mut *session,
+        &mut *lighting_sources,
+        lightning_storm,
+        &*psychic_dominator,
     );
 }
 
@@ -404,8 +511,30 @@ fn mind_control_area(
     );
     let coords = [ground.x, ground.y, ground.z];
     sim.add_dominator_ion_blast(coords);
-    sim.psychic_dominator.anim =
-        super::spawn_super_anim(sim, rules, &general.dominator_second_anim, coords);
+    sim.psychic_dominator.anim = super::spawn_super_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        rules,
+        &general.dominator_second_anim,
+        coords,
+    );
 
     let mut bridge_changed = false;
     if let Some(warhead) = rules.warhead(&general.dominator_warhead) {
@@ -680,7 +809,32 @@ fn ares_process(
                 Some(anim) => anim.clone(),
                 None => Some(general.dominator_first_anim.clone()),
             }
-            .and_then(|name| super::spawn_super_anim(sim, rules, &name, coords));
+            .and_then(|name| {
+                super::spawn_super_anim(
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &mut sim.resolved_terrain,
+                    &sim.shared_cell_dummy,
+                    &mut sim.overlay_grid,
+                    &mut sim.smudge_grid,
+                    &mut sim.dirty_cells,
+                    &mut sim.alpha_shapes,
+                    rules,
+                    &name,
+                    coords,
+                )
+            });
             sim.psychic_dominator.anim = anim;
             let sound = match &sw.presentation.activation_sound {
                 Some(sound) => sound.as_deref(),
@@ -852,7 +1006,30 @@ fn ares_fire(
             coords[1],
             coords[2].wrapping_add(dominator.second_anim_height),
         ];
-        sim.psychic_dominator.anim = super::spawn_super_anim(sim, rules, second, at);
+        sim.psychic_dominator.anim = super::spawn_super_anim(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            rules,
+            second,
+            at,
+        );
     }
     let mut bridge_changed = false;
     let damage = launch.damage().unwrap_or(general.dominator_damage);

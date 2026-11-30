@@ -201,7 +201,35 @@ pub(crate) fn update_bunker(
         // State 4 (0x0045923F..0x00459300): wall slots 10 and 11.
         BunkerState::TurnSouth => {
             if !is_turning(&sim.substrate.entities, sim.session.binary_frame(), unit_id) {
-                bunker_link::emit_bunker_wall_anim(sim, building_id, true, rules);
+                bunker_link::emit_bunker_wall_anim(
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &sim.building_upgrade_art_names,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.fog,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &mut sim.bunker_wall_events,
+                    &mut sim.expiry_listeners,
+                    &mut sim.resolved_terrain,
+                    &sim.shared_cell_dummy,
+                    &mut sim.overlay_grid,
+                    &mut sim.smudge_grid,
+                    &mut sim.dirty_cells,
+                    &sim.power_states,
+                    &mut sim.alpha_shapes,
+                    building_id,
+                    true,
+                    rules,
+                );
                 set_state(&mut sim.substrate, building_id, BunkerState::WallsUp);
             }
         }

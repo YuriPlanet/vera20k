@@ -3,17 +3,31 @@
 //! input, and the fatal lifecycle stages the world runs around them.
 
 use super::*;
+use crate::map::resolved_terrain::SharedCellDummy;
+use crate::sim::anim_class::EffectAnims;
+use crate::sim::combat::destruction_effects::emit_debris_anim;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::movement::navcom::navigation_target_coordinate;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::dispatch_unit_lost_events;
 use crate::sim::world::emit_debris_voxel;
+use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::gated::ReceiverFixture;
 use crate::sim::world::house_is_human_player;
 
 /// The `Death_Announcement` (`+0x3B8`) input for one death site.
@@ -366,7 +380,28 @@ pub enum FatalLifecycleStage {
 /// `MaxDebris=`, 83 author 0); the 17 `[VehicleTypes]` spelling `Maxdebris=`
 /// (the Rhino among them) take the constructor default 0 and throw nothing.
 pub(super) fn throw_debris_for_death(
-    world: &mut Simulation,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut crate::sim::intern::StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    receiver_fixture: &ReceiverFixture,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &mut Houses,
+    effect_anims: &EffectAnims,
+    resolved_terrain: &mut Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
     object_type: &ObjectType,
     rules: &RuleSet,
     owner: InternedId,
@@ -396,7 +431,28 @@ pub(super) fn throw_debris_for_death(
         z: origin.z.wrapping_add(0x14),
     };
     let mut host = DeathDebrisWorldHost {
-        world,
+        object_placement_scope_depth,
+        substrate: &mut *substrate,
+        interner: &mut *interner,
+        terrain_objects: &mut *terrain_objects,
+        ore_growth_config,
+        ore_growth_state: &mut *ore_growth_state,
+        session,
+        rng: &mut *rng,
+        native_unique_ids_slot: &mut *native_unique_ids_slot,
+        lifecycle_test_events: &mut *lifecycle_test_events,
+        receiver_fixture,
+        sounds: &mut *sounds,
+        projectiles: &mut *projectiles,
+        waves: &mut *waves,
+        houses: &mut *houses,
+        effect_anims,
+        resolved_terrain: &mut *resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid: &mut *overlay_grid,
+        smudge_grid_slot: &mut *smudge_grid_slot,
+        dirty_cells: &mut *dirty_cells,
+        alpha_shapes: &mut *alpha_shapes,
         object_type,
         rules,
         anim_coord,
@@ -414,7 +470,28 @@ pub(super) fn throw_debris_for_death(
 /// Live constructor adapter for the single debris-loop port. Numeric fixtures
 /// collect the same port's results; production admits each piece at its call.
 struct DeathDebrisWorldHost<'w, 'r> {
-    world: &'w mut Simulation,
+    object_placement_scope_depth: u32,
+    substrate: &'w mut ObjectSubstrate,
+    interner: &'w mut crate::sim::intern::StringInterner,
+    terrain_objects: &'w mut TerrainObjectStore,
+    ore_growth_config: &'w OreGrowthConfig,
+    ore_growth_state: &'w mut OreGrowthState,
+    session: &'w ScenarioSession,
+    rng: &'w mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &'w mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &'w mut LifecycleTestEvents,
+    receiver_fixture: &'w ReceiverFixture,
+    sounds: &'w mut FrameChannel<SimSoundEvent>,
+    projectiles: &'w mut ProjectileStore,
+    waves: &'w mut WaveStore,
+    houses: &'w mut Houses,
+    effect_anims: &'w EffectAnims,
+    resolved_terrain: &'w mut Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    shared_cell_dummy: &'w SharedCellDummy,
+    overlay_grid: &'w mut Option<OverlayGrid>,
+    smudge_grid_slot: &'w mut Option<SmudgeGrid>,
+    dirty_cells: &'w mut DirtyCells,
+    alpha_shapes: &'w mut AlphaShapes,
     object_type: &'r ObjectType,
     rules: &'r RuleSet,
     anim_coord: crate::sim::anim_class::AnimWorldCoord,
@@ -440,7 +517,7 @@ impl<'r> DeathDebrisWorldHost<'_, 'r> {
 
 impl crate::sim::voxel_anim::ShpDebrisHost for DeathDebrisWorldHost<'_, '_> {
     fn rng(&mut self) -> &mut SimRng {
-        &mut self.world.scenario_rng
+        &mut *self.rng
     }
 
     fn construct_anim(
@@ -449,8 +526,34 @@ impl crate::sim::voxel_anim::ShpDebrisHost for DeathDebrisWorldHost<'_, '_> {
         index: usize,
     ) -> Result<(), crate::util::native_x87::NativeX87Error> {
         let name = self.debris_name(source, index);
-        self.world
-            .emit_debris_anim(self.rules, name, self.anim_coord, self.explosion_effects)
+        emit_debris_anim(
+            self.object_placement_scope_depth,
+            &mut *self.substrate,
+            &mut *self.interner,
+            &mut *self.terrain_objects,
+            self.ore_growth_config,
+            &mut *self.ore_growth_state,
+            self.session,
+            &mut *self.rng,
+            &mut *self.native_unique_ids_slot,
+            &mut *self.lifecycle_test_events,
+            self.receiver_fixture,
+            &mut *self.sounds,
+            &mut *self.projectiles,
+            &mut *self.waves,
+            &mut *self.houses,
+            self.effect_anims,
+            &mut *self.resolved_terrain,
+            self.shared_cell_dummy,
+            &mut *self.overlay_grid,
+            &mut *self.smudge_grid_slot,
+            &mut *self.dirty_cells,
+            &mut *self.alpha_shapes,
+            self.rules,
+            name,
+            self.anim_coord,
+            self.explosion_effects,
+        )
     }
 }
 
@@ -465,19 +568,19 @@ impl crate::sim::voxel_anim::VoxelDebrisHost for DeathDebrisWorldHost<'_, '_> {
         owner_house: Option<InternedId>,
         origin: glam::IVec3,
     ) -> Result<(), crate::util::native_x87::NativeX87Error> {
-        let admit_inline = world_receiver::callbacks_enabled(&self.world.receiver_fixture);
+        let admit_inline = world_receiver::callbacks_enabled(self.receiver_fixture);
         emit_debris_voxel(
-            &mut self.world.substrate,
-            &self.world.interner,
-            &mut self.world.terrain_objects,
-            &mut self.world.scenario_rng,
-            &mut self.world.native_unique_ids,
-            &mut self.world.lifecycle_test_events,
-            &mut self.world.projectiles,
-            &mut self.world.waves,
-            &self.world.resolved_terrain,
-            self.world.smudge_grid.as_ref(),
-            &mut self.world.alpha_shapes,
+            &mut *self.substrate,
+            &*self.interner,
+            &mut *self.terrain_objects,
+            &mut *self.rng,
+            &mut *self.native_unique_ids_slot,
+            &mut *self.lifecycle_test_events,
+            &mut *self.projectiles,
+            &mut *self.waves,
+            &*self.resolved_terrain,
+            self.smudge_grid_slot.as_ref(),
+            &mut *self.alpha_shapes,
             type_id,
             self.rules.voxel_anim_type(type_id),
             owner_house,

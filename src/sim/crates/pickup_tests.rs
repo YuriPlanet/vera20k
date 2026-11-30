@@ -400,15 +400,8 @@ fn solo_money_pays_saved_current_house_for_foreign_controlled_collector() {
         &IniFile::from_str("[Basic]\nPlayer=Americans\n"),
     );
     assert!(
-        super::super::place_crate(
-            &mut sim,
-            &rules,
-            rules.overlay_registry(),
-            CELL,
-            Some(0),
-            &mut FrameEffects::default(),
-        )
-        .unwrap()
+        super::super::place_crate(&mut sim, &rules, rules.overlay_registry(), CELL, Some(0))
+            .unwrap()
     );
     let actor = sim
         .spawn_object("MTNK", "Russians", 9, 10, 0, &rules)
@@ -1640,7 +1633,25 @@ fn retained_powerup_ordinal_keeps_a_late_duplicate_anim_constructor() {
     let mut sim = sim_with_grid(31);
     let rng = sim.scenario_rng.native_state_hex();
     assert!(spawn_pickup_anim(
-        &mut sim,
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
         &rules,
         POWERUP_MONEY,
         CELL,
@@ -1724,15 +1735,8 @@ fn retail_cash_pickup_does_not_rebind_a_failed_animation_until_reread() {
             .unwrap();
         let owner = sim.interner.intern("Americans");
         assert!(
-            super::super::place_crate(
-                &mut sim,
-                rules,
-                rules.overlay_registry(),
-                (21, 22),
-                Some(0),
-                &mut FrameEffects::default()
-            )
-            .unwrap()
+            super::super::place_crate(&mut sim, rules, rules.overlay_registry(), (21, 22), Some(0))
+                .unwrap()
         );
         assert!(pickup_crate(
             &mut sim,
@@ -1901,8 +1905,7 @@ fn retail_cash_crate_matches_native_replacement_reward_anim_and_cleanup() {
                 cell,
                 input
                     .get("scalar")
-                    .map(|value| value.as_u64().unwrap() as u8),
-                &mut FrameEffects::default()
+                    .map(|value| value.as_u64().unwrap() as u8)
             )
             .unwrap()
         );

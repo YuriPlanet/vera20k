@@ -8,6 +8,7 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::anim_class::anim_absolute_coord;
 use crate::sim::anim_class::anim_owner_coords;
+use crate::sim::anim_class::destroy_anim;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::house_state::HouseState;
 use crate::sim::rng::SimRng;
@@ -252,7 +253,30 @@ fn native_mirage_ring_tail_uses_current_house_or_campaign_control_flags() {
         let context = row["name"].as_str().unwrap();
         let mut sim = sim(7);
         let target = spawn(&mut sim, &rules, "HTNK", "Americans", 12, 10);
-        sim.attach_control_ring(target, "MINDANIM", &rules);
+        attach_control_ring(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            target,
+            "MINDANIM",
+            &rules,
+        );
         let owner = sim.interner.get("Americans").unwrap();
         let viewer = if input["viewer"] == input["owner"] {
             owner
@@ -345,7 +369,30 @@ fn a_network_disguised_ring_is_hidden_per_viewer_whoever_is_local() {
     let ring_for = |local: &str| {
         let mut sim = sim(7);
         let target = spawn(&mut sim, &rules, "HTNK", "Americans", 12, 10);
-        sim.attach_control_ring(target, "MINDANIM", &rules);
+        attach_control_ring(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            target,
+            "MINDANIM",
+            &rules,
+        );
         sim.session
             .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Lan);
         sim.session
@@ -455,7 +502,30 @@ fn attached_animation_retirement_clears_only_the_matching_control_ring() {
         .mind_control
         .ring_anim
         .unwrap();
-    sim.attach_control_ring(gi, "MINDANIM", &rules);
+    attach_control_ring(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        gi,
+        "MINDANIM",
+        &rules,
+    );
     let current = sim
         .substrate
         .entities
@@ -466,14 +536,66 @@ fn attached_animation_retirement_clears_only_the_matching_control_ring() {
         .ring_anim
         .unwrap();
     assert_ne!(first, current);
-    sim.destroy_anim(first, &rules);
+    destroy_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        first,
+        &rules,
+    );
     let captive = sim.substrate.entities.get(gi).unwrap();
     assert_eq!(captive.seldom.mind_control.ring_anim, Some(current));
     assert!(
         captive.is_parachuted(),
         "the other attached Anim still counts"
     );
-    sim.destroy_anim(current, &rules);
+    destroy_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        current,
+        &rules,
+    );
     let captive = sim.substrate.entities.get(gi).unwrap();
     assert_eq!(captive.seldom.mind_control.ring_anim, None);
     assert_eq!(captive.seldom.mind_control.controller(), Some(yuri));

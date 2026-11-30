@@ -24,10 +24,12 @@ use super::event_tests::{Ev, def, first_record, installed, module};
 use super::house_ref;
 use super::trigger_tests::{memory, received, scenario, sturdy_object};
 use crate::headless_scenario::HeadlessScenario;
+use crate::sim::anim_class::destroy_anim_with_context;
 use crate::sim::combat::{
     EntityDamageEvent, KillCallback, KillSource, RAD_NO_ATTACKER, ReceiverCallFlags, TargetKind,
 };
 use crate::sim::ext_modules::held::ext_module_image;
+use crate::sim::ext_modules::held::maintain_ext_module_anims;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::{FrameEffects, UninitContext};
 
@@ -501,16 +503,120 @@ fn attach_anim_holds_for_its_frames_or_until_detached() {
         .find(|(_, anim)| anim.owner_entity() == Some(gi))
         .map(|(id, _)| *id)
         .expect("the kept animation");
-    sim.destroy_anim_with_context(first, rules);
+    destroy_anim_with_context(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        first,
+        rules,
+    );
     assert_eq!(owned(sim), held - 1);
     sim.session.set_binary_frame_for_test(frame + 1);
-    sim.maintain_ext_module_anims(rules);
+    maintain_ext_module_anims(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        &mut sim.ext_modules,
+        rules,
+    );
     assert_eq!(owned(sim), held, "put back while the GI shows");
     sim.session.set_binary_frame_for_test(frame + 2);
-    sim.maintain_ext_module_anims(rules);
+    maintain_ext_module_anims(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        &mut sim.ext_modules,
+        rules,
+    );
     assert_eq!(owned(sim), held, "kept before its time is up");
     sim.session.set_binary_frame_for_test(frame + 3);
-    sim.maintain_ext_module_anims(rules);
+    maintain_ext_module_anims(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        &mut sim.ext_modules,
+        rules,
+    );
     assert_eq!(owned(sim), held - 1, "destroyed when its time is up");
     let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
     cloak.establish_unlimbo_fully_cloaked();
@@ -526,7 +632,33 @@ fn attach_anim_holds_for_its_frames_or_until_detached() {
     );
     sim.substrate.entities.get_mut(gi).expect("GI").cloak = None;
     sim.session.set_binary_frame_for_test(frame + 10_000);
-    sim.maintain_ext_module_anims(rules);
+    maintain_ext_module_anims(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        &mut sim.ext_modules,
+        rules,
+    );
     assert_eq!(owned(sim), held, "kept until detached");
     assert_eq!(act(sim, DETACH_ANIM, -1, 0).1, vera20k_wasm_ext::Status::Ok);
     assert_eq!(owned(sim), held - 1, "detached");

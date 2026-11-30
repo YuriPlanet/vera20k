@@ -2,6 +2,7 @@
 //! (docs/ts-webs.md), which a detonation runs instead of area damage.
 
 use super::*;
+use crate::sim::particles::spawn::spawn_particle_in_system;
 use crate::sim::particles::spawn::spawn_particle_system;
 
 /// Firestorm 2.0 `BulletClass::Detonate` 0x004465B0, the Webby branch
@@ -114,7 +115,17 @@ pub(super) fn commit_web_burst(
                     rules,
                 )
             {
-                world.spawn_particle_in_system(system, point, point, rules);
+                spawn_particle_in_system(
+                    &mut world.substrate,
+                    &mut world.scenario_rng,
+                    &mut world.native_unique_ids,
+                    world.resolved_terrain.as_ref(),
+                    &mut world.alpha_shapes,
+                    system,
+                    point,
+                    point,
+                    rules,
+                );
             }
             let layer = if deck {
                 crate::sim::movement::locomotor::MovementLayer::Bridge

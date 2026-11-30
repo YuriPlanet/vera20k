@@ -410,6 +410,7 @@ impl Simulation {
     /// Reveal, leaving out the Display submit when `submit` is false: the
     /// constructor's attach submits the Anim before anything reads Display
     /// (`spawn_anim_at_world_with_constructor`).
+    #[cfg(test)]
     pub(crate) fn reveal_anim(&mut self, stable_id: u64, rules: &RuleSet, submit: bool) -> bool {
         reveal_anim(
             &mut self.substrate,

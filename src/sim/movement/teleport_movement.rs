@@ -23,12 +23,15 @@
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::ruleset::GeneralRules;
+use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::AnimClassSpawnDescriptor;
 use crate::sim::components::DriveCoord;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -39,21 +42,29 @@ use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
 use crate::sim::movement::foot_coordinate::foot_should_be_on_bridge;
 use crate::sim::movement::infantry_scatter::infantry_destination_inputs_available;
 use crate::sim::movement::navcom::navigation_target_coordinate;
+use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::gated::DebugTools;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::infantry_can_enter;
 use crate::sim::world::mover_can_enter;
 use std::sync::Arc;
@@ -103,40 +114,85 @@ impl crate::sim::world::Simulation {
             sound_events.emit(crate::sim::world::SimSoundEvent::ChronoTeleport { sound_id, world });
         }
     }
+}
 
-    /// `AnimClass([General] WarpOut=, Location, 0, 1, 0x600, 0, 0)` at the
-    /// owner's exact Location (`+0x9C`), constructed inside the mover's own
-    /// turn: the ordinary warp's departure and arrival (`0x00719442`,
-    /// `0x00719791`) and the Chronosphere's states 2 and 5 (`0x00719873`,
-    /// `0x00719B7C`).
-    pub(crate) fn teleport_warp_out(&mut self, id: u64, rules: &crate::rules::ruleset::RuleSet) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let location = super::ground_pose::object_location(entity, self.resolved_terrain.as_ref());
-        let world = crate::sim::anim_class::AnimWorldCoord {
-            x: location.x,
-            y: location.y,
-            z: location.z,
-        };
-        let (rx, ry, sub_x, sub_y, z) = world.to_cell_sub_z();
-        let type_id = self.interner.intern(&rules.general.warp_out.name);
-        let descriptor = AnimClassSpawnDescriptor {
-            delay: 0,
-            loop_count: 1,
-            draw_flags: TELEPORT_WARP_DRAW_FLAGS,
-            z_adjust: 0,
-            reverse: false,
-            ..AnimClassSpawnDescriptor::new(type_id, rx, ry, sub_x, sub_y, z)
-        };
-        if let Err(error) = self.spawn_anim_at_world(rules, descriptor, world) {
-            // An art type that never bound draws nothing natively either; see
-            // `spawn_combat_explosion_anim`.
-            log::debug!(
-                "teleport warp [{}] did not construct: {error}",
-                rules.general.warp_out.name
-            );
-        }
+/// `AnimClass([General] WarpOut=, Location, 0, 1, 0x600, 0, 0)` at the
+/// owner's exact Location (`+0x9C`), constructed inside the mover's own
+/// turn: the ordinary warp's departure and arrival (`0x00719442`,
+/// `0x00719791`) and the Chronosphere's states 2 and 5 (`0x00719873`,
+/// `0x00719B7C`).
+pub(crate) fn teleport_warp_out(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+) {
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    let location = super::ground_pose::object_location(entity, resolved_terrain.as_ref());
+    let world = crate::sim::anim_class::AnimWorldCoord {
+        x: location.x,
+        y: location.y,
+        z: location.z,
+    };
+    let (rx, ry, sub_x, sub_y, z) = world.to_cell_sub_z();
+    let type_id = interner.intern(&rules.general.warp_out.name);
+    let descriptor = AnimClassSpawnDescriptor {
+        delay: 0,
+        loop_count: 1,
+        draw_flags: TELEPORT_WARP_DRAW_FLAGS,
+        z_adjust: 0,
+        reverse: false,
+        ..AnimClassSpawnDescriptor::new(type_id, rx, ry, sub_x, sub_y, z)
+    };
+    if let Err(error) = spawn_anim_at_world(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        rules,
+        descriptor,
+        world,
+    ) {
+        // An art type that never bound draws nothing natively either; see
+        // `spawn_combat_explosion_anim`.
+        log::debug!(
+            "teleport warp [{}] did not construct: {error}",
+            rules.general.warp_out.name
+        );
     }
 }
 

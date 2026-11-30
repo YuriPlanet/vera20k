@@ -33,9 +33,13 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::CellObjectMember;
+use crate::sim::rng::SimRng;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::cell_objects;
 use crate::sim::world::effective_shared_cell_dummy;
 use crate::sim::world::particle_rng;
@@ -365,7 +369,18 @@ pub(super) fn tick_system_with(
         target,
         sim.session.map_exceeds_original_size(),
     );
-    spawn_with_insert(sim, rules, system, pst.holds_what, from, to);
+    spawn_with_insert(
+        &mut sim.substrate,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.alpha_shapes,
+        rules,
+        system,
+        pst.holds_what,
+        from,
+        to,
+    );
 }
 
 /// `0x0062FA41..0x0062FB84`: the point as far from the owner as its target,
@@ -450,7 +465,11 @@ fn load(bits: NativeF32Bits) -> X87Value {
 /// slots. A Random() of exactly INT_MIN with three particles would write past
 /// the vector natively; this draw folds it to two.
 fn spawn_with_insert(
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     system: u64,
     kind: Option<ParticleTypeId>,
@@ -461,17 +480,27 @@ fn spawn_with_insert(
     let Some(kind) = kind else {
         return;
     };
-    let Some(count) = sim
-        .particle_systems()
+    let Some(count) = substrate
+        .particle_systems
         .get(system)
         .map(|sys| sys.particles.len() + 1)
     else {
         return;
     };
-    let particle = Particle::new(kind, from, to, rules, sim);
-    let back = particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng)
+    let particle = Particle::new(
+        kind,
+        from,
+        to,
+        rules,
+        substrate,
+        rng,
+        native_unique_ids_slot,
+        terrain,
+        alpha_shapes,
+    );
+    let back = particle_rng(&mut substrate.particle_systems, &mut *rng)
         .next_raw_abs_modulo(INSERT_RANGE.min(count) as u32) as usize;
-    if let Some(sys) = sim.substrate.particle_systems.get_mut(system) {
+    if let Some(sys) = substrate.particle_systems.get_mut(system) {
         sys.particles.insert(count - 1 - back, particle);
     }
 }

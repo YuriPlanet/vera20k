@@ -109,7 +109,6 @@ impl Simulation {
         id: u64,
         rules: &RuleSet,
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: &mut crate::sim::world::FrameEffects<'_>,
     ) {
         use crate::rules::locomotor_type::{MovementZone, SpeedType};
         use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
@@ -169,7 +168,6 @@ impl Simulation {
                 registry,
                 (x as i16, y as i16),
                 Some(20),
-                effects,
             ) {
                 log::error!("Unit cargo crate placement failed: {error}");
             }

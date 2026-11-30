@@ -7,6 +7,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::mission::MissionType;
+use crate::sim::movement::parachute_descent::attach_parachute_anim;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::vision::FogState;
 use crate::sim::world::intern_rule_type_ids;
@@ -288,7 +289,34 @@ fn ares_emp_falling_paratrooper_lands_offline() {
             drop,
         )
     );
-    assert!(sim.attach_parachute_anim(&rules, trooper).is_some());
+    assert!(
+        attach_parachute_anim(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.lighting_sources,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            &rules,
+            trooper
+        )
+        .is_some()
+    );
     assert!(
         fire(&mut sim, &rules, &grid, gun, tank, tank),
         "tank is hit"

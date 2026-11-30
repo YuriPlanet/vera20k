@@ -69,6 +69,7 @@ use serde::{Deserialize, Serialize};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::missile_spawn::MissileFamily;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::spawn_named_anim;
 use crate::sim::combat::TargetKind;
 use crate::sim::intern::InternedId;
 use crate::sim::mission::MissionType;
@@ -1525,7 +1526,26 @@ impl SpawnHost for WorldSpawn<'_, '_> {
         else {
             return;
         };
-        self.sim.spawn_named_anim(
+        spawn_named_anim(
+            self.sim.object_placement_scope_depth(),
+            &mut self.sim.substrate,
+            &mut self.sim.interner,
+            &mut self.sim.terrain_objects,
+            &self.sim.ore_growth_config,
+            &mut self.sim.ore_growth_state,
+            &self.sim.session,
+            &mut self.sim.scenario_rng,
+            &mut self.sim.native_unique_ids,
+            &mut self.sim.lifecycle_test_events,
+            &mut self.sim.sound_events,
+            &mut self.sim.projectiles,
+            &mut self.sim.waves,
+            &mut self.sim.resolved_terrain,
+            &self.sim.shared_cell_dummy,
+            &mut self.sim.overlay_grid,
+            &mut self.sim.smudge_grid,
+            &mut self.sim.dirty_cells,
+            &mut self.sim.alpha_shapes,
             rules,
             anim,
             crate::sim::anim_class::AnimWorldCoord {

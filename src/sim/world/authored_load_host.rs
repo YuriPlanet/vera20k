@@ -16,6 +16,8 @@ use crate::sim::overlay_mark_host::OverlayCellAnimGround;
 use crate::sim::world::Simulation;
 
 use super::load_object_lifecycle::{LoadOverlayHandle, LoadOverlayLifecycleError};
+use crate::sim::anim_class::spawn_anim_at_world_with_constructor;
+use crate::sim::overlay_mark_host::construct_overlay_cell_anim;
 use crate::sim::overlay_mark_host::tint_overlay_cell_anim;
 
 const TILE_ANIM_DRAW_FLAGS: u32 = 0x1600;
@@ -84,7 +86,26 @@ impl<'a> SimulationAuthoredLoadHost<'a> {
         );
         descriptor.type_name = self.sim.interner.intern(anim_name);
         let native_unique_id = self.next_native_id()?;
-        let id = self.sim.spawn_anim_at_world_with_constructor(
+        let id = spawn_anim_at_world_with_constructor(
+            self.sim.object_placement_scope_depth(),
+            &mut self.sim.substrate,
+            &mut self.sim.interner,
+            &mut self.sim.terrain_objects,
+            &self.sim.ore_growth_config,
+            &mut self.sim.ore_growth_state,
+            &self.sim.session,
+            &mut self.sim.scenario_rng,
+            &mut self.sim.native_unique_ids,
+            &mut self.sim.lifecycle_test_events,
+            &mut self.sim.sound_events,
+            &mut self.sim.projectiles,
+            &mut self.sim.waves,
+            &mut self.sim.resolved_terrain,
+            &self.sim.shared_cell_dummy,
+            &mut self.sim.overlay_grid,
+            &mut self.sim.smudge_grid,
+            &mut self.sim.dirty_cells,
+            &mut self.sim.alpha_shapes,
             self.rules,
             descriptor,
             world,
@@ -245,7 +266,26 @@ impl AuthoredOverlayLoadHost for SimulationAuthoredLoadHost<'_> {
         let native_unique_id = self.next_native_id()?;
         // The common constructor publishes the original cell's light read
         // into the same ordered initialization timeline as later buildings.
-        Ok(self.sim.construct_overlay_cell_anim(
+        Ok(construct_overlay_cell_anim(
+            self.sim.object_placement_scope_depth(),
+            &mut self.sim.substrate,
+            &mut self.sim.interner,
+            &mut self.sim.terrain_objects,
+            &self.sim.ore_growth_config,
+            &mut self.sim.ore_growth_state,
+            &self.sim.session,
+            &mut self.sim.scenario_rng,
+            &mut self.sim.native_unique_ids,
+            &mut self.sim.lifecycle_test_events,
+            &mut self.sim.sound_events,
+            &mut self.sim.projectiles,
+            &mut self.sim.waves,
+            &mut self.sim.resolved_terrain,
+            &self.sim.shared_cell_dummy,
+            &mut self.sim.overlay_grid,
+            &mut self.sim.smudge_grid,
+            &mut self.sim.dirty_cells,
+            &mut self.sim.alpha_shapes,
             self.rules,
             request,
             ground,

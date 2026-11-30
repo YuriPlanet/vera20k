@@ -10,6 +10,7 @@ use crate::rules::retail_ini_fixture::{RetailBattleRules, retail_battle_rules_fo
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::present_effect_anims;
 use crate::sim::building_art::clear_building_anim_slot;
+use crate::sim::building_art::set_building_anim_slot;
 use crate::sim::house_state::HouseState;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
@@ -842,9 +843,38 @@ fn natural_charge_expiry_preserves_native_bullet_and_spark_visit_order() {
             source,
             3,
         );
-        let charge = sim
-            .set_building_anim_slot(source, 10, damaged, false, 0, rules)
-            .expect("physical Tesla charge animation is bound");
+        let charge = set_building_anim_slot(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            source,
+            10,
+            damaged,
+            false,
+            0,
+            rules,
+        )
+        .expect("physical Tesla charge animation is bound");
         for visit in case["charge_warmup"].as_array().unwrap() {
             assert_eq!(
                 sim.session.binary_frame(),

@@ -5,6 +5,7 @@
 use super::*;
 use crate::sim::native_identity::native_identity_cursor;
 use crate::sim::native_identity::next_native_runtime_id;
+use crate::sim::world::sim_frame_upkeep::spawn_wakes_for_frame;
 use crate::sim::world::sim_object_admission::admit_death_debris;
 use crate::sim::world::sim_object_admission::debug_assert_logic_membership_consistent;
 
@@ -110,10 +111,56 @@ fn a_ship_wakes_every_eighth_frame_unless_it_is_underwater() {
     };
 
     sim.session.set_binary_frame_for_test(10);
-    sim.spawn_wakes_for_frame(&rules, &Default::default());
+    spawn_wakes_for_frame(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.houses,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        &Default::default(),
+    );
     assert_eq!(wakes(&sim), 0, "a ship ignores Drive's 10th frame");
     sim.session.set_binary_frame_for_test(8);
-    sim.spawn_wakes_for_frame(&rules, &Default::default());
+    spawn_wakes_for_frame(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.houses,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        &Default::default(),
+    );
     assert_eq!(wakes(&sim), 1, "only the surface ship wakes on the 8th");
 }
 
@@ -250,7 +297,30 @@ fn moving_water_unit_spawns_rules_bound_wake_without_preinterned_effect_name() {
     // the fixture's (non-)motion, so exercise the spawn owner directly at a
     // frame the native cadence accepts.
     assert_eq!(sim.session.binary_frame() % 10, 0);
-    sim.spawn_wakes_for_frame(&rules, &Default::default());
+    spawn_wakes_for_frame(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.houses,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        &Default::default(),
+    );
 
     let wake_anims: Vec<u64> = sim
         .logic_order()
@@ -280,7 +350,30 @@ fn moving_water_unit_spawns_rules_bound_wake_without_preinterned_effect_name() {
 
     // Off-cadence frames and a unit that is not moving now spawn nothing.
     sim.session.set_binary_frame_for_test(5);
-    sim.spawn_wakes_for_frame(&rules, &Default::default());
+    spawn_wakes_for_frame(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.houses,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        &Default::default(),
+    );
     sim.session.set_binary_frame_for_test(10);
     sim.substrate
         .entities
@@ -288,7 +381,30 @@ fn moving_water_unit_spawns_rules_bound_wake_without_preinterned_effect_name() {
         .expect("boat")
         .foot_speed
         .set_speed_fraction(crate::util::fixed_math::SIM_ZERO);
-    sim.spawn_wakes_for_frame(&rules, &Default::default());
+    spawn_wakes_for_frame(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.houses,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        &Default::default(),
+    );
     let count_after = sim
         .logic_order()
         .iter()
@@ -346,7 +462,30 @@ fn a_hover_wake_starts_at_the_hulls_height() {
     );
     assert_eq!(hull.z, 90);
 
-    sim.spawn_wakes_for_frame(&rules, &Default::default());
+    spawn_wakes_for_frame(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.houses,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        &Default::default(),
+    );
 
     let wakes: Vec<_> = sim
         .logic_order()

@@ -10,6 +10,7 @@ use crate::sim::movement::FacingClass;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::rng::SimRng;
 use crate::sim::world::cell_content::next_cell_object;
+use crate::sim::world::crash::aircraft_crash_smoke;
 use crate::sim::world::object_entry::aircraft_can_enter;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
@@ -1332,7 +1333,30 @@ fn crash_smoke_matches_native_rows() {
         let name = input["name"].as_str().unwrap();
         let (mut sim, rules) = fixture(input);
         let anims_before = sim.substrate.anims.len();
-        sim.aircraft_crash_smoke(1, &rules);
+        aircraft_crash_smoke(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.houses,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            1,
+            &rules,
+        );
         let smoked = sim.substrate.anims.len() > anims_before;
         assert_eq!(smoked, row["smoke"].as_bool().unwrap(), "{name}");
         assert_eq!(
@@ -1356,7 +1380,30 @@ fn ares_smoke_keys_replace_the_aircraft_smoke() {
         let (mut sim, rules) = fixture(&input);
         let anims_before = sim.substrate.anims.len();
         let rng_before = sim.scenario_rng.state();
-        sim.aircraft_crash_smoke(1, &rules);
+        aircraft_crash_smoke(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.houses,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            1,
+            &rules,
+        );
         (
             sim.substrate.anims.len() > anims_before,
             sim.scenario_rng.state() != rng_before,
@@ -1840,7 +1887,29 @@ fn a_shot_down_drainer_drops_its_link_and_ray_at_the_kill() {
     let (mut sim, mut rules, victim, shooter) = jumpjet_fixture(false);
     rules.combat_damage.drain_animation_type = Some("BOOM".to_string());
     crate::sim::credit_income::link_for_test(&mut sim.substrate.entities, 1, victim);
-    crate::sim::credit_income::attach_drain_anim(&mut sim, 1, &rules);
+    crate::sim::credit_income::attach_drain_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        1,
+        &rules,
+    );
     let ray = sim
         .substrate
         .entities

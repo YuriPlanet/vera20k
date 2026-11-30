@@ -58,6 +58,7 @@ use crate::sim::world::damage_consequences::DamageCommitReceipt;
 use crate::sim::world::{FrameEffects, ObjectAiCtx, Simulation};
 pub(crate) use airfield::aircraft_nearest_friendly_airfield_cell;
 pub(crate) use leave_map::aircraft_may_leave_map;
+pub(crate) use trailer::emit_aircraft_trailer;
 
 /// Techno `+0x3D4` (VERA name; the native name is unconfirmed): the object
 /// was placed for a mission rather than for its owner to command. The

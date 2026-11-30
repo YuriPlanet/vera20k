@@ -65,6 +65,7 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::clear_building_damage_fire_slots;
 use crate::sim::ares_tiberium_storage::ares_sale_storage_payout;
 use crate::sim::combat::gattling::gattling_stop_sale_loop;
 use crate::sim::combat::{KillCallback, KillSource};
@@ -906,7 +907,33 @@ pub fn sell_stage_zero(
         rules,
         frame_effects,
     );
-    sim.clear_building_damage_fire_slots(id, rules);
+    clear_building_damage_fire_slots(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        id,
+        rules,
+    );
 }
 
 /// Sell's stage-1 visit (`0x0044A2EE..0x0044A8DE`): OVER_OUT to every

@@ -3,6 +3,8 @@
 //! each checked against the restored state hash.
 
 use super::*;
+use crate::sim::anim_class::destroy_anim;
+use crate::sim::building_art::set_building_anim_slot;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::set_next_stable_object_id_for_test;
 
@@ -646,9 +648,38 @@ fn slave_manager_roundtrips_and_hashes_its_nodes_and_links() {
 fn building_anim_slot_restore_rejects_invalid_graph_before_mutation() {
     for case in 0..8 {
         let (mut sim, rules, owner) = crate::sim::building_art::slot_test_fixture();
-        let anim = sim
-            .set_building_anim_slot(owner, 3, false, false, 0, &rules)
-            .unwrap();
+        let anim = set_building_anim_slot(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            owner,
+            3,
+            false,
+            false,
+            0,
+            &rules,
+        )
+        .unwrap();
         let expected = match case {
             0 | 1 => {
                 let target = if case == 0 { 999 } else { owner };
@@ -760,11 +791,66 @@ fn building_anim_slot_restore_rejects_invalid_graph_before_mutation() {
 #[test]
 fn building_anim_slot_restore_keeps_expired_slots_clear_during_deferred_destroy() {
     let (mut sim, rules, owner) = crate::sim::building_art::slot_test_fixture();
-    let anim = sim
-        .set_building_anim_slot(owner, 3, false, false, 0, &rules)
-        .unwrap();
+    let anim = set_building_anim_slot(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        owner,
+        3,
+        false,
+        false,
+        0,
+        &rules,
+    )
+    .unwrap();
     assert!(sim.anim(anim).unwrap().owner_entity().is_none());
-    sim.destroy_anim(anim, &rules);
+    destroy_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        anim,
+        &rules,
+    );
     assert!(sim.substrate.pending_delete.contains_object(&anim));
     // Anim UnInit4255B0 broadcasts before deferred physical deletion;
     // Building451B40 clears slot3 immediately but retains Anim+118.
@@ -791,9 +877,38 @@ fn building_anim_slot_restore_keeps_expired_slots_clear_during_deferred_destroy(
 fn building_anim_slots_roundtrip_with_runtime_and_reverse_index() {
     let (mut sim, rules, id) = crate::sim::building_art::slot_test_fixture();
     let load_rng = crate::sim::rng::SimRng::new(0).logical_state();
-    let anim = sim
-        .set_building_anim_slot(id, 3, true, false, 0, &rules)
-        .unwrap();
+    let anim = set_building_anim_slot(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        id,
+        3,
+        true,
+        false,
+        0,
+        &rules,
+    )
+    .unwrap();
     sim.substrate
         .anims
         .get_mut(anim)

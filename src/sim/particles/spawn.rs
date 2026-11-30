@@ -145,24 +145,36 @@ fn health_below(
     )
 }
 
-impl Simulation {
-    /// Explicit62E380 birth for AreaDamage's two system producers. The
-    /// constructor has no world callbacks; the existing store ownership
-    /// round-trip lets the one child constructor allocate/register its object.
-    pub(crate) fn spawn_particle_in_system(
-        &mut self,
-        system_id: u64,
-        coords: IVec3,
-        target_coords: IVec3,
-        rules: &RuleSet,
-    ) -> bool {
-        let Some(mut system) = self.substrate.particle_systems.take_for_tick(system_id) else {
-            return false;
-        };
-        let spawned = spawn_particle(&mut system, coords, target_coords, rules, self);
-        self.substrate.particle_systems.reinsert_after_tick(system);
-        spawned
-    }
+/// Explicit62E380 birth for AreaDamage's two system producers. The
+/// constructor has no world callbacks; the existing store ownership
+/// round-trip lets the one child constructor allocate/register its object.
+pub(crate) fn spawn_particle_in_system(
+    substrate: &mut ObjectSubstrate,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    alpha_shapes: &mut AlphaShapes,
+    system_id: u64,
+    coords: IVec3,
+    target_coords: IVec3,
+    rules: &RuleSet,
+) -> bool {
+    let Some(mut system) = substrate.particle_systems.take_for_tick(system_id) else {
+        return false;
+    };
+    let spawned = spawn_particle(
+        &mut system,
+        coords,
+        target_coords,
+        rules,
+        substrate,
+        rng,
+        native_unique_ids_slot,
+        terrain,
+        alpha_shapes,
+    );
+    substrate.particle_systems.reinsert_after_tick(system);
+    spawned
 }
 
 /// Cyborg-only TechnoAI6FACD9..6FAEDA. Stock YR leaves Cyborg unset, so
@@ -1216,7 +1228,11 @@ pub(super) fn spawn_particle(
     coords: IVec3,
     target_coords: IVec3,
     rules: &RuleSet,
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    alpha_shapes: &mut AlphaShapes,
 ) -> bool {
     // Ares 3.0 ParticleSystemClass_SpawnParticle (Ares.dll 100290B0, hook
     // 0x62E380 at the entry, returning to its `ret 8` at 0x62E428): a system
@@ -1228,7 +1244,17 @@ pub(super) fn spawn_particle(
     let Some(pt_id) = pst.holds_what else {
         return false;
     };
-    let particle = Particle::new(pt_id, coords, target_coords, rules, sim);
+    let particle = Particle::new(
+        pt_id,
+        coords,
+        target_coords,
+        rules,
+        substrate,
+        rng,
+        native_unique_ids_slot,
+        terrain,
+        alpha_shapes,
+    );
     sys.particles.push(particle);
     true
 }
@@ -1451,7 +1477,11 @@ mod tests {
             IVec3::new(256, 256, 0),
             IVec3::new(512, 256, 0),
             &rules,
-            &mut sim,
+            &mut sim.substrate,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.alpha_shapes,
         );
         assert_eq!(sim.scenario_rng.logical_state(), expected.logical_state());
     }
@@ -1677,7 +1707,17 @@ mod tests {
                 .unwrap();
             let sys_target = sys.target_coords;
             assert!(
-                spawn_particle(&mut sys, source, sys_target, &rules, &mut sim),
+                spawn_particle(
+                    &mut sys,
+                    source,
+                    sys_target,
+                    &rules,
+                    &mut sim.substrate,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    sim.resolved_terrain.as_ref(),
+                    &mut sim.alpha_shapes
+                ),
                 "{name}"
             );
 
@@ -1815,7 +1855,17 @@ mod tests {
         )
         .unwrap();
         for _ in 0..4 {
-            assert!(sim.spawn_particle_in_system(sys_id, IVec3::ZERO, IVec3::ZERO, &rules));
+            assert!(spawn_particle_in_system(
+                &mut sim.substrate,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                sim.resolved_terrain.as_ref(),
+                &mut sim.alpha_shapes,
+                sys_id,
+                IVec3::ZERO,
+                IVec3::ZERO,
+                &rules
+            ));
         }
         assert_eq!(
             sim.particle_systems().get(sys_id).unwrap().particles.len(),
@@ -1867,7 +1917,17 @@ mod tests {
             .particle_systems
             .take_for_tick(sys_id)
             .unwrap();
-        spawn_particle(&mut sys, IVec3::ZERO, IVec3::ZERO, &rules, &mut sim);
+        spawn_particle(
+            &mut sys,
+            IVec3::ZERO,
+            IVec3::ZERO,
+            &rules,
+            &mut sim.substrate,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.alpha_shapes,
+        );
         assert_eq!(sys.particles[0].lifetime_remaining, 11);
 
         // Exactly one raw draw consumed by the lifetime roll.
@@ -1930,7 +1990,11 @@ mod tests {
             IVec3::ZERO,
             IVec3::ZERO,
             &rules,
-            &mut sim
+            &mut sim.substrate,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.alpha_shapes
         ));
         assert_eq!(sys.particles.len(), 1);
         let particle = &sys.particles[0];

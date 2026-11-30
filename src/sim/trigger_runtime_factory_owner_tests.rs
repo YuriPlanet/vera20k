@@ -5,6 +5,7 @@
 use super::tests::install_event_ingress_map;
 use super::*;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::spawn_named_anim;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
@@ -516,8 +517,60 @@ fn production_commands_and_named_anims_keep_the_interned_names_in_order() {
         y: 20 * 256,
         z: 0,
     };
-    let _ = sim.spawn_named_anim(&rules, "TWLT070", coord, 0, 0x600, 0);
-    assert!(!sim.spawn_named_anim(&rules, "NotAnAnimType", coord, 0, 0x600, 0));
+    let _ = spawn_named_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        "TWLT070",
+        coord,
+        0,
+        0x600,
+        0,
+    );
+    assert!(!spawn_named_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        "NotAnAnimType",
+        coord,
+        0,
+        0x600,
+        0
+    ));
     let after = names(&sim);
     assert_eq!(after[..before.len()], before[..]);
     assert_eq!(
@@ -526,6 +579,32 @@ fn production_commands_and_named_anims_keep_the_interned_names_in_order() {
     );
     // A caller that holds the id interns nothing more.
     let held = sim.interner.get("TWLT070").unwrap();
-    let _ = sim.spawn_named_anim(&rules, held, coord, 0, 0x600, 0);
+    let _ = spawn_named_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        held,
+        coord,
+        0,
+        0x600,
+        0,
+    );
     assert_eq!(names(&sim), after);
 }

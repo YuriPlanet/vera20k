@@ -10,45 +10,75 @@
 //! (10070040) the anim and radar event, its other steps reading the source
 //! Super's type.
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_targeting::HouseMask;
 use crate::sim::components::DriveCoord;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::superweapon::SuperWeapons;
 use crate::sim::superweapon::targeting::ares_house_relation;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
-use crate::sim::world::{SimSoundEvent, Simulation};
+use crate::sim::world::SimSoundEvent;
+use crate::sim::world::gated::LifecycleTestEvents;
 
 pub(super) fn on_launch(
-    sim: &mut Simulation,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    houses: &mut Houses,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    super_weapons: &SuperWeapons,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     owner: InternedId,
     typ: InternedId,
     cell: (u16, u16),
 ) {
     use crate::rules::superweapon_type::AresSuperWeaponFlags as F;
-    let Some(fired) = rules.super_weapon(sim.interner.resolve(typ)) else {
+    let Some(fired) = rules.super_weapon(interner.resolve(typ)) else {
         return;
     };
     // The fired type's handler answers the Flags; the PostClick switch
     // (10032F2B) hands the rest the source Super's type.
     let flags = fired.kind.ares_flags();
-    let data = super::ares_launch_data_type(
-        &sim.interner,
-        &sim.houses,
-        &sim.super_weapons,
-        rules,
-        owner,
-        typ,
-    );
-    let Some(sw) = rules.super_weapon(sim.interner.resolve(data)) else {
+    let data = super::ares_launch_data_type(&*interner, &*houses, super_weapons, rules, owner, typ);
+    let Some(sw) = rules.super_weapon(interner.resolve(data)) else {
         return;
     };
     let presentation = &sw.presentation;
-    let mut coord = super::deck_coords(sim.resolved_terrain.as_ref(), cell);
+    let mut coord = super::deck_coords(resolved_terrain.as_ref(), cell);
     // Launch10033068..100330F9: GetAnim (base Nullable fallback nullptr;
     // SW_Protect::GetAnim10074A90 falls back to IronCurtainInvokeAnim), add
     // the signed height, construct regardless of visibility, then write
@@ -69,12 +99,35 @@ pub(super) fn on_launch(
     };
     if let Some(name) = &animation {
         coord[2] = coord[2].wrapping_add(presentation.height);
-        if let Some(anim) = super::spawn_super_anim(sim, rules, name, coord) {
+        if let Some(anim) = super::spawn_super_anim(
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            ore_growth_config,
+            ore_growth_state,
+            session,
+            rng,
+            native_unique_ids_slot,
+            lifecycle_test_events,
+            sounds,
+            projectiles,
+            waves,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlay_grid,
+            smudge_grid_slot,
+            dirty_cells,
+            alpha_shapes,
+            rules,
+            name,
+            coord,
+        ) {
             hide_from_unaffected_viewers(
-                &mut sim.substrate,
-                &sim.interner,
-                &sim.house_alliances,
-                &mut sim.houses,
+                &mut *substrate,
+                &*interner,
+                alliances,
+                &mut *houses,
                 anim,
                 owner,
                 presentation.visibility,
@@ -100,7 +153,7 @@ pub(super) fn on_launch(
     if !flags.has(F::NO_SOUND)
         && let Some(sound) = sound
     {
-        sim.sound_events.emit(SimSoundEvent::VocAtCoord {
+        sounds.emit(SimSoundEvent::VocAtCoord {
             sound_id: rules.sound_name(sound),
             coordinate: DriveCoord {
                 x: coord[0],
@@ -117,7 +170,7 @@ pub(super) fn on_launch(
             .super_weapon_metadata(&sw.id)
             .is_some_and(|metadata| metadata.launch().radar_event())
     {
-        sim.sound_events.emit(SimSoundEvent::RadarEvent {
+        sounds.emit(SimSoundEvent::RadarEvent {
             radar: crate::sim::radar::RadarEventRequest::new(
                 crate::sim::radar::RadarEventType::ImpactSilent,
                 cell.0,
@@ -132,12 +185,11 @@ pub(super) fn on_launch(
     // (ChronoSphere holds both, LightningStorm only NoMessage), so one fact
     // carries both steps.
     if !(flags.has(F::NO_MESSAGE) && flags.has(F::NO_CLEANUP)) {
-        sim.sound_events
-            .emit(SimSoundEvent::AresSuperWeaponFinished {
-                owner,
-                sw_type: data,
-                message: !flags.has(F::NO_MESSAGE),
-            });
+        sounds.emit(SimSoundEvent::AresSuperWeaponFinished {
+            owner,
+            sw_type: data,
+            message: !flags.has(F::NO_MESSAGE),
+        });
     }
 }
 

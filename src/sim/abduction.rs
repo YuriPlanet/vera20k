@@ -33,6 +33,7 @@
 
 use crate::rules::ruleset::RuleSet;
 use crate::rules::weapon_type::WeaponType;
+use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::intern::StringInterner;
@@ -164,7 +165,30 @@ impl Simulation {
                     z,
                 )
             };
-            if let Err(error) = self.spawn_anim_at_world(rules, descriptor, world) {
+            if let Err(error) = spawn_anim_at_world(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                rules,
+                descriptor,
+                world,
+            ) {
                 log::debug!("Abductor.Anim [{anim}] did not construct: {error}");
             }
         }

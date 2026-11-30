@@ -36,6 +36,9 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::light_sources::LightingSources;
 use crate::sim::light_sources::publish_global_lighting;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::superweapon::lightning_storm::LightningStorm;
@@ -43,6 +46,7 @@ use crate::sim::superweapon::psychic_dominator::PsychicDominatorState;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::world::FrameContinuation;
+use crate::sim::world::StableIdCursor;
 use crate::sim::world::building_working_sound::working_sound_owner_coord;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::lifecycle::update_techno_discovery_from_shroud;
@@ -77,58 +81,93 @@ impl Simulation {
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         request: crate::sim::combat::SmudgeSpawnRequest,
     ) {
-        if let Some(id) = self.place_smudge_request(rules, overlay_registry, request) {
+        if let Some(id) = place_smudge_request(
+            self.object_placement_scope_depth(),
+            &mut self.substrate.next_stable_object_id,
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.resolved_terrain,
+            &mut self.overlay_grid,
+            &mut self.smudge_grid,
+            &mut self.dirty_cells,
+            self.session.binary_frame(),
+            rules,
+            overlay_registry,
+            request,
+        ) {
             // Full SmudgeCtor6B4A50 retires after its Mark/Place, before the
             // producer can make another RNG draw or construct the next object.
             self.uninit_with_context(id, lifecycle::UninitContext::new(rules));
         }
     }
+}
 
-    /// The Mark and Place of [`Self::commit_smudge_request_inline`], and the
-    /// smudge object it constructed, for its producer to retire.
-    pub(crate) fn place_smudge_request(
-        &mut self,
-        rules: &RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        request: crate::sim::combat::SmudgeSpawnRequest,
-    ) -> Option<u64> {
-        let binary_frame = self.session.binary_frame();
-        let spread_enabled = self.ore_growth_config.spreads();
-        let priority = object_placement_scope_active(*self.object_placement_scope_depth);
-        let mut construction = crate::sim::smudge_grid::SmudgeConstruction::new(
-            &mut self.substrate.next_stable_object_id,
-            &self.substrate.entities,
-            &mut self.native_unique_ids,
-            priority,
-        );
-        let result = dispatch_smudge_inline(
-            &request,
-            rules,
-            overlay_registry,
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &mut self.scenario_rng,
-            self.overlay_grid.as_mut(),
-            self.resolved_terrain.as_mut(),
-            self.smudge_grid.as_mut(),
-            &mut self.ore_growth_state,
-            self.terrain_objects.spawning_cells(),
-            self.terrain_objects.cell_index(),
-            binary_frame,
-            spread_enabled,
-            &mut self.dirty_cells,
-            &mut construction,
-        );
-        let constructed = construction.constructed_id();
-        Self::flush_smudge_dirty(&mut self.smudge_grid, &mut self.dirty_cells);
-        if let Err(error) = result {
-            // Safe refusal of this optional mark on native-invalid input;
-            // preserve its earlier constructor/scorch effects and stop it.
-            log::error!("Smudge placement stopped: {error}");
-        }
-        constructed
+/// The Mark and Place of [`Self::commit_smudge_request_inline`], and the
+/// smudge object it constructed, for its producer to retire.
+pub(crate) fn place_smudge_request(
+    object_placement_scope_depth: u32,
+    next_stable_object_id: &mut StableIdCursor,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    u32: u32,
+    rules: &RuleSet,
+    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    request: crate::sim::combat::SmudgeSpawnRequest,
+) -> Option<u64> {
+    let binary_frame = u32;
+    let spread_enabled = ore_growth_config.spreads();
+    let priority = object_placement_scope_active(object_placement_scope_depth);
+    let mut construction = crate::sim::smudge_grid::SmudgeConstruction::new(
+        &mut *next_stable_object_id,
+        entities,
+        &mut *native_unique_ids_slot,
+        priority,
+    );
+    let result = dispatch_smudge_inline(
+        &request,
+        rules,
+        overlay_registry,
+        occupancy,
+        raw_occupation,
+        &mut *rng,
+        overlay_grid.as_mut(),
+        resolved_terrain.as_mut(),
+        smudge_grid_slot.as_mut(),
+        &mut *ore_growth_state,
+        terrain_objects.spawning_cells(),
+        terrain_objects.cell_index(),
+        binary_frame,
+        spread_enabled,
+        &mut *dirty_cells,
+        &mut construction,
+    );
+    let constructed = construction.constructed_id();
+    crate::sim::world::Simulation::flush_smudge_dirty(&mut *smudge_grid_slot, &mut *dirty_cells);
+    if let Err(error) = result {
+        // Safe refusal of this optional mark on native-invalid input;
+        // preserve its earlier constructor/scorch effects and stop it.
+        log::error!("Smudge placement stopped: {error}");
     }
+    constructed
+}
 
+impl Simulation {
     /// Execute59 at6DE313 uses +90 as a waypoint, not the +44 tail or an
     /// amount, and reduces around it ([`Self::reduce_tiberium_in_radius`]).
     pub(crate) fn trigger_reduce_tiberium_at_waypoint(
@@ -448,7 +487,6 @@ impl Simulation {
         &mut self,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
     ) -> Result<(), FrameAdvanceError> {
         let native_growth_ready = !rules.tiberium_types.is_empty()
             && self.ore_growth_state.native_tiberium_state().classes.len()
@@ -461,7 +499,7 @@ impl Simulation {
                 .unwrap()
                 .pending_dirty_cells()
                 .len();
-            self.tick_native_growth_driver(rules, registry, effects)
+            self.tick_native_growth_driver(rules, registry)
                 .map_err(|error| {
                     FrameAdvanceError::new(
                         self.session.tick(),
@@ -470,7 +508,7 @@ impl Simulation {
                         error.to_string(),
                     )
                 })?;
-            self.tick_native_spread_driver(rules, registry, effects)
+            self.tick_native_spread_driver(rules, registry)
                 .map_err(|error| {
                     FrameAdvanceError::new(
                         self.session.tick(),

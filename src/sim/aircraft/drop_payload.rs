@@ -80,6 +80,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::infantry_action::DO_PARADROP;
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
+use crate::sim::movement::parachute_descent::attach_parachute_anim;
 use crate::sim::movement::parachute_descent::begin_parachute_descent;
 use crate::sim::movement::{ground_pose, walk_head};
 #[cfg(any(test, feature = "test-support"))]
@@ -524,7 +525,31 @@ fn paradrop(
     if !matches!(outcome, RevealOutcome::Revealed { .. }) {
         return Err(DepartureFailure::ParachuteReveal(outcome));
     }
-    sim.attach_parachute_anim(rules, passenger);
+    attach_parachute_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.lighting_sources,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.houses,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        rules,
+        passenger,
+    );
     Ok(())
 }
 

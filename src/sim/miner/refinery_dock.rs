@@ -182,7 +182,33 @@ pub(crate) fn mission_unload(
             sim.resolved_terrain.as_ref(),
             id,
         ) {
-            crate::sim::world::building_anim::start_refinery_unload(sim, rules, building);
+            crate::sim::world::building_anim::start_refinery_unload(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &mut sim.alpha_shapes,
+                rules,
+                building,
+            );
         }
         set_status(&mut sim.substrate, id, UNLOAD_DUMPING);
         return epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id);
@@ -234,7 +260,33 @@ fn unload_dumping(
     // 0x0073E355..0x0073E374: `HarvesterDumpRate × 900 <= Value`. The
     // integer stage crosses at ceil(rate × 900) (`GeneralRules`).
     if stage >= i32::from(rules.general.harvester_dump_frames) {
-        crate::sim::world::building_anim::begin_refinery_unload_gate(sim, rules, building);
+        crate::sim::world::building_anim::begin_refinery_unload_gate(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            rules,
+            building,
+        );
         let drained = sim
             .substrate
             .entities
@@ -266,7 +318,33 @@ fn unload_dumping(
         } else {
             // 0x0073E4DC..0x0073E534: empty → ProductionAnim, state 4,
             // SpecialAnim destroyed.
-            crate::sim::world::building_anim::end_refinery_unload_empty(sim, rules, building);
+            crate::sim::world::building_anim::end_refinery_unload_empty(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &mut sim.alpha_shapes,
+                rules,
+                building,
+            );
             set_status(&mut sim.substrate, id, UNLOAD_FINISHING);
             #[cfg(any(test, feature = "test-support"))]
             sim.bale_events.push(BaleDepositEvent {
@@ -280,7 +358,33 @@ fn unload_dumping(
     // X 0x0073E539..0x0073E5AC: a new order (NavCom and a queued mission
     // other than Harvest) ends the unload early, gate or not.
     if new_order_pending(&sim.substrate.entities, id) {
-        crate::sim::world::building_anim::end_refinery_unload_empty(sim, rules, building);
+        crate::sim::world::building_anim::end_refinery_unload_empty(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            rules,
+            building,
+        );
         set_status(&mut sim.substrate, id, UNLOAD_FINISHING);
     }
     1

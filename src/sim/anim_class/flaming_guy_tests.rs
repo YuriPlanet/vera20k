@@ -6,6 +6,7 @@ use crate::map::playfield::PlayfieldBounds;
 use crate::map::resolved_terrain::{ResolvedTerrainGrid, test_flat_cell};
 use crate::rules::art_data::ArtRegistry;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::anim_class::spawn::spawn_anim_at_world;
 use crate::sim::anim_class::{AnimClassSpawnDescriptor, AnimObject};
 use crate::sim::rng::SimRng;
 use crate::sim::world::FrameEffects;
@@ -146,16 +147,34 @@ fn scene(rules: &RuleSet, input: &Value) -> (Simulation, AnimId) {
     if let Some(hex) = input["scenario_before_constructor"].as_str() {
         *sim.scenario_rng = SimRng::from_native_state_hex_for_test(hex);
     }
-    let id = sim
-        .spawn_anim_at_world(
-            rules,
-            AnimClassSpawnDescriptor {
-                draw_flags: 0x600,
-                ..AnimClassSpawnDescriptor::new(ty, rx, ry, sx, sy, z)
-            },
-            coord,
-        )
-        .expect("reader-bound FLAMEGUY constructor");
+    let id = spawn_anim_at_world(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        rules,
+        AnimClassSpawnDescriptor {
+            draw_flags: 0x600,
+            ..AnimClassSpawnDescriptor::new(ty, rx, ry, sx, sy, z)
+        },
+        coord,
+    )
+    .expect("reader-bound FLAMEGUY constructor");
     (sim, id)
 }
 

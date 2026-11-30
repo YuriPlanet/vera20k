@@ -31,13 +31,13 @@ use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::overlay_mark_host::RuntimeOverlayError;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_fire::ares_spread_forest_fire;
 use crate::sim::terrain_object::TerrainObjectState;
 use crate::sim::terrain_object::TerrainObjectStore;
 #[cfg(feature = "phobos")]
 use crate::sim::tiberium::SpawnerSpread;
 use crate::sim::tiberium::spread_tiberium;
 use crate::sim::timer::CdTimer;
-use crate::sim::world::FrameEffects;
 use crate::sim::world::unregister_non_entity_object;
 use crate::util::native_x87::{MaskedX87Chop53, MaskedX87Ordering, NativeF32Bits, NativeF64Bits};
 
@@ -149,7 +149,6 @@ pub(crate) fn tick_terrain_object_ai(
     stable_id: u64,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
-    effects: &mut FrameEffects<'_>,
 ) -> Result<(), RuntimeOverlayError> {
     let live = rules.ares_form()
         && sim
@@ -157,13 +156,35 @@ pub(crate) fn tick_terrain_object_ai(
             .objects()
             .get(&stable_id)
             .is_some_and(|terrain| terrain.is_live());
-    tick_terrain_animation(sim, stable_id, rules, overlay_registry, effects)?;
+    tick_terrain_animation(sim, stable_id, rules, overlay_registry)?;
     // Ares 3.0 TerrainClass_Update_ForestFire (1004F530, hook 0x71C7C2)
     // follows the IsAnimated draw. VERA runs it after the whole stage step:
     // the order differs only for an animated flammable non-spawner tree
     // whose stage reaches its midpoint the same frame (none in retail).
     if live {
-        sim.ares_spread_forest_fire(stable_id, rules);
+        ares_spread_forest_fire(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            stable_id,
+            rules,
+        );
     }
     Ok(())
 }
@@ -178,7 +199,6 @@ fn tick_terrain_animation(
     stable_id: u64,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
-    effects: &mut FrameEffects<'_>,
 ) -> Result<(), RuntimeOverlayError> {
     let Some(cell) = sim
         .terrain_objects
@@ -251,7 +271,7 @@ fn tick_terrain_animation(
     let mut placed_cells = Vec::new();
     let mut result = Ok(());
     for _ in 0..cells.max(0) {
-        match spread_tiberium(sim, rules, registry, cell, true, spread_context, effects) {
+        match spread_tiberium(sim, rules, registry, cell, true, spread_context) {
             Ok(Some(emitted)) => placed_cells.push(emitted.cell()),
             Ok(None) => break,
             Err(error) => {
@@ -268,7 +288,21 @@ fn tick_terrain_animation(
     }
     result?;
     #[cfg(feature = "phobos")]
-    spawn_spawner_particle(sim, rules, stable_id);
+    spawn_spawner_particle(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.resolved_terrain.as_ref(),
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        rules,
+        stable_id,
+    );
     Ok(())
 }
 
@@ -280,12 +314,21 @@ fn tick_terrain_animation(
 /// [`Simulation::spawn_gas_particle`]'s owner rather than a second one.
 #[cfg(feature = "phobos")]
 fn spawn_spawner_particle(
-    sim: &mut crate::sim::world::Simulation,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut crate::sim::world::gated::LifecycleTestEvents,
+    projectiles: &mut crate::sim::projectile::ProjectileStore,
+    waves: &mut crate::sim::wave::WaveStore,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    smudge_grid: Option<&crate::sim::smudge_grid::SmudgeGrid>,
+    alpha_shapes: &mut crate::sim::world::AlphaShapes,
     rules: &crate::rules::ruleset::RuleSet,
     stable_id: u64,
 ) {
-    let Some((type_ref, location)) = sim
-        .terrain_objects
+    let Some((type_ref, location)) = terrain_objects
         .objects()
         .get(&stable_id)
         .filter(|terrain| terrain.is_live())
@@ -294,13 +337,24 @@ fn spawn_spawner_particle(
         return;
     };
     let Some(kind) = rules
-        .terrain_object_type_case_insensitive(sim.interner().resolve(type_ref))
+        .terrain_object_type_case_insensitive(interner.resolve(type_ref))
         .and_then(|terrain| terrain.spawns_tiberium_ext.particle.as_deref())
         .and_then(|name| rules.p_type_id_by_name(name))
     else {
         return;
     };
-    sim.spawn_gas_particle(
+    crate::sim::particles::gas::spawn_gas_particle(
+        substrate,
+        interner,
+        terrain_objects,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        projectiles,
+        waves,
+        resolved_terrain,
+        smudge_grid,
+        alpha_shapes,
         kind,
         glam::IVec3::new(location.x, location.y, location.z),
         rules,
@@ -782,14 +836,8 @@ mod tests {
                     .id_at(cell)
                     .expect("constructed spawner cell");
                 self.sim.terrain_objects.seed_animation(id, state.clone());
-                tick_terrain_object_ai(
-                    &mut self.sim,
-                    id,
-                    &self.rules,
-                    Some(&self.registry),
-                    &mut FrameEffects::default(),
-                )
-                .unwrap();
+                tick_terrain_object_ai(&mut self.sim, id, &self.rules, Some(&self.registry))
+                    .unwrap();
                 *state = self.sim.terrain_objects.animations()[&id].clone();
             }
             std::mem::swap(&mut *self.sim.scenario_rng, rng);

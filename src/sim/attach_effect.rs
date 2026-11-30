@@ -29,6 +29,8 @@ mod update;
 #[cfg(feature = "phobos")]
 pub(crate) use combat::apply_unkillable_clamp;
 #[cfg(feature = "phobos")]
+pub(crate) use combat::attach_effect_armor_multiplier;
+#[cfg(feature = "phobos")]
 pub(crate) use combat::weapon_attach_effects_allow;
 #[cfg(feature = "phobos")]
 pub(crate) use stats::PhobosStatMultipliers;

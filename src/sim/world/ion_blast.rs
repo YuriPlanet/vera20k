@@ -29,6 +29,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::{overlay_types::OverlayTypeRegistry, ruleset::RuleSet};
 use crate::sim::anim_class::AnimWorldCoord;
+use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::combat::{CombatLightRequest, RAD_NO_ATTACKER, detonation_anim, world_receiver};
 use crate::sim::components::AnimClassSpawnDescriptor;
 use crate::sim::entity_store::EntityStore;
@@ -365,7 +366,30 @@ impl Simulation {
                 ..AnimClassSpawnDescriptor::new(type_id, rx, ry, sx, sy, z)
             };
             // Missing asset/type behavior belongs to the existing constructor.
-            let _ = self.spawn_anim_at_world(rules, descriptor, point);
+            let _ = spawn_anim_at_world(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                rules,
+                descriptor,
+                point,
+            );
         }
         //53CD67 re-queries after both Anim.Start callbacks. Only raw100
         //adds the separate AA013C deck (416), not the broader flags500 gate.

@@ -455,7 +455,16 @@ fn tick_one_system(sys: &mut ParticleSystem, sim: &mut Simulation, rules: &RuleS
 /// order — the burst/countdown/facing half first (`spark_spawn.rs`), then the
 /// per-particle dispatch and the backward destroy walk at `0x0062ECE9`.
 fn tick_spark(sys: &mut ParticleSystem, sim: &mut Simulation, rules: &RuleSet) {
-    if let Err(error) = super::spark_spawn::spark_spawn_pass(sys, sim, rules) {
+    if let Err(error) = super::spark_spawn::spark_spawn_pass(
+        sys,
+        &mut sim.substrate,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.combat_light_requests,
+        sim.resolved_terrain.as_ref(),
+        &mut sim.alpha_shapes,
+        rules,
+    ) {
         // Native has no failure exit, and the countdown at the end of the
         // spawn half runs every frame. A refused burst left it untouched, so
         // the system never finished spawning. It stops spawning here; the
@@ -622,7 +631,17 @@ mod tests {
         assert_eq!(sim.main_rng.logical_state(), old_rng);
 
         let unknown_id = rules.p_type_id_by_name("U").unwrap();
-        let mut unknown = Particle::new(unknown_id, origin, origin, &rules, &mut sim);
+        let mut unknown = Particle::new(
+            unknown_id,
+            origin,
+            origin,
+            &rules,
+            &mut sim.substrate,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.alpha_shapes,
+        );
         let old_rng = sim.main_rng.logical_state();
         tick_particle(&mut unknown, &mut sim, &rules, None, None);
         assert!(unknown.marked_for_deletion());
@@ -636,7 +655,11 @@ mod tests {
             origin,
             IVec3::new(128, 1024, 100),
             &rules,
-            &mut sim,
+            &mut sim.substrate,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.alpha_shapes,
         );
         assert_eq!(fire.draw_frame(rules.particle_type(fire_id)), 9);
         let restored: Particle =
@@ -691,7 +714,11 @@ mod tests {
             IVec3::new(5248, 5248, 0),
             IVec3::ZERO,
             &rules,
-            &mut sim,
+            &mut sim.substrate,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.alpha_shapes,
         );
         let system = sim.substrate.particle_systems.get_mut(host).unwrap();
         system.done_spawning = true;
@@ -766,7 +793,11 @@ mod tests {
             IVec3::new(at.x, at.y, at.z),
             IVec3::ZERO,
             &rules,
-            &mut sim,
+            &mut sim.substrate,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.alpha_shapes,
         );
         let system = sim.substrate.particle_systems.get_mut(host).unwrap();
         system.done_spawning = true;
@@ -852,7 +883,11 @@ mod tests {
                         IVec3::new(i32::from(x) * 256 + 128, 5248, 0),
                         IVec3::ZERO,
                         &rules,
-                        &mut sim,
+                        &mut sim.substrate,
+                        &mut sim.scenario_rng,
+                        &mut sim.native_unique_ids,
+                        sim.resolved_terrain.as_ref(),
+                        &mut sim.alpha_shapes,
                     );
                     sim.substrate
                         .particle_systems
@@ -1235,7 +1270,17 @@ SpawnSparkPercentage=1
                 .map(|(n, name)| {
                     let kind = rules.p_type_id_by_name(name).unwrap();
                     let at = IVec3::new(1000 + 300 * n as i32, 2000, 50);
-                    Particle::new(kind, at, IVec3::new(4000, 2000, 50), &rules, sim)
+                    Particle::new(
+                        kind,
+                        at,
+                        IVec3::new(4000, 2000, 50),
+                        &rules,
+                        &mut sim.substrate,
+                        &mut sim.scenario_rng,
+                        &mut sim.native_unique_ids,
+                        sim.resolved_terrain.as_ref(),
+                        &mut sim.alpha_shapes,
+                    )
                 })
                 .collect()
         };

@@ -25,7 +25,7 @@ use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::overlay_mark_host::{OverlayRecalc, RuntimeOverlayError};
 use crate::sim::rng::SimRng;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::world::{FrameEffects, Simulation};
+use crate::sim::world::Simulation;
 
 /// 8 adjacent directions for spread: N, NE, E, SE, S, SW, W, NW.
 pub(crate) const ADJACENT_OFFSETS: [(i32, i32); 8] = crate::util::direction::DIRECTION_DELTAS;
@@ -387,7 +387,6 @@ pub(crate) fn place_tiberium(
     cell: (u16, u16),
     type_id: TiberiumTypeId,
     amount: u8,
-    effects: &mut FrameEffects<'_>,
 ) -> Result<Option<TiberiumPlacement>, RuntimeOverlayError> {
     // An absent index or an entry without a usable Image= places nothing.
     let Some(ty) = rules.tiberium_types.live(type_id) else {
@@ -404,7 +403,7 @@ pub(crate) fn place_tiberium(
         return Ok(None);
     }
     if grid.cell(cell.0, cell.1).overlay_id.is_none() {
-        return place_new_tiberium(sim, rules, registry, cell, type_id, amount, effects);
+        return place_new_tiberium(sim, rules, registry, cell, type_id, amount);
     }
     //48738A precedes the first OverlayToTiberiumIndex call at487390.
     if !sim.ore_growth_config.grows() {
@@ -458,7 +457,6 @@ pub(crate) fn place_new_tiberium(
     requested: (u16, u16),
     type_id: TiberiumTypeId,
     amount: u8,
-    effects: &mut FrameEffects<'_>,
 ) -> Result<Option<TiberiumPlacement>, RuntimeOverlayError> {
     let Some(ty) = rules.tiberium_types.live(type_id) else {
         return Ok(None);
@@ -509,7 +507,6 @@ pub(crate) fn place_new_tiberium(
         cell,
         overlay_id,
         OverlayRecalc::DeferOrdinary,
-        effects,
     )?;
     let grid = sim
         .overlay_grid
@@ -550,7 +547,6 @@ pub(crate) fn spread_tiberium(
     source: (u16, u16),
     forced: bool,
     spawner: Option<SpawnerSpread>,
-    effects: &mut FrameEffects<'_>,
 ) -> Result<Option<TiberiumPlacement>, RuntimeOverlayError> {
     let Some(grid) = sim.overlay_grid.as_ref() else {
         return Ok(None);
@@ -565,15 +561,7 @@ pub(crate) fn spread_tiberium(
                     Err(_) => return Ok(None),
                 },
             };
-            return spawner_cell_spread(
-                sim,
-                rules,
-                registry,
-                source,
-                source_type,
-                spawner,
-                effects,
-            );
+            return spawner_cell_spread(sim, rules, registry, source, source_type, spawner);
         }
         (None, true) => tiberium_cell_view(grid, registry, &rules.tiberium_types, source)?
             .map_or(TiberiumTypeId(0), |view| view.tiberium_type),
@@ -630,7 +618,7 @@ pub(crate) fn spread_tiberium(
             continue;
         };
         //48385C returns the first admitted placement; no retry on refusal/error.
-        return place_tiberium(sim, rules, registry, target, source_type, 3, effects);
+        return place_tiberium(sim, rules, registry, target, source_type, 3);
     }
     Ok(None)
 }
@@ -665,7 +653,6 @@ fn spawner_cell_spread(
     source: (u16, u16),
     type_id: TiberiumTypeId,
     spawner: SpawnerSpread,
-    effects: &mut FrameEffects<'_>,
 ) -> Result<Option<TiberiumPlacement>, RuntimeOverlayError> {
     // `SpawnsTiberium.Type=` naming an absent or image-less entry: no spread.
     let Some(ty) = rules.tiberium_types.live(type_id) else {
@@ -719,7 +706,7 @@ fn spawner_cell_spread(
                 .next_range_i32_inclusive(spawner.growth_stage.low, spawner.growth_stage.high)
         }
         .clamp(0, max_stage);
-        let placed = place_tiberium(sim, rules, registry, target, type_id, stage as u8, effects)?;
+        let placed = place_tiberium(sim, rules, registry, target, type_id, stage as u8)?;
         if placed.is_some() && stage >= max_stage {
             let objects = NativeCellObjectView::new(
                 &sim.substrate.occupancy,
@@ -923,15 +910,7 @@ mod tests {
         amount: u8,
     ) -> Option<TiberiumPlacement> {
         test_support::with_placement_fixture(ctx, |sim, rules, registry| {
-            super::place_tiberium(
-                sim,
-                rules,
-                registry,
-                cell,
-                id,
-                amount,
-                &mut FrameEffects::default(),
-            )
+            super::place_tiberium(sim, rules, registry, cell, id, amount)
         })
         .expect("valid placement fixture")
     }
@@ -942,15 +921,7 @@ mod tests {
         spawner: Option<SpawnerSpread>,
     ) -> Option<TiberiumPlacement> {
         test_support::with_placement_fixture(ctx, |sim, rules, registry| {
-            super::spread_tiberium(
-                sim,
-                rules,
-                registry,
-                cell,
-                forced,
-                spawner,
-                &mut FrameEffects::default(),
-            )
+            super::spread_tiberium(sim, rules, registry, cell, forced, spawner)
         })
         .expect("valid spread fixture")
     }
@@ -1075,17 +1046,9 @@ mod tests {
         *sim.ore_growth_state = crate::sim::ore_growth::OreGrowthState::new(32, 32);
         sim.ore_growth_state
             .reset_native_tiberium_classes(rules.tiberium_types.len(), 0);
-        super::place_tiberium(
-            &mut sim,
-            &rules,
-            &registry,
-            (10, 10),
-            TiberiumTypeId(0),
-            3,
-            &mut FrameEffects::default(),
-        )
-        .unwrap()
-        .expect("admitted numeric overlay placement");
+        super::place_tiberium(&mut sim, &rules, &registry, (10, 10), TiberiumTypeId(0), 3)
+            .unwrap()
+            .expect("admitted numeric overlay placement");
         let stored = sim.overlay_grid.as_ref().unwrap().cell(10, 10);
         let selected = stored.overlay_id.unwrap();
         assert!(registry.name(selected).unwrap().starts_with("FOREIGN"));
@@ -1131,8 +1094,7 @@ mod tests {
                 cold_only.overlay_registry(),
                 (10, 10),
                 TiberiumTypeId(0),
-                0,
-                &mut FrameEffects::default()
+                0
             )
             .unwrap()
             .is_none()
@@ -1182,8 +1144,7 @@ mod tests {
                 cold.overlay_registry(),
                 (10, 10),
                 TiberiumTypeId(1),
-                1,
-                &mut FrameEffects::default()
+                1
             )
             .unwrap()
             .is_none()
@@ -1201,8 +1162,7 @@ mod tests {
                 cold.overlay_registry(),
                 (10, 10),
                 TiberiumTypeId(1),
-                1,
-                &mut FrameEffects::default()
+                1
             )
             .unwrap()
             .is_none(),
@@ -1222,8 +1182,7 @@ mod tests {
                 cold.overlay_registry(),
                 (12, 12),
                 0,
-                OverlayRecalc::Immediate,
-                &mut FrameEffects::default(),
+                OverlayRecalc::Immediate
             )
             .is_ok()
         );
@@ -1281,7 +1240,6 @@ mod tests {
             (4, 4),
             true,
             Some(spawner),
-            &mut FrameEffects::default(),
         )
         .expect("an entry without Image= must not stop the frame");
         assert!(placed.is_none());

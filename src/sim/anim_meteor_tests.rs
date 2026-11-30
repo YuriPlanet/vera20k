@@ -5,6 +5,7 @@ use crate::map::waypoints::Waypoint;
 use crate::rules::art_data::ArtRegistry;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;
+use crate::sim::anim_class::spawn::trigger_meteor_shower;
 use crate::sim::native_identity::native_identity_cursor;
 use crate::sim::rng::SimRng;
 use crate::sim::world::retain_process_state_for_load;
@@ -89,7 +90,26 @@ fn original_meteor_shower_controls_preserve_signed_spread_and_interleaved_constr
         )]));
         assert_rng(&sim, expected, "before");
         assert_eq!(
-            sim.trigger_meteor_shower(
+            trigger_meteor_shower(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &mut sim.alpha_shapes,
                 &rules,
                 input["intensity"].as_i64().unwrap() as i32,
                 waypoint as i32
@@ -328,7 +348,30 @@ fn meteor_flight_restores_native_rng_prior_and_cleans_up() {
             ry: 40,
         },
     )]));
-    assert!(sim.trigger_meteor_shower(&rules, 0, 7));
+    assert!(trigger_meteor_shower(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        0,
+        7
+    ));
     let ids: Vec<_> = sim.anims().map(|(&id, _)| id).collect();
     assert!(!ids.is_empty());
     sim.visit_anim(ids[0], &rules, None, &mut FrameEffects::empty())

@@ -402,7 +402,6 @@ pub(super) fn apply_tiberium_crate(
     registry: &crate::rules::overlay_types::OverlayTypeRegistry,
     cell: (i16, i16),
     base: DriveCoord,
-    frame_effects: &mut FrameEffects<'_>,
 ) -> Result<(), crate::sim::crates::RuntimeOverlayError> {
     // `0x00481EAD..0x00481ED1`: `RandomRanged(0, Tiberiums.Count - 1)` picks
     // the ore type, and a drawn 1 clamps it to 0 (`cmp edi,1`/`jne`/`xor
@@ -447,7 +446,6 @@ pub(super) fn apply_tiberium_crate(
             (pickup_x, pickup_y),
             type_id,
             1,
-            frame_effects,
         )? {
             placed_cells.push(placement.cell());
         }
@@ -471,15 +469,9 @@ pub(super) fn apply_tiberium_crate(
                     .try_into()
                     .unwrap_or(u16::MAX),
             );
-            if let Some(placement) = crate::sim::tiberium::place_tiberium(
-                sim,
-                rules,
-                registry,
-                target,
-                type_id,
-                1,
-                frame_effects,
-            )? {
+            if let Some(placement) =
+                crate::sim::tiberium::place_tiberium(sim, rules, registry, target, type_id, 1)?
+            {
                 placed_cells.push(placement.cell());
             }
         }
@@ -586,7 +578,31 @@ pub(super) fn apply_explosion_crate(
             scattered,
             receipt.crit_active,
         ) {
-            crate::sim::world::damage_consequences::admit_explosion_effect(sim, rules, effect);
+            crate::sim::world::damage_consequences::admit_explosion_effect(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.houses,
+                &sim.effect_anims,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &mut sim.alpha_shapes,
+                rules,
+                effect,
+            );
         }
         sim.combat_light_requests
             .emit(crate::sim::combat::CombatLightRequest::Impact {

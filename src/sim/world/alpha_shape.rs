@@ -366,19 +366,6 @@ pub(crate) fn unlimbo_alpha_shape(
     }
 }
 
-impl Simulation {
-    /// [`Self::unlimbo_alpha_shape`] for a Particle its constructor
-    /// (`ParticleClass::Constructor`, `0x0062BB0E`) reveals before the
-    /// particle reaches its system's vector.
-    pub(crate) fn unlimbo_particle_alpha_shape(
-        &mut self,
-        particle: &crate::sim::particles::Particle,
-        rules: &RuleSet,
-    ) {
-        unlimbo_particle_alpha_shape(&mut self.alpha_shapes, particle, rules)
-    }
-}
-
 /// [`Self::unlimbo_alpha_shape`] for a Particle its constructor
 /// (`ParticleClass::Constructor`, `0x0062BB0E`) reveals before the
 /// particle reaches its system's vector.

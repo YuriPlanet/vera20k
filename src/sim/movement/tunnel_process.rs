@@ -38,7 +38,10 @@ use super::tunnel_movement::{
     TunnelState,
 };
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
+use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::houses::Houses;
@@ -46,16 +49,27 @@ use crate::sim::intern::StringInterner;
 use crate::sim::movement::burrowing::live_cell_allows_burrowing;
 use crate::sim::movement::foot_coordinate::foot_should_be_on_bridge;
 use crate::sim::movement::foot_path::estimate_zone_cost_in_query;
+use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::deselect_over_player_shroud;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::map_size_diamond;
 use crate::sim::world::mover_can_enter;
 use crate::sim::world::world_orders::house_is_human_player;
@@ -161,52 +175,93 @@ fn tunnel_set_speed_fraction(entities: &mut EntityStore, id: u64, full: bool) {
     }
 }
 
-impl Simulation {
-    /// The dig sound and, with `effects.anim`, the dig anim at the owner's
-    /// Location: stock `VocClass::PlayAt([AudioVisual] DigSound=)` and
-    /// `AnimClass([AudioVisual] Dig=, Location, 0, 1, 0x600, 0, 0)`.
-    pub(crate) fn tunnel_dig_effects(&mut self, id: u64, effects: DigEffects, rules: &RuleSet) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let (sound, anim) = tunnel_dig_effect_types(&self.interner, entity, effects, rules);
-        if let Some(sound) = sound {
-            self.sound_events
-                .emit(crate::sim::world::SimSoundEvent::voc_at_location(
-                    rules.sound_name(sound),
-                    entity,
-                    self.resolved_terrain.as_ref(),
-                ));
-        }
-        if !effects.anim {
-            return;
-        }
-        let Some(anim) = anim else {
-            return;
-        };
-        let Some(location) =
-            tunnel_location(&self.substrate.entities, self.resolved_terrain.as_ref(), id)
-        else {
-            return;
-        };
-        let world = crate::sim::anim_class::AnimWorldCoord {
-            x: location.x,
-            y: location.y,
-            z: location.z,
-        };
-        let (rx, ry, sub_x, sub_y, z) = world.to_cell_sub_z();
-        let type_id = self.interner.intern(anim);
-        let descriptor = AnimClassSpawnDescriptor {
-            delay: 0,
-            loop_count: 1,
-            draw_flags: DIG_ANIM_DRAW_FLAGS,
-            z_adjust: 0,
-            reverse: false,
-            ..AnimClassSpawnDescriptor::new(type_id, rx, ry, sub_x, sub_y, z)
-        };
-        if let Err(error) = self.spawn_anim_at_world(rules, descriptor, world) {
-            log::debug!("Tunnel dig anim [{anim}] did not construct: {error}");
-        }
+/// The dig sound and, with `effects.anim`, the dig anim at the owner's
+/// Location: stock `VocClass::PlayAt([AudioVisual] DigSound=)` and
+/// `AnimClass([AudioVisual] Dig=, Location, 0, 1, 0x600, 0, 0)`.
+pub(crate) fn tunnel_dig_effects(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    effects: DigEffects,
+    rules: &RuleSet,
+) {
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    let (sound, anim) = tunnel_dig_effect_types(&*interner, entity, effects, rules);
+    if let Some(sound) = sound {
+        sounds.emit(crate::sim::world::SimSoundEvent::voc_at_location(
+            rules.sound_name(sound),
+            entity,
+            resolved_terrain.as_ref(),
+        ));
+    }
+    if !effects.anim {
+        return;
+    }
+    let Some(anim) = anim else {
+        return;
+    };
+    let Some(location) = tunnel_location(&substrate.entities, resolved_terrain.as_ref(), id) else {
+        return;
+    };
+    let world = crate::sim::anim_class::AnimWorldCoord {
+        x: location.x,
+        y: location.y,
+        z: location.z,
+    };
+    let (rx, ry, sub_x, sub_y, z) = world.to_cell_sub_z();
+    let type_id = interner.intern(anim);
+    let descriptor = AnimClassSpawnDescriptor {
+        delay: 0,
+        loop_count: 1,
+        draw_flags: DIG_ANIM_DRAW_FLAGS,
+        z_adjust: 0,
+        reverse: false,
+        ..AnimClassSpawnDescriptor::new(type_id, rx, ry, sub_x, sub_y, z)
+    };
+    if let Err(error) = spawn_anim_at_world(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        rules,
+        descriptor,
+        world,
+    ) {
+        log::debug!("Tunnel dig anim [{anim}] did not construct: {error}");
     }
 }
 
@@ -474,7 +529,29 @@ impl Simulation {
                 if height < 0 {
                     tunnel_set_state(&mut self.substrate.entities, id, TunnelState::DugIn);
                 } else {
-                    self.tunnel_pre_dig_in(id, rules);
+                    tunnel_pre_dig_in(
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &mut self.terrain_objects,
+                        &self.ore_growth_config,
+                        &mut self.ore_growth_state,
+                        &self.session,
+                        &mut self.scenario_rng,
+                        &mut self.native_unique_ids,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &mut self.projectiles,
+                        &mut self.waves,
+                        &mut self.resolved_terrain,
+                        &self.shared_cell_dummy,
+                        &mut self.overlay_grid,
+                        &mut self.smudge_grid,
+                        &mut self.dirty_cells,
+                        &mut self.alpha_shapes,
+                        id,
+                        rules,
+                    );
                 }
             }
             TunnelState::DiggingIn => {
@@ -486,7 +563,30 @@ impl Simulation {
                     // 0x00728ECC..0x00728F80.
                     tunnel_set_speed_fraction(&mut self.substrate.entities, id, true);
                     tunnel_set_state(&mut self.substrate.entities, id, TunnelState::DugIn);
-                    self.tunnel_dig_effects(id, DigEffects::DIG_IN, rules);
+                    tunnel_dig_effects(
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &mut self.terrain_objects,
+                        &self.ore_growth_config,
+                        &mut self.ore_growth_state,
+                        &self.session,
+                        &mut self.scenario_rng,
+                        &mut self.native_unique_ids,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &mut self.projectiles,
+                        &mut self.waves,
+                        &mut self.resolved_terrain,
+                        &self.shared_cell_dummy,
+                        &mut self.overlay_grid,
+                        &mut self.smudge_grid,
+                        &mut self.dirty_cells,
+                        &mut self.alpha_shapes,
+                        id,
+                        DigEffects::DIG_IN,
+                        rules,
+                    );
                     let context = UninitContext::new(rules).with_effects(effects);
                     self.detach_all(id, false, context);
                 }
@@ -585,50 +685,93 @@ fn tunnel_damage_smoke(
     }
 }
 
-impl Simulation {
-    /// ProcessPreDigIn (`0x007291F0`): while the owner's body is not
-    /// turning, face Destination (Do_Turn, `0x0072A0E0`), then start the
-    /// dig-in timer of `64 / ROT / TunnelSpeed` frames, enter DiggingIn and
-    /// play the dig-in effects.
-    fn tunnel_pre_dig_in(&mut self, id: u64, rules: &RuleSet) {
-        let frame = self.session.binary_frame();
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        if entity.body_facing.is_rotating(frame) {
-            return;
-        }
-        let destination = tunnel_runtime(&self.substrate.entities, id)
-            .map_or(NULL_COORD, TunnelRuntime::raw_destination);
-        // Ares 3.0 TunnelLocomotionClass_Turning (Ares.dll 1005D500, hook
-        // 0x0072920C): a null Destination ends the dig (State 7) instead of
-        // turning toward the map origin.
-        if rules.ares_form() && destination == NULL_COORD {
-            tunnel_set_state(&mut self.substrate.entities, id, TunnelState::DugOut);
-            return;
-        }
-        let Some(location) =
-            tunnel_location(&self.substrate.entities, self.resolved_terrain.as_ref(), id)
-        else {
-            return;
-        };
-        let facing = tunnel_movement::facing_toward(location, destination);
-        let entity = self.substrate.entities.get_mut(id).expect("same owner");
-        if facing != entity.body_facing.current(frame) {
-            super::drive_do_turn(entity, facing, frame);
-            return;
-        }
-        let frames = tunnel_movement::dig_in_frames(
-            tunnel_rot(&self.substrate.entities, &self.interner, id, rules),
-            rules.general.tunnel_speed,
-        );
-        if let Some(runtime) = tunnel_runtime_mut(&mut self.substrate.entities, id) {
-            runtime.set_state(TunnelState::DiggingIn);
-            runtime.start_dig_timer(frame, frames);
-        }
-        self.tunnel_dig_effects(id, DigEffects::DIG_IN, rules);
+/// ProcessPreDigIn (`0x007291F0`): while the owner's body is not
+/// turning, face Destination (Do_Turn, `0x0072A0E0`), then start the
+/// dig-in timer of `64 / ROT / TunnelSpeed` frames, enter DiggingIn and
+/// play the dig-in effects.
+fn tunnel_pre_dig_in(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let frame = session.binary_frame();
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    if entity.body_facing.is_rotating(frame) {
+        return;
     }
+    let destination =
+        tunnel_runtime(&substrate.entities, id).map_or(NULL_COORD, TunnelRuntime::raw_destination);
+    // Ares 3.0 TunnelLocomotionClass_Turning (Ares.dll 1005D500, hook
+    // 0x0072920C): a null Destination ends the dig (State 7) instead of
+    // turning toward the map origin.
+    if rules.ares_form() && destination == NULL_COORD {
+        tunnel_set_state(&mut substrate.entities, id, TunnelState::DugOut);
+        return;
+    }
+    let Some(location) = tunnel_location(&substrate.entities, resolved_terrain.as_ref(), id) else {
+        return;
+    };
+    let facing = tunnel_movement::facing_toward(location, destination);
+    let entity = substrate.entities.get_mut(id).expect("same owner");
+    if facing != entity.body_facing.current(frame) {
+        super::drive_do_turn(entity, facing, frame);
+        return;
+    }
+    let frames = tunnel_movement::dig_in_frames(
+        tunnel_rot(&substrate.entities, &*interner, id, rules),
+        rules.general.tunnel_speed,
+    );
+    if let Some(runtime) = tunnel_runtime_mut(&mut substrate.entities, id) {
+        runtime.set_state(TunnelState::DiggingIn);
+        runtime.start_dig_timer(frame, frames);
+    }
+    tunnel_dig_effects(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        id,
+        DigEffects::DIG_IN,
+        rules,
+    );
+}
 
+impl Simulation {
     /// DugIn (`0x00728F86..0x00729030`): at Z -256 or below, Mark(UP) and
     /// Digging; otherwise sink by the vertical step, at most to -256.
     fn tunnel_dug_in(
@@ -785,7 +928,30 @@ impl Simulation {
             if tunnel_height(&self.substrate.entities, self.resolved_terrain.as_ref(), id)
                 > TUNNEL_SURFACE_EFFECT_HEIGHT
             {
-                self.tunnel_dig_effects(id, DigEffects::SURFACING, rules);
+                tunnel_dig_effects(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    &mut self.overlay_grid,
+                    &mut self.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
+                    id,
+                    DigEffects::SURFACING,
+                    rules,
+                );
             }
             tunnel_set_state(&mut self.substrate.entities, id, TunnelState::PreDigOut);
             self.foot_mark_put(id, rules, registry, effects);
@@ -829,7 +995,30 @@ impl Simulation {
                 && tunnel_height(&self.substrate.entities, self.resolved_terrain.as_ref(), id)
                     > TUNNEL_SURFACE_EFFECT_HEIGHT
             {
-                self.tunnel_dig_effects(id, DigEffects::DIG_OUT, rules);
+                tunnel_dig_effects(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    &mut self.overlay_grid,
+                    &mut self.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
+                    id,
+                    DigEffects::DIG_OUT,
+                    rules,
+                );
             }
             return;
         }

@@ -22,12 +22,16 @@
 use crate::rules::particle_system_type::ParticleSystemTypeId;
 use crate::rules::particle_type::{ParticleBehavesLike, ParticleType, ParticleTypeId};
 use crate::sim::intern::InternedId;
+use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::particles::spawn::next_particle_identity;
 use crate::sim::particles::spawn::presentation_order_of;
 use crate::sim::rng::SimRng;
 use crate::sim::touch_log::{TouchLogs, Touched};
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use crate::sim::world::particle_rng;
+use crate::sim::world::unlimbo_particle_alpha_shape;
 use crate::util::forked::Forked;
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
 use glam::IVec3;
@@ -418,15 +422,27 @@ impl Particle {
         coords: IVec3,
         target: IVec3,
         rules: &crate::rules::ruleset::RuleSet,
-        sim: &mut Simulation,
+        substrate: &mut ObjectSubstrate,
+        rng: &mut SimRng,
+        native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+        resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        alpha_shapes: &mut AlphaShapes,
     ) -> Self {
         let pt = rules.particle_type(type_id);
-        let particle = Self::new_with_ground(type_id, coords, target, pt, sim, |terrain, x, y| {
-            spark_world::constructor_ground_height(terrain, x, y)
-        })
+        let particle = Self::new_with_ground(
+            type_id,
+            coords,
+            target,
+            pt,
+            substrate,
+            rng,
+            native_unique_ids_slot,
+            resolved_terrain,
+            |terrain, x, y| spark_world::constructor_ground_height(terrain, x, y),
+        )
         .expect("particle construction requires supported ground facts");
-        Simulation::reveal_particle(&mut sim.substrate, particle.stable_id);
-        sim.unlimbo_particle_alpha_shape(&particle, rules);
+        Simulation::reveal_particle(&mut *substrate, particle.stable_id);
+        unlimbo_particle_alpha_shape(&mut *alpha_shapes, &particle, rules);
         particle
     }
 
@@ -438,7 +454,10 @@ impl Particle {
         coords: IVec3,
         target: IVec3,
         pt: &ParticleType,
-        sim: &mut Simulation,
+        substrate: &mut ObjectSubstrate,
+        rng: &mut SimRng,
+        native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
         mut ground: F,
     ) -> Result<Self, E>
     where
@@ -449,7 +468,7 @@ impl Particle {
         ) -> Result<Option<i32>, E>,
     {
         let (native_unique_id, stable_id) =
-            next_particle_identity(&mut sim.substrate, &mut sim.native_unique_ids);
+            next_particle_identity(&mut *substrate, &mut *native_unique_ids_slot);
         let divisor = if pt.behaves_like == ParticleBehavesLike::Railgun {
             10
         } else {
@@ -458,8 +477,8 @@ impl Particle {
         // Particle62B7DE..62B811: Smoke alone takes this signed-remainder
         // raw draw before the shared lifetime draw (issue1413).
         let velocity = if pt.behaves_like == ParticleBehavesLike::Smoke {
-            let delta = particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng)
-                .next_raw_modulo_signed(2);
+            let delta =
+                particle_rng(&mut substrate.particle_systems, &mut *rng).next_raw_modulo_signed(2);
             crate::util::native_x87::MaskedX87Chop53::store_f32_masked_chop(
                 crate::util::native_x87::MaskedX87Chop53::add(
                     crate::util::native_x87::MaskedX87Chop53::load_f32(pt.velocity),
@@ -478,21 +497,16 @@ impl Particle {
             log::warn!("particle type {type_id:?} has MaxEC=0: no lifetime draw");
             0
         } else {
-            particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng)
-                .next_raw_abs_modulo(divisor) as i16
+            particle_rng(&mut substrate.particle_systems, &mut *rng).next_raw_abs_modulo(divisor)
+                as i16
         };
         let lifetime_remaining = (pt.max_ec as i16).wrapping_add(lifetime_extra);
-        let location = floor_constructor_coords_with(coords, |x, y| {
-            ground(sim.resolved_terrain.as_ref(), x, y)
-        })?;
+        let location = floor_constructor_coords_with(coords, |x, y| ground(terrain, x, y))?;
         let direction = spawn::native_velocity(coords, target);
         let advance = spawn::spawn_state_ai_advance(pt, coords, target, direction, velocity);
-        let start_rgb = spark_spawn::constructor_start_color(
-            &mut sim.substrate.particle_systems,
-            &mut sim.scenario_rng,
-            pt,
-        )
-        .expect("a ranged draw scales to a finite colour fraction");
+        let start_rgb =
+            spark_spawn::constructor_start_color(&mut substrate.particle_systems, &mut *rng, pt)
+                .expect("a ranged draw scales to a finite colour fraction");
         let particle = Particle {
             stable_id,
             native_unique_id,
@@ -524,7 +538,7 @@ impl Particle {
             drift_y: 0,
             drift_z: 0,
             prev_delta: [0; 3],
-            presentation_order: presentation_order_of(&sim.substrate.display, stable_id),
+            presentation_order: presentation_order_of(&substrate.display, stable_id),
         };
         Ok(particle)
     }
@@ -1603,7 +1617,11 @@ mod tests {
             IVec3::ZERO,
             IVec3::ZERO,
             &rules,
-            &mut sim,
+            &mut sim.substrate,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.alpha_shapes,
         );
         assert_eq!(particle.lifetime_remaining(), 0);
         assert_eq!(sim.scenario_rng.logical_state(), rng_before);
@@ -1670,7 +1688,11 @@ mod tests {
             IVec3::new(0x800, 0x800, 0),
             IVec3::ZERO,
             &rules,
-            &mut sim,
+            &mut sim.substrate,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.alpha_shapes,
         );
         *sim.scenario_rng = crate::sim::rng::SimRng::with_next_draws_for_test(&[0, 0, 0x8000_0000]);
         sim.session.set_binary_frame_for_test(0);

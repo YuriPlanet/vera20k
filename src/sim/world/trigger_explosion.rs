@@ -86,7 +86,31 @@ impl Simulation {
             coordinate,
             false,
         ) {
-            super::damage_consequences::admit_explosion_effect(self, rules, effect);
+            super::damage_consequences::admit_explosion_effect(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.houses,
+                &self.effect_anims,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                rules,
+                effect,
+            );
         }
 
         // 6E24BD..6E250B: Flash48A620, then AreaDamage489280. Rules remain

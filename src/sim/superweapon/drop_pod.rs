@@ -530,7 +530,30 @@ impl Simulation {
             entity.body_facing.snap(0x8000, frame);
         }
         if let Some(anim) = locomotor.atmosphere_entry.as_deref() {
-            super::spawn_super_anim(self, rules, anim, [start.x, start.y, start.z]);
+            super::spawn_super_anim(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                rules,
+                anim,
+                [start.x, start.y, start.z],
+            );
         }
     }
 
@@ -602,7 +625,30 @@ impl Simulation {
                 None => anim_type_exists(rules, "SMOKEY").then_some("SMOKEY"),
             };
             if let Some(trailer) = trailer {
-                super::spawn_super_anim(self, rules, trailer, [location.x, location.y, location.z]);
+                super::spawn_super_anim(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    &mut self.overlay_grid,
+                    &mut self.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
+                    rules,
+                    trailer,
+                    [location.x, location.y, location.z],
+                );
             }
         }
         let (Some(weapon), Some(destination)) = (locomotor.weapon.as_deref(), pod.destination())
@@ -738,7 +784,31 @@ impl Simulation {
             coord,
             receipt.crit_active,
         ) {
-            crate::sim::world::damage_consequences::admit_explosion_effect(self, rules, effect);
+            crate::sim::world::damage_consequences::admit_explosion_effect(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.houses,
+                &self.effect_anims,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                rules,
+                effect,
+            );
         }
     }
 
@@ -784,10 +854,56 @@ impl Simulation {
         }
         let locomotor = &rules.ares_drop_pod().locomotor;
         if let Some(puff) = locomotor.puff.as_deref() {
-            super::spawn_super_anim(self, rules, puff, at);
+            super::spawn_super_anim(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                rules,
+                puff,
+                at,
+            );
         }
         if let Some(anim) = locomotor.anims.get(usize::from(pod.out_of_map)) {
-            super::spawn_super_anim(self, rules, anim, at);
+            super::spawn_super_anim(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                rules,
+                anim,
+                at,
+            );
         }
         // Mark(DOWN) refuses the Foot the Unlimbo marked.
         let _ = self.foot_mark_put(id, rules, registry, effects);

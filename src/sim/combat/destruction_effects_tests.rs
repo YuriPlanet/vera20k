@@ -428,7 +428,33 @@ fn a_dying_aircraft_plays_one_explosion_and_no_destroy_anim() {
     let jet = spawn(&mut sim, &rules, "JET", 12, 12);
     let mut replay = sim.scenario_rng.clone();
     let mut recorded = Vec::new();
-    sim.aircraft_death_explosion(&rules, jet, &mut recorded);
+    aircraft_death_explosion(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &sim.receiver_fixture,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.houses,
+        &sim.effect_anims,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        jet,
+        &mut recorded,
+    );
     let explosion = pick(&mut replay, &["EXPA", "EXPB"]);
     let played: Vec<_> = anims(&sim).into_iter().map(|anim| anim.0).collect();
     assert_eq!(played, vec![explosion]);

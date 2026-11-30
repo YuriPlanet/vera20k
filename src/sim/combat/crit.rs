@@ -58,23 +58,40 @@ use super::world_receiver::{
 };
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::object_type::ObjectType;
 use crate::rules::phobos_crit::{AffectedTarget, PhobosAbilityFlags};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::LandType;
 use crate::rules::warhead_type::WarheadType;
+use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::combat::veterancy::{VeterancyRank, has_weapon_ability};
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::projectile::{
     ProjectileCoord, ProjectileDetonation, ProjectileDetonationReason, ProjectilePayload,
     ProjectileTarget,
 };
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
+use crate::sim::world::gated::LifecycleTestEvents;
 
 /// The per-detonation crit state `WarheadTypeExt::Detonate` sets before its
 /// per-target pass: the firer's chance once, and the dice buffer the whole
@@ -157,7 +174,31 @@ pub(crate) fn detonate(
                     .expect("native anim count fits i32"),
             );
             let name = &crit.active_chance_anims()[index as usize];
-            spawn_anim_at_world_coord(world, rules, name, impact, house);
+            spawn_anim_at_world_coord(
+                world.object_placement_scope_depth(),
+                &mut world.substrate,
+                &mut world.interner,
+                &mut world.terrain_objects,
+                &world.ore_growth_config,
+                &mut world.ore_growth_state,
+                &world.session,
+                &mut world.scenario_rng,
+                &mut world.native_unique_ids,
+                &mut world.lifecycle_test_events,
+                &mut world.sound_events,
+                &mut world.projectiles,
+                &mut world.waves,
+                &mut world.resolved_terrain,
+                &world.shared_cell_dummy,
+                &mut world.overlay_grid,
+                &mut world.smudge_grid,
+                &mut world.dirty_cells,
+                &mut world.alpha_shapes,
+                rules,
+                name,
+                impact,
+                house,
+            );
         }
     }
     let invoker = (source_id != 0).then_some(source_id);
@@ -532,7 +573,31 @@ fn crit_effects(
     if crit.anim_on_affected_targets(globals) && !crit.anim_list().is_empty() {
         if crit.anim_list_create_all() {
             for name in crit.anim_list() {
-                spawn_anim_at_coord(world, rules, name, anim_coord, owner_house);
+                spawn_anim_at_coord(
+                    world.object_placement_scope_depth(),
+                    &mut world.substrate,
+                    &mut world.interner,
+                    &mut world.terrain_objects,
+                    &world.ore_growth_config,
+                    &mut world.ore_growth_state,
+                    &world.session,
+                    &mut world.scenario_rng,
+                    &mut world.native_unique_ids,
+                    &mut world.lifecycle_test_events,
+                    &mut world.sound_events,
+                    &mut world.projectiles,
+                    &mut world.waves,
+                    &mut world.resolved_terrain,
+                    &world.shared_cell_dummy,
+                    &mut world.overlay_grid,
+                    &mut world.smudge_grid,
+                    &mut world.dirty_cells,
+                    &mut world.alpha_shapes,
+                    rules,
+                    name,
+                    anim_coord,
+                    owner_house,
+                );
             }
         } else {
             // `EMEffect || Crit_AnimList_PickRandom` selects a random entry;
@@ -546,7 +611,31 @@ fn crit_effects(
                 0
             };
             let name = &crit.anim_list()[index as usize];
-            spawn_anim_at_coord(world, rules, name, anim_coord, owner_house);
+            spawn_anim_at_coord(
+                world.object_placement_scope_depth(),
+                &mut world.substrate,
+                &mut world.interner,
+                &mut world.terrain_objects,
+                &world.ore_growth_config,
+                &mut world.ore_growth_state,
+                &world.session,
+                &mut world.scenario_rng,
+                &mut world.native_unique_ids,
+                &mut world.lifecycle_test_events,
+                &mut world.sound_events,
+                &mut world.projectiles,
+                &mut world.waves,
+                &mut world.resolved_terrain,
+                &world.shared_cell_dummy,
+                &mut world.overlay_grid,
+                &mut world.smudge_grid,
+                &mut world.dirty_cells,
+                &mut world.alpha_shapes,
+                rules,
+                name,
+                anim_coord,
+                owner_house,
+            );
         }
     }
 
@@ -720,7 +809,25 @@ pub(crate) fn techno_eligible(category: EntityCategory, allowed: AffectedTarget)
 /// entry constructed at the coordinates, owned by the firing house.
 #[cfg(feature = "phobos")]
 fn spawn_anim_at_world_coord(
-    world: &mut Simulation,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     name: &str,
     coord: ProjectileCoord,
@@ -731,25 +838,90 @@ fn spawn_anim_at_world_coord(
         y: coord.y,
         z: coord.z,
     };
-    spawn_anim_at_coord(world, rules, name, world_coord, owner_house);
+    spawn_anim_at_coord(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        rules,
+        name,
+        world_coord,
+        owner_house,
+    );
 }
 
 #[cfg(feature = "phobos")]
 fn spawn_anim_at_coord(
-    world: &mut Simulation,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     name: &str,
     coord: crate::sim::anim_class::AnimWorldCoord,
     owner_house: Option<InternedId>,
 ) {
     let (rx, ry, sub_x, sub_y, z) = coord.to_cell_sub_z();
-    let type_name = world.interner.intern(name);
+    let type_name = interner.intern(name);
     let descriptor =
         crate::sim::components::AnimClassSpawnDescriptor::new(type_name, rx, ry, sub_x, sub_y, z);
-    match world.spawn_anim_at_world(rules, descriptor, coord) {
+    match spawn_anim_at_world(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        rules,
+        descriptor,
+        coord,
+    ) {
         Ok(anim) => {
             if let Some(house) = owner_house {
-                world.substrate.set_anim_owner_house(anim, house);
+                substrate.set_anim_owner_house(anim, house);
             }
         }
         Err(error) => log::debug!("crit animation [{name}] did not construct: {error}"),

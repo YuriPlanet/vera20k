@@ -7,6 +7,7 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::anim_class::anim_absolute_coord;
 use crate::sim::building_art::clear_building_anim_slot;
+use crate::sim::building_art::set_building_anim_slot;
 use crate::sim::house_state::HouseState;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::radar_jammer::update_ares_radar_jammer;
@@ -1110,9 +1111,38 @@ fn a_warped_buildings_slot_anims_freeze() {
     let mut sim = sim(9);
     let plant = spawn(&mut sim, &rules, "GAPOWR", "Americans", 12, 10);
     let cleg = spawn(&mut sim, &rules, "CLEG", "Russians", 10, 10);
-    let anim = sim
-        .set_building_anim_slot(plant, 3, false, false, 0, &rules)
-        .expect("ActiveAnim");
+    let anim = set_building_anim_slot(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        plant,
+        3,
+        false,
+        false,
+        0,
+        &rules,
+    )
+    .expect("ActiveAnim");
     let mut now = sim.session.binary_frame();
     let mut play = |sim: &mut Simulation, anim: u64| {
         for _ in 0..30 {
@@ -1155,9 +1185,38 @@ fn a_warped_buildings_slot_anims_freeze() {
         plant,
         3,
     );
-    let created = sim
-        .set_building_anim_slot(plant, 3, false, false, 0, &rules)
-        .expect("ActiveAnim");
+    let created = set_building_anim_slot(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        plant,
+        3,
+        false,
+        false,
+        0,
+        &rules,
+    )
+    .expect("ActiveAnim");
     assert!(!sim.anim(created).unwrap().draw_runtime().forced_translucent);
     let start = sim.anim(created).unwrap().runtime().current_frame;
     assert_eq!(play(&mut sim, created), start, "created frozen");
@@ -1934,7 +1993,35 @@ fn erasing_a_bunkered_tank_clears_its_bunker() {
         tank,
         &rules,
     );
-    crate::sim::docking::bunker_link::emit_bunker_wall_anim(&mut sim, bunker, true, &rules);
+    crate::sim::docking::bunker_link::emit_bunker_wall_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.bunker_wall_events,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        bunker,
+        true,
+        &rules,
+    );
     assert_eq!(entity(&sim, bunker).bunker.occupant(), Some(tank));
     assert_eq!(
         entity(&sim, tank).bunker.link(),

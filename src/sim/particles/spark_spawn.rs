@@ -17,10 +17,15 @@ use thiserror::Error;
 use super::{Particle, ParticleSystem};
 use crate::rules::particle_type::ParticleType;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::particles::ParticleSystemStore;
 use crate::sim::rng::SimRng;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use crate::sim::world::particle_rng;
+use crate::sim::world::unlimbo_particle_alpha_shape;
 use crate::util::native_random::RANDOM_RANGED_UNIT_SCALE;
 use crate::util::native_x87::{
     NativeF32Bits, NativeF64Bits, NativeX87Error, X87Chop53, X87Ordering, X87Value, sqrt_approx_f32,
@@ -69,7 +74,12 @@ pub(crate) enum SparkSpawnError {
 /// 5. one facing-walk draw, taken even when the burst gate refused.
 pub(super) fn spark_spawn_pass(
     sys: &mut ParticleSystem,
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    combat_light_requests: &mut FrameChannel<crate::sim::combat::CombatLightRequest>,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
 ) -> Result<(), SparkSpawnError> {
     if sys.spark_spawn_frames <= 0 {
@@ -90,10 +100,7 @@ pub(super) fn spark_spawn_pass(
     let bursts = if sys.spark_spawn_frames == 1 {
         true
     } else {
-        let scaled = scaled_unit_draw(particle_rng(
-            &mut sim.substrate.particle_systems,
-            &mut sim.scenario_rng,
-        ))?;
+        let scaled = scaled_unit_draw(particle_rng(&mut substrate.particle_systems, &mut *rng))?;
         matches!(
             X87Chop53::compare(scaled, X87Chop53::load_f64(spawn_spark_percentage)?),
             X87Ordering::Less | X87Ordering::Equal
@@ -111,13 +118,13 @@ pub(super) fn spark_spawn_pass(
         let burst = if half == 0 {
             0
         } else if half < 0 {
-            particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng).next_u32();
+            particle_rng(&mut substrate.particle_systems, &mut *rng).next_u32();
             0
         } else {
             // `0x0062E8C2..0x0062E8CC`: a raw i32::MIN keeps its sign through
             // the absolute value, so its remainder is negative.
             crate::sim::rng::abs_before_modulo(
-                particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng).next_u32(),
+                particle_rng(&mut substrate.particle_systems, &mut *rng).next_u32(),
                 half,
             ) + half
         };
@@ -141,7 +148,7 @@ pub(super) fn spark_spawn_pass(
             // draws themselves are NOT dead: they advance the shared stream, so
             // they are taken here and their results deliberately discarded.
             for _ in 0..3 {
-                particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng).next_u32();
+                particle_rng(&mut substrate.particle_systems, &mut *rng).next_u32();
             }
 
             for _ in 0..burst {
@@ -150,8 +157,16 @@ pub(super) fn spark_spawn_pass(
                 // `DynamicVector` growth (`0x00630250`), so a Spark system can
                 // exceed `ParticleCap`. `WeldingSys` (cap 15, 20 spawn frames)
                 // relies on that.
-                let particle =
-                    construct_spark_particle(sim, rules, particle_type_id, system_coords)?;
+                let particle = construct_spark_particle(
+                    substrate,
+                    rng,
+                    native_unique_ids_slot,
+                    terrain,
+                    alpha_shapes,
+                    rules,
+                    particle_type_id,
+                    system_coords,
+                )?;
                 sys.particles.push(particle);
                 let particle = sys
                     .particles
@@ -162,19 +177,16 @@ pub(super) fn spark_spawn_pass(
                 // remainder; Z takes the absolute value first and then adds
                 // `MinZVelocity` (`0x0062EA62`..`0x0062EA71`).
                 let velocity_x = signed_modulo(
-                    particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng)
-                        .next_u32() as i32,
+                    particle_rng(&mut substrate.particle_systems, &mut *rng).next_u32() as i32,
                     particle_type.x_velocity,
                 );
                 let velocity_y = signed_modulo(
-                    particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng)
-                        .next_u32() as i32,
+                    particle_rng(&mut substrate.particle_systems, &mut *rng).next_u32() as i32,
                     particle_type.y_velocity,
                 );
                 // `0x0062EA62..0x0062EA6B`: absolute value first, then IDIV.
                 let velocity_z = crate::sim::rng::abs_before_modulo(
-                    particle_rng(&mut sim.substrate.particle_systems, &mut sim.scenario_rng)
-                        .next_u32(),
+                    particle_rng(&mut substrate.particle_systems, &mut *rng).next_u32(),
                     particle_type.z_velocity_range,
                 )
                 .wrapping_add(particle_type.min_z_velocity);
@@ -232,15 +244,14 @@ pub(super) fn spark_spawn_pass(
             && pst.light_size > 0
             && !pst.one_frame_light
         {
-            sim.combat_light_requests
-                .emit(crate::sim::combat::CombatLightRequest::Spark {
-                    coord: crate::sim::projectile::ProjectileCoord::new(
-                        sys.coords.x,
-                        sys.coords.y,
-                        sys.coords.z,
-                    ),
-                    base_size: pst.light_size,
-                });
+            combat_light_requests.emit(crate::sim::combat::CombatLightRequest::Spark {
+                coord: crate::sim::projectile::ProjectileCoord::new(
+                    sys.coords.x,
+                    sys.coords.y,
+                    sys.coords.z,
+                ),
+                base_size: pst.light_size,
+            });
         }
     }
 
@@ -256,10 +267,7 @@ pub(super) fn spark_spawn_pass(
         sys.done_spawning = true;
     }
 
-    let facing_sample = scaled_unit_draw(particle_rng(
-        &mut sim.substrate.particle_systems,
-        &mut sim.scenario_rng,
-    ))?;
+    let facing_sample = scaled_unit_draw(particle_rng(&mut substrate.particle_systems, &mut *rng))?;
     let facing = i32::from(sys.facing);
     let stepped = if X87Chop53::compare(
         facing_sample,
@@ -288,13 +296,21 @@ pub(super) fn spark_spawn_pass(
 /// source and target, then replaces its direction. The held particle's own
 /// type controls the constructor's Smoke draw and colour/lifetime draws.
 fn construct_spark_particle(
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     particle_type_id: crate::rules::particle_type::ParticleTypeId,
     system_coords: IVec3,
 ) -> Result<Particle, SparkSpawnError> {
     construct_spark_particle_with_ground(
-        sim,
+        substrate,
+        rng,
+        native_unique_ids_slot,
+        resolved_terrain,
+        alpha_shapes,
         rules,
         particle_type_id,
         system_coords,
@@ -307,7 +323,11 @@ fn construct_spark_particle(
 }
 
 fn construct_spark_particle_with_ground<F>(
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     particle_type_id: crate::rules::particle_type::ParticleTypeId,
     system_coords: IVec3,
@@ -327,12 +347,15 @@ where
         system_coords,
         system_coords,
         rules.particle_type(particle_type_id),
-        sim,
+        substrate,
+        rng,
+        native_unique_ids_slot,
+        terrain,
         &mut ground_height,
     )?;
 
-    Simulation::reveal_particle(&mut sim.substrate, particle.stable_id());
-    sim.unlimbo_particle_alpha_shape(&particle, rules);
+    Simulation::reveal_particle(&mut *substrate, particle.stable_id());
+    unlimbo_particle_alpha_shape(&mut *alpha_shapes, &particle, rules);
     Ok(particle)
 }
 
@@ -461,7 +484,11 @@ mod tests {
 
         for (input_z, expected_z) in [(207, 208), (208, 208), (209, 209)] {
             let particle = construct_spark_particle(
-                &mut sim,
+                &mut sim.substrate,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                sim.resolved_terrain.as_ref(),
+                &mut sim.alpha_shapes,
                 &rules,
                 particle_type_id,
                 IVec3::new(128, 128, input_z),
@@ -516,7 +543,11 @@ mod tests {
         let mut ground_calls = 0;
 
         let particle = construct_spark_particle_with_ground(
-            &mut sim,
+            &mut sim.substrate,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.alpha_shapes,
             &rules,
             particle_type_id,
             IVec3::new(7, 9, 100),
@@ -548,9 +579,17 @@ mod tests {
         let terrain = sim.resolved_terrain.as_ref().unwrap();
         terrain.test_set_dummy_cell_level_slope(2, 1);
 
-        let particle =
-            construct_spark_particle(&mut sim, &rules, particle_type_id, IVec3::new(320, 192, 0))
-                .unwrap();
+        let particle = construct_spark_particle(
+            &mut sim.substrate,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.alpha_shapes,
+            &rules,
+            particle_type_id,
+            IVec3::new(320, 192, 0),
+        )
+        .unwrap();
 
         assert_eq!(
             particle.coords.z, 234,
@@ -577,7 +616,17 @@ mod tests {
         let mut sim = Simulation::with_seed(4242);
         let mut sys = spark_system(1);
 
-        spark_spawn_pass(&mut sys, &mut sim, &rules).expect("spark spawn");
+        spark_spawn_pass(
+            &mut sys,
+            &mut sim.substrate,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.combat_light_requests,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.alpha_shapes,
+            &rules,
+        )
+        .expect("spark spawn");
 
         // Burst is `|Next()| % (cap/2) + cap/2` = `|n| % 3 + 3`, so 3..=5.
         let spawned = sys.particles.len();
@@ -622,7 +671,17 @@ mod tests {
         let mut sim = Simulation::with_seed(99);
         let mut sys = spark_system(20);
 
-        spark_spawn_pass(&mut sys, &mut sim, &rules).expect("spark spawn");
+        spark_spawn_pass(
+            &mut sys,
+            &mut sim.substrate,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.combat_light_requests,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.alpha_shapes,
+            &rules,
+        )
+        .expect("spark spawn");
 
         assert!(sys.particles.is_empty(), "the gate refused the burst");
         assert_eq!(sys.spark_spawn_frames, 19, "the countdown still ran");
@@ -649,7 +708,17 @@ mod tests {
             let mut sim = Simulation::with_seed(seed);
             let mut sys = spark_system(1);
             sys.facing = FACING_MIN as u8;
-            spark_spawn_pass(&mut sys, &mut sim, &rules).expect("spark spawn");
+            spark_spawn_pass(
+                &mut sys,
+                &mut sim.substrate,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.combat_light_requests,
+                sim.resolved_terrain.as_ref(),
+                &mut sim.alpha_shapes,
+                &rules,
+            )
+            .expect("spark spawn");
             assert!(
                 (FACING_MIN..=FACING_MAX).contains(&i32::from(sys.facing)),
                 "facing left its range from the floor at seed {seed}"
@@ -658,7 +727,17 @@ mod tests {
             let mut sim = Simulation::with_seed(seed);
             let mut sys = spark_system(1);
             sys.facing = FACING_MAX as u8;
-            spark_spawn_pass(&mut sys, &mut sim, &rules).expect("spark spawn");
+            spark_spawn_pass(
+                &mut sys,
+                &mut sim.substrate,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.combat_light_requests,
+                sim.resolved_terrain.as_ref(),
+                &mut sim.alpha_shapes,
+                &rules,
+            )
+            .expect("spark spawn");
             assert!(
                 (FACING_MIN..=FACING_MAX).contains(&i32::from(sys.facing)),
                 "facing left its range from the ceiling at seed {seed}"
@@ -675,7 +754,17 @@ mod tests {
         let mut sim = Simulation::with_seed(5);
         let mut sys = spark_system(0);
 
-        spark_spawn_pass(&mut sys, &mut sim, &rules).expect("spark spawn");
+        spark_spawn_pass(
+            &mut sys,
+            &mut sim.substrate,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.combat_light_requests,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.alpha_shapes,
+            &rules,
+        )
+        .expect("spark spawn");
 
         assert!(sys.particles.is_empty());
         assert_eq!(sys.facing, 0x1D, "no facing draw is taken");
@@ -696,7 +785,17 @@ mod tests {
         let mut sim = Simulation::with_seed(4242);
         let mut sys = spark_system(1);
 
-        spark_spawn_pass(&mut sys, &mut sim, &rules).expect("spark spawn");
+        spark_spawn_pass(
+            &mut sys,
+            &mut sim.substrate,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.combat_light_requests,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.alpha_shapes,
+            &rules,
+        )
+        .expect("spark spawn");
 
         assert!(sys.particles.is_empty());
         let mut expected = SimRng::new(4242);
@@ -720,7 +819,17 @@ mod tests {
         *sim.scenario_rng = SimRng::with_next_draws_for_test(&[0x8000_0000]);
         let mut sys = spark_system(1);
 
-        spark_spawn_pass(&mut sys, &mut sim, &rules).expect("spark spawn");
+        spark_spawn_pass(
+            &mut sys,
+            &mut sim.substrate,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.combat_light_requests,
+            sim.resolved_terrain.as_ref(),
+            &mut sim.alpha_shapes,
+            &rules,
+        )
+        .expect("spark spawn");
 
         assert_eq!(sys.particles.len(), 1);
     }
@@ -736,7 +845,17 @@ mod tests {
         let mut sys = spark_system(20);
 
         for _ in 0..5 {
-            spark_spawn_pass(&mut sys, &mut sim, &rules).expect("spark spawn");
+            spark_spawn_pass(
+                &mut sys,
+                &mut sim.substrate,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.combat_light_requests,
+                sim.resolved_terrain.as_ref(),
+                &mut sim.alpha_shapes,
+                &rules,
+            )
+            .expect("spark spawn");
         }
 
         assert!(

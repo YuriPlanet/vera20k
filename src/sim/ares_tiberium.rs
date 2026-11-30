@@ -35,6 +35,7 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::LandType;
 use crate::rules::tiberium_type::{TiberiumType, TiberiumTypeId};
+use crate::sim::anim_class::spawn_named_anim;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::components::DriveCoord;
 use crate::sim::entity_store::EntityStore;
@@ -415,12 +416,7 @@ impl Simulation {
     /// 9 (centre), 2, 7, 1, 4, 3, 0, 5, 6, until `min(Storage, 9)` scaled
     /// by its fill (`ftol(stored / Storage * max)`, else `max / 2`) is
     /// spent. 3.0 sums the stored amounts truncated to integers.
-    pub(crate) fn ares_spill_tiberium(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
+    pub(crate) fn ares_spill_tiberium(&mut self, id: u64, rules: &RuleSet) {
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
         };
@@ -463,7 +459,6 @@ impl Simulation {
                         neighbour_cell(center, direction),
                         TiberiumTypeId(0),
                         amount as u8,
-                        effects,
                     )?
                     .map(|placement| placement.cell()),
                 );
@@ -505,12 +500,7 @@ impl Simulation {
     /// natively): `RandomRanged(0, 2)` Riparius on the four orthogonal
     /// neighbours (directions 0, 2, 4, 6) and the centre (8) of the cell of
     /// the dying techno's GetCoords.
-    pub(crate) fn ares_tiberium_remains(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
+    pub(crate) fn ares_tiberium_remains(&mut self, id: u64, rules: &RuleSet) {
         let Some(center) =
             coords_cell(&self.substrate.entities, self.resolved_terrain.as_ref(), id)
         else {
@@ -527,7 +517,6 @@ impl Simulation {
                         neighbour_cell(center, direction),
                         TiberiumTypeId(0),
                         amount as u8,
-                        effects,
                     )?
                     .map(|placement| placement.cell()),
                 );
@@ -626,7 +615,26 @@ impl Simulation {
             );
         }
         if let Some(anim) = globals.explosive_anim() {
-            self.spawn_named_anim(
+            spawn_named_anim(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
                 rules,
                 anim,
                 crate::sim::anim_class::AnimWorldCoord {
@@ -796,7 +804,33 @@ impl Simulation {
                 impact,
                 false,
             ) {
-                self.spawn_named_anim(rules, anim, anim_coord, 0, 0x600, 0);
+                spawn_named_anim(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    &mut self.overlay_grid,
+                    &mut self.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
+                    rules,
+                    anim,
+                    anim_coord,
+                    0,
+                    0x600,
+                    0,
+                );
             }
             let warhead_ref = self.interner.intern(&warhead.id);
             crate::sim::combat::world_receiver::apply_area_damage(
@@ -826,7 +860,26 @@ impl Simulation {
                 }
                 let delay = self.scenario_rng.next_range_i32_inclusive(15, 120) as u16;
                 let at = cell_get_coords(self.resolved_terrain.as_ref(), neighbour);
-                self.spawn_named_anim(
+                spawn_named_anim(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    &mut self.overlay_grid,
+                    &mut self.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
                     rules,
                     "INVISO",
                     crate::sim::anim_class::AnimWorldCoord {

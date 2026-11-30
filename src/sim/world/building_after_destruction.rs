@@ -89,7 +89,6 @@ impl Simulation {
                 registry,
                 (origin.0 as i16, origin.1 as i16),
                 powerup,
-                effects,
             ) {
                 log::error!("CrateBeneath placement failed: {error}");
             }

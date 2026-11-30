@@ -73,11 +73,15 @@ mod store;
 pub(crate) use ai::ANIM_MIDDLE_MAX_HEIGHT;
 pub(crate) use bounce::bounce_landing_deck_z;
 pub(crate) use damage_fire::DamageFires;
+pub(crate) use damage_fire::clear_building_damage_fire_slots;
+pub(crate) use damage_fire::update_building_damage_fire;
 pub(crate) use follow_ups::AnimFollowUp;
 pub(crate) use lifecycle::anim_absolute_coord;
 #[cfg(test)]
 pub(crate) use lifecycle::anim_display_layer;
 pub(crate) use lifecycle::anim_owner_coords;
+pub(crate) use lifecycle::destroy_anim;
+pub(crate) use lifecycle::destroy_anim_with_context;
 pub(crate) use lifecycle::presentation_anim_orphaned;
 #[cfg(test)]
 pub(crate) use lifecycle::presentation_anims;
@@ -95,6 +99,19 @@ pub(crate) use spawn::effect_anim_constructor;
 pub(crate) use spawn::psi_warning_detected_by;
 pub(crate) use spawn::refresh_animated_tiberium_after_load;
 pub(crate) use spawn::scalar_delete_load_terrain_anims;
+pub(crate) use spawn::spawn_anim_at_world;
+pub(crate) use spawn::spawn_anim_at_world_with_constructor;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use spawn::spawn_anim_object;
+pub(crate) use spawn::spawn_bullet_warning;
+pub(crate) use spawn::spawn_combat_explosion_anim;
+pub(crate) use spawn::spawn_combat_explosion_anim_with_z_adjust;
+pub(crate) use spawn::spawn_move_flash;
+pub(crate) use spawn::spawn_named_anim;
+pub(crate) use spawn::trigger_drop_zone_flare;
+pub(crate) use spawn::trigger_meteor_shower;
+pub(crate) use spawn::trigger_play_anim_at_cell;
+pub(crate) use spawn::trigger_play_anim_at_waypoint;
 pub(crate) use spawn::{AnimConstructorInput, anim_constructor_draws};
 pub use store::AnimStore;
 pub(crate) use store::effect_anims_presented;

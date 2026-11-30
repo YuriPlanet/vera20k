@@ -103,10 +103,13 @@ pub(crate) mod unit_delivery;
 mod view_admission_tests;
 
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::SuperWeaponType;
+use crate::sim::anim_class::spawn_anim_at_world;
 #[cfg(feature = "phobos")]
 use crate::sim::building_upgrades::count_owned_building_upgrades;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
@@ -114,14 +117,24 @@ use crate::sim::intern::{InternKey, InternedId};
 use crate::sim::light_sources::update_lighting;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_load_id;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::power_system::PowerStates;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::superweapon::chrono_screen::step_chrono_screen;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
 use crate::sim::vehicle_theft::ares_is_operated;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::{SimSoundEvent, Simulation};
 use crate::util::native_x87::{MaskedX87Chop53, MaskedX87Ordering, NativeF32Bits, NativeF64Bits};
 #[cfg(test)]
@@ -204,15 +217,51 @@ const INVOKE_ANIM_DRAW_FLAGS: u32 = 0x600;
 /// `Translucent=`. The store does not build native `Middle @ 0x00424F00`
 /// (particles, `Scorch=`, `Crater=`).
 pub(super) fn spawn_cell_anim(
-    sim: &mut Simulation,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     anim_name: &str,
     rx: u16,
     ry: u16,
 ) {
-    let [x, y, z] = deck_coords(sim.resolved_terrain.as_ref(), (rx, ry));
+    let [x, y, z] = deck_coords(resolved_terrain.as_ref(), (rx, ry));
     spawn_super_anim(
-        sim,
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
         rules,
         anim_name,
         [x, y, z.wrapping_add(INVOKE_ANIM_Z_LIFT_LEPTONS)],
@@ -246,21 +295,39 @@ fn deck_coords(terrain: Option<&ResolvedTerrainGrid>, (x, y): (u16, u16)) -> [i3
 /// trimmed and not empty is that lookup's answer (the interner looks names
 /// up ignoring case), so it is taken as it is and nothing is interned for it.
 pub(super) fn spawn_super_anim<'k>(
-    sim: &mut Simulation,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     anim_name: impl Into<InternKey<'k>>,
     [x, y, z]: [i32; 3],
 ) -> Option<crate::sim::anim_class::AnimId> {
     let anim_name = anim_name.into();
-    let name = sim.interner.key_name(anim_name).trim();
+    let name = interner.key_name(anim_name).trim();
     if name.is_empty() {
         return None;
     }
     let type_id = match anim_name {
-        InternKey::Id(id) if name.len() == sim.interner.resolve(id).len() => id,
+        InternKey::Id(id) if name.len() == interner.resolve(id).len() => id,
         _ => {
             let name = name.to_ascii_uppercase();
-            sim.interner.intern(&name)
+            interner.intern(&name)
         }
     };
     let world = crate::sim::anim_class::AnimWorldCoord { x, y, z };
@@ -275,12 +342,35 @@ pub(super) fn spawn_super_anim<'k>(
             type_id, rx, ry, sub_x, sub_y, level,
         )
     };
-    match sim.spawn_anim_at_world(rules, descriptor, world) {
+    match spawn_anim_at_world(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        rules,
+        descriptor,
+        world,
+    ) {
         Ok(anim) => Some(anim),
         Err(error) => {
             log::debug!(
                 "superweapon anim [{}] did not construct: {error}",
-                sim.interner.key_name(anim_name).trim()
+                interner.key_name(anim_name).trim()
             );
             None
         }
