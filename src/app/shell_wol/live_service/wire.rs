@@ -31,6 +31,10 @@ pub(super) struct Channel {
         skip_serializing
     )]
     pub summary: Option<WolRoomSummary>,
+    /// VERA: the room's id, which a running match names; the game never
+    /// sends it.
+    #[serde(default, skip_serializing)]
+    pub id: String,
 }
 
 // Optional display data must never prevent listing or joining a room with an
@@ -79,6 +83,7 @@ impl From<WolChannel> for Channel {
             name: channel.name,
             ex_info: channel.ex_info,
             summary: None,
+            id: channel.id,
         }
     }
 }
@@ -96,6 +101,7 @@ impl From<Channel> for WolChannel {
             name: channel.name,
             ex_info: channel.ex_info,
             summary: channel.summary,
+            id: channel.id,
         }
     }
 }
@@ -266,6 +272,10 @@ pub(super) struct RunningMatch {
     pub summary: Option<WolRoomSummary>,
     #[serde(default)]
     pub keyed: bool,
+    /// VERA: the room it is played in, as `/v1/channels` lists the room once
+    /// it is open again; a lobby from before it names none.
+    #[serde(default)]
+    pub room_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -285,6 +295,8 @@ pub(super) struct Match {
     pub names: Vec<String>,
     #[serde(default, rename = "room_summary", deserialize_with = "room_summary")]
     pub summary: Option<WolRoomSummary>,
+    #[serde(default)]
+    pub room_id: Option<String>,
 }
 
 fn listed_count<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<u8>, D::Error> {
@@ -315,6 +327,7 @@ impl From<Match> for crate::app::shell_wol::WolMatch {
             summary,
             watchable: true,
             keyed: false,
+            room_id: value.room_id.unwrap_or_default(),
         }
     }
 }
@@ -331,6 +344,7 @@ impl From<RunningMatch> for crate::app::shell_wol::WolMatch {
             summary: value.summary,
             watchable: false,
             keyed: value.keyed,
+            room_id: value.room_id.unwrap_or_default(),
         }
     }
 }
@@ -572,6 +586,38 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("locked", false, true)]
         );
+    }
+
+    /// VERA: a running match names its room by the id the game list gives
+    /// the room once it is open again; a lobby from before names none. The
+    /// game never sends a room's id when it creates or advertises one.
+    #[test]
+    fn a_running_match_names_its_room_as_the_game_list_does() {
+        use crate::app::shell_wol::WolMatch;
+        let list: MatchList = serde_json::from_value(json!({
+            "matches": [],
+            "running": [
+                {"match_id":"m1","name":"Ann's game","room_id":"r1"},
+                {"match_id":"m2","name":"Old lobby's game"}
+            ]
+        }))
+        .unwrap();
+        let running: Vec<WolMatch> = list.running.into_iter().map(Into::into).collect();
+        assert!(running[0].waitable() && !running[1].waitable());
+        let rooms: ChannelList = serde_json::from_value(json!({
+            "kind": 41,
+            "channels": [{"kind":41,"max_users":8,"users":2,"name":"Ann's game","id":"r1"}]
+        }))
+        .unwrap();
+        let room = rooms
+            .channels
+            .into_iter()
+            .map(WolChannel::from)
+            .next()
+            .unwrap();
+        assert_eq!(room.id, running[0].room_id);
+        let sent = serde_json::to_value(Channel::from(room)).unwrap();
+        assert!(sent.get("id").is_none());
     }
 
     fn human(row: u8, team: LaunchTeam) -> SkirmishHumanSlot {

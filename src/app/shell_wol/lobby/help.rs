@@ -84,6 +84,12 @@ fn modern_game_help(
                 "VERA:LobbyWatchCapacity",
                 &[("count", &watch.watchers), ("max", &watch.max_watchers)],
             )
+        } else if watch.waitable() && lobby.visit.is_none() {
+            crate::i18n::tr(if lobby.waits_for(&watch.room_id) {
+                "VERA:LobbyJoinsNext"
+            } else {
+                "VERA:LobbyJoinNext"
+            })
         } else {
             crate::i18n::tr("VERA:LobbyNotWatchable")
         };

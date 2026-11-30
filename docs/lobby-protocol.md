@@ -66,7 +66,9 @@ the lobby committed, reused with another payload, is refused with 409 `request_c
 refused request records nothing. Responses and
 `GET /v1/events?after=<cursor>` return `{events:[{sequence,kind,payload}],cursor}`.
 Sequences increase within a session. An event appears once logically even when
-responses are repeated. `GET /v1/channels?kind=0|41` returns `{kind,channels}`. The
+responses are repeated. `GET /v1/channels?kind=0|41` returns `{kind,channels}`, each
+channel with the lobby's `id` for its room, by which a running match names the room it
+is played in (`room_id`, [Watching](#watching)). The
 `kind=41` list leaves out game rooms whose host's game is on another version than the
 caller's ([sign-in headers](#sign-in-headers)). A game in the lobby asks for the
 `kind=41` list, and `GET /v1/matches` with it, every 5 seconds (30 before), and for
@@ -819,7 +821,7 @@ watcher is no part of the match: it has no source, sends nothing into it, and th
 players' games never learn it is there (relay README, "Watchers").
 
 `GET /v1/matches` returns
-`{matches:[{match_id,name,map,mode,players,observers,computers,since,names:[name],watchers,max_watchers,delay_seconds,room_summary?}],running:[…]}`:
+`{matches:[{match_id,name,room_id,map,mode,players,observers,computers,since,names:[name],watchers,max_watchers,delay_seconds,room_summary?}],running:[…]}`:
 in `matches`, the matches the caller may watch. These are matches in play between two
 or more humans, at least one of them playing (a watcher's game follows a player), or, to a caller that
 signed in with `Vera-Watch-AI: 1`, where only AI play while every human watches (a
@@ -832,7 +834,9 @@ that splits players by squad, comes from the host's map seed or from a stock co-
 campaign. A lobby that offers `campaign_rooms` may list an authored campaign match: its
 `watch_started` options keep the `campaign` record, which the watcher's game checks
 against its own installed series. `name`
-is the room's; `map`, `mode`, `players`, `observers`, `computers` and `since` (when play
+is the room's, and `room_id` the `id` by which `kind=41` lists the room once its match
+ends (`null` for a match the matchbot paired, whose players never go back to its room);
+`map`, `mode`, `players`, `observers`, `computers` and `since` (when play
 began, Unix seconds) are as the dashboard shows a match; `names` are the playing humans
 (none where only AI play);
 `watchers` counts who watches now, of at most `max_watchers` (10); and `delay_seconds` is
@@ -845,9 +849,11 @@ answers 404 `not_found`, and the game lists no running matches.
 in, so that the game list shows every game being played: each as in `matches` without
 `names`, `watchers`, `max_watchers` and `delay_seconds`, so never who plays, plus
 `keyed`, true for a room with a password. VERA's modern list shows them after the matches
-to watch, greyed and tagged Running, with a room's lock, and a pick of one says it
-can't be watched. A lobby from before it sends none, and the game lists the matches to
-watch alone.
+to watch, greyed and tagged Running, with a room's lock. Join on one waits for its room:
+the row is tagged Queued, and once `kind=41` lists a room with that `room_id`, the game
+joins it as Join on its row would; Join again stops waiting. A lobby from before
+`room_id` names no room, and a pick of its match says it can't be watched. A lobby from
+before `running` sends none, and the game lists the matches to watch alone.
 
 `watch` replies `watch_started`: what every player's game got at the start (`revision`,
 `version`, `rules_digest`, `seed`, `users` without `player_id`, and that revision's

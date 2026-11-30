@@ -301,6 +301,18 @@ pub(crate) struct WolMatch {
     pub(crate) watchable: bool,
     /// Its room has a password; a match the player can watch never has one.
     pub(crate) keyed: bool,
+    /// VERA: the lobby's id of the room it is played in, by which the game
+    /// list names that room once it is open again; empty from a lobby that
+    /// does not say.
+    pub(crate) room_id: String,
+}
+
+impl WolMatch {
+    /// VERA: a match the player may not watch, whose room they may wait to
+    /// join once it ends: the lobby names the room.
+    pub(crate) fn waitable(&self) -> bool {
+        !self.watchable && !self.room_id.is_empty() && !self.name.is_empty()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
