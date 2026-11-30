@@ -765,20 +765,21 @@ struct ScanContext<'a> {
     fire_world: Option<ScanWorld<'a>>,
     /// The scanner's selection-ladder facts (`attacker_facts`), read once.
     scanner_facts: AttackerFacts,
+    /// Scenario+0 bit `0x800` while the scan runs: campaign's retained map
+    /// `[SpecialFlags] HarvesterImmune=`, or a nonzero game mode's Harvester
+    /// Truce session bit (`0x00687C16..0x00687C29`). World-less fixtures
+    /// (walk and score unit tests) leave it off.
+    harvester_immune: bool,
     /// The game frame the web timers are read at; 0 in world-less fixtures.
     frame: i32,
     /// `WebDuration=` of the scanner's webbing warhead, the secondary's
     /// first ([`scanner_web_duration`]); `None` without one.
     scanner_web_duration: Option<i32>,
-    /// The types the HarvesterImmune gate (`0x006F8009..0x006F8047`) refuses
-    /// ([`crate::sim::scenario_session::ScenarioSession::untargeted_harvester_types`]),
-    /// resolved once per scan so the gate compares ids instead of
-    /// re-uppercasing each name per candidate: Rules' `HarvesterUnit=` while
-    /// Scenario+0 bit `0x800` is set (campaign's retained map `[SpecialFlags]
-    /// HarvesterImmune=`, or a nonzero game mode's Harvester Truce session bit,
-    /// `0x00687C16..0x00687C29`) or VERA's No Harvester Auto-Attack is on.
-    /// Empty otherwise, the ordinary path; world-less fixtures (walk and score
-    /// unit tests) leave it empty.
+    /// VERA-only: [`crate::sim::scenario_session::ScenarioSession::truce_harvester_types`]
+    /// resolved once per scan, so the HarvesterImmune gate
+    /// (`0x006F8009..0x006F8047`) compares ids instead of re-uppercasing each
+    /// name per candidate. Empty while the bit is clear, the ordinary
+    /// skirmish path.
     harvester_unit_ids: Vec<InternedId>,
 }
 
@@ -873,13 +874,14 @@ impl<'a> ScanWorld<'a> {
         }
     }
 
-    /// [`crate::sim::scenario_session::ScenarioSession::untargeted_harvester_types`].
-    fn untargeted_harvester_types(
-        &self,
-        rules: &RuleSet,
-        interner: &StringInterner,
-    ) -> Vec<InternedId> {
-        self.session.untargeted_harvester_types(rules, interner)
+    /// Scenario+0 bit `0x800`.
+    fn harvester_immune(&self) -> bool {
+        self.session.harvester_immune()
+    }
+
+    /// [`crate::sim::scenario_session::ScenarioSession::truce_harvester_types`].
+    fn truce_harvester_types(&self, rules: &RuleSet, interner: &StringInterner) -> Vec<InternedId> {
+        self.session.truce_harvester_types(rules, interner)
     }
 
     fn binary_frame(&self) -> u32 {
@@ -1661,6 +1663,9 @@ pub(crate) fn greatest_threat(
         None
     };
 
+    // Scenario+0 bit `0x800`, read once per scan; the HarvesterImmune gate's
+    // Rules list resolves with it so the ordinary bit-off scan builds nothing.
+    let harvester_immune = fire_world.is_some_and(|world| world.harvester_immune());
     let ctx = ScanContext {
         entities,
         scanner,
@@ -1694,10 +1699,9 @@ pub(crate) fn greatest_threat(
         controller_house,
         fire_world,
         scanner_facts: facts,
-        // Scenario+0 bit `0x800` and VERA's option, read once per scan; the
-        // ordinary scan, with both off, builds nothing.
+        harvester_immune,
         harvester_unit_ids: fire_world.map_or_else(Vec::new, |world| {
-            world.untargeted_harvester_types(rules, interner)
+            world.truce_harvester_types(rules, interner)
         }),
         frame: fire_world.map_or(0, |world| world.binary_frame() as i32),
         scanner_web_duration: scanner_web_duration(
@@ -2869,10 +2873,19 @@ fn evaluate_candidate(
     // HarvesterImmune=` (`0x006B8EBF..0x006B8ED7`); a nonzero game mode
     // replaces it with the session's Harvester Truce (`0x005E7495..0x005E74D4`
     // staging, `0x00687C16..0x00687C29` copy), which skirmish always leaves
-    // off (`0x006AD89D` clears the byte). VERA: its No Harvester Auto-Attack
-    // option turns on this gate alone, without the bit's damage skip
-    // (`0x00489710`), so harvesters are left out of every scan but still hurt.
-    if ctx.harvester_unit_ids.contains(&candidate.type_ref()) {
+    // off (`0x006AD89D` clears the byte).
+    if ctx.harvester_immune && ctx.harvester_unit_ids.contains(&candidate.type_ref()) {
+        return None;
+    }
+    // VERA: No Harvester Auto-Attack (`docs/no-harvester-auto-attack.md`)
+    // refuses its harvesters in the truce's slot, without the truce bit or
+    // its area-damage skip (`0x00489710`), so they are left out of every scan
+    // but still hurt.
+    if ctx.fire_world.is_some_and(|world| {
+        world
+            .session
+            .no_harvester_auto_attack_spares(candidate.category(), candidate_obj)
+    }) {
         return None;
     }
 

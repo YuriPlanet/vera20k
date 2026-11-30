@@ -82,9 +82,8 @@ pub struct GameOptions {
     /// Harvesters immune to enemy fire. Rules+0x14B3.
     pub harvester_truce: bool,
     /// VERA's No Harvester Auto-Attack, an option gamemd never had
-    /// (`docs/no-harvester-auto-attack.md`): no target scan picks a
-    /// `HarvesterUnit=` type, as under Harvester Truce, but harvesters still
-    /// take damage. The match reads it through
+    /// (`docs/no-harvester-auto-attack.md`): no automatic target pick takes a
+    /// harvester, yet harvesters still take damage. The match reads it through
     /// [`ScenarioSession::no_harvester_auto_attack`](crate::sim::scenario_session::ScenarioSession::no_harvester_auto_attack).
     #[serde(default)]
     pub no_harvester_auto_attack: bool,
