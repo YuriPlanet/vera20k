@@ -7,8 +7,8 @@
 //!
 //! The pages are a pool of fixed-size pages ([`PAGE_SIDE`] texels square,
 //! one texel a game pixel, with the zoom-out mip level), each with a house
-//! layer or without one, within the budget ([`DEFAULT_BUDGET_MB`], or the
-//! page's `picture_budget_mb=` query parameter). Every picture frame the
+//! layer or without one, within the budget (by device, [`device_budget_mb`],
+//! or the page's `picture_budget_mb=` query parameter). Every picture frame the
 //! atlas takes goes onto a page while the budget allows; once it is full,
 //! the page drawn longest ago (not in this frame or the last) is emptied and
 //! reused, its frames back to "not on a page". A frame not on a page keeps
@@ -20,6 +20,9 @@
 //! their files (`picture_atlas::redraw_page_sprites`), first asked first
 //! served, within a few milliseconds and bytes a frame, and puts them back
 //! on a page: they draw again a frame or two after they were first missed.
+//! A read also brings in the file's frames near the ones asked for, which
+//! it decodes anyway ([`READ_AHEAD_FRAMES`]), and frames about to be drawn
+//! can be asked for before they are ([`PictureBudget::want`]).
 //! SHP and voxel pages are not part of it.
 
 // The host builds this module only for its tests, which take the
@@ -34,24 +37,33 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use super::{PictureFramePlace, ShpSpriteEntry, ShpSpriteKey};
-use crate::render::picture_atlas::{PAGE_GAP, PictureFrameId, ZOOM_OUT_LEVELS};
+use crate::render::picture_atlas::{PAGE_GAP, PictureFile, PictureFrameId, ZOOM_OUT_LEVELS};
 use crate::render::picture_stream::{Shelf, tile_extent};
 
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
 use {
     super::SpriteAtlasPage,
     crate::render::batch::{BatchRenderer, BatchTexture},
-    crate::render::picture_atlas::{PageSprite, PictureBytes, PictureFile, PicturePage},
+    crate::render::picture_atlas::{PageSprite, PictureBytes, PicturePage},
     crate::render::picture_zoom::PictureHdPage,
     crate::util::time::Instant,
     std::collections::HashSet,
     std::time::Duration,
 };
 
-/// The pages' GPU bytes without a `picture_budget_mb=` query parameter:
+/// The pages' GPU bytes, without a `picture_budget_mb=` query parameter,
+/// on an iPhone or iPad and on a device that says it has 4 GiB or less:
 /// five or six pages, which the screen of a phone at one render pixel per
-/// CSS pixel draws from (wasm and GPU memory share an iPhone tab's 2 GiB).
-const DEFAULT_BUDGET_MB: u64 = 160;
+/// CSS pixel draws from. Safari on iOS and iPadOS closes a tab near 1.5 GiB,
+/// and wasm and GPU memory share it.
+const SMALL_BUDGET_MB: u64 = 160;
+/// On other phones and tablets: twice the pages, so a battle's many types
+/// and house colours stay on them.
+const MOBILE_BUDGET_MB: u64 = 320;
+/// On a desktop browser, or a device that says it has 8 GiB or more
+/// (`navigator.deviceMemory` reports at most 8): the frames of a long
+/// match seldom leave their pages.
+const LARGE_BUDGET_MB: u64 = 512;
 /// A page's side in texels (game pixels): 24 MiB without a house layer,
 /// 34 MiB with one (mips and index plane included), so an eviction frees a
 /// small part of the budget. A larger frame draws nothing.
@@ -70,33 +82,88 @@ const SERVICE_TIME: Duration = Duration::from_millis(4);
 /// Frames between two summaries in the log.
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
 const SUMMARY_FRAMES: u64 = 600;
-/// Frames no frame is drawn in again after one found no room: every page
-/// was drawn in the last two frames, so what is on screen is more than the
-/// budget, and reading files again each frame would gain nothing.
-#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-const NO_ROOM_FRAMES: u64 = 30;
+/// Frames of a file read ahead past the last one asked for: an animation
+/// draws them next, and the read decodes the file a frame at a time from
+/// its first (`picture_atlas::redraw_page_sprites`), so each later frame
+/// asked for alone would be a fresh read from frame 0.
+const READ_AHEAD_FRAMES: usize = 8;
 
 /// The budget in bytes: the page's `picture_budget_mb=` query parameter,
-/// else [`DEFAULT_BUDGET_MB`].
+/// else the device's ([`device_budget_mb`]), logged once with why.
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
 pub(super) fn budget_bytes() -> u64 {
+    let get = |target: &wasm_bindgen::JsValue, name: &str| {
+        js_sys::Reflect::get(target, &wasm_bindgen::JsValue::from_str(name)).ok()
+    };
+    let global = js_sys::global();
     let from_query = || -> Option<u64> {
-        let get = |target: &wasm_bindgen::JsValue, name: &str| {
-            js_sys::Reflect::get(target, &wasm_bindgen::JsValue::from_str(name)).ok()
-        };
-        let location = get(js_sys::global().as_ref(), "location")?;
+        let location = get(global.as_ref(), "location")?;
         let search = get(&location, "search")?.as_string()?;
         search
             .trim_start_matches('?')
             .split('&')
             .find_map(|pair| pair.strip_prefix("picture_budget_mb=")?.parse().ok())
     };
-    let megabytes = from_query().unwrap_or(DEFAULT_BUDGET_MB);
+    let (megabytes, why) = match from_query() {
+        Some(megabytes) => (megabytes, "picture_budget_mb= sets it".to_owned()),
+        None => {
+            // `navigator` is there on the page and in a worker alike;
+            // web-sys's Navigator feature is not on, so it is read as an
+            // object.
+            let navigator = get(global.as_ref(), "navigator");
+            let read = |name: &str| navigator.as_ref().and_then(|it| get(it, name));
+            let agent = read("userAgent")
+                .and_then(|it| it.as_string())
+                .unwrap_or_default();
+            let touch_points = read("maxTouchPoints")
+                .and_then(|it| it.as_f64())
+                .unwrap_or(0.0);
+            let memory = read("deviceMemory").and_then(|it| it.as_f64());
+            let (ios, mobile) = device_kind(&agent, touch_points);
+            let (megabytes, why) = device_budget_mb(ios, mobile, memory);
+            let memory = memory.map_or("not reported".to_owned(), |gib| format!("{gib} GiB"));
+            (
+                megabytes,
+                format!("{why}; deviceMemory {memory}; picture_budget_mb= overrides it"),
+            )
+        }
+    };
     log::info!(
-        "Picture budget: {megabytes} MiB of picture pages {PAGE_SIDE}x{PAGE_SIDE} texels \
-         (picture_budget_mb= sets it)"
+        "Picture budget: {megabytes} MiB of picture pages {PAGE_SIDE}x{PAGE_SIDE} texels ({why})"
     );
     megabytes << 20
+}
+
+/// Whether the browser with user agent `agent` and `touch_points` touch
+/// points runs on iOS or iPadOS, and whether it is a phone or tablet at all.
+/// iPadOS Safari names itself a Mac by default; a Mac has no touch points.
+fn device_kind(agent: &str, touch_points: f64) -> (bool, bool) {
+    let ios = ["iPhone", "iPad", "iPod"]
+        .iter()
+        .any(|name| agent.contains(name))
+        || (agent.contains("Macintosh") && touch_points > 1.0);
+    let mobile = ios || agent.contains("Android") || agent.contains("Mobi");
+    (ios, mobile)
+}
+
+/// The budget in MiB for a device (`ios`, `mobile` from [`device_kind`]) with
+/// `memory` GiB (`navigator.deviceMemory`, Chromium's only, at most 8), and
+/// why: an iPhone or iPad [`SMALL_BUDGET_MB`] (Safari closes the tab near
+/// 1.5 GiB, and reports no memory); 8 GiB or more, or a desktop browser,
+/// [`LARGE_BUDGET_MB`]; a phone or tablet that says 4 GiB or less
+/// [`SMALL_BUDGET_MB`]; any other [`MOBILE_BUDGET_MB`].
+fn device_budget_mb(ios: bool, mobile: bool, memory: Option<f64>) -> (u64, &'static str) {
+    if ios {
+        (SMALL_BUDGET_MB, "an iPhone or iPad")
+    } else if memory.is_some_and(|gib| gib >= 8.0) {
+        (LARGE_BUDGET_MB, "8 GiB or more of memory")
+    } else if !mobile {
+        (LARGE_BUDGET_MB, "a desktop browser")
+    } else if memory.is_some_and(|gib| gib <= 4.0) {
+        (SMALL_BUDGET_MB, "a phone or tablet with 4 GiB or less of memory")
+    } else {
+        (MOBILE_BUDGET_MB, "a phone or tablet")
+    }
 }
 
 /// A page's texture bytes, as `PictureHdPage::empty_with` makes it: the
@@ -108,13 +175,25 @@ fn page_bytes(side: u32, house: bool) -> u64 {
     texels * if house { 6 } else { 4 } + side * side
 }
 
+/// A tile's bytes as [`PictureBudget`]'s upload writes them, for a tile of
+/// `extent` game pixels: as [`page_bytes`] counts a page's.
+fn tile_bytes([width, height]: [u32; 2], house: bool) -> u64 {
+    let (width, height) = (u64::from(width), u64::from(height));
+    let texels: u64 = (0..LEVELS)
+        .map(|level| (width >> level).max(1) * (height >> level).max(1))
+        .sum();
+    texels * if house { 6 } else { 4 } + width * height
+}
+
 /// One page of the pool, apart from its textures.
 struct PoolPage {
     house: bool,
     shelf: Shelf,
     /// The frames on it, by [`PictureBudget`] slot.
     slots: Vec<u32>,
-    /// The hook clock when a frame on it was last drawn or placed.
+    /// The hook clock when a frame on it was last drawn or placed: a frame
+    /// placed counts as drawn, so it is not emptied again at the next hook,
+    /// before it was drawn.
     used: AtomicU64,
     /// Its index among the sprite atlas's pages, once it has textures.
     atlas_page: Option<usize>,
@@ -180,14 +259,54 @@ impl Pool {
             .sum()
     }
 
+    /// Whether [`Self::place`] would find a place for the tile, without
+    /// placing it: a page of its kind with room, a new page, or (with
+    /// `evict`) a page to empty. Room the search finds by taking out pages
+    /// of the other kind is not counted on: place may still find none.
+    fn has_room(
+        &self,
+        house: bool,
+        extent: [u32; 2],
+        frame: u64,
+        can_grow: bool,
+        evict: bool,
+    ) -> bool {
+        self.fits(extent)
+            && (self
+                .live()
+                .any(|page| page.house == house && page.shelf.clone().alloc(extent).is_some())
+                || (self.bytes() + page_bytes(self.side, house) <= self.budget
+                    && (can_grow || !self.free_atlas.is_empty()))
+                || (evict && self.live().any(|page| page.used() + 2 <= frame)))
+    }
+
     /// A place for a tile of `extent` game pixels (with a house layer when
     /// `house`) at hook `frame`: a page of its kind with room; else a new
     /// page while the budget allows and an atlas page is left (`can_grow`,
-    /// or one a removed page left); else the page drawn longest ago, not in
-    /// this or the last frame, emptied: reused when it is of the tile's
-    /// kind, else taken out of the pool and the search goes on. The pages
-    /// in the pool never pass the budget.
-    fn place(&mut self, house: bool, extent: [u32; 2], frame: u64, can_grow: bool) -> Placement {
+    /// or one a removed page left); else, with `evict`, the page drawn
+    /// longest ago, not in this or the last frame, emptied: reused when it
+    /// is of the tile's kind, else taken out of the pool and the search goes
+    /// on. The pages in the pool never pass the budget.
+    ///
+    /// The page the tile lands on counts as drawn at `frame`. While the
+    /// clock stands still (a map load, one growth of the atlas: every frame
+    /// added between two hooks), the pages filled earlier in that span are
+    /// therefore never emptied for a later frame of it. That is on purpose:
+    /// nothing in the span has been drawn yet, so no frame of it is needed
+    /// more than another, and emptying them would only trade one undrawn
+    /// frame for another and write both. The rest of the span waits on the
+    /// blank page and is read when drawn; at the second hook after the span
+    /// its pages may go if they were not drawn. The stall this used to
+    /// cause came from the hooks no read was made in after one found no
+    /// room, which [`PictureBudget::frame`] no longer has.
+    fn place(
+        &mut self,
+        house: bool,
+        extent: [u32; 2],
+        frame: u64,
+        can_grow: bool,
+        evict: bool,
+    ) -> Placement {
         let mut placement = Placement::default();
         if !self.fits(extent) {
             return placement;
@@ -227,6 +346,9 @@ impl Pool {
                 };
                 placement.place = Some((index, at));
                 placement.created = true;
+                return placement;
+            }
+            if !evict {
                 return placement;
             }
             let Some(victim) = self
@@ -275,19 +397,27 @@ struct Slot {
     page: Option<usize>,
     /// It cannot be drawn again: its keys draw nothing for good.
     failed: bool,
+    /// It had a house layer when it was added: whether a page has room for
+    /// it is asked before its file is read again.
+    house: bool,
 }
 
 /// What happened since the last summary.
 #[derive(Default)]
 struct Stats {
+    /// Frames asked for: drawn from the blank page, or wanted before they
+    /// are drawn ([`PictureBudget::want`]).
     misses: u64,
     drawn_in: u64,
+    /// Frames not asked for that a read brought in with those asked for.
+    read_ahead: u64,
     reads: u64,
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     read_time: Duration,
     emptied: u64,
     evicted: u64,
     waited: u64,
+    /// Misses not read or not placed for want of room.
     no_room: u64,
 }
 
@@ -322,7 +452,13 @@ pub(super) struct PictureBudget {
     pool: Pool,
     slots: Vec<Slot>,
     slot_index: HashMap<PictureFrameId, u32>,
+    /// Each file's slots, in the order they were added: the frames one read
+    /// of it can bring in ([`Self::read_list`]).
+    file_slots: HashMap<PictureFile, Vec<u32>>,
     keys: HashMap<ShpSpriteKey, u32>,
+    /// Each key type's slots, each once: the frames [`Self::warm_type`]
+    /// keeps on pages.
+    type_slots: HashMap<smol_str::SmolStr, Vec<u32>>,
     /// The pool page of each atlas page that is one.
     atlas_pool: Vec<Option<usize>>,
     /// Slots [`Self::drawn`] found not on a page since the last hook.
@@ -331,8 +467,6 @@ pub(super) struct PictureBudget {
     blank: Option<u8>,
     /// Hooks so far: the clock of the pages' last use.
     frame: u64,
-    /// No frame is drawn in again before this hook.
-    no_room_until: u64,
     stats: Stats,
     /// Each frame's file, to draw it again from.
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
@@ -354,12 +488,13 @@ impl PictureBudget {
             pool: Pool::new(budget, side),
             slots: Vec::new(),
             slot_index: HashMap::new(),
+            file_slots: HashMap::new(),
             keys: HashMap::new(),
+            type_slots: HashMap::new(),
             atlas_pool: Vec::new(),
             demand: Mutex::new(Vec::new()),
             blank: None,
             frame: 0,
-            no_room_until: 0,
             stats: Stats::default(),
             #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
             sources: HashMap::new(),
@@ -377,13 +512,24 @@ impl PictureBudget {
         self.blank
     }
 
-    /// Frame `id`, drawn in `origin`, `size` on its canvas, as a slot.
-    fn add_slot(&mut self, id: &PictureFrameId, origin: [u32; 2], size: [u32; 2]) -> u32 {
+    /// Frame `id`, drawn in `origin`, `size` on its canvas (with a house
+    /// layer when `house`), as a slot.
+    fn add_slot(
+        &mut self,
+        id: &PictureFrameId,
+        origin: [u32; 2],
+        size: [u32; 2],
+        house: bool,
+    ) -> u32 {
         if let Some(&slot) = self.slot_index.get(id) {
             return slot;
         }
         let slot = u32::try_from(self.slots.len()).unwrap_or(u32::MAX);
         self.slot_index.insert(id.clone(), slot);
+        self.file_slots
+            .entry((id.file.clone(), id.size))
+            .or_default()
+            .push(slot);
         self.slots.push(Slot {
             id: id.clone(),
             origin,
@@ -392,6 +538,7 @@ impl PictureBudget {
             wanted: AtomicBool::new(false),
             page: None,
             failed: false,
+            house,
         });
         slot
     }
@@ -405,7 +552,15 @@ impl PictureBudget {
         if self.keys.contains_key(key) {
             return;
         }
-        self.slots[slot as usize].keys.push(key.clone());
+        let keys = &mut self.slots[slot as usize].keys;
+        // A slot's keys are its house colours and palettes: a few.
+        if !keys.iter().any(|other| other.type_id == key.type_id) {
+            self.type_slots
+                .entry(key.type_id.clone())
+                .or_default()
+                .push(slot);
+        }
+        keys.push(key.clone());
         self.keys.insert(key.clone(), slot);
     }
 
@@ -414,13 +569,7 @@ impl PictureBudget {
     pub(super) fn drawn(&self, key: &ShpSpriteKey, entry: &ShpSpriteEntry) {
         if self.blank == Some(entry.page) {
             if let Some(&slot) = self.keys.get(key) {
-                let it = &self.slots[slot as usize];
-                if !it.failed && !it.wanted.swap(true, Ordering::Relaxed) {
-                    self.demand
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .push(slot);
-                }
+                self.ask(slot);
             }
             return;
         }
@@ -429,6 +578,118 @@ impl PictureBudget {
         {
             page.used.store(self.frame, Ordering::Relaxed);
         }
+    }
+
+    /// `key` is about to be drawn: its frame, when it is not on a page, is
+    /// asked for as a draw of it would ask, without drawing it, so the next
+    /// hook reads it before it is drawn. A building's build-up is drawn a
+    /// frame of it once each, and a frame first drawn when it is shown
+    /// would always be missed. A frame on a page is left as it is: its page
+    /// counts as drawn only when it is.
+    pub(super) fn want(&self, key: &ShpSpriteKey) {
+        if let Some(&slot) = self.keys.get(key) {
+            self.ask(slot);
+        }
+    }
+
+    /// Every frame of key type `type_id` is about to be drawn: one on a page
+    /// counts as drawn now, so its page is not emptied, and one off a page
+    /// is asked for ([`Self::want`]). For an object not drawn yet that will
+    /// be soon, such as a factory's product nearly built: it waits in limbo,
+    /// drawn by nothing, so its frames would be the first emptied and it
+    /// would leave the factory invisible until they were read again.
+    pub(super) fn warm_type(&self, type_id: &str) {
+        let Some(slots) = self.type_slots.get(type_id) else {
+            return;
+        };
+        for &slot in slots {
+            match self.slots[slot as usize].page {
+                Some(page) => {
+                    if let Some(Some(page)) = self.pool.pages.get(page) {
+                        page.used.store(self.frame, Ordering::Relaxed);
+                    }
+                }
+                None => self.ask(slot),
+            }
+        }
+    }
+
+    /// `slot` is asked for until the next hook, once, unless it is on a
+    /// page or cannot be drawn again.
+    fn ask(&self, slot: u32) {
+        let it = &self.slots[slot as usize];
+        if it.page.is_none() && !it.failed && !it.wanted.swap(true, Ordering::Relaxed) {
+            self.demand
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(slot);
+        }
+    }
+
+    /// Whether a page has room for `slot` at this hook ([`Pool::has_room`]).
+    fn has_room(&self, slot: u32, can_grow: bool, evict: bool) -> bool {
+        let it = &self.slots[slot as usize];
+        self.pool
+            .has_room(it.house, tile_extent(it.size), self.frame, can_grow, evict)
+    }
+
+    /// The slots one read of `file` draws in, each with whether it was
+    /// asked for, in frame order (as `redraw_page_sprites` takes them):
+    /// `demanded`, then the file's other frames not on a page up to
+    /// [`READ_AHEAD_FRAMES`] past the last asked for, as long as their
+    /// tiles' bytes stay within `room_bytes` (with those asked for) and a
+    /// page has room for them without emptying one. The read decodes every
+    /// frame up to the last one it draws anyway, so these cost only their
+    /// shrinking and upload, and an animation's next frames are on a page
+    /// before it draws them. The frames after the last asked for come
+    /// first (drawn next), then those before it, nearest first.
+    fn read_list(
+        &self,
+        file: &PictureFile,
+        demanded: &[u32],
+        room_bytes: u64,
+        can_grow: bool,
+    ) -> Vec<(u32, bool)> {
+        let estimate = |slot: u32| {
+            let it = &self.slots[slot as usize];
+            tile_bytes(tile_extent(it.size), it.house)
+        };
+        let frame_of = |slot: u32| self.slots[slot as usize].id.frame;
+        let mut list: Vec<(u32, bool)> = demanded.iter().map(|&slot| (slot, true)).collect();
+        let mut left = room_bytes.saturating_sub(demanded.iter().map(|&slot| estimate(slot)).sum());
+        let last = demanded.iter().map(|&slot| frame_of(slot)).max();
+        if let (Some(last), Some(all)) = (last, self.file_slots.get(file)) {
+            let mut asked = demanded.to_vec();
+            asked.sort_unstable();
+            let mut extras: Vec<u32> = all
+                .iter()
+                .copied()
+                .filter(|&slot| {
+                    let it = &self.slots[slot as usize];
+                    it.page.is_none()
+                        && !it.failed
+                        && it.id.frame <= last + READ_AHEAD_FRAMES
+                        && asked.binary_search(&slot).is_err()
+                })
+                .collect();
+            extras.sort_by_key(|&slot| {
+                let frame = frame_of(slot);
+                (frame <= last, frame.abs_diff(last))
+            });
+            for slot in extras {
+                let bytes = estimate(slot);
+                if bytes > left || !self.has_room(slot, can_grow, false) {
+                    continue;
+                }
+                left -= bytes;
+                list.push((slot, false));
+            }
+        }
+        list.sort_by_key(|&(slot, _)| {
+            let id = &self.slots[slot as usize].id;
+            (id.frame, id.deferred)
+        });
+        list
     }
 
     /// The slots asked for since the last hook, each once, first asked
@@ -549,7 +810,7 @@ impl PictureBudget {
             return None;
         }
         let blank = self.ensure_blank(gpu, atlas)?;
-        let slot = self.add_slot(id, sprite.origin, sprite.size);
+        let slot = self.add_slot(id, sprite.origin, sprite.size, sprite.house.is_some());
         let mut place = PictureFramePlace {
             page: blank,
             uv_origin: [0.0; 2],
@@ -558,7 +819,7 @@ impl PictureBudget {
             origin: sprite.origin,
             size: sprite.size,
         };
-        if let Some((_, resident)) = self.upload(gpu, atlas, slot, sprite) {
+        if let Some((_, resident)) = self.upload(gpu, atlas, slot, sprite, true) {
             place.page = resident.page;
             place.uv_origin = resident.uv_origin;
             place.uv_size = resident.uv_size;
@@ -569,7 +830,14 @@ impl PictureBudget {
     /// The frame's hook, before the world's instances are built: draw the
     /// frames asked for since the last hook again from their files, a file
     /// at a time in the order they were first asked for, while this frame's
-    /// time and bytes last, and put them on pages.
+    /// time and bytes last, and put them on pages. A read brings in the
+    /// file's frames near those asked for with them ([`Self::read_list`]).
+    ///
+    /// A frame no page has room for (every page drawn in this or the last
+    /// frame, the budget spent) is not read: only it waits, and the files
+    /// whose frames fit are still read. Its read would gain nothing, and a
+    /// pause of every read after one found no room left frames that did fit
+    /// (a new type's, a build-up's) blank for half a second.
     pub(super) fn frame(&mut self, gpu: &Gpu<'_>, atlas: &mut AtlasParts<'_>) {
         self.frame += 1;
         let demand = self.take_demand();
@@ -590,22 +858,29 @@ impl PictureBudget {
         }
         let started = Instant::now();
         let mut bytes = 0;
-        for (file, mut slots) in files {
-            if self.frame < self.no_room_until
-                || bytes >= UPLOAD_BYTES_PER_FRAME
-                || started.elapsed() >= SERVICE_TIME
-            {
+        for (file, demanded) in files {
+            if bytes >= UPLOAD_BYTES_PER_FRAME || started.elapsed() >= SERVICE_TIME {
                 // Still drawn next frame: asked for again then.
-                self.stats.waited += slots.len() as u64;
+                self.stats.waited += demanded.len() as u64;
                 continue;
             }
-            slots.sort_by_key(|&slot| {
-                let id = &self.slots[slot as usize].id;
-                (id.frame, id.deferred)
-            });
+            let can_grow = u8::try_from(atlas.pages.len()).is_ok();
+            let (demanded, no_room): (Vec<u32>, Vec<u32>) = demanded
+                .into_iter()
+                .partition(|&slot| self.has_room(slot, can_grow, true));
+            self.stats.no_room += no_room.len() as u64;
+            if demanded.is_empty() {
+                continue;
+            }
+            let slots = self.read_list(
+                &file,
+                &demanded,
+                UPLOAD_BYTES_PER_FRAME.saturating_sub(bytes),
+                can_grow,
+            );
             let wanted: Vec<(usize, bool)> = slots
                 .iter()
-                .map(|&slot| {
+                .map(|&(slot, _)| {
                     let id = &self.slots[slot as usize].id;
                     (id.frame, id.deferred)
                 })
@@ -623,7 +898,7 @@ impl PictureBudget {
             let sprites = match sprites {
                 Ok(sprites) => sprites,
                 Err(error) => {
-                    for &slot in &slots {
+                    for &(slot, _) in &slots {
                         self.slots[slot as usize].failed = true;
                     }
                     if self.told_failed.insert(file.0.clone()) {
@@ -632,7 +907,7 @@ impl PictureBudget {
                     continue;
                 }
             };
-            for (slot, sprite) in slots.into_iter().zip(sprites) {
+            for ((slot, asked), sprite) in slots.into_iter().zip(sprites) {
                 let it = &self.slots[slot as usize];
                 let Some(sprite) =
                     sprite.filter(|sprite| sprite.origin == it.origin && sprite.size == it.size)
@@ -647,15 +922,19 @@ impl PictureBudget {
                     }
                     continue;
                 };
-                match self.upload(gpu, atlas, slot, &sprite) {
+                // A frame read ahead only takes room a page has: it never
+                // empties one, which may hold frames on screen next frame.
+                match self.upload(gpu, atlas, slot, &sprite, asked) {
                     Some((tile, _)) => {
                         bytes += tile;
-                        self.stats.drawn_in += 1;
+                        if asked {
+                            self.stats.drawn_in += 1;
+                        } else {
+                            self.stats.read_ahead += 1;
+                        }
                     }
-                    None => {
-                        self.stats.no_room += 1;
-                        self.no_room_until = self.frame + NO_ROOM_FRAMES;
-                    }
+                    None if asked => self.stats.no_room += 1,
+                    None => {}
                 }
             }
         }
@@ -687,20 +966,22 @@ impl PictureBudget {
     }
 
     /// Put `slot`'s `sprite` on a page, emptying the page drawn longest ago
-    /// when the budget is full, and point its keys at it: the bytes written
-    /// and where it is, or None when no page has room.
+    /// when the budget is full (and `evict`), and point its keys at it: the
+    /// bytes written and where it is, or None when no page has room. Its
+    /// page counts as drawn at this hook ([`Pool::place`]).
     fn upload(
         &mut self,
         gpu: &Gpu<'_>,
         atlas: &mut AtlasParts<'_>,
         slot: u32,
         sprite: &PageSprite,
+        evict: bool,
     ) -> Option<(u64, Resident)> {
         let blank_texture = self.blank_texture.clone()?;
         let house = sprite.house.is_some();
         let extent = tile_extent(sprite.size);
         let can_grow = u8::try_from(atlas.pages.len()).is_ok();
-        let placement = self.pool.place(house, extent, self.frame, can_grow);
+        let placement = self.pool.place(house, extent, self.frame, can_grow, evict);
         self.stats.emptied += placement.emptied as u64;
         self.evict(&placement.evicted, atlas.entries, atlas.frames);
         for &atlas_page in &placement.removed {
@@ -790,12 +1071,13 @@ impl PictureBudget {
         log::info!(
             "Picture budget: {} ({house} with a house layer); {resident} of {} frames on them, \
              {failed} cannot be drawn; last {SUMMARY_FRAMES} frames: {} misses, {} frames drawn \
-             in from {} reads ({} ms), {} pages emptied ({} frames off), {} misses waited a \
-             frame, {} found no room",
+             in and {} read ahead from {} reads ({} ms), {} pages emptied ({} frames off), {} \
+             misses waited a frame, {} found no room",
             self.usage(),
             self.slots.len(),
             stats.misses,
             stats.drawn_in,
+            stats.read_ahead,
             stats.reads,
             stats.read_time.as_millis(),
             stats.emptied,
@@ -832,11 +1114,11 @@ mod tests {
         let (plain, house) = (page_bytes(16, false), page_bytes(16, true));
         let mut pool = Pool::new(2 * house, 16);
         let extent = tile_extent([8, 8]);
-        let first = pool.place(false, extent, 1, true);
+        let first = pool.place(false, extent, 1, true, true);
         assert_eq!((first.place, first.created), (Some((0, [0, 0])), true));
         pool.pages[0].as_mut().unwrap().atlas_page = Some(10);
         pool.pages[0].as_mut().unwrap().slots.push(7);
-        let second = pool.place(true, extent, 2, true);
+        let second = pool.place(true, extent, 2, true, true);
         assert_eq!((second.place, second.created), (Some((1, [0, 0])), true));
         pool.pages[1].as_mut().unwrap().atlas_page = Some(11);
         pool.pages[1].as_mut().unwrap().slots.push(8);
@@ -844,7 +1126,7 @@ mod tests {
 
         // No room for a third page: the plain page, drawn at frame 1, is
         // emptied and reused at frame 3.
-        let third = pool.place(false, extent, 3, true);
+        let third = pool.place(false, extent, 3, true, true);
         assert_eq!(third.place, Some((0, [0, 0])));
         assert_eq!(
             (third.created, third.evicted, third.emptied),
@@ -857,7 +1139,7 @@ mod tests {
             .unwrap()
             .used
             .store(3, Ordering::Relaxed);
-        let none = pool.place(false, extent, 4, true);
+        let none = pool.place(false, extent, 4, true, true);
         assert_eq!(none, Placement::default());
         assert_eq!(pool.bytes(), plain + house);
 
@@ -868,7 +1150,7 @@ mod tests {
             .unwrap()
             .used
             .store(5, Ordering::Relaxed);
-        let fourth = pool.place(true, extent, 6, false);
+        let fourth = pool.place(true, extent, 6, false, true);
         assert_eq!(fourth.place, Some((0, [0, 0])));
         assert!(fourth.created);
         assert_eq!((fourth.evicted, fourth.removed), (vec![9], vec![10]));
@@ -879,7 +1161,7 @@ mod tests {
 
         // Too large for a page at all.
         assert_eq!(
-            pool.place(false, tile_extent([16, 4]), 9, true),
+            pool.place(false, tile_extent([16, 4]), 9, true, true),
             Placement::default()
         );
     }
@@ -908,7 +1190,7 @@ mod tests {
             frame: 0,
             deferred: false,
         };
-        let slot = budget.add_slot(&id, [1, 2], [3, 4]);
+        let slot = budget.add_slot(&id, [1, 2], [3, 4], false);
         budget.add_key(&key(0), &id);
         let blank = ShpSpriteEntry {
             uv_origin: [0.0; 2],
@@ -945,7 +1227,7 @@ mod tests {
         );
 
         budget.frame = 3;
-        let placement = budget.pool.place(false, tile_extent([3, 4]), 3, true);
+        let placement = budget.pool.place(false, tile_extent([3, 4]), 3, true, true);
         let (page, at) = placement.place.unwrap();
         budget.pool.pages[page].as_mut().unwrap().atlas_page = Some(9);
         budget.atlas_pool = vec![None; 10];
@@ -981,5 +1263,136 @@ mod tests {
         assert!(budget.slots[slot as usize].page.is_none());
         budget.drawn(&key(0), &entries[&key(0)]);
         assert_eq!(budget.take_demand(), [slot], "drawn in again when drawn");
+    }
+
+    /// A full pool with every page drawn in the last two frames has room
+    /// only on the shelves left; without `evict` no page is emptied, and a
+    /// page placed on counts as drawn then.
+    #[test]
+    fn a_pool_says_whether_it_has_room_and_places_without_emptying() {
+        let mut pool = Pool::new(page_bytes(16, false), 16);
+        let extent = tile_extent([8, 8]);
+        assert!(pool.has_room(false, extent, 1, true, false));
+        assert!(!pool.has_room(false, extent, 1, false, false), "no atlas page");
+        pool.place(false, extent, 1, true, true);
+        assert_eq!(pool.pages[0].as_ref().unwrap().used(), 1, "placed counts as drawn");
+        pool.pages[0].as_mut().unwrap().slots.push(3);
+        // The one page is full and was placed on at frame 1.
+        assert!(!pool.has_room(false, extent, 2, true, true));
+        assert!(!pool.has_room(true, extent, 2, true, true), "no budget for a house page");
+        assert!(pool.has_room(false, extent, 3, true, true));
+        assert!(!pool.has_room(false, extent, 3, true, false));
+        assert_eq!(pool.place(false, extent, 3, true, false), Placement::default());
+        assert_eq!(pool.pages[0].as_ref().unwrap().slots, [3], "not emptied");
+        let emptied = pool.place(false, extent, 3, true, true);
+        assert_eq!((emptied.place, emptied.evicted), (Some((0, [0, 0])), vec![3]));
+    }
+
+    fn frame_id(frame: usize, deferred: bool) -> PictureFrameId {
+        PictureFrameId {
+            file: "ANIM.png".into(),
+            size: None,
+            frame,
+            deferred,
+        }
+    }
+
+    /// One read of a file brings in its frames not on a page around the
+    /// last asked for: up to [`READ_AHEAD_FRAMES`] past it first, then those
+    /// before it, within the bytes left, in frame order.
+    #[test]
+    fn a_read_brings_in_the_files_frames_near_those_asked_for() {
+        let mut budget = PictureBudget::new(4 * page_bytes(64, false), 64);
+        let slots: Vec<u32> = (0..20)
+            .map(|frame| budget.add_slot(&frame_id(frame, false), [0, 0], [8, 8], false))
+            .collect();
+        let other = PictureFrameId {
+            file: "OTHER.png".into(),
+            ..frame_id(5, false)
+        };
+        budget.add_slot(&other, [0, 0], [8, 8], false);
+        budget.slots[slots[4] as usize].page = Some(0);
+        budget.slots[slots[6] as usize].failed = true;
+        let file: PictureFile = ("ANIM.png".into(), None);
+        let all = budget.read_list(&file, &[slots[5]], u64::MAX, true);
+        let frames: Vec<(usize, bool)> = all
+            .iter()
+            .map(|&(slot, asked)| (budget.slots[slot as usize].id.frame, asked))
+            .collect();
+        let mut expected: Vec<(usize, bool)> = (0..=5 + READ_AHEAD_FRAMES)
+            .filter(|&frame| frame != 4 && frame != 6)
+            .map(|frame| (frame, frame == 5))
+            .collect();
+        expected.sort();
+        assert_eq!(frames, expected);
+
+        // Room for the frame asked for and two more: the two after it.
+        let tile = tile_bytes(tile_extent([8, 8]), false);
+        let few = budget.read_list(&file, &[slots[5]], 3 * tile, true);
+        let frames: Vec<usize> = few
+            .iter()
+            .map(|&(slot, _)| budget.slots[slot as usize].id.frame)
+            .collect();
+        assert_eq!(frames, [5, 7, 8]);
+    }
+
+    /// A key wanted before it is drawn is asked for like a drawn one, once,
+    /// and not while its frame is on a page.
+    #[test]
+    fn a_wanted_frame_is_asked_for_without_a_draw() {
+        let mut budget = PictureBudget::new(page_bytes(16, false), 16);
+        let id = frame_id(0, false);
+        let slot = budget.add_slot(&id, [0, 0], [3, 4], false);
+        budget.add_key(&key(0), &id);
+        budget.want(&key(0));
+        budget.want(&key(0));
+        budget.want(&key(1));
+        assert_eq!(budget.take_demand(), [slot]);
+        budget.slots[slot as usize].page = Some(0);
+        budget.want(&key(0));
+        assert!(budget.take_demand().is_empty(), "on a page: not asked for");
+
+        // Warming its type asks for it off a page, and on one marks its
+        // page drawn.
+        budget.slots[slot as usize].page = None;
+        let other_house = ShpSpriteKey {
+            house_color: crate::rules::house_colors::HouseColorIndex(1),
+            ..key(0)
+        };
+        budget.add_key(&other_house, &id);
+        assert_eq!(budget.type_slots["BOOM"], [slot], "each slot once");
+        budget.warm_type("BOOM");
+        budget.warm_type("NONE");
+        assert_eq!(budget.take_demand(), [slot]);
+        let placement = budget.pool.place(false, tile_extent([3, 4]), 1, true, true);
+        let (page, _) = placement.place.unwrap();
+        budget.slots[slot as usize].page = Some(page);
+        budget.frame = 7;
+        budget.warm_type("BOOM");
+        assert_eq!(budget.pool.pages[page].as_ref().unwrap().used(), 7);
+        assert!(budget.take_demand().is_empty());
+    }
+
+    /// The budget by device: iPhone and iPad small, desktop and 8 GiB large,
+    /// other phones in between unless they say 4 GiB or less.
+    #[test]
+    fn the_budget_follows_the_device() {
+        let iphone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1";
+        let ipad = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Version/18.0 Safari/605.1.15";
+        let android = "Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/130.0 Mobile Safari/537.36";
+        let desktop = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130.0 Safari/537.36";
+        assert_eq!(device_kind(iphone, 5.0), (true, true));
+        assert_eq!(device_kind(ipad, 5.0), (true, true));
+        assert_eq!(device_kind(ipad, 0.0), (false, false), "a Mac");
+        assert_eq!(device_kind(android, 5.0), (false, true));
+        assert_eq!(device_kind(desktop, 0.0), (false, false));
+        assert_eq!(device_budget_mb(true, true, None).0, SMALL_BUDGET_MB);
+        assert_eq!(device_budget_mb(true, true, Some(8.0)).0, SMALL_BUDGET_MB);
+        assert_eq!(device_budget_mb(false, false, None).0, LARGE_BUDGET_MB);
+        assert_eq!(device_budget_mb(false, false, Some(4.0)).0, LARGE_BUDGET_MB);
+        assert_eq!(device_budget_mb(false, true, Some(8.0)).0, LARGE_BUDGET_MB);
+        assert_eq!(device_budget_mb(false, true, None).0, MOBILE_BUDGET_MB);
+        assert_eq!(device_budget_mb(false, true, Some(6.0)).0, MOBILE_BUDGET_MB);
+        assert_eq!(device_budget_mb(false, true, Some(4.0)).0, SMALL_BUDGET_MB);
     }
 }
