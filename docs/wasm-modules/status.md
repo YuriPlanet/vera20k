@@ -332,9 +332,9 @@ module (merge timers into one function).
     counts at once, with digest 0 until its turn); the hash
     and checksum read the digests (RFC 4/15). Digests are saved.
 
-- The `Seldom` size ceiling in `object_turn_lookup_tests.rs` is 752 bytes:
-  sparse radio contacts, distributed-fire state and slave links leave room for
-  the Wasm modifier cache pointer.
+- The `Seldom` size ceiling in `object_turn_lookup_tests.rs` is 736 bytes:
+  sparse radio contacts, distributed-fire state, slave links and per-viewer
+  sight clocks leave room for the Wasm modifier cache pointer.
 
 ## Done (phase 1b: INI registration)
 
