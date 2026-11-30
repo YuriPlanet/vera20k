@@ -131,10 +131,9 @@ plays) also enters `rules_parts::agreed_ini`, with the value as VERA.INI writes 
 Prefer data-oriented design for simulation hot loops: match gamemd's results, not its
 execution strategy, and batch, vectorize or parallelize freely. Update order may differ
 from gamemd's when it stays deterministic and changes nothing a player notices; within
-one object's update, only for a profiled hot spot. Record each order change in its PR
-and next to its code as a sim-scale deviation. Keep them: moving one back toward native
-needs a `--release` sim-bench run at 20,000 units and 30 houses showing frames are no
-slower, or the maintainer's agreement.
+one object's update, only for a hot spot a profile shows. Record each order change in
+its PR and next to its code as a sim-scale deviation. Keep them: moving one back toward
+native needs the maintainer's agreement.
 
 The live object pass is being restructured into systems, one at a time: each kind of
 work decides for all units at once from the world as its phase began, then applies in
@@ -222,14 +221,14 @@ is on `main` with no tracked changes and no Cargo run from it: sessions load thi
 contract from it. Its `ini/`, config and `LOCAL.md` are machine-local.
 
 Tests, builds and runs cost time: spend only what the change needs. Before a run (test,
-build, capture, benchmark, replay), ask which result would change your next step, and
-skip it if none would; when reading the code settles the question, say so and offer to
-close the task. Batch edits into one compile, run the narrowest command that answers
-your question, don't repeat a check on unchanged code, and add no tests, harnesses or
-runs to complete a set. Find performance waste by reading the code, starting where
-existing profiles point, and fix it, with one `--release` before/after comparison at
-the end of the chain, not timing per step. Start the Release workflow (a dev build or
-release) or another CI workflow only when asked.
+build, capture, replay), ask which result would change your next step, and skip it if
+none would; when reading the code settles the question, say so and offer to close the
+task. Batch edits into one compile, run the narrowest command that answers your
+question, don't repeat a check on unchanged code, and add no tests, harnesses or runs
+to complete a set. Run a benchmark (sim-bench, `tools.scale_bench`), a timing run or a
+profiler only when the user asks for one: find performance waste by reading the code,
+starting where existing profiles point, and fix it. Start the Release workflow (a dev
+build or release) or another CI workflow only when asked.
 
 In a goal, "native comparison" means reading gamemd's instructions against the Rust,
 with native execution only where this contract calls for it, and "production
@@ -240,8 +239,8 @@ empty search counts only after the same search finds a known use.
 
 Run Cargo through `python -m tools.cargo_run -- <cargo arguments>` from the checkout:
 it waits for and serializes other builds, so never look for, compete with or kill one.
-Each compile blocks every other session's Cargo, so run builds, test runs, sim-bench
-battles and retail-asset scans one at a time. Use `--profile fast` for captures and
+Each compile blocks every other session's Cargo, so run builds, test runs, benchmarks
+and retail-asset scans one at a time. Use `--profile fast` for captures and
 play-tests, `--release` for timing, and the
 [Cargo ownership procedure](tools/README.md#cargo-ownership-and-labeled-builds) for
 labels. A long battle on a `test-support` build grows test-only recorders until the OS
