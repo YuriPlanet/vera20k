@@ -221,6 +221,32 @@ fn trench_rules() -> RuleSet {
     .expect("trench rules")
 }
 
+#[test]
+fn builtin_trench_redirect_uses_authored_kind_and_receiver_admission() {
+    use crate::rules::native_processing::RulesLayerStack;
+
+    let ini = crate::sim::arena_fixture::clear_ground_ini(
+        "[BuildingTypes]\n0=TRN\n[InfantryTypes]\n0=GI\n         [TRN]\nStrength=100\nFoundation=1x1\nCanBeOccupied=yes\nMaxNumberOccupants=2\nIsTrench=Sand\n         [GI]\nStrength=100\nOccupier=yes\n",
+    );
+    let rules = RuleSet::from_rules_layers(&RulesLayerStack::new(ini).with_ares_keys_off(true))
+        .unwrap();
+    assert!(!rules.ares());
+    let (mut sim, _) = arena(&rules);
+    let source = spawn(&mut sim, &rules, "TRN", "Americans", 10, 10);
+    let receiver = spawn(&mut sim, &rules, "TRN", "Americans", 11, 10);
+    let soldier = spawn(&mut sim, &rules, "GI", "Americans", 9, 10);
+    assert!(crate::sim::passenger::add_garrison_occupant(
+        &mut sim, &rules, soldier, source, None, &mut FrameEffects::default(),
+    ).unwrap());
+    let record = sim.encode_ares_trench_redirect_record(source, receiver).unwrap();
+    let envelope = sim.decode_native_command_record(&record, 0).unwrap();
+    assert!(sim.apply_command("Americans", &envelope.payload, Some(&rules)));
+    assert_eq!(
+        sim.entities().get(receiver).unwrap().passenger_role().occupants().ids(),
+        [soldier],
+    );
+}
+
 /// Trench traversal (#666): `canTraverseTo` (`10011690`) admits only a
 /// trench of the same kind whose Location lies within 256 leptons, with
 /// room; the TrenchRedirectClick event (0x60, `1006A170`) round-trips its
@@ -267,9 +293,8 @@ fn trench_redirect_moves_heads_into_a_neighbour_and_returns_a_raided_trench() {
     );
 
     let redirect = |sim: &mut Simulation, target| {
-        let cell = sim.object_coords_cell(target).unwrap();
         let record = sim
-            .encode_ares_trench_redirect_record(raided, cell)
+            .encode_ares_trench_redirect_record(raided, target)
             .unwrap();
         let envelope = sim.decode_native_command_record(&record, 0).unwrap();
         let sender = sim.interner.resolve(envelope.owner).to_owned();
@@ -359,9 +384,8 @@ fn delegated_trench_redirect_only_checks_occupants_that_would_move() {
             .to_vec()
     };
     let redirect = |sim: &mut Simulation, target| {
-        let cell = sim.object_coords_cell(target).unwrap();
         let record = sim
-            .encode_ares_trench_redirect_record(source, cell)
+            .encode_ares_trench_redirect_record(source, target)
             .unwrap();
         assert_eq!(record.house_id(), 0);
         let envelope = sim.decode_native_command_record(&record, 0).unwrap();

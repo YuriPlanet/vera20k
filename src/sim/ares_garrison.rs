@@ -140,7 +140,7 @@ impl Simulation {
 }
 
 impl Simulation {
-    /// `BuildingExt::ExtData::canTraverseTo @ 10011690`: the occupants of
+    /// P1 `BuildingExt::ExtData::canTraverseTo @ 0x10011C20`: the occupants of
     /// `source_id` may move into `target_id` when it is another building
     /// whose type is `CanBeOccupied=` (`+0x157B`) with fewer occupants than
     /// `MaxNumberOccupants=` (`+0x1580`), the source holds any, both types
@@ -185,7 +185,7 @@ impl Simulation {
         dx * dx + dy * dy + dz * dz <= 256 * 256
     }
 
-    /// `BuildingExt::ExtData::doTraverseTo @ 100130E0`, past
+    /// P1 `BuildingExt::ExtData::doTraverseTo @ 0x10013670`, past
     /// [`Self::ares_can_traverse_to`]: `min(free slots, occupants)` heads of
     /// `source_id`'s occupants move, in order, to the end of `target_id`'s;
     /// the source's firing index restarts at 0 once it reaches the count,
@@ -218,7 +218,7 @@ impl Simulation {
     }
 
     /// The TrenchRedirectClick (0x60) arm of Networking_RespondToEvent
-    /// (`1006A540`): the event's Cell (`TargetClass::As_Cell`) and source
+    /// (P1 `0x1006B5AA`): the event's Cell (`TargetClass::As_Cell`) and source
     /// Building (`As_Building`), then the building on that Cell
     /// (`CellClass::GetBuilding`); canTraverseTo is asked again before
     /// doTraverseTo. The event's House is not consulted. Answers whether

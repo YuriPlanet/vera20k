@@ -3,7 +3,7 @@
 
 use super::{
     AttackAction, InfantryAttackAction, OrderModifier, attack_action_with,
-    infantry_attack_action_with, ivan_cannot_bomb, shrouded_object_action,
+    infantry_attack_action_with, infantry_self_guard_area, ivan_cannot_bomb, shrouded_object_action,
 };
 use crate::app::input::entity_pick::{HoverObject, HoverTargetKindWithId};
 use crate::app::types::{HoverTargetKind, OrderMode};
@@ -201,6 +201,23 @@ pub(super) fn guard_area_admitted(
         }
         None => sim.local_techno_is_active_with(control, actor_id, rules),
     }
+}
+
+/// Foot ClickedAction_Object 0x4D7543 tests IsActive and Controllable;
+/// 0x4D75D3 sends AreaGuard with the clicked object as the post.
+pub(super) fn object_guard_order(
+    sim: &crate::sim::world::Simulation,
+    control: &ControlProjection<'_>,
+    rules: &crate::rules::ruleset::RuleSet,
+    actor: u64,
+    target: u64,
+) -> Option<Command> {
+    (sim.local_techno_is_active_with(control, actor, rules)
+        && sim.local_techno_controllable_with(control, actor, rules))
+        .then_some(Command::Guard {
+            entity_id: actor,
+            target: Some(TargetKind::Entity(target)),
+        })
 }
 
 /// Techno What_Action on a Cell's Ctrl+Alt rung (`0x00700815..0x007008A3`):
@@ -441,17 +458,14 @@ pub(super) fn object_attack_click_command_with(
             force_move_key,
         )
     };
+    if modifier != OrderModifier::Shift
+        && infantry_self_guard_area(sim, rules, attacker_id, target_id)
+    {
+        return object_guard_order(sim, control, rules, attacker_id, target_id);
+    }
     match key_action {
-        // Foot ClickedAction_Object's AreaGuard case (`0x004D7543`) asks
-        // IsActive (vt+0x9C, `0x007010D0`) first and orders nothing
-        // without it, so an unarmed member of the group stays put.
         Some(ObjectKeyAction::GuardArea) => {
-            return sim
-                .local_techno_is_active_with(control, attacker_id, rules)
-                .then_some(Command::Guard {
-                    entity_id: attacker_id,
-                    target: Some(TargetKind::Entity(target_id)),
-                });
+            return object_guard_order(sim, control, rules, attacker_id, target_id);
         }
         Some(ObjectKeyAction::NoMove) => {
             return move_near(crate::sim::world::MoveAction::NoMove);

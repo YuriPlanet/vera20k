@@ -296,6 +296,9 @@ impl RulesPassProcessor {
                     }
                     let _builtin = crate::rules::ares_switch::not_ares_reads();
                     retained.read_manual_passenger_controls(raw);
+                    if family == RulesTypeFamily::Infantry {
+                        retained.read_no_self_guard_area(raw);
+                    }
                     retained.read_berserk_immunity(raw);
                     retained.read_reverse_engineering(raw, |key| {
                         self.resolve_existing_techno_type_from(raw, key)
@@ -602,6 +605,7 @@ impl RulesPassProcessor {
                             ext.read_dock_art(fixed_art.section_or_empty(&image));
                             let _builtin = crate::rules::ares_switch::not_ares_reads();
                             ext.read_firestorm_wall(raw);
+                            ext.read_trench(raw);
                             ext.read_lightning_rod(raw);
                             ext.read_reverse_engineering(raw);
                         }

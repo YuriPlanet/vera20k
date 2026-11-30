@@ -122,6 +122,7 @@ pub(super) use action::heal_arm_keys;
 use action::heal_arm_keys_with;
 use action::healer_object_action_with;
 pub(super) use action::infantry_arm_attacks;
+pub(super) use action::infantry_self_guard_area;
 use action::infantry_arm_attacks_with;
 pub(super) use action::object_action_answers_friendly;
 #[cfg(test)]
@@ -144,6 +145,7 @@ use click_command::cell_guard_area_action_with;
 use click_command::cell_harvest_order;
 use click_command::entity_can_attack_move;
 use click_command::guard_area_admitted;
+use click_command::object_guard_order;
 use click_command::move_click_command;
 #[cfg(test)]
 use click_command::object_attack_click_command;

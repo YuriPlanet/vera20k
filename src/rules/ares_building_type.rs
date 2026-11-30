@@ -322,12 +322,7 @@ impl BuildingTypeExtRules {
         self.uc_damage_multiplier =
             section.read_ares_double_bits("UC.DamageMultiplier", self.uc_damage_multiplier);
         self.bunker_raidable = section.read_ares_bool("Bunker.Raidable", self.bunker_raidable);
-        // INI_EX::ReadString (`10007860`, 2048 bytes): a nonempty value is a
-        // trench kind, compared case-sensitively (1000DD40 after
-        // Bunker.Raidable); an empty one keeps the current kind.
-        if let Some(kind) = section.read_name("IsTrench", 0x800) {
-            self.is_trench = Some(kind.to_owned());
-        }
+        self.read_trench(section);
         self.read_lightning_rod(section);
         let [destroyed_type, intact_type] = references.rubble_types;
         let [destroyed_anim, intact_anim] = references.rubble_anims;
@@ -511,6 +506,14 @@ impl BuildingTypeExtRules {
 
     /// Read the built-in dock keys from the type's Image= art section:
     /// Ares Point2D `1000FAE0` and Facing32 `1000FBF0`.
+    pub(crate) fn read_trench(&mut self, section: &IniSection) {
+        // P1 0x1000E46F..0x1000E479 reads IsTrench after Bunker.Raidable.
+        // A nonempty case-sensitive kind replaces the retained name.
+        if let Some(kind) = section.read_name("IsTrench", 0x800) {
+            self.is_trench = Some(kind.to_owned());
+        }
+    }
+
     pub(crate) fn read_firestorm_wall(&mut self, section: &IniSection) {
         self.firestorm_wall = section.read_ares_bool("Firestorm.Wall", self.firestorm_wall);
     }

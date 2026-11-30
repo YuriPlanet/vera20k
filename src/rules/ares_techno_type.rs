@@ -1174,8 +1174,7 @@ impl AresTechnoTypeRules {
             movement.passengers_disallowed = types;
         }
         self.read_manual_passenger_controls(section);
-        self.residual.no_self_guard_area =
-            section.read_ares_bool("NoSelfGuardArea", self.residual.no_self_guard_area);
+        self.read_no_self_guard_area(section);
         // Nullable<CSFText> 1003F6B0: a nonempty value sets the label.
         self.presentation.enemy_ui_name = section.read_string_with(
             "EnemyUIName",
@@ -1291,6 +1290,16 @@ impl AresTechnoTypeRules {
 
     pub(crate) fn ammo(&self) -> &AmmoTypeRules {
         &self.ammo
+    }
+
+    /// P1 TechnoTypeExt 0x1003FC8E..0x1003FC9F retains the +0x4C8 byte.
+    pub(crate) fn read_no_self_guard_area(&mut self, section: &IniSection) {
+        self.residual.no_self_guard_area =
+            section.read_ares_bool("NoSelfGuardArea", self.residual.no_self_guard_area);
+    }
+
+    pub(crate) fn no_self_guard_area(&self) -> bool {
+        self.residual.no_self_guard_area
     }
 
     pub(crate) fn read_fake_of(&mut self, mut resolve: impl FnMut(&str) -> ResolvedTechno) {

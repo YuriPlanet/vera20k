@@ -233,7 +233,7 @@ impl Simulation {
                 .get(actor)
                 .is_some_and(|entity| house_refused(entity.owner(), capability))
         };
-        match self.resolve_command_subject(cmd, rules) {
+        match self.resolve_command_subject(cmd) {
             CommandSubject::Refused => true,
             CommandSubject::Local => false,
             CommandSubject::Primary(capability) => {
@@ -271,7 +271,7 @@ impl Simulation {
         }
     }
 
-    fn resolve_command_subject<'a>(&self, cmd: &'a Command, rules: &RuleSet) -> CommandSubject<'a> {
+    fn resolve_command_subject<'a>(&self, cmd: &'a Command) -> CommandSubject<'a> {
         use CommandCapability::{FullControl, PrimaryHouse, Tactical};
 
         match cmd {
@@ -337,7 +337,7 @@ impl Simulation {
                     })
             }
             Command::SynchronizedRecord { record } => {
-                self.resolve_native_command_subject(record, rules)
+                self.resolve_native_command_subject(record)
             }
             Command::Select { .. }
             | Command::MoveFlash { .. }
@@ -348,7 +348,6 @@ impl Simulation {
     fn resolve_native_command_subject(
         &self,
         record: &CommandRecord,
-        rules: &RuleSet,
     ) -> CommandSubject<'static> {
         use CommandCapability::{FullControl, PrimaryHouse, Tactical};
 
@@ -371,7 +370,7 @@ impl Simulation {
                 }),
             // The source trench and heads that will transfer are ordered.
             // The destination Cell is still governed by native traverse admission.
-            crate::sim::command::ARES_TRENCH_REDIRECT_OPCODE if rules.ares() => {
+            crate::sim::command::ARES_TRENCH_REDIRECT_OPCODE => {
                 AresTrenchRedirectRecord::decode(record)
                     .and_then(|event| {
                         let MegaMissionTarget::Object { id } = event.source else {

@@ -215,6 +215,11 @@ impl ObjectType {
         f64::from_bits(self.curtain_modifiers[1].bits()) <= 0.0
     }
 
+    /// `NoSelfGuardArea` skips the Infantry healer's self cursor at 0x51E748.
+    pub fn no_self_guard_area(&self) -> bool {
+        self.techno_combat.no_self_guard_area()
+    }
+
     pub(crate) fn crew_rules(&self) -> &crate::rules::ares_crew::CrewTypeRules {
         &self.crew
     }
@@ -515,6 +520,7 @@ impl ObjectType {
             self.building_type_ext.dock_unload_cell = ext.dock_unload_cell;
             self.building_type_ext.dock_unload_facing = ext.dock_unload_facing;
             self.building_type_ext.firestorm_wall = ext.firestorm_wall;
+            self.building_type_ext.is_trench.clone_from(&ext.is_trench);
             self.building_type_ext.lightning_rod = ext.lightning_rod;
             self.building_type_ext.lightning_rod_modifier = ext.lightning_rod_modifier;
             self.building_type_ext.tunnel = ext.tunnel;

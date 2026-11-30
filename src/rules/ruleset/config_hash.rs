@@ -424,6 +424,16 @@ impl RuleSet {
         // retired `ares` build feature and keeps a released game's hash.
         b"rules-build-compatibility-v1".hash(&mut hasher);
         false.hash(&mut hasher);
+        // The manual self-guard action also consumes this retained type bit
+        // after a later Rules pass that omits the key.
+        let no_self_guard_area = self.object_list.iter()
+            .filter(|object| object.category == ObjectCategory::Infantry && object.no_self_guard_area())
+            .map(|object| object.id.to_ascii_uppercase())
+            .collect::<std::collections::BTreeSet<_>>();
+        if !no_self_guard_area.is_empty() {
+            b"infantry-self-guard-input-v1".hash(&mut hasher);
+            no_self_guard_area.hash(&mut hasher);
+        }
         // The game's Ares switch: two peers or a replay with the same layers
         // but another `ares.mix` answer play different games. Folded only
         // when Ares plays, so a stock game's hash stays as it was.
@@ -443,6 +453,14 @@ impl RuleSet {
             if !docks.is_empty() {
                 b"dock-unload-art-v1".hash(&mut hasher);
                 docks.hash(&mut hasher);
+            }
+            let trenches = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
+                let kind = object.building_type_ext().is_trench.as_deref()?;
+                Some((&object.id, kind))
+            }));
+            if !trenches.is_empty() {
+                b"builtin-trench-kind-v1".hash(&mut hasher);
+                trenches.hash(&mut hasher);
             }
             // Earlier Rules passes may retain these controls even when the
             // current source stack leaves the flags absent or invalid.

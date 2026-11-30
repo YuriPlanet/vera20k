@@ -6,6 +6,7 @@ use super::{
     attack_action_with, context_actor_viewer, context_order_receiver, cursor_owner,
     entity_can_attack_move, guard_area_admitted, heal_arm_keys_with, healer_object_action_with,
     infantry_attack_action_with, ivan_cannot_bomb, move_click_command, object_click_payload,
+    object_guard_order,
 };
 use crate::app::AppState;
 use crate::app::input::dispatch::selected_stable_ids_in_order;
@@ -152,6 +153,14 @@ pub(super) fn attack_branch_orders(
         if !(force_fire || is_structure || terrain) {
             continue;
         }
+        // The Building hook returns Enter before the Ctrl/Attack rungs;
+        // keep it with the other Building ClickedAction orders below.
+        if is_structure
+            && let TargetKind::Entity(target) = attack_target
+            && super::building::ares_trench_enter_with(sim, &control, rules, id, target)
+        {
+            continue;
+        }
         let action = if terrain {
             Some(attack_action_with(
                 sim,
@@ -232,13 +241,17 @@ pub(super) fn attack_branch_orders(
                 // an armed Infantry's admitted GuardArea sends mission 11 with
                 // the clicked Cell as target and no destination. ClickedMission
                 // 0x006FFC09..0x006FFC23 only promotes Move/Attack, not AreaGuard.
-                if matches!(attack_target, TargetKind::Cell(..))
-                    && guard_area_admitted(sim, &control, rules, id, None)
-                {
-                    queued.push(Command::Guard {
-                        entity_id: id,
-                        target: Some(attack_target),
-                    });
+                match attack_target {
+                    TargetKind::Entity(target) => {
+                        queued.extend(object_guard_order(sim, &control, rules, id, target));
+                    }
+                    TargetKind::Cell(..) if guard_area_admitted(sim, &control, rules, id, None) => {
+                        queued.push(Command::Guard {
+                            entity_id: id,
+                            target: Some(attack_target),
+                        });
+                    }
+                    TargetKind::Cell(..) => {}
                 }
             }
             AttackAction::Attack => {

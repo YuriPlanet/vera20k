@@ -964,10 +964,9 @@ pub(super) fn capability_cursor_for_hover(
             AresDeactivatedAction::None => CursorFeedbackKind::Default,
         };
     }
-    // Ares 3.0 100171B0 (hook 0x44725F): Building What_Action answers Enter
-    // before Techno What_Action when the building's occupants may traverse
-    // into the hovered one (canTraverseTo 10011690).
-    if let (Some(best_id), Some(rules)) = (best_id, rules)
+    // P1 0x44725F -> 0x10017880 answers Enter before the keyboard rungs.
+    if hover.kind != crate::app::types::HoverTargetKind::HiddenEnemy
+        && let (Some(best_id), Some(rules)) = (best_id, rules)
         && super::context_order::ares_trench_enter(sim, rules, best_id, hover.stable_id)
     {
         return CursorFeedbackKind::Enter;
@@ -1022,6 +1021,12 @@ pub(super) fn capability_cursor_for_hover(
         && sim.bomb_seen_by(hover.stable_id, actor.owner())
     {
         return CursorFeedbackKind::DisarmBomb;
+    }
+
+    if let (Some(rules), Some(actor)) = (rules, best_id)
+        && super::context_order::infantry_self_guard_area(sim, rules, actor, hover.stable_id)
+    {
+        return CursorFeedbackKind::GuardArea;
     }
 
     if let Some(rules) = rules

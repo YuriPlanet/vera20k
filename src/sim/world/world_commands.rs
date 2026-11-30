@@ -458,10 +458,7 @@ impl Simulation {
                         frame_effects,
                     );
                 }
-                if rules.ares()
-                    && let Some(event) =
-                        crate::sim::command::AresTrenchRedirectRecord::decode(record)
-                {
+                if let Some(event) = crate::sim::command::AresTrenchRedirectRecord::decode(record) {
                     return self.ares_respond_to_trench_redirect(
                         granted_source.map(|(source, _)| source),
                         &event,

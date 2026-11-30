@@ -344,7 +344,7 @@
 <section class="category-card kind-supported" id="ares-index-already-supported" aria-labelledby="category-already-supported">
 <div class="category-card-heading">
 <h3 id="category-already-supported"><a href="#ares-already-supported">二、已支持或等效</a></h3>
-<span class="category-count">485 项 · 485 项已核</span>
+<span class="category-count">487 项 · 487 项已核</span>
 </div>
 <p>条目所述的游戏效果已可获得，也包括由 VERA 原生功能提供的等效效果。</p>
 <details class="category-directory"><summary>浏览已支持或等效条目</summary>
@@ -834,13 +834,15 @@
 <li><a class="entry-link kind-supported" href="#ares-entry-not-supported-003"><code>[Country]</code>：观察者素材</a></li>
 <li><a class="entry-link kind-supported" href="#ares-entry-partially-supported-063"><code>[BuildingType]</code>：光棱塔递光辅助武器</a></li>
 <li><a class="entry-link kind-supported" href="#ares-entry-difference-202"><code>[Weapon]</code>：<code>EBolt</code> 的默认颜色</a></li>
+<li><a class="entry-link kind-supported" href="#ares-entry-partially-supported-078"><code>[BuildingType]</code>：战壕通行</a></li>
+<li><a class="entry-link kind-supported" href="#ares-entry-not-supported-029"><code>[InfantryType]</code>：对自身的区域警戒</a></li>
 </ul>
 </details>
 </section>
 <section class="category-card kind-partial" id="ares-index-partially-supported" aria-labelledby="category-partially-supported">
 <div class="category-card-heading">
 <h3 id="category-partially-supported"><a href="#ares-partially-supported">三、部分实现</a></h3>
-<span class="category-count">12 项 · 12 项已核</span>
+<span class="category-count">10 项 · 10 项已核</span>
 </div>
 <p>已有能实际生效的部分，另有特定对象、条件、配置键或流程尚未接通。</p>
 <details class="category-directory"><summary>浏览部分实现条目</summary>
@@ -853,10 +855,8 @@
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-061"><code>[TechnoType]</code>：变形后的状态</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-062"><code>[Weapon]</code>：超空间监狱与 <code>Abductor</code></a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-070"><code>[BuildingType]</code>：间谍查看生产和建筑信息</a></li>
-<li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-078"><code>[BuildingType]</code>：战壕通行</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-not-supported-002"><code>[BuildingType]</code>：间谍雷达共享</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-not-supported-011"><code>[BuildingType]</code> 与 <code>[General]</code>：隐形发生器</a></li>
-<li><a class="entry-link kind-partial" href="#ares-entry-not-supported-029"><code>[InfantryType]</code>：对自身的区域警戒</a></li>
 </ul>
 </details>
 </section>
@@ -1226,7 +1226,7 @@
 <li><code>[VehicleType]►</code><a class="entry-link kind-supported" href="#ares-entry-already-supported-052"><code>NoManualUnload</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[TechnoType]：禁止玩家手动操作）</li>
 <li><code>[AircraftType]►</code><a class="entry-link kind-supported" href="#ares-entry-partially-supported-084"><code>NoManualUnload</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[AircraftType]：禁止飞机手动卸载乘客）</li>
 <li><code>[TechnoType]►</code><a class="entry-link kind-supported" href="#ares-entry-already-supported-052"><code>NoManualEnter</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[TechnoType]：禁止玩家手动操作）</li>
-<li><code>[InfantryType]►</code><a class="entry-link kind-partial" href="#ares-entry-not-supported-029"><code>NoSelfGuardArea</code></a>（<span class="status-label kind-partial">部分实现</span>：[InfantryType]：对自身的区域警戒）</li>
+<li><code>[InfantryType]►</code><a class="entry-link kind-supported" href="#ares-entry-not-supported-029"><code>NoSelfGuardArea</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[InfantryType]：对自身的区域警戒）</li>
 </ul>
 </details>
 <details>
@@ -2793,7 +2793,7 @@
 <ul>
 <li><code>[BuildingType]►</code><a class="entry-link kind-supported" href="#ares-entry-difference-130"><code>IsTrench</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[BuildingType]：水面与沙滩上的战壕连接）</li>
 <li><code>[BuildingType]►</code><a class="entry-link kind-supported" href="#ares-entry-already-supported-034"><code>IsTrench</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[BuildingType] 与 [Projectile]：驻军建筑与战壕）</li>
-<li><code>[BuildingType]►</code><a class="entry-link kind-partial" href="#ares-entry-partially-supported-078"><code>IsTrench</code></a>（<span class="status-label kind-partial">部分实现</span>：[BuildingType]：战壕通行）</li>
+<li><code>[BuildingType]►</code><a class="entry-link kind-supported" href="#ares-entry-partially-supported-078"><code>IsTrench</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[BuildingType]：战壕通行）</li>
 </ul>
 </details>
 <details>
@@ -16570,6 +16570,46 @@ VERA 直接使用指定色盘的颜色，
 <p>见<a href="https://ares-developers.github.io/Ares-docs/new/weapons/electricbolts.html">官方 EBolt 说明</a>、<a href="../../src/app/presentation/state.rs">色盘读取</a>及<a href="../../src/render/electric_bolt.rs">颜色选择</a>。</p>
 </details>
 <p><a href="#ares-index-already-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
+<p><a id="ares-entry-partially-supported-078"></a></p>
+<h3 id="buildingtype-43" class="entry-heading kind-supported"><span class="status-label kind-supported">已支持或等效</span> <code>[BuildingType]</code>：战壕通行</h3>
+<p><strong><code>[BuildingType]►IsTrench=</code></strong></p>
+<p class="dll-evidence" data-dll-kind="verified" data-audit-version="2.5"><strong>Ares 3.0p1 DLL 指令</strong> <code>0x10011C20</code> 确认两建筑类型、余量和乘员状态，<code>0x10011CAE</code>–<code>0x10011CB3</code> 算坐标距离再按 256 leptons 判定。<code>0x443414</code>→<code>0x100179E0</code> 处理已形成的建筑动作，相关执行端另在 <code>0x1006B5AA</code> 调用同一准入。</p>
+<p><strong>VERA现状</strong> 混选时按既有的光标决定对象检查战壕进入，建造物的 <code>Enter</code> 先于 Ctrl+Alt 动作，再按各来源建筑分别提交目标格和转移动作。目标与来源建筑依旧执行可见性、相同战壕类型、距离和乘员容量的判断。</p>
+<p><strong>回归</strong> 在关闭 Ares 后验证混选和 Ctrl+Alt 的光标与动作，以及同步记录接收端的验证。</p>
+<p>对应源码 <a href="../../src/app/input/context_order/building.rs" title="src/app/input/context_order/building.rs">building.rs 第 331 行</a> · <a href="../../src/app/input/context_order/building.rs" title="src/app/input/context_order/building.rs">building.rs 第 381 行</a> · <a href="../../src/sim/ares_garrison.rs" title="src/sim/ares_garrison.rs">ares_garrison.rs 第 226 行</a> · <a href="../../src/sim/world/world_commands/admission.rs" title="src/sim/world/world_commands/admission.rs">admission.rs 第 268 行</a></p>
+<details class="prior-description"><summary>V2.0 旧记录</summary>
+<p><strong><code>[BuildingType]►IsTrench=</code></strong>（战壕类型名称；默认无）</p>
+<p class="dll-evidence" data-prior-evidence><strong>Ares 3.0p1 DLL 部分已核，分类待核</strong> DLL 战壕转移准入 <code>0x10011C20</code> 检查战壕类型、距离和乘员状态，其中距离上限为 256 leptons。<code>0x443414</code> 钩子接收已经计算出的进入动作，不能单凭该处判断混合选择与修饰键行为。</p>
+<p><strong>VERA 旧记录：</strong></p>
+<p>VERA 已支持基本转移；建筑与移动单位混选时不能转移，
+对友军战壕使用 <code>Ctrl+Alt</code> 也不会执行转移。
+见<a href="https://ares-developers.github.io/Ares-docs/new/buildings/urbancombattrenches.html#traversing-trenches">官方战壕说明</a>
+及<a href="../ares-building-hooks.md">现有操作限制</a>。</p>
+</details>
+<p><a href="#ares-index-already-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
+<p><a id="ares-entry-not-supported-029"></a></p>
+<h3 id="infantrytype-5" class="entry-heading kind-supported"><span class="status-label kind-supported">已支持或等效</span> <code>[InfantryType]</code>：对自身的区域警戒</h3>
+<p><strong><code>[InfantryType]►NoSelfGuardArea=</code></strong></p>
+<p class="dll-evidence" data-dll-kind="verified" data-audit-version="2.5"><strong>Ares 3.0p1 DLL 指令</strong> <code>0x1003FC8E</code> 读 NoSelfGuardArea 存入 +<code>0x4C8</code>。<code>0x51E748</code>→<code>0x1004A370</code> 在该位非零时跳至 <code>0x51E7A6</code>，跳过自身的区域警戒指针。启用方向是 yes。</p>
+<p><strong>VERA现状</strong> 人类玩家的治疗步兵在自身上能使用区域警戒，<code>NoSelfGuardArea=yes</code> 让光标和鼠标动作继续到后续判断。对其他目标选择的区域警戒保持正常。</p>
+<p><strong>回归</strong> 验证关闭 Ares 时配置的两个值、混选光标的归属、实际生成的命令与任务。</p>
+<p>对应源码 <a href="../../src/rules/ares_techno_type.rs" title="src/rules/ares_techno_type.rs">ares_techno_type.rs 第 1120 行</a> · <a href="../../src/app/input/context_order/self_click.rs" title="src/app/input/context_order/self_click.rs">self_click.rs 第 396 行</a></p>
+<details class="prior-description"><summary>V2.0 旧记录</summary>
+<p><strong><code>[InfantryType]►NoSelfGuardArea=</code></strong>（布尔值；默认 <code>no</code>）</p>
+<details class="dll-evidence" data-prior-evidence><summary>Ares DLL 发现读取线索，行为待核</summary>
+<p>列出键文本的引用及后续通往读取器的短调用链。实际读取的节、默认值和生效条件待核。</p>
+<p><code>NoSelfGuardArea</code> 键址引用 <code>0x1003FC8E</code>，读取调用 <code>0x1003FC9F</code>，通向原版读取器 <code>0x00528A10</code>。</p>
+</details>
+
+<p><strong>旧版对照：</strong></p>
+<p>中文版说明书称，可取消鼠标指向治疗型步兵自身时的区域警戒指针；英文说明书称，设置 <code>NoSelfGuardArea=no</code> 时，该指针不再优先显示，其他鼠标动作可以生效。</p>
+
+<p><strong>VERA 旧记录：</strong></p>
+<p>VERA 的治疗步兵点击自身不会触发区域警戒；此键无论设为 <code>yes</code> 还是 <code>no</code>，都不会切换自身指针。
+见<a href="https://ares-developers.github.io/Ares-docs/new/manual.html#no-guard-area-on-self">官方手动控制说明</a>
+及<a href="../../src/rules/ares_techno_type.rs">读取器</a>。</p>
+</details>
+<p><a href="#ares-index-already-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
 <p><a id="ares-partially-supported"></a></p>
 <h2 id="section-78" class="section-heading kind-partial">三、部分实现</h2>
 <p><a id="ares-entry-already-supported-139"></a></p>
@@ -16897,23 +16937,6 @@ VERA 直接使用指定色盘的颜色，
 <p>中继联网观战的输入用于镜头操作，观战者无法通过该模式选中战场建筑。观战专用的常态建筑文字也尚未接通。图标优先级及普通观战阵营的绘制条件见<a href="#ares-entry-already-supported-221">工厂生产图标</a>，中继模式见<a href="../../src/app/match_runtime/watching.rs">观战输入</a>。</p>
 </details>
 <p><a href="#ares-index-partially-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
-<p><a id="ares-entry-partially-supported-078"></a></p>
-<h3 id="buildingtype-43" class="entry-heading kind-partial"><span class="status-label kind-partial">部分实现</span> <code>[BuildingType]</code>：战壕通行</h3>
-<p><strong><code>[BuildingType]►IsTrench=</code></strong></p>
-<p class="dll-evidence" data-dll-kind="verified" data-audit-version="2.5"><strong>Ares 3.0p1 DLL 指令</strong> <code>0x10011C20</code> 确认两建筑类型、余量和乘员状态，<code>0x10011CAE</code>–<code>0x10011CB3</code> 算坐标距离再按 256 leptons 判定。<code>0x443414</code>→<code>0x100179E0</code> 处理已形成的建筑动作，相关执行端另在 <code>0x1006B5AA</code> 调用同一准入。</p>
-<p><strong>VERA现状</strong> 基本战壕 Redirect 通过选中建筑、目标格、可靠输入与服务器准入进入转移流程。混合选择与 Ctrl+Alt 的输入分支没有接通同一动作。</p>
-<p><strong>核对范围</strong> 混选及修饰键的 DLL 入口仍需同一输入场景确认。</p>
-<p>对应源码 <a href="../../src/app/input/context_order/building.rs" title="src/app/input/context_order/building.rs">building.rs 第 331 行</a> · <a href="../../src/app/input/context_order/building.rs" title="src/app/input/context_order/building.rs">building.rs 第 381 行</a> · <a href="../../src/sim/ares_garrison.rs" title="src/sim/ares_garrison.rs">ares_garrison.rs 第 226 行</a> · <a href="../../src/sim/world/world_commands/admission.rs" title="src/sim/world/world_commands/admission.rs">admission.rs 第 268 行</a></p>
-<details class="prior-description"><summary>V2.0 旧记录</summary>
-<p><strong><code>[BuildingType]►IsTrench=</code></strong>（战壕类型名称；默认无）</p>
-<p class="dll-evidence" data-prior-evidence><strong>Ares 3.0p1 DLL 部分已核，分类待核</strong> DLL 战壕转移准入 <code>0x10011C20</code> 检查战壕类型、距离和乘员状态，其中距离上限为 256 leptons。<code>0x443414</code> 钩子接收已经计算出的进入动作，不能单凭该处判断混合选择与修饰键行为。</p>
-<p><strong>VERA 旧记录：</strong></p>
-<p>VERA 已支持基本转移；建筑与移动单位混选时不能转移，
-对友军战壕使用 <code>Ctrl+Alt</code> 也不会执行转移。
-见<a href="https://ares-developers.github.io/Ares-docs/new/buildings/urbancombattrenches.html#traversing-trenches">官方战壕说明</a>
-及<a href="../ares-building-hooks.md">现有操作限制</a>。</p>
-</details>
-<p><a href="#ares-index-partially-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
 <p><a id="ares-entry-not-supported-002"></a></p>
 <h3 id="buildingtype-45" class="entry-heading kind-partial"><span class="status-label kind-partial">部分实现</span> <code>[BuildingType]</code>：间谍雷达共享</h3>
 <p><strong><code>[BuildingType]►SpyEffect.RevealRadar=</code>、<code>SpyEffect.KeepRadar=</code></strong></p>
@@ -16961,29 +16984,6 @@ VERA 直接使用指定色盘的颜色，
 <p>VERA 尚不会生成隐形场，因此范围内的普通单位不会因发生器而隐形，<code>CloakHeight</code> 也不会产生预期效果。<code>CloakGenerator=yes</code> 会影响 AI 的普通陆地建筑选址，也可作为建筑范围圈的半径来源。启用 Ares 后，单位自身的隐形能力不受离地高度限制。
 见<a href="https://ares-developers.github.io/Ares-docs/new/cloak/cloakheight.html">官方隐形高度说明</a>
 及<a href="../../src/sim/world/techno_ai_cloak.rs">隐形判断</a>、<a href="../../src/sim/ai_base_site.rs">AI 选址</a>、<a href="../../src/rules/object_type/queries.rs">范围圈半径</a>。</p>
-</details>
-<p><a href="#ares-index-partially-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
-<p><a id="ares-entry-not-supported-029"></a></p>
-<h3 id="infantrytype-5" class="entry-heading kind-partial"><span class="status-label kind-partial">部分实现</span> <code>[InfantryType]</code>：对自身的区域警戒</h3>
-<p><strong><code>[InfantryType]►NoSelfGuardArea=</code></strong></p>
-<p class="dll-evidence" data-dll-kind="verified" data-audit-version="2.5"><strong>Ares 3.0p1 DLL 指令</strong> <code>0x1003FC8E</code> 读 NoSelfGuardArea 存入 +<code>0x4C8</code>。<code>0x51E748</code>→<code>0x1004A370</code> 在该位非零时跳至 <code>0x51E7A6</code>，跳过自身的区域警戒指针。启用方向是 yes。</p>
-<p><strong>VERA现状</strong> 规则读并保留该字段，但生产步兵自点击判断没有消费它，鼠标仍按原动作选择。</p>
-<p><strong>核对范围</strong> 字段未接入步兵自身的动作和光标。</p>
-<p>对应源码 <a href="../../src/rules/ares_techno_type.rs" title="src/rules/ares_techno_type.rs">ares_techno_type.rs 第 1120 行</a> · <a href="../../src/app/input/context_order/self_click.rs" title="src/app/input/context_order/self_click.rs">self_click.rs 第 396 行</a></p>
-<details class="prior-description"><summary>V2.0 旧记录</summary>
-<p><strong><code>[InfantryType]►NoSelfGuardArea=</code></strong>（布尔值；默认 <code>no</code>）</p>
-<details class="dll-evidence" data-prior-evidence><summary>Ares DLL 发现读取线索，行为待核</summary>
-<p>列出键文本的引用及后续通往读取器的短调用链。实际读取的节、默认值和生效条件待核。</p>
-<p><code>NoSelfGuardArea</code> 键址引用 <code>0x1003FC8E</code>，读取调用 <code>0x1003FC9F</code>，通向原版读取器 <code>0x00528A10</code>。</p>
-</details>
-
-<p><strong>旧版对照：</strong></p>
-<p>中文版说明书称，可取消鼠标指向治疗型步兵自身时的区域警戒指针；英文说明书称，设置 <code>NoSelfGuardArea=no</code> 时，该指针不再优先显示，其他鼠标动作可以生效。</p>
-
-<p><strong>VERA 旧记录：</strong></p>
-<p>VERA 的治疗步兵点击自身不会触发区域警戒；此键无论设为 <code>yes</code> 还是 <code>no</code>，都不会切换自身指针。
-见<a href="https://ares-developers.github.io/Ares-docs/new/manual.html#no-guard-area-on-self">官方手动控制说明</a>
-及<a href="../../src/rules/ares_techno_type.rs">读取器</a>。</p>
 </details>
 <p><a href="#ares-index-partially-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
 <p><a id="ares-not-supported"></a></p>

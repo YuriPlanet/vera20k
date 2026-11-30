@@ -9,7 +9,8 @@ use super::{
     finish_order, friendly_bomb_ivans, garrison_entry_orders, infantry_arm_attacks_with,
     infantry_c4_action_with, infiltrator_capture_orders, locked_move_cells, lone_self_foot_release,
     move_click_command, object_action_answers_friendly, object_attack_click_command_with,
-    object_click_release, object_key_action_with, object_key_target, projected_order_selection,
+    object_click_release, object_guard_order, object_key_action_with, object_key_target, projected_order_selection,
+    infantry_self_guard_area,
     push_move_flash, resolve_order_modifiers, selection_can_attack_move, self_answers_no_deploy,
     self_click_command, self_detonates, terrain_forced, unit_repair_branch_orders,
     vehicle_capture_action,
@@ -291,13 +292,25 @@ pub(crate) fn try_queue_context_order(
                 selected_units.push(sid);
             }
         }
+        // Building What_Action 0x44725F returns trench Enter ahead of the
+        // keyboard rungs. 0x4AE829..0x4AE85A asks each selected receiver.
+        let trench_release = hover.as_ref()
+            .filter(|target| target.kind != HoverTargetKind::HiddenEnemy)
+            .and_then(|target| {
+                let best = cursor_owner(sim, &resources.rules, &current_objects, target.stable_id)?;
+                Some(super::building::ares_trench_enter_with(
+                    sim, &control, &resources.rules, best, target.stable_id,
+                ))
+            })
+            .unwrap_or(false);
+        consumed_attack_action |= trench_release;
         // Techno700082 -> Action8 precedes Infantry/Unit class actions.
         // Let the selection consumer handle Shift over a visible object;
         // bare ground still reaches its immediate Move. Berserk-only groups
         // keep their native base-action-zero route below.
         let shift_key_action = hover_object
             .and_then(|object| object_key_target(object, hover.as_ref()))
-            .filter(|_| modifier == OrderModifier::Shift && !selected_ids.is_empty())
+            .filter(|_| !trench_release && modifier == OrderModifier::Shift && !selected_ids.is_empty())
             .and_then(|(object, target)| {
                 let owner = cursor_owner(sim, &resources.rules, &current_objects, object)?;
                 // The class's P1 Deactivated What_Action prefix wins before
@@ -505,6 +518,17 @@ pub(crate) fn try_queue_context_order(
                 selected_units.retain(|id| !engineers.contains(id));
                 selected_ids.retain(|id| !engineers.contains(id));
                 if friendly || selected_units.is_empty() {
+                    queued.extend(selected_ids.iter().copied().filter_map(|id| {
+                        if !super::building::ares_trench_enter_with(
+                            sim, &control, &resources.rules, id, target.stable_id,
+                        ) {
+                            return None;
+                        }
+                        let record = sim.encode_ares_trench_redirect_record(id, target.stable_id)?;
+                        Some(CommandEnvelope::new(
+                            owner_id, execute_tick, Command::SynchronizedRecord { record },
+                        ))
+                    }));
                     return finish_order(state, queued, speaker_id, rally_announce, None);
                 }
             }
@@ -931,6 +955,24 @@ pub(crate) fn try_queue_context_order(
                     HoverTargetKind::FriendlyUnit | HoverTargetKind::FriendlyStructure
                 )
             });
+            // 5353D0 chooses the action owner; the dispatch below then
+            // recomputes each member's answer, including the self guard.
+            let self_guard_owner = modifier != OrderModifier::Shift
+                && hover.as_ref().is_some_and(|target| {
+                    selected_ids.contains(&target.stable_id)
+                        && infantry_self_guard_area(
+                            sim, &resources.rules, target.stable_id, target.stable_id,
+                        )
+                        && cursor_owner(sim, &resources.rules, &current_objects, target.stable_id)
+                            == Some(target.stable_id)
+                });
+            if self_guard_owner && let [actor] = current_objects.as_ref() {
+                if let Some(command) = object_guard_order(sim, &control, &resources.rules, *actor, *actor) {
+                    queued.push(CommandEnvelope::new(owner_id, execute_tick, command));
+                    return finish_order(state, queued, speaker_id, rally_announce, None);
+                }
+                return true;
+            }
             if let Some(target) = hover.as_ref()
                 && self_detonates(sim, &resources.rules, &current_objects, target.stable_id)
                 && let Some(record) = sim.encode_detonate_record(target.stable_id)
@@ -1120,7 +1162,8 @@ pub(crate) fn try_queue_context_order(
             let attack_target = hover
                 .as_ref()
                 .filter(|target| {
-                    !force_move
+                    self_guard_owner
+                    || (!force_move
                         && (force_fire
                             || (select_friendly_clicks
                                 && friendly_unit_action
@@ -1137,7 +1180,7 @@ pub(crate) fn try_queue_context_order(
                             && key_modifier != OrderModifier::Shift
                             && force_move_object.is_none()
                             && target.kind != HoverTargetKind::HiddenEnemy
-                            && owner_key_refused(target.stable_id))
+                            && owner_key_refused(target.stable_id)))
                 })
                 .map(|target| target.stable_id);
             // Foot4DDDE0's hidden-cell wrapper rewrites a nonzero action
