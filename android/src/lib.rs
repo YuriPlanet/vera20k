@@ -23,6 +23,8 @@ use jni::objects::{JObject, JString};
 use jni::sys::jstring;
 use winit::platform::android::EventLoopBuilderExtAndroid;
 
+mod touch_hud;
+
 /// Run `f` with the activity this process belongs to.
 ///
 /// The picks go through `ndk_context`'s raw pointers rather than
@@ -728,6 +730,10 @@ fn android_main(app: AndroidApp) {
     };
 
     let _ = POINTER_WAKE.set(event_loop.create_proxy());
+
+    if !touch_hud::install() {
+        log::warn!("Android touch HUD could not attach; keeping the standard layout");
+    }
 
     // Android has no retail command line: the launcher starts an ordinary
     // interactive game. `-SPAWN`, replay and capture launches are desktop

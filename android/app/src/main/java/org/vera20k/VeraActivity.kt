@@ -459,21 +459,48 @@ class VeraActivity : GameActivity() {
 
     override fun onResume() {
         super.onResume()
+        touchHudForeground = true
+        touchHud?.setForeground(true)
         stylusInput.register()
     }
 
     override fun onPause() {
+        touchHudForeground = false
+        touchHud?.setForeground(false)
         stylusInput.pause()
         super.onPause()
     }
 
     override fun dispatchTouchEvent(event: MotionEvent?): Boolean {
         if (event != null && stylusInput.isHardwarePointer(event)) {
+            if (touchHud?.ownsHardwarePress(event) == true) return super.dispatchTouchEvent(event)
             stylusInput.forward(event)
             return true
         }
         return super.dispatchTouchEvent(event)
     }
+
+    private var touchHudForeground = false
+    private var touchHud: TouchHud? = null
+
+    /** Called by the game thread after it registers the HUD's JNI methods. */
+    fun installTouchHud() = runOnUiThread {
+        if (isDestroyed || touchHud != null) return@runOnUiThread
+        val hud = TouchHud(this, ::nativeHudState, ::nativeHudCommand, ::nativeHudPicture)
+        val content = findViewById<android.view.ViewGroup>(android.R.id.content)
+        // Give the whole touch stream to its initial target. A second finger
+        // over a HUD button must still reach the battlefield during a pinch.
+        content.isMotionEventSplittingEnabled = false
+        window.addContentView(hud, android.widget.FrameLayout.LayoutParams(-1, -1))
+        touchHud = hud
+        nativeHudReady()
+        hud.setForeground(touchHudForeground)
+    }
+
+    private external fun nativeHudReady()
+    private external fun nativeHudState(): String?
+    private external fun nativeHudCommand(json: String)
+    private external fun nativeHudPicture(id: String): IntArray?
 
     override fun dispatchGenericMotionEvent(event: MotionEvent?): Boolean {
         if (event != null && stylusInput.isHardwarePointer(event)) {

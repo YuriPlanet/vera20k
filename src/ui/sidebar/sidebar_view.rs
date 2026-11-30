@@ -389,8 +389,11 @@ fn strip_entries<'a>(
 /// every entry itself (the browser's touch HUD). Rects are unplaced; the
 /// caller writes their drawn state (`SidebarModel::apply_cameo_draw_state`).
 #[cfg_attr(
-    not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
-    expect(dead_code, reason = "only the browser touch HUD lists whole strips")
+    not(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    )),
+    expect(dead_code, reason = "only the touch HUD lists whole strips")
 )]
 pub(crate) fn strip_items(
     tab: SidebarTab,

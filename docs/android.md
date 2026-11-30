@@ -354,8 +354,9 @@ touchpad translation.
 
 ## Touch chat
 
-The in-match chat opens with a long press on the message lane (the touch mapper's
-own right click) and sends with a tap on the lane. Text itself comes from the
+In a match, tap **Chat** in the touch HUD, type a line, and tap **Send**. With
+the standard HUD, a long press on the message lane opens its edit and a tap on
+the lane sends. The standard edit comes from the
 platform input method through `util::android_ime`: winit 0.30's Android backend
 delivers no `WindowEvent::Ime`, so the bridge reads the platform's text state each
 frame, seeds it from the focused edit and hands its changes to that screen's own
@@ -385,6 +386,25 @@ controller), because the pages give their edits the focus when they open: withou
 the tap, entering the LAN lobby, the setup room or Choose Map would put the
 keyboard over the page. The WOL lobby and the save-name prompts ask for it without
 a tap.
+
+## In-match touch HUD
+
+Android shows the touch controls when the battlefield opens. The touch layout
+uses the full window, with the radar floating in the corner. Tap **Build** to
+open or close the production drawer. Tap a card to queue it, or hold it to
+pause or cancel as you would with a right click. When a building or superweapon
+is ready, tap the desired spot and then **Confirm**.
+
+Drag one finger across the battlefield to box-select, double-tap one of your
+units to select the visible units of its type, or hold a unit to inspect it.
+Drag two fingers to move the map and pinch to zoom. The stick in the lower
+left also moves the camera without changing the selection. Open **Teams**:
+hold a team number to assign the current selection, then tap to recall it.
+
+**Orders** offers attack move, force fire and the other keyboard orders;
+hold attack move or force fire to leave it armed. Tap **Base** or **Alert**
+to centre the map. The touch controls step aside for the in-game menu, and
+mouse and stylus still keep their existing battlefield input.
 
 The bridge holds the input method's composing range back from those commits and
 draws it in the IME colour, so a pinyin run only reaches the game once it is

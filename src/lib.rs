@@ -80,6 +80,12 @@ use vera20k_core::test_fixture;
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
 pub mod web;
 
+#[cfg(any(
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub mod touch_hud;
+
 // Browser protocol tests run on the host without linking JavaScript APIs.
 #[cfg(all(feature = "wasm", any(test, all(target_arch = "wasm32", target_os = "unknown"))))]
 #[path = "web/lifecycle.rs"]

@@ -1889,6 +1889,12 @@ pub(crate) fn wheel_zoom(input: &mut MatchInputState, lines: f32) {
     ease_zoom_around(input, anchor, target);
 }
 
+/// Android's touch HUD uses the same limits and anchoring as wheel zoom.
+#[cfg(target_os = "android")]
+pub(crate) fn pinch_zoom(input: &mut MatchInputState, factor: f32) {
+    wheel_zoom(input, factor.log2() * NOTCHES_PER_DOUBLING);
+}
+
 /// Restore the stock tactical scale when the player turns wheel zoom off.
 pub(crate) fn reset_view_distance(
     platform: &PlatformState,

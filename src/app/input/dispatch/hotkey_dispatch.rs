@@ -1389,7 +1389,10 @@ pub(crate) fn dispatch_command_bar(
 
 /// The browser touch HUD's buttons (`app::mobile_hud`) take the keys' own
 /// endpoints, so a button does exactly what its key does.
-#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+#[cfg(any(
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
 pub(crate) fn dispatch_hud_hotkey(state: &mut AppState, command: HotkeyCommand) {
     if crate::app::input::campaign_input::is_locked(&state.match_state) {
         return;
@@ -1409,7 +1412,10 @@ pub(crate) fn dispatch_hud_hotkey(state: &mut AppState, command: HotkeyCommand) 
 
 /// The browser touch HUD's double tap on a unit: the TypeSelect key's tap,
 /// every object of the selected types on the screen.
-#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+#[cfg(any(
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
 pub(crate) fn dispatch_hud_type_select(state: &mut AppState) {
     execute_type_select_tap(
         &state.platform,

@@ -107,7 +107,10 @@ pub(crate) fn rebuild(
     let mut layouts =
         MatchLayoutFile::from_layers(presentation.mod_layout_ini.as_ref(), player.as_ref());
     // The browser's touch HUD plays under its own layout (`app::mobile_hud`).
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    #[cfg(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
     if let Some(hud) = crate::app::mobile_hud::layout(platform) {
         layouts = hud;
     }
