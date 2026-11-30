@@ -335,10 +335,10 @@ pub fn foot_can_be_sold(
 /// Aircraft whose coordinate's cell holds any Building (Map `0x00565730`,
 /// `CellClass::Cell_Building 0x0047C520`) and asks neither type, so a SELL
 /// that skipped the cursor (a replayed or synchronized record, a delegated
-/// FullControl command) could sell an `Unsellable` unit, or a harvester or
-/// aircraft on a building that sells no units. The receiver does not ask the
-/// radio contact and the distance to the dock again: they can change between
-/// the click and the event.
+/// FullControl command) could sell an `Unsellable` unit (retail `SMIN`, the
+/// Slave Miner), or a harvester or aircraft on a building that sells no
+/// units. The receiver does not ask the radio contact and the distance to
+/// the dock again: they can change between the click and the event.
 pub fn player_unit_sale_type_admits(
     entities: &EntityStore,
     interner: &StringInterner,
