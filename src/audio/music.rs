@@ -142,7 +142,7 @@ impl Source for MusicStream {
 }
 
 pub struct MusicPlayer {
-    /// rodio mixer device sink â€” must be kept alive or all audio stops.
+    /// rodio mixer device sink — must be kept alive or all audio stops.
     _device: MusicOutput,
     /// Set by the stream's error callback when the device goes away.
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
