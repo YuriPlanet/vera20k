@@ -2,17 +2,20 @@
 //! Source: installed Ares payout10043230..10043395 and display10044490.
 //! HouseTracking and Economy retain ownership of counts and money.
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::superweapon::SuperWeapons;
+use crate::sim::vision::FogState;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::SimSoundEvent;
+use crate::sim::world::client_world;
 use crate::{
     map::entities::EntityCategory,
     rules::ruleset::RuleSet,
     sim::{
-        combat::veterancy::VeterancyRank,
-        entity_store::EntityStore,
-        house_diplomacy::HouseAlliances,
-        houses::Houses,
-        intern::StringInterner,
-        projectile::ProjectileCoord,
-        world::{FrameEffects, Simulation},
+        combat::veterancy::VeterancyRank, entity_store::EntityStore,
+        house_diplomacy::HouseAlliances, houses::Houses, intern::StringInterner,
+        projectile::ProjectileCoord, world::FrameEffects,
     },
     util::native_x87::{MaskedX87Chop53 as X87, NativeF64Bits},
 };
@@ -67,61 +70,70 @@ impl BountyDisplayState {
     }
 }
 
-impl Simulation {
-    /// Ares TechnoExt::DisplayCredits10044490. ChangeOwner7014D5 and
-    /// Remove6F6AC9 force the same owner; Update1004B658 observes its deadline.
-    pub(crate) fn flush_bounty_display(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-        force: bool,
-    ) {
-        let frame = self.session.binary_frame() as i32;
-        let Some(actor) = self.substrate.entities.get_mut(id) else {
+/// Ares TechnoExt::DisplayCredits10044490. ChangeOwner7014D5 and
+/// Remove6F6AC9 force the same owner; Update1004B658 observes its deadline.
+pub(crate) fn flush_bounty_display(
+    entities: &mut crate::sim::entity_store::EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &crate::sim::house_diplomacy::HouseAlliances,
+    sounds: &FrameChannel<SimSoundEvent>,
+    houses: &crate::sim::houses::Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    super_weapons: &SuperWeapons,
+    id: u64,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+    force: bool,
+) {
+    let frame = session.binary_frame() as i32;
+    let Some(actor) = entities.get_mut(id) else {
+        return;
+    };
+    let Some(amount) = actor.seldom.ares.bounty_display.take_ready(
+        frame,
+        force,
+        rules.bounty_rules().display_delay(),
+    ) else {
+        return;
+    };
+    let actor = entities.get(id).expect("borrowed actor exists");
+    //10044531/10044568: virtual+48 is the foundation centre for a
+    // building; its lift is the shared native Height*104 dimension.
+    let coord = crate::sim::movement::ground_pose::object_get_coords(actor, terrain);
+    let lift = if actor.category() == EntityCategory::Structure {
+        let Some(object) = interner.object_type(actor.type_ref(), rules) else {
             return;
         };
-        let Some(amount) = actor.seldom.ares.bounty_display.take_ready(
-            frame,
-            force,
-            rules.bounty_rules().display_delay(),
-        ) else {
-            return;
-        };
-        let actor = self
-            .substrate
-            .entities
-            .get(id)
-            .expect("borrowed actor exists");
-        //10044531/10044568: virtual+48 is the foundation centre for a
-        // building; its lift is the shared native Height*104 dimension.
-        let coord = crate::sim::movement::ground_pose::object_get_coords(
-            actor,
-            self.resolved_terrain.as_ref(),
-        );
-        let lift = if actor.category() == EntityCategory::Structure {
-            let Some(object) = self.interner.object_type(actor.type_ref(), rules) else {
-                return;
-            };
-            rules.building_dimensions(object)[2]
-        } else {
-            256
-        };
-        effects.emit_bounty_text(
-            self,
-            rules,
-            BountyText {
-                entity_id: id,
-                amount,
-                coord: ProjectileCoord {
-                    x: coord.x,
-                    y: coord.y,
-                    z: coord.z,
-                },
-                z_offset: lift,
+        rules.building_dimensions(object)[2]
+    } else {
+        256
+    };
+    effects.emit_bounty_text(
+        client_world(
+            session,
+            interner,
+            houses,
+            alliances,
+            fog,
+            terrain,
+            &*entities,
+            sounds,
+            super_weapons,
+        ),
+        rules,
+        BountyText {
+            entity_id: id,
+            amount,
+            coord: ProjectileCoord {
+                x: coord.x,
+                y: coord.y,
+                z: coord.z,
             },
-        );
-    }
+            z_offset: lift,
+        },
+    );
 }
 
 /// Caller has already run the concrete/base Tag prefixes and DontScore gate.
@@ -228,7 +240,7 @@ mod tests {
         sim::{
             combat::{KillCallback, KillSource},
             house_state::HouseState,
-            world::{ClientWorld, UninitContext},
+            world::{ClientWorld, Simulation, UninitContext},
         },
     };
     use std::cell::RefCell;
@@ -334,7 +346,21 @@ mod tests {
                 .push((text, sim.entities().get(text.entity_id).unwrap().owner()));
         };
         let mut effects = FrameEffects::empty().with_bounty_text(&mut observe);
-        sim.flush_bounty_display(hunter, &rules, &mut effects, false);
+        flush_bounty_display(
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.sound_events,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.super_weapons,
+            hunter,
+            &rules,
+            &mut effects,
+            false,
+        );
         assert_eq!(events.borrow()[0].0.amount, 30);
         sim.session.set_binary_frame_for_test(1);
         sim.substrate
@@ -344,7 +370,21 @@ mod tests {
             .veterancy
             .set_elite();
         record(&mut sim, victim, source);
-        sim.flush_bounty_display(hunter, &rules, &mut effects, false);
+        flush_bounty_display(
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.sound_events,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.super_weapons,
+            hunter,
+            &rules,
+            &mut effects,
+            false,
+        );
         assert_eq!(events.borrow().len(), 1, "delay retains a later kill's sum");
         record(&mut sim, penalty, KillSource::House(Some(owner)));
         sim.substrate
@@ -402,7 +442,21 @@ mod tests {
             "ownership still changes gameplay state"
         );
         let before = sim.state_hash();
-        sim.flush_bounty_display(hunter, &rules, &mut effects, true);
+        flush_bounty_display(
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.sound_events,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.super_weapons,
+            hunter,
+            &rules,
+            &mut effects,
+            true,
+        );
         assert_eq!(events.borrow().len(), 2, "consumed sum never repeats");
         assert_eq!(
             sim.state_hash(),

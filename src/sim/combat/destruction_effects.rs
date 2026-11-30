@@ -1016,7 +1016,7 @@ impl Simulation {
                 coordinate: location,
                 flags: 0,
             });
-            effects.flush_sound(self, rules);
+            effects.flush_sound(|| self.client_world(), rules);
         }
 
         // 7. `0x0044177E..0x004418E7`.

@@ -176,7 +176,7 @@ fn retail_hospital_heal_sound_is_delivered_before_the_patient_leaves_cargo() {
     // First tick repairs one point without completing; the next completes.
     for (health, cues, cargo) in [(strength - 1, 0, 1), (strength, 1, 0)] {
         repair(&mut sim, &mut heard);
-        FrameEffects::for_sound(&mut heard).flush_sound(&sim, &rules);
+        FrameEffects::for_sound(&mut heard).flush_sound(|| sim.client_world(), &rules);
         let building = sim.entities().get(hospital).unwrap();
         assert_eq!(
             sim.entities().get(patient).unwrap().health.current(),

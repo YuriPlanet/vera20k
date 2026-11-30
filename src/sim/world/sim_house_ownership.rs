@@ -27,6 +27,7 @@ use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::ares_veterancy::update_ares_academy_membership;
 #[cfg(feature = "phobos")]
 use crate::sim::attach_effect::phobos_attach_effects_on_owner_change;
+use crate::sim::bounty::flush_bounty_display;
 use crate::sim::cell_neighbors::foot_neighbors_after_owner_change;
 #[cfg(feature = "debug-tools")]
 use crate::sim::cheats::debug_flags_for;
@@ -433,7 +434,7 @@ impl Simulation {
         // calls SetAvailable656DF0 here, before this House's defeat gate.
         if radar_assessed && self.session.current_house() == Some(owner) {
             effects.set_tactical_radar_available(
-                self,
+                self.client_world(),
                 rules,
                 power_system::has_active_radar(self.power_states.as_map(), owner),
             );
@@ -926,7 +927,21 @@ impl Simulation {
                 &mut self.power_states,
                 stable_id,
             );
-            self.flush_bounty_display(stable_id, rules, effects, true);
+            flush_bounty_display(
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &self.house_alliances,
+                &self.sound_events,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                &self.super_weapons,
+                stable_id,
+                rules,
+                effects,
+                true,
+            );
         }
         // Original7014DB/7014E9 dispatch the class target and destination
         // setters, then70151A clears Archive and70156E queues Guard. All run

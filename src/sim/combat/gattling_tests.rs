@@ -174,9 +174,8 @@ fn original_stage_histories() {
                         i32_of(&call["arg"]),
                         None,
                         |weapon| ty.report(weapon, elite).map(|items| items.len() as i32),
-                        &mut (),
-                        |_| reached_stops += 1,
-                        |_| {
+                        || reached_stops += 1,
+                        || {
                             let draw = rng.next_u32();
                             draws.push(i64::from(draw));
                             draw
@@ -276,9 +275,8 @@ fn original_fault_inputs_play_nothing() {
             1,
             None,
             |weapon| ty.report(weapon, false).map(|items| items.len() as i32),
-            &mut (),
-            |_| {},
-            |_| panic!("no draw without a WeaponType"),
+            || {},
+            || panic!("no draw without a WeaponType"),
         );
         assert!(effects.report.is_none());
         assert!(!state.report_latch());
@@ -326,7 +324,7 @@ fn unit_fire_rules(is_gattling: bool, slot0: bool) -> crate::rules::ruleset::Rul
 }
 
 /// Every representable row of the original `0x00736DF0`, through
-/// `Simulation::unit_fire_update_tail`: which call ran (charge, decay, or
+/// `crate::sim::combat::gattling::unit_fire_update_tail`: which call ran (charge, decay, or
 /// neither), the stage, value, latch and `+0x148` afterwards, the `g_MainRng`
 /// draw and the loop it started.
 ///
@@ -841,9 +839,8 @@ fn ares_cycle_hook_tests_the_charged_value_and_restarts_a_cyclic_type() {
             1,
             ares_cycle,
             |_| Some(0),
-            &mut (),
-            |_| stops += 1,
-            |_| 0,
+            || stops += 1,
+            || 0,
         );
         let stage_up = effects.stage_up;
         (

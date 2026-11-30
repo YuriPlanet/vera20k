@@ -39,6 +39,9 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::light_sources::publish_cell_lighting_levels;
 use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::particles::spawn::maintain_damage_smoke_after_receive;
+use crate::sim::superweapon::SuperWeapons;
+use crate::sim::vision::FogState;
+use crate::sim::world::client_world;
 use crate::sim::world::damage_consequences::commit_work_pending;
 use crate::sim::world::sim_house_ownership::owner_is_human;
 use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
@@ -286,8 +289,22 @@ impl Simulation {
         }
         // A visit that holds no target emits nothing, so its transaction would
         // commit nothing: it ends here (VERA-only, results unchanged).
-        if crate::sim::combat::world_fire::visit_without_target(self, &visit, rules, frame_effects)
-        {
+        if crate::sim::combat::world_fire::visit_without_target(
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &mut self.main_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.sound_events,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            &self.super_weapons,
+            &visit,
+            rules,
+            frame_effects,
+        ) {
             return self.commit_no_fire(rules, frame_effects);
         }
         let mut run =
@@ -1225,41 +1242,79 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) {
-        self.submit_under_attack_warning(event, rules, effects);
-        self.raise_house_attacked_tags(event.owner, rules, Some(rules.overlay_registry()), effects);
-    }
-
-    /// Unit73851D/738530 and Temporal71B04C/71B05F submit radar/EVA before
-    /// returning to their caller. House4F93E0 reaches the same boundary before
-    /// its Tags. A later AoE receiver must not overtake this warning.
-    pub(crate) fn submit_under_attack_warning(
-        &mut self,
-        event: crate::sim::combat::UnderAttackEvent,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        Self::dispatch_under_attack_events(
+        submit_under_attack_warning(
+            &self.substrate.entities,
             &self.interner,
             &self.session,
+            &self.fog,
             &self.house_alliances,
             &mut self.sound_events,
             &self.houses,
-            &[event],
+            self.resolved_terrain.as_ref(),
+            &self.super_weapons,
+            event,
+            rules,
+            effects,
+        );
+        self.raise_house_attacked_tags(event.owner, rules, Some(rules.overlay_registry()), effects);
+    }
+}
+
+/// Unit73851D/738530 and Temporal71B04C/71B05F submit radar/EVA before
+/// returning to their caller. House4F93E0 reaches the same boundary before
+/// its Tags. A later AoE receiver must not overtake this warning.
+pub(crate) fn submit_under_attack_warning(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut crate::sim::world::FrameChannel<crate::sim::world::SimSoundEvent>,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    super_weapons: &SuperWeapons,
+    event: crate::sim::combat::UnderAttackEvent,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) {
+    crate::sim::world::Simulation::dispatch_under_attack_events(
+        interner,
+        session,
+        alliances,
+        &mut *sounds,
+        houses,
+        &[event],
+        rules,
+    );
+    // Unit7384D8 and Temporal71B009 compare Owner with PlayerPtr before
+    // entering their radar/EVA block. Keep all-owner producer facts for
+    // replay, but only the reached local Unit call consumes this prefix.
+    // HouseNotify can also warn a local ally of a nonlocal building.
+    let building_warning = matches!(
+        event.line,
+        crate::sim::combat::UnderAttackLine::House { .. }
+    );
+    if building_warning || session.current_house() == Some(event.owner) {
+        effects.flush_sound(
+            || {
+                client_world(
+                    session,
+                    interner,
+                    houses,
+                    alliances,
+                    fog,
+                    terrain,
+                    entities,
+                    &*sounds,
+                    super_weapons,
+                )
+            },
             rules,
         );
-        // Unit7384D8 and Temporal71B009 compare Owner with PlayerPtr before
-        // entering their radar/EVA block. Keep all-owner producer facts for
-        // replay, but only the reached local Unit call consumes this prefix.
-        // HouseNotify can also warn a local ally of a nonlocal building.
-        let building_warning = matches!(
-            event.line,
-            crate::sim::combat::UnderAttackLine::House { .. }
-        );
-        if building_warning || self.session.current_house() == Some(event.owner) {
-            effects.flush_sound(self, rules);
-        }
     }
+}
 
+impl Simulation {
     /// `HouseClass::NotifyUnderAttack @ 0x004F93E0` for a building warning,
     /// plus the ore-miner pings ([`crate::sim::combat::UnderAttackLine`]).
     ///

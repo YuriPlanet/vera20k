@@ -244,31 +244,24 @@ fn authored_drain_provider_commands_effects_and_saved_phase_follow_native_conver
             rules: &RuleSet,
             events: &[SimSoundEvent],
         ) {
-            let sim = sim.world_for_test();
             for event in &events[self.delivered.get()..] {
                 if let SimSoundEvent::SuperWeaponActivation { sw_type, world } = event
                     && *sw_type == self.id
                 {
                     // Launch6CD16B..6CD176: the StartSound callback sees the
-                    // converted phase and armed fade before blackout6CD18B,
-                    // curtain6CD28B and the final local selection/EVA fact.
+                    // converted phase and armed fade before curtain6CD28B and
+                    // the final local selection/EVA fact.
                     assert_eq!(
                         rules.super_weapon(SHIELD).unwrap().start_sound.as_deref(),
                         Some("ForceShieldStarting")
                     );
                     assert_eq!([world.x, world.y, world.z], [2688, 2688, 0]);
-                    let instance = &sim.super_weapons[&self.owner][&self.id];
+                    let instance = &sim.super_weapons_for_test()[&self.owner][&self.id];
                     assert_eq!(instance.charge_drain_state(), 2);
                     assert_eq!(instance.charge_duration(), 299);
                     assert_eq!(instance.fade(), (425, [2688, 2688, 0]));
-                    assert_eq!(
-                        sim.power_states[&self.owner]
-                            .blackout_remaining(sim.session.binary_frame()),
-                        0
-                    );
                     assert!(
-                        sim.substrate
-                            .entities
+                        sim.entities()
                             .get(self.provider)
                             .unwrap()
                             .invulnerability

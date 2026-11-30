@@ -898,7 +898,7 @@ fn retail_area_damage_delivers_miner_warning_before_neighboring_base_warning() {
         (source, Some(source_owner), warhead_id),
         &mut effects,
     );
-    effects.flush_sound(&sim, &rules);
+    effects.flush_sound(|| sim.client_world(), &rules);
     let after_building = sim.entities().get(building).unwrap().health.current();
     assert!(0 < after_building && after_building < before_building);
     assert_eq!(

@@ -1538,7 +1538,7 @@ const MAX_PASS_OWNERS: usize = 24;
 /// data what it wants done to what it does not own, and that owner applies it
 /// afterwards), callback given its owners or pin narrowed takes functions off
 /// this count, which only falls.
-const KNOT_COUNT: usize = 1_181;
+const KNOT_COUNT: usize = 1_151;
 
 /// A function in the production sim sources that takes the world: `&self` or
 /// `&mut self` of `Simulation`, a `Simulation` parameter, or a method of a
@@ -2223,23 +2223,7 @@ impl OwnerSet {
 fn object_pass_functions_take_the_owners_they_use() {
     // Functions that hand the world whole to code the scan cannot follow,
     // each with why that code needs the world.
-    const WHOLE: &[(&str, &str)] = &[
-        (
-            "sim/world/frame_effects.rs:ClientWorld",
-            "a client boundary runs inside the native call it plays (the sound at 7509E0, \
-             70DF74 and 6CD16B, the bounty text): the order tests read the whole world there \
-             (`world_for_test`)",
-        ),
-        (
-            "sim/world/frame_effects.rs:Simulation::client_world",
-            "lends the world to the client boundaries' read-only view ([`ClientWorld`])",
-        ),
-        (
-            "sim/combat/gattling.rs:Simulation::gattling_increase",
-            "the stage loop hands the world to its stop callback, which plays the loop's stop \
-             sound at 70DF74 through the client boundary, and to its Main draw",
-        ),
-    ];
+    const WHOLE: &[(&str, &str)] = &[];
     // Functions that hand the world to code the scan cannot follow, where that
     // code and theirs read more than MAX_PASS_OWNERS owners between them: the
     // re-entrant core's reason, so they and their callers count in KNOT_COUNT.

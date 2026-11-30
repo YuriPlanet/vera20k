@@ -88,6 +88,7 @@ use crate::sim::world::emit_debris_voxel;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::gated::ReceiverFixture;
 use crate::sim::world::house_is_human_player;
+use crate::sim::world::submit_under_attack_warning;
 pub(crate) use receiver_death::handle_death;
 #[cfg(feature = "phobos")]
 pub(crate) use receiver_radiation::apply_building_radiation;
@@ -1755,7 +1756,7 @@ fn commit_entity(
                         //executed coordinate_attempts retain args[0].
                         flags: 0,
                     });
-                    run.effects().flush_sound(world, rules);
+                    run.effects().flush_sound(|| world.client_world(), rules);
                 }
             }
         }
@@ -2146,7 +2147,7 @@ fn commit_entity(
                     //4426E1 PUSH0 before750E20 at442706 (same executed owner).
                     flags: 0,
                 });
-                run.effects().flush_sound(world, rules);
+                run.effects().flush_sound(|| world.client_world(), rules);
             }
             if let Some(foundation) = building_foundation.as_ref() {
                 building_hit_fire::spawn(
@@ -2360,7 +2361,20 @@ fn commit_entity(
                     own_alert: true,
                     line: crate::sim::combat::UnderAttackLine::OreMiner,
                 };
-                world.submit_under_attack_warning(event, rules, run.effects());
+                submit_under_attack_warning(
+                    &world.substrate.entities,
+                    &world.interner,
+                    &world.session,
+                    &world.fog,
+                    &world.house_alliances,
+                    &mut world.sound_events,
+                    &world.houses,
+                    world.resolved_terrain.as_ref(),
+                    &world.super_weapons,
+                    event,
+                    rules,
+                    run.effects(),
+                );
             }
         }
         // UnitClass's computer-owner response after its ping
