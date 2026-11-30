@@ -336,6 +336,7 @@ impl Simulation {
                     context.effects(),
                 );
                 self.clear_building_damage_fire_slots(stable_id, context.rules());
+                self.refresh_wall_tower_neighbors(stable_id, true, context.rules());
             }
             HouseTracking::unregister_factory(&mut self.substrate, &mut self.houses, stable_id);
             // Building445D99 follows Recount and precedes Techno Limbo.

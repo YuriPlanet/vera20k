@@ -1918,27 +1918,26 @@ pub(crate) fn runtime_wall_cleanup_visit_at(
 }
 
 /// Runtime-hosted `CellClass::PostDestructionWallCleanup @ 0x00480630`
-/// for wall Mark and the two ends of a gate.
+/// for wall Mark and the ends of a gate or tower. The tower's removal
+/// rereads the returned Cell pointer after the nested cleanup.
 pub(crate) fn refresh_wall_neighborhood_with_host(
     grid: &mut OverlayGrid,
     registry: &OverlayTypeRegistry,
     mut resolved_terrain: Option<&mut ResolvedTerrainGrid>,
     anchor: (i32, i32),
     mut host: Option<&mut dyn WallDamageTransactionHost>,
-) {
+) -> Option<WallPointerTarget> {
     assert!(
         resolved_terrain.is_some(),
         "retained wall-neighbor authority requires resolved terrain for placement cleanup"
     );
-    let Some(receiver) = native_runtime_overlay_cell_lookup(
+    let receiver = native_runtime_overlay_cell_lookup(
         grid.width(),
         grid.height(),
         resolved_terrain.as_deref(),
         anchor.0,
         anchor.1,
-    ) else {
-        return;
-    };
+    )?;
     const CLEANUP_CROSS: [(i32, i32); 5] = [(0, -1), (1, 0), (0, 1), (-1, 0), (0, 0)];
     for (dx, dy) in CLEANUP_CROSS {
         let Some(target) = native_cleanup_visit_target(
@@ -2014,6 +2013,22 @@ pub(crate) fn refresh_wall_neighborhood_with_host(
             }
         }
     }
+    Some(receiver.into())
+}
+
+/// BuildingClass::Limbo445B3F reads the actual Cell retained by its
+/// adjacent lookup, after the cleanup has updated that Cell's state.
+pub(crate) fn is_pristine_wall_target(
+    grid: &OverlayGrid,
+    terrain: &ResolvedTerrainGrid,
+    registry: &OverlayTypeRegistry,
+    target: WallPointerTarget,
+) -> bool {
+    let (overlay, data) = native_runtime_overlay_target_state(grid, Some(terrain), target.into());
+    data < 0x10
+        && overlay
+            .and_then(|id| registry.flags(id))
+            .is_some_and(|flags| flags.wall)
 }
 
 /// Reproduce the fixed cleanup fan-out after direct destruction.

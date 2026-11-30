@@ -742,6 +742,7 @@ impl Simulation {
         {
             self.construct_natural_particle_system(stable_id, context.rules());
         }
+        self.refresh_wall_tower_neighbors(stable_id, false, context.rules());
         self.refresh_gate_wall_connections(stable_id, context.rules());
         // While Ares plays, BuildingClass_Put_DontSpawnSpotlight (1004EA10,
         // hook 0x441163) skips this: TechnoClass's Put hook built the light.

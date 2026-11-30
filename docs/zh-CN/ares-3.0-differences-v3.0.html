@@ -348,7 +348,7 @@
 <section class="category-card kind-supported" id="ares-index-already-supported" aria-labelledby="category-already-supported">
 <div class="category-card-heading">
 <h3 id="category-already-supported"><a href="#ares-already-supported">二、已支持或等效</a></h3>
-<span class="category-count">460 项 · 460 项已核</span>
+<span class="category-count">461 项 · 461 项已核</span>
 </div>
 <p>条目所述的游戏效果已可获得，也包括由 VERA 原生功能提供的等效效果。</p>
 <details class="category-directory"><summary>浏览已支持或等效条目</summary>
@@ -813,13 +813,14 @@
 <li><a class="entry-link kind-supported" href="#ares-entry-partially-supported-047"><code>artmd.ini [BuildingImage]</code>：建筑的气候图像</a></li>
 <li><a class="entry-link kind-supported" href="#ares-entry-partially-supported-083"><code>[General]</code>：观察者查看修理扳手</a></li>
 <li><a class="entry-link kind-supported" href="#ares-entry-not-supported-014"><code>[TechnoType]</code>：伪装类型的价格</a></li>
+<li><a class="entry-link kind-supported" href="#ares-entry-difference-173"><code>[OverlayType]</code>：围墙与闸门的连接</a></li>
 </ul>
 </details>
 </section>
 <section class="category-card kind-partial" id="ares-index-partially-supported" aria-labelledby="category-partially-supported">
 <div class="category-card-heading">
 <h3 id="category-partially-supported"><a href="#ares-partially-supported">三、部分实现</a></h3>
-<span class="category-count">36 项 · 36 项已核</span>
+<span class="category-count">35 项 · 35 项已核</span>
 </div>
 <p>已有能实际生效的部分，另有特定对象、条件、配置键或流程尚未接通。</p>
 <details class="category-directory"><summary>浏览部分实现条目</summary>
@@ -853,7 +854,6 @@
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-070"><code>[BuildingType]</code>：间谍查看生产和建筑信息</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-078"><code>[BuildingType]</code>：战壕通行</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-not-supported-006"><code>[InfantryType]</code>：自定义死亡动画与产生的步兵</a></li>
-<li><a class="entry-link kind-partial" href="#ares-entry-difference-173"><code>[OverlayType]</code>：围墙与闸门的连接</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-not-supported-002"><code>[BuildingType]</code>：间谍雷达共享</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-not-supported-003"><code>[Country]</code>：观察者素材</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-not-supported-011"><code>[BuildingType]</code> 与 <code>[General]</code>：隐形发生器</a></li>
@@ -1528,7 +1528,7 @@
 <li><code>[BuildingType]►</code><a class="entry-link kind-supported" href="#ares-entry-difference-172"><code>Gate=yes</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[BuildingType]：闸门覆盖自定义围墙）</li>
 <li><code>[OverlayType]►</code><a class="entry-link kind-supported" href="#ares-entry-difference-172"><code>Wall=yes</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[BuildingType]：闸门覆盖自定义围墙）</li>
 <li><code>[BuildingType]►</code><a class="entry-link kind-supported" href="#ares-entry-difference-172"><code>ToOverlay</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[BuildingType]：闸门覆盖自定义围墙）</li>
-<li><code>[OverlayType]►</code><a class="entry-link kind-partial" href="#ares-entry-difference-173"><code>Wall=yes</code></a>（<span class="status-label kind-partial">部分实现</span>：[OverlayType]：围墙与闸门的连接）</li>
+<li><code>[OverlayType]►</code><a class="entry-link kind-supported" href="#ares-entry-difference-173"><code>Wall=yes</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[OverlayType]：围墙与闸门的连接）</li>
 <li><code>[BuildingType]►</code><a class="entry-link kind-supported" href="#ares-entry-already-supported-027"><code>GateDownSound</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[BuildingType]：放置、闸门和出售效果）</li>
 <li><code>[BuildingType]►</code><a class="entry-link kind-supported" href="#ares-entry-already-supported-027"><code>GateUpSound</code></a>（<span class="status-label kind-supported">已支持或等效</span>：[BuildingType]：放置、闸门和出售效果）</li>
 <li class="index-reference"><code>[AudioVisual]►</code><a href="#ares-entry-already-supported-027"><code>GateDown</code></a>（<span class="reference-label">默认值</span>：[BuildingType]：放置、闸门和出售效果）</li>
@@ -15907,6 +15907,15 @@ Ares 支持最多 127 套炮塔和炮管模型。</p>
 及<a href="../../src/rules/ares_techno_type.rs">规则读取</a>。</p>
 </details>
 <p><a href="#ares-index-already-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
+<p><a id="ares-entry-difference-173"></a></p>
+<h3 id="overlaytype" class="entry-heading kind-supported"><span class="status-label kind-supported">已支持或等效</span> <code>[OverlayType]</code>：围墙与闸门的连接</h3>
+<p><strong><code>[BuildingType]►Gate=yes</code></strong>、<strong><code>[OverlayType]►Wall=yes</code></strong></p>
+<p class="dll-evidence" data-dll-kind="verified" data-audit-version="3.0"><strong>Ares 3.0p1 DLL 指令</strong> 具体墙种沿用 <code>0x480552</code>–<code>0x480620</code>。沙袋和 GDI 围墙使用同一组方向闸门槽位，并在 <code>0x4805AB</code> 接受任意方向的 <code>WallTower</code>。Nod 围墙使用另一组方向槽位。围墙塔放置时刷新四周（<code>0x440F61</code>），离场前按四个方向刷新并让未受损围墙承受 200 伤害（<code>0x445AE1</code>）。放置和移除闸门时，原版分别在 <code>0x44104D</code> 和 <code>0x445B81</code> 更新固定端点。</p>
+<p><strong>VERA 现状</strong> <code>GASAND</code>、<code>GAWALL</code> 与方向正确的 GDI 闸门相连，也可与在场的 <code>WallTower</code> 相连。<code>NAWALL</code> 使用 Nod 方向槽。围墙塔放置时会更新已在场的围墙，离场前会处理四邻的完好墙格。命名闸门放置与移除时重算两端。</p>
+<p><strong>核对范围</strong> 本项核对具体墙种的连接与端点。通配墙查询是另一条 <code>0x480534</code>→<code>0x10015DC0</code> 路径。</p>
+<p>对应源码 <a href="../../src/sim/cell_kernel.rs" title="src/sim/cell_kernel.rs">cell_kernel.rs 第 121 行</a> · <a href="../../src/sim/world/sim_navigation_rebuild.rs" title="src/sim/world/sim_navigation_rebuild.rs">sim_navigation_rebuild.rs 第 514 行</a> · <a href="../../src/sim/world/world_spawn/wall_unlimbo_tests.rs" title="src/sim/world/world_spawn/wall_unlimbo_tests.rs">wall_unlimbo_tests.rs</a></p>
+<p>闸门放置时清理地基的行为见<a href="#ares-entry-difference-172">闸门覆盖自定义围墙</a>。对照<a href="https://ares-developers.github.io/Ares-docs/bugfixes/type2/hardcodedwallgateinteractions.html">官方闸门修复说明</a>和<a href="../../src/sim/overlay_grid.rs">围墙连接判断</a>。</p>
+<p><a href="#ares-index-already-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
 <p><a id="ares-partially-supported"></a></p>
 <h2 id="section-78" class="section-heading kind-partial">三、部分实现</h2>
 <p><a id="ares-entry-difference-168"></a></p>
@@ -16888,15 +16897,6 @@ VERA 会在移动单位缺少操作者时将其停用。建筑的普通开火判
 <p>见<a href="https://ares-developers.github.io/Ares-docs/new/makeinfantryowner.html">官方步兵归属说明</a>
 及<a href="../../src/sim/world/infantry_death.rs">步兵死亡处理</a>。</p>
 </details>
-<p><a href="#ares-index-partially-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
-<p><a id="ares-entry-difference-173"></a></p>
-<h3 id="overlaytype" class="entry-heading kind-partial"><span class="status-label kind-partial">部分实现</span> <code>[OverlayType]</code>：围墙与闸门的连接</h3>
-<p><strong><code>[BuildingType]►Gate=yes</code></strong>、<strong><code>[OverlayType]►Wall=yes</code></strong></p>
-<p class="dll-evidence" data-dll-kind="verified"><strong>Ares 3.0p1 DLL 指令</strong> P1 <code>0x480534</code> → <code>0x10015DC0</code> 替换墙种参数为 <code>-1</code> 的通配分支。具体墙种在原版 <code>0x480552</code> 至 <code>0x480620</code> 比对闸门规则槽位和朝向。放置与拆除路径分别由 <code>0x44104D</code> 和 <code>0x445B81</code> 更新端点。</p>
-<p><strong>VERA现状</strong> <code>GAWALL</code> 和 <code>NAWALL</code> 会连接同家族且方向匹配的在场闸门。<code>[General]</code> 的 <code>GDIGateOne</code>、<code>NodGateOne</code> 用于横向连接，<code>GDIGateTwo</code>、<code>NodGateTwo</code> 用于纵向连接。先放墙或先放门都会更新墙端，移除闸门并解除占位后也会重算。该规则在 Ares 关闭时同样生效。</p>
-<p><strong>核对范围</strong> 当前具体墙种的闸门连接覆盖 GAWALL 和 NAWALL，原版的 GASAND 与 WallTower 分支仍缺。</p>
-<p>对应源码 <a href="../../src/sim/cell_kernel.rs" title="src/sim/cell_kernel.rs">cell_kernel.rs 第 121 行</a> · <a href="../../src/sim/world/sim_navigation_rebuild.rs" title="src/sim/world/sim_navigation_rebuild.rs">sim_navigation_rebuild.rs 第 514 行</a> · <a href="../../src/sim/world/world_spawn/wall_unlimbo_tests.rs" title="src/sim/world/world_spawn/wall_unlimbo_tests.rs">wall_unlimbo_tests.rs</a></p>
-<p>闸门放置时清理地基的行为见<a href="#ares-entry-difference-172">闸门覆盖自定义围墙</a>。对照<a href="https://ares-developers.github.io/Ares-docs/bugfixes/type2/hardcodedwallgateinteractions.html">官方闸门修复说明</a>和<a href="../../src/sim/overlay_grid.rs">围墙连接判断</a>。</p>
 <p><a href="#ares-index-partially-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
 <p><a id="ares-entry-not-supported-002"></a></p>
 <h3 id="buildingtype-45" class="entry-heading kind-partial"><span class="status-label kind-partial">部分实现</span> <code>[BuildingType]</code>：间谍雷达共享</h3>
