@@ -209,6 +209,10 @@ impl App {
         renderer: &mut RendererState,
         profile: &RetailOptionsProfile,
     ) {
+        // A browser zoom under 100% renders a larger surface instead; the
+        // next frame fits it (`browser_render_scale::take_changed`).
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        crate::browser_render_scale::set_zoom(profile.zoom);
         let (width, height) = (renderer.gpu.config.width, renderer.gpu.config.height);
         let geometry = Self::match_zoom_geometry(platform, &renderer.gpu, profile);
         if geometry.is_whole_window(width, height) {

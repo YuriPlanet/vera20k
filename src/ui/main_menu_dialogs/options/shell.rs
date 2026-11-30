@@ -894,6 +894,10 @@ impl OptionsDialogState {
     pub(super) fn shell_selected_zoom(&self, layout: &LauncherOptionsLayout) -> Zoom {
         match self.zoom {
             Zoom::Auto => Zoom::Auto,
+            // The browser's step under 100% is a render scale, not the
+            // engine's zoom (`browser_render_scale`).
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            Zoom::Percent(percent) if percent < 100 => self.zoom,
             fixed => Zoom::Percent(fixed.percent(layout.screen.0, layout.screen.1)),
         }
     }
