@@ -365,6 +365,10 @@ fn apply(state: &mut AppState, command: Command) {
                 );
             } else if order == "scatter" {
                 dispatch_hud_hotkey(state, HotkeyCommand::ScatterObject);
+            } else if order == "follow" {
+                dispatch_hud_hotkey(state, HotkeyCommand::Follow);
+            } else if order == "formation" {
+                dispatch_hud_hotkey(state, HotkeyCommand::FormationLine);
             }
         }
         Command::Combat { kind } => {

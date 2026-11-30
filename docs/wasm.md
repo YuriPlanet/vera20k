@@ -410,7 +410,7 @@ in place of the sidebar and the command bar. The engine offers four calls:
 - `touch_hud_command(json)`: one press. `c` names it: `tab` (`tab` 0 to 3),
   `cameo` (`id`, optional `right` for hold/cancel and `shift` for five),
   `super` (`section`), `order` (`order`: `attackMove`, `forceFire`, `guard`,
-  `deploy`, `scatter` or `stop`; `attackMove` and `forceFire` take `lock` to
+  `deploy`, `scatter`, `stop`, `follow` or `formation`; `attackMove` and `forceFire` take `lock` to
   stay armed after each order until pressed again), `confirm` and `cancelAim`
   (place or fire what is aimed, or stop aiming), `closeInfo`, `selectAllType`
   (`id`), `selectObject` (`id`), `building` (`action`: `repair`, `sell` or
