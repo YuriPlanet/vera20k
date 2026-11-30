@@ -1081,8 +1081,8 @@ pub fn can_enter_transport(
 /// building's type is `CanBeOccupied=`, it is not under construction or
 /// being sold, it stands in the playfield and is not warped out; the
 /// infantryman is an `Occupier=` of the building's house (or the building's
-/// house is `MultiplayPassive=`), the building is neither full nor at red
-/// health, and the infantryman is not mind-controlled. An infantryman that
+/// house is `MultiplayPassive=`), the building is not full, and the
+/// infantryman is not mind-controlled. An infantryman that
 /// is no `Occupier=` (`0x00457D56`) may enter only as an `Assaulter=`
 /// ([`assaulter_admitted`]).
 ///
@@ -1160,7 +1160,10 @@ pub fn can_dock_occupier_garrison(
         if occupants.count() as u32 == building_obj.max_number_occupants {
             return false;
         }
-        if red_health {
+        // P1 BuildingClass_CanBeOccupied_SpecificOccupiers 0x10017710
+        // (hook 0x457D58), 0x10017767..0x10017786: query red health only
+        // for a TechLevel -1 building before the mind-control veto.
+        if sim.object_tech_level(building_obj) == -1 && red_health {
             return false;
         }
         // `0x00457D98`: `TechnoClass::IsMindControlled`.

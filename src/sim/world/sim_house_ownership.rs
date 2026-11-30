@@ -1016,8 +1016,8 @@ impl Simulation {
         self.reapply_building_gap_after_owner_change(stable_id, rules);
         self.relink_docked_after_owner_change(stable_id, &taken_along, rules, effects);
         // Building449267/449284: old House then new House, after lists,
-        // primary and opening moved. Literal BuildCat0 selects the yard's
-        // Building slot; Defense has no extra capture callback.
+        // primary and opening moved. P1 0x509140 -> 0x10025C20 refreshes
+        // Defense along with the yard's ordinary Building slot.
         if category == EntityCategory::Structure
             && let Some(factory_category) = self
                 .substrate
@@ -1032,7 +1032,7 @@ impl Simulation {
                 old_owner,
                 factory_category,
                 effects,
-                false,
+                true,
             );
             production::update_factory_queue(
                 self,
@@ -1040,7 +1040,7 @@ impl Simulation {
                 new_owner,
                 factory_category,
                 effects,
-                false,
+                true,
             );
         }
         // Building4492D7..449368: the computer's captured-building sale is

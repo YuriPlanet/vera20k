@@ -314,21 +314,16 @@ impl PrismSupportRules {
     pub(crate) fn read_pass(self, general: &crate::rules::ini_parser::IniSection) -> Self {
         use crate::util::native_x87::{MaskedX87Chop53 as X87, NativeF64Bits};
         let current = f64::from(self.modifier);
-        // Ares RulesClass_Addition_General_PrismSupportModifier @ 0x1005D040,
-        // hook0x00671152: FILD Rules+49C; FDIV 100.0; pass that fraction to
-        // ReadDouble. Without this, each keyless map/mode multiplies the
-        // retained percentage by another 100 (original ReadGeneral67114F).
-        let current = if crate::rules::ares_switch::ares_way() {
-            f64::from_bits(
-                X87::store_f64_masked_chop(X87::div(
-                    X87::load_f64(NativeF64Bits::from_bits(current.to_bits())),
-                    X87::load_f64(NativeF64Bits::from_bits(100.0_f64.to_bits())),
-                ))
-                .bits(),
-            )
-        } else {
-            current
-        };
+        // P1 RulesClass_Addition_General_PrismSupportModifier
+        // (0x671152 -> 0x1005DE10 -> 0x67115B) passes the saved percentage
+        // divided by 100.0 to ReadDouble's default for a keyless layer.
+        let current = f64::from_bits(
+            X87::store_f64_masked_chop(X87::div(
+                X87::load_f64(NativeF64Bits::from_bits(current.to_bits())),
+                X87::load_f64(NativeF64Bits::from_bits(100.0_f64.to_bits())),
+            ))
+            .bits(),
+        );
         let percent = general.read_double("PrismSupportModifier", current);
         let modifier = X87::ftol_i32_low_masked(X87::mul(
             X87::load_f64(NativeF64Bits::from_bits(percent.to_bits())),

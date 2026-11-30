@@ -365,7 +365,9 @@ mod tests {
 
     #[test]
     fn offline_damage_replacement_uses_constructor_power_gate() {
+        let _stock = crate::rules::ares_switch::read_ares_way(false);
         let (mut sim, rules, id) = fixture("NeedsEngineer=yes\nCapturable=yes\nPowered=no");
+        assert!(!rules.ares_form());
         let old = sim.entities().get(id).unwrap().building_art.anim_slots[3].unwrap();
         assert!(sim.anim(old).unwrap().runtime().paused);
         sim.substrate
@@ -376,13 +378,9 @@ mod tests {
             .set_for_test(25);
         sim.refresh_building_damage_state(id, &rules);
         let replaced = sim.entities().get(id).unwrap().building_art.anim_slots[3].unwrap();
-        // Ares 3.0 10014400 (hook 0x451A54) counts the unengineered
-        // NeedsEngineer type as Powered, so its replacement starts paused.
-        assert_eq!(
-            sim.anim(replaced).unwrap().runtime().paused,
-            rules.ares_form(),
-            "replacement does not copy pause; TypePowered is false"
-        );
+        // P1 counts the unengineered NeedsEngineer type as Powered, so the
+        // replacement starts paused even though TypePowered is false.
+        assert!(sim.anim(replaced).unwrap().runtime().paused);
         assert!(!sim.entities().get(id).unwrap().building_art.stuff_enabled);
     }
 

@@ -336,7 +336,7 @@
 <section class="category-card kind-supported" id="ares-index-already-supported" aria-labelledby="category-already-supported">
 <div class="category-card-heading">
 <h3 id="category-already-supported"><a href="#ares-already-supported">二、已支持或等效</a></h3>
-<span class="category-count">499 项 · 499 项已核</span>
+<span class="category-count">500 项 · 500 项已核</span>
 </div>
 <p>条目所述的游戏效果已可获得，也包括由 VERA 原生功能提供的等效效果。</p>
 <details class="category-directory"><summary>浏览已支持或等效条目</summary>
@@ -840,18 +840,18 @@
 <li><a class="entry-link kind-supported" href="#ares-entry-not-supported-011"><code>[BuildingType]</code> 与 <code>[General]</code>：隐形发生器</a></li>
 <li><a class="entry-link kind-supported" href="#ares-entry-difference-150"><code>[VehicleType]</code>：IFV 的维修语音</a></li>
 <li><a class="entry-link kind-supported" href="#ares-entry-difference-012">类型名称超过 24 个字符</a></li>
+<li><a class="entry-link kind-supported" href="#ares-entry-already-supported-139">原版问题：建筑和战役</a></li>
 </ul>
 </details>
 </section>
 <section class="category-card kind-partial" id="ares-index-partially-supported" aria-labelledby="category-partially-supported">
 <div class="category-card-heading">
 <h3 id="category-partially-supported"><a href="#ares-partially-supported">三、部分实现</a></h3>
-<span class="category-count">6 项 · 6 项已核</span>
+<span class="category-count">5 项 · 5 项已核</span>
 </div>
 <p>已有能实际生效的部分，另有特定对象、条件、配置键或流程尚未接通。</p>
 <details class="category-directory"><summary>浏览部分实现条目</summary>
 <ul class="category-entries">
-<li><a class="entry-link kind-partial" href="#ares-entry-already-supported-139">原版问题：建筑和战役</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-028">疯狂伊文进入回收厂</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-038"><code>[Weapon]</code>：手动引爆伊文炸弹</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-061"><code>[TechnoType]</code>：变形后的状态</a></li>
@@ -16722,13 +16722,11 @@ VERA 直接使用指定色盘的颜色，
 及<a href="../../src/rules/native_processing/processed_type.rs">类型注册</a>。</p>
 </details>
 <p><a href="#ares-index-already-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
-<p><a id="ares-partially-supported"></a></p>
-<h2 id="section-78" class="section-heading kind-partial">三、部分实现</h2>
 <p><a id="ares-entry-already-supported-139"></a></p>
-<h3 id="section-56" class="entry-heading kind-partial"><span class="status-label kind-partial">部分实现</span> 原版问题：建筑和战役</h3>
+<h3 id="section-56" class="entry-heading kind-supported"><span class="status-label kind-supported">已支持或等效</span> 原版问题：建筑和战役</h3>
 <p class="dll-evidence" data-dll-kind="verified" data-audit-version="2.5"><strong>Ares 3.0p1 DLL 指令</strong> Ares DLL 中，<code>0x457D58</code>→<code>0x10017710</code> 以 TechLevel、驻军容量等检查替代红血拒绝；<code>0x6F526C</code>→<code>0x1004AC40</code> 过滤冻结与敌人隐形时的扳手；<code>0x671152</code>→<code>0x1005DE10</code> 修正规则重读倍率；<code>0x4424EF</code>→<code>0x10016FE0</code> 解除递光网络；<code>0x44A5F0</code>→<code>0x1005D250</code> 对工程师重抽设九次并检查空结果；<code>0x50928C</code>→<code>0x1005D980</code> 跳过有问题的析构；<code>0x451A54</code>→<code>0x10014990</code> 按 NeedsEngineer 状态选择动画旗标；<code>0x1003E2B3</code>–<code>0x1003E2DA</code> 分离海军老兵标记。</p>
-<p><strong>VERA现状</strong> 驻军、扳手、递光、出售时工程师、断电动画和海军图标有对应的生产决策。此旧条目把多种场景合在一起，其每个原版缺陷的活路径需要分别确认。</p>
-<p><strong>核对范围</strong> 仍需单独区分所有异常出售、战役会话选项及跨局遥控声音的 P1 触发条件。修理扳手的观察者边界见同页单项。</p>
+<p><strong>VERA现状</strong> 已按 P1 的实际规则接入售楼工程师重抽、收起后不重复生成幸存者、出售目标清除、防御队列转移、自有驻军和厂房通行。另一组修复处理军械库出门、缺工程师的动画、遥控坦克放置音效、残骸动画着色和光棱倍率。未配置类型的幸存者复用安全空值，正常战役的超武设置来自自身会话。</p>
+<p><strong>核对范围</strong> 该旧条目合列多条修复。修理扳手、递光辅助武器、坠毁和相关状态按各自独立条目记录。编号与部署界面等已排除内容见无需实现目录。</p>
 <ul><li>偏移停靠。<code>0x4D9EE1</code>→<code>0x1005D750</code> 改用停靠坐标虚方法 +<code>0xA8</code>；原版 <code>0x4D9EE7</code> 后按两个坐标计算距离。VERA 的正常出售路径也先算建筑的实际停靠点。</li><li>销毁调色与军械库。<code>0x441D25</code>→<code>0x1005D150</code> 直接续接 <code>0x441D37</code>，使有效的 DestroyAnim 使用所属方调色；<code>0x444D26</code>→<code>0x10014690</code> 让医院和军械库共用出口条件。VERA 对应地保存动画所属色并为军械库走医院出口。</li><li>幸存者与敌方出口。<code>0x44A5F0</code>→<code>0x1005D250</code> 在重抽期间检查空步兵类型；<code>0x73F7DD</code>→<code>0x1005E340</code> 查询占格建筑所属方及盟友位，敌方不进入普通地基出口通行分支。</li><li>解除心控。<code>0x47243F</code>→<code>0x1005D3A0</code> 识别已归还的建筑类型，调用任务虚方法排入 Guard。</li></ul>
 <p>对应源码 <a href="../../src/sim/passenger.rs" title="src/sim/passenger.rs">passenger.rs 第 1066 行</a> · <a href="../../src/app/presentation/ui_overlays.rs" title="src/app/presentation/ui_overlays.rs">ui_overlays.rs 第 2015 行</a> · <a href="../../src/sim/world/techno_ai/ares_prism_forwarding.rs" title="src/sim/world/techno_ai/ares_prism_forwarding.rs">ares_prism_forwarding.rs 第 327 行</a> · <a href="../../src/sim/production/production_sell.rs" title="src/sim/production/production_sell.rs">production_sell.rs 第 818 行</a> · <a href="../../src/sim/building_art_admission.rs" title="src/sim/building_art_admission.rs">building_art_admission.rs 第 65 行</a> · <a href="../../src/app/presentation/sidebar_render.rs" title="src/app/presentation/sidebar_render.rs">sidebar_render.rs 第 745 行</a> · <a href="../../src/sim/production/production_sell.rs" title="src/sim/production/production_sell.rs">production_sell.rs</a> · <a href="../../src/sim/combat/destruction_effects.rs" title="src/sim/combat/destruction_effects.rs">destruction_effects.rs</a> · <a href="../../src/sim/ares_transports.rs" title="src/sim/ares_transports.rs">ares_transports.rs</a> · <a href="../../src/sim/capture_manager.rs" title="src/sim/capture_manager.rs">capture_manager.rs</a></p>
 <details class="prior-description"><summary>V2.0 旧记录</summary>
@@ -16861,7 +16859,9 @@ VERA 直接使用指定色盘的颜色，
 <p>相关处理见<a href="../../src/sim/passenger.rs">驻军条件</a>、<a href="../../src/app/presentation/ui_overlays.rs">建筑维修标记</a>
 和<a href="../../src/sim/production/production_sell.rs">建筑出售</a>。</p>
 </details>
-<p><a href="#ares-index-partially-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
+<p><a href="#ares-index-already-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
+<p><a id="ares-partially-supported"></a></p>
+<h2 id="section-78" class="section-heading kind-partial">三、部分实现</h2>
 <p><a id="ares-entry-partially-supported-028"></a></p>
 <h3 id="section-91" class="entry-heading kind-partial"><span class="status-label kind-partial">部分实现</span> 疯狂伊文进入回收厂</h3>
 <p class="dll-evidence" data-dll-kind="verified" data-audit-version="2.5"><strong>Ares 3.0p1 DLL 指令</strong> <code>0x51EB48</code>→<code>0x10025FD0</code> 要求目标是建筑且 +<code>0x16AD</code> 为回收厂、属于自己或盟友，之后检查两种键位。在未按强制攻击时 <code>0x10026054</code> 恢复为进入动作 <code>0xB</code>，按攻击时走原版炸弹动作。</p>

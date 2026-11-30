@@ -813,12 +813,10 @@ pub(crate) fn sell_stage_one(
     if let Some(building) = sim.substrate.entities.get_mut(id) {
         let mut status = building.mission.handler_state();
         if building.building_down() {
-            // Ares 3.0 BuildingClass_Mi_Selling_Crew (1005C530, hook
-            // 0x44A8A2): the building remembers that its survivors are out
-            // (NoSurvivor), so its death during the pack-up spawns none.
-            if rules.ares_form() {
-                building.building.no_survivor.mark();
-            }
+            // Ares 3.0p1 BuildingClass_Mi_Selling_Crew (1005D230, hook
+            // 0x44A8A2): store NoSurvivor and resume the stock stage-2 tail,
+            // so death during pack-up does not spawn a second crew.
+            building.building.no_survivor.mark();
             building.begin_building_pack_up_stage_two(&mut status, now);
         }
         building.mission.set_handler_state(status);

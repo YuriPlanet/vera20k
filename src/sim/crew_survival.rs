@@ -162,7 +162,7 @@ impl HasBeenCaptured {
 /// clears it (`0x0043B95A`) and DestructionEffects sets it from the killing
 /// ReceiveDamage's IgnoreDefenses (`0x00441EFC..0x00441F0B`, [`Self::mark`]).
 /// With Ares, Mission_Selling's stage-1 tail sets it once the sale's survivors
-/// are out (BuildingClass_Mi_Selling_Crew 1005C530, hook 0x44A8A2).
+/// are out (Ares 3.0p1 BuildingClass_Mi_Selling_Crew 1005D230, hook 0x44A8A2).
 /// How_Many_Survivors (`0x00451334`), SpawnSurvivors' absorbed passengers
 /// (`0x00442F2A`) and Mission_Selling (`0x0044A4CA`) read it, and the frame CRC
 /// hashes it (`0x00454407`). A building that outlives its killing blow at
@@ -1254,7 +1254,7 @@ impl Simulation {
     /// (How_Many_Survivors, counted before the passengers left). Each takes
     /// the building's crew type (`vt+0x30C`: the Engineer roll, then
     /// GetCrew), picked again while it names an Engineer once one has been
-    /// picked (`0x0044A5F0..0x0044A623`; with Ares at most nine times);
+    /// picked (`0x0044A5F0..0x0044A623`; the P1 hook allows nine repicks);
     /// is constructed (the TechnoClass
     /// constructor's draw); picks a cell of the occupy list `cells` with
     /// `RandomRanged(0, n - 1)` (`0x0044A67A`) and places at its request
@@ -1289,7 +1289,6 @@ impl Simulation {
             return false;
         };
         let is_engineer = |crew: &str| rules.object(crew).is_some_and(|object| object.engineer);
-        let ares = rules.ares_form();
         let mut engineer_picked = false;
         let mut spawned = false;
         for _ in 0..count {
@@ -1303,50 +1302,33 @@ impl Simulation {
             ) else {
                 continue;
             };
-            // Ares 3.0 BuildingClass_Mi_Selling_EngineerFreeze (1005C550,
-            // hook 0x44A5F0): once an Engineer is out, at most nine more
-            // picks; a tenth Engineer, or no type, leaves this survivor out.
-            let crew = if ares {
-                if engineer_picked && is_engineer(&crew) {
-                    let mut repick = None;
-                    for _ in 0..9 {
-                        let Some(next) = Self::building_crew_type(
-                            &self.interner,
-                            &mut self.scenario_rng,
-                            &self.substrate,
-                            &self.houses,
-                            rules,
-                            building_id,
-                        ) else {
-                            break;
-                        };
-                        if !is_engineer(&next) {
-                            repick = Some(next);
-                            break;
-                        }
-                    }
-                    let Some(crew) = repick else {
-                        continue;
-                    };
-                    crew
-                } else {
-                    crew
-                }
-            } else {
-                let mut crew = crew;
-                while engineer_picked && is_engineer(&crew) {
-                    match Self::building_crew_type(
+            // Ares 3.0p1 BuildingClass_Mi_Selling_EngineerFreeze (1005D250,
+            // hook 0x44A5F0): once an Engineer is out, try at most nine more
+            // picks. No crew type or nine more Engineers resumes at 0x44A628
+            // without a survivor for this iteration.
+            let crew = if engineer_picked && is_engineer(&crew) {
+                let mut repick = None;
+                for _ in 0..9 {
+                    let Some(next) = Self::building_crew_type(
                         &self.interner,
                         &mut self.scenario_rng,
                         &self.substrate,
                         &self.houses,
                         rules,
                         building_id,
-                    ) {
-                        Some(next) => crew = next,
-                        None => break,
+                    ) else {
+                        break;
+                    };
+                    if !is_engineer(&next) {
+                        repick = Some(next);
+                        break;
                     }
                 }
+                let Some(crew) = repick else {
+                    continue;
+                };
+                crew
+            } else {
                 crew
             };
             if is_engineer(&crew) {

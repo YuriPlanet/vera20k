@@ -1448,11 +1448,10 @@ fn full_foot_entry<'a>(
                     }
                     continue;
                 }
-                // Ares 3.0 UnitClass_IsCellOccupied_Bib (1005D550, hook
-                // 0x73F7DD): only a building whose owner is allied with the
-                // unit's house has its bib passed over.
+                // P1 UnitClass_IsCellOccupied_Bib (0x73F7DD -> 0x1005E340):
+                // test the moving Unit's house mask for the building owner.
                 if bt.bib
-                    && (!live.rules.ares() || mover.is_ally_of(live, b.owner))
+                    && allied
                     && live.sim.substrate.occupancy.first_building_on_layer(
                         (p.0 as u16).wrapping_add(1),
                         p.1 as u16,

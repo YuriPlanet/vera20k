@@ -69,6 +69,15 @@ fn rows<'a>(golden: &'a Value, set: &str) -> &'a [Value] {
 /// building_guard_attack's cadence (AARate .016). `tower_keys` extends
 /// `[TWR]`.
 fn rules(support_range: i32, elite_range: Option<i32>, tower_keys: &str) -> RuleSet {
+    prism_rules(support_range, elite_range, tower_keys, "")
+}
+
+fn prism_rules(
+    support_range: i32,
+    elite_range: Option<i32>,
+    tower_keys: &str,
+    tower_art: &str,
+) -> RuleSet {
     let cells = |leptons: i32| f64::from(leptons) / 256.0;
     let elite = elite_range.map_or(String::new(), |range| {
         format!(
@@ -103,12 +112,12 @@ fn rules(support_range: i32, elite_range: Option<i32>, tower_keys: &str) -> Rule
          [Prism]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
         cells(support_range)
     ));
-    let art_ini = IniFile::from_str(
+    let art_ini = IniFile::from_str(&format!(
         "[TWRART]\nSpecialAnim=GAPRIS_A\nSpecialAnimDamaged=GAPRIS_AD\n\
-         IsAnimDelayedFire=yes\nDelayedFireDelay=28\n\
+         IsAnimDelayedFire=yes\nDelayedFireDelay=28\n{tower_art}\n\
          [GAPRIS_A]\nStart=0\nEnd=9\nRate=300\n\
          [GAPRIS_AD]\nImage=GAPRIS_A\nStart=10\nEnd=19\nRate=300\n",
-    );
+    ));
     let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &art_ini).unwrap();
     let mut art = crate::rules::art_data::ArtRegistry::from_ini(&art_ini);
     for name in ["GAPRIS_A", "GAPRIS_AD"] {
@@ -164,6 +173,10 @@ impl Fixture {
                 .map(|range| range as i32),
             input["tower_keys"].as_str().unwrap_or(""),
         );
+        Self::with_rules(input, first, rules)
+    }
+
+    fn with_rules(input: &Value, first: &str, rules: RuleSet) -> Self {
         let mut sim = Simulation::new();
         sim.install_resolved_terrain_for_new_map(test_flat_ground_grid(48));
         crate::sim::arena_fixture::supply_native_map_keyed(&mut sim, "prism flat ground 48");
@@ -1048,11 +1061,10 @@ fn prism_cadence_matches_the_original() {
 
 /// Every `reader` row through the production reader: each pass is a Rules
 /// layer processed by `RulesLayerStack` and projected by
-/// `RuleSet::from_processed_rules`. A pass with a `[General]` section
-/// re-reads the modifier as `ftol(ReadDouble(key, current) x 100)`, so one
-/// without the key multiplies it by 100 again; a pass without the section
-/// reads nothing; `none` and `<none>` clear PrismType. A row's `initial`
-/// modifier is an earlier pass naming it. The oracle's keyless `[General]`
+/// `RuleSet::from_processed_rules`. Use the stock execution rows for the
+/// other keys (including `none` and `<none>` clearing PrismType). P1 corrects
+/// the stock modifier default, covered by the layered fixture below.
+/// A row's `initial` modifier is an earlier pass naming it. The oracle's keyless `[General]`
 /// is a section the INI loader never inserts (a physical section with no
 /// entries is dropped, `rules::ini_parser`), so the replay gives it one key
 /// ReadGeneral does not read.
@@ -1114,7 +1126,9 @@ fn prism_general_reader_matches_the_original() {
             }
             let rules = RuleSet::from_processed_rules(&stack.process().unwrap()).unwrap();
             let at = format!("{name} pass {index}");
-            assert_eq!(rules.general.prism_support, rules_of(native), "{at}");
+            let mut expected = rules_of(native);
+            expected.modifier = rules.general.prism_support.modifier;
+            assert_eq!(rules.general.prism_support, expected, "{at}");
             assert_eq!(
                 rules.general.prism_type.as_deref(),
                 native["prism_type"].as_str(),
@@ -1125,10 +1139,11 @@ fn prism_general_reader_matches_the_original() {
 }
 
 #[test]
-fn ares_prism_modifier_retains_percent_across_map_layers_and_scales_one_shot() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
+fn prism_modifier_retains_percent_across_map_layers_and_scales_one_shot_without_ares() {
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
     let mut layers =
-        RulesLayerStack::new(IniFile::from_str("[General]\nPrismSupportModifier=125%\n"));
+        RulesLayerStack::new(IniFile::from_str("[General]\nPrismSupportModifier=125%\n"))
+            .with_ares_keys_off(true);
     layers.push(
         RulesLayerKind::GameMode,
         IniFile::from_str("[General]\nName=Mode without a prism override\n"),
@@ -1138,37 +1153,24 @@ fn ares_prism_modifier_retains_percent_across_map_layers_and_scales_one_shot() {
         IniFile::from_str("[General]\nName=Map without a prism override\n"),
     );
     let rules = RuleSet::from_processed_rules(&layers.process().unwrap()).unwrap();
+    assert!(!rules.ares_form());
     assert_eq!(rules.general.prism_support.modifier, 125);
 
     let mut fixture = Fixture::new(&serde_json::json!({}), "master");
     let master = fixture.id("master");
-    // A single supporting tower's beam adds 125% to the master's reserve
-    // (Update_Prism 100169A0), rather than a map's retained value times
-    // another 100; the shot takes ((125 + 100) * 256) / 100.
-    let modifier = crate::rules::ares_prism_forwarding::PrismForwardingRules::default()
-        .support_modifier(rules.general.prism_support.modifier);
-    let reserve = |fixture: &mut Fixture, modifier| {
-        fixture
-            .sim
-            .substrate
-            .entities
-            .get_mut(master)
-            .unwrap()
-            .seldom
-            .ares
-            .ares_prism
-            .set_modifier_reserve_for_test(modifier);
-    };
-    reserve(&mut fixture, modifier);
-    assert_eq!(
-        fixture.sim.substrate.take_support_bonus(master, &rules),
-        576
-    );
-    reserve(&mut fixture, 0);
-    assert_eq!(
-        fixture.sim.substrate.take_support_bonus(master, &rules),
-        256
-    );
+    // The stock shot consumes one supporting tower, using the modifier
+    // retained by the P1 reader (0x671152 -> 0x1005DE10).
+    fixture
+        .sim
+        .substrate
+        .entities
+        .get_mut(master)
+        .unwrap()
+        .building
+        .prism_support_count
+        .set_for_test(1);
+    assert_eq!(fixture.sim.substrate.take_support_bonus(master, &rules), 576);
+    assert_eq!(fixture.sim.substrate.take_support_bonus(master, &rules), 256);
 
     layers.push(
         RulesLayerKind::Scenario,

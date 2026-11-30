@@ -472,12 +472,10 @@ fn mission_unload(
         crate::sim::passenger::garrison_eject::GarrisonEjectMode::Release,
         &mut ctx.effects,
     );
-    // Ares 3.0 BuildingClass_UnloadPassengers_Unload 100145B0 (hook
-    // 0x0044D8A1): a `Hospital=` or `Armory=` building kicks out its first
-    // passenger (BuildingExt::KickOutHospitalArmory, `sim::ares_transports`).
-    if rules.ares() {
-        sim.ares_kick_out_hospital_armory(id, rules, ctx.overlay_registry, &mut ctx.effects);
-    }
+    // P1 BuildingClass_UnloadPassengers_Unload (0x44D8A1 -> 0x10014B40)
+    // calls KickOutHospitalArmory 0x10012EB0, then resumes the original
+    // UnloadPassengers work.
+    sim.ares_kick_out_hospital_armory(id, rules, ctx.overlay_registry, &mut ctx.effects);
     // Ares 3.0p1 0x10017B90 (hook 0x0044D8A7): a loaded tunnel entrance unloads
     // one member of its owner's network (`sim::ares_tunnel`).
     if let Some(delay) =

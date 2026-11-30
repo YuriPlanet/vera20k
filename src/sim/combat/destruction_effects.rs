@@ -137,7 +137,7 @@ pub enum DeathAnimFollowUp {
     },
     /// BuildingClass::DestructionEffects' frozen GetRemapColour result
     /// (`0x00441D37..0x00441D41`). Original441D2F requires a custom group;
-    /// Ares441D25 ->441D37 assigns the result for ordinary types as well.
+    /// P1 0x441D25 -> 0x1005D150 -> 0x441D37 assigns the ordinary result.
     ///
     /// RESIDUAL: AnimClass::Save (`0x004253B0`) finds no global index for
     /// this scheme, so Load (`0x00425280`) regenerates the palette by name and
@@ -789,21 +789,18 @@ impl Simulation {
                 },
                 0,
             );
-            // Ares441D25 ->441D37 removes the DF0 gate, not the assignment.
-            // GetRemapColour705D70 selects the actual loaded group, else the
-            // house's ordinary scheme. TerrainPalette belongs to body DrawSHP
-            // and does not alter this result. Freeze the resource identity now.
+            // P1 0x441D25 -> 0x1005D150 -> 0x441D37 bypasses the
+            // custom-group admission gate. GetRemapColour 0x705D70
+            // chooses the loaded group or the ordinary house scheme.
             let remap = if let Some(name) = rules.loaded_custom_palette_name(object) {
-                Some(crate::sim::anim_class::AnimRemap::ExtraBuildingScheme {
+                crate::sim::anim_class::AnimRemap::ExtraBuildingScheme {
                     house: owner,
                     palette: self.interner.intern(name),
-                })
-            } else if rules.ares() {
-                Some(crate::sim::anim_class::AnimRemap::House(owner))
+                }
             } else {
-                None
+                crate::sim::anim_class::AnimRemap::House(owner)
             };
-            let follow_up = remap.map(DeathAnimFollowUp::Remap);
+            let follow_up = Some(DeathAnimFollowUp::Remap(remap));
             self.emit_death_anim(rules, anims, anim, DeathAnimSpawn { follow_up, ..spawn });
         }
         // 14. `0x00441D69..0x00441EF6`: one `DestroyParticleSystems=` Smoke

@@ -1865,11 +1865,13 @@ fn a_retail_bio_reactor_takes_infantry_only() {
 
 /// House+0xE0 holds only a buildable occupiable (`TechLevel=` above -1); of
 /// two the nearest takes the infantryman, which leaves on Capture toward it
-/// with the latch set. A vehicle (NULL to CanBeOccupiedBy), a full bunker
-/// and a red bunker are refused, which clears the latch.
+/// with the latch set. A vehicle (NULL to CanBeOccupiedBy) and a full
+/// bunker are refused. A red buildable bunker remains eligible in P1.
 #[test]
 fn the_nearest_own_bunker_with_room_takes_an_occupier() {
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
     let rules = rules();
+    assert!(!rules.ares_form());
     let (mut sim, _) = arena(&rules);
     let owner = sim.interner.intern("YuriCountry");
     let far = spawn(&mut sim, &rules, "NABNKR", "YuriCountry", 22, 10);
@@ -1896,7 +1898,7 @@ fn the_nearest_own_bunker_with_room_takes_an_occupier() {
     ));
     assert!(!entity(&sim, tank).seldom.building_entry.seeking());
 
-    // Full, then red: neither admits, and the latch clears.
+    // The full bunker refuses. The red buildable bunker admits.
     for id in 1000..1005 {
         sim.substrate
             .entities
@@ -1912,12 +1914,11 @@ fn the_nearest_own_bunker_with_room_takes_an_occupier() {
         .unwrap()
         .health
         .set_for_test(100);
-    // Ares 3.0 10017060 (hook 0x457D58) refuses a red building only when it
-    // is civilian (TechLevel -1).
-    if !rules.ares_form() {
-        assert!(!garrison_seek(&mut sim, &rules, infantry));
-        assert!(!entity(&sim, infantry).seldom.building_entry.seeking());
-    }
+    assert!(garrison_seek(&mut sim, &rules, infantry));
+    assert_eq!(
+        entity(&sim, infantry).navigation.nav_com(),
+        Some(NavTargetRef::object(far))
+    );
 }
 
 /// Script action 63 (`0x006E9EC8`) through the team pass: the occupier a
@@ -2908,13 +2909,12 @@ fn retail_all01_script64_conscript_admits_a_map_civilian_garrison() {
     );
 }
 
-/// Ares 100145B0 (hook 0x44D8A1): an `Armory=` building's Mission_Unload
-/// kicks its first passenger out through ExitObject, and Ares 10014100
-/// (hook 0x444D26) gives a human Armory's trainee the exit post's
-/// Area_Guard as a Hospital's patient gets.
+/// P1 0x44D8A1 -> 0x10014B40: an `Armory=` building's Mission_Unload
+/// kicks its first passenger out through ExitObject. P1 0x444D26 ->
+/// 0x10014690 applies the Hospital's Area_Guard exit post to a trainee.
 #[test]
-fn ares_armory_unload_kicks_out_its_trainee_on_guard() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
+fn armory_unload_kicks_out_its_trainee_on_guard_without_ares() {
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
     let rules = RuleSet::from_ini_with_fixed_art_for_test(
         &crate::sim::arena_fixture::clear_ground_ini(&format!(
             "{}[ARMORY]\nStrength=500\nArmory=yes\nPassengers=5\n",
@@ -2923,6 +2923,7 @@ fn ares_armory_unload_kicks_out_its_trainee_on_guard() {
         &IniFile::from_str(&format!("{ART}[ARMORY]\nFoundation=2x2\n")),
     )
     .unwrap();
+    assert!(!rules.ares_form());
     let (mut sim, _) = arena(&rules);
     let armory = spawn(&mut sim, &rules, "ARMORY", "Americans", 16, 10);
     let trainee = sim

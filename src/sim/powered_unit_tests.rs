@@ -843,14 +843,15 @@ fn ares_deactivated_infantry_only_counts_fear_down_and_never_scatters() {
     assert!(!draws(&mut sim, offline));
 }
 
-/// Ares Deactivate `1004CDC0` (hook `0x70FC90`) plays `DeactivateSound=`
-/// only while IKnowWhatImDoing (`0xA8E7AC`, VERA's object placement scope)
-/// is clear; stock `0x0070FC90` has no such test.
+/// P1 Deactivate `0x70FC90 -> 0x1004DA30`: a raised placement scope
+/// (`0xA8E7AC`) skips the sound call at `0x1004DAC9`.
 #[test]
-fn deactivate_sound_waits_for_the_ares_placement_mutex() {
+fn deactivate_sound_waits_for_the_placement_scope() {
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
     let Some(rules) = retail_rules() else {
         return;
     };
+    assert!(!rules.ares_form());
     let (mut sim, _grid) = arena(&rules);
     let tanks = [
         spawn(&mut sim, &rules, "ROBO", "Americans", 12, 14),
@@ -863,10 +864,7 @@ fn deactivate_sound_waits_for_the_ares_placement_mutex() {
     sim.techno_deactivate(tanks[1], &rules, &mut FrameEffects::default());
     let events = sim.sound_events.take_for_test();
     assert!(tanks.iter().all(|&id| offline(&sim, id)));
-    assert_eq!(
-        sounds(&rules, &events, "RobotTankOffline"),
-        if rules.ares() { 1 } else { 2 }
-    );
+    assert_eq!(sounds(&rules, &events, "RobotTankOffline"), 1);
 }
 
 /// P1 Techno AI 0x1004C0AA..0x1004C1D5 visits a building on its own

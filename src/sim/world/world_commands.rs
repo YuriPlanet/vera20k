@@ -445,7 +445,7 @@ impl Simulation {
                             u64::try_from(id).ok().map(combat::TargetKind::Entity)
                         }
                     };
-                    return self.execute_archive_event(entity_id, target, rules.ares());
+                    return self.execute_archive_event(entity_id, target);
                 }
                 if let Some(event) = crate::sim::command::DetonateRecord::decode(record) {
                     let Ok(carrier) = u64::try_from(event.entity_id) else {
@@ -816,14 +816,13 @@ impl Simulation {
                 rx,
                 ry,
                 producer_ids,
-            } => self.set_rally_point_for_producers(producer_ids, *rx, *ry, rules.ares()),
+            } => self.set_rally_point_for_producers(producer_ids, *rx, *ry),
             Command::ArchiveObject {
                 entity_id,
                 target_id,
             } => self.execute_archive_event(
                 *entity_id,
                 Some(combat::TargetKind::Entity(*target_id)),
-                rules.ares(),
             ),
             // Production events act on the event's own house (the
             // EventClass header's house id); the payload names no owner.
@@ -1613,18 +1612,11 @@ impl Simulation {
     /// Map56DC20's nearby-passable search separately for each producer. This
     /// synchronized event stores that prepared target without searching again.
     /// `ares` is [`RuleSet::ares`](crate::rules::ruleset::RuleSet::ares).
-    fn set_rally_point_for_producers(
-        &mut self,
-        producer_ids: &[u64],
-        rx: u16,
-        ry: u16,
-        ares: bool,
-    ) -> bool {
+    fn set_rally_point_for_producers(&mut self, producer_ids: &[u64], rx: u16, ry: u16) -> bool {
         for &stable_id in producer_ids {
             self.execute_archive_event(
                 stable_id,
                 Some(crate::sim::combat::TargetKind::Cell(rx, ry)),
-                ares,
             );
         }
         // `EVA_NewRallyPointEstablished` is not a sim fact: `BuildingClass::
@@ -1639,12 +1631,10 @@ impl Simulation {
     /// `Set_ArchiveTarget @ 0x0070C610` stores `target` as the event resolves
     /// it ([`Self::resolve_event_token`]): null for an object no longer
     /// present, while a Cell always resolves. Returns whether it archived.
-    /// `ares` is [`RuleSet::ares`](crate::rules::ruleset::RuleSet::ares).
     fn execute_archive_event(
         &mut self,
         entity_id: u64,
         target: Option<crate::sim::combat::TargetKind>,
-        ares: bool,
     ) -> bool {
         self.planning_detach_actor(entity_id);
         // The target resolves only for a live object (`0x004C6DCD` precedes
@@ -1659,12 +1649,10 @@ impl Simulation {
         }
         let target = self.resolve_event_token(target);
         if let Some(object) = self.substrate.entities.get_mut(entity_id) {
-            // Ares 3.0 Networking_RespondToEvent_Selling (1005CE40, hook
-            // 0x4C6DDB): an object on Selling (0x13) that has no archive
-            // yet keeps none.
-            if ares
-                && object.mission.current().known()
-                    == Some(crate::sim::mission::MissionType::Selling)
+            // Ares 3.0p1 Networking_RespondToEvent_Selling (1005DC10, hook
+            // 0x4C6DDB): skip Set_ArchiveTarget while Selling without an
+            // archive, then resume at 0x4C6DE3.
+            if object.mission.current().known() == Some(crate::sim::mission::MissionType::Selling)
                 && object.archive_target().is_none()
             {
                 return true;

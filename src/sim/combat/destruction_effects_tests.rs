@@ -817,12 +817,14 @@ fn gsi_08_11_killing_hits_play_the_types_death_anims() {
 
 /// `0x00441D2F..0x00441D61`: a custom-palette type (`+0xDF0`) gives its
 /// DestroyAnim GetRemapColour's scheme from that palette for its owner; the
-/// same anim from an ordinary type gains a house remap only with Ares.
+/// same anim from an ordinary type gets its house scheme in P1.
 #[test]
 fn a_custom_palette_building_gives_its_destroy_anim_the_palette_scheme() {
     use crate::assets::asset_manager::{AssetManager, test_support::TestDirectory};
     use crate::sim::anim_class::AnimRemap;
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
     let mut rules = rules();
+    assert!(!rules.ares());
     let palette_root = TestDirectory::new("destroy-anim-palette");
     std::fs::write(palette_root.path().join("LIBTEM.PAL"), [0u8; 768]).unwrap();
     let assets = AssetManager::from_loose_root_for_test(palette_root.path());
@@ -861,7 +863,7 @@ fn a_custom_palette_building_gives_its_destroy_anim_the_palette_scheme() {
         hall,
         [(
             "DESTA".to_string(),
-            rules.ares().then_some(AnimRemap::House(owner))
+            Some(AnimRemap::House(owner))
         )]
     );
 }
@@ -1866,10 +1868,10 @@ fn a_power_plant_killed_while_selling_outlives_the_blow_until_its_update() {
     assert!(retired(&sim, plant));
 }
 
-/// A retained request with no loaded group keeps the original null remap;
-/// Ares441D25->441D37 instead assigns the ordinary house conversion.
+/// P1 0x441D25 -> 0x1005D150 -> 0x441D37 assigns the house remap
+/// when the requested palette is unavailable.
 #[test]
-fn palette_binding_missing_file_keeps_destroy_anim_unremapped() {
+fn palette_binding_missing_file_uses_the_house_destroy_anim_remap() {
     use crate::assets::asset_manager::{AssetManager, test_support::TestDirectory};
     use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
     let art = IniFile::from_str(ART);
@@ -1904,9 +1906,7 @@ fn palette_binding_missing_file_keeps_destroy_anim_unremapped() {
         remaps,
         [(
             "DESTA",
-            rules
-                .ares()
-                .then_some(crate::sim::anim_class::AnimRemap::House(owner))
+            Some(crate::sim::anim_class::AnimRemap::House(owner))
         )]
     );
 }
@@ -1981,7 +1981,7 @@ fn palette_binding_failed_request_does_not_shadow_or_inherit_loaded_group() {
                         palette: sim.interner.get("lib").unwrap(),
                     })
                 } else {
-                    rules.ares().then_some(AnimRemap::House(owner))
+                    Some(AnimRemap::House(owner))
                 }
             )],
             "{kind}"
@@ -2031,7 +2031,7 @@ fn destroy_anim_retains_each_loaded_palette_and_house_fallback_after_save() {
     // case-insensitive after this identity is frozen and later rendered.
     let first = sim.interner.intern("FIRST");
     let lib = sim.interner.intern("lib");
-    let fallback = rules.ares().then_some(AnimRemap::House(owner));
+    let fallback = Some(AnimRemap::House(owner));
     let expected = [
         Some(AnimRemap::ExtraBuildingScheme {
             house: owner,

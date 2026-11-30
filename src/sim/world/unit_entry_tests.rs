@@ -106,6 +106,70 @@ fn a_closed_gate_asks_its_own_house_about_the_mover() {
     assert_eq!(classify(&sim), Ok(7));
 }
 
+#[test]
+fn factory_bib_obeys_the_moving_houses_alliance_without_ares() {
+    use crate::map::houses::HouseAllianceMap;
+    use crate::sim::house_diplomacy::HouseAllianceAdmission;
+
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    let (mut sim, rules, _registry) = crate::sim::world::entry_test_fixture::fixture_with_rules(
+        "[VehicleTypes]\n0=MOVER\n[BuildingTypes]\n1=PLANT\n\
+         [MOVER]\nSpeedType=Track\n[PLANT]\nFoundation=1x1\nBib=yes\n",
+    );
+    assert!(!rules.ares());
+    let mut mover = GameEntity::test_default(90, "MOVER", "Americans", 10, 10);
+    mover.set_owner_for_test(sim.intern("Americans"));
+    mover.set_type_ref_for_test(sim.intern("MOVER"));
+    mover.set_category_for_test(EntityCategory::Unit);
+    mover.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
+    sim.substrate.entities.insert(mover);
+    let mut plant = GameEntity::test_default(91, "PLANT", "Russians", 11, 10);
+    plant.set_owner_for_test(sim.intern("Russians"));
+    plant.set_type_ref_for_test(sim.intern("PLANT"));
+    plant.set_category_for_test(EntityCategory::Structure);
+    sim.substrate.entities.insert(plant);
+    sim.substrate.occupancy.add(
+        11,
+        10,
+        91,
+        MovementLayer::Ground,
+        None,
+        CellListInsertion::AppendBuilding,
+    );
+    let cell = sim
+        .resolved_terrain
+        .as_ref()
+        .unwrap()
+        .native_cell_identity((11, 10));
+    let classify = |sim: &Simulation| {
+        classify_entry(
+            &EntryReadContext {
+                sim,
+                rules: &rules,
+                facts: None,
+            },
+            CellObjectMember::Entity(90),
+            cell,
+            InfantryEntryArgs {
+                direction: -1,
+                height: -1,
+                previous_cell: None,
+            },
+        )
+    };
+    let one_way = |asker: &str, other: &str| {
+        HouseAllianceAdmission::Admitted(HouseAllianceMap::from([(
+            asker.to_ascii_uppercase(),
+            [other.to_ascii_uppercase()].into(),
+        )]))
+    };
+    assert_eq!(classify(&sim), Ok(7));
+    sim.install_house_alliances(one_way("Russians", "Americans"), &rules);
+    assert_eq!(classify(&sim), Ok(7));
+    sim.install_house_alliances(one_way("Americans", "Russians"), &rules);
+    assert_eq!(classify(&sim), Ok(0));
+}
+
 /// The walk's continuation (`0x0073FC24..0x0073FD43`) on the native controls
 /// in `cell_entry_crush_tail.json`. Each enters at `0x0073FC24` with a crush
 /// latch, a running code and the selected plane's raw byte, over GROUND and

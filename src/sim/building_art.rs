@@ -412,7 +412,7 @@ impl Simulation {
         let owner = entity.owner();
         let cell = (entity.position.rx(), entity.position.ry());
         let refinery = object.refinery;
-        let powered = Self::anim_power_policy(object, entity, rules);
+        let powered = Self::anim_power_policy(object, entity);
         let damaged = requested_damage_state(
             entity.health,
             object.strength,
@@ -892,7 +892,7 @@ impl Simulation {
         let enabled = self.substrate.entities.get(id)?.building_art.stuff_enabled
             && self.building_operational_state(id, rules) == Some(true);
         if !enabled
-            && Self::anim_power_policy(object, self.substrate.entities.get(id)?, rules)
+            && Self::anim_power_policy(object, self.substrate.entities.get(id)?)
             && self.building_anim_power_flags(id, slot, rules).powered
         {
             self.substrate.anims.get_mut(new_id)?.pause();

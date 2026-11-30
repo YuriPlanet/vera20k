@@ -1545,10 +1545,10 @@ impl Simulation {
         {
             return;
         }
-        // Ares 3.0 CaptureManagerClass_DecideUnitFate_BuildingFate
-        // (1005C680, hook 0x47243F): a building queues Guard, with no roll;
-        // the other fates do nothing for a building.
-        if rules.ares_form() && !unit_is_foot {
+        // P1 CaptureManagerClass_DecideUnitFate_BuildingFate
+        // (0x47243F -> 0x1005D3A0): queue Guard for a building, bypassing
+        // the unit fate roll.
+        if !unit_is_foot {
             let now = self.session.binary_frame();
             let _ = self.mission_queue_exact(
                 unit_id,

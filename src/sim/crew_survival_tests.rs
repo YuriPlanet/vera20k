@@ -221,6 +221,39 @@ fn nominal_type_does_not_mark_ordinary_infantry_and_marker_changes_hash() {
     );
 }
 
+#[test]
+fn sale_skips_a_second_engineer_after_nine_retries_without_ares() {
+    let _ares = crate::rules::ares_switch::read_ares_way(false);
+    let text = RULES.replace("[ENGINEER]\n", "[ENGINEER]\nEngineer=yes\n");
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(&text),
+        &IniFile::from_str(ART),
+    )
+    .unwrap();
+    assert!(!rules.ares_form());
+    let mut sim = sim_with_houses(31);
+    let building = spawn(&mut sim, &rules, "GACNST", "Americans", 10, 10);
+    // The first Engineer's admission uses far fewer than 32 draws. A late
+    // ordinary crew roll lets the broken, uncapped path finish this fixture.
+    let mut draws = [0; 64];
+    draws[32] = 99;
+    sim.scenario_rng = SimRng::with_next_draws_for_test(&draws);
+    let before = sim.substrate.entities.keys_sorted();
+    assert!(sim.spawn_sale_crew(
+        &rules,
+        None,
+        building,
+        2,
+        &[(10, 10)],
+        &mut Default::default(),
+    ));
+    let survivors = new_ids(&sim, &before);
+    assert_eq!(survivors.len(), 1);
+    let survivor = sim.substrate.entities.get(survivors[0]).unwrap();
+    assert_eq!(sim.interner.resolve(survivor.type_ref()), "ENGINEER");
+    assert!(sim.scenario_rng.logical_state().index_a < 32);
+}
+
 /// Real producer timing and active-count goldens, not a replay of Rust's
 /// crew selection/placement algorithm. Failed placement has separate controls.
 #[test]

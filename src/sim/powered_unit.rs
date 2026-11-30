@@ -323,7 +323,7 @@ impl Simulation {
     /// `DeactivateSound=` where it stands unless it was already offline
     /// (`0x0070FD0E..0x0070FD5D`), and the latch (`0x0070FD62`).
     ///
-    /// Ares replaces the body (`1004CDC0`, hook `0x70FC90`, resuming at the
+    /// Ares 3.0p1 replaces the body (`1004DA30`, hook `0x70FC90`, resuming at the
     /// return `0x70FD6E`): the same steps, but no sound while the
     /// IKnowWhatImDoing mutex (`0xA8E7AC`, the object placement scope) is
     /// raised, and on the transition the light goes and a Building refreshes
@@ -355,7 +355,7 @@ impl Simulation {
         if foot {
             self.locomotor_power_off(id, rules, effects);
         }
-        let quiet = ares && self.object_placement_scope_active();
+        let quiet = self.object_placement_scope_active();
         Self::latch_deactivated(
             &self.interner,
             &mut self.substrate,
