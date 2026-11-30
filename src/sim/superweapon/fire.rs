@@ -594,7 +594,6 @@ fn click_fire(
                     owner,
                     sw_type_id,
                     cell,
-                    overlay_registry,
                     frame_effects,
                 );
             }
@@ -706,15 +705,7 @@ fn click_fire(
             cell,
         );
         // Activate10032020 raises its trigger events once Launch returned.
-        super::raise_ares_activation_events(
-            sim,
-            rules,
-            owner,
-            sw_type_id,
-            cell,
-            overlay_registry,
-            frame_effects,
-        );
+        super::raise_ares_activation_events(sim, rules, owner, sw_type_id, cell, frame_effects);
     }
     // `0x006CBBDE..0x006CBC34`: a type that is neither pairs no anim.
     let one_time = super_instance(&mut sim.super_weapons, owner, sw_type_id)

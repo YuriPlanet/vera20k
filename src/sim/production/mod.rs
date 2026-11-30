@@ -71,14 +71,14 @@ pub(crate) use self::production_sell::sell_back;
 pub use self::production_sell::sell_building_now_for_test;
 pub use self::production_sell::sell_stage_zero;
 pub use self::production_sell::{
-    SellOrder, can_sell_building, player_sell_type_admits, techno_refund,
+    SellOrder, can_sell_building, player_sell_type_admits, player_unit_sale_type_admits,
+    techno_refund,
 };
 pub(crate) use self::production_sell::{
     archive_less_sale, sell_after_owner_change, sell_complete, sell_stage_one,
     sell_useless_repair_contact, type_refund, undeploy_target,
 };
 pub(crate) use self::production_spawn::is_weapons_factory;
-pub use self::production_spawn::mark_war_factory_spawn_contact;
 pub use self::production_tech::{
     CameoDrawState, all_build_options_for_owner, build_options_for_types, cameo_draw_state,
     construction_options_for_owner, initial_construction_options,

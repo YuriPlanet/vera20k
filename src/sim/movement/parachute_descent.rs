@@ -48,6 +48,7 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::entity_display_layer;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::lifecycle::unmark_entity_remove;
 
 /// Begin parachute descent for an entity at world Z `drop_z` (leptons).
 /// Returns `true` on success.
@@ -542,7 +543,21 @@ impl crate::sim::world::Simulation {
         let marked = entity.lifecycle.cell_marked();
         let mut context = crate::sim::world::UninitContext::new(rules).with_effects(effects);
         if marked {
-            self.unmark_entity_remove(stable_id, context.reborrow());
+            unmark_entity_remove(
+                self.playfield_bounds(),
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &mut self.lifecycle_test_events,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &mut self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                self.bridge_state.as_ref(),
+                &mut self.overlay_grid,
+                stable_id,
+                context.reborrow(),
+            );
         }
         if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
             entity.position.put_z(z);

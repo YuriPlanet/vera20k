@@ -139,7 +139,7 @@ use crate::sim::world::entity_object_type;
 pub(crate) use claims::claim_for_test;
 pub(crate) use claims::module_claims;
 pub(crate) use claims::seat_mod_ai_houses;
-pub(crate) use control::module_target_before;
+pub(crate) use control::{module_decides_deploy, module_target_before};
 pub(crate) use decide::module_refuses_production;
 pub(crate) use held::ext_module_forbids;
 pub(crate) use messages::receive_module_message;

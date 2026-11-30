@@ -478,7 +478,9 @@ Items 1 and 2 of the control-point plan:
 - `DeployAllowed` is asked before every deploy: an MCV's (after its placement test), a
   simple deployer's start, and every infantryman's Do_Action(Deploy) through the one
   gate `deploy::infantry_request_deploy` (pending deploy, Mission_Unload, the
-  computer's automatic deploy, the Approach arm). A refusal leaves a DeploysInto unit
+  computer's automatic deploy, the Approach arm). The pending deploy is asked once
+  the stop that runs its callback has returned to the frame (a stop follow-up), so
+  the unit's stop never calls a module. A refusal leaves a DeploysInto unit
   queueing Guard, a simple deployer's or infantryman's Unload ending in Guard without
   deploying, the others standing. Undeploys are not asked (RFC 4.5). Tests: a standing
   GI's refusal (`ext_modules_control_tests.rs`); the Control Bench's

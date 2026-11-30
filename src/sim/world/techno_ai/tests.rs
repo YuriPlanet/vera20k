@@ -610,7 +610,6 @@ fn a_dead_medic_lets_go_of_an_enemy_on_its_corpse_visit() {
             id,
             crate::sim::world::InfantryDeathSequence::Die1,
             &rules,
-            &mut crate::sim::world::FrameEffects::default(),
         );
         sim.object_ai_visit_one(id, Some(&rules), &mut ObjectAiCtx::default());
         let corpse = sim.substrate.entities.get(id).unwrap();

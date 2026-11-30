@@ -17,6 +17,7 @@ use crate::sim::anim_class::spawn_named_anim;
 use crate::sim::components::DriveCoord;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::StringInterner;
+use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::movement::rocket_movement::{self, RocketHost};
 use crate::sim::projectile::ProjectileCoord;
@@ -94,7 +95,6 @@ impl RocketHost for RocketProcessHost<'_> {
             DriveCoord { x, y, z },
             self.rules,
             Some(self.rules.overlay_registry()),
-            &mut self.frame_effects,
         );
     }
     fn height(&self) -> i32 {
@@ -125,18 +125,22 @@ impl RocketHost for RocketProcessHost<'_> {
     }
     fn mark(&mut self, put: bool) {
         if put {
-            self.sim.foot_mark_put(
-                self.id,
-                self.rules,
-                Some(self.rules.overlay_registry()),
-                &mut self.frame_effects,
-            );
+            self.sim
+                .foot_mark_put(self.id, self.rules, Some(self.rules.overlay_registry()));
         } else {
-            self.sim.foot_mark_remove(
+            foot_mark_remove(
+                self.sim.playfield_bounds(),
+                &mut self.sim.substrate,
+                &self.sim.interner,
+                &mut self.sim.lifecycle_test_events,
+                &mut self.sim.zone_grid,
+                &mut self.sim.path_grid,
+                &self.sim.structure_navigation_cells,
+                &mut self.sim.resolved_terrain,
+                &mut self.sim.overlay_grid,
                 self.id,
                 self.rules,
                 Some(self.rules.overlay_registry()),
-                &mut self.frame_effects,
             );
         }
     }

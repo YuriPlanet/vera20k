@@ -4,6 +4,7 @@
 //! `0x00737C90` and `0x00442230`).
 
 use super::*;
+use crate::sim::movement::foot_mark::foot_mark_remove;
 
 pub(crate) fn handle_death(
     world: &mut Simulation,
@@ -581,7 +582,20 @@ fn finish_concrete_death(
             .object_type(type_id, rules)
             .is_some_and(|object| object.crashable);
     if category == EntityCategory::Unit && callbacks_enabled(&world.receiver_fixture) {
-        world.foot_mark_remove(dead_id, rules, overlay_registry, frame_effects);
+        foot_mark_remove(
+            world.playfield_bounds(),
+            &mut world.substrate,
+            &world.interner,
+            &mut world.lifecycle_test_events,
+            &mut world.zone_grid,
+            &mut world.path_grid,
+            &world.structure_navigation_cells,
+            &mut world.resolved_terrain,
+            &mut world.overlay_grid,
+            dead_id,
+            rules,
+            overlay_registry,
+        );
         let dying = crate::sim::crew_survival::DyingTransport {
             attacker: killing_attacker(&world.substrate.entities, damage_events, dead_id),
             ignore_defenses,
@@ -677,7 +691,6 @@ fn finish_concrete_death(
             anim_house,
             inf_death_anim,
             rules,
-            overlay_registry,
             frame_effects,
         );
         concrete_smudge_plans.push(ConcreteDeathSmudgePlan::Infantry(postlude));

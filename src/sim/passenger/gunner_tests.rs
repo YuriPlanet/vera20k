@@ -1504,13 +1504,7 @@ fn retail_a_refused_move_here_breaks_the_passengers_contact() {
         crate::sim::radio::RadioResponse::Roger
     );
     let at = crate::sim::movement::ground_pose::position_world_coord(&entity(&sim, ifv).position);
-    sim.foot_set_location_marked(
-        gi,
-        at,
-        rules,
-        None,
-        &mut crate::sim::world::FrameEffects::default(),
-    );
+    sim.foot_set_location_marked(gi, at, rules, None);
 
     crate::sim::world::dispatch_foot_mission(
         &mut sim,

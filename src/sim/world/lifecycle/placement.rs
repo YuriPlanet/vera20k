@@ -19,10 +19,17 @@ use super::{
     RevealPosition, UninitContext, base_reservation_perimeter_rect, building_base_reservation_rect,
     building_base_reservation_repair_rect, packed_reservation_coord,
 };
+use crate::sim::bridge_state::BridgeRuntimeState;
 use crate::sim::building_art::reposition_building_anim_slots;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
+use crate::sim::movement::foot_mark::foot_mark_remove;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::world::StructureNavigationCells;
 use crate::sim::world::gated::LifecycleTestEvents;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::lifecycle::reveal::trace_lifecycle_for_test;
@@ -131,12 +138,7 @@ impl Simulation {
             return false;
         };
         if entity.category() != EntityCategory::Structure {
-            return self.foot_mark_put(
-                stable_id,
-                context.rules,
-                context.registry(),
-                context.effects(),
-            );
+            return self.foot_mark_put(stable_id, context.rules, context.registry());
         }
         if entity.lifecycle.cell_marked {
             return false;
@@ -571,109 +573,152 @@ pub(super) fn clear_building_base_reservation_and_repair(
 
 impl Simulation {
     /// Mark(REMOVE) through the object's vt+0x124: `FootClass::Mark`
-    /// ([`Simulation::foot_mark_remove`]) for Infantry, Unit and Aircraft, the
+    /// ([`crate::sim::movement::foot_mark::foot_mark_remove`]) for Infantry, Unit and Aircraft, the
     /// building transaction below for a Structure.
+    #[cfg(test)]
     pub(crate) fn unmark_entity_remove(
         &mut self,
         stable_id: u64,
-        mut context: UninitContext<'_>,
+        context: UninitContext<'_>,
     ) -> bool {
-        let Some(entity) = self.substrate.entities.get_mut(stable_id) else {
-            return false;
-        };
-        if entity.category() != EntityCategory::Structure {
-            return self.foot_mark_remove(
-                stable_id,
-                context.rules,
-                context.registry(),
-                context.effects(),
-            );
-        }
-        if !entity.lifecycle.cell_marked {
-            return false;
-        }
-        entity.lifecycle.cell_marked = false;
-        let cells = entity_occupancy_cells(entity);
-        let layer = cell_list_layer_for_entity(
-            entity,
-            context.terrain().or(self.resolved_terrain.as_ref()),
-        );
-        let foundation = entity.seldom.type_facts.foundation().to_owned();
-        let hidden_profile = entity.seldom.type_facts.building_hidden_occupancy();
-        let current_cell = (entity.position.rx(), entity.position.ry());
-        if let Some(layer) = layer {
-            for &(rx, ry) in &cells {
-                self.substrate
-                    .occupancy
-                    .remove_on_layer(rx, ry, stable_id, layer);
-            }
-            #[cfg(any(test, feature = "test-support"))]
-            trace_lifecycle_for_test(
-                &mut self.lifecycle_test_events,
-                LifecycleTestEvent::RawOccupationListUnlinked,
-            );
-            if layer == crate::sim::movement::locomotor::MovementLayer::Ground
-                && hidden_profile.is_some_and(|profile| {
-                    self.substrate.hidden_occupation.exit_building(
-                        current_cell,
-                        &foundation,
-                        profile,
-                        Some((self.session.map_width(), self.session.map_height())),
-                        context.rules.ares_form(),
-                    )
-                })
-            {
-                self.substrate.entities.wake_all();
-                #[cfg(any(test, feature = "test-support"))]
-                trace_lifecycle_for_test(
-                    &mut self.lifecycle_test_events,
-                    LifecycleTestEvent::HiddenOccupationExited,
-                );
-            }
-            for &(rx, ry) in &cells {
-                self.substrate
-                    .raw_cell_occupation
-                    .clear_ground(rx, ry, BUILDING_OCCUPATION_BIT);
-            }
-            #[cfg(any(test, feature = "test-support"))]
-            if !cells.is_empty() {
-                trace_lifecycle_for_test(
-                    &mut self.lifecycle_test_events,
-                    LifecycleTestEvent::RawOccupationCleared,
-                );
-            }
-        }
-        // Building Mark43F180 -> PlaceUp5687F0 unlinks each Cell47EA90,
-        // clears occupation453DC0 and recalculates47D2B0 before Conceal
-        // resumes at5F4D73. Fatal Bullet receivers can remove Logic here,
-        // so no later object/frame visit may be required to release the path.
-        // Executed shared death path: tools/spatial_oracle/
-        // building_death_anims_joined_stock_smudges.json (building_mark).
-        // This projects current marked owners, retaining overlapping or
-        // still-marked dying structures; it adds no RNG/timer/detach work.
-        publish_recalculated_cells(
+        unmark_entity_remove(
             self.playfield_bounds(),
-            &self.substrate.entities,
+            &mut self.substrate,
             &self.interner,
+            &self.session,
+            &mut self.lifecycle_test_events,
             &mut self.zone_grid,
             &mut self.path_grid,
             &mut self.structure_navigation_cells,
-            self.resolved_terrain.as_ref(),
+            &mut self.resolved_terrain,
             self.bridge_state.as_ref(),
-            self.overlay_grid.as_ref(),
-            context.rules(),
-            &cells,
-        );
-        true
+            &mut self.overlay_grid,
+            stable_id,
+            context,
+        )
     }
+}
 
+/// Mark(REMOVE) through the object's vt+0x124: `FootClass::Mark`
+/// ([`crate::sim::movement::foot_mark::foot_mark_remove`]) for Infantry, Unit and Aircraft, the
+/// building transaction below for a Structure.
+pub(crate) fn unmark_entity_remove(
+    playfield_bounds: Option<PlayfieldBounds>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &mut StructureNavigationCells,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    bridge_state: Option<&BridgeRuntimeState>,
+    overlay_grid: &mut Option<OverlayGrid>,
+    stable_id: u64,
+    context: UninitContext<'_>,
+) -> bool {
+    let Some(entity) = substrate.entities.get_mut(stable_id) else {
+        return false;
+    };
+    if entity.category() != EntityCategory::Structure {
+        return foot_mark_remove(
+            playfield_bounds,
+            substrate,
+            interner,
+            lifecycle_test_events,
+            zone_grid_slot,
+            path_grid_slot,
+            &*structure_navigation_cells,
+            resolved_terrain,
+            overlay_grid,
+            stable_id,
+            context.rules,
+            context.registry(),
+        );
+    }
+    if !entity.lifecycle.cell_marked {
+        return false;
+    }
+    entity.lifecycle.cell_marked = false;
+    let cells = entity_occupancy_cells(entity);
+    let layer = cell_list_layer_for_entity(entity, context.terrain().or(resolved_terrain.as_ref()));
+    let foundation = entity.seldom.type_facts.foundation().to_owned();
+    let hidden_profile = entity.seldom.type_facts.building_hidden_occupancy();
+    let current_cell = (entity.position.rx(), entity.position.ry());
+    if let Some(layer) = layer {
+        for &(rx, ry) in &cells {
+            substrate
+                .occupancy
+                .remove_on_layer(rx, ry, stable_id, layer);
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        trace_lifecycle_for_test(
+            &mut *lifecycle_test_events,
+            LifecycleTestEvent::RawOccupationListUnlinked,
+        );
+        if layer == crate::sim::movement::locomotor::MovementLayer::Ground
+            && hidden_profile.is_some_and(|profile| {
+                substrate.hidden_occupation.exit_building(
+                    current_cell,
+                    &foundation,
+                    profile,
+                    Some((session.map_width(), session.map_height())),
+                    context.rules.ares_form(),
+                )
+            })
+        {
+            substrate.entities.wake_all();
+            #[cfg(any(test, feature = "test-support"))]
+            trace_lifecycle_for_test(
+                &mut *lifecycle_test_events,
+                LifecycleTestEvent::HiddenOccupationExited,
+            );
+        }
+        for &(rx, ry) in &cells {
+            substrate
+                .raw_cell_occupation
+                .clear_ground(rx, ry, BUILDING_OCCUPATION_BIT);
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        if !cells.is_empty() {
+            trace_lifecycle_for_test(
+                &mut *lifecycle_test_events,
+                LifecycleTestEvent::RawOccupationCleared,
+            );
+        }
+    }
+    // Building Mark43F180 -> PlaceUp5687F0 unlinks each Cell47EA90,
+    // clears occupation453DC0 and recalculates47D2B0 before Conceal
+    // resumes at5F4D73. Fatal Bullet receivers can remove Logic here,
+    // so no later object/frame visit may be required to release the path.
+    // Executed shared death path: tools/spatial_oracle/
+    // building_death_anims_joined_stock_smudges.json (building_mark).
+    // This projects current marked owners, retaining overlapping or
+    // still-marked dying structures; it adds no RNG/timer/detach work.
+    publish_recalculated_cells(
+        playfield_bounds,
+        &substrate.entities,
+        interner,
+        &mut *zone_grid_slot,
+        &mut *path_grid_slot,
+        &mut *structure_navigation_cells,
+        resolved_terrain.as_ref(),
+        bridge_state,
+        overlay_grid.as_ref(),
+        context.rules(),
+        &cells,
+    );
+    true
+}
+
+impl Simulation {
     /// ObjectClass::DropAsBomb5F4160: latch the fall before removing the
     /// old layer, clear OnBridge, then re-enter the ground list. Location,
     /// FallRate, parachute byte and locomotor order remain authoritative.
     /// Native multi-cell content hooks differ from full teardown Mark:
     /// neither building smudges nor unrelated track reservations are retired.
     /// Residual: hidden-building content callbacks beyond this relayer.
-    pub(crate) fn drop_as_bomb(&mut self, stable_id: u64, mut context: UninitContext<'_>) {
+    pub(crate) fn drop_as_bomb(&mut self, stable_id: u64, context: UninitContext<'_>) {
         let rules = context.rules;
         use crate::sim::movement::locomotor::MovementLayer;
         let Some(entity) = self.substrate.entities.get(stable_id) else {
@@ -703,7 +748,20 @@ impl Simulation {
                 )
             });
         if foot {
-            self.foot_mark_remove(stable_id, rules, context.registry(), &mut context.effects);
+            foot_mark_remove(
+                self.playfield_bounds(),
+                &mut self.substrate,
+                &self.interner,
+                &mut self.lifecycle_test_events,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                &mut self.overlay_grid,
+                stable_id,
+                rules,
+                context.registry(),
+            );
         } else {
             for &(rx, ry) in &cells {
                 self.substrate.occupancy.remove_on_layer(
@@ -731,7 +789,7 @@ impl Simulation {
             None,
         );
         if foot {
-            self.foot_mark_put(stable_id, rules, context.registry(), &mut context.effects);
+            self.foot_mark_put(stable_id, rules, context.registry());
         } else {
             for &(rx, ry) in &cells {
                 self.substrate.occupancy.add(
@@ -781,11 +839,27 @@ impl Simulation {
         }
         let _ = self.mark_entity_put(stable_id, UninitContext::default());
     }
+}
 
+#[cfg(any(test, feature = "test-support"))]
+impl Simulation {
     /// Fixture boundary; common lifecycle code calls the private unmark
     /// transaction instead.
-    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn remove_entity_occupancy(&mut self, stable_id: u64) {
-        self.unmark_entity_remove(stable_id, UninitContext::default());
+        unmark_entity_remove(
+            self.playfield_bounds(),
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &mut self.lifecycle_test_events,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &mut self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            self.bridge_state.as_ref(),
+            &mut self.overlay_grid,
+            stable_id,
+            UninitContext::default(),
+        );
     }
 }

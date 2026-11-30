@@ -2448,8 +2448,7 @@ fn a_warped_object_runs_none_of_its_ai_phases() {
             gi,
             crate::sim::movement::infantry_action::DO_READY,
             false,
-            &rules,
-            &mut crate::sim::world::FrameEffects::default()
+            &rules
         )
         .unwrap()
     );
@@ -2884,13 +2883,7 @@ fn a_warped_building_cannot_be_captured() {
             .unwrap()
             .walk_destination()
             .expect("Capture command installed its native building coordinate");
-        sim.run_walk_boundary(
-            engineer,
-            head,
-            &rules,
-            None,
-            &mut crate::sim::world::FrameEffects::default(),
-        );
+        sim.run_walk_boundary(engineer, head, &rules, None);
         sim.substrate
             .entities
             .get_mut(engineer)

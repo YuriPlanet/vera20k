@@ -50,7 +50,6 @@ fn a_hunter_without_a_target_idles_unless_a_campaign_computer_owns_it() {
                 crate::sim::movement::infantry_action::DO_READY,
                 false,
                 &rules,
-                &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap()
         );

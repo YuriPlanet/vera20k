@@ -31,6 +31,7 @@ use crate::rules::shp_vehicle_sequence::UnitShpReadState;
 use super::{FrameEffects, Simulation, UninitContext};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
+use crate::sim::movement::foot_mark::foot_mark_remove;
 
 fn unit_death_art(
     entities: &EntityStore,
@@ -96,7 +97,20 @@ impl Simulation {
             return false;
         }
         self.unit_death_explosion(rules, id, &mut Vec::new(), registry, effects);
-        self.foot_mark_remove(id, rules, registry, effects);
+        foot_mark_remove(
+            self.playfield_bounds(),
+            &mut self.substrate,
+            &self.interner,
+            &mut self.lifecycle_test_events,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            &mut self.overlay_grid,
+            id,
+            rules,
+            registry,
+        );
         self.uninit_with_context(id, UninitContext::new(rules).with_effects(effects));
         true
     }

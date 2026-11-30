@@ -202,25 +202,65 @@ fn dock_exit_coordinate_and_facing(
 /// producer to its product, through the shared radio owners, which own the
 /// reciprocal contacts, flags and their cleanup. No class test precedes
 /// them, and their answers are ignored.
-pub fn mark_war_factory_spawn_contact(
-    sim: &mut Simulation,
-    rules: &RuleSet,
+pub(crate) fn mark_war_factory_spawn_contact(
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &crate::sim::intern::StringInterner,
+    alliances: &crate::sim::house_diplomacy::HouseAlliances,
+    houses: &crate::sim::houses::Houses,
+    ares_tunnels: &crate::sim::ares_tunnel::AresTunnels,
+    terrain_objects: &crate::sim::terrain_object::TerrainObjectStore,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    binary_frame: u32,
+    lifecycle_test_events: &mut crate::sim::world::gated::LifecycleTestEvents,
     producer_id: u64,
     produced_id: u64,
-    effects: &mut FrameEffects<'_>,
+    rules: &RuleSet,
 ) {
     for message in [
         crate::sim::radio::RadioMessage::Hello,
         crate::sim::radio::RadioMessage::Tether,
     ] {
-        crate::sim::radio::transmit(
-            sim,
+        crate::sim::radio::transmit_object_message(
+            substrate,
+            interner,
+            alliances,
+            houses,
+            ares_tunnels,
+            terrain_objects,
+            terrain,
+            binary_frame,
+            lifecycle_test_events,
             producer_id,
             produced_id,
             message,
             crate::sim::radio::RadioPayload::default(),
             rules,
-            effects,
+        );
+    }
+}
+
+impl Simulation {
+    /// [`mark_war_factory_spawn_contact`] for fixtures.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn mark_war_factory_spawn_contact_for_test(
+        &mut self,
+        rules: &RuleSet,
+        producer_id: u64,
+        produced_id: u64,
+    ) {
+        mark_war_factory_spawn_contact(
+            &mut self.substrate,
+            &self.interner,
+            &self.house_alliances,
+            &self.houses,
+            &self.ares_tunnels,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            &mut self.lifecycle_test_events,
+            producer_id,
+            produced_id,
+            rules,
         );
     }
 }

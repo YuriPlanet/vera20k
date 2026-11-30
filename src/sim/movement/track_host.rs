@@ -23,7 +23,9 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::cell_contact::uncloak_contacts_at_cell;
 use crate::sim::movement::foot_approach::object_crushable_by_unit;
 use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
+use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::locomotor_owner::try_end_piggyback;
+use crate::sim::movement::tube_movement::track_tube_head;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
@@ -277,12 +279,20 @@ impl Simulation {
         }
         // Drive4B1297 / Ship6A095F: a tube word with no selected track enters
         // the tube instead of the paid loop.
-        if self.track_tube_head(
+        if track_tube_head(
+            self.playfield_bounds(),
+            &mut self.substrate,
+            &self.interner,
+            &mut self.lifecycle_test_events,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            &mut self.overlay_grid,
             invocation.entity_id,
             invocation.family,
             rules,
             registry,
-            effects,
         )? {
             return Ok(TrackPass::default());
         }
@@ -935,7 +945,20 @@ impl Simulation {
         let selected_cell = cell(coord);
         let crossing = old != selected_cell;
         if crossing {
-            self.foot_mark_remove(id, rules, registry, effects);
+            foot_mark_remove(
+                self.playfield_bounds(),
+                &mut self.substrate,
+                &self.interner,
+                &mut self.lifecycle_test_events,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                &mut self.overlay_grid,
+                id,
+                rules,
+                registry,
+            );
             observe(self, id, TrackWorldEvent::MarkRemove);
         }
         // A same-cell SetLocation runs with Marked cleared: the paid point
@@ -1027,13 +1050,9 @@ impl Simulation {
             self.substrate.replace_foot_marked_byte(id, marked);
         }
         if crossing {
-            self.foot_mark_put_observed(
-                id,
-                rules,
-                registry,
-                &mut |sim, id| observe(sim, id, TrackWorldEvent::MarkPut),
-                effects,
-            );
+            self.foot_mark_put_observed(id, rules, registry, &mut |sim, id| {
+                observe(sim, id, TrackWorldEvent::MarkPut)
+            });
         }
         if let Some(target) = pre_entry_cell {
             // Drive4B1999..4B1A58, after Mark(DOWN)4B1993 and before

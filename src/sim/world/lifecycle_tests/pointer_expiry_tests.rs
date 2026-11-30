@@ -772,16 +772,7 @@ fn infantry_target_expiry_clears_firing_action_before_target() {
         );
         insert_entity(&mut sim, 2, EntityCategory::Unit);
         let _ = sim.try_reveal_entity(2, request(9, 11, PlacementEvidence::MarkSucceeded));
-        assert!(
-            sim.infantry_do_action(
-                1,
-                doing,
-                true,
-                &rules,
-                &mut crate::sim::world::FrameEffects::default()
-            )
-            .unwrap()
-        );
+        assert!(sim.infantry_do_action(1, doing, true, &rules).unwrap());
         let listener = sim.substrate.entities.get_mut(1).unwrap();
         listener
             .attack_target
