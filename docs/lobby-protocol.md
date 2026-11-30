@@ -752,8 +752,11 @@ not know.
   another theater suffix, or [RA2 Mode](ra2-mode.md) is on), `ares` (`on` or `off`, the player's Ares setting where it
   decides which game opens: On unless a selected mod mounts `ares.mix` anyway, Off only
   with such a mod or over rules that hold an Ares key) and `files` with `count` (up to 32 names of the game-folder files
-  that change the rules the network compares, of `count`), each left out when unchanged:
-  `{}` for the original game. Texts are 1–64 bytes of well-formed UTF-16 without control
+  that change the rules the network compares, then of the retail archives, such as
+  `expandmd01.mix`, that hold other rules than the original game's, of `count`), each left
+  out when unchanged: `{}` for the original game. A Yuri's Revenge without patch 1.001
+  names nothing here, so its rooms' lines say the installed game files differ
+  (`LobbyNoChangesNamed`), and the game says the rest itself. Texts are 1–64 bytes of well-formed UTF-16 without control
   or format characters (such as bidi overrides), `count` at most 65535 and the header at
   most 8192 characters; the lobby ignores a malformed one whole.
 - `Vera-Quick-Match: 1` ([Quick Match](#quick-match)), `Vera-Host-Handover: 1` (host
