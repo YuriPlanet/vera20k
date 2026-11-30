@@ -22,6 +22,24 @@ pub fn try_exists(path: impl AsRef<std::path::Path>) -> std::io::Result<bool> {
 /// Writes `bytes` to a new hidden file in `dir`, syncs it, and hands its path
 /// to `publish` to move it into place. The staged file is removed when the
 /// write or `publish` fails, so no partial file is published or left behind.
+/// Flushes a written file to its device.
+///
+/// libnx's fsdev has no working fsync and answers EIO, which failed every
+/// save at its first write on the Switch. There the filesystem's commit
+/// (`platform_commit_user_save`, `fsdevCommitDevice`) is what makes the bytes
+/// durable, so nothing is done per file: the save paths commit after writing.
+pub fn sync_file(file: &std::fs::File) -> std::io::Result<()> {
+    #[cfg(not(target_os = "horizon"))]
+    {
+        file.sync_all()
+    }
+    #[cfg(target_os = "horizon")]
+    {
+        let _ = file;
+        Ok(())
+    }
+}
+
 #[cfg(not(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown")))]
 pub fn write_staged<E: From<std::io::Error>>(
     dir: &std::path::Path,
@@ -46,7 +64,7 @@ pub fn write_staged<E: From<std::io::Error>>(
     };
     let result = (|| -> Result<(), E> {
         file.write_all(bytes)?;
-        file.sync_all()?;
+        sync_file(&file)?;
         drop(file);
         publish(&stage)
     })();

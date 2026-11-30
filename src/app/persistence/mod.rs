@@ -621,7 +621,10 @@ impl SaveRepository {
                 .create_new(true)
                 .open(path)
                 .map_err(SaveWriteError::write_file)?;
-            let result = file.write_all(bytes).and_then(|()| file.sync_all());
+            // Horizon has no working fsync; its commit makes the save durable.
+            let result = file
+                .write_all(bytes)
+                .and_then(|()| crate::util::file_system::sync_file(&file));
             drop(file);
             if let Err(source) = result {
                 let _ = crate::util::file_system::remove_file(path);
