@@ -2320,7 +2320,10 @@ impl OrderingRoom {
         let mut payload = vec![SPEED_STATUS_EVENT];
         payload.extend_from_slice(&self.supported_speed_sources().to_le_bytes());
         payload.extend_from_slice(&self.active.to_le_bytes());
-        let request = self.sources[usize::from(source)].speed_request;
+        let request = self
+            .sources
+            .get(usize::from(source))
+            .and_then(|source| source.speed_request);
         varint::write(request.map_or(0, |request| request.id), &mut payload);
         payload.push(
             request
@@ -2360,7 +2363,19 @@ impl OrderingRoom {
         if self.active & (1 << source) == 0 {
             return Ok(error(OrderError::Inactive, 0));
         }
-        let state = &mut self.sources[usize::from(source)];
+        // What the room lacks for a change, read before the asker's state is
+        // borrowed; a probe (ID 0) returns before it uses them.
+        let final_frame = (MAX_MATCH_SECONDS * u64::from(self.certificate.tick_hz)) as u32;
+        let start = self.starts_at.filter(|&start| start <= now_ms);
+        let unavailable = start.is_none()
+            || self.supported_speed_sources() & self.active != self.active
+            || self.head >= final_frame
+            || !FRAME_RATES.contains(&frames_per_second)
+            || frames_per_second > self.certificate.tick_hz;
+        let paused = self.paused_at.is_some();
+        let Some(state) = self.sources.get_mut(usize::from(source)) else {
+            return Ok(error(OrderError::Inactive, 0));
+        };
         if id == 0 {
             state.speed_supported = true;
             return Ok(self.speed_status(source));
@@ -2376,16 +2391,9 @@ impl OrderingRoom {
         let cooling = state
             .speed_changed_at
             .is_some_and(|at| now_ms.saturating_sub(at) < SPEED_COOLDOWN_MS);
-        let final_frame = (MAX_MATCH_SECONDS * u64::from(self.certificate.tick_hz)) as u32;
-        let start = self.starts_at.filter(|&start| start <= now_ms);
-        let refused = if start.is_none()
-            || self.supported_speed_sources() & self.active != self.active
-            || self.head >= final_frame
-            || !FRAME_RATES.contains(&frames_per_second)
-            || frames_per_second > self.certificate.tick_hz
-        {
+        let refused = if unavailable {
             Some(SpeedRefusal::Unavailable)
-        } else if self.paused_at.is_some() {
+        } else if paused {
             Some(SpeedRefusal::Paused)
         } else if cooling {
             Some(SpeedRefusal::Cooldown)
@@ -2394,7 +2402,7 @@ impl OrderingRoom {
         };
         // Held before anything else, so that a retry of the same request is
         // answered alike.
-        self.sources[usize::from(source)].speed_request = Some(SpeedRequest {
+        state.speed_request = Some(SpeedRequest {
             id,
             frames_per_second,
             refused,
@@ -2409,7 +2417,7 @@ impl OrderingRoom {
             && !journal.reserve_entries(&[SPEED_ENTRY_BYTES])
         {
             // Its retries get the status, which says it was not applied.
-            if let Some(request) = &mut self.sources[usize::from(source)].speed_request {
+            if let Some(request) = &mut state.speed_request {
                 request.refused = Some(SpeedRefusal::Unavailable);
             }
             return Ok(error(OrderError::Backpressure, id));
@@ -2427,7 +2435,9 @@ impl OrderingRoom {
         pace.rate = frames_per_second;
         pace.anchor = Some((self.head, now_ms.saturating_sub(start)));
         pace.speed_changes += 1;
-        self.sources[usize::from(source)].speed_changed_at = Some(now_ms);
+        if let Some(state) = self.sources.get_mut(usize::from(source)) {
+            state.speed_changed_at = Some(now_ms);
+        }
         Ok(self.speed_status(source))
     }
 
