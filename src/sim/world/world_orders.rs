@@ -253,13 +253,14 @@ pub enum EntryClickAction {
 }
 
 /// The base action (`TechnoClass::What_Action_OnObject`) the entry rows
-/// test. The input layer decides it; Attack (5), GuardArea (0x1A),
-/// ToggleSelect (8) and a Unit's GRepair (0x1D) skip every entry row, and
-/// their callers do not ask.
+/// test. The input layer decides it; GuardArea (0x1A), ToggleSelect (8)
+/// and a Unit's GRepair (0x1D) skip every entry row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryBaseAction {
     /// Select (7): the building rows and the passenger rows.
     Select,
+    /// Attack (5) with neither force-attack key down: the Ivan Grinder row.
+    UnforcedAttack,
     /// Any other base action, such as Alt's Move (1): the passenger rows
     /// only.
     Other,
@@ -965,6 +966,26 @@ impl Simulation {
     ) -> Option<EntryClickAction> {
         let actor = self.substrate.entities.get(actor_id)?;
         let target = self.substrate.entities.get(target_id)?;
+        if base == EntryBaseAction::UnforcedAttack {
+            // Infantry 51EB24..51EB46 reaches the P1 hook at 51EB48 only for
+            // a human Ivan holding action 5. Handler 10025FD0 checks the
+            // building, Grinding, and the actor house's one-way alliance,
+            // then 10025F30 returns action 0xB before 51EB48..51EB7E can
+            // ask Bombable or return IvanBomb/NoIvanBomb.
+            return (actor.category() == EntityCategory::Infantry
+                && control.can_order(actor.owner())
+                && target.category() == EntityCategory::Structure
+                && self
+                    .object_type(actor.type_ref(), rules)
+                    .is_some_and(|ty| ty.ivan)
+                && self
+                    .object_type(target.type_ref(), rules)
+                    .is_some_and(|ty| ty.grinding)
+                && self
+                    .house_alliances
+                    .is_allied(&self.interner, actor.owner(), target.owner()))
+            .then_some(EntryClickAction::Grind);
+        }
         let select = base == EntryBaseAction::Select;
         match actor.category() {
             EntityCategory::Unit => {

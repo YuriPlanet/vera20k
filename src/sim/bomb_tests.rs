@@ -1616,7 +1616,86 @@ fn ares_a_sold_buildings_bomb_goes_off() {
     assert!(entity(&sim, tank).health.current() < 1000, "the blast");
 }
 
-/// Ares BombClass_GetCurrentFrame (100568C0) over a 13-frame image: six
+fn lethal_sale_credits_after_the_blast(is_building: bool, ares_way: bool) {
+    let _reads = crate::rules::ares_switch::read_ares_way(ares_way);
+    let ini = crate::sim::arena_fixture::clear_ground_ini(
+        &RULES
+            .replace(
+                "[GAPOWR]\nStrength=750",
+                "[GAPOWR]\nSoylent=37\nStrength=10",
+            )
+            .replace("[LTNK]\nStrength=300", "[LTNK]\nSoylent=37\nStrength=10")
+            .replace(
+                "[IvanBomber]\n",
+                "[IvanBomber]\nIvanBomb.DetonateOnSell=yes\n",
+            ),
+    );
+    let mut rules =
+        RuleSet::from_ini_with_sounds_for_test(&ini, &["CrazyIvanAttack", "CrazyIvanBombTick"])
+            .expect("bomb sold on buildable ground");
+    rules.set_buildup_control_for_test("GAPOWR", [0, 4, 1]);
+    let (mut sim, _) = arena(44, &rules);
+    let sold_type = if is_building { "GAPOWR" } else { "LTNK" };
+    let sold = spawn(&mut sim, &rules, sold_type, "Americans", 10, 10);
+    let witness = spawn(&mut sim, &rules, "HTNK", "Americans", 10, 9);
+    let ivan = spawn(&mut sim, &rules, "IVAN", "Russians", 30, 10);
+    let weapon = sim.interner.intern("IvanBomber");
+    sim.bomb_attach(ivan, Some(sold), Some(weapon), &rules);
+    let owner = sim.interner.get("Americans").unwrap();
+    let before = sim.houses[&owner].economy().credits();
+
+    if is_building {
+        assert!(crate::sim::production::sell_building_now_for_test(
+            &mut sim, &rules, sold
+        ));
+    } else {
+        assert!(crate::sim::production::foot_on_sold(
+            &mut sim,
+            &rules,
+            sold,
+            crate::sim::world::UninitContext::new(&rules),
+        ));
+    }
+
+    assert!(!entity(&sim, sold).lifecycle.object_alive());
+    assert!(!sim.bomb_carriers().contains(&sold));
+    assert!(
+        entity(&sim, witness).health.current() < 1000,
+        "the sale detonated"
+    );
+    assert_eq!(sim.houses[&owner].economy().credits(), before + 37);
+}
+
+#[test]
+fn sale_refunds_the_foot_after_its_lethal_ivan_blast() {
+    lethal_sale_credits_after_the_blast(false, true);
+}
+
+#[test]
+fn built_in_building_sale_refunds_after_its_lethal_ivan_blast() {
+    lethal_sale_credits_after_the_blast(true, false);
+}
+
+#[test]
+fn authored_ivan_flicker_rate_counts_complete_groups_with_stock_rules() {
+    let _reads = crate::rules::ares_switch::read_ares_way(false);
+    let rules =
+        rules_from(&RULES.replace("[IvanBomber]\n", "[IvanBomber]\nIvanBomb.FlickerRate=0\n"));
+    assert!(!rules.ares());
+    let (mut sim, grid) = arena(45, &rules);
+    let carrier = spawn(&mut sim, &rules, "HTNK", "Americans", 10, 10);
+    let ivan = spawn(&mut sim, &rules, "IVAN", "Russians", 11, 10);
+    attack(&mut sim, ivan, carrier);
+    run_until(&mut sim, &rules, &grid, 200, |sim| {
+        bomb(sim, carrier).is_some()
+    })
+    .expect("Ivan's shot planted the bomb");
+    let planted = bomb(&sim, carrier).unwrap().start_frame as u32;
+    sim.session.set_binary_frame_for_test(planted + 75);
+    assert_eq!(sim.bomb_clock_frame(carrier, &rules, 13), Some(2));
+}
+
+/// Ares P1 BombClass_GetCurrentFrame (10057570) over a 13-frame image: six
 /// two-frame stages of `delay / 6`, the second frame in the blink half; a
 /// rate below 1 counts single frames up to the last stage index; a death
 /// bomb shows the last frame; an image of one frame shows frame 0.

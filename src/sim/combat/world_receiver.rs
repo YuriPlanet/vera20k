@@ -3363,12 +3363,16 @@ fn run_special_detonation_arm(
             world.temporal_detonation(owner, target, rules, overlay_registry, effects);
         }
         SpecialDetonationAction::IvanBomb => {
-            // Ares replaces the arm (hook 0x46934D, Ares.dll 10056AF0).
-            if rules.ares() {
+            let weapon = detonation.payload.installed_weapon();
+            let uses_manual_policy = weapon
+                .and_then(|weapon| world.interner.weapon_type(weapon, rules))
+                .is_some_and(|weapon| weapon.ares_ivan_bomb.has_manual_detonation_policy());
+            // P1 46934D -> 100577A0 uses PlantBomb and its own spread walk.
+            if rules.ares() || uses_manual_policy {
                 world.ares_ivan_bomb_detonation(detonation, rules);
             } else {
-                // 0x00469343..0x00469375: the bullet's owner plants on a Techno.
-                world.bomb_attach(owner, object, None, rules);
+                // 469343..469375 is the stock single-victim attach.
+                world.bomb_attach(owner, object, weapon, rules);
             }
         }
         SpecialDetonationAction::BombDisarm => {

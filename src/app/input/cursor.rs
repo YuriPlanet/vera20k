@@ -946,6 +946,12 @@ pub(super) fn capability_cursor_for_hover(
 ) -> CursorFeedbackKind {
     use super::context_order::OrderModifier;
     use crate::map::entities::EntityCategory;
+    if rules.is_some_and(|rules| {
+        super::context_order::is_aircraft_or_building(sim, hover.stable_id)
+            && super::context_order::self_detonates(sim, rules, selected, hover.stable_id)
+    }) {
+        return CursorFeedbackKind::Detonate;
+    }
     // Ares hooks at the head of each class What_Action over an object: a
     // Deactivated cursor owner answers GetDeactivatedAction alone.
     if let (Some(actor), Some(rules)) = (best_id, rules)
@@ -4148,6 +4154,18 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
              1=ENGINEER\n\
              [VehicleTypes]\n\
              0=HTNK\n\
+             [Clear]\nBuildable=yes\n\
+             [AircraftTypes]\n\
+             0=BOMBAIR\n\
+             [BuildingTypes]\n\
+             0=BOMBSTRUCT\n\
+             [BOMBAIR]\n\
+             Strength=900\n\
+             Locomotor={{4A582746-9839-11D1-B709-00A024DDAFD1}}\n\
+             SpeedType=Winged\n\
+             Landable=yes\n\
+             [BOMBSTRUCT]\n\
+             Strength=900\n\
              [Warheads]\n\
              0=IvanBomb\n\
              1=BombDisarm\n\
@@ -4348,6 +4366,59 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
                     "{keys:?} over {kind:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_lone_bombed_aircraft_or_building_dispatches_detonate() {
+        use crate::app::input::context_order::{OrderModifier, self_detonation_command};
+
+        let _ares = crate::rules::ares_switch::read_ares_way(false);
+        let rules = bomb_cursor_rules_with("CanDetonateTimeBomb=yes\n");
+        assert!(!rules.ares());
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 16);
+        sim.session_mut_for_test()
+            .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let player = sim.interner().get("Americans");
+        sim.session_mut_for_test()
+            .set_current_house_for_test(player);
+        let ivan = sim
+            .spawn_object("IVAN", "Americans", 6, 6, 0, &rules)
+            .unwrap();
+        for (name, kind, rx) in [
+            ("BOMBAIR", HoverTargetKind::FriendlyUnit, 8),
+            ("BOMBSTRUCT", HoverTargetKind::FriendlyStructure, 12),
+        ] {
+            let carrier = sim
+                .spawn_object(name, "Americans", rx, 6, 0, &rules)
+                .unwrap_or_else(|| panic!("spawn {name}"));
+            sim.bomb_attach_for_test(ivan, Some(carrier), &rules);
+            assert!(sim.bomb_carriers().contains(&carrier));
+            let hover = HoverTargetKindWithId {
+                kind,
+                stable_id: carrier,
+            };
+            assert_eq!(
+                capability_cursor_for_hover(
+                    &sim,
+                    &[carrier],
+                    Some(carrier),
+                    &hover,
+                    Some(&rules),
+                    None,
+                    OrderModifier::Shift,
+                    false,
+                    false,
+                    &mut Default::default(),
+                ),
+                CursorFeedbackKind::Detonate,
+            );
+            assert!(self_detonation_command(&sim, &rules, &[ivan, carrier], carrier).is_none());
+            let command = self_detonation_command(&sim, &rules, &[carrier], carrier).unwrap();
+            assert!(sim.apply_command("Americans", &command, Some(&rules)));
+            assert!(!sim.bomb_carriers().contains(&carrier));
         }
     }
 }

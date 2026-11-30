@@ -138,20 +138,37 @@ fn retail_rules_offer_no_detonate() {
     assert!(!scene.sim.bomb_detonate_action(scene.tank, &scene.rules));
 }
 
-/// Ares `TechnoExt::CanDetonateAttachedBomb @ 100433A0` (hook `0x006FFEC0`):
+/// P1 `TechnoExt::CanDetonateAttachedBomb @ 10043E80` (hook `0x006FFEC0`):
 /// the planting weapon's `IvanBomb.CanDetonateTimeBomb=yes` offers Detonate
 /// over retail's Rules `no`.
 #[test]
 fn the_planting_weapons_key_offers_detonate() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let _ares = crate::rules::ares_switch::read_ares_way(false);
     let Some(mut scene) = own_bombed_tank("[IvanBomber]\nIvanBomb.CanDetonateTimeBomb=yes\n")
     else {
         return;
     };
     assert!(!scene.rules.combat_damage.can_detonate_time_bomb);
     assert!(scene.sim.bomb_detonate_action(scene.tank, &scene.rules));
+    assert!(!scene.rules.ares());
     scene.click_detonate();
     assert!(!scene.tank_alive());
+}
+
+/// The planted bomb's kind chooses the override at P1 10043EE1/10043F07.
+#[test]
+fn a_builtin_death_bomb_uses_its_own_manual_key() {
+    let _ares = crate::rules::ares_switch::read_ares_way(false);
+    let Some(mut scene) = own_bombed_tank(
+        "[IvanBomber]\nIvanBomb.DeathBombOnAllies=yes\n\
+         IvanBomb.CanDetonateTimeBomb=no\nIvanBomb.CanDetonateDeathBomb=yes\n",
+    ) else {
+        return;
+    };
+    assert!(!scene.rules.ares() && !scene.rules.combat_damage.can_detonate_death_bomb);
+    assert!(scene.sim.bomb_detonate_action(scene.tank, &scene.rules));
+    scene.click_detonate();
+    assert!(!scene.armed());
 }
 
 /// Online only the bomb's House sets it off, wherever its carrier belongs:

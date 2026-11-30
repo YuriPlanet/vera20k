@@ -61,9 +61,9 @@ pub struct AresIvanBomb {
     /// (+0xA6), Nullable<bool> over Rules `CanDetonateTimeBomb`/
     /// `CanDetonateDeathBomb` (`TechnoExt::CanDetonateAttachedBomb`).
     can_detonate: [Option<bool>; 2],
-    /// `IvanBomb.DetonateOnSell` (+0xA8, yes): a bomb on a sold object goes
-    /// off (`WeaponTypeExt::OnSell` 10055A80).
-    pub(crate) detonate_on_sell: bool,
+    /// P1 10056730 uses +0xA8, whose constructor default is yes. Retain
+    /// authorship for the built-in reader, where the stock sale is the fallback.
+    pub(crate) detonate_on_sell: Option<bool>,
 }
 
 impl AresIvanBomb {
@@ -82,8 +82,14 @@ impl AresIvanBomb {
         warhead: None,
         image: Vec::new(),
         can_detonate: [None, None],
-        detonate_on_sell: true,
+        detonate_on_sell: None,
     };
+
+    /// The P1 clock needs the planting weapon's complete frame groups
+    /// whenever the author chose the fuse, rate or shape.
+    pub(crate) fn uses_clock(&self) -> bool {
+        self.delay.is_some() || self.flicker_rate.is_some() || !self.image.is_empty()
+    }
 
     /// The `IvanBomb.Image` file names in pass order, for the art owner.
     pub fn image_names(&self) -> &[String] {
@@ -106,44 +112,67 @@ impl AresIvanBomb {
         }
     }
 
+    /// A timed or death bomb can use the built-in P1 detonation policy.
+    pub(crate) fn has_manual_detonation_policy(&self) -> bool {
+        self.manual_detonation_policy() != ([None; 2], false, false)
+    }
+
+    pub(crate) fn manual_detonation_policy(&self) -> ([Option<bool>; 2], bool, bool) {
+        (
+            self.can_detonate,
+            self.death_bomb,
+            self.death_bomb_on_allies,
+        )
+    }
+
     /// LoadFromINIFile 10055520's reads of these keys, in its order. The
     /// warhead and the two sounds are bound by their own owners.
     pub(crate) fn read(section: &IniSection) -> Self {
         let _ares = crate::rules::ares_switch::ares_reads();
         let mut bomb = Self::CONSTRUCTED;
-        bomb.death_bomb = section.read_ares_bool("IvanBomb.DeathBomb", bomb.death_bomb);
-        bomb.death_bomb_on_allies =
-            section.read_ares_bool("IvanBomb.DeathBombOnAllies", bomb.death_bomb_on_allies);
+        // P1 1005636F/10056382 read the kind that selects the detonation key.
+        crate::rules::ares_switch::not_ares_read(|| {
+            bomb.death_bomb = section.read_ares_bool("IvanBomb.DeathBomb", bomb.death_bomb);
+            bomb.death_bomb_on_allies =
+                section.read_ares_bool("IvanBomb.DeathBombOnAllies", bomb.death_bomb_on_allies);
+        });
         bomb.destroys_bridges =
             section.read_ares_bool("IvanBomb.DestroysBridges", bomb.destroys_bridges);
         bomb.detachable = section.read_ares_bool("IvanBomb.Detachable", bomb.detachable);
         bomb.damage = section.read_ares_nullable_int("IvanBomb.Damage", bomb.damage);
-        bomb.delay = section.read_ares_nullable_int("IvanBomb.Delay", bomb.delay);
-        bomb.flicker_rate =
-            section.read_ares_nullable_int("IvanBomb.FlickerRate", bomb.flicker_rate);
-        bomb.image =
-            section.read_string_with("IvanBomb.Image", 2048, Vec::new(), |mut images, name| {
-                // `_snprintf_s(flag, _TRUNCATE, "%s.shp")` into char[256].
-                let mut file = format!("{name}.shp");
-                let mut end = file.len().min(255);
-                while !file.is_char_boundary(end) {
-                    end -= 1;
-                }
-                file.truncate(end);
-                images.push(file);
-                images
-            });
-        for (slot, key) in [
-            "IvanBomb.CanDetonateTimeBomb",
-            "IvanBomb.CanDetonateDeathBomb",
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            bomb.can_detonate[slot] = section.read_ares_nullable_bool(key, bomb.can_detonate[slot]);
-        }
-        bomb.detonate_on_sell =
-            section.read_ares_bool("IvanBomb.DetonateOnSell", bomb.detonate_on_sell);
+        crate::rules::ares_switch::not_ares_read(|| {
+            bomb.delay = section.read_ares_nullable_int("IvanBomb.Delay", bomb.delay);
+            bomb.flicker_rate =
+                section.read_ares_nullable_int("IvanBomb.FlickerRate", bomb.flicker_rate);
+            bomb.image =
+                section.read_string_with("IvanBomb.Image", 2048, Vec::new(), |mut images, name| {
+                    // `_snprintf_s(flag, _TRUNCATE, "%s.shp")` into char[256].
+                    let mut file = format!("{name}.shp");
+                    let mut end = file.len().min(255);
+                    while !file.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    file.truncate(end);
+                    images.push(file);
+                    images
+                });
+        });
+        // P1 1005644C/10056462 read the two Nullable<bool> overrides.
+        crate::rules::ares_switch::not_ares_read(|| {
+            for (slot, key) in [
+                "IvanBomb.CanDetonateTimeBomb",
+                "IvanBomb.CanDetonateDeathBomb",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                bomb.can_detonate[slot] =
+                    section.read_ares_nullable_bool(key, bomb.can_detonate[slot]);
+            }
+        });
+        bomb.detonate_on_sell = crate::rules::ares_switch::not_ares_read(|| {
+            section.read_ares_nullable_bool("IvanBomb.DetonateOnSell", bomb.detonate_on_sell)
+        });
         bomb
     }
 }
@@ -462,7 +491,8 @@ mod tests {
         assert_eq!(boom.warhead, Some(Some("BLAST".to_string())));
         assert_eq!((boom.damage, boom.delay), (None, Some(90)));
         assert_eq!(boom.image, ["CLOCK.shp", "MAPCLOCK.shp"]);
-        assert!(!boom.detachable && boom.destroys_bridges && boom.detonate_on_sell);
+        assert!(!boom.detachable && boom.destroys_bridges);
+        assert_eq!(boom.detonate_on_sell, None);
         assert_eq!(bomb("DUD").warhead, Some(None));
         let read = AresIvanBomb::read(IniFile::from_str("[W]\nDamage=1\n").section("W").unwrap());
         assert_eq!(read, AresIvanBomb::CONSTRUCTED);

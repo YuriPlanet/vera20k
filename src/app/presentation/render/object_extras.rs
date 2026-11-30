@@ -315,7 +315,7 @@ fn status_instances<'a>(
     let mut first = u32::MAX;
     let mut last = 0;
     for index in [
-        *bomb_clock,
+        bomb_clock.as_ref().map(|(index, _)| *index),
         *wrench,
         *power_off,
         *rank,
@@ -370,8 +370,10 @@ fn draw_status_prefix<'a>(
     else {
         unreachable!("line parents fence status attachment passes");
     };
-    if let (Some(index), Some(shape)) = (bomb_clock, overlay.bomb_clock()) {
-        //6F524E: MOUSEPAL N1, E00/493DF0 consumes A and bypasses Z.
+    if let Some((index, image)) = bomb_clock
+        && let Some(shape) = overlay.bomb_image(image.as_deref())
+    {
+        // 6F524E: MOUSEPAL N1, E00/493DF0 consumes A and bypasses Z.
         batch.draw_passthrough_range(pass, shape.texture(), buffer, *index, 1);
     }
     if let (Some(index), Some(shape)) = (wrench, overlay.repair_wrench()) {

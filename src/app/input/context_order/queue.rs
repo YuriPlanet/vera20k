@@ -6,14 +6,14 @@ use super::{
     ares_deactivated_selection_click, armed_action_with, attack_branch_orders,
     building_click_orders, building_selection_click, cell_guard_area_action_with,
     cell_harvest_order, cursor_owner, disarm_bomb_engineers, engineer_capture_orders, entry_orders,
-    finish_order, friendly_bomb_ivans, garrison_entry_orders, infantry_arm_attacks_with,
-    infantry_c4_action_with, infiltrator_capture_orders, locked_move_cells, lone_self_foot_release,
+    finish_order, friendly_bomb_ivans, garrison_entry_orders, hovered_entry_action,
+    infantry_arm_attacks_with, infantry_c4_action_with, infantry_self_guard_area,
+    infiltrator_capture_orders, is_aircraft_or_building, locked_move_cells, lone_self_foot_release,
     move_click_command, object_action_answers_friendly, object_attack_click_command_with,
-    object_click_release, object_guard_order, object_key_action_with, object_key_target, projected_order_selection,
-    infantry_self_guard_area,
-    push_move_flash, resolve_order_modifiers, selection_can_attack_move, self_answers_no_deploy,
-    self_click_command, self_detonates, terrain_forced, unit_repair_branch_orders,
-    vehicle_capture_action,
+    object_click_release, object_guard_order, object_key_action_with, object_key_target,
+    projected_order_selection, push_move_flash, resolve_order_modifiers, selection_can_attack_move,
+    self_answers_no_deploy, self_click_command, self_detonation_command, terrain_forced,
+    unit_repair_branch_orders, vehicle_capture_action,
 };
 use crate::app::AppState;
 use crate::app::input::commands::preferred_local_owner;
@@ -195,11 +195,9 @@ pub(crate) fn try_queue_context_order(
     // Ctrl+Shift = attack move, Ctrl+Alt = guard area. Shift alone only makes a
     // Cell's What_Action answer Move — see `OrderModifier` for the full
     // derivation.
-    let mut modifier = resolve_order_modifiers(
-        is_ctrl_held(state),
-        is_shift_held(state),
-        is_alt_held(state),
-    );
+    let force_attack_key = is_ctrl_held(state);
+    let mut modifier =
+        resolve_order_modifiers(force_attack_key, is_shift_held(state), is_alt_held(state));
     // The object receiver 4D74E0 reads the force-move key itself
     // (`0x004D79EC..0x004D7A14`), whatever chord it is part of.
     let force_move_key = is_alt_held(state);
@@ -277,6 +275,14 @@ pub(crate) fn try_queue_context_order(
             return false;
         }
         speaker_id = current_objects.first().copied();
+        if let Some(target) = hover.as_ref().map(|target| target.stable_id)
+            && is_aircraft_or_building(sim, target)
+            && let Some(command) =
+                self_detonation_command(sim, &resources.rules, &current_objects, target)
+        {
+            queued.push(CommandEnvelope::new(owner_id, execute_tick, command));
+            return finish_order(state, queued, None, rally_announce, None);
+        }
         // `CurrentObjects`: DetermineAction and the gates that read the
         // selection's size see every selected object. Orders go only to the
         // objects whose ClickedAction can still send one.
@@ -383,6 +389,13 @@ pub(crate) fn try_queue_context_order(
         // selected building's rungs read the force-move key itself
         // ([`building_click_orders`]), so its Shift orders nothing.
         let key_modifier = modifier;
+        // The P1 Ivan row asks the physical force-attack key even if an
+        // ineligible group lost the attack-move promotion above.
+        let entry_modifier = if force_attack_key && key_modifier == OrderModifier::Normal {
+            OrderModifier::AttackMove
+        } else {
+            key_modifier
+        };
         if matches!(
             shift_key_action,
             Some(ObjectKeyAction::Move | ObjectKeyAction::NoMove)
@@ -666,6 +679,26 @@ pub(crate) fn try_queue_context_order(
                 .iter()
                 .copied()
                 .filter(|&id| !(cell_shot && foot_shrouded(id)))
+                .filter(|&id| {
+                    // A delegated actor can consider the viewer's hostile
+                    // Grinder allied. Its Grind reaches the entry dispatch
+                    // in place of that actor's Attack.
+                    !(entry_modifier == OrderModifier::Normal
+                        && hover.as_ref().is_some_and(|target| {
+                            target.kind == HoverTargetKind::EnemyStructure
+                                && sim.session().has_custom_control_grants()
+                                && hovered_entry_action(
+                                    sim,
+                                    &control,
+                                    &resources.rules,
+                                    id,
+                                    target,
+                                    entry_modifier,
+                                    force_move_key,
+                                    Some(overlay_registry),
+                                ) == Some(crate::sim::world::EntryClickAction::Grind)
+                        }))
+                })
                 .collect();
             attack_branch_orders(
                 sim,
@@ -863,7 +896,7 @@ pub(crate) fn try_queue_context_order(
                     &current_objects,
                     &mut selected_units,
                     target,
-                    key_modifier,
+                    entry_modifier,
                     force_move_key,
                     Some(overlay_registry),
                 )
@@ -974,14 +1007,14 @@ pub(crate) fn try_queue_context_order(
                 return true;
             }
             if let Some(target) = hover.as_ref()
-                && self_detonates(sim, &resources.rules, &current_objects, target.stable_id)
-                && let Some(record) = sim.encode_detonate_record(target.stable_id)
+                && let Some(command) = self_detonation_command(
+                    sim,
+                    &resources.rules,
+                    &current_objects,
+                    target.stable_id,
+                )
             {
-                queued.push(CommandEnvelope::new(
-                    owner_id,
-                    execute_tick,
-                    Command::SynchronizedRecord { record },
-                ));
+                queued.push(CommandEnvelope::new(owner_id, execute_tick, command));
                 return finish_order(state, queued, None, rally_announce, None);
             }
             if context_actions_enabled

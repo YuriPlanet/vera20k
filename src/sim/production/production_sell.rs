@@ -208,14 +208,9 @@ pub(crate) fn foot_on_sold(
     id: u64,
     mut context: UninitContext<'_>,
 ) -> bool {
-    // Ares FootClass_Sell_Detonate (hook 0x4D9F7B), On_Sold's first step.
-    // RESIDUAL: a blast that destroys the unit ends the sale here; native
-    // runs the rest of On_Sold on the destroyed unit.
-    if rules.ares_form()
-        && !sim.bomb_detonate_on_sell(id, rules, context.registry(), context.effects())
-    {
-        return true;
-    }
+    // P1 4D9F7B -> 10057780 detonates before the owner cue and refund.
+    // The receiver remains readable until the ordinary pending-delete drain.
+    sim.bomb_detonate_on_sell(id, rules, context.registry(), context.effects());
     let Some(owner) = sim.substrate.entities.get(id).map(|entity| entity.owner()) else {
         return false;
     };
@@ -454,15 +449,9 @@ pub(crate) fn sell_back(
     }
     sim.substrate.ares_prism_remove_from_network(id, true, rules.ares());
     if !buildup {
-        // Ares BuildingClass_Sell_DetonateNoBuildup (hook 0x4471D5) before
-        // the wall's removal; a wall its blast destroys is not removed twice.
-        if rules.ares_form()
-            && firestorm_wall
-            && !sim.bomb_detonate_on_sell(id, rules, registry, frame_effects)
-        {
-            return true;
-        }
         if firestorm_wall {
+            // P1 4471D5 -> 10057780 continues into the wall's no-refund tail.
+            sim.bomb_detonate_on_sell(id, rules, registry, frame_effects);
             let mut context = UninitContext::new(rules).with_effects(frame_effects);
             let _ = sim.techno_limbo_with_context(id, context.reborrow());
             sim.uninit_with_context(id, context);
@@ -965,12 +954,9 @@ pub(crate) fn sell_complete(
         KillCallback::Terminal,
         context.reborrow(),
     );
-    // Ares BuildingClass_Mi_Selling_DetonatePostBuildup (hook 0x44A1FF),
-    // after vt+0xE0. RESIDUAL: a blast that destroys the building ends the
-    // sale with no refund; native runs the refund and UnInit on it.
-    if rules.ares_form() && !sim.bomb_detonate_on_sell(id, rules, registry, context.effects()) {
-        return false;
-    }
+    // P1 44A1FF -> 10057760 detonates after vt+E0. Its zero return
+    // leaves the lamp, refund, Limbo and UnInit tail in the native order.
+    sim.bomb_detonate_on_sell(id, rules, registry, context.effects());
     sim.lighting_sources.set_building_light_active(id, false);
     //44A215 queries the live receiver's refund;44A21B re-reads its owner.
     // Pending removal is not an Alive/health gate: the retained receiver's

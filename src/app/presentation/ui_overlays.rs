@@ -110,14 +110,12 @@ struct HudBomb {
 }
 
 impl HudBomb {
-    /// `Simulation::bomb_clock_frame` at `binary_frame`, the captured one,
-    /// over an image of `frames` frames. `ares_form` is the game's
-    /// `RuleSet::ares_form`, which `Simulation::bomb_clock_frame` reads.
-    fn clock_frame(&self, binary_frame: i32, frames: usize, ares_form: bool) -> Option<i32> {
-        if ares_form {
-            self.clock?.frame(binary_frame, frames)
-        } else {
-            self.clock_frame
+    /// Stock GetClockFrame is independent of the art. P1 10057570
+    /// receives the SHP's frame count from the selected art.
+    fn clock_frame(&self, binary_frame: i32, frames: usize) -> Option<i32> {
+        match self.clock {
+            Some(clock) => clock.frame(binary_frame, frames),
+            None => self.clock_frame,
         }
     }
 }
@@ -1584,8 +1582,10 @@ impl StatusViewport {
 /// One Display parent's clock, wrench, rank, health and pip commands in Extras order.
 #[derive(Debug, Default)]
 pub(crate) struct TechnoExtras {
-    ///6F519B..524E: BOMBCURS/MOUSEPAL N1 prefix, before every other status.
+    /// 6F519B..6F524E draws the bomb SHP through the MOUSEPAL N1 prefix.
     pub bomb_clock: Option<SpriteInstance>,
+    /// The selected custom SHP, if any. None is the stock BOMBCURS strip.
+    pub bomb_image: Option<String>,
     ///6F5253..5345: WRENCH/MOUSEPAL N1 prefix, before rank and Building lines.
     pub wrench: Option<SpriteInstance>,
     /// Ares 10049FE0 (hook 0x6F526C): the POWEROFF/MOUSEPAL marker drawn
@@ -2125,7 +2125,7 @@ pub(crate) fn techno_extras_for_parent(
     if entity.sinking.is_active() || entity.passenger_role.is_inside_transport() {
         return strip;
     }
-    // The bomb clock and the 10049FE0 markers follow `RuleSet::ares_form`.
+    // The repair and power-off markers here follow `RuleSet::ares_form`.
     // The submerged strip follows `RuleSet::ares`.
     let ares_form = rules.is_some_and(RuleSet::ares_form);
     let ares = rules.is_some_and(RuleSet::ares);
@@ -2191,25 +2191,18 @@ pub(crate) fn techno_extras_for_parent(
             )
             .then_some(instance)
         };
-        // Ares hook 0x6F523C (10056CC0) draws the bomb weapon's
-        // `IvanBomb.Image` in place of BOMBCURS.SHP, and hook 0x438A00
-        // (100568C0) counts the frame over that image.
-        let images: &[String] = if ares_form {
-            bomb.map_or(&[][..], |bomb| &bomb.images[..])
-        } else {
-            &[]
-        };
+        // P1 10057970 selects the art and 10057570 counts its frames.
         if bomb_visible
             && rules.is_some()
-            && let (Some(bomb), Some(shape)) = (bomb, overlay.bomb_image(images))
-            && let Some(frame) = bomb.clock_frame(
-                sim.session().binary_frame() as i32,
-                shape.frame_count(),
-                ares_form,
-            )
+            && let Some(bomb) = bomb
+            && let Some((image, shape)) = overlay.choose_bomb_image(&bomb.images)
+            && let Some(frame) =
+                bomb.clock_frame(sim.session().binary_frame() as i32, shape.frame_count())
             && let Ok(frame) = usize::try_from(frame)
+            && let Some(instance) = prefix(shape, frame, 0.0)
         {
-            strip.bomb_clock = prefix(shape, frame, 0.0);
+            strip.bomb_clock = Some(instance);
+            strip.bomb_image = image.map(str::to_owned);
         }
         let binary_frame = sim.session().binary_frame() as i32;
         let options = sim.session().game_options();

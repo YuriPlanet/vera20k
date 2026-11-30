@@ -21,6 +21,151 @@ use crate::ui::main_menu_dialogs::options::HealthBarMode;
 use serde_json::Value;
 
 #[test]
+#[ignore = "requires GPU; replay binds the custom Ivan bomb SHP after lowering"]
+fn authored_bomb_clocks_replay_the_selected_shp_texture() {
+    use crate::map::source::test_support::TestDirectory;
+    use crate::sim::command::{Command, CommandEnvelope};
+
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let dir = TestDirectory::new("custom-bomb-clock");
+    // Identical one-frame geometry. The stock strip has red index 1;
+    // the authored strip has green index 2, so a mismatched bind is visible.
+    for (name, ink) in [("bombcurs.shp", 1), ("testclock.shp", 2)] {
+        let mut shp = Vec::new();
+        for word in [0u16, 2, 2, 1] {
+            shp.extend_from_slice(&word.to_le_bytes());
+        }
+        let mut frame = [0u8; 24];
+        frame[4..6].copy_from_slice(&2u16.to_le_bytes());
+        frame[6..8].copy_from_slice(&2u16.to_le_bytes());
+        frame[8] = 1;
+        frame[20..24].copy_from_slice(&32u32.to_le_bytes());
+        shp.extend_from_slice(&frame);
+        shp.extend_from_slice(&[ink; 4]);
+        dir.write(name, &shp);
+    }
+    let mut palette = [0; 768];
+    palette[3] = 63;
+    palette[7] = 63;
+    dir.write("mousepal.pal", &palette);
+    let assets = AssetManager::from_loose_root_with_ares_for_test(dir.path());
+    let ini = crate::sim::arena_fixture::clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n[InfantryTypes]\n0=TESTIVAN\n\
+         [VehicleTypes]\n0=TARGET\n[Warheads]\n0=BOMBWH\n[CombatDamage]\nIvanTimedDelay=450\n\
+         [TESTIVAN]\nStrength=125\nSpeed=4\nIvan=yes\nPrimary=TESTBOMB\n\
+         Locomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n\
+         [TARGET]\nStrength=300\nSpeed=4\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+         [TESTBOMB]\nDamage=1\nROF=50\nRange=4\nProjectile=INVIS\nWarhead=BOMBWH\n\
+         IvanBomb.Image=testclock\n[INVIS]\nInviso=yes\n[BOMBWH]\nIvanBomb=yes\n",
+    );
+    let rules = crate::rules::ruleset::RuleSet::from_ini(&ini).unwrap();
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
+    let ivan = sim
+        .spawn_object_at_height("TESTIVAN", "Americans", 10, 10, 0, 0, &rules)
+        .unwrap();
+    let target = sim
+        .spawn_object_at_height("TARGET", "Russians", 12, 10, 0, 0, &rules)
+        .unwrap();
+    crate::sim::arena_fixture::discover(&mut sim, target);
+    let sender = sim.interner().get("Americans").unwrap();
+    sim.queue_command(CommandEnvelope::new(
+        sender,
+        sim.session().tick() + 1,
+        Command::Attack {
+            attacker_id: ivan,
+            target_id: target,
+        },
+    ));
+    for _ in 0..100 {
+        if sim.bomb_carriers().contains(&target) {
+            break;
+        }
+        let commands = sim.take_due_commands();
+        sim.advance_tick(&commands, Some(&rules), None, None, 33);
+    }
+    assert!(sim.bomb_carriers().contains(&target));
+
+    let gpu = Gpu::new();
+    let format = wgpu::TextureFormat::Bgra8UnormSrgb;
+    let size = [64, 64];
+    let mut batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, format);
+    let mut overlay =
+        SelectionOverlay::new_on_device(&gpu.device, &gpu.queue, &batch, Some(&assets));
+    overlay.load_ares_bomb_images(&gpu.device, &gpu.queue, &batch, &assets, &rules);
+    let actor = sim.entities().get(target).unwrap();
+    let coord = crate::sim::movement::ground_pose::object_get_coords(actor, sim.resolved_terrain());
+    let point = crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
+    let mut cam = camera(size);
+    cam.camera_pos = [point.0 - 32.0, point.1 - 32.0];
+    batch.write_camera(&gpu.queue, cam);
+    let a = ShroudBuffer::fixture(&gpu.device, &gpu.queue, size, cam.camera_pos, &[0; 64 * 64]);
+    batch.bind_shroud(&gpu.device, Some(&a));
+    let status = techno_extras_for_parent(
+        &sim,
+        &ObjectRecord::of_test_sim(&sim, &rules, target),
+        Some(&rules),
+        &overlay,
+        None,
+        None,
+        StatusViewport {
+            camera: cam.camera_pos,
+            size: [64.0, 64.0],
+            zoom: 1.0,
+            ignore_visibility: true,
+        },
+        HealthBarMode::Vanilla,
+    );
+    assert!(status.bomb_clock.is_some());
+    let display = NativeDisplayOrder::new(&[target]);
+    let mut parent = OwnedPlannedObject::object(
+        display.object_draw(target, SpriteEncoding::Plain).unwrap(),
+        vec![],
+    );
+    parent.status = Some(status);
+    let layer = lower_ground_object_instances(vec![parent]);
+    let mut pool = InstanceBufferPool::new();
+    pool.upload_on_device(
+        &gpu.device,
+        &gpu.queue,
+        "object_extras",
+        &layer.extras_instances,
+    );
+    let color = gpu.target(size, format);
+    let depth = gpu.target(size, wgpu::TextureFormat::Depth32Float);
+    let cv = color.create_view(&Default::default());
+    let dv = depth.create_view(&Default::default());
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    clear(
+        &mut encoder,
+        &cv,
+        &dv,
+        u16::MAX,
+        wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+    );
+    let mut terrain = TerrainDrawRenderer::new(&gpu.device, &gpu.queue, format, &batch);
+    terrain.prepare(&gpu.device, &color, &dv, batch.camera_uniform());
+    super::object_extras::draw_object_extras(
+        &mut encoder,
+        &cv,
+        &dv,
+        &mut terrain,
+        [0, 0, 64, 64],
+        &batch,
+        Some(&overlay),
+        pool.get("object_extras").map(|(buffer, _)| buffer),
+        None,
+        &layer,
+    );
+    let read = gpu.read(&mut encoder, &color);
+    let pixels = gpu.finish(encoder, &[read], size).remove(0);
+    assert!(
+        pixels
+            .chunks_exact(4)
+            .any(|pixel| pixel[1] > 100 && pixel[2] == 0)
+    );
+}
+
+#[test]
 #[ignore = "requires retail assets and GPU; screen-pixel health bars across wheel zoom"]
 fn wheel_zoom_keeps_mobile_health_pixels_identical() {
     wheel_zoom_health_pixels("MTNK", EntityCategory::Unit);

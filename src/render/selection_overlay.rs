@@ -542,11 +542,8 @@ impl SelectionOverlay {
         }
     }
 
-    /// Load every weapon's Ares `IvanBomb.Image` candidates once per match:
-    /// `read<SHPStruct*>` (Ares.dll 10040640) loads the file at Rules read
-    /// and keeps the pointer; TechnoClass_DrawExtras_IvanBombImage
-    /// (10056CC0, hook 0x6F523C) draws it through BOMBCURS's MOUSEPAL convert.
-    /// The match loader calls it when the Rules were read the Ares way.
+    /// Load authored IvanBomb.Image candidates once per match. P1 6F523C
+    /// -> 10057970 draws the selected SHP through the shared MOUSEPAL convert.
     pub(crate) fn load_ares_bomb_images(
         &mut self,
         device: &wgpu::Device,
@@ -579,18 +576,28 @@ impl SelectionOverlay {
         }
     }
 
-    /// The bomb image for a carrier whose `IvanBomb.Image` candidates are
-    /// `names`: the last that loaded, else BOMBCURS.SHP. Runs in every game:
-    /// the caller passes no names unless the Rules were read the Ares way.
-    pub(crate) fn bomb_image(&self, names: &[String]) -> Option<&CenteredShapeStrip> {
-        if let Some(strip) = names
+    /// Select the last image that loaded, else BOMBCURS.SHP. Its identity
+    /// travels with the instance, so the draw uses this same SHP's texture.
+    pub(crate) fn choose_bomb_image(
+        &self,
+        names: &[String],
+    ) -> Option<(Option<&str>, &CenteredShapeStrip)> {
+        if let Some((name, strip)) = names
             .iter()
             .rev()
-            .find_map(|name| self.ares_bomb_images.get(name))
+            .find_map(|name| self.ares_bomb_images.get_key_value(name))
         {
-            return Some(strip);
+            return Some((Some(name), strip));
         }
-        self.bomb_clock()
+        self.bomb_clock().map(|strip| (None, strip))
+    }
+
+    /// The texture already selected by the producer for this clock.
+    pub(crate) fn bomb_image(&self, name: Option<&str>) -> Option<&CenteredShapeStrip> {
+        match name {
+            Some(name) => self.ares_bomb_images.get(name),
+            None => self.bomb_clock(),
+        }
     }
 
     /// Load each `[DigitalDisplayTypes]` entry's `Shape=`/`Palette=` once per

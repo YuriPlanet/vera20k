@@ -1353,6 +1353,16 @@ impl RuleSet {
             b"projectile-attached-system-v1".hash(&mut hasher);
             attached_systems.hash(&mut hasher);
         }
+        let manual_bombs = Self::by_upper_id(self.weapon_entries().filter_map(|(id, weapon)| {
+            let settings = &weapon.ares_ivan_bomb;
+            settings
+                .has_manual_detonation_policy()
+                .then_some((id, settings.manual_detonation_policy()))
+        }));
+        if !manual_bombs.is_empty() {
+            b"ivan-manual-detonation-weapons-v1".hash(&mut hasher);
+            manual_bombs.hash(&mut hasher);
+        }
         // A later invalid raw token retains BulletType+294. Equal flattened
         // INIs can therefore differ in the child-fan and parent-cluster gates.
         let airburst_flags = self
@@ -1923,6 +1933,15 @@ impl RuleSet {
         // The live family order is independent of HashMap iteration and may
         // survive earlier passes absent from the current source stack.
         self.weapon_array.hash(&mut hasher);
+        let bomb_weapons = Self::by_upper_id(self.weapon_entries().filter_map(|(id, weapon)| {
+            let bomb = &weapon.ares_ivan_bomb;
+            let settings = (bomb.delay, bomb.detonate_on_sell);
+            (settings != (None, None)).then_some((id, settings))
+        }));
+        if !bomb_weapons.is_empty() {
+            b"ivan-bomb-delay-sale-v1".hash(&mut hasher);
+            bomb_weapons.hash(&mut hasher);
+        }
         Self::by_upper_id(self.warhead_entries().map(|(name, wh)| {
             (
                 name,

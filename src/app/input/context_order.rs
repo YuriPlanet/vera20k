@@ -209,7 +209,7 @@ pub(super) use self_click::is_simple_deploy_unit;
 use self_click::lone_self_foot_release;
 pub(super) use self_click::self_answers_no_deploy;
 pub(super) use self_click::self_click_command;
-pub(super) use self_click::self_detonates;
+pub(super) use self_click::{is_aircraft_or_building, self_detonates, self_detonation_command};
 
 #[cfg(all(test, tests_app_input_a_c))]
 #[path = "building_redeploy_tests.rs"]

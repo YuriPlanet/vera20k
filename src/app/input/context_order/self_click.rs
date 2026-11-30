@@ -58,32 +58,55 @@ fn self_deploy_is_blocked(
 /// first (Infantry `0x0051E462`). The click sends the DETONATE event
 /// (`Simulation::encode_detonate_record`), with no voice.
 ///
-/// RESIDUALS: only Infantry and Units are represented. Native also answers
-/// it for an Aircraft or Building carrier, whose class ladders VERA does not
-/// route through this rung, and a player's healer Unit (negative weapon
-/// damage) over itself answers Select first (`0x0073FDF0..0x0073FE3B`).
-/// Shift's ToggleSelect, which native asks after this rung, is asked first.
+/// P1 Aircraft ClickedAction 417C4E delegates the Detonate action to Foot,
+/// including through the 4D74EC -> 1004D830 deactivation hook. A building's
+/// 443414 -> 10017610 keeps action 0x37 on the native 443576 event producer.
+/// Infantry disarm and a healer Unit's earlier class result stay with their
+/// owners.
 pub(in crate::app::input) fn self_detonates(
     sim: &crate::sim::world::Simulation,
     rules: &crate::rules::ruleset::RuleSet,
     selected_ids: &[u64],
     target: u64,
 ) -> bool {
-    // Ares 3.0 IvanBombsA (10056D30, hook 0x6FFEC0) answers before the
-    // berserk and warp exits; the click's berserk and deactivation refusals
-    // let Detonate through (0x51F1D8, 0x7388EB, 0x4D74EC: 10056BF0,
-    // 10056DA0, 1004CBC0).
-    let exits = |entity: &crate::sim::game_entity::GameEntity| {
-        !rules.ares() && (entity.berserk.is_active() || entity.is_warped_out())
-    };
     selected_ids == [target]
         && sim.entities().get(target).is_some_and(|entity| {
-            matches!(
-                entity.category(),
-                EntityCategory::Infantry | EntityCategory::Unit
-            ) && !exits(entity)
+            // Building447218..447230 refuses InvisibleInGame before the
+            // ordinary Techno What_Action. It cannot reach a normal click.
+            entity.category() != EntityCategory::Structure
+                || sim
+                    .interner()
+                    .object_type(entity.type_ref(), rules)
+                    .is_some_and(|object| !object.invisible_in_game)
         })
         && sim.bomb_detonate_action(target, rules)
+}
+
+/// Aircraft and buildings send the same Bomb owner's record directly, before
+/// the app's separate shift/structure/Foot click branches.
+pub(in crate::app::input) fn is_aircraft_or_building(
+    sim: &crate::sim::world::Simulation,
+    target: u64,
+) -> bool {
+    sim.entities().get(target).is_some_and(|entity| {
+        matches!(
+            entity.category(),
+            EntityCategory::Aircraft | EntityCategory::Structure
+        )
+    })
+}
+
+pub(in crate::app::input) fn self_detonation_command(
+    sim: &crate::sim::world::Simulation,
+    rules: &crate::rules::ruleset::RuleSet,
+    selected: &[u64],
+    target: u64,
+) -> Option<Command> {
+    if !self_detonates(sim, rules, selected, target) {
+        return None;
+    }
+    sim.encode_detonate_record(target)
+        .map(|record| Command::SynchronizedRecord { record })
 }
 
 /// What a Deactivated (`+0x1C8`) object answers over an object.
