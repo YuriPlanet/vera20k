@@ -166,7 +166,7 @@ pub(crate) fn rests(
         // The bomb, the managers and the cloak steps.
         && entity.bomb().is_none()
         && entity.slave_manager().is_none()
-        && entity.capture_manager.is_none()
+        && entity.capture_manager().is_none()
         && entity.spawn_manager.is_none()
         && entity.cloak.is_none()
         && !super::techno_ai_cloak::cloak_producer_ticks(entity, object, ares)

@@ -488,7 +488,7 @@ impl Simulation {
             .substrate
             .entities
             .get(id)
-            .is_some_and(|entity| entity.capture_manager.is_some())
+            .is_some_and(|entity| entity.capture_manager().is_some())
         {
             self.free_all_captures(id, rules, Some(rules.overlay_registry()), effects);
         }

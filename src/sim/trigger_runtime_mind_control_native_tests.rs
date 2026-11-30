@@ -90,7 +90,7 @@ fn mind_control_tag_ingress_matches_original_callbacks_and_live_trigger_state() 
                 .entities
                 .get(source)
                 .unwrap()
-                .capture_manager
+                .capture_manager()
                 .is_some(),
             flag("manager"),
             "{name}"

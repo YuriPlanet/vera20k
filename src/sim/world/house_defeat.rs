@@ -1716,7 +1716,7 @@ fn set_original_owner_to_civilian(
     };
     if let Some(manager) = entities
         .get_mut(controller)
-        .and_then(|controller| controller.capture_manager.as_mut())
+        .and_then(|controller| controller.capture_manager_mut())
     {
         manager.set_original_owner(victim, civilian);
     }

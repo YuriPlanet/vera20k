@@ -145,13 +145,9 @@ fn a_frame_lists_the_objects_that_can_draw_a_line() {
         );
         match id {
             7 => entity.seldom.selection.set_selected_for_test(true),
-            12 => {
-                entity.capture_manager = Some(Box::new(CaptureManagerState::with_victims_for_test(
-                    1,
-                    false,
-                    &[25],
-                )))
-            }
+            12 => entity.set_capture_manager_for_test(Box::new(
+                CaptureManagerState::with_victims_for_test(1, false, &[25]),
+            )),
             25 => entity.seldom.mind_control = MindControlLink::controlled_by_for_test(12),
             _ => {}
         }

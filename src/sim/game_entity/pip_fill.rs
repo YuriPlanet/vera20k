@@ -74,7 +74,7 @@ impl GameEntity {
                 maximum,
             ),
             PipScale::MindControl => {
-                let Some(manager) = self.capture_manager.as_ref() else {
+                let Some(manager) = self.capture_manager() else {
                     return 0;
                 };
                 (controlled_count.unwrap_or_else(|| manager.count()), maximum)

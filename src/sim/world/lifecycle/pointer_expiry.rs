@@ -151,7 +151,7 @@ impl Simulation {
         if let Some(manager) = &listener.spawn_manager {
             manager.expiry_names().try_for_each(&mut name)?;
         }
-        if let Some(manager) = &listener.capture_manager {
+        if let Some(manager) = listener.capture_manager() {
             manager.victims().try_for_each(&mut name)?;
         }
         listener
@@ -1737,13 +1737,13 @@ impl Simulation {
                         .substrate
                         .entities
                         .get(listener_id)
-                        .and_then(|entity| entity.capture_manager.as_ref())
+                        .and_then(|entity| entity.capture_manager())
                         .is_some_and(|manager| manager.victims().any(|victim| victim == expired_id))
                     && let Some(manager) = self
                         .substrate
                         .entities
                         .get_mut(listener_id)
-                        .and_then(|entity| entity.capture_manager.as_mut())
+                        .and_then(|entity| entity.capture_manager_mut())
                 {
                     manager.pointer_expired(expired_id);
                 }

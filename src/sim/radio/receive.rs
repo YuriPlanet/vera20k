@@ -606,7 +606,7 @@ pub(crate) fn can_load(
     // sender's Size= within SizeLimit= it answers ROGER; otherwise the later
     // arms decide (`0x0043C4F8`). `tunnel` is `None` without Ares.
     if let Some(tunnel) = tunnel {
-        if let Some(manager) = unit.capture_manager.as_ref()
+        if let Some(manager) = unit.capture_manager()
             && (manager.has_any() || unit.seldom.mind_control.is_mind_controlled())
         {
             return CanLoad::Answer(RadioResponse::Negatory);

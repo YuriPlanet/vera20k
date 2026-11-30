@@ -1016,7 +1016,7 @@ pub(super) fn hash_entity_owed(
     // CaptureManager capacity and MCNode order gate future fire/mission
     // decisions. As with SpawnManager, absent managers add no bytes so
     // worlds without a mind-control controller keep legacy hashes.
-    if let Some(ref manager) = entity.capture_manager {
+    if let Some(manager) = entity.capture_manager() {
         3u8.hash(hasher);
         manager.hash(hasher);
     }

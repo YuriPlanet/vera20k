@@ -1011,8 +1011,7 @@ fn retail_dominator_takes_a_captive_from_its_controller() {
         .entities
         .get(yuri)
         .unwrap()
-        .capture_manager
-        .as_ref()
+        .capture_manager()
         .unwrap();
     assert_eq!(manager.victims().count(), 0);
     assert!(!attached_anim(&sim, tank, "MINDANIM"));

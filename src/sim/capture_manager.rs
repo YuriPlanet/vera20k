@@ -412,7 +412,7 @@ pub fn selected_capture_link_coordinates(
     let Some(entity) = entities.get(id) else {
         return links;
     };
-    if entity.capture_manager.is_some() {
+    if entity.capture_manager().is_some() {
         return links;
     }
     if let Some(cargo) = entity.passenger_role().cargo() {
@@ -450,7 +450,7 @@ fn capture_link_coordinates_inner(
     let Some(controller) = entities.get(id) else {
         return Vec::new();
     };
-    let Some(manager) = controller.capture_manager.as_ref() else {
+    let Some(manager) = controller.capture_manager() else {
         return Vec::new();
     };
     let Some(object) = interner.object_type(controller.type_ref(), rules) else {
@@ -746,7 +746,7 @@ impl CaptureControllerFacts {
         let _ = interner;
         #[cfg(not(feature = "phobos"))]
         let _ = entities;
-        let manager = controller.capture_manager.as_ref()?;
+        let manager = controller.capture_manager()?;
         #[cfg(feature = "phobos")]
         let (ignore_size, release_victim) = {
             let object = interner.object_type(controller.type_ref(), rules)?;
@@ -940,7 +940,7 @@ pub fn capture_effective_count(
 ) -> Option<i32> {
     let controller = entities.get(controller_id)?;
     let object = interner.object_type(controller.type_ref(), rules)?;
-    let manager = controller.capture_manager.as_ref()?;
+    let manager = controller.capture_manager()?;
     Some(if rules.mind_control_ignore_size_for(object) {
         manager.count()
     } else {
@@ -986,7 +986,7 @@ pub(crate) fn capture_manager_is_full(
 ) -> bool {
     let Some(manager) = entities
         .get(controller_id)
-        .and_then(|controller| controller.capture_manager.as_ref())
+        .and_then(|controller| controller.capture_manager())
     else {
         return false;
     };
@@ -1145,7 +1145,7 @@ impl Simulation {
         };
         let (Some(controller_object), Some(manager)) = (
             self.object_type(controller.type_ref(), rules),
-            controller.capture_manager.as_ref(),
+            controller.capture_manager(),
         ) else {
             return false;
         };
@@ -1169,7 +1169,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(controller_id)
-                .and_then(|controller| controller.capture_manager.as_ref())
+                .and_then(|controller| controller.capture_manager())
             else {
                 break;
             };
@@ -1237,7 +1237,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(controller_id)
-                .and_then(|controller| controller.capture_manager.as_ref())
+                .and_then(|controller| controller.capture_manager())
                 .filter(|manager| manager.max_control == 1)
                 .map(|manager| manager.victims().rev().collect())
                 .unwrap_or_default();
@@ -1280,7 +1280,7 @@ impl Simulation {
         // A node's victim is a name the pointer-expiry index reads.
         if let Some(manager) = controller.and_then(|controller| {
             let _ = controller.note_names();
-            controller.capture_manager.as_mut()
+            controller.capture_manager_mut()
         }) {
             manager.nodes.push(ControlNode {
                 victim: target_id,
@@ -1702,7 +1702,7 @@ impl Simulation {
         let Some(firer) = self.substrate.entities.get(initial.source_id) else {
             return;
         };
-        if firer.capture_manager.is_none() {
+        if firer.capture_manager().is_none() {
             return;
         }
         // 469249 casts to Object, not Techno. Terrain can raise the events
@@ -2016,7 +2016,7 @@ impl Simulation {
             .substrate
             .entities
             .get(controller_id)
-            .and_then(|controller| controller.capture_manager.as_ref())
+            .and_then(|controller| controller.capture_manager())
         else {
             return false;
         };
@@ -2119,7 +2119,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get_mut(controller_id)
-                .and_then(|controller| controller.capture_manager.as_mut())
+                .and_then(|controller| controller.capture_manager_mut())
                 && index < manager.nodes.len()
             {
                 manager.nodes.remove(index);
@@ -2141,7 +2141,7 @@ impl Simulation {
             .substrate
             .entities
             .get(controller_id)
-            .and_then(|controller| controller.capture_manager.as_ref())
+            .and_then(|controller| controller.capture_manager())
             .map(|manager| manager.victims().rev().collect())
             .unwrap_or_default();
         for victim in victims {
@@ -2369,7 +2369,7 @@ impl Simulation {
             .substrate
             .entities
             .get(controller_id)
-            .and_then(|controller| controller.capture_manager.as_ref())
+            .and_then(|controller| controller.capture_manager())
             .map(|manager| manager.infinite)
         else {
             return;
@@ -2387,7 +2387,7 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get_mut(controller_id) else {
             return;
         };
-        let Some(manager) = entity.capture_manager.as_mut() else {
+        let Some(manager) = entity.capture_manager_mut() else {
             return;
         };
         // `0x00471A64..0x00471A6C`: this precedes the overload-check
@@ -2451,7 +2451,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get_mut(controller_id)
-                .and_then(|controller| controller.capture_manager.as_mut())
+                .and_then(|controller| controller.capture_manager_mut())
             {
                 manager.overload_sound_played = true;
             }

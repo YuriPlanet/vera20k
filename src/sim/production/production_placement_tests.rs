@@ -751,8 +751,7 @@ fn a_prime_acquires_a_placed_pillbox_before_construction_commences() {
         sim.entities()
             .get(prime)
             .unwrap()
-            .capture_manager
-            .as_ref()
+            .capture_manager()
             .unwrap()
             .count(),
         1

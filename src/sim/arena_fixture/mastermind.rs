@@ -151,8 +151,7 @@ impl MindScene {
                 actor.health.current(),
                 self.words(),
                 actor
-                    .capture_manager
-                    .as_ref()
+                    .capture_manager()
                     .map(|manager| manager.victims().count()),
             )
         });
@@ -213,8 +212,7 @@ impl MindScene {
             .entities()
             .get(self.mind)
             .unwrap()
-            .capture_manager
-            .as_ref()
+            .capture_manager()
             .unwrap()
             .victims()
             .collect()

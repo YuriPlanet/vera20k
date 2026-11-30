@@ -62,7 +62,7 @@ fn check_fill(row: &serde_json::Value, rules: &RuleSet) {
     }
     if let Some(count) = input["capture_count"].as_u64() {
         let victims: Vec<_> = (10..10 + count).collect();
-        entity.capture_manager = Some(Box::new(CaptureManagerState::with_victims_for_test(
+        entity.install_capture_manager(Box::new(CaptureManagerState::with_victims_for_test(
             object.pip_max(rules),
             true,
             &victims,

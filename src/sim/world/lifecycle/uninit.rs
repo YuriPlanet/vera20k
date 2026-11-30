@@ -132,7 +132,7 @@ impl Simulation {
                 entity.category(),
                 EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
             );
-            if foot && entity.capture_manager.is_some() {
+            if foot && entity.capture_manager().is_some() {
                 self.free_all_captures(
                     stable_id,
                     context.rules(),

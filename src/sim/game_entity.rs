@@ -409,7 +409,7 @@ pub struct GameEntity {
     /// authoritative runtime state; they cannot be reconstructed from the
     /// victims' back-links.
     #[serde(default)]
-    pub capture_manager: Option<Box<crate::sim::capture_manager::CaptureManagerState>>,
+    capture_manager: Option<Box<crate::sim::capture_manager::CaptureManagerState>>,
     /// Spawn-manager pool carried by a `Spawns=` parent (V3 Launcher,
     /// Dreadnought, Boomer, Aircraft Carrier, Destroyer). Mirrors the native
     /// `TechnoClass+0x2D0` manager pointer: present iff `Spawns=` resolved.
@@ -2212,6 +2212,40 @@ impl GameEntity {
     pub(crate) fn clear_slave_manager(&mut self) {
         let _ = self.note_names();
         self.slave_manager = None;
+    }
+
+    /// The reversible mind-control manager owned by this controller, if any.
+    pub fn capture_manager(&self) -> Option<&crate::sim::capture_manager::CaptureManagerState> {
+        self.capture_manager.as_deref()
+    }
+
+    pub(crate) fn capture_manager_mut(
+        &mut self,
+    ) -> Option<&mut crate::sim::capture_manager::CaptureManagerState> {
+        let _ = self.note_names();
+        self.capture_manager.as_deref_mut()
+    }
+
+    pub(crate) fn install_capture_manager(
+        &mut self,
+        manager: Box<crate::sim::capture_manager::CaptureManagerState>,
+    ) {
+        let _ = self.note_names();
+        self.capture_manager = Some(manager);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_capture_manager_for_test(
+        &mut self,
+        manager: Box<crate::sim::capture_manager::CaptureManagerState>,
+    ) {
+        self.install_capture_manager(manager);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn clear_capture_manager(&mut self) {
+        let _ = self.note_names();
+        self.capture_manager = None;
     }
 
     /// A VXL/HVA model (true) or an SHP sprite.

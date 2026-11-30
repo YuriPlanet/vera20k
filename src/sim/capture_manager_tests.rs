@@ -200,7 +200,7 @@ fn victims(sim: &Simulation, controller: u64) -> Vec<u64> {
     sim.substrate
         .entities
         .get(controller)
-        .and_then(|entity| entity.capture_manager.as_ref())
+        .and_then(|entity| entity.capture_manager())
         .map(|manager| manager.victims().collect())
         .unwrap_or_default()
 }
@@ -1416,7 +1416,7 @@ fn native_overload_update_corpus() {
             "{name}: constructor pip countdown"
         );
         let entity = sim.substrate.entities.get_mut(mind).unwrap();
-        entity.capture_manager = Some(Box::new(manager));
+        entity.install_capture_manager(Box::new(manager));
         if input.get("kill").is_some() {
             // Dies to the first damaging row, as the fixture's owner does.
             entity.health.set_for_test(50);
@@ -1445,7 +1445,7 @@ fn native_overload_update_corpus() {
                 sim.substrate
                     .entities
                     .get_mut(mind)
-                    .and_then(|entity| entity.capture_manager.as_mut())
+                    .and_then(|entity| entity.capture_manager_mut())
                     .unwrap()
                     .nodes = nodes(count.as_i64().unwrap());
             }
@@ -1468,7 +1468,7 @@ fn native_overload_update_corpus() {
                 sim.substrate
                     .entities
                     .get(mind)
-                    .and_then(|entity| entity.capture_manager.as_ref()),
+                    .and_then(|entity| entity.capture_manager()),
             ) {
                 assert_eq!(
                     manager.overload_pip_countdown,
@@ -1587,7 +1587,7 @@ fn native_overload_update_corpus() {
                 .substrate
                 .entities
                 .get(mind)
-                .and_then(|entity| entity.capture_manager.as_ref())
+                .and_then(|entity| entity.capture_manager())
                 .unwrap();
             assert_eq!(
                 manager.overload_countdown,
@@ -1681,7 +1681,7 @@ fn native_joined_overload_preserves_constructor_rng_ids_and_rate_words() {
     };
     let compare_actor = |world: &Simulation, id: u64, expected: &Value| {
         let actor = world.substrate.entities.get(id).unwrap();
-        let manager = actor.capture_manager.as_ref().unwrap();
+        let manager = actor.capture_manager().unwrap();
         let point = crate::sim::movement::ground_pose::object_location(
             actor,
             world.resolved_terrain.as_ref(),
@@ -1969,7 +1969,7 @@ fn mind_control_state_round_trips_and_is_hashed() {
             .substrate
             .entities
             .get_mut(yuri)
-            .and_then(|entity| entity.capture_manager.as_mut())
+            .and_then(|entity| entity.capture_manager_mut())
             .unwrap();
         manager.overload_countdown = 7;
         manager.overload_sound_played = true;

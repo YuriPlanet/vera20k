@@ -1917,7 +1917,7 @@ fn gsi_04_07_damage_full_capture_manager_blocks_retaliation() {
             entities.insert(controlled);
         }
         // The stock tower's link limit (`[MultipleMindControlTower] Damage=3`).
-        victim.capture_manager = Some(Box::new(
+        victim.install_capture_manager(Box::new(
             crate::sim::capture_manager::CaptureManagerState::with_victims_for_test(
                 3, false, &links,
             ),
@@ -1942,8 +1942,7 @@ fn gsi_04_07_damage_full_capture_manager_blocks_retaliation() {
             suspended: victim.mission.suspended(),
             target: victim.attack_target.target(),
             links: victim
-                .capture_manager
-                .as_ref()
+                .capture_manager()
                 .expect("manager retained")
                 .victims()
                 .collect(),
