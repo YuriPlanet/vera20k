@@ -35,6 +35,7 @@ use std::sync::{Mutex, PoisonError};
 
 use super::{PictureFramePlace, ShpSpriteEntry, ShpSpriteKey};
 use crate::render::picture_atlas::{PAGE_GAP, PictureFrameId, ZOOM_OUT_LEVELS};
+use crate::render::picture_stream::{Shelf, tile_extent};
 
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
 use {
@@ -98,14 +99,6 @@ pub(super) fn budget_bytes() -> u64 {
     megabytes << 20
 }
 
-/// The game pixels a frame of `size` takes on a page: its rectangle,
-/// [`PAGE_GAP`] around it, rounded up to whole texels of the last mip
-/// level, so every level's rectangle is whole and no level's filtering
-/// reaches a neighbour.
-fn tile_extent(size: [u32; 2]) -> [u32; 2] {
-    size.map(|side| (side + 2 * PAGE_GAP).next_multiple_of(1 << ZOOM_OUT_LEVELS))
-}
-
 /// A page's texture bytes, as `PictureHdPage::empty_with` makes it: the
 /// colour (4 bytes a texel) and, with `house`, the house layer (2) with
 /// their [`LEVELS`] levels, and the level-0 index plane (1).
@@ -113,42 +106,6 @@ fn page_bytes(side: u32, house: bool) -> u64 {
     let side = u64::from(side);
     let texels: u64 = (0..LEVELS).map(|level| (side >> level).max(1).pow(2)).sum();
     texels * if house { 6 } else { 4 } + side * side
-}
-
-/// Shelf placement in game pixels on a square page `side` wide: rows left
-/// to right, a new row under the tallest of the last.
-struct Shelf {
-    side: u32,
-    x: u32,
-    y: u32,
-    row: u32,
-}
-
-impl Shelf {
-    fn new(side: u32) -> Self {
-        Self {
-            side,
-            x: 0,
-            y: 0,
-            row: 0,
-        }
-    }
-
-    fn alloc(&mut self, [width, height]: [u32; 2]) -> Option<[u32; 2]> {
-        if width > self.side || height > self.side {
-            return None;
-        }
-        if self.x + width > self.side {
-            (self.x, self.y, self.row) = (0, self.y + self.row, 0);
-        }
-        if self.y + height > self.side {
-            return None;
-        }
-        let at = [self.x, self.y];
-        self.x += width;
-        self.row = self.row.max(height);
-        Some(at)
-    }
 }
 
 /// One page of the pool, apart from its textures.
