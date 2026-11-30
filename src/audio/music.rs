@@ -178,9 +178,12 @@ pub struct MusicPlayer {
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 fn open_music_sink(
     health: &crate::audio::output_health::OutputHealth,
+    device: Option<rodio::cpal::Device>,
 ) -> Result<MixerDeviceSink, rodio::DeviceSinkError> {
-    // With no usable default device, rodio's own opener tries every other.
-    let mut sink = DeviceSinkBuilder::from_default_device()
+    // With no usable device, rodio's own opener tries every other.
+    let mut sink = device
+        .ok_or(rodio::DeviceSinkError::NoDevice)
+        .and_then(DeviceSinkBuilder::from_device)
         .and_then(|builder| {
             builder
                 .with_error_callback(health.callback("Music"))
@@ -193,24 +196,32 @@ fn open_music_sink(
 }
 
 impl MusicPlayer {
-    /// VERA-only: when the device went away or the system default is now
-    /// another device, open the default device again and carry the song over.
+    /// VERA-only: when the device went away, the system default is now
+    /// another device or the player picked one, open the device the output
+    /// should be on and carry the song over.
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     fn reopen_lost_output(&mut self, now_ms: u64) {
         if !self.health.reopen_due(now_ms) {
             return;
         }
-        let health = crate::audio::output_health::OutputHealth::for_default_device();
-        let Ok(device) = open_music_sink(&health) else {
+        let (health, target) =
+            crate::audio::output_health::OutputHealth::for_choice(self.health.choice());
+        let Ok(device) = open_music_sink(&health, target) else {
             return;
         };
-        log::info!("Music output reopened on the default device");
+        log::info!("Music output reopened");
         #[cfg(test)]
         let device = MusicOutput::Device(device);
         self.move_to(device);
         self.health = health;
     }
 
+    /// The Options pick (`[VERA] AudioOutput=`, blank for the system
+    /// default); the output moves at the next service pass.
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    pub(crate) fn set_output_choice(&mut self, choice: Option<rodio::cpal::DeviceId>) {
+        self.health.set_choice(choice);
+    }
     /// Swap in `device` and go on with the song where it was, paused under a
     /// movie hold as before. Dropping the old stream drops the song's source,
     /// which hands back what it has not played (a few milliseconds the old
@@ -252,13 +263,23 @@ impl MusicPlayer {
         }
     }
 
-    /// Create a physical music output. Theme construction never depends on
-    /// this succeeding.
+    /// Create a physical music output on the system default. Theme
+    /// construction never depends on this succeeding.
     pub fn new() -> Option<Self> {
+        Self::on_output("")
+    }
+
+    /// As [`Self::new`], on the device `saved` names (`[VERA] AudioOutput=`,
+    /// blank for the system default; the browser build always uses its own).
+    pub fn on_output(saved: &str) -> Option<Self> {
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        let health = crate::audio::output_health::OutputHealth::for_default_device();
+        let (health, target) = crate::audio::output_health::OutputHealth::for_choice(
+            crate::audio::output_health::parse_choice(saved),
+        );
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let _ = saved;
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        let device = open_music_sink(&health)
+        let device = open_music_sink(&health, target)
             .map_err(|error| log::error!("Failed to initialize music audio: {error}"))
             .ok()?;
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
