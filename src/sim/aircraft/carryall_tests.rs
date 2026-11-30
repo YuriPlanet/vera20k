@@ -236,6 +236,30 @@ fn builtin_carryall_returns_its_cargo_to_the_original_team() {
 }
 
 #[test]
+fn refused_carryall_drop_runs_the_cargos_receiver_before_the_aircrafts() {
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    let mut fx = Fixture::new(
+        "Explosion=SHIPDEATH\n",
+        "Explosion=LOADDEATH\n\
+         [CombatDamage]\nC4Warhead=DropC4\n[Warheads]\n0=DropC4\n\
+         [DropC4]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [BuildingTypes]\n0=BLOCK\n[BLOCK]\nStrength=100\n",
+    );
+    assert!(!fx.rules.ares());
+    let (carryall, tank, _) = pick_up_team_tank(&mut fx);
+    let carrier = fx.sim.entities().get(carryall).unwrap();
+    let (rx, ry) = (carrier.position.rx(), carrier.position.ry());
+    fx.spawn("BLOCK", rx, ry);
+    fx.sim.carryall_unload(carryall, &fx.rules, Some(&fx.registry), &mut Default::default());
+    let lifecycle_effects: Vec<_> = fx.sim.anims()
+        .map(|(_, anim)| fx.sim.interner.resolve(anim.type_id()))
+        .filter(|name| matches!(*name, "LOADDEATH" | "SHIPDEATH"))
+        .collect();
+    assert_eq!(lifecycle_effects, ["LOADDEATH", "SHIPDEATH"]);
+    assert!(fx.sim.entities().get(tank).is_none_or(|cargo| cargo.health.current() == 0));
+}
+
+#[test]
 fn builtin_carryall_leaves_cargo_teamless_if_the_original_team_is_destroyed() {
     let mut fx = Fixture::new("", "");
     assert!(!fx.rules.ares());

@@ -496,8 +496,8 @@ impl Simulation {
     ///   bridge (`+0x140 & 0x100`), OnBridge cleared otherwise;
     /// - with a new locomotor of its type's `Locomotor=` (`+0x34C`,
     ///   `0x0041C250`), linked to it, in place of the old one;
-    /// - through Unlimbo (vt+0xD8) facing north (0). A refused one goes back
-    ///   to the hold's head (`0x00416C4E`) and nothing else happens.
+    /// - through Unlimbo (vt+0xD8). P1 0x416C4D replaces the original
+    ///   reattachment with two direct receivers when the placement fails.
     ///
     /// Once down: IsOnCarryall cleared, ReReveal and UpdateReveal (vt+0x48C,
     /// vt+0x488) and the sight border (`0x00567DA0`). Then the aircraft UNTETHERs
@@ -550,12 +550,20 @@ impl Simulation {
         } else {
             0
         };
-        let mut dropped = None;
-        let _ = depart_cargo_head(
+        // A custom ruleset may omit the C4 warhead. In that case retain
+        // ownership of the refused cargo so another destination can be tried.
+        let lethal_drop = rules.warhead(&rules.bridge_warheads.c4_name).is_some();
+        let route = if lethal_drop {
+            DepartureRoute::CarryallTerminal
+        } else {
+            DepartureRoute::Carryall
+        };
+        let mut cargo_id = None;
+        let departure = depart_cargo_head(
             self,
             rules,
             aircraft,
-            DepartureRoute::Carryall,
+            route,
             |sim, cargo, effects| {
                 let object = sim
                     .substrate
@@ -563,6 +571,7 @@ impl Simulation {
                     .get(cargo)
                     .and_then(|entity| sim.entity_object_type(entity, rules).cloned())
                     .ok_or(DepartureFailure::MissingPassenger)?;
+                cargo_id = Some(cargo);
                 if let Some(entity) = sim.substrate.entities.get_mut(cargo) {
                     entity.on_bridge.store(bridge);
                     entity.locomotor = Some(
@@ -598,20 +607,28 @@ impl Simulation {
                         turret.set_rot(object.secondary_turn_rate());
                     }
                 }
-                dropped = Some(cargo);
                 Ok(())
             },
             effects,
         );
-        let Some(cargo) = dropped else {
-            // Ares 3.0 AircraftClass_Carryall_Unload_DestroyCargo (100488C0,
-            // hook 0x416C4D) destroys a cargo the ground refused, and the
-            // Carryall, each with `C4Warhead=` for its Health.
-            if ares {
-                self.ares_destroy_refused_carryall(aircraft, rules, registry, effects);
-            }
+        let Some(cargo) = cargo_id else {
             return;
         };
+        if departure.is_err() {
+            if lethal_drop {
+                // P1 0x416C4D -> 0x10049510 -> 0x416C53: the popped
+                // cargo receives C4 for its current health before the aircraft.
+                self.receive_own_health_c4(cargo, rules, registry, effects);
+                self.team_script_vm.take_carryall_team(cargo);
+                if let Some(entity) = self.substrate.entities.get_mut(cargo)
+                    && entity.passenger_role().inside_transport_id() == Some(aircraft)
+                {
+                    entity.passenger_role_mut().clear_carrier_relation();
+                }
+                self.receive_own_health_c4(aircraft, rules, registry, effects);
+            }
+            return;
+        }
         if let Some(entity) = self.substrate.entities.get_mut(cargo) {
             entity.seldom.on_carryall.set(false);
         }
@@ -693,50 +710,7 @@ impl Simulation {
         self.assign_aircraft_destination(aircraft, destination, rules, effects);
     }
 
-    /// The refusal arm of Ares 3.0 `AircraftClass_Carryall_Unload_DestroyCargo
-    /// @ 100488C0` (hook 0x416C4D): `ReceiveDamage(Health, 0, C4Warhead=,
-    /// NULL, 1, 1, NULL)` on the cargo and then on the Carryall.
-    ///
-    /// RESIDUAL: VERA damages the Carryall alone and lets its death kill the
-    /// cargo, which the departure put back in the hold (KillPassengers), so
-    /// the cargo dies without its own receiver: no kill credit to nobody, no
-    /// death animation or survivors. The damage receiver is not established
-    /// for a Limbo victim. Trigger: an Ares Carryall dropping its cargo where
-    /// the cargo cannot stand (a deep-water cell, a building).
-    fn ares_destroy_refused_carryall(
-        &mut self,
-        aircraft: u64,
-        rules: &RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(health) = self
-            .substrate
-            .entities
-            .get(aircraft)
-            .map(|entity| entity.health.current())
-        else {
-            return;
-        };
-        let warhead = self.interner.intern(&rules.bridge_warheads.c4_name);
-        self.commit_direct_damage_receiver(
-            rules,
-            registry,
-            crate::sim::combat::EntityDamageEvent::direct_receiver(
-                aircraft,
-                health,
-                0,
-                crate::sim::combat::RAD_NO_ATTACKER,
-                None,
-                warhead,
-                crate::sim::combat::ReceiverCallFlags {
-                    ignore_defenses: true,
-                    arg6: true,
-                },
-            ),
-            effects,
-        );
-    }
+
 }
 
 #[cfg(all(test, tests_sim_a_b))]
