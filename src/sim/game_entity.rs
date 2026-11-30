@@ -694,6 +694,10 @@ pub struct Seldom {
     /// and `0x0043BACB`, Sell's `Set_Current` at `0x0044A08C`, an MCV
     /// deploy's `Set_Current` at `0x00739827`) are not ported.
     barrel_elevation: crate::sim::movement::FacingClass,
+    /// A convertible Unit keeps its native +0x3A0 controller when its
+    /// current Type draws and aims with the body. P1 10044319 writes only ROT.
+    #[serde(default)]
+    inactive_secondary_facing: Option<crate::sim::movement::FacingClass>,
     /// UnitClass+6C8. The constructor clears this next-Unit reference at
     /// 7353EC; the map reader74368C, ChangeOwner7463A0 and Find_Path4D3920
     /// share it with the accelerating Drive/Ship speed hand-off (4B1218 /
@@ -2257,6 +2261,52 @@ impl GameEntity {
             });
     }
 
+    /// Techno constructor 6F2EF6 creates +3A0, and Unit constructor
+    /// 7354BB..7354C9 initializes its direction even if the Type lacks a turret.
+    pub(crate) fn install_secondary_facing(
+        &mut self,
+        facing: crate::sim::movement::FacingClass,
+        active: bool,
+    ) {
+        if active {
+            self.barrel_facing = Some(facing);
+            self.seldom.inactive_secondary_facing = None;
+        } else {
+            self.barrel_facing = None;
+            self.seldom.inactive_secondary_facing = Some(facing);
+        }
+    }
+
+    pub(crate) fn retained_secondary_facing(&self) -> Option<&crate::sim::movement::FacingClass> {
+        self.barrel_facing
+            .as_ref()
+            .or(self.seldom.inactive_secondary_facing.as_ref())
+    }
+
+    /// Unit737BD2 / Aircraft414417 snap +3A0 even when the Unit hides its turret.
+    pub(crate) fn snap_retained_secondary_facing(&mut self, direction: u16, frame: u32) {
+        if let Some(facing) = self
+            .barrel_facing
+            .as_mut()
+            .or(self.seldom.inactive_secondary_facing.as_mut())
+        {
+            facing.snap(direction, frame);
+        }
+    }
+
+    /// P1 10044319 updates the rate regardless of the destination's art.
+    fn rebind_secondary_facing(&mut self, active: bool, turn_rate: i32) {
+        let mut facing = self
+            .barrel_facing
+            .take()
+            .or(self.seldom.inactive_secondary_facing.take())
+            .unwrap_or_else(|| {
+                crate::sim::movement::FacingClass::new(self.body_facing.destination(), 0)
+            });
+        facing.set_rot(turn_rate);
+        self.install_secondary_facing(facing, active);
+    }
+
     /// Spawn owns Aircraft initialization. Legacy/headless movers may lack the
     /// Secondary controller; initialize it once from the body's heading without
     /// replacing an existing live turn. The body's rate stands in for `ROT=`:
@@ -2478,6 +2528,7 @@ impl GameEntity {
                 discovery: Default::default(),
                 suppress_deploy_voice: Default::default(),
                 barrel_elevation: crate::sim::movement::FacingClass::new(0, BARREL_ELEVATION_ROT),
+                inactive_secondary_facing: None,
                 unit_follower: None,
                 is_unit_follower: false,
                 initial_owner: owner,

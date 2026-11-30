@@ -9,7 +9,6 @@ use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::animation::{Animation, SequenceKind};
 use crate::sim::combat::Health;
 use crate::sim::game_entity::{GameEntity, TechnoConstructorInit};
 use crate::sim::houses::Houses;
@@ -227,7 +226,10 @@ impl Simulation {
         if let Some(obj) = obj {
             ge.set_body_facing_rot(obj.turret_rot);
         }
-        if let Some(obj) = obj.filter(|obj| GameEntity::type_has_secondary_facing(obj, category)) {
+        if let Some(obj) = obj
+            && (GameEntity::type_has_secondary_facing(obj, category)
+                || (category == EntityCategory::Unit && obj.can_convert_in_place()))
+        {
             // Ares 3.0 UnitClass_CTOR_TurretROT (1004BC40, hook 0x735584) and
             // AircraftClass_Init_TurretROT (10048AC0, hook 0x413FFA) give the
             // secondary controller `TurretROT=`, else `ROT=`.
@@ -247,7 +249,10 @@ impl Simulation {
                 ge.body_facing.snap(initial, frame);
                 secondary.snap(initial, frame);
             }
-            ge.barrel_facing = Some(secondary);
+            ge.install_secondary_facing(
+                secondary,
+                GameEntity::type_has_secondary_facing(obj, category),
+            );
         }
         if category == EntityCategory::Infantry {
             match origin {
@@ -265,11 +270,7 @@ impl Simulation {
                 }
             }
         }
-        // SHP vehicles also need animation for walk/attack frame cycling.
-        if !uses_voxel && (category == EntityCategory::Unit || category == EntityCategory::Aircraft)
-        {
-            ge.animation = Some(Animation::new(SequenceKind::Stand));
-        }
+        ge.bind_foot_model_animation(uses_voxel);
         let Some(obj) = obj else {
             install_authored_bridge(ge, origin);
             return;

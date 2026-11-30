@@ -282,12 +282,25 @@ impl RuleSet {
                 rules.object_list[handle.0 as usize].bind_crew_rules(crew);
             }
         }
-        if ares_way {
-            for (category, name, enabled, options) in processed.ares_spotlight_states() {
-                if let Some(handle) = rules.object_category_index.get(category, name) {
-                    rules.object_list[handle.0 as usize].bind_ares_spotlight(enabled, options);
-                }
+        for (category, name, enabled, options) in processed.ares_spotlight_states() {
+            if (ares_way || category != ObjectCategory::Building)
+                && let Some(handle) = rules.object_category_index.get(category, name)
+            {
+                rules.object_list[handle.0 as usize].bind_ares_spotlight(enabled, options);
             }
+        }
+        for (name, infiltration) in processed.infiltration_states() {
+            if infiltration == &Default::default() {
+                continue;
+            }
+            if let Some(handle) = rules
+                .object_category_index
+                .get(ObjectCategory::Building, name)
+            {
+                rules.object_list[handle.0 as usize].bind_infiltration_rules(infiltration);
+            }
+        }
+        if ares_way {
             for (category, name, group) in processed.selection_group_states() {
                 if let Some(handle) = rules.object_category_index.get(category, name) {
                     rules.object_list[handle.0 as usize].bind_selection_group(group);
@@ -296,19 +309,6 @@ impl RuleSet {
             for (category, name, bounty) in processed.bounty_states() {
                 if let Some(handle) = rules.object_category_index.get(category, name) {
                     rules.object_list[handle.0 as usize].bind_bounty_rules(bounty);
-                }
-            }
-            for (name, infiltration) in processed.infiltration_states() {
-                if let Some(handle) = rules
-                    .object_category_index
-                    .get(ObjectCategory::Building, name)
-                {
-                    rules.object_list[handle.0 as usize].bind_infiltration_rules(infiltration);
-                }
-            }
-            for (category, name, veterancy) in processed.veterancy_states() {
-                if let Some(handle) = rules.object_category_index.get(category, name) {
-                    rules.object_list[handle.0 as usize].bind_ares_veterancy(veterancy);
                 }
             }
             for (category, name, production) in processed.production_states() {
@@ -584,6 +584,13 @@ impl RuleSet {
                 object.project_image_state(image);
                 object.crush_sound = crush_sound.map(str::to_owned);
                 references.apply_to(object);
+                rules.uses_surface_type_conversion |= object.surface_conversion(true).is_some()
+                    || object.surface_conversion(false).is_some();
+            }
+        }
+        for (category, name, veterancy) in processed.veterancy_states() {
+            if let Some(handle) = rules.object_category_index.get(category, name) {
+                rules.object_list[handle.0 as usize].bind_ares_veterancy(veterancy);
             }
         }
         // Hover deploy facing uses the type after its DeployingAnim and
@@ -741,9 +748,12 @@ impl RuleSet {
                 }
             }
         }
-        if ares_way {
-            // Ares CompleteInitialization 1000D380 (hook 0x679CAF), once the
-            // foundations above are final: a rubble pair shares one foundation.
+        // P1 679CAF -> 100419C0 -> 1000D670 compares the final ART geometry.
+        if rules.object_list.iter().any(|object| {
+            let ext = object.building_type_ext();
+            ext.rubble_destroyed.building_type.is_some()
+                || ext.rubble_intact.building_type.is_some()
+        }) {
             let foundations: HashMap<String, crate::rules::foundation::Foundation> = rules
                 .object_list
                 .iter()
@@ -2237,6 +2247,7 @@ impl RuleSet {
             unit_shp_read_states: BTreeMap::new(),
             mission_control,
             uses_keep_alive_events,
+            uses_surface_type_conversion: false,
             // The boundary-sensitive RulesLayerStack hash.
             source_ini_hash: processed.content_hash(),
         };

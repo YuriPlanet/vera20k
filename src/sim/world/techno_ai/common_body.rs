@@ -495,17 +495,21 @@ pub(super) fn techno_common_steps(
     effects: &mut FrameEffects<'_>,
     turret_rotate_sample: Option<bool>,
 ) -> bool {
-    // Ares TechnoClass_Update1004B348..1004B397 converts for the current
-    // surface before the same visit updates self-attached effects1004B434.
-    // The hook reads the type before converting and keeps it for the
-    // PassengerTurret step after.
-    if rules.ares() {
-        let hook_type = sim
-            .substrate
-            .entities
-            .get(id)
-            .map(|entity| entity.type_ref());
+    // P1 6F9E50 -> 1004BF80 converts for the current surface before
+    // updating self-attached effects. PassengerTurret reads the pre-hook Type.
+    let hook_type = rules
+        .ares()
+        .then(|| {
+            sim.substrate
+                .entities
+                .get(id)
+                .map(|entity| entity.type_ref())
+        })
+        .flatten();
+    if rules.uses_surface_type_conversion() {
         sim.update_ares_surface_conversion(id, rules, effects);
+    }
+    if rules.ares() {
         if let Some(object) =
             hook_type.and_then(|type_ref| sim.interner.object_type(type_ref, rules))
             && let Some(entity) = sim.substrate.entities.get_mut(id)
@@ -603,7 +607,7 @@ pub(super) fn techno_common_steps(
             );
         }
     }
-    if rules.ares() {
+    if rules.ares() || sim.has_pending_type_promotion(id, rules) {
         // Ares TechnoClass_Update_Veterancy1004F2E0 (hook6FA054..6FA14B).
         sim.update_ares_veterancy(id, false, true, rules, effects);
     } else if !quiet {

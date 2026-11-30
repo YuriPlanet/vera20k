@@ -1203,14 +1203,26 @@ impl AresTechnoTypeRules {
         // After FakeOf: an invalid or out-of-range facing keeps the value.
         self.read_deploy_dir(section);
         // Then Convert.Deploy, ahead of Convert.Water/Land/Script.
-        if let Some(convert_deploy) = resolve_techno("Convert.Deploy") {
-            self.residual.convert_deploy = convert_deploy;
-        }
+        self.read_convert_deploy(&mut resolve_techno);
         // After Harvester.KickDelay, then KeepAlive (`sim::house_tracking`).
         self.residual.unsellable =
             section.read_ares_nullable_bool("Unsellable", self.residual.unsellable);
         // Last, after Unsellable and KeepAlive.
         self.read_radial_indicator(section);
+    }
+
+    /// P1 10040000..10040011: absent/unknown retains, explicit none clears.
+    pub(crate) fn read_convert_deploy(
+        &mut self,
+        resolve_techno: impl FnOnce(
+            &str,
+        ) -> Option<
+            Option<crate::rules::superweapon_type::TechnoTypeReference>,
+        >,
+    ) {
+        if let Some(target) = resolve_techno("Convert.Deploy") {
+            self.residual.convert_deploy = target;
+        }
     }
 
     /// Ares 3.0p1 100400F2..10040119: nullable radius at +0x648,

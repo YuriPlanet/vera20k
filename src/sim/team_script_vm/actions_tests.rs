@@ -734,9 +734,7 @@ fn retail_all01_patrol_scripts_and_rules_use_the_production_readers() {
             .count(),
         27
     );
-    for ares_way in [false, true] {
-        assert!(action_is_ported(16, ares_way));
-    }
+    assert!(action_is_ported(16));
 }
 
 const RULES: &str = "\
@@ -882,9 +880,7 @@ fn script17_replacement_and_next_visit_match_original_controls() {
             save_codec::deserialize(&save_codec::serialize(&sim.team_script_vm).unwrap()).unwrap();
         assert_eq!(restored.team(team), sim.team_script_vm.team(team));
     }
-    for ares_way in [false, true] {
-        assert!(action_is_ported(17, ares_way));
-    }
+    assert!(action_is_ported(17));
 }
 
 #[test]
@@ -1415,9 +1411,7 @@ fn retail_all01_script59_inputs_fit_the_existing_ammunition_owner() {
             );
         }
     }
-    for ares_way in [false, true] {
-        assert!(action_is_ported(59, ares_way));
-    }
+    assert!(action_is_ported(59));
 }
 
 /// Advance until `done` holds for the team, at most `frames` frames.
@@ -1542,13 +1536,7 @@ fn the_retail_scatter_script_runs_ported_actions() {
         .map(|action| action.action_id)
         .collect();
     assert_eq!(actions, [58, 21, 11]);
-    for ares_way in [false, true] {
-        assert!(
-            actions
-                .iter()
-                .all(|&action| action_is_ported(action, ares_way))
-        );
-    }
+    assert!(actions.iter().all(|&action| action_is_ported(action)));
     let running = vm
         .team_types
         .values()
@@ -1864,14 +1852,12 @@ fn the_retail_tech_capture_scripts_run_ported_actions() {
         .collect();
     assert!(!capture.is_empty());
     for script in &capture {
-        for ares_way in [false, true] {
-            assert!(
-                script
-                    .actions
-                    .iter()
-                    .all(|action| action_is_ported(action.action_id, ares_way))
-            );
-        }
+        assert!(
+            script
+                .actions
+                .iter()
+                .all(|action| action_is_ported(action.action_id))
+        );
     }
     let running = vm
         .team_types

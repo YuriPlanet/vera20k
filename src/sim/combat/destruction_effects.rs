@@ -567,13 +567,7 @@ impl Simulation {
     ) {
         // 1. `0x004415F9..0x00441617`.
         self.clear_building_damage_fire_slots(building_id, rules);
-        // Ares 3.0 10015A90 (hook 0x0044161C): the destroyed building shows
-        // its production to nobody (`sim::spy_infiltration`).
-        if rules.ares()
-            && let Some(building) = self.substrate.entities.get_mut(building_id)
-        {
-            building.seldom.ares.display_production_to.clear();
-        }
+        self.clear_destroyed_building_spy_intelligence(building_id, rules);
         // Ares Destroy_SensorArray10016CA0 (hook4416A2) removes an active
         // sensor array ahead of the gap and RevealToAll steps.
         if rules.ares() {

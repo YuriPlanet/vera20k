@@ -355,38 +355,171 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
 }
 
 #[test]
-fn a_stock_game_keeps_script68_inert_without_type_or_count_writes() {
+fn script68_rebinds_shp_and_cargo_without_resetting_native_actor_state() {
+    use crate::rules::art_data::ArtRegistry;
+    use crate::rules::ini_parser::IniFile;
+    use crate::sim::passenger::PassengerCargo;
+    use crate::sim::world::UninitContext;
+
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let ini = crate::sim::arena_fixture::clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n[VehicleTypes]\n0=VXL\n1=SHP\n\
+         [InfantryTypes]\n0=RIDER\n1=LARGE\n\
+         [VXL]\nStrength=100\nPassengers=12\nSizeLimit=4\nConvert.Script=SHP\n\
+         [SHP]\nStrength=100\nPassengers=4\nSizeLimit=2\n\
+         [RIDER]\nStrength=100\nSize=1\nConvert.Script=LARGE\n\
+         [LARGE]\nStrength=100\nSize=3\n",
+    );
+    let art = IniFile::from_str("[VXL]\nVoxel=yes\n[SHP]\nVoxel=no\nWalkFrames=3\n");
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+    rules.install_art_data(ArtRegistry::from_ini(&art));
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 19);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let hull = sim
+        .spawn_object_at_height("VXL", "Americans", 10, 10, 0, 0, &rules)
+        .unwrap();
+    let rider = sim
+        .spawn_object_at_height("RIDER", "Americans", 11, 10, 0, 0, &rules)
+        .unwrap();
+    assert!(sim.add_cargo_members(hull, &[(rider, 1.0)], UninitContext::new(&rules)));
+
+    let actor = sim.substrate.entities.get_mut(hull).unwrap();
+    assert!(actor.is_voxel());
+    actor.body_frame_counter.set_for_test(14);
+    actor.unit_firing_counter.set_for_test(3);
+    actor.set_gunner_selection_for_test(2, 3);
+    let owner = sim.intern("Americans");
+    let script = sim.intern("CONVERSION");
+    sim.team_script_vm.register_script(TeamScriptDefinition {
+        id: script,
+        source: TeamAiDefinitionSource::FixedAimd,
+        actions: vec![TeamScriptAction {
+            action_id: 68,
+            argument: 0,
+        }],
+    });
+    let team = sim
+        .team_script_vm
+        .create_team(owner, script, vec![hull, rider], 0);
+    sim.team_step_script(team, &rules, None, &mut FrameEffects::empty());
+
+    let actor = sim.entities().get(hull).unwrap();
+    assert_eq!(sim.interner.resolve(actor.type_ref()), "SHP");
+    assert!(!actor.is_voxel());
+    assert!(actor.animation.is_some());
+    assert_eq!(
+        (
+            actor.body_frame_counter.get(),
+            actor.unit_firing_counter.get()
+        ),
+        (14, 3)
+    );
+    assert_eq!(
+        (actor.current_weapon_number(), actor.current_turret_index()),
+        (2, 3)
+    );
+    let hold = actor.passenger_role().cargo().unwrap();
+    assert_eq!(hold.passengers(), &[rider]);
+    assert_eq!(
+        (hold.capacity(), hold.size_limit(), hold.total_size()),
+        (4, 2.0, 3)
+    );
+    assert!(!PassengerCargo::fits_transport(
+        Some(hold),
+        2.0,
+        4,
+        2.0,
+        true
+    ));
+    let passenger = sim.entities().get(rider).unwrap();
+    assert_eq!(sim.interner.resolve(passenger.type_ref()), "LARGE");
+    assert_eq!(passenger.passenger_role().inside_transport_id(), Some(hull));
+    assert!(passenger.lifecycle.in_limbo());
+}
+
+#[test]
+fn conversion_keeps_secondary_direction_across_a_turretless_type() {
+    use crate::rules::superweapon_type::DeliveryType;
+
+    let ini = crate::sim::arena_fixture::clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n[VehicleTypes]\n0=SIDE\n1=BOX\n2=RETURN\n\
+         [SIDE]\nStrength=100\nROT=4\nTurret=yes\n[BOX]\nStrength=100\n\
+         [RETURN]\nStrength=100\nTurret=yes\nTurretROT=2\n",
+    );
+    let rules = RuleSet::from_ini(&ini).unwrap();
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 19);
+    let id = sim
+        .spawn_object_at_height("SIDE", "Americans", 10, 10, 0, 0, &rules)
+        .unwrap();
+    let actor = sim.substrate.entities.get_mut(id).unwrap();
+    let secondary = actor.barrel_facing.as_mut().unwrap();
+    secondary.snap(0x4000, 100);
+    secondary.set(0x8000, 100);
+    let type_for = |id: &str| DeliveryType {
+        category: crate::rules::object_type::ObjectCategory::Vehicle,
+        id: id.to_owned(),
+    };
+    let mut effects = FrameEffects::empty();
+    assert!(sim.convert_techno_type(id, &type_for("BOX"), &rules, &mut effects));
+    assert!(sim.entities().get(id).unwrap().barrel_facing.is_none());
+    assert!(sim.convert_techno_type(id, &type_for("RETURN"), &rules, &mut effects));
+
+    let facing = sim
+        .entities()
+        .get(id)
+        .unwrap()
+        .barrel_facing
+        .as_ref()
+        .unwrap();
+    assert_eq!(facing.destination(), 0x8000);
+    assert_eq!(facing.start_word(), 0x4000);
+    assert_eq!(facing.timer_start_frame(), Some(100));
+    assert_eq!(facing.timer_duration(), 16);
+    assert_eq!(facing.rot_per_frame(), 2 << 8);
+    // P1 10044319 writes only ROT. Native Current 4C93D0 uses the new
+    // rate with the retained timer, so the sampled turn has advanced.
+    assert_eq!(facing.current(100), 0x6000);
+}
+
+#[test]
+fn script68_converts_an_explicit_type_in_the_stock_reader() {
+    let _builtin = crate::rules::ares_switch::read_ares_way(false);
     let (mut sim, rules, team, members) = scene();
     sim.team_step_script(team, &rules, None, &mut FrameEffects::empty());
+    assert!(!rules.ares_form());
     assert_eq!(
         sim.interner
             .resolve(sim.entities().get(members[0]).unwrap().type_ref()),
-        "OLD"
+        "NEW"
     );
-    assert_eq!(sim.entities().get(members[0]).unwrap().health.current(), 50);
+    assert_eq!(
+        sim.entities().get(members[0]).unwrap().health.current(),
+        100
+    );
     let state = sim.team_script_vm.team(team).unwrap();
     assert_eq!(state.cursor(), 0);
-    assert!(!state.advance_pending());
+    assert!(state.advance_pending());
     let owner = sim.interner.get("Americans").unwrap();
     assert_eq!(
         sim.houses
             .get(&owner)
             .unwrap()
             .tracking()
-            .owned_count(EntityCategory::Unit, sim.interner.get("OLD").unwrap()),
+            .owned_count(EntityCategory::Unit, sim.interner.get("NEW").unwrap()),
         1
     );
-    let foot = sim
-        .spawn_object_at_height("FOOT2", "Americans", 16, 10, 0, 0, &rules)
-        .unwrap();
-    assert!(
-        sim.entities()
-            .get(foot)
-            .unwrap()
-            .building
-            .building_light
-            .light()
-            .is_none(),
-        "stock Foot ignores HasSpotlight"
+    let actor = sim.entities().get(members[0]).unwrap();
+    assert_eq!(
+        actor.barrel_facing.as_ref().unwrap().rot_per_frame(),
+        2 << 8
     );
+    let foot = sim.entities().get(members[1]).unwrap();
+    let light = foot.building.building_light.light().unwrap();
+    sim.object_ai_visit_one(
+        light,
+        Some(&rules),
+        &mut crate::sim::world::ObjectAiCtx::default(),
+    );
+    assert!(sim.building_spotlight(light, None, &rules).is_some());
 }

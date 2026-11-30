@@ -907,6 +907,10 @@ impl RuleSet {
         self.reads_ares_way
     }
 
+    pub(crate) fn uses_surface_type_conversion(&self) -> bool {
+        self.uses_surface_type_conversion
+    }
+
     /// Map events 87 and 88 observe the same KeepAlive registration counts as
     /// Ares. Stock victory and defeat retain their original rules.
     pub(crate) fn tracks_keep_alive(&self) -> bool {

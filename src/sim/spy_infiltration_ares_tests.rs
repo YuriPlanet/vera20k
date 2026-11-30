@@ -381,15 +381,16 @@ fn a_saboteur_plants_one_charge_and_is_spent() {
 }
 
 /// `SpyEffect.RevealProduction` adds the spy's house to DisplayProductionTo
-/// (`10012000`), and the building passing to that house drops it again
+/// (P1 `10012BD9`), and the building passing to that house drops it again
 /// (hooks `0x00448312`/`0x00448D95`).
 #[test]
 fn reveal_production_marks_the_building_until_the_spy_owns_it() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let _ares = crate::rules::ares_switch::read_ares_way(false);
     let (mut sim, rules, _, spy) = fixture(
         "[BuildingTypes]\n0=B\n[B]\nStrength=800\nSpyEffect.Custom=yes\n\
          SpyEffect.RevealProduction=yes\n",
     );
+    assert!(!rules.ares());
     let building = sim.spawn_object("B", "H0", 37, 52, 0, &rules).unwrap();
     sim.take_sound_events_for_test();
     let shows = |sim: &Simulation| {
@@ -419,6 +420,55 @@ fn reveal_production_marks_the_building_until_the_spy_owns_it() {
         &mut crate::sim::world::FrameEffects::default(),
     );
     assert!(!shows(&sim));
+}
+
+/// P1 10012C33/10012C94 shares subsequent sightings, independently of
+/// AllyReveal. Capture by the infiltrator removes just the temporary grant.
+#[test]
+fn a_radar_spys_view_follows_enemy_movement_and_keepradar_survives_capture() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+    use crate::sim::world::FrameEffects;
+
+    let _ares = crate::rules::ares_switch::read_ares_way(false);
+    for keep in ["no", "yes"] {
+        let rules = RuleSet::from_ini(&clear_ground_ini(&format!(
+            "[BuildingTypes]\n0=DISH\n[VehicleTypes]\n0=TANK\n\
+             [DISH]\nStrength=700\nRadar=yes\nSpyEffect.Custom=yes\n\
+             SpyEffect.RevealRadar=yes\nSpyEffect.KeepRadar={keep}\n\
+             [TANK]\nStrength=100\nSight=3\nSpeed=6\nSpeedType=Track\n"
+        )))
+        .unwrap();
+        assert!(!rules.ares());
+        let mut sim = rival_arena(&rules, 13);
+        let spy = sim.interner.get("Americans").unwrap();
+        sim.session.set_current_house_for_test(Some(spy));
+        sim.fog = crate::sim::vision::FogState::new(32, 32);
+        let radar = sim
+            .spawn_object("DISH", "Russians", 4, 4, 0, &rules)
+            .unwrap();
+        let tank = sim
+            .spawn_object("TANK", "Russians", 8, 12, 0, &rules)
+            .unwrap();
+        assert!(!sim.fog.is_cell_revealed(spy, 8, 12));
+
+        sim.infiltrate_building(radar, spy, &rules);
+        assert!(!sim.fog.is_cell_revealed(spy, 8, 12));
+        let move_tank = |sim: &mut Simulation, x| {
+            sim.substrate
+                .entities
+                .get_mut(tank)
+                .unwrap()
+                .position
+                .set_rx_for_test(x);
+            sim.refresh_object_sight(tank, &rules, 0, &mut FrameEffects::default());
+        };
+        move_tank(&mut sim, 16);
+        assert!(sim.fog.is_cell_revealed(spy, 16, 12));
+
+        sim.change_owner_with_rules(radar, spy, &rules, None, &mut FrameEffects::default());
+        move_tank(&mut sim, 24);
+        assert_eq!(sim.fog.is_cell_revealed(spy, 24, 12), keep == "yes");
+    }
 }
 
 /// `SpyEffect.StolenTechIndex` (`10012000`, after the power outage arm): the

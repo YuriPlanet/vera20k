@@ -352,10 +352,10 @@ impl ObjectType {
         self.self_attach_effect = attachment
             .filter(|settings| ares_way || settings.is_enabled(false))
             .cloned();
+        self.aircraft_crashable = aircraft_crashable;
+        self.turret_rot_override = turret_rot_override;
         if ares_way {
             self.cloak_allowed = cloak_allowed;
-            self.turret_rot_override = turret_rot_override;
-        self.aircraft_crashable = aircraft_crashable;
         }
     }
 
@@ -365,12 +365,23 @@ impl ObjectType {
         self.convert_script.as_ref()
     }
 
+    pub(crate) fn can_convert_in_place(&self) -> bool {
+        use crate::rules::ares_veterancy::PromotedRank::{Elite, Veteran};
+
+        self.script_conversion().is_some()
+            || self.surface_conversion(true).is_some()
+            || self.surface_conversion(false).is_some()
+            || self.techno_combat().convert_deploy().is_some()
+            || self.ares_veterancy().promote_type(Veteran).is_some()
+            || self.ares_veterancy().promote_type(Elite).is_some()
+    }
+
     /// Retained nullable input; preserve presence independently of ROT.
     pub(crate) fn turret_rot_override(&self) -> Option<i32> {
         self.turret_rot_override
     }
 
-    /// Ares conversion1004380E..10043839 selects the optional secondary ROT.
+    /// P1 100442F2..10044319 selects the optional secondary ROT.
     pub(crate) fn secondary_turn_rate(&self) -> i32 {
         self.turret_rot_override.unwrap_or(self.turret_rot)
     }
@@ -525,13 +536,22 @@ impl ObjectType {
             self.building_type_ext.lightning_rod_modifier = ext.lightning_rod_modifier;
             self.building_type_ext.tunnel = ext.tunnel;
             self.building_type_ext.bind_reverse_engineering(ext);
+            self.building_type_ext
+                .rubble_destroyed
+                .clone_from(&ext.rubble_destroyed);
+            self.building_type_ext
+                .rubble_intact
+                .clone_from(&ext.rubble_intact);
+            if ext.rubble_intact.applies() {
+                self.building_type_ext.engineer_repairable = ext.engineer_repairable;
+            }
             if builtin_prism {
                 *self.building_type_ext.prism_forwarding_mut() = ext.prism_forwarding().clone();
             }
         }
     }
 
-    /// Ares CompleteInitialization (`1000D380`, hook 0x679CAF) over this
+    /// P1 CompleteInitialization (679CAF -> 100419C0 -> 1000D670) over this
     /// building's final foundation; `foundation_of` resolves a BuildingType
     /// by name.
     pub(crate) fn complete_building_type_ext<'a>(

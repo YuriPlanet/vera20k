@@ -295,6 +295,9 @@ impl RulesPassProcessor {
                         retained.read_deploy_dir(raw);
                     }
                     let _builtin = crate::rules::ares_switch::not_ares_reads();
+                    retained.read_convert_deploy(|key| {
+                        self.resolve_existing_techno_type_from(raw, key)
+                    });
                     retained.read_manual_passenger_controls(raw);
                     if family == RulesTypeFamily::Infantry {
                         retained.read_no_self_guard_area(raw);
@@ -422,14 +425,14 @@ impl RulesPassProcessor {
                     self.family_mut(family)[index]
                         .cloak_power
                         .read_pass(&raw, powered_by);
-                    let member = &mut self.family_mut(family)[index];
-                    member.turret_rot_override =
-                        raw.read_ares_nullable_int("TurretROT", member.turret_rot_override);
                 } else {
                     self.family_mut(family)[index].cloak_power.read_sensor_warning(&raw);
                 }
                 let member = &mut self.family_mut(family)[index];
                 crate::rules::ares_switch::not_ares_read(|| {
+                    // P1 1003FEB7 supplies 10044319's secondary turn rate.
+                    member.turret_rot_override =
+                        raw.read_ares_nullable_int("TurretROT", member.turret_rot_override);
                     // Ares 3.0p1 TechnoTypeExt::LoadFromINI 0x1003F427..0x1003F438.
                     for (modifier, key) in member
                         .curtain_modifiers
@@ -440,18 +443,24 @@ impl RulesPassProcessor {
                     }
                     member.super_weapon_techno.read_pass(&raw);
                 });
-                if ares_way {
-                    //1003E232: the common extension applies to all Technos.
+                let promote_types = {
+                    let _builtin = crate::rules::ares_switch::not_ares_reads();
+                    ["Promote.VeteranType", "Promote.EliteType"]
+                        .map(|key| self.resolve_existing_techno_type_from(raw, key))
+                };
+                if ares_way || family != RulesTypeFamily::Building {
+                    let _builtin = crate::rules::ares_switch::not_ares_reads();
+                    // P1 1003EE88 reads the Foot spotlight which 100442B0
+                    // creates after a live conversion.
+                    let member = &mut self.family_mut(family)[index];
                     member.building_has_spotlight =
-                        crate::rules::ares_switch::not_ares_read(|| {
-                            raw.read_ares_bool("HasSpotlight", member.building_has_spotlight)
-                        });
-                    member.spotlight.read_pass(&raw);
+                        raw.read_ares_bool("HasSpotlight", member.building_has_spotlight);
+                    member.spotlight.read_pass(raw);
+                }
+                if ares_way {
                     // TypeExt LoadFromINI1003DFB0: the Experience.* block,
                     // then the Promote.* block whose two type pointers use
                     // the Find-only reader1003FA40 (as Convert.* below).
-                    let promote_types = ["Promote.VeteranType", "Promote.EliteType"]
-                        .map(|key| self.resolve_existing_techno_type_from(&raw, key));
                     self.family_mut(family)[index]
                         .veterancy
                         .read_pass(&raw, promote_types);
@@ -468,30 +477,28 @@ impl RulesPassProcessor {
                     self.family_mut(family)[index]
                         .production
                         .read_pass(&raw, cloned_at, cloned_as);
-                }
-                if ares_way
-                    && let Some(target) =
-                        self.resolve_existing_techno_type_from(&raw, "Convert.Water")
-                {
+                } else {
+                    let _builtin = crate::rules::ares_switch::not_ares_reads();
                     self.family_mut(family)[index]
-                        .techno_references
-                        .convert_water = target;
+                        .veterancy
+                        .read_promotion_conversion(raw, promote_types);
                 }
-                if ares_way
-                    && let Some(target) =
-                        self.resolve_existing_techno_type_from(&raw, "Convert.Land")
+                // P1 10040016..10040053: Find-only pointers retain through
+                // absent/invalid layers; explicit none clears a prior target.
                 {
-                    self.family_mut(family)[index]
-                        .techno_references
-                        .convert_land = target;
-                }
-                if ares_way
-                    && let Some(target) =
-                        self.resolve_existing_techno_type_from(&raw, "Convert.Script")
-                {
-                    self.family_mut(family)[index]
-                        .techno_references
-                        .convert_script = target;
+                    let _builtin = crate::rules::ares_switch::not_ares_reads();
+                    let [water, land, script] = ["Convert.Water", "Convert.Land", "Convert.Script"]
+                        .map(|key| self.resolve_existing_techno_type_from(raw, key));
+                    let references = &mut self.family_mut(family)[index].techno_references;
+                    if let Some(target) = water {
+                        references.convert_water = target;
+                    }
+                    if let Some(target) = land {
+                        references.convert_land = target;
+                    }
+                    if let Some(target) = script {
+                        references.convert_script = target;
+                    }
                 }
                 match family {
                     RulesTypeFamily::Building => {
@@ -512,15 +519,41 @@ impl RulesPassProcessor {
                             // still match before none rejection, no allocation.
                             self.family_mut(family)[index].additional_super_weapons = supers;
                         }
+                        // P1 1000E574..1000E5C7: lookup-only rubble types and animations.
+                        let (rubble_types, rubble_anims) = {
+                            let _builtin =
+                                (!ares_way).then(crate::rules::ares_switch::not_ares_reads);
+                            let types = ["Rubble.Destroyed", "Rubble.Intact"].map(|key| {
+                                self.resolve_existing_type_from(
+                                    &raw,
+                                    key,
+                                    RulesTypeFamily::Building,
+                                )
+                            });
+                            let anims =
+                                ["Rubble.Destroyed.Anim", "Rubble.Intact.Anim"].map(|key| {
+                                    self.resolve_existing_type_from(
+                                        &raw,
+                                        key,
+                                        RulesTypeFamily::Animation,
+                                    )
+                                });
+                            (types, anims)
+                        };
                         // BuildingTypeExt 1000DD40 Tunnel (INI_EX::ReadString,
                         // 2048): an index in this pass's [TunnelTypes] list.
                         let tunnel = raw
                             .read_name("Tunnel", 0x800)
                             .map(|name| self.ares_global_controls.building.tunnel_index(name));
-                        if ares_way {
-                            // BuildingTypeExt 1000DD40+0x201..0x271: the
-                            // SpyEffect.SuperWeapon pointer is Find-only
-                            // (1000CA80); blank clears, unknown retains.
+                        {
+                            // BuildingTypeExt 1000E650..1000E6CF reads the
+                            // built-in intelligence options. The rest of the
+                            // custom infiltration arms share this ordered read
+                            // so a building can combine their effects.
+                            let _builtin =
+                                (!ares_way).then(crate::rules::ares_switch::not_ares_reads);
+                            // SpyEffect.SuperWeapon is Find-only (1000CA80);
+                            // blank clears, unknown retains.
                             let super_weapon = self.resolve_existing_type_from(
                                 &raw,
                                 "SpyEffect.SuperWeapon",
@@ -529,24 +562,8 @@ impl RulesPassProcessor {
                             self.family_mut(family)[index]
                                 .infiltration
                                 .read_pass(&raw, super_weapon);
-                            // 1000DD40: Rubble.Destroyed/Intact through the
-                            // Find-only BuildingType reader 1000CA20 and their
-                            // anims through the AnimType reader 1000C9C0.
-                            let rubble_types = ["Rubble.Destroyed", "Rubble.Intact"].map(|key| {
-                                self.resolve_existing_type_from(
-                                    &raw,
-                                    key,
-                                    RulesTypeFamily::Building,
-                                )
-                            });
-                            let rubble_anims =
-                                ["Rubble.Destroyed.Anim", "Rubble.Intact.Anim"].map(|key| {
-                                    self.resolve_existing_type_from(
-                                        &raw,
-                                        key,
-                                        RulesTypeFamily::Animation,
-                                    )
-                                });
+                        }
+                        if ares_way {
                             // 1000DD40 CanBeOccupiedBy: the Find-only
                             // InfantryType vector 1000ED90.
                             let allowed_occupiers = self.resolve_existing_list_from(
@@ -609,6 +626,8 @@ impl RulesPassProcessor {
                             ext.read_trench(raw);
                             ext.read_lightning_rod(raw);
                             ext.read_reverse_engineering(raw);
+                            ext.read_rubble(&raw, rubble_types, rubble_anims);
+                            ext.read_engineer_repairable(&raw);
                         }
                         let member = read_member(&mut self.families, family, index);
                         // ReadINI460F50..460F9C: exact Rules key, ReadCoord529CA0,
@@ -847,6 +866,31 @@ impl RulesPassProcessor {
                 }
             }
             index += 1;
+        }
+        if family == RulesTypeFamily::Building
+            && !ares_way
+            && let Some(buildings) = self.families.get_mut(&family)
+        {
+            // After the last BuildingType read, both ends of each P1 rubble
+            // link are known in either registry order. Use the fixed ART
+            // reader for those participants, and the stock selector elsewhere.
+            let participants = super::processed_type::rubble_foundation_participants(buildings);
+            let _builtin = crate::rules::ares_switch::not_ares_reads();
+            for building in buildings {
+                if !participants.contains(&building.native_stored_id) {
+                    building.rubble_custom_foundation = None;
+                } else if building.rubble_custom_foundation.is_none() {
+                    use crate::rules::foundation::Foundation;
+
+                    let mut foundation = Foundation::default();
+                    foundation.read_custom_pass(
+                        fixed_art.section_or_empty(building.object_image.image()),
+                    );
+                    if !matches!(foundation, Foundation::Stock(_)) {
+                        building.rubble_custom_foundation = Some(foundation);
+                    }
+                }
+            }
         }
     }
 

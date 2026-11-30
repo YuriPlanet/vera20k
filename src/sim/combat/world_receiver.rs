@@ -3191,17 +3191,8 @@ fn finish_concrete_death(
                     frame_effects,
                 );
                 if callbacks_enabled(world) {
-                    // Ares 3.0 10017160 (hook 0x441F12): after NoSurvivor,
-                    // before SpawnSurvivors, the building turns into its
-                    // Rubble.Destroyed.
-                    if rules.ares() {
-                        world.ares_destroy_into_rubble(
-                            dead_id,
-                            rules,
-                            overlay_registry,
-                            frame_effects,
-                        );
-                    }
+                    // P1 441F12 -> 10017830 switches authored rubble before survivors.
+                    world.ares_destroy_into_rubble(dead_id, rules, overlay_registry, frame_effects);
                     let deferred = &mut effects.smudge_spawn_requests;
                     world.spawn_building_survivors(
                         rules,
@@ -3227,16 +3218,8 @@ fn finish_concrete_death(
                         attacker,
                         crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),
                     );
-                    // Ares 3.0 10017130 (hook 0x441F2C): the Foots on the
-                    // foundation leave the rubble.
-                    if rules.ares() {
-                        world.ares_kick_out_of_rubble(
-                            dead_id,
-                            rules,
-                            overlay_registry,
-                            frame_effects,
-                        );
-                    }
+                    // P1 441F2C -> 10017800 ejects Foot on a switched foundation.
+                    world.ares_kick_out_of_rubble(dead_id, rules, overlay_registry, frame_effects);
                 }
                 // Ares 3.0 10014520 (hook 0x44266B): after DestructionEffects
                 // the building runs Destroyed(Attacker) (vt+0x3B8, Death_

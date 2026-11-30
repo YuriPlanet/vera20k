@@ -1,6 +1,5 @@
-//! Same-object Ares ConvertTechno10043650..10043960, from installed Ares
-//! instructions. The same actor, linked team membership and cargo survive;
-//! an active temporal chain is released through its normal idle owner first.
+//! Ares 3.0p1 ConvertToType 10044130 keeps the actor, team and cargo. An
+//! active temporal chain reaches its normal leave-target owner first.
 
 use super::GameEntity;
 use crate::map::entities::EntityCategory;
@@ -11,8 +10,8 @@ use crate::rules::superweapon_type::DeliveryType;
 use crate::sim::components::DriveCoord;
 use crate::sim::conversion_health::ConversionHealth;
 use crate::sim::house_tracking::HouseTracking;
+use crate::sim::movement::ground_pose;
 use crate::sim::movement::locomotor::LocomotorState;
-use crate::sim::movement::{FacingClass, ground_pose};
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
 /// Only the live type store can request a fresh projection for a registered actor.
@@ -84,12 +83,22 @@ impl Simulation {
         destination: &ObjectType,
         rules: &RuleSet,
     ) -> Option<&mut GameEntity> {
+        let actor = self.substrate.entities.get(id)?;
+        let carrier = actor.passenger_role().inside_transport_id();
+        if let Some(carrier) = carrier.and_then(|id| self.substrate.entities.get_mut(id))
+            && let Some(cargo) = carrier.passenger_role_mut().cargo_mut()
+        {
+            // CargoTotalSize 473483 reads the rider's currently bound Type.
+            cargo.rider_changed_size(id, destination.size);
+        }
+
         let new_type = self.interner.intern(&destination.id);
         // The new type is a new look for the presentation's atlas check.
         self.substrate.entities.note_look(id);
         let actor = self.substrate.entities.get_mut(id)?;
         actor.type_ref = new_type;
         actor.is_voxel = GameEntity::object_uses_voxel(&destination.id, destination, rules);
+        actor.bind_foot_model_animation(actor.is_voxel);
         actor.refresh_after_type_store(LiveTypeStore(()), destination, rules);
         if let Some(locomotor) = actor.locomotor.as_mut() {
             locomotor.rebind_type_caches(destination);
@@ -107,8 +116,8 @@ impl Simulation {
         let Some(actor) = self.substrate.entities.get(id) else {
             return false;
         };
-        //1004366B..100436C7 admits Infantry15/type16, Unit1/type40 and
-        //Aircraft2/type3, and rejects cross-class pointers before any writes.
+        // P1 10044150..100441A7 admits Infantry 15 / Type 16, Unit 1 /
+        // Type 40 and Aircraft 2 / Type 3 before any writes.
         if !matches!(
             actor.category(),
             EntityCategory::Infantry | EntityCategory::Unit | EntityCategory::Aircraft
@@ -141,17 +150,16 @@ impl Simulation {
             return false;
         };
         let health = ConversionHealth::capture_in_place(actor, source, destination);
-        let actor = self
-            .replace_live_type(id, destination, rules)
-            .expect("retained conversion actor");
-        // RESIDUAL: construction alone builds some Type-derived state, and
-        // nothing here refreshes it: passenger capacity (PassengerCargo from
-        // Passengers=/SizeLimit=), the SHP vehicle Animation component, the
-        // Phobos shield, the gunner weapon and voxel recoil. Trigger: an Ares
-        // Convert.Script, Convert.Water or Convert.Land between types that
-        // differ in them (retail sets none); the surface keys fire on each
-        // shoreline crossing. Effect: the object keeps the old type's values;
-        // converting a transport is the visible case, keeping its old capacity.
+        let Some(actor) = self.replace_live_type(id, destination, rules) else {
+            return false;
+        };
+        // P1 10044220 replaces Type without re-running Init_Managers. Current
+        // gunner selection, recoil, passengers and independent shield survive.
+        if destination.passengers > 0 || actor.passenger_role().cargo().is_some() {
+            actor
+                .passenger_role_mut()
+                .install_hold(destination.passengers.max(0) as u32, destination.size_limit);
+        }
         crate::sim::miner::Miner::change_type_binding(&mut actor.miner, destination);
         health.apply(actor);
         HouseTracking::register_object(&mut self.substrate, &mut self.houses, id);
@@ -187,17 +195,14 @@ impl Simulation {
         // Conversion writes both native FacingClass rates, even on Infantry;
         // the constructor's special Infantry ROT127 does not run here.
         actor.body_facing.set_rot(destination.turret_rot);
-        // 10043839 writes +0x3B4 unconditionally, but only a turreted Unit or
-        // an Aircraft reads its Secondary. Keep construction's rule so a
-        // turretless destination aims its body, not a phantom turret.
-        if GameEntity::type_has_secondary_facing(destination, actor.category()) {
-            let seed = actor.body_facing.destination();
-            actor
-                .barrel_facing
-                .get_or_insert_with(|| FacingClass::new(seed, 0))
-                .set_rot(destination.secondary_turn_rate());
-        } else {
-            actor.barrel_facing = None;
+        // P1 10044319 updates +0x3B4 while the current direction and turn
+        // timer survive, including a turreted-to-turretless round trip.
+        let uses_secondary = GameEntity::type_has_secondary_facing(destination, actor.category());
+        if uses_secondary
+            || actor.retained_secondary_facing().is_some()
+            || actor.category() == EntityCategory::Unit
+        {
+            actor.rebind_secondary_facing(uses_secondary, destination.secondary_turn_rate());
         }
         if let Some(locomotor) = actor.locomotor.as_mut() {
             locomotor.change_type_binding(old_locomotor, destination, frame);

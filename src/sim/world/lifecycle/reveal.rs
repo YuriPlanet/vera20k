@@ -412,12 +412,18 @@ impl Simulation {
         if techno_alive_on_entry {
             self.spatial_threat_after_unlimbo(stable_id, context.rules(), context.terrain());
         }
-        // Ares 3.0 TechnoClass_Put_1/_2 (1004EDE0, hooks 0x6F6D0E and
-        // 0x6F6F20): every successful TechnoClass::Unlimbo, the dead arm
-        // included, gives a `HasSpotlight=` Techno its BuildingLight here;
-        // BuildingClass_Put_DontSpawnSpotlight (1004EA10, hook 0x441163)
-        // skips the building's own construction below.
-        if context.rules.ares() {
+        // P1 6F6D0E/6F6F20 -> 1004FA40 creates a spotlight on either
+        // successful Unlimbo arm. Stock Building Unlimbo owns its normal tail.
+        if context.rules.ares()
+            || self
+                .substrate
+                .entities
+                .get(stable_id)
+                .is_some_and(|entity| {
+                    entity.category().is_foot()
+                        && entity.building.building_light.spotlight_capable()
+                })
+        {
             self.construct_spotlight(stable_id, context.rules());
         }
         // Ares 3.0 FootClass_Put_InitialPayload (100491B0, hook 0x4D718C):
@@ -540,9 +546,11 @@ impl Simulation {
                 entity.category(),
                 EntityCategory::Unit | EntityCategory::Aircraft
             )
-            && let Some(barrel) = entity.barrel_facing.as_mut()
         {
-            barrel.snap(u16::from(facing) << 8, self.session.binary_frame());
+            entity.snap_retained_secondary_facing(
+                u16::from(facing) << 8,
+                self.session.binary_frame(),
+            );
         }
         // Unit737BF5..737C75 resets the SAME +F8 StageClass after Foot
         // success. E18/E19 are Unit-section booleans, not General references.

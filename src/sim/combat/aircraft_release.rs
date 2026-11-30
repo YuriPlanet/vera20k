@@ -391,8 +391,8 @@ impl FireAtHost for AircraftFireAt<'_, '_, '_, '_> {
 
     /// On `client`'s map, when RevealArea's house gate
     /// (`0x00567AB0..0x00567B12`, [`crate::sim::vision::reveal_admits`])
-    /// admits the owner there: the owner's own map, or an ally's under
-    /// `AllyReveal=`.
+    /// admits the owner there: its own map, a radar spy's map, or an ally's
+    /// under `AllyReveal=`.
     /// RESIDUAL: a negative `AttackingAircraftSightRange=` indexes before
     /// RevealArea's count table natively; VERA reveals nothing. Retail is 2.
     fn reveal_area(&mut self, client: InternedId, final_pass: bool) {
@@ -412,13 +412,7 @@ impl FireAtHost for AircraftFireAt<'_, '_, '_, '_> {
             .attacking_aircraft_sight_range
             .clamp(0, i32::from(u16::MAX)) as u16;
         let config = world.sight_reveal_config(strike.rules);
-        if !crate::sim::vision::reveal_admits(
-            &world.house_alliances,
-            owner,
-            client,
-            &config,
-            &world.interner,
-        ) {
+        if !world.map_reveal_admits(owner, client, &config) {
             return;
         }
         let heights = world.sight_height_grid(&config);

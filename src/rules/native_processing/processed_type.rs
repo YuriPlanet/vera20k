@@ -29,7 +29,7 @@ use crate::rules::superweapon_type::PhobosSuperWeaponAvailability;
 use crate::rules::superweapon_type::SuperWeaponBuildingRequirements;
 use crate::rules::superweapon_type::UnitDeliveryRules;
 use crate::util::native_x87::NativeF64Bits;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::hash::Hasher;
 
@@ -356,6 +356,10 @@ pub(super) struct ProcessedType {
     /// BuildingType45DF13 initializes +EF0 to zero; ReadINI461225..46125D
     /// updates it from fixed ART after ObjectType5F933B reads effective Image.
     pub(super) building_foundation: crate::rules::foundation::Foundation,
+    /// The built-in rubble pair can select custom ART while stock ReadINI
+    /// continues updating its own selector for a later removal of the link.
+    #[serde(default)]
+    pub(super) rubble_custom_foundation: Option<crate::rules::foundation::Foundation>,
     /// Constructor45DEBC..45DEC8 clears BuildingType+EBC/EC0/EC4.
     pub(super) building_target_coord_offset: [i32; 3],
     /// BuildingTypeClass ctor45DD90 clears both triples; reached
@@ -750,7 +754,7 @@ impl TechnoTypeReferences {
         object.death_anims.clone_from(&self.death_anims);
         object.free_unit.clone_from(&self.free_unit);
         object.to_overlay.clone_from(&self.to_overlay);
-        // Ares' Convert.* targets; only a read the Ares way sets them.
+        // P1 Find-only Convert.* targets, retained through the layered reader.
         object.bind_script_conversion(self.convert_script.as_ref());
         object.bind_surface_conversions(self.convert_water.as_ref(), self.convert_land.as_ref());
     }
@@ -1042,7 +1046,29 @@ pub(super) struct WeaponReadState {
     pub(super) ares_cursors: crate::rules::ares_mouse_cursor::WeaponCursors,
 }
 
+/// Both ends of each retained Rubble.Destroyed/Intact reference. The
+/// Find-only reader retained the target's exact registry name.
+pub(super) fn rubble_foundation_participants(members: &[ProcessedType]) -> HashSet<String> {
+    members
+        .iter()
+        .flat_map(|member| {
+            let ext = &member.building_type_ext;
+            [&ext.rubble_destroyed, &ext.rubble_intact]
+                .into_iter()
+                .filter_map(|switch| switch.building_type.as_deref())
+                .flat_map(|target| [member.native_stored_id.as_str(), target])
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
 impl ProcessedType {
+    pub(super) fn effective_foundation(&self) -> &crate::rules::foundation::Foundation {
+        self.rubble_custom_foundation
+            .as_ref()
+            .unwrap_or(&self.building_foundation)
+    }
+
     pub(super) fn read_object_sound(&mut self, section: &IniSection, sounds: &SoundRegistry) {
         // ObjectTypeClass::ReadINI5F92D0: ReadString128 then VocFind7514D0.
         // All subclasses share this field, their own admitted section and
@@ -1094,6 +1120,7 @@ impl ProcessedType {
             anim_art_read: false,
             terrain_type_read_state: None,
             building_foundation: crate::rules::foundation::Foundation::default(),
+            rubble_custom_foundation: None,
             building_target_coord_offset: [0; 3],
             building_half_damage_smoke_location1: [0; 3],
             building_half_damage_smoke_location2: [0; 3],

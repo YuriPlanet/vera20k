@@ -365,13 +365,15 @@ impl Simulation {
             quiet,
             rules,
         );
-        if ares && !was_offline {
-            // Ares Deactivate1004CE21..1004CE72 removes the owned light
-            // only on the transition. The parent and its cargo survive.
+        if !was_offline && (ares || foot) {
+            // P1 70FC90 -> 1004DA30 deletes the light on the transition.
+            // The parent and its cargo survive.
             self.destroy_spotlight_for_parent(
                 id,
                 crate::sim::world::UninitContext::new(rules).with_effects(effects),
             );
+        }
+        if ares && !was_offline {
             // Then a Building's factory queues (`10013250`): an offline
             // factory no longer serves its production.
             self.ares_update_factory_queues(id, rules, effects);
@@ -564,10 +566,12 @@ impl Simulation {
             quiet,
             rules,
         );
-        if ares && was_offline {
-            // Ares Activate1004CD1E..1004CD85 recreates the light after
-            // clearing Deactivated, through the same construction owner.
+        if was_offline && (ares || foot) {
+            // P1 70FBE0 -> 1004D920 recreates the light after clearing
+            // Deactivated through the same construction owner.
             self.construct_spotlight(id, rules);
+        }
+        if ares && was_offline {
             // Then a Building's factory queues (`10013250`): a factory back
             // online resumes a system hold.
             self.ares_update_factory_queues(id, rules, effects);

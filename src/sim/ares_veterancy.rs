@@ -9,7 +9,29 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::veterancy::{LEVEL_ELITE, LEVEL_UNSAMPLED, LEVEL_VETERAN};
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 
+fn promoted_rank(level: i8) -> Option<PromotedRank> {
+    match level {
+        LEVEL_VETERAN => Some(PromotedRank::Veteran),
+        LEVEL_ELITE => Some(PromotedRank::Elite),
+        _ => None,
+    }
+}
+
 impl Simulation {
+    /// An explicit Promote.*Type takes the P1 promotion path for its rank.
+    /// A never-sampled entity only establishes its initial cache.
+    pub(crate) fn has_pending_type_promotion(&self, id: u64, rules: &RuleSet) -> bool {
+        let Some(actor) = self.substrate.entities.get(id) else {
+            return false;
+        };
+        actor.veterancy.rank_cache() != LEVEL_UNSAMPLED
+            && actor.veterancy.rank_changed()
+            && promoted_rank(actor.veterancy.level()).is_some_and(|rank| {
+                self.entity_object_type(actor, rules)
+                    .is_some_and(|object| object.ares_veterancy().promote_type(rank).is_some())
+            })
+    }
+
     /// `TechnoExt::UpdateVeterancy(pThis, silent, flash)` (`10046AF0`).
     ///
     /// Nothing happens while the rank cache (`+0x13C`) already holds the
@@ -23,7 +45,7 @@ impl Simulation {
     ///   (else RulesExt `VeteranFlashTimer` / `EliteFlashTimer`), its
     ///   `EVA.*Promoted`, its `Promote.*Type` and its `Promote.*Experience`;
     ///   a demotion picks none of them;
-    /// - a `Promote.*Type` converts in place (ConvertToType `10043650`); only
+    /// - 3.0p1 `1004780D` calls ConvertToType `10044130`; only
     ///   after a successful conversion is a nonzero experience added, the
     ///   rank re-read and the attached stats recalculated (`100460A0`);
     /// - unless silent, the owner's sound and EVA are queued (the app keeps
@@ -74,12 +96,7 @@ impl Simulation {
                     self.update_ares_veterancy(passenger, true, false, rules, effects);
                 }
             }
-            let rank = match level {
-                LEVEL_VETERAN => Some(PromotedRank::Veteran),
-                LEVEL_ELITE => Some(PromotedRank::Elite),
-                _ => None,
-            };
-            if let Some(rank) = rank {
+            if let Some(rank) = promoted_rank(level) {
                 let elite = rank == PromotedRank::Elite;
                 let global_sound = if elite {
                     rules.general.upgrade_elite_sound.as_deref()

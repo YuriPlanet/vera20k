@@ -630,14 +630,8 @@ impl Simulation {
             new_owner,
             rules,
         );
-        // Ares 3.0 10015A20 and 10015A60 (hooks 0x00448312, 0x00448D95,
-        // before and after the owner swap): the new owner's spy bit goes
-        // (`sim::spy_infiltration::DisplayProductionTo`); nothing re-adds it
-        // between the two.
-        if rules.ares()
-            && let Some(building) = self.substrate.entities.get_mut(stable_id)
-        {
-            building.seldom.ares.display_production_to.remove(new_owner);
+        if category == EntityCategory::Structure {
+            self.clear_captured_building_spy_intelligence(stable_id, new_owner, rules);
         }
         // Building4483BB first drops its old owner's connected sections.
         if category == EntityCategory::Structure {

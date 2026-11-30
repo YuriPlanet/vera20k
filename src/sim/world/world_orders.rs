@@ -1548,8 +1548,8 @@ impl Simulation {
         EngineerBuildingAction::Capture
     }
 
-    /// Ares 3.0 `InfantryClass_GetActionOnObject_EngineerOverFriendlyBuilding
-    /// @ 10025420` (hook `0x51E635`): an Engineer over a `Rubble.Intact` or
+    /// P1 EngineerOverFriendlyBuilding 51E635 -> 10025F40: an Engineer over
+    /// a `Rubble.Intact` or
     /// `Rubble.Intact.Remove` building whose house is allied with it (the
     /// building's owner asks) repairs it at any health.
     pub fn ares_engineer_repairs_rubble(
@@ -1606,10 +1606,9 @@ impl Simulation {
         let object = self.object_type(target.type_ref(), rules)?;
         // Ares 3.0 10014850 (hook 0x51E4ED): `EngineerRepairable`, default
         // `Repairable=`.
-        let repairable = if rules.ares() {
-            object
-                .building_type_ext()
-                .engineer_repairable(object.repairable)
+        let ext = object.building_type_ext();
+        let repairable = if rules.ares() || ext.rubble_intact.applies() {
+            ext.engineer_repairable(object.repairable)
         } else {
             object.repairable
         };
@@ -1661,10 +1660,8 @@ impl Simulation {
             {
                 return Some(EngineerBuildingAction::EnterHospital);
             }
-            // Ares 3.0 10025420 (hook 0x51E635): over a rubble its house is
-            // allied with, the repair action at any health; the cursor shows
-            // RepairTrench (`app::input::ares_cursor`).
-            if rules.ares() && self.ares_engineer_repairs_rubble(actor_id, target_id, rules) {
+            // P1 51E635 -> 10025F40 admits allied rubble at any health.
+            if self.ares_engineer_repairs_rubble(actor_id, target_id, rules) {
                 return Some(EngineerBuildingAction::Repair(true));
             }
             let full = matches!(
@@ -2230,12 +2227,12 @@ impl Simulation {
                     return_before_foot: true,
                 });
             }
-            // Ares 3.0 100257A0 (hook 0x519FAF), in the repair arm ahead of
+            // P1 519FAF -> 100262C0, in the repair arm ahead of
             // its full-health test: a rubble is rebuilt (sim::ares_rubble),
             // and only an `EngineerRepairable` (default `Repairable=`)
             // building is repaired; any other turns him away (0x519FB9).
-            if rules.ares() && repair {
-                let ext = object.building_type_ext();
+            let ext = object.building_type_ext();
+            if repair && (ext.rubble_intact.applies() || rules.ares()) {
                 let turned_away = if ext.rubble_intact.applies() {
                     Some(!self.ares_engineer_rebuilds_rubble(
                         engineer_id,

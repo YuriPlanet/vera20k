@@ -247,6 +247,9 @@ impl Simulation {
                 &config,
                 &self.interner,
                 &clients,
+                self.houses
+                    .get(&owner)
+                    .and_then(crate::sim::house_state::HouseState::spy_radar_viewers),
             );
             let _ = self.reveal_area(
                 &viewers,

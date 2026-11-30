@@ -100,6 +100,9 @@ pub fn launch(
         &config,
         &sim.interner,
         &sim.fog_viewers(),
+        sim.houses
+            .get(&owner)
+            .and_then(crate::sim::house_state::HouseState::spy_radar_viewers),
     );
     for final_pass in [false, true] {
         let _ = sim.reveal_area(
@@ -147,8 +150,7 @@ pub(super) fn ares_launch(
         .launch()
         .range_or_radius(rules.general.psychic_reveal_radius.min(10));
     let center = vision::conceal_area_centre(super::deck_coords(sim, target));
-    // 100751A1 also admits a radar spy through RadarVisibleTo (+0x54E4).
-    // Its House state is the shared residual documented in sim::spy_infiltration.
+    // P1 10076251 also admits a radar spy through RadarVisibleTo (+0x54E4).
     let local = sim.session.current_house();
     let viewers: Vec<_> = vision::direct_reveal_viewers(
         sim.house_alliances.as_map(),
@@ -156,6 +158,9 @@ pub(super) fn ares_launch(
         &sim.sight_reveal_config(rules),
         &sim.interner,
         &sim.fog_viewers(),
+        sim.houses
+            .get(&owner)
+            .and_then(crate::sim::house_state::HouseState::spy_radar_viewers),
     )
     .into_iter()
     .map(|viewer| (viewer, sim.reveal_notifies_viewer(viewer, local)))

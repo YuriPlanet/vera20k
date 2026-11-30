@@ -1057,6 +1057,10 @@ pub(super) fn hash_entity_owed(
         barrel.hash(hasher);
     } else {
         0u8.hash(hasher);
+        if let Some(inactive) = entity.retained_secondary_facing() {
+            b"retained-secondary-facing-v1".hash(hasher);
+            inactive.hash(hasher);
+        }
     }
 
     // Body rocking's four authoritative binary32 fields. A sub-fixed-quantum

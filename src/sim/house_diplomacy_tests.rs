@@ -376,6 +376,7 @@ fn ally_writes_reach_the_remembered_reveal_viewers() {
             &config,
             &sim.interner,
             &ids,
+            None,
         );
         let allied =
             sim.reveal_viewers

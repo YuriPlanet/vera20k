@@ -140,7 +140,7 @@ impl Simulation {
         new
     }
 
-    /// `BuildingClass_Destroy_RubbleYell @ 10017160` (hook `0x00441F12`): a
+    /// P1 BuildingClass_Destroy_RubbleYell (441F12 -> 10017830): a
     /// dying building whose type has `Rubble.Destroyed` or
     /// `Rubble.Destroyed.Remove` switches with the `Rubble.Destroyed*` keys.
     pub(crate) fn ares_destroy_into_rubble(
@@ -156,7 +156,7 @@ impl Simulation {
         let _ = self.ares_switch_rubble(building_id, &switch, rules, registry, effects);
     }
 
-    /// `BuildingClass_Destroy_KickOutOfRubble @ 10017130` (hook `0x00441F2C`)
+    /// P1 BuildingClass_Destroy_KickOutOfRubble (441F2C -> 10017800)
     /// for the same types, then `BuildingExt::KickOutOfRubble @ 10012970`:
     /// every Foot in each foundation cell's content (the deck list over a
     /// bridge head) of the destroyed building that Remove takes off the map
@@ -237,8 +237,8 @@ impl Simulation {
         }
     }
 
-    /// `InfantryClass_UpdatePosition_EngineerRepairsFriendly @ 100257A0`
-    /// (hook `0x00519FAF`) for a rubble with `Rubble.Intact` or
+    /// P1 InfantryClass_UpdatePosition_EngineerRepairsFriendly (519FAF ->
+    /// 100262C0) for a rubble with `Rubble.Intact` or
     /// `Rubble.Intact.Remove`: the rubble switches with the `Rubble.Intact*`
     /// keys and is UnInit. Without a new building the engineer is turned away
     /// (`0x00519FB9`, `false`); otherwise he is removed and the new building

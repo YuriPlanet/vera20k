@@ -17,8 +17,7 @@
 //! `deploy` rows (actions 14, 43, 8 and 9) in `transport_tests`.
 //!
 //! RESIDUALS:
-//! - Actions 0 to 67, 69 and 70 are built in. Action 68 runs in an Ares game
-//!   ([`action_is_ported`]). As natively, an unknown action and action 2
+//! - An unknown action and action 2
 //!   finish nothing, so the team stays on that step for good. Where native
 //!   indexes a type array out of bounds, or would build a team from a
 //!   TeamType VERA holds no definition for (action 18), the team stays on
@@ -133,9 +132,8 @@ impl Simulation {
 
 /// Whether the dispatch has a port of `action_id`'s handler. Mode-specific
 /// residuals can still refuse a path (Script22 currently admits single player).
-/// `ares` is [`RuleSet::ares`](crate::rules::ruleset::RuleSet::ares).
-pub(super) const fn action_is_ported(action_id: i32, ares: bool) -> bool {
-    matches!(action_id, 0..=67 | 69 | 70) || (ares && action_id == 68)
+pub(super) const fn action_is_ported(action_id: i32) -> bool {
+    matches!(action_id, 0..=70)
 }
 
 /// A member's NavCom as a team target, for `Distance`.
@@ -230,7 +228,7 @@ impl Simulation {
                 argument: 0,
             },
         );
-        if !action_is_ported(action.action_id, rules.ares()) {
+        if !action_is_ported(action.action_id) {
             return;
         }
         self.team_run_action(team_id, action, first, rules, registry, frame_effects);
@@ -247,8 +245,6 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) {
         let current_frame = self.session.binary_frame() as i32;
-        // The Ares action bodies below follow how the Rules were read.
-        let ares = rules.ares_form();
         match action.action_id {
             48 => self.team_action_scout_houses(team_id, rules, registry, frame_effects),
             0 => self.team_action_attack_quarry(
@@ -1001,10 +997,9 @@ impl Simulation {
                     team.advance_pending = true;
                 }
             }
-            // A game not read the Ares way takes the refusal arm below.
-            68 if ares => {
-                // Installed TeamClass_Update hook6E9443 ->1003A310 ->
-                // dispatch10039C30/action6810039D7C: linked members use
+            68 => {
+                // P1 action 68 at 1003A7FC..1003A845 calls 10044130:
+                // linked members use
                 // their own current Type's Convert.Script pointer. The
                 // argument is ignored, and even an empty team completes.
                 let members: Vec<_> = self
@@ -1139,7 +1134,7 @@ impl Simulation {
                 }
             }
             action_id => {
-                debug_assert!(!action_is_ported(action_id, rules.ares()));
+                debug_assert!(!action_is_ported(action_id));
                 self.refuse_team_script_action(team_id, action_id);
             }
         }

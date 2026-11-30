@@ -173,6 +173,29 @@ impl Animation {
     }
 }
 
+impl crate::sim::game_entity::GameEntity {
+    /// Unit 73C64B..73C725 reads the live Type's SHP banks with the same
+    /// Foot/Unit counters. Maintain VERA's optional generic animation across
+    /// art formats without resetting those native counters or an active death.
+    pub(crate) fn bind_foot_model_animation(&mut self, uses_voxel: bool) {
+        use crate::map::entities::EntityCategory;
+
+        if !matches!(
+            self.category(),
+            EntityCategory::Unit | EntityCategory::Aircraft
+        ) || self.death.is_dying()
+        {
+            return;
+        }
+        if uses_voxel {
+            self.animation = None;
+        } else {
+            self.animation
+                .get_or_insert_with(|| Animation::new(SequenceKind::Stand));
+        }
+    }
+}
+
 fn sequence_set_for_type<'a>(
     sequences: &'a BTreeMap<String, SequenceSet>,
     rules: &crate::rules::ruleset::RuleSet,

@@ -324,37 +324,7 @@ impl BuildingTypeExtRules {
         self.bunker_raidable = section.read_ares_bool("Bunker.Raidable", self.bunker_raidable);
         self.read_trench(section);
         self.read_lightning_rod(section);
-        let [destroyed_type, intact_type] = references.rubble_types;
-        let [destroyed_anim, intact_anim] = references.rubble_anims;
-        if let Some(name) = destroyed_type {
-            self.rubble_destroyed.building_type = name;
-        }
-        if let Some(name) = intact_type {
-            self.rubble_intact.building_type = name;
-        }
-        if let Some(name) = destroyed_anim {
-            self.rubble_destroyed.anim = name;
-        }
-        if let Some(name) = intact_anim {
-            self.rubble_intact.anim = name;
-        }
-        // Valueable<OwnerHouseKind>::Read 1000A5B0.
-        self.rubble_destroyed.owner = self
-            .rubble_destroyed
-            .owner
-            .read(section, "Rubble.Destroyed.Owner");
-        self.rubble_intact.owner = self
-            .rubble_intact
-            .owner
-            .read(section, "Rubble.Intact.Owner");
-        self.rubble_destroyed.strength =
-            section.read_ares_int("Rubble.Destroyed.Strength", self.rubble_destroyed.strength);
-        self.rubble_intact.strength =
-            section.read_ares_int("Rubble.Intact.Strength", self.rubble_intact.strength);
-        self.rubble_destroyed.remove =
-            section.read_ares_bool("Rubble.Destroyed.Remove", self.rubble_destroyed.remove);
-        self.rubble_intact.remove =
-            section.read_ares_bool("Rubble.Intact.Remove", self.rubble_intact.remove);
+        self.read_rubble(section, references.rubble_types, references.rubble_anims);
         if let Some(occupiers) = references.allowed_occupiers {
             self.allowed_occupiers = occupiers;
         }
@@ -385,8 +355,7 @@ impl BuildingTypeExtRules {
         residual.produce_cash_display =
             section.read_ares_bool("ProduceCashDisplay", residual.produce_cash_display);
         residual.unit_sell = section.read_ares_nullable_bool("UnitSell", residual.unit_sell);
-        self.engineer_repairable =
-            section.read_ares_nullable_bool("EngineerRepairable", self.engineer_repairable);
+        self.read_engineer_repairable(section);
         self.residual.ai_inner_base =
             section.read_ares_nullable_bool("AIInnerBase", self.residual.ai_inner_base);
         self.ai_base_normal = section.read_ares_nullable_bool("AIBaseNormal", self.ai_base_normal);
@@ -450,11 +419,55 @@ impl BuildingTypeExtRules {
         (buildup, self.sell_time.unwrap_or(buildup))
     }
 
-    /// `CompleteInitialization @ 1000D380` (lambda `1000D1C0`): a rubble
-    /// pair must share the building's foundation, else Ares stops the game
-    /// with a fatal error. VERA cannot exit there; it reports the pair and
-    /// drops the link, so no switch places a building over another
-    /// foundation. `foundation_of` resolves a BuildingType by name.
+    /// P1 1000E574..1000E650 reads the Destroyed and Intact settings in order.
+    pub(crate) fn read_rubble(
+        &mut self,
+        section: &IniSection,
+        types: [Option<Option<String>>; 2],
+        anims: [Option<Option<String>>; 2],
+    ) {
+        let [destroyed_type, intact_type] = types;
+        let [destroyed_anim, intact_anim] = anims;
+        if let Some(name) = destroyed_type {
+            self.rubble_destroyed.building_type = name;
+        }
+        if let Some(name) = intact_type {
+            self.rubble_intact.building_type = name;
+        }
+        if let Some(name) = destroyed_anim {
+            self.rubble_destroyed.anim = name;
+        }
+        if let Some(name) = intact_anim {
+            self.rubble_intact.anim = name;
+        }
+        // Valueable<OwnerHouseKind>::Read 1000A5B0.
+        self.rubble_destroyed.owner = self
+            .rubble_destroyed
+            .owner
+            .read(section, "Rubble.Destroyed.Owner");
+        self.rubble_intact.owner = self
+            .rubble_intact
+            .owner
+            .read(section, "Rubble.Intact.Owner");
+        self.rubble_destroyed.strength =
+            section.read_ares_int("Rubble.Destroyed.Strength", self.rubble_destroyed.strength);
+        self.rubble_intact.strength =
+            section.read_ares_int("Rubble.Intact.Strength", self.rubble_intact.strength);
+        self.rubble_destroyed.remove =
+            section.read_ares_bool("Rubble.Destroyed.Remove", self.rubble_destroyed.remove);
+        self.rubble_intact.remove =
+            section.read_ares_bool("Rubble.Intact.Remove", self.rubble_intact.remove);
+    }
+
+    pub(crate) fn read_engineer_repairable(&mut self, section: &IniSection) {
+        self.engineer_repairable =
+            section.read_ares_nullable_bool("EngineerRepairable", self.engineer_repairable);
+    }
+
+    /// P1 679CAF -> 100419C0 -> 1000D670 validates both final rubble links.
+    /// 1000D551 turns a mismatch into a fatal error. Report and discard the
+    /// invalid replacement here while retaining an explicitly authored Remove.
+    /// `foundation_of` resolves a BuildingType by name.
     pub(crate) fn complete_initialization<'a>(
         &mut self,
         id: &str,
@@ -471,7 +484,7 @@ impl BuildingTypeExtRules {
             if !foundation_of(other).is_some_and(|other| foundation_equal(foundation, other)) {
                 log::error!(
                     "BuildingType {id} and its {key} {other} don't have the same foundation \
-                     (Ares stops the game here); the {key} link is dropped"
+                     (P1 validation 1000D4B0); the {key} link is dropped"
                 );
                 switch.building_type = None;
             }
@@ -847,10 +860,9 @@ fn read_point(section: &IniSection, key: &str, current: [i32; 2]) -> [i32; 2] {
     }
 }
 
-/// `BuildingTypeExt::IsFoundationEqual`, inlined into `1000D1C0`: the same
-/// foundation selector, and for a custom one the same width, height and
-/// cell set (both lists are sorted and deduplicated by the reader, so a
-/// permutation test is an equality test).
+/// P1 1000D4B0 compares the foundation selector. For Custom, it checks
+/// width, height and the occupied cell permutation (1000BD30); the reader
+/// sorts and deduplicates cells, so their canonical lists can compare directly.
 fn foundation_equal(left: &Foundation, right: &Foundation) -> bool {
     if left.selector() != right.selector() {
         return false;

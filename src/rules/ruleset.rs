@@ -1194,6 +1194,7 @@ pub struct RuleSet {
     /// Whether authored events 87/88 read the House KeepAlive counters.
     /// Derived from the scenario's processed INI before any object spawns.
     uses_keep_alive_events: bool,
+    uses_surface_type_conversion: bool,
     /// Deterministic hash of the processed source INI (RULESMD, optional
     /// LANGRULE, selected mode, then the map's rules-shaped pass) this RuleSet
     /// was built from. Unlike a

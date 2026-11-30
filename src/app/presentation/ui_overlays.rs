@@ -1118,6 +1118,7 @@ pub(crate) fn build_building_status_render_instances(
     let current_house = sim.interner().resolve(current_house_id);
     let viewer = sim.houses().get(&current_house_id);
     let ares_form = rules.ares_form();
+    let is_observer = sim.session().is_observer_house(current_house_id);
     // `current_house_id` is the frame's local player, whom its records answer
     // for, and whose view decides the allies' labels' colour. The sweep is
     // BuildingClass::Array (every retained building, in stable-id order), not
@@ -1190,7 +1191,7 @@ pub(crate) fn build_building_status_render_instances(
             })
             .flatten();
         let label = (selected && cameo.is_none())
-            .then(|| building_status_text(entity, object, allied, primary, ares_form))
+            .then(|| building_status_text(entity, object, allied, primary, is_observer, ares_form))
             .flatten();
         if cameo.is_none() && label.is_none() && lines.is_empty() && info_lines.is_empty() {
             continue;
@@ -1302,9 +1303,8 @@ pub(crate) fn build_building_status_render_instances(
                     ],
                 ))
             }
-            // Fake and Money arise only when `ares_form` holds (above).
             BuildingStatusText::Fake => csf.text("TXT_FAKE"),
-            // Ares 10015F10: the owner's Available_Money (IHouse +0x18).
+            // P1 100166A6..100166D2: the owner's Available_Money (IHouse +0x18).
             BuildingStatusText::Money => Cow::Owned(format_csf(
                 &csf.text("TXT_MONEY_FORMAT_1"),
                 &[CsfArg::Int(i64::from(
@@ -1364,41 +1364,39 @@ fn rect_overlaps(a: [i32; 4], b: [i32; 4]) -> bool {
 /// `entity_status_pips_drawable`). 70AA88..70AAA4 admits the positive type
 /// Power arm only when the primary latch is clear; 70ABEA then tests that
 /// latch for PRIMARY.
-/// Ares 3.0 10015AB0 (hook 0x0043E7B0) also admits a building whose
-/// `SpyEffect.RevealProduction` spy bit the current house holds
-/// (`sim::spy_infiltration::DisplayProductionTo`); its DrawExtraInfo
-/// 10015F10 (hook 0x0070AA60) puts the Power arm first, shows a
-/// `Storage=` building's money to a house not allied to its owner,
-/// and PRIMARY only to an allied one. A `Fake=` type's TXT_FAKE
-/// (10015F10's first test, `TypeExt+0x5F`) replaces all three.
-/// These follow `ares_form`, as the spy bit and `Fake=` do.
-/// RESIDUAL: Ares' observer arms are not ported; an observer sees
-/// what the house it watches sees.
+/// P1 43E7B0 -> 10016130 returns at 43E8F2 after the selected cameo,
+/// or admits selected allies, a house with RevealProduction and the
+/// building's spy bit, and the observer (100163D1..10016410).
+/// DrawExtraInfo 70AA60 -> 100165A0 draws Fake first, then Power, then
+/// Storage money for a spy or observer, and PRIMARY for an allied player.
+/// 1001662E..1001663A excludes the observer from the allied status arm.
 fn building_status_text(
     entity: &ObjectRecord,
     object: &crate::rules::object_type::ObjectType,
     allied: bool,
     primary: bool,
+    is_observer: bool,
     ares_form: bool,
 ) -> Option<BuildingStatusText> {
-    if !ares_form {
+    let revealed = object.spy_reveals_production() && entity.hud.shows_production_to_observer();
+    if !(ares_form || revealed || is_observer) {
         return match (allied, primary, object.power > 0) {
             (false, _, _) | (true, false, false) => None,
             (true, true, _) => Some(BuildingStatusText::Primary),
             (true, false, true) => Some(BuildingStatusText::Power),
         };
     }
-    let revealed = object.spy_reveals_production() && entity.hud.shows_production_to_observer();
-    if !(allied || revealed) {
+    if !(allied || revealed || is_observer) {
         return None;
     }
+    let allied_player = allied && !is_observer;
     if object.ares_fake() {
         Some(BuildingStatusText::Fake)
     } else if object.power > 0 {
         Some(BuildingStatusText::Power)
-    } else if object.storage > 0 && !allied {
+    } else if object.storage > 0 && !allied_player {
         Some(BuildingStatusText::Money)
-    } else if primary && allied {
+    } else if primary && allied_player {
         Some(BuildingStatusText::Primary)
     } else {
         None
@@ -3145,14 +3143,19 @@ mod tests {
         use crate::render::sidebar_cameo_atlas::SidebarCameoEntry;
         use crate::rules::ruleset::RuleSet;
         use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+        use crate::sim::command::{Command, CommandEnvelope};
         use crate::sim::production::enqueue_by_type;
         use crate::sim::world::{FrameEffects, Simulation};
         use std::collections::BTreeSet;
 
+        let _ares = crate::rules::ares_switch::read_ares_way(false);
         let rules = RuleSet::from_ini(&clear_ground_ini(
             "[Countries]\n0=Americans\n1=Russians\n\
-             [BuildingTypes]\n0=GAWEAP\n[VehicleTypes]\n0=MTNK\n\
-             [GAWEAP]\nStrength=100\nOwner=Americans\nFactory=UnitType\nPower=20\n\
+             [BuildingTypes]\n0=GAWEAP\n[VehicleTypes]\n0=MTNK\n[InfantryTypes]\n0=SPY\n\
+             [GAWEAP]\nStrength=100\nOwner=Americans\nFactory=UnitType\nPower=20\nSpyable=yes\n\
+             SpyEffect.Custom=yes\nSpyEffect.RevealProduction=yes\n\
+             [SPY]\nStrength=100\nSpeed=4\nSpeedType=Foot\nInfiltrate=yes\nAgent=yes\n\
+             Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\
              [MTNK]\nStrength=100\nSpeed=6\nOwner=Americans\nTechLevel=1\nCost=100\nTrainable=yes\n",
         ))
         .unwrap();
@@ -3169,6 +3172,42 @@ mod tests {
         let factory = sim
             .spawn_object("GAWEAP", "Americans", 8, 8, 0, &rules)
             .unwrap();
+        let spy_house = sim.interner().get("Russians").unwrap();
+        let house = sim.houses_mut_for_test().get_mut(&spy_house).unwrap();
+        house.set_is_human_for_test(true);
+        house.set_player_control_for_test(true);
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(spy_house));
+        sim.set_input_delay_ticks(0);
+        let spy = sim
+            .spawn_object("SPY", "Russians", 5, 8, 0, &rules)
+            .unwrap();
+        assert!(sim.infiltrator_building_action(spy, factory, &rules));
+        sim.queue_command(CommandEnvelope::new(
+            spy_house,
+            sim.session().tick() + 1,
+            Command::CaptureBuilding {
+                engineer_id: spy,
+                target_building_id: factory,
+            },
+        ));
+        let path = sim.path_grid_snapshot().unwrap();
+        let spied = |sim: &Simulation| {
+            sim.entities()
+                .get(factory)
+                .unwrap()
+                .shows_production_to(spy_house)
+        };
+        for _ in 0..300 {
+            let commands = sim.take_due_commands();
+            sim.advance_tick(&commands, Some(&rules), Some(&path), None, 33);
+            if spied(&sim) {
+                break;
+            }
+        }
+        assert!(spied(&sim));
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(player));
         sim.entity_mut_for_test(factory)
             .unwrap()
             .seldom
@@ -3194,7 +3233,7 @@ mod tests {
                 sim,
                 &PresentationFrame::of_test(sim, &rules),
                 &opportunities,
-                player,
+                sim.session().current_house().unwrap(),
                 &Default::default(),
                 &rules.house_color_ramps,
                 &font,
@@ -3240,6 +3279,17 @@ mod tests {
             .unwrap()
             .grant_veteran_units();
         assert_eq!(draw(&sim, true).instances[0].uv_origin, alternate.uv_origin);
+        assert!(matches!(
+            draw(&sim, false).runs.as_slice(),
+            [BuildingStatusRun::Text { .. }]
+        ));
+
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(spy_house));
+        assert!(matches!(
+            draw(&sim, true).runs.as_slice(),
+            [BuildingStatusRun::ProductionCameo(0)]
+        ));
         assert!(matches!(
             draw(&sim, false).runs.as_slice(),
             [BuildingStatusRun::Text { .. }]

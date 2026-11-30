@@ -44,17 +44,13 @@ fn award_kill_experience(
     victim_id: u64,
     points: i32,
     victim_house: Option<&HouseCostFactors>,
-) {
+) -> Option<u64> {
     if killer_id == RAD_NO_ATTACKER || killer_id == victim_id {
-        return;
+        return None;
     }
     let cost_of = |object: &ObjectType| rules.cost_of(object, victim_house);
-    let Some(killer) = entities.get(killer_id) else {
-        return;
-    };
-    let Some(killer_type) = interner.object_type(killer.type_ref(), rules) else {
-        return;
-    };
+    let killer = entities.get(killer_id)?;
+    let killer_type = interner.object_type(killer.type_ref(), rules)?;
     let trainable_cost = |id: u64| -> Option<(u64, i32)> {
         let object = interner.object_type(entities.get(id)?.type_ref(), rules)?;
         object.trainable.then_some((id, cost_of(object)))
@@ -62,28 +58,26 @@ fn award_kill_experience(
     // Branch 1: a passenger firing from an OpenTopped transport pays its
     // transporter (the `+0x82`/`+0x11C` pair).
     let open_transporter = killer.passenger_role().open_transport_id();
-    let recipient = if let Some(transporter) = open_transporter.and_then(trainable_cost) {
-        Some(transporter)
-    } else if killer_type.trainable {
-        // Branch 2: the killer itself.
-        Some((killer_id, cost_of(killer_type)))
-    } else if killer_type.missile_spawn {
-        // Branch 3: a spawned missile pays its launcher.
-        killer
-            .seldom
-            .spawn_owner_id
-            .owner()
-            .and_then(trainable_cost)
-    } else {
-        // Branch 4: an occupied building pays the occupant at its fire index.
-        combat_weapon::firing_occupant_id(killer, killer_type).and_then(|occupant| {
-            let occupant_type = interner.object_type(entities.get(occupant)?.type_ref(), rules)?;
-            Some((occupant, cost_of(occupant_type)))
-        })
-    };
-    let Some((recipient_id, recipient_cost)) = recipient else {
-        return;
-    };
+    let (recipient_id, recipient_cost, garrisoned) =
+        if let Some((id, cost)) = open_transporter.and_then(trainable_cost) {
+            (id, cost, false)
+        } else if killer_type.trainable {
+            // Branch 2: the killer itself.
+            (killer_id, cost_of(killer_type), false)
+        } else if killer_type.missile_spawn {
+            // Branch 3: a spawned missile pays its launcher.
+            let (id, cost) = killer
+                .seldom
+                .spawn_owner_id
+                .owner()
+                .and_then(trainable_cost)?;
+            (id, cost, false)
+        } else {
+            // Branch 4: an occupied building pays the occupant at its fire index.
+            let id = combat_weapon::firing_occupant_id(killer, killer_type)?;
+            let occupant_type = interner.object_type(entities.get(id)?.type_ref(), rules)?;
+            (id, cost_of(occupant_type), true)
+        };
     if let Some(recipient) = entities.get_mut(recipient_id) {
         recipient.veterancy.award_kill(
             recipient_cost,
@@ -93,6 +87,7 @@ fn award_kill_experience(
             rules.general.veteran_cap,
         );
     }
+    garrisoned.then_some(recipient_id)
 }
 
 /// Ares `TechnoClass_RegisterDestruction_Veterancy` (`1004EEF0`, hook
@@ -437,7 +432,7 @@ fn record_the_kill(
         let victim_house = houses
             .get(&victim_owner)
             .map(crate::sim::house_state::HouseState::cost_factors);
-        if let Some(killer_id) = killer_id {
+        killer_id.and_then(|killer_id| {
             award_kill_experience(
                 entities,
                 rules,
@@ -446,9 +441,8 @@ fn record_the_kill(
                 victim_id,
                 points,
                 victim_house.as_ref(),
-            );
-        }
-        None
+            )
+        })
     };
     // 702FF0 awards experience before 703003..7031DC book the House fields.
     if let Some(victim) = entities.get_mut(victim_id) {
@@ -557,8 +551,11 @@ impl crate::sim::world::Simulation {
         );
         // Ares1004F2C7: a gunner or an occupant cannot reach its own AI
         // promotion sample, so the hook updates its rank now, without flash.
-        // Without Ares nobody is handed back.
-        if let Some(recipient) = promote_now {
+        // Stock accounting can also leave a garrison occupant unable to
+        // reach its own AI tick. An authored Promote.*Type takes the hook.
+        if let Some(recipient) = promote_now
+            && (rules.ares() || self.has_pending_type_promotion(recipient, rules))
+        {
             self.update_ares_veterancy(recipient, false, false, rules, context.effects());
         }
         #[cfg(any(test, feature = "test-support"))]

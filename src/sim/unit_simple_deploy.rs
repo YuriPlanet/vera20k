@@ -46,27 +46,26 @@ impl Simulation {
             .ok_or("simple deploy receiver retired")?
             .is_fully_deployed();
         self.update_unit_simple_deploy(id, !deployed, rules, effects)?;
-        // Ares 3.0 UnitClass_Mi_Unload_SimpleDeployer (1004C070, hook
-        // 0x73DE90), past the updater: a deployed (6E0) unit whose type has
-        // `Convert.Deploy` converts in place (TechnoExt::ConvertToType
-        // 10043650) and, converted, is no longer deployed; then the Unload
-        // waits (return 1 at 0x73E5B1) while the locomotor is moving.
-        if rules.ares_form() {
-            let entity = self
-                .substrate
-                .entities
-                .get(id)
-                .ok_or("simple deploy receiver retired")?;
-            if entity.is_fully_deployed()
-                && let Some(target) = self
-                    .entity_object_type(entity, rules)
-                    .and_then(|object| object.techno_combat().convert_deploy())
-                    .cloned()
-                && self.convert_techno_type(id, &target, rules, effects)
-                && let Some(entity) = self.substrate.entities.get_mut(id)
-            {
-                entity.mission_leaf.set_unit_deployed(0);
-            }
+        // P1 73DE90 -> 1004CCD0 converts a fully deployed unit through
+        // 10044130, clears 6E0 after success and resumes at 73E5B1 while
+        // the locomotor moves.
+        let entity = self
+            .substrate
+            .entities
+            .get(id)
+            .ok_or("simple deploy receiver retired")?;
+        let target = self
+            .entity_object_type(entity, rules)
+            .and_then(|object| object.techno_combat().convert_deploy());
+        let uses_deploy_conversion = target.is_some();
+        if entity.is_fully_deployed()
+            && let Some(target) = target
+            && self.convert_techno_type(id, target, rules, effects)
+            && let Some(entity) = self.substrate.entities.get_mut(id)
+        {
+            entity.mission_leaf.set_unit_deployed(0);
+        }
+        if rules.ares_form() || uses_deploy_conversion {
             let entity = self
                 .substrate
                 .entities

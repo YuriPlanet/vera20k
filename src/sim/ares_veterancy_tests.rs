@@ -88,6 +88,34 @@ fn promotion_converts_adds_experience_flashes_and_promotes_passengers() {
     );
 }
 
+#[test]
+fn authored_veteran_type_converts_with_ares_disabled() {
+    let _builtin = crate::rules::ares_switch::read_ares_way(false);
+    let rules = rules(
+        "[VehicleTypes]\n0=APC\n1=APC2\n\
+         [APC]\nStrength=100\nSpeed=4\nPromote.VeteranType=APC2\nPromote.VeteranExperience=0.5\n\
+         [APC2]\nStrength=100\nSpeed=4\n",
+    );
+    assert!(!rules.ares());
+    let mut sim = rival_arena(&rules, 7);
+    let apc = sim
+        .spawn_object("APC", "Americans", 10, 10, 0, &rules)
+        .unwrap();
+    sim.object_ai_stage(Some(&rules));
+    sim.substrate
+        .entities
+        .get_mut(apc)
+        .unwrap()
+        .veterancy
+        .set_veteran();
+    sim.object_ai_stage(Some(&rules));
+
+    let actor = sim.entities().get(apc).unwrap();
+    assert_eq!(sim.interner.resolve(actor.type_ref()), "APC2");
+    assert_eq!(f32::from_bits(actor.veterancy.raw().bits()), 1.5);
+    assert_eq!(actor.veterancy.rank_cache(), LEVEL_VETERAN);
+}
+
 /// An untrainable airstrike plane credits its designator when that
 /// designator has Experience.FromAirstrike, scaled by its
 /// Experience.AirstrikeModifier; without the key the kill pays nobody.

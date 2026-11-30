@@ -107,11 +107,10 @@ use crate::sim::world::{ConcealOutcome, FrameEffects, SimSoundEvent, Simulation,
 pub struct PassengerCargo {
     /// Stable IDs in CargoClass head order (last boarded first).
     passengers: Vec<u64>,
-    /// `Size=` captured for each entry in `passengers`, at the same index.
+    /// Each rider's live `Size=`, cached alongside its stable ID.
     ///
-    /// CargoClass can remove an individual expiring object without receiving
-    /// its size as a separate argument. Keeping the admission-time size with
-    /// the entry gives the Rust cargo list the same exact bookkeeping ability.
+    /// Board and type changes update the cache. The native CargoClass reads
+    /// the current Type at 473483..473491 on every size query.
     #[serde(default)]
     passenger_sizes: Vec<f64>,
     /// Capacity from `Passengers=`.
@@ -183,7 +182,7 @@ impl PassengerCargo {
         &self.passengers
     }
 
-    /// The `Size=` each passenger had when it boarded, by index.
+    /// Each rider's live `Size=`, in CargoClass head order.
     pub(crate) fn passenger_sizes(&self) -> &[f64] {
         &self.passenger_sizes
     }
@@ -206,9 +205,7 @@ impl PassengerCargo {
 
     /// CargoTotalSize473460: add each current passenger Size as binary64 to
     /// the signed accumulator, then apply native FTOL's signed-64 result
-    /// truncated to its low 32 bits after every passenger. The passenger
-    /// identity/type and session rules are immutable, so admission-time
-    /// doubles remain the current Size values for this live cargo list.
+    /// truncated to its low 32 bits after every passenger.
     fn cargo_total_size(passenger_sizes: &[f64]) -> i32 {
         use crate::util::native_x87::{MaskedX87Chop53 as X87, NativeF64Bits};
 
@@ -264,6 +261,18 @@ impl PassengerCargo {
         self.total_size = Self::cargo_total_size(&self.passenger_sizes);
     }
 
+    /// CargoTotalSize 473483..473491 observes a new Type as soon as the
+    /// rider converts in place. Keep this cache and its ordered sum current.
+    pub(crate) fn rider_changed_size(&mut self, rider: u64, size: f64) {
+        if let Some(slot) = self.passengers.iter().position(|&id| id == rider)
+            && let Some(current) = self.passenger_sizes.get_mut(slot)
+            && current.to_bits() != size.to_bits()
+        {
+            *current = size;
+            self.recompute_total_size();
+        }
+    }
+
     /// Re-evaluate CargoTotalSize for snapshot consistency checks.
     pub(crate) fn recomputed_total_size(&self) -> i32 {
         Self::cargo_total_size(&self.passenger_sizes)
@@ -305,7 +314,7 @@ impl PassengerCargo {
         self.passengers = passengers;
     }
 
-    /// Install a fixture's admission-time sizes.
+    /// Install a fixture's rider sizes.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_passenger_sizes_for_test(&mut self, sizes: Vec<f64>) {
         self.passenger_sizes = sizes;

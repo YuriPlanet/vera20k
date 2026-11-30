@@ -108,7 +108,7 @@ impl ProcessedRulesLayers {
             .map(|member| {
                 (
                     member.native_stored_id.as_str(),
-                    &member.building_foundation,
+                    member.effective_foundation(),
                 )
             })
     }

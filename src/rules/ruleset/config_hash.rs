@@ -437,6 +437,49 @@ impl RuleSet {
         // The game's Ares switch: two peers or a replay with the same layers
         // but another `ares.mix` answer play different games. Folded only
         // when Ares plays, so a stock game's hash stays as it was.
+        let turn_overrides = self
+            .object_list
+            .iter()
+            .filter_map(|object| {
+                object
+                    .turret_rot_override()
+                    .map(|rate| ((object.category, object.id.to_ascii_uppercase()), rate))
+            })
+            .collect::<BTreeMap<_, _>>();
+        if !turn_overrides.is_empty() {
+            b"ares-secondary-turn-rate-v1".hash(&mut hasher);
+            turn_overrides.hash(&mut hasher);
+        }
+        let conversions = self
+            .object_list
+            .iter()
+            .filter_map(|object| {
+                use crate::rules::ares_veterancy::PromotedRank::{Elite, Veteran};
+
+                let targets = (
+                    object.techno_combat().convert_deploy(),
+                    object.surface_conversion(true),
+                    object.surface_conversion(false),
+                    object.script_conversion(),
+                );
+                let veterancy = object.ares_veterancy();
+                let promotion = [Veteran, Elite].map(|rank| {
+                    veterancy
+                        .promote_type(rank)
+                        .map(|target| (target, veterancy.promote_experience(rank)))
+                });
+                (targets != (None, None, None, None) || promotion != [None, None]).then(|| {
+                    (
+                        (object.category, object.id.to_ascii_uppercase()),
+                        (targets, promotion),
+                    )
+                })
+            })
+            .collect::<BTreeMap<_, _>>();
+        if !conversions.is_empty() {
+            b"techno-type-conversion-v1".hash(&mut hasher);
+            conversions.hash(&mut hasher);
+        }
         if self.ares {
             b"ares-plays-v1".hash(&mut hasher);
         } else {
@@ -453,6 +496,21 @@ impl RuleSet {
             if !docks.is_empty() {
                 b"dock-unload-art-v1".hash(&mut hasher);
                 docks.hash(&mut hasher);
+            }
+            let rubble = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
+                let ext = object.building_type_ext();
+                (ext.rubble_destroyed.applies() || ext.rubble_intact.applies()).then_some((
+                    &object.id,
+                    (
+                        &ext.rubble_destroyed,
+                        &ext.rubble_intact,
+                        ext.engineer_repairable,
+                    ),
+                ))
+            }));
+            if !rubble.is_empty() {
+                b"building-rubble-switches-v1".hash(&mut hasher);
+                rubble.hash(&mut hasher);
             }
             let trenches = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
                 let kind = object.building_type_ext().is_trench.as_deref()?;
@@ -522,6 +580,14 @@ impl RuleSet {
             b"builtin-keep-alive-events-v1".hash(&mut hasher);
             self.hash_keep_alive_types(&mut hasher);
         }
+        let infiltration = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
+            let infiltration = object.infiltration_rules();
+            infiltration.custom.then_some((&object.id, infiltration))
+        }));
+        if !infiltration.is_empty() {
+            b"custom-building-infiltration-v1".hash(&mut hasher);
+            infiltration.hash(&mut hasher);
+        }
         if self.ares {
             b"ares-global-controls-v1".hash(&mut hasher);
             self.ares_global_controls.hash(&mut hasher);
@@ -564,48 +630,6 @@ impl RuleSet {
             b"ares-keep-alive-v1".hash(&mut hasher);
             self.hash_superweapon_techno_state(&mut hasher);
             self.hash_keep_alive_types(&mut hasher);
-            let conversions = self
-                .object_list
-                .iter()
-                .filter_map(|object| {
-                    object
-                        .script_conversion()
-                        .map(|target| ((object.category, object.id.to_ascii_uppercase()), target))
-                })
-                .collect::<BTreeMap<_, _>>();
-            if !conversions.is_empty() {
-                b"ares-script-conversion-v1".hash(&mut hasher);
-                conversions.hash(&mut hasher);
-            }
-            let surface_conversions = self
-                .object_list
-                .iter()
-                .filter_map(|object| {
-                    let targets = (
-                        object.surface_conversion(true),
-                        object.surface_conversion(false),
-                    );
-                    (targets.0.is_some() || targets.1.is_some())
-                        .then(|| ((object.category, object.id.to_ascii_uppercase()), targets))
-                })
-                .collect::<BTreeMap<_, _>>();
-            if !surface_conversions.is_empty() {
-                b"ares-surface-conversion-v1".hash(&mut hasher);
-                surface_conversions.hash(&mut hasher);
-            }
-            let turn_overrides = self
-                .object_list
-                .iter()
-                .filter_map(|object| {
-                    object
-                        .turret_rot_override()
-                        .map(|rate| ((object.category, object.id.to_ascii_uppercase()), rate))
-                })
-                .collect::<BTreeMap<_, _>>();
-            if !turn_overrides.is_empty() {
-                b"ares-secondary-turn-rate-v1".hash(&mut hasher);
-                turn_overrides.hash(&mut hasher);
-            }
         }
         // Equal flattened INIs may have different retained group lists.
         self.ares_prerequisites.hash(&mut hasher);
@@ -1118,26 +1142,25 @@ impl RuleSet {
         // These current-default inputs survive a process registry handoff.
         self.general.ion_cannon_damage.hash(&mut hasher);
         self.general.spotlight.hash(&mut hasher);
-        if self.ares {
-            let extensions: Vec<_> = self
-                .object_list
-                .iter()
-                .filter(|object| {
-                    object.has_spotlight || object.spotlight_rules() != Default::default()
-                })
-                .map(|object| {
-                    (
-                        object.category,
-                        &object.id,
-                        object.has_spotlight,
-                        object.spotlight_rules(),
-                    )
-                })
-                .collect();
-            if !extensions.is_empty() {
-                b"ares-spotlight-type-v1".hash(&mut hasher);
-                extensions.hash(&mut hasher);
-            }
+        let extensions: Vec<_> = self
+            .object_list
+            .iter()
+            .filter(|object| {
+                (self.ares || object.category != ObjectCategory::Building)
+                    && (object.has_spotlight || object.spotlight_rules() != Default::default())
+            })
+            .map(|object| {
+                (
+                    object.category,
+                    &object.id,
+                    object.has_spotlight,
+                    object.spotlight_rules(),
+                )
+            })
+            .collect();
+        if !extensions.is_empty() {
+            b"ares-spotlight-type-v1".hash(&mut hasher);
+            extensions.hash(&mut hasher);
         }
         self.object_list
             .iter()
