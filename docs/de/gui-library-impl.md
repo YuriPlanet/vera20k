@@ -13,7 +13,7 @@ lang: de
 
 Dieser Artikel beschreibt die API und das Verhalten, die derzeit von `gui/` (Crate `vera20k-gui`) bereitgestellt werden. Siehe `docs/gui-library-api.md` für den Designentwurf (v6); In diesem Artikel werden die implementierten Teile und tatsächlichen Unterschiede aufgeführt. Die nicht implementierten Teile des Entwurfs sind in §9 aufgeführt.
 
-Die Bibliothek ist nur für den Knotenbaum, das Eingaberouting, den Dialogstapel und den Steuerungsstatus verantwortlich. **Das Zeichnen erfolgt vollständig durch den Host**: Der Host liest den Baum (Eigenschaften, `list_view`, `combo_drop_down`, `caret_visible` usw.) und zeichnet ihn mit seinem eigenen Renderer. Curry hat keine `Renderer`, `Theme`, Ressourcen oder wörtlichen Maße.
+Die Bibliothek ist nur für den Knotenbaum, das Eingaberouting, den Dialogstapel und den Steuerungsstatus verantwortlich. **Das Zeichnen erfolgt vollständig durch den Host**: Der Host liest den Baum (Eigenschaften, `list_view`, `combo_drop_down`, `caret_visible` usw.) und zeichnet ihn mit seinem eigenen Renderer. Gui hat keine `Renderer`, `Theme`, Ressourcen oder wörtlichen Maße.
 
 Das Steuerungsverhalten wird von der Shell-Owner-Draw-Steuerung von gamemd übertragen, und jedes Modul gibt neben dem Code die native Funktionsadresse an.
 
@@ -22,10 +22,10 @@ Das Steuerungsverhalten wird von der Shell-Owner-Draw-Steuerung von gamemd über
 | Modul | Inhalt |
 |---|---|
 | `gui` | `Gui`, Eingabe- und Ereignistypen, Dialogfeldstapel |
-| `node` | `Tree`、`NodeId`、`NodeKind`、`Prop`、`Value`、`Refused` |
-| `spec` | `NodeSpec` 与 `create_tree`、`find_id`、`id_of` |
+| `node` | `Tree`, `NodeId`, `NodeKind`, `Prop`, `Value`, `Refused` |
+| `spec` | `NodeSpec` und `create_tree`, `find_id`, `id_of` |
 | `shell` | Öffentliche Kontrollgeometrie und Verhaltensunterstützung: `geom` (`RectPx`=`Rect`, `ShellScale`, `ScaledRects` und `scaled_rects!`, `fit_window`, `layout_on`), `list` (Listen- und Bildlaufleistengeometrie), `combobox` (Dropdown-Fenster), `new_edit` (Neuer Text, Cursor und horizontales Scrollen bearbeiten), `trackbar`, `button` (Tastenrahmen und Blinken) |
-| `time` | 宿主时钟（原生 `std::time`，浏览器 `web-time`） |
+| `time` | Host-Uhr（原生 `std::time`，浏览器 `web-time`） |
 | `widget` (Privat) | Verschiedene Bedienelemente reagieren auf Drücken, Ziehen, Loslassen, Rad, Taste und Timer |
 
 `ShellScale` erkennt keine Spielgröße: Es skaliert die vom Host im Fenster angegebene Basisgröße (`ShellScale::unscaled(w, h)`, `ShellScale::fit(base_w, base_h, screen_w, screen_h)`, `in_window`) proportional; wenn `is_unscaled` alles beim Alten bleibt. Die Pixelkonstanten in `list`, `combobox`, `trackbar` sind die **Standardmessungen**, die von der nativen Gamemd-Steuerung gemessen werden, und der Host kann sie gemäß seinem eigenen Text (`RowHeight`, `ListMetrics`) festlegen.
@@ -52,26 +52,26 @@ Die Bibliothekstests verwenden nur Dinge in `gui/`. Testen nativer Ausführungse
 | Eigentum | Wird für | verwendet Bedeutung |
 |---|---|---|
 | `Id` | Alle | Host-ID |
-| `Visible`、`Enabled` | Alle | Vererbt; Deaktivierte Knoten können weiterhin mit der Maus bewegt werden (Statuszeilenhilfe), Druckvorgänge werden nicht akzeptiert |
-| `Rect`、`HitRect` | Alle | Position; Zeigertrefferbereich (Standard ist `Rect`) |
-| `Text`、`Label`、`Tooltip`、`Color`、`DisabledColor`、`Align`、`TextInset` | Anzeige | Für Host-Zeichnung |
+| `Visible`, `Enabled` | Alle | Vererbt; Deaktivierte Knoten können weiterhin mit der Maus bewegt werden (Statuszeilenhilfe), Druckvorgänge werden nicht akzeptiert |
+| `Rect`, `HitRect` | Alle | Position; Zeigertrefferbereich (Standard ist `Rect`) |
+| `Text`, `Label`, `Tooltip`, `Color`, `DisabledColor`, `Align`, `TextInset` | Anzeige | Für Host-Zeichnung |
 | `Toggled` | Knopf | Beleuchtet das vom Host festgelegte Erscheinungsbild (die aktuell ausgewählte Schaltfläche). |
-| `Default`、`Cancel` | Knopf | keinen Befehl enthält |
+| `Default`, `Cancel` | Knopf | keinen Befehl enthält |
 | `Checked` | Kontrollkästchen | Prüfen |
-| `Pos`、`Min`、`Max`、`Step`、`ShowValue`、`ScaleScreen` | Trackbar (`Pos`, `Max` wird auch in ScrollBar verwendet) | Werte und Bereiche |
-| `Items`、`RowCount`、`Selected`、`Top`、`VisibleRows` | List, Combo (`RowCount`, `VisibleRows` werden auch für ScrollBar-Schieberegler verwendet) | Zeile, Auswahl, Erste Zeile |
+| `Pos`, `Min`, `Max`, `Step`, `ShowValue`, `ScaleScreen` | Trackbar (`Pos`, `Max` wird auch in ScrollBar verwendet) | Werte und Bereiche |
+| `Items`, `RowCount`, `Selected`, `Top`, `VisibleRows` | List, Combo (`RowCount`, `VisibleRows` werden auch für ScrollBar-Schieberegler verwendet) | Zeile, Auswahl, Erste Zeile |
 | `RowHeight` | Liste, Kombination | Zeilenhöhe (von ScrollBar nicht akzeptiert) |
-| `NoSelectionFill`、`MultiSelect`、`SelectedRows`、`WheelStep` | Liste | Chatverlauf, Mehrfachauswahl, Anzahl der Scrollradzeilen pro Raster (Standard 3) |
-| `Open`、`OpenAnywhere`、`PopupBottom`、`PopupWiden`、`PopupFlipBelow`、`PopupRect`、`PopupHidden`、`Swatches` | Kombi | Dropdown-Fenster |
+| `NoSelectionFill`, `MultiSelect`, `SelectedRows`, `WheelStep` | Liste | Chatverlauf, Mehrfachauswahl, Anzahl der Scrollradzeilen pro Raster (Standard 3) |
+| `Open`, `OpenAnywhere`, `PopupBottom`, `PopupWiden`, `PopupFlipBelow`, `PopupRect`, `PopupHidden`, `Swatches` | Kombi | Dropdown-Fenster |
 | `WheelPicks` | Kombi | Wenn das Dropdown-Fenster geöffnet wird, wählt das Scrollrad benachbarte Zeilen aus und schließt sich lautlos (§4.2) |
 | `FocusTarget` | Alle (Etiketten) | Konzentrieren Sie sich beim Drücken zunächst auf das Bearbeitungsfeld der Host-ID (§4.1) |
-| `MaxLen`、`MaxBytes`、`ByteOnly`、`Rejected`、`Allowed`、`Password`、`SelectOnFocus`、`AllSelected`、`Caret` | Bearbeiten | Eingabefilter und Cursor; `Top` ist die erste sichtbare Einheit |
+| `MaxLen`, `MaxBytes`, `ByteOnly`, `Rejected`, `Allowed`, `Password`, `SelectOnFocus`, `AllSelected`, `Caret` | Bearbeiten | Eingabefilter und Cursor; `Top` ist die erste sichtbare Einheit |
 | `KeepsBlink` | Bearbeiten | Tab startet den blinkenden Cursor nicht neu, wenn ihm der Fokus gegeben wird |
 | `Multiline` | Bearbeiten | NewEdit Mehrzeiliger Stil: Enter fügt CRLF an das Ende an (`0x00614DEB`, nicht eingeschränkt durch `MaxLen`, der Cursor bewegt sich nicht), sendet `TextChanged` und `Submitted`; Entfernen Sie das letzte CR/LF und aktivieren Sie die Schaltfläche `Default` erst dann weiter, wenn der Text nicht leer ist |
 | `TextInset` | Bearbeiten | Der innere Rand des Textbereichs des gerahmten Bearbeitungsfelds; `keep_caret_in_view` berechnet die Anzeigebreite basierend auf diesem |
 | `TabStop` | Interaktiver Knoten | Tabstopppunkt (`Edit` Der Standardwert ist, andere Typen müssen festgelegt werden) |
 | `PressThrough` | Alle | Bewegen Sie den Mauszeiger, aber durch Drücken und Loslassen gelangen Sie zum Knoten darunter |
-| `Draggable`、`DragThreshold`、`DropTarget` | Alle | Drücken Sie, um den Pixelabstand vor dem Hochziehen nach oben zu ziehen und den gezogenen Knoten zu erhalten (§4.1) |
+| `Draggable`, `DragThreshold`, `DropTarget` | Alle | Drücken Sie, um den Pixelabstand vor dem Hochziehen nach oben zu ziehen und den gezogenen Knoten zu erhalten (§4.1) |
 
 ## 3. Dialogstapel <a id="3-对话框栈"></a>
 
@@ -125,7 +125,7 @@ Das horizontale Scrollen des Bearbeitungsfelds (NewEdit `scroll_to_caret`, `0x00
 
 ## 5. Ereignisse <a id="5-事件"></a>
 
-`drain_events()` Rückkehr in der Befehl des Auftretens `UiEvent`：`Activated`、`Hovered`、`Pressed`、`Changed { value, final_ }`、`ListSelected`、`ListDoubleClicked`、`Scrolled { top }`、`ComboOpened`、 `ComboClosed`, `TextChanged`, `Submitted`, `Cancelled`, `FocusMoved`, `PressedOutside`, `DragStarted`, `DragMoved`, `Dropped`. Der Host selbst ruft `set` auf, ohne ein Ereignis zu generieren. Soundeffekte werden vom Moderator basierend auf Ereignissen abgespielt.
+`drain_events()` Rückkehr in der Befehl des Auftretens `UiEvent`：`Activated`, `Hovered`, `Pressed`, `Changed { value, final_ }`, `ListSelected`, `ListDoubleClicked`, `Scrolled { top }`, `ComboOpened`,  `ComboClosed`, `TextChanged`, `Submitted`, `Cancelled`, `FocusMoved`, `PressedOutside`, `DragStarted`, `DragMoved`, `Dropped`. Der Host selbst ruft `set` auf, ohne ein Ereignis zu generieren. Soundeffekte werden vom Moderator basierend auf Ereignissen abgespielt.
 
 Ereignisse, die nicht entfernt wurden, werden zusammengeführt (`append_events`, das `DialogController` der Engine wird auch beim Sammeln verwendet): Der nicht entfernte Eintritts-Hover wird beim Verlassen ausgeglichen; Das `Scrolled` neben demselben Knoten behält nur den neuesten (die erste Zeile wird vom Knoten gelesen). Andere Ereignisse werden nicht zusammengeführt.
 

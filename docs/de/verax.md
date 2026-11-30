@@ -42,4 +42,4 @@ VeraX bündelt keine Binärdateien oder Quellen von Drittanbietern. Seine Ideen 
 
 `--features verax` kompiliert `rules::VERAX_ENABLED`. Nur VeraX-Leser erhalten ihre Schlüssel und Befehle unter `#[cfg(feature = "verax")]`. Die Verteilung und der Bereich von AutoLoad entsprechen der VeraX-Eingaberichtlinie. Seine gewöhnlichen Eingabeaufträge und Boarding-Zulassungen verwenden die nativen Triebwerksbesitzer wieder (`FootClass::ClickedAction` bei `0x004D74E0`, `UnitClass::Receive_Radio` bei `0x00737430`). VeraX ist orthogonal zu den anderen Erweiterungen: Es kombiniert mit Ares, das jeder Build enthält ([Ares](ares.md)), und mit `phobos` und `npatch` (`--features phobos,npatch,verax`). Die Kompatibilitätsregel und das Muster für zwei Erweiterungen, die eine native Site berühren, finden Sie in [NPatch compatibility](npatch.md#cross-extension-compatibility).
 
-简体中文:[扩展支持与原作者](zh-CN/credits.md).
+简体中文:[Erweiterungsunterstützung und ursprüngliche Autoren](zh-CN/credits.md).

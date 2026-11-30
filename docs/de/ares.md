@@ -139,4 +139,4 @@ Ares wurde 2007 von **pd** erstellt und von [The Ares Contributors](https://ares
 
 Ares veröffentlicht keine Autorenschaft pro Schlüssel für die hier portierten Funktionen, daher nennt diese Seite das Projekt und seine Entwickler, anstatt einzelne Besitzer zu erfinden. Die offizielle [Ares credits](https://ares-developers.github.io/Ares-docs/credits.html) Liste der verbleibenden Tester und Community-Mitglieder.
 
-简体中文:[扩展支持与原作者](zh-CN/credits.md).
+简体中文:[Erweiterungsunterstützung und ursprüngliche Autoren](zh-CN/credits.md).

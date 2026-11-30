@@ -63,7 +63,7 @@ Die Karte kann auch ein Segment mit demselben Namen schreiben, `File=` ist relat
 ident      := [A-Za-z_][A-Za-z0-9_]*
 int_lit    := dec | "0x" hex
 fixed_lit  := dec "." dec "f"
-string_lit := '"' (任何非引号字符，允许 \\" 与 \\\\ 转义) '"'
+string_lit := '"' (任何非引号字符，允许 \\" und \\\\ 转义) '"'
 keyword    := script | version | void | decide | if | else | for | in | while
             | return | break | continue | true | false | null | int | Fixed
             | bool | Unit | House | Cell | Type | Weapon

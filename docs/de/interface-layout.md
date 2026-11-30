@@ -11,17 +11,17 @@ lang: de
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
 
-Ein Mod kann den Spielbildschirm mit einer Datei namens `veraui.ini` gestalten: Platzieren Sie die Seitenleiste an einem beliebigen Rand des Bildschirms, platzieren Sie der Befehlsleiste oben oder lassen Sie sie weg, verschieben Sie die Teile der Seitenleiste, lassen Sie Teile weg, ändern Sie, wie viele Spalten mit Build-Bildern sie hat und wie groß sie ist, platzieren Sie die Nachrichten, die Timer, das Banner und die Tooltips und fügen Sie eigene Schaltflächen und Texte hinzu. Ohne die Datei sieht das Spiel genauso aus wie das Original.
+Ein Mod kann den Spielbildschirm mit einer Datei namens `veraui.ini` gestalten: Platzieren Sie die Seitenleiste an einem beliebigen Rand des Bildschirms, platzieren Sie die Befehlsleiste oben oder lassen Sie sie weg, verschieben Sie die Teile der Seitenleiste, lassen Sie Teile weg, ändern Sie, wie viele Spalten mit Build-Bildern sie hat und wie groß sie ist, platzieren Sie die Nachrichten, die Timer, das Banner und die Tooltips und fügen Sie eigene Schaltflächen und Texte hinzu. Ohne die Datei sieht das Spiel genauso aus wie das Original.
 
-Ein Spieler kann auch [drag the parts in the game](#a-players-own-layout) und dort behalten, wo er sie platziert hat, über dem Layout eines beliebigen Mods.
+Ein Spieler kann auch [die Teile im Spiel ziehen](#a-players-own-layout) und dort behalten, wo er sie platziert hat, über dem Layout eines beliebigen Mods.
 
 ## Wohin die Datei geht <a id="where-the-file-goes"></a>
 
-Fügen Sie `veraui.ini` in Ihr [mod's folder](modding.md#the-mods-folder) ein, neben die anderen Dateien oder in das `expandmdNN.mix` des Mods. Ein `veraui.ini` im [game folder](modding.md#the-game-folder) funktioniert auch, mit jedem Mod und ohne; Die eigene Datei des Mods gewinnt. Starten Sie das Spiel neu, nachdem Sie es geändert haben.
+Fügen Sie `veraui.ini` in Ihr [Mod-Ordner](modding.md#the-mods-folder) ein, neben die anderen Dateien oder in das `expandmdNN.mix` des Mods. Ein `veraui.ini` im [Spielordner](modding.md#the-game-folder) funktioniert auch, mit jedem Mod und ohne; Die eigene Datei des Mods gewinnt. Starten Sie das Spiel neu, nachdem Sie es geändert haben.
 
 Die Datei ändert nur das, was Sie sehen. Online-Spieler benötigen nicht dieselbe Datei und es handelt sich nicht um eine der Dateien, mit denen ein Spiel verglichen wird. In einem Archiv verpackt, ist es Teil dieses Archivs, das bei einem Match wie jede andere Datei im Ordner eines Mods verglichen wird.
 
-Ein älterer VERA20k liest die Datei nicht oder überspringt die Tasten, die er nicht kennt, und teilt dies dem Player mit. Wenn Ihr Mod ein Layout benötigt, geben Sie dies mit `Needs=` im [`mod.ini`](modding.md#modini) des Mods an.
+Eine ältere VERA20k-Version liest die Datei nicht oder überspringt die Tasten, die er nicht kennt, und teilt dies dem Spieler mit. Wenn Ihr Mod ein Layout benötigt, geben Sie dies mit `Needs=` im [`mod.ini`](modding.md#modini) des Mods an.
 
 Jedes Layout beginnt mit der Originalschnittstelle, die selbst ein in das Spiel integriertes `veraui.ini` ist: [`src/ui/veraui_default.ini`](../src/ui/veraui_default.ini). Es listet jeden Teil des Spielbildschirms mit Art, Ort, Bildern und Befehlen auf. Sein `GDI`-Layout ist die Schnittstelle der Alliierten, sein `Nod`-Layout das von den Sowjets und Juri verwendete, geschrieben als das, was es auf `GDI` ändert. Jeder Wert dort ist der Originalwert, der von Ihrer Datei überschrieben wird.
 

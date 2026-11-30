@@ -13,16 +13,16 @@ lang: de
 
 Status: Entwurf v6. Zu Änderungen gegenüber Version 5 siehe §18. v6 füllt die Lücken in der Typ- und Attributtabelle, die durch die Blindprüfung von v5 entstanden sind, und trifft eine Entscheidung für jede Regel- und Designlücke.
 
-Die aktuelle Implementierung finden Sie unter [`vera20k-gui`](../gui/src/lib.rs). Das Spiel wird von `Gui` verwaltet. Der Knotenbaum und das Layout jeder Ebene werden von `Gui` verwaltet. Der Host verwendet [`HudPaint`](../src/render/hud_paint.rs), um Zeichenbefehle in Rendering-Instanzen umzuwandeln. Einheitenstatusleisten werden von [状态模板](../gui/src/status.rs) und [游戏侧的数据适配器](../src/app/presentation/health_templates.rs) generiert. Siehe §8.10 für Treffer und Zeigerrouting für Spielsteuerungen. Die restlichen Kapitel geben den Entwurfsentwurf wieder; Die eigentliche Rust-Schnittstelle unterliegt dem Quellcode.
+Die aktuelle Implementierung finden Sie unter [`vera20k-gui`](../gui/src/lib.rs). Das Spiel wird von `Gui` verwaltet. Der Knotenbaum und das Layout jeder Ebene werden von `Gui` verwaltet. Der Host verwendet [`HudPaint`](../src/render/hud_paint.rs), um Zeichenbefehle in Rendering-Instanzen umzuwandeln. Einheitenstatusleisten werden von [Statusvorlagen](../gui/src/status.rs) und [spielseitige Datenadapter](../src/app/presentation/health_templates.rs) generiert. Siehe §8.10 für Treffer und Zeigerrouting für Spielsteuerungen. Die übrigen Kapitel geben den Entwurf wieder; Die eigentliche Rust-Schnittstelle unterliegt dem Quellcode.
 
-Diese Bibliothek wird aus vera20k extrahiert und verwendet einen beibehaltenen Knotenbaum zur Beschreibung der Schnittstelle, der alle Schnittstellenfunktionen der aktuellen Engine abdeckt. Es steht im Einklang mit zwei bestehenden Designs:
+Diese Bibliothek wird aus vera20k extrahiert und verwendet einen beibehaltenen Knotenbaum zur Beschreibung der Schnittstelle, der alle Schnittstellenfunktionen der aktuellen Engine abdeckt. Sie steht im Einklang mit zwei bestehenden Designs:
 
-- `docs/interface-layout.md`: Das vom Modulautor verwendete `veraui.ini`-Format, der Schlüsselname ist für lange Zeit stabil;
+- `docs/interface-layout.md`: Das vom Modulautor verwendete `veraui.ini`-Format, die Schlüsselnamen bleiben lange stabil;
 - `docs/rfcs/0001-wasm-extension-modules*.md`: UI-Baum, Knotentyp und `client_*` Schnittstelle des Client-WASM-Moduls.
 
 ## 0. Beweise und Zustimmung <a id="0-证据与约定"></a>
 
-- Der Codenachweis stammt aus der schreibgeschützten Analyse des aktuellen `main`, die Zeilennummer wird als `文件:行号` geschrieben und muss vor dem Schreiben überprüft werden.
+- Der Codenachweis stammt aus der schreibgeschützten Analyse des aktuellen `main`, die Zeilennummer wird als `Datei:Zeile` geschrieben und muss vor dem Schreiben überprüft werden.
 - Rust-Signaturen beschreiben nur die Semantik, keinen endgültigen kompilierbaren Code.
 - Der Text verwendet nur die Methoden- und Eigenschaftsnamen, die in den Tabellen in §2.1 und §2.3 aufgeführt sind.
 
@@ -30,7 +30,7 @@ Diese Bibliothek wird aus vera20k extrahiert und verwendet einen beibehaltenen K
 
 Ziel:
 
-1. Beibehalten: Die Schnittstelle ist ein persistenter Knotenbaum und die Knoten sind stabil `NodeId` und werden vom Host hinzugefügt, gelöscht und geändert.
+1. Beibehalten: Die Schnittstelle ist ein persistenter Knotenbaum und die Knoten haben stabile `NodeId`-Werte und werden vom Host hinzugefügt, gelöscht und geändert.
 2. Deckt alle vorhandenen Schnittstellen ab: Hauptmenü und Dialogfeld, Spieleinstellungen, Online-Lobby, Optionen, Punktestand, innere Seitenleiste des Spiels, Nachrichten, Timer, Banner, Eingabeaufforderungsfelder, Minikarten und vom Spieler angepasste Layouts.
 3. Zwei Layout-Eingänge: Rust-Code (`NodeSpec`) und Layout-Datei (`veraui.ini` Syntax). Beide erzeugen denselben `NodeSpec` Baum.
 4. Die RFC-Client-Schnittstelle ist die ABI-Übersetzungsschicht dieser API (§15).
@@ -43,7 +43,7 @@ Nichtziele: Fenster und Ereignisschleifen, Spielregeln und Simulation, Ressource
 ### 2.1 `Gui` und Host-Schleife <a id="21-c16-与宿主循环"></a>
 
 ```rust
-pub struct Gui { /* 节点树、对话框栈、动画、事件队列、布局表。不持有 GPU 对象 */ }
+pub struct Gui { /* 节点树, 对话框栈, 动画, 事件队列, 布局表。不持有 GPU 对象 */ }
 
 impl Gui {
     pub fn new(theme: Theme, assets: Box<dyn Assets>, text: Box<dyn TextSource>) -> Gui;
@@ -70,7 +70,7 @@ impl Gui {
     pub fn focus(&self) -> Option<NodeId>;
     pub fn focus_rect(&self) -> Option<Rect>;                              // IME 区域
 
-    // 列表与聊天（§5.3、§5.4）
+    // 列表与聊天（§5.3, §5.4）
     pub fn row_rect(&self, id: NodeId, row: u32) -> Option<Rect>;
     pub fn chat_append(&mut self, id: NodeId, line: ChatLine) -> Result<(), Refused>;
     pub fn chat_clear(&mut self, id: NodeId) -> Result<(), Refused>;
@@ -95,7 +95,7 @@ impl Gui {
 
     // 布局（§11）
     pub fn layout(&mut self, viewport: Viewport);
-    pub fn load_layout(&mut self, side: &SideId, mod_file: &LayoutFile, player: Option<&LayoutFile>) -> LayoutOutcome;  // 记录模组基线并合并玩家覆盖层（§11.6、§11.7）
+    pub fn load_layout(&mut self, side: &SideId, mod_file: &LayoutFile, player: Option<&LayoutFile>) -> LayoutOutcome;  // 记录模组基线并合并玩家覆盖层（§11.6, §11.7）
     pub fn begin_edit(&mut self, side: &SideId) -> Result<(), Refused>;    // 编辑模式（§11.6）
     pub fn end_edit(&mut self, side: &SideId, save: bool) -> Result<(), Refused>;  // save = false 等同于 Esc（§11.6）
     pub fn slide_in(&mut self, dialog: DialogId, from: Side, duration_ms: u32) -> Result<AnimId, Refused>;  // 从视口边缘滑入（§9.2）
@@ -129,7 +129,7 @@ Regel:
 | `Panel` | Hintergrund, Gruppierung | Irgendein | Nein |
 | `Dialog` | Dialogstamm (Seite, Modal, Popup) | Irgendein | Nein |
 | `ScrollArea` | Zugeschnittener und gescrollter Container | Irgendein | Nein (untergeordnete Knoten können fokussiert werden) |
-| `Row`、`Column` | Bestellen | Beliebig (einschließlich `Row`, `Column`) | Nein |
+| `Row`, `Column` | Bestellen | Beliebig (einschließlich `Row`, `Column`) | Nein |
 | `Field` | Schlachtfeldgebiet (§11.4) | Irgendein | Nein |
 | `Text` | Statischer oder gebundener Text | Keine | Nein |
 | `Image` | Bild | Keine | Nein |
@@ -157,8 +157,8 @@ Das INI-Layout erlaubt immer noch nur, dass Zeilen und Spalten nicht verschachte
 pub enum Value {
     Bool(bool), Int(i32), Float(f32), Text(String), Bytes(Vec<u8>),
     Node(Option<NodeId>), Rgba(Rgba), Rect(Rect), Hold(Hold), Anchor(Anchor),
-    Items(Vec<Item>),            // Combo、CameoGrid
-    Rows(Vec<Row>),              // List、Row（List 的数据行）
+    Items(Vec<Item>),            // Combo, CameoGrid
+    Rows(Vec<Row>),              // List, Row（List 的数据行）
     Columns(Vec<Column>),        // List
     Segments(Vec<Segment>),      // Bar
     Picture(Picture),
@@ -168,7 +168,7 @@ pub enum Value {
     Ints(Vec<i32>),              // CameoGrid.ItemProgress
     Time(GameTime),
     Result(ModalResult),
-    Size(Size),                  // Width、Height（§7.3）
+    Size(Size),                  // Width, Height（§7.3）
     Fit(Fit),                    // Picture 显示方式（§12.2）
     ActivateOn(ActivateOn),      // Button（§8.2）
     FontRole(FontRole),          // Font（§12.4）
@@ -187,7 +187,7 @@ pub enum Value {
 | `Placeholder` | Text | Bearbeiten | Grauer Text wird angezeigt, wenn leerer Text |
 | `Wrap` | Bool | Text | Je nach Breite wickeln; Höhe nimmt mit Text zu |
 | `Picture` | Bild | Schaltfläche, Bild, Dekoration, Artikel, Zelle | Bildname oder Textur (§12.2) |
-| `Fit` | Passform | Bild, Extern, Bildanzeige | `Native`（默认）、`Contain`、`Cover`、`Stretch` |
+| `Fit` | Passform | Bild, Extern, Bildanzeige | `Native`（默认）, `Contain`, `Cover`, `Stretch` |
 | `Command` | Text | Knopf | Der Befehlsname, der bei Aktivierung in `Activated` zurückgegeben wird (§5.5) |
 | `Target` | Knoten | Knopf | Befehlsobjekt `Scroll:±n` (§5.5) |
 | `Result` | Ergebnis | Knopf | Das Ergebnis des Schließens des Dialogfelds bei Aktivierung (§6.2) |
@@ -196,7 +196,7 @@ pub enum Value {
 | `Checked` | Bool | Checkbox |  |
 | `Pos` | Int | Trackbar, ScrollBar | Aktueller Standort |
 | `ShowValue` | Bool | Trackbar | Werte auf dem Schieberegler anzeigen (§5.7) |
-| `Min`、`Max`、`Step` | Int | Trackbar、ScrollBar |  |
+| `Min`, `Max`, `Step` | Int | Trackbar, ScrollBar |  |
 | `Fill` | Int | Bar | 0..100 |
 | `Segments` | Segmente | Bar | §4.3 |
 | `Smooth` | Int (Millisekunden) | Bar | Glättungszeit der gebundenen Werte, Standard 0 (§5.6) |
@@ -206,7 +206,7 @@ pub enum Value {
 | `Selected` | Int | Kombination, Liste | Zeilennummer oder Artikelnummer, −1 bedeutet keine |
 | `ItemProgress` | Ints | CameoGrid | Jedes Element −1..100, −1 wird nicht angezeigt |
 | `ItemReady` | Flaggen | CameoGrid | “ angezeigt wird |
-| `Tab` | Text | CameoGrid | `Building`、`Defense`、`Infantry`、`Vehicle` |
+| `Tab` | Text | CameoGrid | `Building`, `Defense`, `Infantry`, `Vehicle` |
 | `GridRows` | Int | CameoGrid | Anzahl der Reihen 1..60 |
 | `CellSize` | Int | CameoGrid | Die Seitenlänge des Symbols (Quadrat, §5.5) |
 | `Scroll` | Int | ScrollArea, ChatLog, CameoGrid, Liste | Pixel (ScrollArea) oder Zeilen (Rest) |
@@ -217,20 +217,20 @@ pub enum Value {
 | `Password` | Bool | Bearbeiten | Als Sternchen anzeigen |
 | `MaxLen` | Int | Edit |  |
 | `MaxBytes` | Int | Bearbeiten | 文本在宿主代码页中的字节上限（`Gui::set_byte_len`） |
-| `SelectOnFocus`、`AllSelected` | Bool | Bearbeiten | Wählen Sie bei jedem Drücken alles aus. Geben Sie die Eingabetaste ein, um den vollständigen Text zu ersetzen, wenn Sie „Alles“ auswählen. Rücktaste/Löschen zum Löschen, Bewegen des Cursors zum Abbrechen |
-| `History`、`FadeMs`、`MaxRows` | Int | ChatLog | Obergrenze des Verlaufs (Standard 200), Ausblenddauer (Standard 800 Millisekunden), Anzahl gleichzeitig sichtbarer Zeilen (Standard 8) (§5.4) |
+| `SelectOnFocus`, `AllSelected` | Bool | Bearbeiten | Wählen Sie bei jedem Drücken alles aus. Geben Sie die Eingabetaste ein, um den vollständigen Text zu ersetzen, wenn Sie „Alles“ auswählen. Rücktaste/Löschen zum Löschen, Bewegen des Cursors zum Abbrechen |
+| `History`, `FadeMs`, `MaxRows` | Int | ChatLog | Obergrenze des Verlaufs (Standard 200), Ausblenddauer (Standard 800 Millisekunden), Anzahl gleichzeitig sichtbarer Zeilen (Standard 8) (§5.4) |
 | `Title` | Text | Dialog | Dialogtitel (gemeinsam mit Titelleiste, Meldungsfeld und Seite) |
 | `Rect` | Rect | Benutzerdefiniert | Der vom Host für jeden Frame festgelegte rechteckige Datensatz als dritter Parameter des Rückrufs (§12.6) |
-| `Gap` | Int | Row、Column |  |
+| `Gap` | Int | Row, Column |  |
 | `Hold` | Halten Sie | Ein Widget im Layout; ein untergeordneter Knoten von `Dialog`, `Field`, `Panel` | Neun Positionen oder vier Kanten (§11.2) |
-| `X`、`Y`、`Width`、`Height` | Int oder Größe | Wie oben | Siehe §7.2 |
+| `X`, `Y`, `Width`, `Height` | Int oder Größe | Wie oben | Siehe §7.2 |
 | `Anchor` | Anker | Beliebig (über `set_anchor`) | ersetzen |
-| `OffsetX`、`OffsetY` | Int | Beliebig (für Animation) | Wirkt auf den Knoten und seine Teilbäume, einschließlich Treffertests (§9.2) |
+| `OffsetX`, `OffsetY` | Int | Beliebig (für Animation) | Wirkt auf den Knoten und seine Teilbäume, einschließlich Treffertests (§9.2) |
 | `Color` | Rgba | Text, Balken | Textfarbe; siehe §4.3 für die Farbe von Bar |
-| `Font` | FontRole | Text, Schaltfläche, Bearbeiten, Kombination, Liste | `Body`、`Title`、`Small`、`Bitmap` |
+| `Font` | FontRole | Text, Schaltfläche, Bearbeiten, Kombination, Liste | `Body`, `Title`, `Small`, `Bitmap` |
 | `Tooltip` | Text | Alles interaktiv | Beim Schweben angezeigter Text |
 | `TooltipDelay` | Int (Millisekunden) | Alles interaktiv | Standardthema |
-| `Clickable`、`Hoverable`、`Dismissable` | Bool | Alle | Gleicher Name wie RFC (§3.4) |
+| `Clickable`, `Hoverable`, `Dismissable` | Bool | Alle | Gleicher Name wie RFC (§3.4) |
 | `HitTest` | Bool | Alle | Bei 0 empfängt der Knoten keine Zeiger (Penetration), Standard 1 (§12.5) |
 | `Movable` | Bool | Widgets im Layout | Spieler können im Bearbeitungsmodus ziehen (§11.6) |
 | `Name` | Text | Alle | Layoutname, verwendet für `find` |
@@ -257,7 +257,7 @@ pub enum UiEvent {
     Activated { node: NodeId, command: Option<Box<str>> },   // Button；command 来自 Prop::Command
     Hovered { node: NodeId, entered: bool },
     PointerLeave { node: NodeId },
-    Changed { node: NodeId, value: Value, final_: bool },    // Checkbox、Trackbar、Combo、ScrollBar
+    Changed { node: NodeId, value: Value, final_: bool },    // Checkbox, Trackbar, Combo, ScrollBar
     TextChanged { node: NodeId, text: String },              // Edit，每次文字变化
     Submitted { node: NodeId, text: String },                // Edit：Enter（§8.5）
     Cancelled { node: NodeId },                              // Edit：Escape（§8.5）
@@ -316,7 +316,7 @@ pub struct Theme {
     pub text_warn: Rgba,
     pub text_error: Rgba,
     pub panel: Option<ArtName>,
-    pub button_frames: ButtonFrames,   // 默认、悬停、按下（SDBTNANM 2/3/4）
+    pub button_frames: ButtonFrames,   // 默认, 悬停, 按下（SDBTNANM 2/3/4）
     pub tooltip_delay_ms: u32,
     pub double_click_ms: u32,          // 400，列表双击的间隔（§5.3）
     pub hover_flash_hz: f32,           // 1.0
@@ -403,12 +403,12 @@ pub struct Expiry { pub ms: u32, pub clock: Clock }
 
 | Eigenschaften | Beschreibung |
 |---|---|
-| `Tab` | `Building`、`Defense`、`Infantry`、`Vehicle`。由游戏侧的造物列表填充 `Items` |
+| `Tab` | `Building`, `Defense`, `Infantry`, `Vehicle`。由游戏侧的造物列表填充 `Items` |
 | `Items` | Vom Gastgeber festgelegt; Spieler können es nicht über die Schnittstelle ändern (§7.1) |
-| `Columns`（Int）、`GridRows` | Anzahl Spalten 1..8, Anzahl Zeilen 1..60 |
+| `Columns`（Int）, `GridRows` | Anzahl Spalten 1..8, Anzahl Zeilen 1..60 |
 | `CellSize` (Int) | Seitenlänge des Symbols (Quadrat). INIs `CellWidth`, `CellHeight` werden bereits vom Layout-Reader (`Cameos` in der Seitenleiste unterstützt), die API für diesen Entwurf ist immer noch nur `CellSize` |
 | `Scroll` | Aktueller Zeilenoffset |
-| `ItemProgress`、`ItemReady` | Fortschritts- und Bereitschaftsmarkierungen für jedes Element |
+| `ItemProgress`, `ItemReady` | Fortschritts- und Bereitschaftsmarkierungen für jedes Element |
 
 - Im vorhandenen Code gibt es keinen `CameoGrid`-Knoten: Das Erstellungsraster ist die `PressActivates`-Schaltfläche der Chrome-Ebene (§8.10), und das Symbol und die Maske sind direkt vom Host generierte Instanzen. Was folgt, ist ein Entwurf.
 - Registerkartenseite: Jede Registerkartenseite ist ein Raster mit `Button`, `Command = "Tab:Infantry"`, `ActivateOn = Press` und `Target`. Nach dem Empfang von `Activated` setzt der Host das `Tab` des Rasters und füllt `Items` wieder auf; Die Schaltfläche der aktuellen Registerkarte ist auf `Toggled = true` eingestellt.
@@ -708,7 +708,7 @@ Routing (nur wenn kein Dialog die Chrome-Ebene überschreibt):
 - Rad: an den Knoten bei `(x, y)` übergeben; Der Knoten `Passthrough` wird an den Host zurückgegeben und von anderen Knoten genutzt. Das Scrollrad im Dialogfeld wird weiterhin dem Hover-Knoten zugewiesen (§8.8).
 - Tasten und Text gehen nicht durch die Chromschicht.
 
-Die Drückreihenfolge der Seitenleiste und der Befehlsleiste wird vom Host beibehalten, sodass das richtige Steuerelement ausgewählt wird, wenn sich die Schaltflächenbilder überlappen. Siehe [对局输入路由](../src/app/input/chrome_input.rs) und [命中测试](../gui/src/chrome_tests.rs).
+Die Drückreihenfolge der Seitenleiste und der Befehlsleiste wird vom Host beibehalten, sodass das richtige Steuerelement ausgewählt wird, wenn sich die Schaltflächenbilder überlappen. Siehe [Eingaberouting im Match](../src/app/input/chrome_input.rs) und [Treffertests](../gui/src/chrome_tests.rs).
 
 ## 9. Animation und Zeit <a id="9-动画与时间"></a>
 
@@ -724,7 +724,7 @@ Die Drückreihenfolge der Seitenleiste und der Befehlsleiste wird vom Host beibe
 ```rust
 pub enum Anim {
     Slide { axis: SlideAxis, from: i32, to: i32, duration_ms: u32, curve: Curve, clock: Clock },
-    Flash { period_ms: u32, clock: Clock },                    // 闪烁：Bar 的 blink 段、非按钮节点
+    Flash { period_ms: u32, clock: Clock },                    // 闪烁：Bar 的 blink 段, 非按钮节点
     Reveal { step_ms: u32, step_chars: u32, clock: Clock },    // 逐字显示
     Fill { to: i32, duration_ms: u32, clock: Clock },          // 仅用于未绑定的 Bar（§5.6）
 }
@@ -784,7 +784,7 @@ Zulässige Werte für INI `Type` (vollständige Tabelle):
 
 | `Type` | Knotentyp | Bemerkungen |
 |---|---|---|
-| `Button`、`Text`、`Row`、`Column`、`CameoGrid` | Gleicher Name | Neue vom Dokument zugelassene Komponenten |
+| `Button`, `Text`, `Row`, `Column`, `CameoGrid` | Gleicher Name | Neue vom Dokument zugelassene Komponenten |
 | `Battlefield` | `Field` | Alias ​​​​ |
 | `PowerBar` | `Bar` | Alias ​​​​ |
 | `Panel` | `Panel` | Sie können nur den Wert ändern, nicht den Typ |
@@ -864,7 +864,7 @@ pub struct LayoutProblem { pub line: u32, pub section: String, pub key: String, 
 ### 12.1 Renderer <a id="121-渲染器"></a>
 
 ```rust
-pub struct Renderer { /* wgpu 管线、字形图集、纹理表。由宿主持有 */ }
+pub struct Renderer { /* wgpu 管线, 字形图集, 纹理表。由宿主持有 */ }
 
 impl Renderer {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Renderer;   // 格式在创建时固定
@@ -931,7 +931,7 @@ pub enum FontRole { Body, Title, Small, Bitmap }
 
 ```rust
 pub type CustomDraw = Box<dyn FnMut(&mut CustomCanvas, Rect, Option<Rect>)>;  // 节点矩形，宿主每帧数据（Prop::Rect）
-pub struct CustomCanvas { /* fill(rect, rgba)、outline(rect, rgba, width)、picture(Picture, rect)；无文字，无 GPU */ }
+pub struct CustomCanvas { /* fill(rect, rgba), outline(rect, rgba, width), picture(Picture, rect)；无文字，无 GPU */ }
 ```
 
 - Der Rückruf wird im Schnittstellenkanal ausgeführt und kann nur die Methode `CustomCanvas` verwenden.
@@ -949,9 +949,9 @@ Die Bibliothek zeichnet den Cursor nicht. `InputResult.cursor` Gibt die Form zur
 | Regeln | Entscheidungen |
 |---|---|
 | `Type` Aliase | `PowerBar` ist `Bar`, `Battlefield` ist `Field` (vollständige Tabelle in §11.1) |
-| `Text` 的 `Label` 与 `Value` | gleichzeitig erscheinen: `LayoutProblem`, verwenden Sie `Value` |
-| `CellX`、`CellY` | Die Position des ersten Symbols (Originalschlüssel, reserviert) |
-| `CellWidth`、`CellHeight` | Der Layout-Reader unterstützt bereits (`Cameos`); Die API für diesen Entwurf verwendet `CellSize` |
+| `Text` 的 `Label` und `Value` | gleichzeitig erscheinen: `LayoutProblem`, verwenden Sie `Value` |
+| `CellX`, `CellY` | Die Position des ersten Symbols (Originalschlüssel, reserviert) |
+| `CellWidth`, `CellHeight` | Der Layout-Reader unterstützt bereits (`Cameos`); Die API für diesen Entwurf verwendet `CellSize` |
 | `ActivateOn=Press` | Noch nicht in INI unterstützt (§16) |
 | Chat-Eingabezeile | Unabhängig von `Edit`, nicht Eigentum von `ChatLog` |
 | Zeilen- und Spaltenschachtelung | API erlaubt; INI nicht erlaubt (`LayoutProblem`) |
@@ -1000,7 +1000,7 @@ Die Bibliothek ist nicht von winit abhängig. Der Host-Adapter ist verantwortlic
 | `client_node_find(name)` | `find` |
 | `client_node_create(kind, parent)` | `create(kind, parent, owner)` |
 | `client_node_remove(id)` | `remove` |
-| `client_set`、`client_set_bytes` | `set`（字节值转为 `Value::Bytes` 或 `Value::Text`） |
+| `client_set`, `client_set_bytes` | `set`（字节值转为 `Value::Bytes` 或 `Value::Text`） |
 | `client_get` | `get` |
 
 ### 15.2 Veranstaltungskorrespondenz <a id="152-事件对应"></a>
@@ -1042,7 +1042,7 @@ Wie v2 §14 und in Schritt 0 hinzugefügt: Schreiben Sie zuerst die Testvorricht
 | Aktivierter Bereich | Wirkt auf den Teilbaum und hat keinen Einfluss auf das Schließen des Dialogfelds selbst (§8.9) |
 | Die Taste ist nicht gedrückt | `Toggled` Eigenschaften (§2.3, §5.5) |
 | Neuanordnung der Seitenleiste und Kantenwechsel | `Hold` Kann zur Laufzeit geändert werden, Neuanordnung der Bibliothek (§7.2) |
-| Die Energieleiste blinkt segmentweise | `Segment.blink` 与 `Anim::Flash`（§4.3、§9.2） |
+| Die Energieleiste blinkt segmentweise | `Segment.blink` und `Anim::Flash`（§4.3, §9.2） |
 | Scroll-Button-Executor | `Command` + `Target`, von der Bibliothek ausgeführt, gibt kein `Activated` aus (§5.5) |
 | Das weiße Feld des Radars blockiert den Klick | `HitTest` Eigenschaften (§2.3, §12.5) |
 | `set_custom` Fehlt | §2.1 hinzugefügt |

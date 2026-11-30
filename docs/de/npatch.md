@@ -46,7 +46,7 @@ NPatch (NewPatch) ist eine RockPatch-basierte YR-Plattform, die von **CnCVK (VK)
 
 Das NPSE 2.0-Handbuch schreibt seinen Testern **我爱二次元**, **蓝天白云fd**, **好人先昇**, **行少** und **凌敏SHOS** zu. Dieses Handbuch und seine Veröffentlichung sind die Quelle für die oben genannten `0xC3xxxx` Adressen.
 
-简体中文:[扩展支持与原作者](zh-CN/credits.md).
+简体中文:[Erweiterungsunterstützung und ursprüngliche Autoren](zh-CN/credits.md).
 
 ## Kompatibilität zwischen Erweiterungen <a id="cross-extension-compatibility"></a>
 

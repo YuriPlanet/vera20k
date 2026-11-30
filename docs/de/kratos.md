@@ -95,7 +95,7 @@ Bei den Rust-Ports handelt es sich um einzelne VERA20K-Beiträge; GitHub-Benutze
 
 - **1372704087** – der Kratos-Schalter, der Liegendschuss-Offset (`CrawlingFLH`), das Nur-Luft-Projektil (`AAOnly`) und das Waffengeldtor (`NoMoneyNoTalk`).
 
-简体中文:[Kratos 扩展支持](zh-CN/kratos.md) · [扩展支持与原作者](zh-CN/credits.md).
+简体中文:[Kratos-Erweiterungsunterstützung](zh-CN/kratos.md) · [Erweiterungsunterstützung und ursprüngliche Autoren](zh-CN/credits.md).
 
 ## Ein Stück hinzufügen <a id="adding-a-piece"></a>
 

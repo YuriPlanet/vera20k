@@ -132,4 +132,4 @@ Bei den Rust-Ports handelt es sich um einzelne VERA20K-Beiträge; GitHub-Benutze
 
 Die vollständige Mitwirkendenliste des Projekts finden Sie unter [Phobos CREDITS.md](https://github.com/Phobos-developers/Phobos/blob/develop/CREDITS.md). VERAs Include- und Vererbungsdurchlauf passt auch `IniFile` von ra2-mono an; siehe [INI directives](ini-directives.md#source-mapping).
 
-简体中文:[扩展支持与原作者](zh-CN/credits.md).
+简体中文:[Erweiterungsunterstützung und ursprüngliche Autoren](zh-CN/credits.md).
