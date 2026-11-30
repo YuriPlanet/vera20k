@@ -1,7 +1,7 @@
 # Widescreen pictures
 
 **Widescreen Menus** (off by default) lays out the menus and score pages for
-windows wider than 4:3. Tick it in **Options → Enhancements & Debug**; it is
+windows wider than 4:3. Tick it in **Options → Experimental**; it is
 `[VERA] WideMainMenu=` in `VERA.INI`. They fit without any pictures: a page
 then shows its original art, a blurred copy of it, or both. A mod can bring its
 own pictures for them, and for the in-game menus and the Skirmish, LAN and
@@ -64,6 +64,9 @@ These use only their own picture, or keep their original art:
 
 The campaign scores and loading screens draw their art, map and text on top of
 the picture, so keep the original art at full height in its middle.
+
+A match reads its menus' picture as it starts. If you tick **Widescreen Menus**
+during a match, the picture shows from the next one.
 
 RA2 mode has its own names where its art differs. Campaign uses
 `MenuBackground-Campaign_ra2.png`. The Soviet score looks for

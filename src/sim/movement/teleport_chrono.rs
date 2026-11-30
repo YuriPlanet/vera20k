@@ -109,6 +109,8 @@ use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
+use crate::sim::world::CallFollowUps;
+use crate::sim::world::DamageNote;
 use crate::sim::world::StructureNavigationCells;
 use crate::sim::world::cell_objects;
 use crate::sim::world::gated::LifecycleTestEvents;
@@ -236,7 +238,7 @@ impl Simulation {
                 rules,
                 registry,
             );
-            self.apply_locomotor_follow_ups(rules, effects);
+            self.apply_call_follow_ups(rules, effects);
             Self::object_raw_receiver_at(
                 &mut self.substrate,
                 &self.path_grid,
@@ -433,7 +435,6 @@ impl Simulation {
                     warp.destination(),
                     false,
                     rules,
-                    registry,
                     &mut ctx.effects,
                 );
                 if let Some(warp) = self.substrate.chrono_warp_mut(id) {
@@ -446,7 +447,6 @@ impl Simulation {
                     warp.destination(),
                     false,
                     rules,
-                    registry,
                     &mut ctx.effects,
                 );
                 if landed && let Some(warp) = self.substrate.chrono_warp_mut(id) {
@@ -460,14 +460,7 @@ impl Simulation {
                 }
             }
             4 => {
-                self.chrono_update_position(
-                    id,
-                    warp.destination(),
-                    true,
-                    rules,
-                    registry,
-                    &mut ctx.effects,
-                );
+                self.chrono_update_position(id, warp.destination(), true, rules, &mut ctx.effects);
                 chrono_settle(
                     self.playfield_bounds(),
                     self.object_placement_scope_depth(),
@@ -783,7 +776,6 @@ impl Simulation {
         coord: DriveCoord,
         place: bool,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
         let Some(entity) = self.substrate.entities.get(id) else {
@@ -872,28 +864,36 @@ impl Simulation {
                 // Ares 3.0 1004B980 (hook 0x718275) replaces the walk; it reads
                 // each successor before the kill, as the vanilla loop does.
                 if rules.ares() {
-                    self.ares_chrono_make_room(
+                    ares_chrono_make_room(
+                        &self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &mut self.interner,
+                        self.resolved_terrain.as_ref(),
+                        self.session.binary_frame(),
                         id,
                         owner_infantry,
                         member,
                         coord,
                         &mut blocked,
                         rules,
-                        registry,
-                        effects,
                     );
                 } else {
-                    self.chrono_telefrag(
+                    chrono_telefrag(
+                        &self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &mut self.interner,
+                        self.resolved_terrain.as_ref(),
+                        self.session.binary_frame(),
                         id,
                         owner_infantry,
                         member,
                         coord,
                         &mut blocked,
                         rules,
-                        registry,
-                        effects,
                     );
                 }
+                // The kill lands before the walk reads on.
+                self.apply_call_follow_ups(rules, effects);
                 next = next_cell_object(
                     self.playfield_bounds(),
                     self.playfield_size_height(),
@@ -942,145 +942,148 @@ impl Simulation {
         );
         true
     }
+}
 
-    /// TeleportLocomotionClass_MakeRoom (Ares 3.0 `1004B980`, hook
-    /// `0x718275`, resuming at `0x7184CE`) for one object of the destination
-    /// cell's list: an object is protected while under the Iron Curtain or
-    /// when its TechnoTypeExt `Chronoshift.Crushable` is off. With RulesExt
-    /// `ChronoInfantryCrush=no` arriving infantry dies on anything but
-    /// infantry; infantry on infantry kills only the unprotected one at
-    /// exactly `coord`; a protected object kills the arriving one, an
-    /// unprotected Foot dies, and anything else sends the arrival to
-    /// another cell. Every kill is the victim's Strength as `C4Warhead=`,
-    /// ignoring defenses, with no attacker or house.
-    fn ares_chrono_make_room(
-        &mut self,
-        id: u64,
-        owner_infantry: bool,
-        member: CellObjectMember,
-        coord: DriveCoord,
-        blocked: &mut bool,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let crush_infantry = rules.ares_chrono_infantry_crush();
-        // A TerrainClass is no infantry, no Techno and never curtained.
-        let (other, object_infantry, protected, object_foot) = match member {
-            CellObjectMember::Entity(other) => {
-                let frame = self.session.binary_frame();
-                let Some(entity) = self.substrate.entities.get(other) else {
-                    return;
-                };
-                let crushable = self
-                    .object_type(entity.type_ref(), rules)
-                    .is_none_or(|object| object.ares_chronoshift().crushable);
-                (
-                    Some(other),
-                    entity.category() == EntityCategory::Infantry,
-                    crate::sim::superweapon::invulnerability::is_invulnerable(
-                        entity.invulnerability.as_ref(),
-                        frame,
-                    ) || !crushable,
-                    foot(entity.category()),
-                )
-            }
-            _ => (None, false, false, false),
-        };
-        let victim = if !crush_infantry && owner_infantry && !object_infantry {
-            Some(id)
-        } else if !protected && object_infantry && owner_infantry {
-            other.filter(|&other| {
-                self.substrate.entities.get(other).is_some_and(|entity| {
-                    super::ground_pose::object_get_coords(entity, self.resolved_terrain.as_ref())
-                        == coord
-                })
+/// TeleportLocomotionClass_MakeRoom (Ares 3.0 `1004B980`, hook
+/// `0x718275`, resuming at `0x7184CE`) for one object of the destination
+/// cell's list: an object is protected while under the Iron Curtain or
+/// when its TechnoTypeExt `Chronoshift.Crushable` is off. With RulesExt
+/// `ChronoInfantryCrush=no` arriving infantry dies on anything but
+/// infantry; infantry on infantry kills only the unprotected one at
+/// exactly `coord`; a protected object kills the arriving one, an
+/// unprotected Foot dies, and anything else sends the arrival to
+/// another cell. Every kill is the victim's Strength as `C4Warhead=`,
+/// ignoring defenses, with no attacker or house.
+fn ares_chrono_make_room(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &mut StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    id: u64,
+    owner_infantry: bool,
+    member: CellObjectMember,
+    coord: DriveCoord,
+    blocked: &mut bool,
+    rules: &RuleSet,
+) {
+    let crush_infantry = rules.ares_chrono_infantry_crush();
+    // A TerrainClass is no infantry, no Techno and never curtained.
+    let (other, object_infantry, protected, object_foot) = match member {
+        CellObjectMember::Entity(other) => {
+            let frame = binary_frame;
+            let Some(entity) = entities.get(other) else {
+                return;
+            };
+            let crushable = interner
+                .object_type(entity.type_ref(), rules)
+                .is_none_or(|object| object.ares_chronoshift().crushable);
+            (
+                Some(other),
+                entity.category() == EntityCategory::Infantry,
+                crate::sim::superweapon::invulnerability::is_invulnerable(
+                    entity.invulnerability.as_ref(),
+                    frame,
+                ) || !crushable,
+                foot(entity.category()),
+            )
+        }
+        _ => (None, false, false, false),
+    };
+    let victim = if !crush_infantry && owner_infantry && !object_infantry {
+        Some(id)
+    } else if !protected && object_infantry && owner_infantry {
+        other.filter(|&other| {
+            entities.get(other).is_some_and(|entity| {
+                super::ground_pose::object_get_coords(entity, terrain) == coord
             })
-        } else if protected {
-            Some(id)
-        } else if object_foot {
-            other
-        } else {
-            *blocked = true;
-            None
-        };
-        if let Some(victim) = victim {
-            self.chrono_c4_kill(victim, rules, registry, effects);
-        }
+        })
+    } else if protected {
+        Some(id)
+    } else if object_foot {
+        other
+    } else {
+        *blocked = true;
+        None
+    };
+    if let Some(victim) = victim {
+        chrono_c4_kill(entities, call_follow_ups, interner, victim, rules);
     }
+}
 
-    /// One object of Update_Position's walk (`0x007182DC..0x0071842A`).
-    fn chrono_telefrag(
-        &mut self,
-        id: u64,
-        owner_infantry: bool,
-        member: CellObjectMember,
-        coord: DriveCoord,
-        blocked: &mut bool,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let CellObjectMember::Entity(other) = member else {
-            // A TerrainClass is no Foot and never under the Iron Curtain.
-            *blocked = true;
-            return;
-        };
-        let frame = self.session.binary_frame();
-        let Some(entity) = self.substrate.entities.get(other) else {
-            return;
-        };
-        let iron_curtained = crate::sim::superweapon::invulnerability::is_invulnerable(
-            entity.invulnerability.as_ref(),
-            frame,
-        );
-        if !iron_curtained && entity.category() == EntityCategory::Infantry && owner_infantry {
-            let at = super::ground_pose::object_get_coords(entity, self.resolved_terrain.as_ref());
-            if at == coord {
-                self.chrono_c4_kill(other, rules, registry, effects);
-            }
-        } else if !iron_curtained && foot(entity.category()) {
-            self.chrono_c4_kill(other, rules, registry, effects);
-        } else if iron_curtained {
-            self.chrono_c4_kill(id, rules, registry, effects);
-        } else {
-            *blocked = true;
+/// One object of Update_Position's walk (`0x007182DC..0x0071842A`).
+fn chrono_telefrag(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &mut StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    id: u64,
+    owner_infantry: bool,
+    member: CellObjectMember,
+    coord: DriveCoord,
+    blocked: &mut bool,
+    rules: &RuleSet,
+) {
+    let CellObjectMember::Entity(other) = member else {
+        // A TerrainClass is no Foot and never under the Iron Curtain.
+        *blocked = true;
+        return;
+    };
+    let frame = binary_frame;
+    let Some(entity) = entities.get(other) else {
+        return;
+    };
+    let iron_curtained = crate::sim::superweapon::invulnerability::is_invulnerable(
+        entity.invulnerability.as_ref(),
+        frame,
+    );
+    if !iron_curtained && entity.category() == EntityCategory::Infantry && owner_infantry {
+        let at = super::ground_pose::object_get_coords(entity, terrain);
+        if at == coord {
+            chrono_c4_kill(entities, call_follow_ups, interner, other, rules);
         }
+    } else if !iron_curtained && foot(entity.category()) {
+        chrono_c4_kill(entities, call_follow_ups, interner, other, rules);
+    } else if iron_curtained {
+        chrono_c4_kill(entities, call_follow_ups, interner, id, rules);
+    } else {
+        *blocked = true;
     }
+}
 
-    /// `ReceiveDamage(&Strength, 0, C4Warhead, NULL, true, false, NULL)` on
-    /// `victim`: Update_Position's kills (`0x0071836E`, `0x007183C8`,
-    /// `0x0071840F`) and PostWarpValidation's (`0x00718804`, `0x00718B53`).
-    fn chrono_c4_kill(
-        &mut self,
-        victim: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(strength) = self
-            .substrate
-            .entities
-            .get(victim)
-            .and_then(|entity| self.object_type(entity.type_ref(), rules))
-            .map(|object| object.strength)
-        else {
-            return;
-        };
-        let event = crate::sim::combat::EntityDamageEvent::direct_receiver(
-            victim,
-            strength,
-            0,
-            crate::sim::combat::RAD_NO_ATTACKER,
-            None,
-            self.interner.intern(&rules.bridge_warheads.c4_name),
-            crate::sim::combat::ReceiverCallFlags {
-                ignore_defenses: true,
-                arg6: false,
-            },
-        );
-        self.commit_direct_damage_receiver(rules, registry, event, effects);
-    }
+/// `ReceiveDamage(&Strength, 0, C4Warhead, NULL, true, false, NULL)` on
+/// `victim`: Update_Position's kills (`0x0071836E`, `0x007183C8`,
+/// `0x0071840F`) and PostWarpValidation's (`0x00718804`, `0x00718B53`),
+/// left for the world caller ([`DamageNote`]), which commits it before
+/// it reads on.
+fn chrono_c4_kill(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &mut StringInterner,
+    victim: u64,
+    rules: &RuleSet,
+) {
+    let Some(strength) = entities
+        .get(victim)
+        .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+        .map(|object| object.strength)
+    else {
+        return;
+    };
+    let event = crate::sim::combat::EntityDamageEvent::direct_receiver(
+        victim,
+        strength,
+        0,
+        crate::sim::combat::RAD_NO_ATTACKER,
+        None,
+        interner.intern(&rules.bridge_warheads.c4_name),
+        crate::sim::combat::ReceiverCallFlags {
+            ignore_defenses: true,
+            arg6: false,
+        },
+    );
+    call_follow_ups.damage(DamageNote::Object(event));
 }
 
 /// Update_Position's blocked arm (`0x007184FA..0x00718658`): `+0x288`
@@ -1223,7 +1226,14 @@ impl Simulation {
                         )
                     })
                 {
-                    self.chrono_c4_kill(id, rules, registry, effects);
+                    chrono_c4_kill(
+                        &self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &mut self.interner,
+                        id,
+                        rules,
+                    );
+                    self.apply_call_follow_ups(rules, effects);
                 }
                 next = next_cell_object(
                     self.playfield_bounds(),
@@ -1337,7 +1347,14 @@ impl Simulation {
         if water_tile && !infantry {
             self.chrono_warp_sink(id, rules, registry, effects);
         } else {
-            self.chrono_c4_kill(id, rules, registry, effects);
+            chrono_c4_kill(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &mut self.interner,
+                id,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, effects);
         }
     }
 

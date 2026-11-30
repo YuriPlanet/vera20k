@@ -1988,6 +1988,7 @@ impl Simulation {
     /// bound constructs nothing. This optional-effect boundary also reports
     /// and refuses an invalid Tiberium Image reached during the child's Start;
     /// the core constructor and the live Anim visitor return that error.
+    #[cfg(test)]
     pub(crate) fn spawn_named_anim<'k>(
         &mut self,
         rules: &RuleSet,

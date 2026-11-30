@@ -99,8 +99,12 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::superweapon::SuperWeapons;
+use crate::sim::vision::FogState;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::TypeTechLevels;
+use crate::sim::world::client_world;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::house_is_human_player;
 use crate::sim::world::{ConcealOutcome, FrameEffects, SimSoundEvent, Simulation, UninitContext};
@@ -561,7 +565,7 @@ impl Simulation {
                 coordinate,
                 flags: 0,
             });
-            context.effects().flush_sound(self, rules);
+            context.effects().flush_sound(|| self.client_world(), rules);
         }
         if self
             .substrate
@@ -1787,70 +1791,87 @@ fn receive_gunner(
 
 /// Gunner caller dispatch to UnitClass +4D8 (7464E0). RemoveGunner always
 /// selects mode0 after optional temporal return/LetGo, even with no gunner.
-impl Simulation {
-    /// FootClass::RemovePassenger4DE670: the named Cargo4734B0 removal,
-    /// optional LeaveTransportSound and empty-hold virtual RemoveGunner.
-    /// The caller retains ownership of the passenger's carrier link until
-    /// its placement or UnInit; this operation only changes the Cargo list.
-    pub(crate) fn remove_cargo_passenger(
-        &mut self,
-        transport_id: u64,
-        passenger: Option<u64>,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        if let Some(id) = passenger
-            && let Some(cargo) = self
-                .substrate
-                .entities
-                .get_mut(transport_id)
-                .and_then(|entity| entity.passenger_role_mut().cargo_mut())
-        {
-            cargo.disembark(id);
-        }
-        if passenger.is_some()
-            && let Some(transport) = self.substrate.entities.get(transport_id)
-            && let Some(sound_id) = entity_object_type(&self.interner, transport, rules)
-                .and_then(|kind| kind.leave_transport_sound.as_deref())
-        {
-            self.sound_events
-                .emit(crate::sim::world::SimSoundEvent::VocAtCoord {
-                    sound_id: rules.sound_name(sound_id),
-                    coordinate: crate::sim::movement::ground_pose::position_world_coord(
-                        &transport.position,
-                    ),
-                    flags: 0,
-                });
-            effects.flush_sound(self, rules);
-        }
-        if self
-            .substrate
+/// FootClass::RemovePassenger4DE670: the named Cargo4734B0 removal,
+/// optional LeaveTransportSound and empty-hold virtual RemoveGunner.
+/// The caller retains ownership of the passenger's carrier link until
+/// its placement or UnInit; this operation only changes the Cargo list.
+pub(crate) fn remove_cargo_passenger(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &mut Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    power_states: &mut PowerStates,
+    super_weapons: &SuperWeapons,
+    transport_id: u64,
+    passenger: Option<u64>,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) {
+    if let Some(id) = passenger
+        && let Some(cargo) = substrate
             .entities
-            .get(transport_id)
-            .is_some_and(|entity| {
-                entity
-                    .passenger_role()
-                    .cargo()
-                    .is_some_and(|cargo| cargo.is_empty())
-                    && entity_object_type(&self.interner, entity, rules)
-                        .is_some_and(|kind| kind.gunner)
-            })
-        {
-            remove_gunner(
-                &mut self.substrate,
-                &self.interner,
-                &self.session,
-                &mut self.scenario_rng,
-                &mut self.houses,
-                &mut self.power_states,
-                rules,
-                transport_id,
-                passenger,
-            );
-        }
+            .get_mut(transport_id)
+            .and_then(|entity| entity.passenger_role_mut().cargo_mut())
+    {
+        cargo.disembark(id);
+    }
+    if passenger.is_some()
+        && let Some(transport) = substrate.entities.get(transport_id)
+        && let Some(sound_id) = entity_object_type(interner, transport, rules)
+            .and_then(|kind| kind.leave_transport_sound.as_deref())
+    {
+        sounds.emit(crate::sim::world::SimSoundEvent::VocAtCoord {
+            sound_id: rules.sound_name(sound_id),
+            coordinate: crate::sim::movement::ground_pose::position_world_coord(
+                &transport.position,
+            ),
+            flags: 0,
+        });
+        effects.flush_sound(
+            || {
+                client_world(
+                    session,
+                    interner,
+                    &*houses,
+                    alliances,
+                    fog,
+                    terrain,
+                    &substrate.entities,
+                    &*sounds,
+                    super_weapons,
+                )
+            },
+            rules,
+        );
+    }
+    if substrate.entities.get(transport_id).is_some_and(|entity| {
+        entity
+            .passenger_role()
+            .cargo()
+            .is_some_and(|cargo| cargo.is_empty())
+            && entity_object_type(interner, entity, rules).is_some_and(|kind| kind.gunner)
+    }) {
+        remove_gunner(
+            &mut *substrate,
+            interner,
+            session,
+            &mut *rng,
+            &mut *houses,
+            &mut *power_states,
+            rules,
+            transport_id,
+            passenger,
+        );
     }
 }
 
+/// Gunner caller dispatch to UnitClass +4D8 (7464E0). RemoveGunner always
+/// selects mode0 after optional temporal return/LetGo, even with no gunner.
 /// `UnitClass` vtable `+0x4D8` (`0x007464E0`): the virtual RemoveGunner
 /// dispatch. `FootClass::RemovePassenger @ 0x004DE670` calls it when the
 /// last cargo member leaves; `InfantryClass::ReceiveDamage`'s result-4 arm

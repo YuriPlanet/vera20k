@@ -39,6 +39,7 @@ and executes the saved command before it accepts the fixture.
 | `npatch-1ec2905bba.sav` | `1ec2905bba` (NPatch launch setting and NPExt fixes) | `skirmish` |
 | `v0.4.3.sav` | `f0e5a0ebb` | `skirmish` |
 | `main-91a672bbb.sav` | `91a672bbb` (Wasm module house production, PR #5410; unit sensor cells, PR #4890) | `skirmish` |
+| `main-3d1927ff9.sav` | `3d1927ff9` (No Harvester Auto-Attack) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -81,7 +82,8 @@ setting and NPExt fields.
 `v0.4.3.sav` comes from the v0.4.3 release commit and shares that layout. The
 `91a672bbb` writer on main adds the Wasm modules' house production state
 (RFC 0001 0.3.0) and the cell each unit's sensor circle sits at, layout
-`0x990DEC1E`.
+`0x990DEC1E`. The `3d1927ff9` writer adds VERA's No Harvester Auto-Attack
+match option, layout `0xD9EF86C1`.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.

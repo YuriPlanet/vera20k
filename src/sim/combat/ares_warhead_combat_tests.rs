@@ -303,14 +303,17 @@ fn non_malicious_hits_raise_no_own_building_alert() {
         let attacker = sim
             .spawn_object("TARGET", "Russians", 24, 20, 0, &rules)
             .unwrap();
+        let mut effects = crate::sim::world::FrameEffects::default();
         let ping = sim.building_hit_response(
             base,
             Some(attacker),
             super::damage::DamageState::Damaged,
             malicious,
             &rules,
-            &mut crate::sim::world::FrameEffects::default(),
+            &mut effects,
         );
+        // The House Tag walk and the retaliation it left.
+        sim.apply_call_follow_ups(&rules, &mut effects);
         assert!(ping.is_some());
         sim.sound_events
             .iter()

@@ -1000,6 +1000,10 @@ pub(crate) enum LauncherCheckboxId {
     Ra2Mode,
     /// The wheel changes battle view distance.
     MouseWheelZoom,
+    /// Android's battles play with touch buttons in place of the sidebar and
+    /// the command bar, from the next battle (`[VERA] TouchControls=`).
+    #[cfg(target_os = "android")]
+    TouchControls,
     /// Alternative controls: left selects, right commands.
     RightClickOrders,
     /// In Place Beacon mode a left click on the radar places the beacon there.
@@ -1251,6 +1255,8 @@ pub(crate) const ROWS: &[Row] = {
         row!(Controls, Checkbox(RightClickOrders), "RightClickOrders"),
         row!(Controls, Checkbox(MinimapBeacons), "MinimapBeacons"),
         row!(Controls, Checkbox(MouseWheelZoom), "MouseWheelZoom"),
+        #[cfg(target_os = "android")]
+        row!(Controls, Checkbox(TouchControls), "TouchControls"),
         row!(Controls, Checkbox(LockCursor), "LockCursor"),
         row!(General, List(Language), "Language"),
         // VERA's HD art switch; Display is full at 640x480.
@@ -1308,6 +1314,8 @@ pub enum Category {
     General,
     LauncherMain,
     Enhancements,
+    /// VERA's Experimental page, beside Enhancements under the main menu's Options.
+    Experimental,
     Extensions,
     /// The in-game menu's first page, which its own Game Controls button
     /// shows ([`GAME_CONTROLS`]). No column button.
@@ -1351,7 +1359,8 @@ impl Category {
             Self::Controls => "VERA:Controls",
             Self::General => "VERA:General",
             Self::LauncherMain => "GUI:OptionsMenu",
-            Self::Enhancements => "VERA:EnhancementsDebug",
+            Self::Enhancements => "VERA:Enhancements",
+            Self::Experimental => "VERA:Experimental",
             Self::Extensions => "VERA:ExtensionsOptions",
             Self::GameControls => "GUI:GameControls",
         }
@@ -1367,7 +1376,8 @@ impl Category {
             Self::Audio => Some("VERA:AudioPageHelp"),
             Self::Controls => Some("VERA:ControlsPageHelp"),
             Self::General => Some("VERA:GeneralPageHelp"),
-            Self::Enhancements => Some("VERA:EnhancementsDebugHelp"),
+            Self::Enhancements => Some("VERA:EnhancementsHelp"),
+            Self::Experimental => Some("VERA:ExperimentalHelp"),
             Self::Extensions => Some("VERA:ExtensionsOptionsHelp"),
             Self::LauncherMain | Self::GameControls => None,
         }
@@ -1479,6 +1489,8 @@ impl Default for LauncherOptionsValues {
             C::RenderInterpolation,
             C::HdMapPreviews,
             C::CommanderFeedback,
+            #[cfg(target_os = "android")]
+            C::TouchControls,
         ] {
             checks[on as usize] = true;
         }

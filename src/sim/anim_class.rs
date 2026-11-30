@@ -66,7 +66,7 @@ mod flaming_guy;
 mod follow_ups;
 mod lifecycle;
 mod object;
-mod spawn;
+pub(crate) mod spawn;
 mod store;
 
 #[cfg(test)]

@@ -589,13 +589,12 @@ fn click_fire(
                     cell,
                 );
                 super::raise_ares_activation_events(
-                    sim,
-                    rules,
+                    &mut sim.substrate.call_follow_ups,
                     owner,
                     sw_type_id,
                     cell,
-                    frame_effects,
                 );
+                sim.apply_call_follow_ups(rules, frame_effects);
             }
         }
         return called_launch;
@@ -705,7 +704,13 @@ fn click_fire(
             cell,
         );
         // Activate10032020 raises its trigger events once Launch returned.
-        super::raise_ares_activation_events(sim, rules, owner, sw_type_id, cell, frame_effects);
+        super::raise_ares_activation_events(
+            &mut sim.substrate.call_follow_ups,
+            owner,
+            sw_type_id,
+            cell,
+        );
+        sim.apply_call_follow_ups(rules, frame_effects);
     }
     // `0x006CBBDE..0x006CBC34`: a type that is neither pairs no anim.
     let one_time = super_instance(&mut sim.super_weapons, owner, sw_type_id)
@@ -1121,19 +1126,41 @@ fn launch(
             );
         }
         SuperWeaponKind::IronCurtain => {
-            super::iron_curtain::launch(
-                sim,
+            super::iron_curtain::launch(sim, rules, owner, rx, ry, sw_type_id, frame_effects);
+        }
+        SuperWeaponKind::ForceShield => {
+            super::force_shield::launch(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &sim.houses,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &mut sim.power_states,
+                &mut sim.super_weapons,
+                &mut sim.alpha_shapes,
                 rules,
                 owner,
                 rx,
                 ry,
                 sw_type_id,
-                overlay_registry,
                 frame_effects,
             );
-        }
-        SuperWeaponKind::ForceShield => {
-            super::force_shield::launch(sim, rules, owner, rx, ry, sw_type_id, frame_effects);
         }
         SuperWeaponKind::GeneticConverter => {
             super::genetic_converter::launch(
@@ -1311,16 +1338,7 @@ fn launch(
             return activated.then_some(LaunchRoute::Ares);
         }
         SuperWeaponKind::Protect => {
-            super::protect::launch(
-                sim,
-                rules,
-                owner,
-                sw_type_id,
-                sw,
-                (rx, ry),
-                overlay_registry,
-                frame_effects,
-            );
+            super::protect::launch(sim, rules, owner, sw_type_id, sw, (rx, ry), frame_effects);
             super::finish_ares_launch(
                 &sim.interner,
                 &mut sim.sound_events,

@@ -25,7 +25,6 @@ use crate::ui::skirmish_shell::{
     SkirmishShellAction, SkirmishShellDialog,
 };
 use crate::util::config::GameConfig;
-use winit::window::Window;
 
 /// Skirmish's validation box (`0xCE`).
 const VALIDATION_BOX: crate::ui::shell::descriptor::DialogResourceId =
@@ -368,10 +367,12 @@ impl App {
         options_profile: &RetailOptionsProfile,
     ) -> bool {
         let yr_original_style = options_profile.plays_yr_original_style();
+        // VERA: the wide pages' art comes and goes with `[VERA] WideMainMenu=`.
+        let wide = options_profile.wide_main_menu;
         if frontend
             .skirmish_shell_chrome
             .as_ref()
-            .is_some_and(|atlas| atlas.yr_original_style == yr_original_style)
+            .is_some_and(|atlas| atlas.yr_original_style == yr_original_style && atlas.wide == wide)
         {
             return true;
         }
@@ -398,7 +399,10 @@ impl App {
             Vec::new()
         };
         let dialog_background = frontend.shell_dialog_background.clone();
-        let config = crate::util::config::GameConfig::load().ok();
+        // The player's pictures sit beside VERA.INI.
+        let config = wide
+            .then(|| crate::util::config::GameConfig::load().ok())
+            .flatten();
         let started = crate::util::time::Instant::now();
         frontend.skirmish_shell_chrome =
             crate::render::skirmish_shell_chrome::build_skirmish_shell_chrome_atlas(
@@ -410,6 +414,7 @@ impl App {
                 dialog_background
                     .as_ref()
                     .map(|(image, palette)| (image.as_str(), palette.as_str())),
+                wide,
                 config.as_ref().map(|config| config.paths.settings_dir()),
             );
         let ready = frontend.skirmish_shell_chrome.is_some();
@@ -433,7 +438,7 @@ impl App {
     /// their leave as the step.
     #[must_use]
     pub(super) fn handle_skirmish_shell_action(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
@@ -494,7 +499,7 @@ impl App {
 
     /// VERA's Game Options over `0x102`, on the rules the profile keeps.
     fn open_skirmish_game_options(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         skirmish_shell: &mut SkirmishShellState,
         options_profile: &RetailOptionsProfile,
     ) {
@@ -621,7 +626,7 @@ impl App {
     /// is the returned step.
     #[must_use]
     pub(crate) fn start_game_from_shell(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
         options_profile: &RetailOptionsProfile,
@@ -669,7 +674,7 @@ impl App {
     /// Start's validation box `0xCE` for `err`, which takes the name edit's
     /// focus.
     fn show_skirmish_validation_box(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
         err: &crate::skirmish_launch::LaunchValidationError,
@@ -800,8 +805,7 @@ impl App {
         frontend: &mut FrontendState,
     ) {
         let dir = Self::random_map_dir(game_config);
-        let layout =
-            crate::app::frontend::shell_layout::choose_map_layout(renderer, frontend);
+        let layout = crate::app::frontend::shell_layout::choose_map_layout(renderer, frontend);
         if let Some(modal) = frontend
             .skirmish_shell_state
             .choose_map_modal
@@ -1088,7 +1092,7 @@ impl App {
     /// Scrollbar arrow auto-repeat on the chooser's lists; returns the next
     /// wake deadline.
     pub(super) fn poll_choose_map_scroll(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
     ) -> Option<Instant> {
@@ -1233,7 +1237,7 @@ impl App {
     /// Use Map's eject check (`0x005E72A5`): when occupied AI rows would not
     /// fit the chosen map, show `GUI:EjectAIPlayers` and report it.
     pub(super) fn prompt_choose_map_eject(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         frontend: &mut FrontendState,
         session: &MatchSession,
         selection: ChooseMapSelection,
@@ -1650,7 +1654,7 @@ impl App {
     /// holding the mouse keeps the dialog's hit test (`WM_NCHITTEST`,
     /// `0x00622CCB`) from running until the release.
     fn update_skirmish_shell_status_help(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
         x: i32,
@@ -1702,7 +1706,7 @@ impl App {
     /// text stays (`0x6B` has no clearing hit test). Over a game-type row the
     /// help is the mode's description (`0x4E9`, `0x005E6E44`).
     fn update_choose_map_modal_status_help(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         frontend: &mut FrontendState,
         input: &MatchInputState,
         process_assets: &ProcessAssets,
@@ -1773,7 +1777,7 @@ impl App {
     /// A key while `0xCE` is up: Enter and Escape reach its hidden IDOK,
     /// which closes it as OK does.
     pub(super) fn route_validation_modal_key(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &MatchState,
@@ -1816,7 +1820,7 @@ impl App {
     /// GUIMainButtonSound on the press (`0x00612B70` via the message box
     /// `0x005D3490`) and closes the box on its release.
     fn route_validation_modal_mouse(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &MatchState,

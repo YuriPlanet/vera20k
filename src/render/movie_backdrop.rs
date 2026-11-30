@@ -8,6 +8,7 @@
 //! quad however large the window is.
 
 use crate::render::batch::{BatchRenderer, BatchTexture, SpriteInstance};
+use crate::render::chrome_atlas::ChromePiece;
 use crate::render::gpu::GpuContext;
 use crate::ui::shell::geom::{RectPx, ShellScale};
 use crate::ui::sidebar::SidebarTheme;
@@ -24,9 +25,11 @@ pub(crate) fn mod_picture_folder() -> Option<PathBuf> {
 }
 
 fn folder_in_mod(mod_dir: Option<&Path>) -> Option<PathBuf> {
+    // The browser's files are the page's own, which `Path::is_dir` never
+    // finds: ask the host file access.
     mod_dir
         .map(|mod_dir| mod_dir.join(MOD_FOLDER))
-        .filter(|folder| folder.is_dir())
+        .filter(|folder| crate::util::file_system::is_dir(folder))
 }
 
 /// The one folder every wide picture comes from, so that two sets never
@@ -172,7 +175,8 @@ impl WidePage {
 }
 
 /// The player's own pictures, each read once: when a wide page that shows it
-/// is first drawn. They last as long as the menus' art.
+/// is first drawn, or as a match starts for its menus. They last as long as
+/// their owner: the menus' art, or the match.
 #[derive(Default)]
 pub(crate) struct PlayerPictures {
     folder: Option<PathBuf>,
@@ -259,12 +263,9 @@ impl MovieBackdrop {
         Self::new(gpu, batch, rgba, size, MOVIE_BRIGHTNESS)
     }
 
-    pub(crate) fn still(
-        gpu: &GpuContext,
-        batch: &BatchRenderer,
-        rgba: &[u8],
-        size: (u32, u32),
-    ) -> Self {
+    /// A page's still background `piece`, blurred behind its wide page.
+    pub(crate) fn still(gpu: &GpuContext, batch: &BatchRenderer, piece: &ChromePiece) -> Self {
+        let (rgba, size) = (&piece.rgba, (piece.width, piece.height));
         Self::new(gpu, batch, rgba, size, still_brightness(rgba))
     }
 
@@ -501,7 +502,7 @@ fn tiles_around(
 /// does not decode is logged.
 fn player_picture(folder: &Path, name: &str) -> Option<image::RgbaImage> {
     let path = folder.join(name);
-    if !path.is_file() {
+    if !crate::util::file_system::is_file(&path) {
         return None;
     }
     let mut image = crate::render::shell_ui_style_assets::read_client_png(&path)?;

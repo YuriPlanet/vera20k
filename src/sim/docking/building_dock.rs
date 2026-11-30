@@ -2087,7 +2087,7 @@ pub(crate) fn mission_repair(
                         unit,
                         rules,
                     );
-                    sim.apply_locomotor_follow_ups(rules, frame_effects);
+                    sim.apply_call_follow_ups(rules, frame_effects);
                 }
                 return Some(1);
             }

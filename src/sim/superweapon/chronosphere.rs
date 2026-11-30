@@ -591,7 +591,7 @@ fn arm_chrono_warp(
             rules,
             overlay_registry,
         );
-        sim.apply_locomotor_follow_ups(rules, frame_effects);
+        sim.apply_call_follow_ups(rules, frame_effects);
         Simulation::object_raw_receiver_at(
             &mut sim.substrate,
             &sim.path_grid,
@@ -1157,7 +1157,7 @@ fn ares_chronoport(
             id,
             rules,
         );
-        sim.apply_locomotor_follow_ups(rules, frame_effects);
+        sim.apply_call_follow_ups(rules, frame_effects);
         crate::sim::docking::bunker_link::release_normal(sim, id, rules, frame_effects);
     }
     if category == EntityCategory::Structure {
@@ -1592,7 +1592,7 @@ fn ares_arm_chrono_warp(
         rules,
         overlay_registry,
     );
-    sim.apply_locomotor_follow_ups(rules, frame_effects);
+    sim.apply_call_follow_ups(rules, frame_effects);
     Simulation::object_raw_receiver_at(
         &mut sim.substrate,
         &sim.path_grid,

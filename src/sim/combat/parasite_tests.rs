@@ -798,7 +798,6 @@ fn iron_curtain_strips_the_drone_and_kills_an_organic_vehicle() {
         11,
         10,
         sw,
-        None,
         &mut crate::sim::world::FrameEffects::default(),
     );
 

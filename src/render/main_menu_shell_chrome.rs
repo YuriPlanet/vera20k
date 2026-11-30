@@ -287,7 +287,8 @@ pub struct AresEmblemArt<'a> {
 }
 
 /// `slider` is the difficulty trackbar's control size for this screen.
-/// `ares` holds each slot's Ares emblem art when the menu is Ares's.
+/// `ares` holds each slot's Ares emblem art when the menu is Ares's. `wide`
+/// (`[VERA] WideMainMenu=`) adds the blurred background.
 pub fn build_campaign_shell_art(
     gpu: &GpuContext,
     batch: &BatchRenderer,
@@ -295,6 +296,7 @@ pub fn build_campaign_shell_art(
     small: bool,
     slider: (u32, u32),
     ares: Option<[Option<AresEmblemArt<'_>>; 4]>,
+    wide: bool,
 ) -> Option<CampaignShellArt> {
     if let Some(emblems) = ares {
         let background_pal = load_palette(assets, CAMPAIGN_ART_PALETTES[2])?;
@@ -322,6 +324,7 @@ pub fn build_campaign_shell_art(
             background,
             &background_pal,
             slider,
+            wide,
         );
     }
     let [allied_pal, soviet_pal, background_pal] = if crate::util::ra2_launch::enabled() {
@@ -354,10 +357,20 @@ pub fn build_campaign_shell_art(
         let bootcamp_shape = if small { "FSBCSM.SHP" } else { "FSBCLG.SHP" };
         art.shp_run(bootcamp_shape, &allied_pal, "emblem2", usize::MAX);
     }
-    finish_campaign_shell_art(gpu, batch, assets, art, background, &background_pal, slider)
+    finish_campaign_shell_art(
+        gpu,
+        batch,
+        assets,
+        art,
+        background,
+        &background_pal,
+        slider,
+        wide,
+    )
 }
 
 /// The background, the slider's art and the packing, after the emblems.
+#[allow(clippy::too_many_arguments)]
 fn finish_campaign_shell_art(
     gpu: &GpuContext,
     batch: &BatchRenderer,
@@ -366,15 +379,11 @@ fn finish_campaign_shell_art(
     background: &str,
     background_pal: &Palette,
     slider: (u32, u32),
+    wide: bool,
 ) -> Option<CampaignShellArt> {
     let mut wide_background = None;
     if let Some(piece) = shp_file_piece(assets, background, "background", background_pal, 0) {
-        wide_background = Some(crate::render::movie_backdrop::MovieBackdrop::still(
-            gpu,
-            batch,
-            &piece.rgba,
-            (piece.width, piece.height),
-        ));
+        wide_background = wide.then(|| MovieBackdrop::still(gpu, batch, &piece));
         art.push(blended_black(&piece, "background:dark".into(), 0));
         art.push(piece);
     }
@@ -405,6 +414,9 @@ pub struct WolPageArt {
     pub texture: BatchTexture,
     /// VERA: the background blurred, for a wide page without a picture.
     pub(crate) wide_background: Option<crate::render::movie_backdrop::MovieBackdrop>,
+    /// VERA: built for `[VERA] WideMainMenu=`, with [`Self::wide_background`];
+    /// the page loads its art again when the option changes.
+    pub(crate) wide: bool,
     /// Frame 0 of the page's background shape through its own palette:
     /// MultiplaySelection for `0x10E` (`0x0072C7E0`), LoginScreen for
     /// `0x10F` (`0x0072C600`). Both loaders load the shape only when the
@@ -441,7 +453,11 @@ pub struct CampaignScoreFrameStrip {
 pub struct CampaignScoreArt {
     pub texture: BatchTexture,
     /// VERA: the background blurred, for a wide page without a picture.
-    pub(crate) wide_background: MovieBackdrop,
+    pub(crate) wide_background: Option<MovieBackdrop>,
+    /// VERA: built for the wide page ([`build_campaign_score_art`]'s `wide`),
+    /// for the side `side`; the window's change in shape loads it again.
+    pub(crate) wide: bool,
+    pub(crate) side: i32,
     pub background: MainMenuShellChromeEntry,
     /// Every frame from the side/resolution-specific campaign score panel SHP.
     pub scrt: Option<CampaignScoreFrameStrip>,
@@ -467,11 +483,6 @@ pub fn campaign_score_art_names(
         _ if small => ("SSCRBKSM.SHP", "SSCRTSM.SHP", "SSCRASM.SHP", "YSCORE.PAL"),
         _ => ("SYCRBKMD.SHP", "SYCRTMD.SHP", "SYCRAMD.SHP", "YSCORE.PAL"),
     }
-}
-
-/// VERA: `piece` blurred behind a wide page.
-fn blurred_piece(gpu: &GpuContext, batch: &BatchRenderer, piece: &ChromePiece) -> MovieBackdrop {
-    MovieBackdrop::still(gpu, batch, &piece.rgba, (piece.width, piece.height))
 }
 
 /// Whether each pixel of `piece`, standing at `(x, y)` on `background`,
@@ -566,7 +577,8 @@ fn clear_baked_background(
 /// SCRT's left edge on the 632-wide SCRBK.
 const SCRT_X: usize = 80;
 
-/// `wide` is for a VERA wide page ([`clear_baked_background`]).
+/// `wide` is for a VERA wide page ([`clear_baked_background`]), with the
+/// background blurred beside it.
 pub fn build_campaign_score_art(
     gpu: &GpuContext,
     batch: &BatchRenderer,
@@ -595,7 +607,7 @@ pub fn build_campaign_score_art(
         let emblem = (emblem.x as usize, emblem.y as usize);
         clear_baked_background(&background, &mut scrt, &mut scra, emblem);
     }
-    let wide_background = blurred_piece(gpu, batch, &background);
+    let wide_background = wide.then(|| MovieBackdrop::still(gpu, batch, &background));
     let (texture, mut entries) = pack_chrome_atlas(gpu, batch, ATLAS_NAME, &[background])?;
     // SCRT and SCRA are distinct native SHPs. Keep their strips in separate
     // atlases so every frame remains independently addressable.
@@ -606,6 +618,8 @@ pub fn build_campaign_score_art(
     Some(CampaignScoreArt {
         texture,
         wide_background,
+        wide,
+        side,
         background: entries.pop()?,
         scrt: strip(&scrt),
         scra: strip(&scra),
@@ -658,6 +672,7 @@ fn background_piece(assets: &AssetManager, (shape, palette): (&str, &str)) -> Op
     )
 }
 
+/// `wide` (`[VERA] WideMainMenu=`) adds the blurred background.
 pub fn build_score_art(
     gpu: &GpuContext,
     batch: &BatchRenderer,
@@ -665,6 +680,7 @@ pub fn build_score_art(
     side: i32,
     screen_w: u32,
     art: crate::rules::ruleset::SideScoreArt<'_>,
+    wide: bool,
 ) -> Option<ScoreArt> {
     let (shape, palette) = score_art_names(side, screen_w);
     let shape = score_name(art.multiplayer_background, shape);
@@ -672,7 +688,7 @@ pub fn build_score_art(
     let mut pieces = ChromeArt::new(assets, "score");
     let mut wide_background = None;
     if let Some(piece) = background_piece(assets, (shape, palette)) {
-        wide_background = Some(blurred_piece(gpu, batch, &piece));
+        wide_background = wide.then(|| MovieBackdrop::still(gpu, batch, &piece));
         pieces.push(blended_black(&piece, "background:shaded".into(), 0x9F));
         pieces.push(piece);
     } else {
@@ -699,7 +715,8 @@ pub fn build_score_art(
     })
 }
 
-/// `background` is the page's `(shape, palette)` file pair.
+/// `background` is the page's `(shape, palette)` file pair. `wide`
+/// (`[VERA] WideMainMenu=`) adds it blurred.
 pub fn build_wol_page_art(
     gpu: &GpuContext,
     batch: &BatchRenderer,
@@ -707,18 +724,14 @@ pub fn build_wol_page_art(
     screen_w: u32,
     background: (&str, &str),
     icon_files: &[&str],
+    wide: bool,
 ) -> Option<WolPageArt> {
     let mut art = ChromeArt::new(assets, "Westwood Online page");
     let mut wide_background = None;
     if screen_w == 800
         && let Some(piece) = background_piece(assets, background)
     {
-        wide_background = Some(crate::render::movie_backdrop::MovieBackdrop::still(
-            gpu,
-            batch,
-            &piece.rgba,
-            (piece.width, piece.height),
-        ));
+        wide_background = wide.then(|| MovieBackdrop::still(gpu, batch, &piece));
         art.push(piece);
     }
     for file in icon_files {
@@ -732,6 +745,7 @@ pub fn build_wol_page_art(
     Some(WolPageArt {
         texture,
         wide_background,
+        wide,
         background: labels.get("background"),
         icons: art
             .pieces

@@ -40,6 +40,7 @@ def main():
     commits["a17a144ca3b40bedcb8b615a982f9f3b4a9c3d1b"] = "main-a17a144ca"
     commits["1ec2905bba884f3accd844957f916f60e585cf72"] = "npatch-1ec2905bba"
     commits["91a672bbb1532e356378546b066d19b8ae75acca"] = "main-91a672bbb"
+    commits["3d1927ff99c8b841c9a36a711231e0a4d66a9f74"] = "main-3d1927ff9"
     tag = commits.get(git("rev-parse", "HEAD"))
     if not tag or git("branch", "--show-current") or git("status", "--porcelain", "-uno"):
         raise SystemExit("Run in a clean, detached checkout of a listed fixture revision.")

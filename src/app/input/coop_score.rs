@@ -15,7 +15,6 @@ use crate::ui::shell::page::PageEvent;
 use crate::util::time::Instant;
 use winit::event::{KeyEvent, MouseButton};
 use winit::keyboard::{KeyCode, PhysicalKey};
-use winit::window::Window;
 
 /// BC6, for painting and for the pointer alike; `wide` is
 /// [`FrontendState::wide_menus`].
@@ -321,6 +320,9 @@ pub(crate) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) {
 }
 
 /// The chat list's scrollbar repeat timer.
-pub(crate) fn poll(window: &Window, controller: &mut DialogController) -> Option<Instant> {
+pub(crate) fn poll(
+    window: &crate::app::state::PlatformWindow,
+    controller: &mut DialogController,
+) -> Option<Instant> {
     controller.poll_then(|| window.request_redraw())
 }

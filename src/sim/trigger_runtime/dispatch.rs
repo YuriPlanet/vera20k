@@ -6,10 +6,12 @@
 use super::TriggerTraceEvent;
 use super::{
     EVENT_ANY, EVENT_ATTACKED, EVENT_BRIDGE_COLLAPSED, MAX_TRIGGER_SPRING_ACTIONS,
-    MAX_TRIGGER_SPRING_DEPTH, SCENARIO_GLOBAL_COUNT, TagAttachment, TagEventInput, TeamTagOrder,
-    TriggerActionContext, TriggerEffect, TriggerRuntime, resolve_trigger_house,
+    MAX_TRIGGER_SPRING_DEPTH, SCENARIO_GLOBAL_COUNT, TagAttachment, TagEventInput, TagNote,
+    TeamTagOrder, TriggerActionContext, TriggerEffect, TriggerRuntime, resolve_trigger_house,
 };
 use crate::map::resolved_terrain::NativeCellQuery;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::foot_navigation_coordinate;
@@ -18,6 +20,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::trigger_runtime::events::register_live_trigger_event;
 #[cfg(any(test, feature = "dev-overlays"))]
 use crate::sim::trigger_runtime::trace::trace_spring;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::map_size_diamond;
 use crate::sim::world::{FrameEffects, Simulation};
 
@@ -85,6 +88,47 @@ impl Simulation {
         #[cfg(any(test, feature = "dev-overlays"))]
         trace_house(self, true);
         self.publish_trigger_effects(effects);
+    }
+
+    /// Raise what a callee left ([`TagNote`]), as its direct call would.
+    pub(crate) fn raise_tag_note(
+        &mut self,
+        note: TagNote,
+        rules: &crate::rules::ruleset::RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    ) {
+        match note {
+            TagNote::Object { subject, input } => {
+                let context =
+                    crate::sim::world::UninitContext::new(rules).with_effects(frame_effects);
+                self.dispatch_object_tag_input(subject, input, context);
+            }
+            TagNote::Live { tag, input } => {
+                let mut effects = Vec::new();
+                self.dispatch_live_tag_event(
+                    tag,
+                    input,
+                    &mut effects,
+                    rules,
+                    Some(rules.overlay_registry()),
+                    frame_effects,
+                );
+                self.publish_trigger_effects(effects);
+            }
+            TagNote::HouseAttacked(house) => {
+                self.raise_house_attacked_tags(
+                    house,
+                    rules,
+                    Some(rules.overlay_registry()),
+                    frame_effects,
+                );
+            }
+            TagNote::AresSuper {
+                owner,
+                kind,
+                source,
+            } => self.raise_ares_owner_tags(owner, kind, source, rules, frame_effects),
+        }
     }
 
     /// `HouseClass::NotifyUnderAttack @ 0x004F93E0`'s Tag raise
@@ -304,66 +348,96 @@ impl Simulation {
     /// shared query comparisons: spatial_oracle/object_get_cell and
     /// object_flight_height; caller/getter and live Tag histories:
     /// spatial_oracle/tag_lifecycle.py --periodic-cell-events.
-    /// No own RNG, timer or detach operation.
+    /// No own RNG, timer or detach operation. The raise is its last act:
+    /// left for the world caller ([`TagNote::Live`]).
+    #[cfg(test)]
     pub(crate) fn dispatch_airborne_cell_tag_event(
         &mut self,
         actor: u64,
-        mut context: crate::sim::world::UninitContext<'_>,
+        context: crate::sim::world::UninitContext<'_>,
     ) {
-        if self.session.binary_frame() & 15 != 0 {
+        dispatch_airborne_cell_tag_event(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.interner,
+            self.resolved_terrain.as_ref(),
+            &self.trigger_runtime,
+            self.session.binary_frame(),
+            actor,
+            context,
+        )
+    }
+}
+
+/// FootAI4DA7B0..4DA80C, after high-flight sight and before Process.
+/// Every signed frame divisible by16 raises CellTag59 for a +54 high
+/// flyer, including stationary actors hostile to the local viewer.
+/// Original Unit/Infantry/Aircraft +1B8=41BEA0 and +1BC=5F6960 use
+/// physical Location, independently of the locomotor navigation head.
+/// Source: original retail gamemd instructions and actual class tables;
+/// shared query comparisons: spatial_oracle/object_get_cell and
+/// object_flight_height; caller/getter and live Tag histories:
+/// spatial_oracle/tag_lifecycle.py --periodic-cell-events.
+/// No own RNG, timer or detach operation. The raise is its last act:
+/// left for the world caller ([`TagNote::Live`]).
+pub(crate) fn dispatch_airborne_cell_tag_event(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    triggers: &crate::sim::trigger_runtime::TriggerRuntime,
+    binary_frame: u32,
+    actor: u64,
+    context: crate::sim::world::UninitContext<'_>,
+) {
+    if binary_frame & 15 != 0 {
+        return;
+    }
+    let (tag, cell) = {
+        let Some(entity) = entities.get(actor) else {
+            return;
+        };
+        if !entity.category().is_foot() {
             return;
         }
-        let (tag, cell) = {
-            let Some(entity) = self.substrate.entities.get(actor) else {
-                return;
-            };
-            if !entity.category().is_foot() {
-                return;
-            }
-            let Some(terrain) = context.terrain().or(self.resolved_terrain.as_ref()) else {
-                return;
-            };
-            let cells = NativeCellQuery::canonical(terrain);
-            if !crate::sim::movement::air_movement::is_high_flying_in_query(
-                entity,
-                &cells,
-                Some((context.rules(), &self.interner)),
-            ) {
-                return;
-            }
-            let physical =
-                || crate::sim::movement::ground_pose::position_world_coord(&entity.position);
-            //4DA7D2 tests the first Cell's Tag;4DA7F8 obtains the receiver
-            //again after41BEA0 packs Location XY. Each5F6960 preserves both
-            //Map565730 lookups and the canonical Dummy's retained fields.
-            let first = crate::sim::movement::ground_pose::query_object_cell(&cells, physical());
-            if !self.trigger_runtime.cell_tags.contains_key(&first) {
-                return;
-            }
-            let cell = crate::sim::movement::coord_cell(physical());
-            let second = crate::sim::movement::ground_pose::query_object_cell(&cells, physical());
-            let Some(&tag) = self.trigger_runtime.cell_tags.get(&second) else {
-                return;
-            };
-            (tag, cell)
+        let Some(terrain) = context.terrain().or(resolved_terrain) else {
+            return;
         };
-        let mut effects = Vec::new();
-        self.dispatch_live_tag_event(
-            tag,
-            TagEventInput {
-                kind: 59,
-                actor: Some(actor),
-                cell,
-                ..Default::default()
-            },
-            &mut effects,
-            context.rules(),
-            context.registry(),
-            context.effects(),
-        );
-        self.publish_trigger_effects(effects);
-    }
+        let cells = NativeCellQuery::canonical(terrain);
+        if !crate::sim::movement::air_movement::is_high_flying_in_query(
+            entity,
+            &cells,
+            Some((context.rules(), interner)),
+        ) {
+            return;
+        }
+        let physical = || crate::sim::movement::ground_pose::position_world_coord(&entity.position);
+        //4DA7D2 tests the first Cell's Tag;4DA7F8 obtains the receiver
+        //again after41BEA0 packs Location XY. Each5F6960 preserves both
+        //Map565730 lookups and the canonical Dummy's retained fields.
+        let first = crate::sim::movement::ground_pose::query_object_cell(&cells, physical());
+        if !triggers.cell_tags.contains_key(&first) {
+            return;
+        }
+        let cell = crate::sim::movement::coord_cell(physical());
+        let second = crate::sim::movement::ground_pose::query_object_cell(&cells, physical());
+        let Some(&tag) = triggers.cell_tags.get(&second) else {
+            return;
+        };
+        (tag, cell)
+    };
+    call_follow_ups.tag(TagNote::Live {
+        tag,
+        input: TagEventInput {
+            kind: 59,
+            actor: Some(actor),
+            cell,
+            ..Default::default()
+        },
+    });
+}
 
+impl Simulation {
     /// Bridge575EE0's per-cell ingress: each visited CellClass whose +3C Tag
     /// is nonnull calls Tag6E53A0(31, null actor, Cell ABD480, unforced,
     /// null source). ABD480 is the zero Cell (startup5618B0). The raise is

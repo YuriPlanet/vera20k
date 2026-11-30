@@ -587,7 +587,7 @@ impl Simulation {
                     false,
                     rules,
                 );
-                self.apply_locomotor_follow_ups(rules, frame_effects);
+                self.apply_call_follow_ups(rules, frame_effects);
                 if let Err(cause) = answer {
                     log::debug!("infantry {id} Approach undeploy: {cause}");
                 }
@@ -631,7 +631,7 @@ impl Simulation {
             id,
             rules,
         );
-        self.apply_locomotor_follow_ups(rules, frame_effects);
+        self.apply_call_follow_ups(rules, frame_effects);
         if let Err(cause) = answer {
             log::debug!("infantry {id} Approach deploy stop: {cause}");
         }

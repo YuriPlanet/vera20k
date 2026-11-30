@@ -29,7 +29,7 @@ use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::world::LocomotorFollowUps;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use crate::sim::world::lifecycle::object_placement_scope_active;
@@ -916,7 +916,7 @@ pub(crate) fn jumpjet_stop_moving(
             true
         }
         Some(StopOutcome::SearchFailed) => {
-            jumpjet_failed_stop(&substrate.entities, &mut substrate.locomotor_follow_ups, id);
+            jumpjet_failed_stop(&substrate.entities, &mut substrate.call_follow_ups, id);
             true
         }
     }
@@ -926,10 +926,10 @@ pub(crate) fn jumpjet_stop_moving(
 /// is left as it is (`0x0054B698`); a live one takes `ReceiveDamage` of
 /// its own Health with `C4Warhead=`, ignoring defenses, and then loses its
 /// destination (`0x0054B6BC`), which it leaves for the world
-/// ([`LocomotorFollowUp::SelfDestruct`](crate::sim::world::LocomotorFollowUp::SelfDestruct)).
+/// ([`CallFollowUp::SelfDestruct`](crate::sim::world::CallFollowUp::SelfDestruct)).
 fn jumpjet_failed_stop(
     entities: &crate::sim::entity_store::EntityStore,
-    locomotor_follow_ups: &mut LocomotorFollowUps,
+    call_follow_ups: &mut CallFollowUps,
     id: u64,
 ) {
     let Some(health) = entities.get(id).map(|e| e.health.current()) else {
@@ -938,7 +938,7 @@ fn jumpjet_failed_stop(
     if health <= 0 {
         return;
     }
-    locomotor_follow_ups.push(crate::sim::world::LocomotorFollowUp::SelfDestruct {
+    call_follow_ups.push(crate::sim::world::CallFollowUp::SelfDestruct {
         id,
         then: crate::sim::world::SelfDestructTail::JumpjetDestination,
     });

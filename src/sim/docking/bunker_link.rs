@@ -442,7 +442,7 @@ pub(crate) fn release_normal(
         unit_id,
         rules,
     );
-    sim.apply_locomotor_follow_ups(rules, effects);
+    sim.apply_call_follow_ups(rules, effects);
     //4597FA: the class setter (vt+0x480) with its queue flag set, so the Foot
     //setter's tail runs too.
     if let Some(cell) = bunker_exit_cell(

@@ -2227,11 +2227,13 @@ fn sync_view(
 }
 
 /// Android: the one-shot "touch here to chat" line, five seconds into the first
-/// network match a profile plays (`persistence::chat_hint`).
+/// network match a profile plays (`persistence::chat_hint`). A match played
+/// with Touch Controls has its own Chat button, and its long press shows what
+/// is under the finger instead, so it neither posts the line nor spends it.
 #[cfg(target_os = "android")]
 pub(crate) fn maybe_post_chat_hint(state: &mut AppState) {
     use crate::util::time::Duration;
-    if !state.match_state.session_mode().is_network() {
+    if !state.match_state.session_mode().is_network() || crate::app::mobile_hud::active() {
         return;
     }
     let now = crate::util::time::Instant::now();

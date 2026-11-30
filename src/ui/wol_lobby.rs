@@ -571,9 +571,9 @@ impl RoomFilter {
         }
     }
 
-    /// Whether the list shows `row`. A full room or match is the greyed row,
-    /// a room with a password the keyed one. `search`, already lowercase, is
-    /// part of the row's heading or tag.
+    /// Whether the list shows `row`. A full room or match, or one the player
+    /// may not watch, is the greyed row, a room with a password the keyed
+    /// one. `search`, already lowercase, is part of the row's heading or tag.
     pub(crate) fn shows(&self, row: &WolGameRow, search: &str) -> bool {
         let found = |text: &str| text.to_lowercase().contains(search);
         !(self.hide_full && row.greyed)

@@ -57,6 +57,7 @@ use crate::sim::house_threat::refresh_spatial_threat;
 use crate::sim::houses::Houses;
 use crate::sim::infantry::infantry_take_web;
 use crate::sim::limpet::clear_limpets;
+use crate::sim::movement::receive_damage_scatter;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::ore_growth::OreGrowthConfig;
@@ -81,6 +82,7 @@ use crate::sim::world::ExpiryListeners;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::TypeTechLevels;
+use crate::sim::world::building_c4_alarm;
 use crate::sim::world::defer_unit_death;
 use crate::sim::world::dispatch_unit_lost_events;
 use crate::sim::world::effective_shared_cell_dummy;
@@ -88,6 +90,7 @@ use crate::sim::world::emit_debris_voxel;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::gated::ReceiverFixture;
 use crate::sim::world::house_is_human_player;
+use crate::sim::world::submit_under_attack_warning;
 pub(crate) use receiver_death::handle_death;
 #[cfg(feature = "phobos")]
 pub(crate) use receiver_radiation::apply_building_radiation;
@@ -1295,7 +1298,7 @@ fn commit_entity(
                 &web,
                 rules,
             );
-            world.apply_locomotor_follow_ups(rules, run.effects());
+            world.apply_call_follow_ups(rules, run.effects());
             if webbed {
                 caller_damage.write(&mut world.voxel_type_damage, rules, 0);
                 break 'receiver;
@@ -1755,7 +1758,7 @@ fn commit_entity(
                         //executed coordinate_attempts retain args[0].
                         flags: 0,
                     });
-                    run.effects().flush_sound(world, rules);
+                    run.effects().flush_sound(|| world.client_world(), rules);
                 }
             }
         }
@@ -2010,16 +2013,19 @@ fn commit_entity(
                     .and_then(WarheadType::ares_combat)
                     .is_some_and(|combat| combat.prevent_scatter());
             if !prevent_scatter {
-                match world.receive_damage_scatter(
+                if let Err(cause) = receive_damage_scatter(
+                    &world.substrate.entities,
+                    &mut world.substrate.call_follow_ups,
+                    &world.interner,
+                    &world.session,
+                    &world.houses,
                     target_id,
                     retaliation,
                     rules,
-                    overlay_registry,
-                    run.effects(),
                 ) {
-                    Ok(changed) => death.bridge_state_changed |= changed,
-                    Err(cause) => log::debug!("damaged {target_id} did not scatter: {cause}"),
+                    log::debug!("damaged {target_id} did not scatter: {cause}");
                 }
+                world.apply_call_follow_ups(rules, run.effects());
             }
         }
 
@@ -2031,7 +2037,23 @@ fn commit_entity(
             && fatal_category == EntityCategory::Structure
             && event.warhead_ref == world.interner.intern(&rules.bridge_warheads.c4_name)
         {
-            world.building_c4_alarm(target_id, rules, run.effects());
+            building_c4_alarm(
+                &world.substrate.entities,
+                &mut world.substrate.call_follow_ups,
+                &world.interner,
+                &world.terrain_objects,
+                &world.session,
+                &world.fog,
+                &world.house_alliances,
+                &mut world.sound_events,
+                &world.houses,
+                world.resolved_terrain.as_ref(),
+                &world.super_weapons,
+                target_id,
+                rules,
+                run.effects(),
+            );
+            world.apply_call_follow_ups(rules, run.effects());
         }
         if entered_techno_death {
             // 0x00737D97: the dying unit's own bunker link (`+0x2E4`) names a
@@ -2146,7 +2168,7 @@ fn commit_entity(
                     //4426E1 PUSH0 before750E20 at442706 (same executed owner).
                     flags: 0,
                 });
-                run.effects().flush_sound(world, rules);
+                run.effects().flush_sound(|| world.client_world(), rules);
             }
             if let Some(foundation) = building_foundation.as_ref() {
                 building_hit_fire::spawn(
@@ -2360,7 +2382,20 @@ fn commit_entity(
                     own_alert: true,
                     line: crate::sim::combat::UnderAttackLine::OreMiner,
                 };
-                world.submit_under_attack_warning(event, rules, run.effects());
+                submit_under_attack_warning(
+                    &world.substrate.entities,
+                    &world.interner,
+                    &world.session,
+                    &world.fog,
+                    &world.house_alliances,
+                    &mut world.sound_events,
+                    &world.houses,
+                    world.resolved_terrain.as_ref(),
+                    &world.super_weapons,
+                    event,
+                    rules,
+                    run.effects(),
+                );
             }
         }
         // UnitClass's computer-owner response after its ping
@@ -2402,6 +2437,7 @@ fn commit_entity(
                 rules,
                 run.effects(),
             );
+            world.apply_call_follow_ups(rules, run.effects());
         }
         finish_building_art_receiver(
             world.object_placement_scope_depth(),

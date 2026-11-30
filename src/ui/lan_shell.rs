@@ -756,16 +756,10 @@ impl LanLobbyLayout {
 
     /// VERA: the wide page's one ground behind all it has beside the panel.
     pub(crate) fn wide_ground(&self) -> RectPx {
-        let rects = || {
-            let controls = self.rects.iter().map(|(_, rect)| rect);
-            controls.chain(self.chat_text()).chain(self.chat_send())
-        };
+        let controls = self.rects.iter().map(|(_, rect)| rect);
+        let rects = controls.chain(self.chat_text()).chain(self.chat_send());
         let pad = (4.0 * self.page.scale.factor()).round() as i32;
-        let x = rects().map(|rect| rect.x).min().unwrap_or(0) - pad;
-        let y = rects().map(|rect| rect.y).min().unwrap_or(0) - pad;
-        let right = rects().map(|rect| rect.x + rect.w).max().unwrap_or(0) + pad;
-        let bottom = rects().map(|rect| rect.y + rect.h).max().unwrap_or(0) + pad;
-        RectPx::new(x, y, right - x, bottom - y)
+        RectPx::around(rects).unwrap_or_default().outset(pad)
     }
 
     /// The layout with VERA's touch send key, for a platform without Enter.

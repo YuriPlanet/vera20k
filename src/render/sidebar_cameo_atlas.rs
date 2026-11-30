@@ -179,8 +179,11 @@ fn collect_sidebar_cameos(
 /// keeps it: a TechnoType's by its id, or a SuperWeaponType's by its section.
 /// The browser touch HUD draws its production cards with them.
 #[cfg_attr(
-    not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
-    expect(dead_code, reason = "only the browser touch HUD reads it")
+    not(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    )),
+    expect(dead_code, reason = "only the touch HUD reads it")
 )]
 pub(crate) fn cameo_picture(
     key: &str,

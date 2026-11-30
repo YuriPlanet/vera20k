@@ -47,6 +47,21 @@ pub(crate) struct BundledFont {
     pub(crate) baseline_shift: f32,
 }
 
+/// One embedded font file, as a `static` so the bytes exist once however many
+/// codegen units inline the function that asks for them. A browser build
+/// fetches its fonts (`web_fonts`), and the Android map-picture helper, built
+/// without `ui-fonts`, has none.
+#[cfg(not(any(
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+    all(target_os = "android", not(feature = "ui-fonts"))
+)))]
+macro_rules! font_data {
+    ($file:literal) => {{
+        static DATA: &[u8] = include_bytes!(concat!("../fonts/", $file));
+        DATA
+    }};
+}
+
 macro_rules! font {
     ($file:literal) => {
         font!($file, 0.0)
@@ -56,12 +71,14 @@ macro_rules! font {
             file: $file,
             #[cfg(not(any(
                 language_folder,
-                all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+                all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+                all(target_os = "android", not(feature = "ui-fonts"))
             )))]
-            data: Some(include_bytes!(concat!("../fonts/", $file))),
+            data: Some(font_data!($file)),
             #[cfg(any(
                 language_folder,
-                all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+                all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+                all(target_os = "android", not(feature = "ui-fonts"))
             ))]
             data: None,
             baseline_shift: $shift,
@@ -73,11 +90,19 @@ macro_rules! font {
 pub(crate) const NOTO_SANS_FILE: &str = "NotoSans-VF.ttf";
 
 /// Noto Sans, first in [`bundled`]; [`super::fnt_fill`] also draws GAME.FNT's
-/// missing Latin, Greek and Cyrillic letters from it. The browser build
-/// fetches it before the game starts ([`super::web_fonts::preloaded`]).
+/// missing Latin, Greek and Cyrillic letters from it. Every native build
+/// embeds it, an installer's too (`language_folder`), as English needs it,
+/// except the Android map-picture helper, built without `ui-fonts`. The
+/// browser build fetches it before the game starts
+/// ([`super::web_fonts::preloaded`]).
 pub(crate) fn noto_sans() -> &'static [u8] {
-    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-    return include_bytes!("../fonts/NotoSans-VF.ttf");
+    #[cfg(not(any(
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+        all(target_os = "android", not(feature = "ui-fonts"))
+    )))]
+    return font_data!("NotoSans-VF.ttf");
+    #[cfg(all(target_os = "android", not(feature = "ui-fonts")))]
+    return &[];
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     super::web_fonts::preloaded(NOTO_SANS_FILE)
 }

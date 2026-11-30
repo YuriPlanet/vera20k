@@ -2,7 +2,9 @@
 //! (`0x006F81BE..0x006F81F4`) and HarvesterImmune (`0x006F8009..0x006F8047`)
 //! candidate gates, through the production scan owner against retail rules
 //! and the retail `[General] HarvesterUnit=` list, plus HarvesterImmune's
-//! area-damage receiver skip (`0x00489710..0x00489759`).
+//! area-damage receiver skip (`0x00489710..0x00489759`) and VERA's No
+//! Harvester Auto-Attack, which refuses its harvesters in the scan gate's
+//! slot and leaves the damage skip off.
 
 use super::*;
 use crate::rules::rule_policy::RulePolicy;
@@ -421,6 +423,57 @@ fn retail_area_damage_skips_a_harvester_while_scenario_bit_800_is_set() {
             area.hits.iter().any(|event| event.target_id == target),
             hit,
             "{target_type}, bit 0x800 {immune}"
+        );
+    }
+}
+
+/// VERA's No Harvester Auto-Attack refuses its harvesters in the
+/// HarvesterImmune scan slot (`0x006F8009..0x006F8047`) without bit `0x800`:
+/// in a skirmish a guarding tank passes over a War Miner, Yuri's Slave Miner
+/// and a slave, yet a shell landing on each still hits it, which the bit's
+/// area-damage skip (`0x00489710`) would not let happen. A campaign plays no
+/// room option, so there each is an ordinary candidate.
+#[test]
+fn retail_no_harvester_auto_attack_spares_harvesters_from_scans_only() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &retail.rules;
+    for harvester in ["HARV", "SMIN", "SLAV"] {
+        let (mut sim, tank, target) = guard_scene(rules, harvester);
+        sim.session
+            .game_options_mut_for_test()
+            .no_harvester_auto_attack = true;
+        assert_eq!(sim.session.game_mode(), ScenarioGameMode::Campaign);
+        assert_eq!(
+            guard_pick(&mut sim, rules, tank),
+            Some(target),
+            "{harvester} in a campaign"
+        );
+
+        sim.session.set_game_mode(ScenarioGameMode::Skirmish);
+        assert_eq!(
+            guard_pick(&mut sim, rules, tank),
+            None,
+            "{harvester} in a skirmish"
+        );
+        let he = sim.interner.intern("HE");
+        let area = crate::sim::combat::world_receiver::collect_area(
+            &mut sim,
+            rules,
+            None,
+            (18, 16),
+            100,
+            rules.warhead("HE").unwrap(),
+            false,
+            (crate::sim::combat::RAD_NO_ATTACKER, None, he),
+            None,
+            0,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        assert!(
+            area.hits.iter().any(|event| event.target_id == target),
+            "{harvester} is still hit"
         );
     }
 }

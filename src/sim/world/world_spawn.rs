@@ -3190,7 +3190,6 @@ impl Simulation {
             crate::sim::build_site::flush_for_placement(
                 self,
                 rules,
-                registry,
                 yard,
                 origin,
                 owner_id,

@@ -90,6 +90,7 @@ fn retail_e1_jumpjet_flag_failed_path_receiver_preserves_foot_prefix() {
     let before = sim.state_hash();
     sim.walk_failed_path_receiver(id, &rules, &mut crate::sim::world::FrameEffects::default())
         .unwrap();
+    sim.apply_call_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
     assert_eq!(sim.state_hash(), before);
     sim.substrate
         .mission_assign_exact(
@@ -100,6 +101,7 @@ fn retail_e1_jumpjet_flag_failed_path_receiver_preserves_foot_prefix() {
         .unwrap();
     sim.walk_failed_path_receiver(id, &rules, &mut crate::sim::world::FrameEffects::default())
         .unwrap();
+    sim.apply_call_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
     let actor = sim.entities().get(id).unwrap();
     assert!(actor.navigation.nav_com().is_none());
     assert!(actor.attack_target.target().is_none());

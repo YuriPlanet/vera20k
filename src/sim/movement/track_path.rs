@@ -67,6 +67,7 @@ use crate::sim::movement::infantry_scatter::set_infantry_null_destination;
 use crate::sim::movement::jumpjet_movement::jumpjet_move_to;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::locomotor_owner::try_end_piggyback;
+use crate::sim::movement::nav_list::queue_navigation_list;
 use crate::sim::movement::navcom::foot_null_destination;
 use crate::sim::movement::navcom::locomotor_stop_moving;
 use crate::sim::movement::track_fresh::track_stop_band;
@@ -287,9 +288,7 @@ impl Simulation {
             return Ok(FootPathOutcome::Deleted);
         }
         match found {
-            FindPathResult::Route => {
-                self.finish_found_track_path(id, rules, registry, frame_effects)
-            }
+            FindPathResult::Route => self.finish_found_track_path(id, rules, frame_effects),
             FindPathResult::Failed => {
                 self.finish_failed_track_path(id, rules, registry, frame_effects)
             }
@@ -301,7 +300,6 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<FootPathOutcome, String> {
         let actor = self
@@ -324,8 +322,7 @@ impl Simulation {
         let location = ground_pose::position_world_coord(&actor.position);
         let current = super::foot_path::coord_cell(location);
         let next = (i32::from(current.0) + dx, i32::from(current.1) + dy);
-        let stop =
-            self.answer_track_ahead_cell(id, next, direction, rules, registry, frame_effects)?;
+        let stop = self.answer_track_ahead_cell(id, next, direction, rules, frame_effects)?;
         if stop {
             return Ok(FootPathOutcome::Returned);
         }
@@ -404,7 +401,7 @@ impl Simulation {
         let current = super::foot_path::coord_cell(location);
         let (dx, dy) = DIRECTION_DELTAS[usize::from(octant)];
         let ahead = (i32::from(current.0) + dx, i32::from(current.1) + dy);
-        if self.answer_track_ahead_cell(id, ahead, octant, rules, registry, frame_effects)? {
+        if self.answer_track_ahead_cell(id, ahead, octant, rules, frame_effects)? {
             return Ok(FootPathOutcome::Returned);
         }
         //4B2DC5..4B2DD9 / 6A2415..: spend one retry, else give up.
@@ -556,7 +553,6 @@ impl Simulation {
         cell: (i32, i32),
         direction: u8,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<bool, String> {
         if !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
@@ -621,7 +617,7 @@ impl Simulation {
                 );
                 Ok(false)
             }
-            6 => self.answer_track_ally_cell(id, cell, rules, registry, frame_effects),
+            6 => self.answer_track_ally_cell(id, cell, rules, frame_effects),
             _ => Ok(false),
         }
     }
@@ -636,7 +632,6 @@ impl Simulation {
         id: u64,
         cell: (i32, i32),
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<bool, String> {
         let terrain = self
@@ -709,13 +704,7 @@ impl Simulation {
             return Ok(true);
         }
         //4B2D68..4B2DC0: the forced scatter of the refused cell.
-        self.scatter_blocked_track_cell(
-            id,
-            (cell.0 as i16, cell.1 as i16),
-            rules,
-            registry,
-            frame_effects,
-        )?;
+        self.scatter_blocked_track_cell(id, (cell.0 as i16, cell.1 as i16), rules, frame_effects);
         Ok(false)
     }
 
@@ -921,7 +910,7 @@ impl Simulation {
                     id,
                     rules,
                 );
-                self.apply_locomotor_follow_ups(rules, frame_effects);
+                self.apply_call_follow_ups(rules, frame_effects);
             }
             EntityCategory::Aircraft => {
                 foot_null_destination(
@@ -950,7 +939,7 @@ impl Simulation {
                     id,
                     rules,
                 );
-                self.apply_locomotor_follow_ups(rules, frame_effects);
+                self.apply_call_follow_ups(rules, frame_effects);
             }
             EntityCategory::Structure => {
                 Self::set_building_destination(&self.interner, &mut self.substrate, id, None, rules)
@@ -1502,7 +1491,7 @@ impl Simulation {
                     None,
                     rules,
                 );
-                self.apply_locomotor_follow_ups(rules, frame_effects);
+                self.apply_call_follow_ups(rules, frame_effects);
             }
             if !dock_fast_return
                 && let FactoryExitArm::Returns(_) = unit_factory_exit_arm(
@@ -1557,7 +1546,7 @@ impl Simulation {
                 id,
                 rules,
             );
-            self.apply_locomotor_follow_ups(rules, frame_effects);
+            self.apply_call_follow_ups(rules, frame_effects);
             return true;
         };
         // 7424B1..7424F0 casts the requested receiver to CellClass. A Foot
@@ -1594,7 +1583,7 @@ impl Simulation {
                 requested_cell,
                 rules,
             );
-        self.apply_locomotor_follow_ups(rules, frame_effects);
+        self.apply_call_follow_ups(rules, frame_effects);
         unit_tunnel_arm(
             self.playfield_bounds(),
             self.playfield_size_height(),
@@ -1637,13 +1626,15 @@ impl Simulation {
             // 0x00742E28: the order joins the navigation list for the next
             // idle, the arm's last step before the setter returns.
             if let Some(order) = order {
-                self.queue_navigation_list(
+                queue_navigation_list(
+                    &mut self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.interner,
                     id,
                     order,
                     rules,
-                    Some(rules.overlay_registry()),
-                    frame_effects,
                 );
+                self.apply_call_follow_ups(rules, frame_effects);
             }
             return true;
         }
@@ -1707,7 +1698,7 @@ impl Simulation {
                             id,
                             rules,
                         );
-                        self.apply_locomotor_follow_ups(rules, frame_effects);
+                        self.apply_call_follow_ups(rules, frame_effects);
                         return true;
                     }
                 }
@@ -2265,7 +2256,7 @@ impl Simulation {
     /// What the Teleporter arm's and Foot's stops leave for the world (a
     /// Jumpjet whose search fails destroys itself, Foot's null tail) is
     /// applied before the setter goes on
-    /// ([`Self::apply_locomotor_follow_ups`]).
+    /// ([`Self::apply_call_follow_ups`]).
     /// Returns whether Foot 0x4D94B0 ran.
     pub(crate) fn set_unit_null_destination(
         &mut self,
@@ -2327,7 +2318,7 @@ impl Simulation {
                 None,
                 rules,
             );
-            self.apply_locomotor_follow_ups(rules, frame_effects);
+            self.apply_call_follow_ups(rules, frame_effects);
         }
         let Some(actor) = self.substrate.entities.get_mut(id) else {
             return false;
@@ -2387,7 +2378,7 @@ impl Simulation {
             id,
             rules,
         );
-        self.apply_locomotor_follow_ups(rules, frame_effects);
+        self.apply_call_follow_ups(rules, frame_effects);
         true
     }
 }

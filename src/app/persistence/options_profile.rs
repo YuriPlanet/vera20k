@@ -172,6 +172,12 @@ pub(crate) struct RetailOptionsProfile {
     /// camera, continuously (`app::input::camera::wheel_zoom`). Off by
     /// default; this is a local camera preference.
     pub(crate) mouse_wheel_zoom: bool,
+    /// `[VERA] TouchControls=`: Android's battles play with the touch
+    /// overlay (`app::mobile_hud`) in place of the sidebar and the command
+    /// bar. Read as each battle begins (`touch_hud::set_enabled`), so a change
+    /// applies from the next battle. On by default; no other build attaches
+    /// that overlay, so elsewhere it does nothing.
+    pub(crate) touch_controls: bool,
     /// `[VERA] RightClickOrders=`: left selects, right issues context orders,
     /// and a double-click on an object selects its type on screen (the T key's
     /// screen pass, done without the key). VERA-only input preference; off by
@@ -472,6 +478,7 @@ impl Default for RetailOptionsProfile {
             skip_intro: false,
             show_string_keys: false,
             mouse_wheel_zoom: false,
+            touch_controls: true,
             right_click_orders: false,
             lock_cursor: false,
             vera_icon: false,
@@ -536,7 +543,7 @@ pub(crate) struct FormattedProfileSections {
     pub(crate) audio: [(&'static str, String); 7],
     pub(crate) network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub(crate) vera: [(&'static str, String); 54],
+    pub(crate) vera: [(&'static str, String); 55],
 }
 
 impl RetailOptionsLoad {
@@ -769,6 +776,7 @@ impl RetailOptionsProfile {
             self.skip_intro = vera.read_bool("SkipIntro", legacy_skip);
             self.show_string_keys = vera.read_bool("ShowStringKeys", self.show_string_keys);
             self.mouse_wheel_zoom = vera.read_bool("MouseWheelZoom", self.mouse_wheel_zoom);
+            self.touch_controls = vera.read_bool("TouchControls", self.touch_controls);
             self.right_click_orders = vera.read_bool("RightClickOrders", self.right_click_orders);
             self.lock_cursor = vera.read_bool("LockCursor", self.lock_cursor);
             self.vera_icon = vera.read_bool("VeraIcon", self.vera_icon);
@@ -1007,6 +1015,10 @@ impl RetailOptionsProfile {
                 (
                     "MouseWheelZoom",
                     format_bool(self.mouse_wheel_zoom).to_string(),
+                ),
+                (
+                    "TouchControls",
+                    format_bool(self.touch_controls).to_string(),
                 ),
                 (
                     "RightClickOrders",
@@ -2251,6 +2263,22 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
             let profile = load_snapshot(&startup, input.as_bytes()).retained_profile;
             assert_eq!(profile.online_locale, kept, "{value}");
         }
+    }
+
+    /// Android's Touch Controls box: on until `VERA.INI` says otherwise, and
+    /// written back when turned off.
+    #[test]
+    fn touch_controls_default_on_and_round_trip() {
+        let startup = RetailStartupOptions::default();
+        let mut profile = load_snapshot(&startup, b"[VERA]\n").retained_profile;
+        assert!(profile.touch_controls);
+        profile.touch_controls = false;
+        let written = profile.transform_settings(b"[VERA]\n");
+        assert!(
+            !load_snapshot(&startup, &written)
+                .retained_profile
+                .touch_controls
+        );
     }
 
     #[test]

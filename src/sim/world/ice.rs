@@ -38,7 +38,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::cell_content::cell_has_bridge_head;
 use crate::sim::world::cell_content::cell_objects;
 use crate::sim::world::sim_map_services::map_size_diamond;
-use crate::sim::world::sim_navigation_rebuild::publish_recalculated_cells;
+use crate::sim::world::sim_navigation_rebuild::{NavigationRequests, publish_recalculated_cells};
 
 /// A cracked cell waiting to freeze over: an entry of Firestorm 2.0
 /// MapClass+0x14C, appended by Crack_Ice (0x52073d..0x52079a).
@@ -676,7 +676,7 @@ pub(crate) fn tick_ice_growth(
     interner: &StringInterner,
     session: &mut ScenarioSession,
     rng: &mut SimRng,
-    ice_zones_stale: &mut bool,
+    navigation: &mut NavigationRequests,
     zone_grid_slot: &mut Option<ZoneGrid>,
     path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
     structure_navigation_cells: &mut crate::sim::world::StructureNavigationCells,
@@ -713,7 +713,7 @@ pub(crate) fn tick_ice_growth(
         playfield_bounds,
         entities,
         interner,
-        ice_zones_stale,
+        navigation,
         zone_grid_slot,
         path_grid_slot,
         structure_navigation_cells,
@@ -742,7 +742,7 @@ pub(crate) fn solidify_ice(
     interner: &StringInterner,
     session: &ScenarioSession,
     rng: &mut SimRng,
-    ice_zones_stale: &mut bool,
+    navigation: &mut NavigationRequests,
     zone_grid_slot: &mut Option<ZoneGrid>,
     path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
     structure_navigation_cells: &mut crate::sim::world::StructureNavigationCells,
@@ -788,7 +788,7 @@ pub(crate) fn solidify_ice(
         playfield_bounds,
         entities,
         interner,
-        ice_zones_stale,
+        navigation,
         zone_grid_slot,
         path_grid_slot,
         structure_navigation_cells,
@@ -861,7 +861,7 @@ impl Simulation {
             self.playfield_bounds(),
             &self.substrate.entities,
             &self.interner,
-            &mut self.ice_zones_stale,
+            &mut self.navigation_requests,
             &mut self.zone_grid,
             &mut self.path_grid,
             &mut self.structure_navigation_cells,
@@ -923,7 +923,7 @@ impl Simulation {
             self.playfield_bounds(),
             &self.substrate.entities,
             &self.interner,
-            &mut self.ice_zones_stale,
+            &mut self.navigation_requests,
             &mut self.zone_grid,
             &mut self.path_grid,
             &mut self.structure_navigation_cells,
@@ -954,7 +954,7 @@ fn publish_ice_run(
     playfield_bounds: Option<PlayfieldBounds>,
     entities: &EntityStore,
     interner: &StringInterner,
-    ice_zones_stale: &mut bool,
+    navigation: &mut NavigationRequests,
     zone_grid_slot: &mut Option<ZoneGrid>,
     path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
     structure_navigation_cells: &mut crate::sim::world::StructureNavigationCells,
@@ -990,7 +990,9 @@ fn publish_ice_run(
         rules,
         &run.recalced,
     );
-    *ice_zones_stale |= run.zones;
+    if run.zones {
+        navigation.land_changed();
+    }
     for &cell in &run.changed {
         dirty_cells.mark_radar([cell]);
         dirty_cells.mark_tactical_once(cell);

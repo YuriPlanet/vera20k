@@ -117,7 +117,9 @@ pub(crate) use selection::local_takes_rally_point_with;
 pub(crate) use selection::object_deselect;
 #[cfg(test)]
 pub(crate) use selection::takes_rally_point;
+pub(crate) use selection::techno_select;
 pub(crate) use selection::techno_select_admits;
+pub(crate) use selection::techno_select_voice;
 
 mod admission;
 mod records;

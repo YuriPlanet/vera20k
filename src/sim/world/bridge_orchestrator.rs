@@ -101,9 +101,9 @@ mod debris_tests;
 ///    prior block succeeds. Successful calls detach the targeted cell.
 ///
 /// Returns `true` if any driver collapsed a span. Callers use this to signal
-/// `TickResult.bridge_state_changed` so the app consumes the already-published
-/// navigation and refreshes presentation. Each driver runs its own cascade
-/// (fallout, rim, zones) synchronously.
+/// `TickResult.bridge_state_changed`, the frame's end rebuild of the
+/// projection. Each driver runs its own cascade (fallout, rim, zones)
+/// synchronously and publishes its navigation itself.
 #[cfg(any(test, feature = "test-support"))]
 pub fn apply_bridge_damage_events(
     sim: &mut Simulation,

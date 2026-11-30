@@ -1427,7 +1427,6 @@ fn retail_chrono_update_position_matches_native_rows() {
             target,
             place,
             &rules,
-            None,
             &mut crate::sim::world::FrameEffects::default(),
         );
 

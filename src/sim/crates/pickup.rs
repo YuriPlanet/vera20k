@@ -726,7 +726,7 @@ pub(crate) fn pickup_crate(
                 );
                 // PickupCrate482C13 plays before the first healing receiver
                 // at482C8C, including that receiver's sound/RNG effects.
-                frame_effects.flush_sound(sim, rules);
+                frame_effects.flush_sound(|| sim.client_world(), rules);
                 effects::apply_heal_base_crate(sim, rules, Some(registry), actor_id, frame_effects);
             }
             POWERUP_DARKNESS => {
@@ -859,14 +859,31 @@ pub(crate) fn pickup_crate(
             }
             POWERUP_NAPALM => {
                 effects::apply_napalm_crate(
-                    sim,
+                    sim.object_placement_scope_depth(),
+                    &mut sim.substrate,
+                    &mut sim.interner,
+                    &mut sim.terrain_objects,
+                    &sim.ore_growth_config,
+                    &mut sim.ore_growth_state,
+                    &sim.session,
+                    &mut sim.scenario_rng,
+                    &mut sim.native_unique_ids,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.sound_events,
+                    &mut sim.projectiles,
+                    &mut sim.waves,
+                    &mut sim.resolved_terrain,
+                    &sim.shared_cell_dummy,
+                    &mut sim.overlay_grid,
+                    &mut sim.smudge_grid,
+                    &mut sim.dirty_cells,
+                    &mut sim.alpha_shapes,
                     rules,
-                    Some(registry),
                     actor_id,
                     center,
                     magnitude,
-                    frame_effects,
                 );
+                sim.apply_call_follow_ups(rules, frame_effects);
             }
             POWERUP_ICBM => {
                 effects::apply_icbm_crate(

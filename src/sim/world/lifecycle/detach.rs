@@ -407,7 +407,7 @@ impl Simulation {
                 stable_id,
                 context.rules(),
             );
-            self.apply_locomotor_follow_ups(context.rules, context.effects());
+            self.apply_call_follow_ups(context.rules, context.effects());
             if let Err(cause) = answer {
                 log::debug!("infantry {stable_id} Stun Stop_Driver: {cause}");
             }
@@ -438,7 +438,7 @@ impl Simulation {
                 stable_id,
                 context.rules,
             );
-            self.apply_locomotor_follow_ups(context.rules, context.effects());
+            self.apply_call_follow_ups(context.rules, context.effects());
             if let Err(cause) = answer {
                 log::debug!("{stable_id} Stun Stop_Driver: {cause}");
             }

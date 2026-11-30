@@ -246,7 +246,7 @@ fn sell_release_picks_up_a_crate_on_the_forced_head_cell() {
         Some(release_head()),
         "a money crate keeps the head"
     );
-    sim.apply_locomotor_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
+    sim.apply_call_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
     assert_eq!(
         sim.overlay_grid.as_ref().unwrap().cell(10, 12).overlay_id,
         None,

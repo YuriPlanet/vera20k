@@ -43,7 +43,7 @@
 
         <!-- GameActivity calls android_main in libvera20k_android.so through
              `initializeNativeCode`: VeraActivity's companion loads that library
-             before onCreate (android/src/lib.rs). configChanges lists
+             before onCreate (android/lib_main/src/lib.rs). configChanges lists
              everything winit handles, so a rotation or split-screen resize
              reaches Rust as a resize instead of destroying the activity. -->
         <activity
@@ -54,6 +54,14 @@
             android:resizeableActivity="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|uiMode|fontScale|locale|layoutDirection">
         </activity>
+
+        <!-- The map-picture helper: its own process (`:mappic`), its own
+             library without the app's shell (`libvera20k_mappic.so`). A service
+             rather than an activity, so starting it never pauses the game. -->
+        <service
+            android:name="org.vera20k.MapPictureService"
+            android:exported="false"
+            android:process=":mappic" />
 
         <!-- Two launcher entries, one enabled at a time. A launcher icon is a
              resource compiled into the package, so the VERA Icon box cannot

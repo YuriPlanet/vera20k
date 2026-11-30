@@ -119,7 +119,7 @@ impl Simulation {
                 id,
                 rules,
             );
-            self.apply_locomotor_follow_ups(rules, effects);
+            self.apply_call_follow_ups(rules, effects);
             answer?;
         }
         Ok(())
@@ -325,7 +325,7 @@ impl Simulation {
             entity_id: id,
             cause,
         })?;
-        self.apply_locomotor_follow_ups(rules, effects);
+        self.apply_call_follow_ups(rules, effects);
         //75BE20..75BE2F calls Foot4D3710(0.0) for the -1 path head BEFORE
         //PerCell can conceal a boarding passenger and skip the finish suffix.
         //An intermediate head retains its fraction. Native execution controls:

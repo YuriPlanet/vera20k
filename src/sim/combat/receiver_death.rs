@@ -137,7 +137,7 @@ pub(crate) fn handle_death(
                                     sound,
                                     location.into(),
                                 ));
-                                run.effects().flush_sound(world, rules);
+                                run.effects().flush_sound(|| world.client_world(), rules);
                             }
                         } else {
                             death_sounds.push((sound, location.into()));
@@ -369,7 +369,7 @@ pub(crate) fn handle_death(
                         dead_id,
                         rules,
                     );
-                    world.apply_locomotor_follow_ups(rules, run.effects());
+                    world.apply_call_follow_ups(rules, run.effects());
                     std::borrow::Cow::Owned(saved)
                 }
                 None => std::borrow::Cow::Borrowed(contacts),

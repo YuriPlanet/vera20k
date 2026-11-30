@@ -36,6 +36,8 @@ fn stored_box(profile: &mut RetailOptionsProfile, id: C) -> Option<&mut bool> {
         #[cfg(target_os = "android")]
         C::Ra2Mode => &mut profile.ra2_mode,
         C::MouseWheelZoom => &mut profile.mouse_wheel_zoom,
+        #[cfg(target_os = "android")]
+        C::TouchControls => &mut profile.touch_controls,
         C::RightClickOrders => &mut profile.right_click_orders,
         C::MinimapBeacons => &mut profile.minimap_beacons,
         C::LockCursor => &mut profile.lock_cursor,

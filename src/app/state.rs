@@ -9,8 +9,10 @@ use super::OverlayTypeRegistry;
 use crate::app::shell_route::ShellRoute;
 
 mod platform;
+mod platform_window;
 
 pub(crate) use platform::{CapturePresentation, PlatformState};
+pub(crate) use platform_window::PlatformWindow;
 
 /// All initialized state. Created in `resumed()` when the window is available.
 /// pub(crate) so the app presentation/render paths can access fields.
@@ -269,7 +271,10 @@ pub(crate) fn sidebar_frame_for(
     height: u32,
 ) -> crate::ui::sidebar::SidebarFrame {
     // The browser touch HUD sizes its radar to the page's overlay.
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    #[cfg(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
     if let Some(percent) = crate::app::mobile_hud::sidebar_percent(platform, width) {
         return crate::ui::sidebar::SidebarFrame::for_layout(width, height, percent, spec);
     }

@@ -267,7 +267,7 @@ pub(crate) fn dispatch_foot_mission(
                 id,
                 rules,
             );
-            sim.apply_locomotor_follow_ups(rules, &mut ctx.effects);
+            sim.apply_call_follow_ups(rules, &mut ctx.effects);
             MissionHandlerEvaluation::cadence(1)
         }
         // AI51F6A4: UndeployDelay<=-1 requests unforced Undeploy31. Read
@@ -318,7 +318,7 @@ pub(crate) fn dispatch_foot_mission(
                 false,
                 rules,
             );
-            sim.apply_locomotor_follow_ups(rules, &mut ctx.effects);
+            sim.apply_call_follow_ups(rules, &mut ctx.effects);
             let count = sim
                 .substrate
                 .entities
@@ -634,7 +634,7 @@ pub(crate) fn dispatch_foot_mission(
                     false,
                     rules,
                 );
-                sim.apply_locomotor_follow_ups(rules, &mut ctx.effects);
+                sim.apply_call_follow_ups(rules, &mut ctx.effects);
                 let count = rules
                     .animation_sequence_in_category(
                         crate::rules::object_type::ObjectCategory::Infantry,
@@ -746,7 +746,7 @@ pub(crate) fn dispatch_foot_mission(
                         false,
                         rules,
                     );
-                    sim.apply_locomotor_follow_ups(rules, &mut ctx.effects);
+                    sim.apply_call_follow_ups(rules, &mut ctx.effects);
                     let count = rules
                         .animation_sequence_in_category(
                             crate::rules::object_type::ObjectCategory::Infantry,
@@ -1044,7 +1044,7 @@ pub(crate) fn dispatch_foot_mission(
                 false,
                 rules,
             );
-            sim.apply_locomotor_follow_ups(rules, &mut ctx.effects);
+            sim.apply_call_follow_ups(rules, &mut ctx.effects);
             if let Err(cause) = answer {
                 log::debug!("infantry {id} Hunt undeploy: {cause}");
             }
@@ -1378,7 +1378,7 @@ fn infantry_automatic_guard_delay(
         id,
         rules,
     );
-    sim.apply_locomotor_follow_ups(rules, effects);
+    sim.apply_call_follow_ups(rules, effects);
     if stopped.is_err() {
         return -1;
     }

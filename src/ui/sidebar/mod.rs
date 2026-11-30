@@ -25,7 +25,10 @@ pub(crate) use sidebar_view::ArmedSidebarEntry;
 #[cfg(test)]
 pub(crate) use sidebar_view::build_sidebar_view;
 pub(crate) use sidebar_view::append_added_grids;
-#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+#[cfg(any(
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
 pub(crate) use sidebar_view::strip_items;
 pub(crate) use sidebar_view::apply_observer_strip;
 pub(crate) use sidebar_view::build_sidebar_view_with_spec;

@@ -296,8 +296,11 @@ pub(crate) struct MatchInputState {
     /// The browser touch HUD's 框选 switch (`app::mobile_hud`): a one-finger
     /// drag draws the select box instead of panning the camera.
     #[cfg_attr(
-        not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
-        expect(dead_code, reason = "only the browser touch HUD sets it")
+        not(any(
+            target_os = "android",
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+        )),
+        expect(dead_code, reason = "only the touch HUD sets it")
     )]
     /// The browser touch HUD's force-fire button: the next order is given as
     /// with Ctrl held (`dispatch::is_ctrl_held`). Never set elsewhere.

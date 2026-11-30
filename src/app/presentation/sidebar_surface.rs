@@ -487,10 +487,13 @@ impl SidebarSurface {
         }
     }
 
-    /// The browser touch HUD's copy: only `area` of the column (frame pixels),
+    /// The touch HUD's copy: only `area` of the column (frame pixels),
     /// where its radar is. Its column floats over the battlefield, and the
     /// rest of it, empty, would cover the battlefield black.
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    #[cfg(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
     pub(crate) fn composite_area(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
@@ -503,7 +506,10 @@ impl SidebarSurface {
     }
 
     /// The frame the surfaces are laid out for.
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    #[cfg(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
     pub(crate) fn frame(&self) -> SidebarFrame {
         self.frame
     }

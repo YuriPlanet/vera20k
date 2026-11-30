@@ -12,6 +12,7 @@ use crate::sim::trigger_runtime::attach_object_trigger_tag;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::trigger_runtime::cell_trigger_tag_for_test;
 use crate::sim::trigger_runtime::classify_map_triggers;
+use crate::sim::trigger_runtime::dispatch_airborne_cell_tag_event;
 use crate::sim::trigger_runtime::initialize_trigger_definitions;
 use crate::sim::trigger_runtime::install_authored_cell_trigger_tags;
 #[cfg(any(test, feature = "test-support"))]
@@ -120,7 +121,17 @@ fn scene() -> (Simulation, RuleSet, OverlayTypeRegistry, u64) {
 }
 
 fn raise(sim: &mut Simulation, rules: &RuleSet, actor: u64) {
-    sim.dispatch_airborne_cell_tag_event(actor, super::super::UninitContext::new(rules));
+    dispatch_airborne_cell_tag_event(
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.interner,
+        sim.resolved_terrain.as_ref(),
+        &sim.trigger_runtime,
+        sim.session.binary_frame(),
+        actor,
+        super::super::UninitContext::new(rules),
+    );
+    sim.apply_call_follow_ups(rules, &mut super::super::FrameEffects::default());
 }
 
 #[test]

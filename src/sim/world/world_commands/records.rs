@@ -91,7 +91,7 @@ impl Simulation {
                     false,
                     rules,
                 );
-                self.apply_locomotor_follow_ups(rules, effects);
+                self.apply_call_follow_ups(rules, effects);
             }
         }
         //50C905/50C90B: centered cue follows every member callback, even
@@ -100,7 +100,7 @@ impl Simulation {
             self.sound_events.emit(SimSoundEvent::VocCentered {
                 sound_id: rules.sound_name(sound_id),
             });
-            effects.flush_sound(self, rules);
+            effects.flush_sound(|| self.client_world(), rules);
         }
     }
 

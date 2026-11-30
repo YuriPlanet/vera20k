@@ -22,7 +22,6 @@ use crate::ui::wol_lobby::{WolChannel, WolMember, WolRoomSummary};
 use crate::ui::wol_login::WolCredential;
 use crate::ui::wol_shell::{WolMode, WolWaitBox};
 use crate::util::config::GameConfig;
-use winit::window::Window;
 
 /// Which WOLAPI stands behind the visit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -281,9 +280,9 @@ pub(crate) struct WolHighScoreRecord {
     pub(crate) coop: u32,
 }
 
-/// VERA online: one running match the player can watch
-/// (docs/lobby-protocol.md "Watching"), with what the game list shows and
-/// who plays it.
+/// VERA online: one running match (docs/lobby-protocol.md "Watching"), with
+/// what the game list shows and who plays it: one the player can watch, or
+/// one the list shows only as running.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct WolMatch {
     /// What `watch` names.
@@ -291,11 +290,29 @@ pub(crate) struct WolMatch {
     /// The room's name; empty when it has none.
     pub(crate) name: String,
     pub(crate) map: String,
+    /// Zero, as is `max_watchers`, for a match the player may not watch.
     pub(crate) watchers: u32,
     pub(crate) max_watchers: u32,
-    /// The playing humans.
+    /// The playing humans; none of a match the player may not watch.
     pub(crate) names: Vec<String>,
     pub(crate) summary: Option<WolRoomSummary>,
+    /// The player may watch it (`matches`), rather than only see it run
+    /// (`running`).
+    pub(crate) watchable: bool,
+    /// Its room has a password; a match the player can watch never has one.
+    pub(crate) keyed: bool,
+    /// VERA: the lobby's id of the room it is played in, by which the game
+    /// list names that room once it is open again; empty from a lobby that
+    /// does not say.
+    pub(crate) room_id: String,
+}
+
+impl WolMatch {
+    /// VERA: a match the player may not watch, whose room they may wait to
+    /// join once it ends: the lobby names the room.
+    pub(crate) fn waitable(&self) -> bool {
+        !self.watchable && !self.room_id.is_empty() && !self.name.is_empty()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -453,8 +470,8 @@ pub(crate) enum WolServiceEvent {
         name: String,
         banned: bool,
     },
-    /// VERA online: the matches the player can watch; none from a lobby
-    /// from before watching.
+    /// VERA online: the running matches, those the player can watch first;
+    /// none from a lobby from before watching.
     Matches(Vec<WolMatch>),
     /// VERA online: the lobby refused a [`WolServiceRequest::Watch`] with
     /// this code ([`super::lobby::WATCH_UNKNOWN_MATCH`] and its siblings).
@@ -1291,7 +1308,7 @@ pub(super) fn message_box(process_assets: &ProcessAssets, body: String, yes_no: 
 /// welcome (the online visit's sign-in). False outside WOL.
 pub(super) fn show_text_box(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     process_assets: &ProcessAssets,
     body: &str,
 ) -> bool {
@@ -1316,7 +1333,7 @@ pub(super) fn show_text_box(
 /// failure opened shows `body` instead. False when no box is open.
 pub(super) fn replace_open_box_body(
     wol: Option<&mut WolVisit>,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     body: &str,
 ) -> bool {
     match wol.map(|visit| &mut visit.page) {

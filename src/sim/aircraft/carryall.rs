@@ -59,6 +59,8 @@ use crate::sim::radio::{RadioMessage, RadioResponse};
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
+use crate::sim::world::CallFollowUps;
+use crate::sim::world::DamageNote;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::StructureNavigationCells;
 use crate::sim::world::control_projection;
@@ -701,7 +703,14 @@ impl Simulation {
             // hook 0x416C4D) destroys a cargo the ground refused, and the
             // Carryall, each with `C4Warhead=` for its Health.
             if ares {
-                self.ares_destroy_refused_carryall(aircraft, rules, registry, effects);
+                ares_destroy_refused_carryall(
+                    &self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &mut self.interner,
+                    aircraft,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, effects);
             }
             return;
         };
@@ -838,51 +847,43 @@ impl Simulation {
             .map(|(rx, ry)| NavTargetRef::cell(rx as u16, ry as u16));
         self.assign_aircraft_destination(aircraft, destination, rules, effects);
     }
+}
 
-    /// The refusal arm of Ares 3.0 `AircraftClass_Carryall_Unload_DestroyCargo
-    /// @ 100488C0` (hook 0x416C4D): `ReceiveDamage(Health, 0, C4Warhead=,
-    /// NULL, 1, 1, NULL)` on the cargo and then on the Carryall.
-    ///
-    /// RESIDUAL: VERA damages the Carryall alone and lets its death kill the
-    /// cargo, which the departure put back in the hold (KillPassengers), so
-    /// the cargo dies without its own receiver: no kill credit to nobody, no
-    /// death animation or survivors. The damage receiver is not established
-    /// for a Limbo victim. Trigger: an Ares Carryall dropping its cargo where
-    /// the cargo cannot stand (a deep-water cell, a building).
-    fn ares_destroy_refused_carryall(
-        &mut self,
-        aircraft: u64,
-        rules: &RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(health) = self
-            .substrate
-            .entities
-            .get(aircraft)
-            .map(|entity| entity.health.current())
-        else {
-            return;
-        };
-        let warhead = self.interner.intern(&rules.bridge_warheads.c4_name);
-        self.commit_direct_damage_receiver(
-            rules,
-            registry,
-            crate::sim::combat::EntityDamageEvent::direct_receiver(
-                aircraft,
-                health,
-                0,
-                crate::sim::combat::RAD_NO_ATTACKER,
-                None,
-                warhead,
-                crate::sim::combat::ReceiverCallFlags {
-                    ignore_defenses: true,
-                    arg6: true,
-                },
-            ),
-            effects,
-        );
-    }
+/// The refusal arm of Ares 3.0 `AircraftClass_Carryall_Unload_DestroyCargo
+/// @ 100488C0` (hook 0x416C4D): `ReceiveDamage(Health, 0, C4Warhead=,
+/// NULL, 1, 1, NULL)` on the cargo and then on the Carryall.
+///
+/// RESIDUAL: VERA damages the Carryall alone and lets its death kill the
+/// cargo, which the departure put back in the hold (KillPassengers), so
+/// the cargo dies without its own receiver: no kill credit to nobody, no
+/// death animation or survivors. The damage receiver is not established
+/// for a Limbo victim. Trigger: an Ares Carryall dropping its cargo where
+/// the cargo cannot stand (a deep-water cell, a building).
+fn ares_destroy_refused_carryall(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &mut StringInterner,
+    aircraft: u64,
+    rules: &RuleSet,
+) {
+    let Some(health) = entities.get(aircraft).map(|entity| entity.health.current()) else {
+        return;
+    };
+    let warhead = interner.intern(&rules.bridge_warheads.c4_name);
+    call_follow_ups.damage(DamageNote::Object(
+        crate::sim::combat::EntityDamageEvent::direct_receiver(
+            aircraft,
+            health,
+            0,
+            crate::sim::combat::RAD_NO_ATTACKER,
+            None,
+            warhead,
+            crate::sim::combat::ReceiverCallFlags {
+                ignore_defenses: true,
+                arg6: true,
+            },
+        ),
+    ));
 }
 
 #[cfg(all(test, tests_sim_a_b))]

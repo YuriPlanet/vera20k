@@ -308,7 +308,7 @@ fn warning_precedes_house_tag_alliance_change(temporal: bool) {
     ));
     // Include the frame-end consumer: queueing before the Tag while delivering
     // after it would still expose the callback's changed state to the client.
-    effects.flush_sound(&sim, &rules);
+    effects.flush_sound(|| sim.client_world(), &rules);
     assert_eq!(*listener.warnings.borrow(), [true]);
 }
 

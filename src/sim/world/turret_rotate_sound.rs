@@ -64,10 +64,18 @@
 
 use super::{FrameEffects, SimSoundEvent, Simulation};
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::superweapon::SuperWeapons;
+use crate::sim::vision::FogState;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::client_world;
 
 /// The loop-handle owner of a techno's turret rotation sound
 /// (`TechnoClass+0x488`). A tag bit keeps it apart from the object's own sound
@@ -166,109 +174,181 @@ pub(crate) fn sample_building_turret_rotation(
     object.has_turret && entity.body_facing.is_rotating(binary_frame)
 }
 
-impl Simulation {
-    /// `TechnoClass::AI_Update`'s turret block (`0x006F9FA9..0x006FA04F`) for
-    /// one structure visit, with the sample `BuildingClass::Update` stored for
-    /// it. `sample` false is the ordinary idle frame.
-    ///
-    /// The sample arrives as an argument rather than being recomputed here
-    /// because native freezes it before `TemporalClass::Update` and before this
-    /// frame's own aim: by the time the block runs, `body_facing` may already
-    /// hold a newer aim, and only the earlier value decides the edge.
-    ///
-    /// The block's second gate is the type's `Turret` byte, so a type without
-    /// it never reaches the handle at all.
-    pub(crate) fn visit_turret_rotate_sound(
-        &mut self,
-        id: u64,
-        sample: bool,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some((has_turret, armed)) = self.substrate.entities.get(id).and_then(|entity| {
-            let object = self.object_type(entity.type_ref(), rules)?;
-            Some((object.has_turret, entity.turret_rotate_latch.is_armed()))
-        }) else {
-            return;
-        };
-        if !has_turret {
-            return;
-        }
-        if !sample {
-            if !armed {
-                // The prior rotating visit cleared the latch, even without playback.
-                // Release any source and re-arm for the next rotating visit.
-                self.sound_events.emit(SimSoundEvent::ObjectSoundReleased {
-                    owner: turret_rotate_sound_owner(id),
-                });
-                effects.flush_sound(self, rules);
-                if let Some(entity) = self.substrate.entities.get_mut(id) {
-                    entity.turret_rotate_latch.arm();
-                }
-            }
-            return;
-        }
+/// `TechnoClass::AI_Update`'s turret block (`0x006F9FA9..0x006FA04F`) for
+/// one structure visit, with the sample `BuildingClass::Update` stored for
+/// it. `sample` false is the ordinary idle frame.
+///
+/// The sample arrives as an argument rather than being recomputed here
+/// because native freezes it before `TemporalClass::Update` and before this
+/// frame's own aim: by the time the block runs, `body_facing` may already
+/// hold a newer aim, and only the earlier value decides the edge.
+///
+/// The block's second gate is the type's `Turret` byte, so a type without
+/// it never reaches the handle at all.
+pub(crate) fn visit_turret_rotate_sound(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    super_weapons: &SuperWeapons,
+    id: u64,
+    sample: bool,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) {
+    let Some((has_turret, armed)) = entities.get(id).and_then(|entity| {
+        let object = interner.object_type(entity.type_ref(), rules)?;
+        Some((object.has_turret, entity.turret_rotate_latch.is_armed()))
+    }) else {
+        return;
+    };
+    if !has_turret {
+        return;
+    }
+    if !sample {
         if !armed {
-            // Still turning: do not request playback again, even if no source exists.
-            return;
+            // The prior rotating visit cleared the latch, even without playback.
+            // Release any source and re-arm for the next rotating visit.
+            sounds.emit(SimSoundEvent::ObjectSoundReleased {
+                owner: turret_rotate_sound_owner(id),
+            });
+            effects.flush_sound(
+                || {
+                    client_world(
+                        session,
+                        interner,
+                        houses,
+                        alliances,
+                        fog,
+                        terrain,
+                        &*entities,
+                        &*sounds,
+                        super_weapons,
+                    )
+                },
+                rules,
+            );
+            if let Some(entity) = entities.get_mut(id) {
+                entity.turret_rotate_latch.arm();
+            }
         }
-        // An armed rotating visit requests playback. Native reaches
-        // StopAndClear and PlayAt whatever the type's index is, and PlayAt
-        // refuses the -1 sentinel. The latch still clears on an unresolved
-        // cue: it records the rotation edge, not audio admission or playback.
-        let owner = turret_rotate_sound_owner(id);
-        let entity = self
-            .substrate
-            .entities
-            .get(id)
-            .expect("turret actor remains resident");
-        let sound_id = self
-            .object_type(entity.type_ref(), rules)
-            .and_then(|object| object.turret_rotate_sound.as_deref())
-            .map(|sound| rules.sound_name(sound));
-        let world = Self::movement_sound_world(entity);
-        self.sound_events.emit(SimSoundEvent::AnimationStopped {
+        return;
+    }
+    if !armed {
+        // Still turning: do not request playback again, even if no source exists.
+        return;
+    }
+    // An armed rotating visit requests playback. Native reaches
+    // StopAndClear and PlayAt whatever the type's index is, and PlayAt
+    // refuses the -1 sentinel. The latch still clears on an unresolved
+    // cue: it records the rotation edge, not audio admission or playback.
+    let owner = turret_rotate_sound_owner(id);
+    let entity = entities.get(id).expect("turret actor remains resident");
+    let sound_id = interner
+        .object_type(entity.type_ref(), rules)
+        .and_then(|object| object.turret_rotate_sound.as_deref())
+        .map(|sound| rules.sound_name(sound));
+    let world = crate::sim::world::Simulation::movement_sound_world(entity);
+    sounds.emit(SimSoundEvent::AnimationStopped {
+        anim_id: owner,
+        stop_sound_id: None,
+        world,
+    });
+    effects.flush_sound(
+        || {
+            client_world(
+                session,
+                interner,
+                houses,
+                alliances,
+                fog,
+                terrain,
+                &*entities,
+                &*sounds,
+                super_weapons,
+            )
+        },
+        rules,
+    );
+    if let Some(sound_id) = sound_id {
+        sounds.emit(SimSoundEvent::AnimationStarted {
             anim_id: owner,
-            stop_sound_id: None,
+            sound_id,
             world,
         });
-        effects.flush_sound(self, rules);
-        if let Some(sound_id) = sound_id {
-            self.sound_events.emit(SimSoundEvent::AnimationStarted {
-                anim_id: owner,
-                sound_id,
-                world,
-            });
-            effects.flush_sound(self, rules);
-        }
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            entity.turret_rotate_latch.disarm();
-        }
+        effects.flush_sound(
+            || {
+                client_world(
+                    session,
+                    interner,
+                    houses,
+                    alliances,
+                    fog,
+                    terrain,
+                    &*entities,
+                    &*sounds,
+                    super_weapons,
+                )
+            },
+            rules,
+        );
     }
-
-    /// The `+0x488` release `TechnoClass::Limbo`'s sound cleanup makes, in the
-    /// same block that releases the Gattling report handle and re-arms the
-    /// latch (Release call `0x006F6C50`, latch write `0x006F6C5B`). An
-    /// unarmed latch requires cleanup even if no source was accepted or Load
-    /// reconstructed an empty handle; an armed latch needs no release event.
-    pub(crate) fn turret_rotate_sound_limbo(
-        &mut self,
-        id: u64,
-        effects: &mut FrameEffects<'_>,
-        rules: &RuleSet,
-    ) {
-        if !Self::turret_rotate_loop_live(&self.substrate, id) {
-            return;
-        }
-        self.sound_events.emit(SimSoundEvent::ObjectSoundReleased {
-            owner: turret_rotate_sound_owner(id),
-        });
-        effects.flush_sound(self, rules);
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            entity.turret_rotate_latch.arm();
-        }
+    if let Some(entity) = entities.get_mut(id) {
+        entity.turret_rotate_latch.disarm();
     }
+}
 
+/// The `+0x488` release `TechnoClass::Limbo`'s sound cleanup makes, in the
+/// same block that releases the Gattling report handle and re-arms the
+/// latch (Release call `0x006F6C50`, latch write `0x006F6C5B`). An
+/// unarmed latch requires cleanup even if no source was accepted or Load
+/// reconstructed an empty handle; an armed latch needs no release event.
+pub(crate) fn turret_rotate_sound_limbo(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    super_weapons: &SuperWeapons,
+    id: u64,
+    effects: &mut FrameEffects<'_>,
+    rules: &RuleSet,
+) {
+    if !crate::sim::world::Simulation::turret_rotate_loop_live(&*substrate, id) {
+        return;
+    }
+    sounds.emit(SimSoundEvent::ObjectSoundReleased {
+        owner: turret_rotate_sound_owner(id),
+    });
+    effects.flush_sound(
+        || {
+            client_world(
+                session,
+                interner,
+                houses,
+                alliances,
+                fog,
+                terrain,
+                &substrate.entities,
+                &*sounds,
+                super_weapons,
+            )
+        },
+        rules,
+    );
+    if let Some(entity) = substrate.entities.get_mut(id) {
+        entity.turret_rotate_latch.arm();
+    }
+}
+
+impl Simulation {
     // This queries the control latch, not whether the audio owner has a source.
     fn turret_rotate_loop_live(substrate: &ObjectSubstrate, id: u64) -> bool {
         substrate

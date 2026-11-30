@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::SystemTime;
 
+#[cfg(not(target_os = "android"))]
 use anyhow::{Context, Result};
 
 use super::MapPictureRequest;
@@ -20,6 +21,7 @@ const RUN_TIMEOUT: Duration = Duration::from_secs(180);
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 /// How long a quitting game waits for its run to end: on Windows a running
 /// copy keeps the executable from being replaced by an update.
+#[cfg(not(target_os = "android"))]
 const EXIT_WAIT: Duration = Duration::from_secs(1);
 
 /// What the menus know about map pictures during this run of the game.
@@ -32,7 +34,15 @@ pub(crate) struct MapPictures {
     failed: HashSet<String>,
     /// The newest map shown without a picture.
     wanted: Option<MapPictureRequest>,
+    #[cfg(not(target_os = "android"))]
     running: Option<Running>,
+    /// Android: the request handed to the `:mappic` helper and when.
+    #[cfg(target_os = "android")]
+    pending: Option<(MapPictureRequest, Instant)>,
+    /// Android: when the newest request appeared, so a start waits for the
+    /// page's own entrance to finish instead of competing with it.
+    #[cfg(target_os = "android")]
+    wanted_since: Option<Instant>,
     /// The pictures for the game folder (`super::generation_folder`), found on
     /// first use.
     folder: Option<PathBuf>,
@@ -48,6 +58,7 @@ struct Identity {
     sha256: String,
 }
 
+#[cfg(not(target_os = "android"))]
 struct Running {
     sha256: String,
     child: std::process::Child,
@@ -156,18 +167,35 @@ fn file_stamp(path: &std::path::Path) -> Option<(u64, Option<SystemTime>)> {
 }
 
 fn want(pictures: &mut MapPictures, request: MapPictureRequest) {
-    if pictures.failed.contains(&request.sha256)
-        || pictures
-            .running
-            .as_ref()
-            .is_some_and(|running| running.sha256 == request.sha256)
+    if pictures.failed.contains(&request.sha256) {
+        return;
+    }
+    #[cfg(not(target_os = "android"))]
+    if pictures
+        .running
+        .as_ref()
+        .is_some_and(|running| running.sha256 == request.sha256)
+    {
+        return;
+    }
+    #[cfg(target_os = "android")]
+    if pictures
+        .pending
+        .as_ref()
+        .is_some_and(|(pending, _)| pending.sha256 == request.sha256)
     {
         return;
     }
     pictures.wanted = Some(request);
+    #[cfg(target_os = "android")]
+    {
+        pictures.wanted_since = Some(Instant::now());
+    }
+    #[cfg(not(target_os = "android"))]
     start_wanted(pictures);
 }
 
+#[cfg(not(target_os = "android"))]
 fn start_wanted(pictures: &mut MapPictures) {
     if pictures.running.is_some() {
         return;
@@ -193,6 +221,7 @@ fn start_wanted(pictures: &mut MapPictures) {
 
 /// This executable in the hidden map-picture run, in the same folder and
 /// with the same game configuration and mod, silent.
+#[cfg(not(target_os = "android"))]
 fn start(
     request: &MapPictureRequest,
     mod_args: &[std::ffi::OsString],
@@ -200,12 +229,7 @@ fn start(
     let executable = std::env::current_exe().context("find VERA20k's executable")?;
     let mut command = std::process::Command::new(executable);
     command
-        .args(request.args())
-        // After the run's own arguments, which it is known by
-        // (`is_invocation`); start-up takes the switch out first.
-        .args(mod_args)
-        // The same game: RA2 mode reads other rules and theaters.
-        .args(crate::util::ra2_launch::enabled().then_some("-ra2"))
+        .args(request.run_args(mod_args, crate::util::ra2_launch::enabled()))
         // The developer sandbox would start a different map at start-up.
         .env_remove("RA2_QUICKPLAY")
         .stdin(std::process::Stdio::null())
@@ -223,6 +247,7 @@ fn start(
 
 /// Take a finished run and start the next. A new picture replaces the map's
 /// own preview on the screen showing it.
+#[cfg(not(target_os = "android"))]
 pub(crate) fn poll(
     platform: &crate::app::PlatformState,
     frontend: &mut crate::app::frontend::state::FrontendState,
@@ -283,6 +308,7 @@ pub(crate) fn poll(
 
 /// Kill a run and reap it on a thread of its own: a run stuck in a GPU
 /// driver call can be slow to die, and the menus must not wait for it.
+#[cfg(not(target_os = "android"))]
 fn end(mut child: std::process::Child) {
     let _ = child.kill();
     std::thread::spawn(move || {
@@ -290,15 +316,131 @@ fn end(mut child: std::process::Child) {
     });
 }
 
-/// Stop the run as the game quits; dropping it would leave it running.
+/// Android: the menus' side of the `:mappic` helper.
+///
+/// A wanted picture is handed to the helper process, which runs the hidden
+/// map-picture run and writes the PNG the menus read. Each call starts at most
+/// one helper and otherwise watches for the file, so the menus stay
+/// responsive. A helper that ends without the file fails its map at the next
+/// call, and one that hangs is timed out like a desktop run.
+#[cfg(target_os = "android")]
+pub(crate) fn poll_helper(
+    platform: &crate::app::PlatformState,
+    frontend: &mut crate::app::frontend::state::FrontendState,
+    persistence: &crate::app::persistence::PersistenceState,
+) -> Option<Instant> {
+    let wanted = persistence.hd_map_previews(platform.capture_choices())
+        && frontend.screen == GameScreen::MainMenu;
+    if !wanted {
+        // A helper already started finishes in its own process, within its
+        // time limit, and the next one waits for its end; its map is asked
+        // for again when next shown.
+        let pictures = &mut frontend.map_pictures;
+        pictures.wanted = None;
+        pictures.pending = None;
+        return None;
+    }
+    // A helper already drawing: a PNG where it writes means it drew it, and
+    // a helper done with its request and no PNG means it could not.
+    if let Some((request, started)) = &frontend.map_pictures.pending {
+        // The end first: a helper that has ended wrote its PNG before.
+        let ended = super::helper_done_with_request();
+        let drawn = request.output.exists();
+        if !drawn && !ended && started.elapsed() < RUN_TIMEOUT {
+            return Some(Instant::now() + POLL_INTERVAL);
+        }
+        let (request, _) = frontend.map_pictures.pending.take()?;
+        if drawn {
+            log::info!("The helper drew the picture of {}", request.map);
+            if frontend
+                .skirmish_preview_texture
+                .as_ref()
+                .is_some_and(|texture| texture.hd_setting && texture.hd_picture.is_none())
+            {
+                frontend.skirmish_preview_texture = None;
+            }
+        } else {
+            log::warn!(
+                "The helper did not draw the map picture {} (logs/map-picture.log has why)",
+                request.sha256
+            );
+            frontend.map_pictures.failed.insert(request.sha256);
+        }
+        return Some(Instant::now() + POLL_INTERVAL);
+    }
+    // Let the page's entrance animation finish before spawning a second
+    // process and its GPU: starting mid-slide visibly stutters it.
+    const START_DELAY: Duration = Duration::from_millis(1500);
+    if frontend
+        .map_pictures
+        .wanted_since
+        .is_some_and(|since| since.elapsed() < START_DELAY)
+    {
+        return Some(Instant::now() + POLL_INTERVAL);
+    }
+    if frontend.map_pictures.wanted.is_none() {
+        return None;
+    }
+    // The last helper's process must have ended: a start that reached it
+    // while it ended would run there and be lost with it.
+    if !super::helper_ended() {
+        return Some(Instant::now() + POLL_INTERVAL);
+    }
+    let request = frontend.map_pictures.wanted.take()?;
+    if let Some(parent) = request.output.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    match super::start_helper(&request, &frontend.map_pictures.mod_args) {
+        Ok(()) => {
+            log::info!("Started the picture helper for {}", request.map);
+            frontend.map_pictures.pending = Some((request, Instant::now()));
+            Some(Instant::now() + POLL_INTERVAL)
+        }
+        Err(error) => {
+            log::warn!("Could not start the picture helper: {error:#}");
+            frontend.map_pictures.failed.insert(request.sha256);
+            None
+        }
+    }
+}
+
+/// Whether the picture of `file_name` is being drawn right now: the helper
+/// process on Android, the child run on the desktop. The menus say so over the
+/// preview box while they wait.
+pub(crate) fn drawing_map(pictures: &MapPictures, file_name: &str) -> bool {
+    #[cfg(target_os = "android")]
+    {
+        let drawn = |request: &MapPictureRequest| request.map.eq_ignore_ascii_case(file_name);
+        pictures
+            .pending
+            .as_ref()
+            .is_some_and(|(request, _)| drawn(request))
+            || pictures.wanted.as_ref().is_some_and(drawn)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (pictures, file_name);
+        false
+    }
+}
+
+/// Stop the run as the game quits; dropping it would leave it running. An
+/// Android helper finishes its picture and ends its own process.
 pub(crate) fn stop_for_exit(pictures: &mut MapPictures) {
     pictures.wanted = None;
-    let Some(mut running) = pictures.running.take() else {
-        return;
-    };
-    let _ = running.child.kill();
-    let deadline = Instant::now() + EXIT_WAIT;
-    while Instant::now() < deadline && matches!(running.child.try_wait(), Ok(None)) {
-        std::thread::sleep(std::time::Duration::from_millis(10));
+    #[cfg(target_os = "android")]
+    {
+        pictures.pending = None;
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let Some(mut running) = pictures.running.take() else {
+            return;
+        };
+        let _ = running.child.kill();
+        let deadline = Instant::now() + EXIT_WAIT;
+        while Instant::now() < deadline && matches!(running.child.try_wait(), Ok(None)) {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 }

@@ -75,6 +75,7 @@ mod voxel_anim_effects;
 pub(crate) use voxel_anim_effects::BounceContactDamage;
 mod unit_repair_seek;
 pub(crate) use frame_channel::FrameChannel;
+pub(crate) use frame_effects::client_world;
 pub use frame_effects::{
     ClientWorld, FrameClient, FrameEffects, LocalPlanningBoundary, NetworkCommandBoundary,
     NetworkCommandError, OutcomeWaitBoundary, SoundBoundary, TacticalRadarBoundary,
@@ -373,8 +374,9 @@ pub struct TickResult {
     /// This call latched the natural win/loss score snapshot before hashing.
     pub terminal_score_finalized: bool,
     pub spawned_entities: bool,
-    /// A structure was destroyed (combat, sell, crush); the frame finalizer
-    /// rebuilds navigation to unblock the footprint.
+    /// A structure was destroyed (combat, sell, crush). Its Mark(REMOVE)
+    /// already released its footprint; the frame finalizer republishes every
+    /// structure's cells.
     pub destroyed_structure: bool,
     /// An entity's owner changed (garrison reconciliation, engineer capture).
     /// The atlases learn of it from [`Simulation::take_looks`].
@@ -599,7 +601,8 @@ pub(crate) use fly_orders::fly_power_off;
 pub(crate) use fly_orders::fly_stop_moving;
 pub(crate) use follow_ups::has_world_follow_ups;
 pub(crate) use follow_ups::{
-    DiscoveryFollowUp, DiscoveryFollowUps, LocomotorFollowUp, LocomotorFollowUps, SelfDestructTail,
+    CallFollowUp, CallFollowUps, DamageNote, DiscoveryFollowUp, DiscoveryFollowUps,
+    SelfDestructTail,
 };
 pub(crate) use gap_generator::building_operational_state;
 pub(crate) use gap_generator::building_power_outage;
@@ -617,10 +620,13 @@ pub(crate) use house_base::house_return_cell;
 pub(crate) use house_defeat::civilian_side_house;
 #[cfg(test)]
 pub(crate) use house_defeat::flag_house_to_die;
+pub(crate) use house_defeat::flag_house_to_lose;
+pub(crate) use house_defeat::flag_house_to_win;
 pub(crate) use house_defeat::house_kind;
 pub(crate) use house_defeat::house_type_is_civilian;
 pub(crate) use house_defeat::local_player_defeated;
 pub(crate) use house_defeat::network_ai_alone;
+pub(crate) use house_defeat::request_player_outcome;
 #[cfg(test)]
 pub(crate) use house_defeat::techno_original_owner;
 pub(crate) use infantry_death::leave_dead_body;
@@ -647,6 +653,7 @@ pub(crate) use object_entry::foot_entry_receiver;
 pub(crate) use object_entry::infantry_can_enter;
 pub(crate) use object_entry::mover_can_enter;
 pub(crate) use object_sound::emit_trigger_sound;
+pub(crate) use object_sound::trigger_play_sound_at_random_waypoint;
 #[cfg(test)]
 pub(crate) use planning::encode_planning_order_record;
 pub(crate) use playfield_membership::promote_entity_playfield_membership_after_move;
@@ -687,6 +694,8 @@ pub(crate) use shroud_refresh::trigger_reveal_at_waypoint;
 pub(crate) use shroud_refresh::update_object_sight_in_view;
 pub(crate) use shroud_refresh::update_object_sight_with_context;
 pub(crate) use sim_combat_commit::dispatch_unit_lost_events;
+pub(crate) use sim_combat_commit::notify_house_under_attack;
+pub(crate) use sim_combat_commit::submit_under_attack_warning;
 pub(crate) use sim_combat_commit::terrain_cell_level;
 #[cfg(test)]
 pub(crate) use sim_construction::clone_scenario_rng;
@@ -722,6 +731,7 @@ pub(crate) use sim_map_services::prepare_fog_view_for;
 pub(crate) use sim_map_services::publish_tiberium_cells;
 #[cfg(test)]
 pub(crate) use sim_map_services::tick_scenario_lighting_transition;
+pub(crate) use sim_navigation_rebuild::NavigationRequests;
 pub(crate) use sim_navigation_rebuild::StructureNavigationCells;
 pub(crate) use sim_navigation_rebuild::apply_wall_damage;
 pub(crate) use sim_navigation_rebuild::path_grid_snapshot;
@@ -800,6 +810,7 @@ pub(crate) use techno_ai::batch_target_scans;
 pub(crate) use techno_ai::batched_scans_used;
 pub(crate) use techno_ai::bounce_cell_is_water;
 pub(crate) use techno_ai::building_admits_target;
+pub(crate) use techno_ai::building_c4_alarm;
 pub(crate) use techno_ai::engage_check;
 pub(crate) use techno_ai::finish_batched_scans;
 pub(crate) use techno_ai::greatest_threat_represented;
@@ -815,6 +826,8 @@ pub(crate) use trigger_camera::trigger_cell_coord;
 pub(crate) use trigger_camera::trigger_waypoint_coord;
 pub(crate) use trigger_camera::trigger_waypoint_location;
 pub(crate) use trigger_chrono::chrono_warp_coord;
+pub(crate) use trigger_explosion::trigger_explosion_at_cell;
+pub(crate) use trigger_explosion::trigger_explosion_at_waypoint;
 pub(crate) use voxel_anim_effects::trigger_play_voxel_anim_at_waypoint;
 pub(crate) use voxel_anim_effects::voxel_type_damage;
 pub(crate) use voxel_anim_effects::write_voxel_type_damage;
@@ -853,6 +866,7 @@ pub(crate) use world_commands::order_actor_admits;
 #[cfg(test)]
 pub(crate) use world_commands::order_object_token_admits;
 pub(crate) use world_commands::resolve_event_token;
+pub(crate) use world_commands::techno_select;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use world_hash::owned_object_counts;
 pub(crate) use world_orders::announce_building_capture;
@@ -1058,11 +1072,12 @@ pub struct Simulation {
     /// gameplay state; saves occur at frame boundaries.
     #[serde(skip)]
     mission_spawned_entities: Forked<bool>,
-    /// An ice run's Recalc_Ice changed land this frame; the frame tail
-    /// rebuilds the zones once (`ice`, docs/ts-ice.md). Derived frame
-    /// output, like `mission_spawned_entities`.
+    /// What the frame's end owes navigation: an ice run's Recalc_Ice changed
+    /// land (`ice`, docs/ts-ice.md), a damage commit destroyed a structure or
+    /// changed a bridge. The frame tail rebuilds or publishes once. Derived
+    /// frame output, like `mission_spawned_entities`.
     #[serde(skip)]
-    ice_zones_stale: Forked<bool>,
+    navigation_requests: Forked<NavigationRequests>,
     /// The shared ownership chokepoint's report, drained into the tick's
     /// `ownership_changed`, including changes outside the live object pass.
     /// Not saved or hashed.

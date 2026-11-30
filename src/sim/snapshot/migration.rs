@@ -106,6 +106,10 @@ const NPATCH_SETTING_AND_SHARED_WARP_OUT: u32 = 0xC347_5E7D;
 // converted unit has none recorded, so the game finds its circle at the last
 // Unlimbo/PerCell cell (+55C), where gamemd's adds leave it.
 const HOUSE_PRODUCTION_AND_SENSOR_CENTERS: u32 = 0x990D_EC1E;
+// The next writer stores VERA's No Harvester Auto-Attack room option
+// (`GameOptions::no_harvester_auto_attack`). Older worlds had no such option:
+// they convert with it off, as they played when saved.
+const NO_HARVESTER_AUTO_ATTACK: u32 = 0xD9EF_86C1;
 
 /// The rules digest a converted save carries: the loader takes the rules the
 /// game has instead of proving the digest the old writer computed, whose
@@ -139,7 +143,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == HOUSE_PRODUCTION_AND_SENSOR_CENTERS
+        && snapshot_layout() == NO_HARVESTER_AUTO_ATTACK
 }
 
 fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -189,6 +193,8 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
     const LIVE_RULES: (&str, &[&str]) = ("ProductionState", &["live_rules"]);
     const GRANTS: (&str, &[&str]) = ("ModuleTriggers", &["production_grants"]);
     const SENSOR_CENTERS: (&str, &[&str]) = ("FogState", &["unit_sensor_centers"]);
+    // Added after the sensor cells: VERA's No Harvester Auto-Attack.
+    const HARVESTER_OPTION: (&str, &[&str]) = ("GameOptions", &["no_harvester_auto_attack"]);
     let absent_fields: &'static [_] = match source {
         V0_3_8_AND_0_3_9 | V0_4_0 => &[
             WARP_OUT,
@@ -222,6 +228,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             LIVE_RULES,
             GRANTS,
             SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         ALPHA_SHAPE_LISTENER => &[
             WARP_OUT,
@@ -254,6 +261,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             LIVE_RULES,
             GRANTS,
             SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         ALTERNATE_THEATER_ART => &[
             WARP_OUT,
@@ -285,6 +293,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             LIVE_RULES,
             GRANTS,
             SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         BRIDGE_DECK_AND_FLY_SPIN => &[
             WARP_OUT,
@@ -313,6 +322,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             LIVE_RULES,
             GRANTS,
             SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         HOUSE_DEGRADES => &[
             WARP_OUT,
@@ -340,6 +350,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             LIVE_RULES,
             GRANTS,
             SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         TS_ICE => &[
             WARP_OUT,
@@ -364,6 +375,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             LIVE_RULES,
             GRANTS,
             SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         TERRAIN_DENT => &[
             WARP_OUT,
@@ -387,6 +399,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             LIVE_RULES,
             GRANTS,
             SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         TS_LIMPETS => &[
             WARP_OUT,
@@ -408,6 +421,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             LIVE_RULES,
             GRANTS,
             SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         TS_ANIM_SOUNDS => &[
             WARP_OUT,
@@ -428,6 +442,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             LIVE_RULES,
             GRANTS,
             SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         KRATOS_FLH => &[
             WARP_OUT,
@@ -446,6 +461,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             LIVE_RULES,
             GRANTS,
             SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         TS_WEBS => &[
             WARP_OUT,
@@ -460,6 +476,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             LIVE_RULES,
             GRANTS,
             SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         WASM_MODULES => &[
             WARP_OUT,
@@ -475,6 +492,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             LIVE_RULES,
             GRANTS,
             SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         ART_IMAGE_SWAP => &[
             WARP_OUT,
@@ -488,6 +506,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             LIVE_RULES,
             GRANTS,
             SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         MODULES_AND_IMAGE_SWAP => &[
             WARP_OUT,
@@ -502,6 +521,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             LIVE_RULES,
             GRANTS,
             SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         CONTROL_POINTS => &[
             WARP_OUT,
@@ -515,6 +535,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             LIVE_RULES,
             GRANTS,
             SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         NPATCH_INPUTS => &[
             WARP_OUT,
@@ -529,6 +550,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             LIVE_RULES,
             GRANTS,
             SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         MODULES_SWAP_AND_NPATCH => &[
             WARP_OUT,
@@ -543,6 +565,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             LIVE_RULES,
             GRANTS,
             SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         CONTROL_POINTS_SWAP_AND_NPATCH => &[
             WARP_OUT,
@@ -555,6 +578,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             LIVE_RULES,
             GRANTS,
             SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         CLIENT_MESSAGES => &[
             WARP_OUT,
@@ -566,6 +590,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             LIVE_RULES,
             GRANTS,
             SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         HELD_ANIMS => &[
             WARP_OUT,
@@ -577,6 +602,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             LIVE_RULES,
             GRANTS,
             SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         HELD_DOORS => &[
             WARP_OUT,
@@ -588,6 +614,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             LIVE_RULES,
             GRANTS,
             SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         HELD_IMAGES => &[
             WARP_OUT,
@@ -598,6 +625,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             LIVE_RULES,
             GRANTS,
             SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         DRIVER_POLICY => &[
             WARP_OUT,
@@ -607,6 +635,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             LIVE_RULES,
             GRANTS,
             SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         SHARED_WARP_OUT => &[
             NPATCH_SETTING_FIELD,
@@ -615,6 +644,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             LIVE_RULES,
             GRANTS,
             SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
         NPATCH_SETTING => &[
             WARP_OUT,
@@ -627,8 +657,16 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
             LIVE_RULES,
             GRANTS,
             SENSOR_CENTERS,
+            HARVESTER_OPTION,
         ],
-        NPATCH_SETTING_AND_SHARED_WARP_OUT => &[HOUSE_CONTROLS, LIVE_RULES, GRANTS, SENSOR_CENTERS],
+        NPATCH_SETTING_AND_SHARED_WARP_OUT => &[
+            HOUSE_CONTROLS,
+            LIVE_RULES,
+            GRANTS,
+            SENSOR_CENTERS,
+            HARVESTER_OPTION,
+        ],
+        HOUSE_PRODUCTION_AND_SENSOR_CENTERS => &[HARVESTER_OPTION],
         _ => return None,
     };
     Some(save_codec::PreviousLayout {
@@ -644,8 +682,7 @@ fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
 /// only its stock Arctic setting and latch. Keep both exactly as saved.
 pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-        || target != HOUSE_PRODUCTION_AND_SENSOR_CENTERS
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != NO_HARVESTER_AUTO_ATTACK
     {
         return Err(MigrationError::UnsupportedTarget(target));
     }
@@ -768,7 +805,7 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), HOUSE_PRODUCTION_AND_SENSOR_CENTERS);
+        assert_eq!(snapshot_layout(), NO_HARVESTER_AUTO_ATTACK);
     }
 
     #[test]
@@ -804,7 +841,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != HOUSE_PRODUCTION_AND_SENSOR_CENTERS
+            || snapshot_layout() != NO_HARVESTER_AUTO_ATTACK
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;

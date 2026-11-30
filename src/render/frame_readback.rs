@@ -42,6 +42,9 @@ pub struct PendingTextureReadback {
     height: u32,
     tight_bytes_per_row: u32,
     padded_bytes_per_row: u32,
+    /// The texture was RGBA, whose bytes are swapped to the BGRA the callers
+    /// read (Android's surface is RGBA, the desktop's BGRA).
+    swizzle_rgba: bool,
 }
 
 impl PendingTextureReadback {
@@ -57,12 +60,13 @@ impl PendingTextureReadback {
         width: u32,
         height: u32,
     ) -> Result<Self, FrameReadbackError> {
-        if !matches!(
-            format,
-            wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
-        ) {
-            return Err(FrameReadbackError::UnsupportedFormat(format));
-        }
+        let swizzle_rgba = match format {
+            wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb => false,
+            // Android configures the surface as RGBA; its red and blue bytes
+            // are swapped below so every caller keeps reading BGRA.
+            wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Rgba8UnormSrgb => true,
+            other => return Err(FrameReadbackError::UnsupportedFormat(other)),
+        };
         Self::encode_rect(
             device,
             encoder,
@@ -70,6 +74,7 @@ impl PendingTextureReadback {
             [0, 0],
             [width, height],
             BGRA8_BYTES_PER_PIXEL,
+            swizzle_rgba,
         )
     }
 
@@ -85,7 +90,7 @@ impl PendingTextureReadback {
         if texture.format().block_copy_size(None) != Some(1) {
             return Err(FrameReadbackError::UnsupportedFormat(texture.format()));
         }
-        Self::encode_rect(device, encoder, texture, origin, size, 1)
+        Self::encode_rect(device, encoder, texture, origin, size, 1, false)
     }
 
     fn encode_rect(
@@ -95,6 +100,7 @@ impl PendingTextureReadback {
         origin: [u32; 2],
         [width, height]: [u32; 2],
         bytes_per_texel: u32,
+        swizzle_rgba: bool,
     ) -> Result<Self, FrameReadbackError> {
         if width == 0 || height == 0 {
             return Err(FrameReadbackError::EmptyExtent { width, height });
@@ -148,6 +154,7 @@ impl PendingTextureReadback {
             height,
             tight_bytes_per_row,
             padded_bytes_per_row,
+            swizzle_rgba,
         })
     }
 
@@ -178,7 +185,7 @@ impl PendingTextureReadback {
             rx.recv()??;
 
             let mapped = slice.get_mapped_range()?;
-            let tight = strip_row_padding(
+            let mut tight = strip_row_padding(
                 &mapped,
                 self.width,
                 self.height,
@@ -187,6 +194,11 @@ impl PendingTextureReadback {
             )?;
             drop(mapped);
             self.buffer.unmap();
+            if self.swizzle_rgba {
+                for texel in tight.chunks_exact_mut(4) {
+                    texel.swap(0, 2);
+                }
+            }
             Ok(tight)
         }
     }

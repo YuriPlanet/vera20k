@@ -433,7 +433,7 @@ impl Simulation {
                             z: first.z,
                         },
                     ));
-                    effects.flush_sound(self, rules);
+                    effects.flush_sound(|| self.client_world(), rules);
                 }
                 // Ares DiskLaserClass_Update_Anim (1004CFF0, hook 0x4A76ED):
                 // with DiskLaserAnimEnabled, the warhead's damage animation
@@ -522,7 +522,7 @@ impl Simulation {
                             z: first.z,
                         },
                     ));
-                    effects.flush_sound(self, rules);
+                    effects.flush_sound(|| self.client_world(), rules);
                 }
                 let duration = 8 - shot.step;
                 construct(

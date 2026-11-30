@@ -218,10 +218,8 @@ impl WindowPass<'_> {
     /// `rect` cut to the window; `None` when nothing of it is left.
     fn cut(&self, rect: ScissorRect) -> Option<[u32; 4]> {
         let (width, height) = self.window;
-        let x = rect.x.min(width);
-        let y = rect.y.min(height);
-        let (w, h) = (rect.w.min(width - x), rect.h.min(height - y));
-        (w > 0 && h > 0).then_some([x, y, w, h])
+        let rect = rect.within(width, height)?;
+        Some([rect.x, rect.y, rect.w, rect.h])
     }
 
     fn draw_group(

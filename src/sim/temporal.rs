@@ -129,11 +129,13 @@ use crate::sim::anim_class::AnimWorldCoord;
 use crate::sim::anim_class::anim_owner_coords;
 use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::combat::building_death_announcement;
+use crate::sim::combat::gattling::gattling_update;
 use crate::sim::combat::in_range::assign_target_fire_teardown;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::module_target_before;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::native_identity::NativeUniqueIdCursor;
@@ -149,16 +151,21 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::superweapon::AresChronoWarps;
+use crate::sim::superweapon::SuperWeapons;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::cost_of;
 use crate::sim::world::dispatch_unit_lost_events;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::notify_house_under_attack;
 use crate::sim::world::object_deselect;
+use crate::sim::world::submit_under_attack_warning;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
 /// `SumChainDamage @ 0x0071AB10` recurses while the depth is at most this
@@ -544,7 +551,24 @@ impl Simulation {
                 if let Some(link) = self.substrate.temporal_link_mut(attacker) {
                     link.warp_remaining = warp;
                 }
-                self.temporal_warp_start_notice(target, rules, effects);
+                temporal_warp_start_notice(
+                    &self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.sound_events,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    &self.super_weapons,
+                    target,
+                    rules,
+                    effects,
+                );
+                // Its House Tag walk runs before the warp goes on.
+                self.apply_call_follow_ups(rules, effects);
             }
             Some(head) => {
                 // 0x0071B0D1..0x0071B0E4: insert right after the head.
@@ -577,7 +601,21 @@ impl Simulation {
             .and_then(|entity| self.object_type(entity.type_ref(), rules))
             .is_some_and(|object| object.is_gattling)
         {
-            self.gattling_update(target, rules, 1, effects);
+            gattling_update(
+                &mut self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.sound_events,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                &self.super_weapons,
+                target,
+                rules,
+                1,
+                effects,
+            );
         }
         // 0x0071B110..0x0071B13A: a building marks its House's power, then
         // forces its independent online latch off and freezes its slot anims
@@ -608,67 +646,103 @@ impl Simulation {
             );
         }
     }
+}
 
-    /// The first attacker's notice (`0x0071AFBC..0x0071B0CF`): a harvester
-    /// raises the ore-miner alert (`CreateRadarEvent(4)` and the EVA, both
-    /// gated on the player's own house, which the app applies); a building
-    /// that is not `Insignificant=` and not a 1x1 undeployer (`vtable+0x80`,
-    /// `0x00465D40`, as on the damage path) notifies its house it is under
-    /// attack (`0x0071B0CA`), whose call ends by raising event 6 on that
-    /// House's Tags ([`Self::raise_house_attacked_tags`]).
-    fn temporal_warp_start_notice(
-        &mut self,
-        target: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(entity) = self.substrate.entities.get(target) else {
-            return;
-        };
-        let Some(object) = self.object_type(entity.type_ref(), rules) else {
-            return;
-        };
-        let notify_house = match entity.category() {
-            EntityCategory::Unit if object.harvester => false,
-            EntityCategory::Structure
-                if !object.insignificant && !object.is_1x1_with_undeploy() =>
-            {
-                // HouseNotify owns the deployed-miner subtype.
-                true
-            }
-            _ => return,
-        };
-        // The radar cell is the victim's GetCoords (vt+0x48): a building's
-        // foundation centre (`0x00447AC0`; NotifyUnderAttack `0x004F94AE`,
-        // `0x004F950E`, `0x004F956A`).
-        let Some((rx, ry, _, _)) = crate::sim::combat::resolve_target_coords(
-            &crate::sim::combat::TargetKind::Entity(target),
-            &self.substrate.entities,
-            &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
-        ) else {
-            return;
-        };
-        let event = crate::sim::combat::UnderAttackEvent {
-            rx,
-            ry,
-            owner: entity.owner(),
-            victim_type: entity.type_ref(),
-            own_alert: true,
-            line: if notify_house {
-                crate::sim::combat::UnderAttackLine::House { allies: true }
-            } else {
-                crate::sim::combat::UnderAttackLine::OreMiner
-            },
-        };
-        if notify_house {
-            self.notify_house_under_attack(event, rules, effects);
-            return;
+/// The first attacker's notice (`0x0071AFBC..0x0071B0CF`): a harvester
+/// raises the ore-miner alert (`CreateRadarEvent(4)` and the EVA, both
+/// gated on the player's own house, which the app applies); a building
+/// that is not `Insignificant=` and not a 1x1 undeployer (`vtable+0x80`,
+/// `0x00465D40`, as on the damage path) notifies its house it is under
+/// attack (`0x0071B0CA`), whose call ends by raising event 6 on that
+/// House's Tags, left for the caller
+/// ([`Self::notify_house_under_attack`]).
+fn temporal_warp_start_notice(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    super_weapons: &SuperWeapons,
+    target: u64,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) {
+    let Some(entity) = entities.get(target) else {
+        return;
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    let notify_house = match entity.category() {
+        EntityCategory::Unit if object.harvester => false,
+        EntityCategory::Structure if !object.insignificant && !object.is_1x1_with_undeploy() => {
+            // HouseNotify owns the deployed-miner subtype.
+            true
         }
-        // Temporal71B04C/71B05F's harvester branch calls radar/EVA directly, with
-        // no House Tags, and also completes before returning to the warp.
-        self.submit_under_attack_warning(event, rules, effects);
+        _ => return,
+    };
+    // The radar cell is the victim's GetCoords (vt+0x48): a building's
+    // foundation centre (`0x00447AC0`; NotifyUnderAttack `0x004F94AE`,
+    // `0x004F950E`, `0x004F956A`).
+    let Some((rx, ry, _, _)) = crate::sim::combat::resolve_target_coords(
+        &crate::sim::combat::TargetKind::Entity(target),
+        entities,
+        terrain_objects,
+        terrain,
+    ) else {
+        return;
+    };
+    let event = crate::sim::combat::UnderAttackEvent {
+        rx,
+        ry,
+        owner: entity.owner(),
+        victim_type: entity.type_ref(),
+        own_alert: true,
+        line: if notify_house {
+            crate::sim::combat::UnderAttackLine::House { allies: true }
+        } else {
+            crate::sim::combat::UnderAttackLine::OreMiner
+        },
+    };
+    if notify_house {
+        notify_house_under_attack(
+            entities,
+            call_follow_ups,
+            interner,
+            session,
+            fog,
+            alliances,
+            sounds,
+            houses,
+            terrain,
+            super_weapons,
+            event,
+            rules,
+            effects,
+        );
+        return;
     }
+    // Temporal71B04C/71B05F's harvester branch calls radar/EVA directly, with
+    // no House Tags, and also completes before returning to the warp.
+    submit_under_attack_warning(
+        entities,
+        interner,
+        session,
+        fog,
+        alliances,
+        &mut *sounds,
+        houses,
+        terrain,
+        super_weapons,
+        event,
+        rules,
+        effects,
+    );
 }
 
 /// `TemporalClass::CanWarpTarget @ 0x0071AE50`: a `Warpable=` type, not
@@ -908,9 +982,19 @@ impl Simulation {
             // `0x0071A90E` retest jumps to the common tail, which clears and
             // idles again (`0x0071AAE7..0x0071AB02`).
             self.substrate.temporal_clear_fields(head);
-            self.temporal_owner_idle(head, rules, effects);
+            temporal_owner_idle(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                head,
+            );
+            self.apply_call_follow_ups(rules, effects);
             self.substrate.temporal_clear_fields(head);
-            self.temporal_owner_idle(head, rules, effects);
+            temporal_owner_idle(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                head,
+            );
+            self.apply_call_follow_ups(rules, effects);
             return;
         };
         // 0x0071A8BD..0x0071A909: WarpAway at the target's Location. Ares
@@ -1043,7 +1127,7 @@ impl Simulation {
                 target,
                 rules,
             );
-            self.apply_locomotor_follow_ups(rules, effects);
+            self.apply_call_follow_ups(rules, effects);
         }
         // 0x0071AA90: the erased object's own bunker link (`+0x2E4`) names a
         // building — `BuildingClass::ClearBunker @ 0x00459470`, ahead of
@@ -1077,9 +1161,19 @@ impl Simulation {
             && weapon.ares_abductor.temporal
             && self.ares_conduct_abduction(head, target, weapon, rules, registry, effects)
         {
-            self.temporal_owner_idle(head, rules, effects);
+            temporal_owner_idle(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                head,
+            );
+            self.apply_call_follow_ups(rules, effects);
             self.substrate.temporal_clear_fields(head);
-            self.temporal_owner_idle(head, rules, effects);
+            temporal_owner_idle(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                head,
+            );
+            self.apply_call_follow_ups(rules, effects);
             return;
         }
         if category == EntityCategory::Structure {
@@ -1144,9 +1238,19 @@ impl Simulation {
         }
         // 0x0071AAD5..0x0071AB02: idle, clear, idle again (the UnInit's
         // pointer expiry already cleared the link and idled once).
-        self.temporal_owner_idle(head, rules, effects);
+        temporal_owner_idle(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            head,
+        );
+        self.apply_call_follow_ups(rules, effects);
         self.substrate.temporal_clear_fields(head);
-        self.temporal_owner_idle(head, rules, effects);
+        temporal_owner_idle(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            head,
+        );
+        self.apply_call_follow_ups(rules, effects);
     }
 }
 
@@ -1288,34 +1392,25 @@ fn temporal_veterancy(
     }
 }
 
-impl Simulation {
-    /// `Enter_Idle_Mode(0, 1)` (vtable `+0x484`) on an attacker. Every stock
-    /// Temporal firer is a Foot; a building or aircraft firer has no VERA
-    /// idle selector.
-    fn temporal_owner_idle(
-        &mut self,
-        attacker: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        #[cfg(any(test, feature = "test-support"))]
-        IDLE_TRACE.with(|trace| trace.borrow_mut().push(attacker));
-        if self.substrate.entities.get(attacker).is_some_and(|entity| {
-            matches!(
-                entity.category(),
-                EntityCategory::Unit | EntityCategory::Infantry
-            )
-        }) {
-            crate::sim::world::enter_idle_mode(
-                self,
-                attacker,
-                rules,
-                Some(rules.overlay_registry()),
-                effects,
-            );
-        }
+/// `Enter_Idle_Mode(0, 1)` (vtable `+0x484`) on an attacker. Every stock
+/// Temporal firer is a Foot; a building or aircraft firer has no VERA
+/// idle selector. Left for the caller
+/// ([`crate::sim::world::CallFollowUp::Idle`]), which makes it right after
+/// this returns.
+fn temporal_owner_idle(entities: &EntityStore, call_follow_ups: &mut CallFollowUps, attacker: u64) {
+    #[cfg(any(test, feature = "test-support"))]
+    IDLE_TRACE.with(|trace| trace.borrow_mut().push(attacker));
+    if entities.get(attacker).is_some_and(|entity| {
+        matches!(
+            entity.category(),
+            EntityCategory::Unit | EntityCategory::Infantry
+        )
+    }) {
+        call_follow_ups.idle(attacker);
     }
+}
 
+impl Simulation {
     /// The `if (+0x274 && +0x274->Target) LetGo()` every release site
     /// shares: retargeting, idle mode (`0x00709A43..0x00709A54`), the cell
     /// entry tail (`0x006F50A3..0x006F50B4`) and CaptureManager's
@@ -1437,7 +1532,12 @@ impl Simulation {
             self.temporal_clear_linked_list(prev, rules, effects);
         }
         self.substrate.temporal_clear_fields(attacker);
-        self.temporal_owner_idle(attacker, rules, effects);
+        temporal_owner_idle(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            attacker,
+        );
+        self.apply_call_follow_ups(rules, effects);
     }
 
     /// `0x0071AD40`, the house blow-up's release of the chain warping one of
@@ -1510,7 +1610,12 @@ impl Simulation {
             );
         } else if target == Some(expired) {
             self.substrate.temporal_clear_fields(listener);
-            self.temporal_owner_idle(listener, rules, effects);
+            temporal_owner_idle(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                listener,
+            );
+            self.apply_call_follow_ups(rules, effects);
         }
     }
 
