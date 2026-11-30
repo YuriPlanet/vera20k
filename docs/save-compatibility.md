@@ -92,8 +92,17 @@ clear it while a Chrono Legionnaire is still erasing the object. Earlier
 layouts, including `0xD5A96CCA`, recover the state those games used from the
 stored erase head, Teleport departure flag and Ares building chronoshift flag.
 Its saves convert with no NPatch launch setting, which reads as Auto. The
-merged current writer's layout `0xC3475E7D` stores that setting beside the
-warp-out flag; a current save preserves which effect last wrote the flag.
+merged writer's layout `0xC3475E7D`, which v0.4.3 released, stores that
+setting beside the warp-out flag; a later save preserves which effect last
+wrote the flag.
+
+The current writer's layout `0x990DEC1E` adds what Wasm modules set on a
+house's production (RFC 0001 0.3.0): each house's `IgnorePrerequisites` and
+`InstantProduction`, the rules a module changed during the match, and the
+types a `ProductionAllowed` answer let past the gates. v0.4.3 and older saves
+convert with all three empty, since no module had set them. It also stores the
+cell each unit's `SensorsSight=` circle sits at. Converted units have none, so
+the game looks for each circle at the unit's last Unlimbo or PerCell cell.
 
 Run the menu and compatibility tests with this command.
 
