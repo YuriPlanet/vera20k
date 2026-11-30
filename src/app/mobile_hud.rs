@@ -1,8 +1,8 @@
-//! The browser's touch HUD (experiment, `web::mobile_hud`): what the page
+//! The browser's touch HUD (experiment, `web::mobile_hud`): what the page's
 //! overlay shows, and its buttons applied through the input owners the
 //! sidebar, the command bar and the keys already use.
 //!
-//! While the overlay is mounted the match uses [`layout`]: the sidebar floats
+//! While the page has it on (`set_touch_hud`) the match uses [`layout`]: the sidebar floats
 //! on the left with only its radar, there is no command bar, and the
 //! battlefield takes the whole screen. The overlay draws the money, power,
 //! superweapons, build lists, selection, teams and orders itself.
@@ -146,9 +146,9 @@ pub(crate) fn tick(state: &mut AppState) {
     let snapshot = if in_game {
         snapshot(state)
     } else {
-        json!({ "inGame": false })
+        json!({ "v": crate::web::mobile_hud::PROTOCOL, "inGame": false })
     };
-    crate::web::mobile_hud::publish(&snapshot.to_string());
+    crate::web::mobile_hud::publish(snapshot.to_string());
 }
 
 fn apply(state: &mut AppState, command: Command) {
@@ -370,6 +370,7 @@ fn snapshot(state: &mut AppState) -> Value {
     let csf = state.process_assets.csf.as_ref();
 
     let mut out = json!({
+        "v": crate::web::mobile_hud::PROTOCOL,
         "inGame": true,
         "boxSelect": input.touch_box_select,
         "attackMove": input.queued_order_mode == crate::app::types::OrderMode::AttackMove,

@@ -373,3 +373,34 @@ visible if storage failed. A hosting website may instead return to its own
 lobby once storage completes. Reloading closes the mounted retail files. Browser audio
 pumping pauses on engine exit; stopping winit alone would leave WebAudio alive.
 Desktop startup, scores, process exit codes and result-file writes are unchanged.
+
+## Touch HUD (experiment)
+
+A page can draw its own touch interface over the canvas on a phone or tablet,
+in place of the sidebar and the command bar. The engine offers three calls:
+
+- `set_touch_hud(on)` before `start_spawn`/`start_game`: the match plays with
+  only the radar, floating at the top left, over a full-screen battlefield and
+  without the command bar. A lone finger's drag pans the camera, unless the
+  select box is switched on or the drag starts on the radar.
+- `touch_hud_state()`: what the overlay shows, a JSON string refreshed about
+  every 150 ms; empty while the HUD is off. Every object has `v` (1) and
+  `inGame`. In a match it also has `credits`, `power` (`out`, `drain`, `low`),
+  `observer`, `tabs` (four `{active, disabled}`: Building, Defense, Infantry,
+  Vehicle), `items` (every buildable entry of all four strips: `tab`, `id`,
+  `name`, `cost`, `progress` 0 to 1, `ready`, `hold`, `building`, `queued`,
+  `enabled`, `limit`, `armed`), `supers` (`section`, `name`, `ready`,
+  `progress`, `online`, `armed`, `enabled`), `selection` (`id`, `name`,
+  `count` per type), `groups` (the sizes of teams 1 to 5), `boxSelect`,
+  `attackMove`, `forceFire`, `repair`, `sell`, and `radar` (the radar's map
+  picture as `[x, y, w, h]` fractions of the canvas).
+- `touch_hud_command(json)`: one press. `c` names it: `tab` (`tab` 0 to 3),
+  `cameo` (`id`, optional `right` for hold/cancel and `shift` for five),
+  `super` (`section`), `order` (`order`: `attackMove`, `forceFire`, `guard`,
+  `deploy`, `scatter` or `stop`), `combat`, `group` (`n`, optional `assign`),
+  `selectType` (`id`), `deselect`, `boxSelect` (`on`), `base`, `event`,
+  `menu`, `diplomacy`, `chat`, `repair`, `sell` and `scroll` (`up`). Each goes
+  through the input the sidebar, the command bar or its key uses.
+
+A page checks that the three calls exist and that `v` is one it knows before
+it shows its overlay.

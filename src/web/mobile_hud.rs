@@ -1,70 +1,67 @@
-//! The browser's touch HUD (experiment): a page overlay that stands in for
-//! the sidebar and the command bar on a phone or tablet.
+//! The browser's touch HUD (experiment): the interface a page draws over the
+//! game canvas in place of the sidebar and the command bar on a phone or
+//! tablet. The page owns the overlay and decides when to use it; the engine
+//! only offers three calls (docs/wasm.md "Touch HUD"):
 //!
-//! `mobile_hud.js` builds the overlay over the canvas when the page has a
-//! coarse pointer (or `?hud=1`). The overlay sends each button press here as
-//! a JSON line ([`take_command`]); the app applies it through the same input
-//! owners the sidebar, the command bar and the hotkeys use
-//! (`app::mobile_hud`), and publishes what the overlay shows
-//! ([`publish`]). The overlay never reaches the simulation itself.
+//! - [`set_touch_hud`] before a launch switches the match to the touch
+//!   layout and gestures (`app::mobile_hud`);
+//! - [`touch_hud_state`] returns what the overlay shows, as JSON;
+//! - [`touch_hud_command`] queues one press, as JSON, which the app applies
+//!   through the same input owners the sidebar, the command bar and the keys
+//!   use. The overlay never reaches the simulation itself.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
 
 use wasm_bindgen::prelude::*;
 
-#[wasm_bindgen(module = "/src/web/mobile_hud.js")]
-extern "C" {
-    #[wasm_bindgen(js_name = mobileHudWanted)]
-    fn mobile_hud_wanted() -> bool;
-    #[wasm_bindgen(js_name = mountMobileHud)]
-    fn mount_mobile_hud(canvas: &web_sys::HtmlCanvasElement, send: &js_sys::Function);
-    #[wasm_bindgen(js_name = updateMobileHud)]
-    fn update_mobile_hud(state: &str);
-    #[wasm_bindgen(js_name = unmountMobileHud)]
-    fn unmount_mobile_hud();
-}
+/// The JSON's `v`: raised when a field or a command changes meaning.
+pub(crate) const PROTOCOL: u32 = 1;
 
 #[derive(Default)]
 struct Bridge {
     active: bool,
     commands: VecDeque<String>,
-    /// Keeps the overlay's send callback alive while it is mounted.
-    send: Option<Closure<dyn FnMut(String)>>,
+    state: String,
 }
 
 thread_local! {
     static BRIDGE: RefCell<Bridge> = RefCell::new(Bridge::default());
 }
 
-/// Mount the overlay over `canvas` when the page wants it. Runs once per
-/// launch, before the first frame, so the match layout already knows.
-pub(crate) fn mount(canvas: &web_sys::HtmlCanvasElement) {
-    if !mobile_hud_wanted() {
-        return;
-    }
-    let send = Closure::<dyn FnMut(String)>::new(|line: String| {
-        BRIDGE.with(|bridge| bridge.borrow_mut().commands.push_back(line));
-        super::wake();
-    });
-    mount_mobile_hud(canvas, send.as_ref().unchecked_ref());
+/// Play the next launches with the page's touch HUD: the radar alone over a
+/// full-screen battlefield, no command bar, and a lone finger's drag panning
+/// the camera. Call it before `start_spawn`/`start_game`.
+#[wasm_bindgen]
+pub fn set_touch_hud(on: bool) {
     BRIDGE.with(|bridge| {
         let mut bridge = bridge.borrow_mut();
-        bridge.active = true;
-        bridge.send = Some(send);
+        bridge.active = on;
+        bridge.commands.clear();
+        bridge.state.clear();
     });
-    log::info!("Touch HUD mounted");
 }
 
-pub(crate) fn unmount() {
-    let was = BRIDGE.with(|bridge| {
+/// What the overlay shows, as JSON (`{"v":1,"inGame":false}` outside a
+/// match). Empty while the touch HUD is off.
+#[wasm_bindgen]
+pub fn touch_hud_state() -> String {
+    BRIDGE.with(|bridge| bridge.borrow().state.clone())
+}
+
+/// One overlay press, as JSON (`{"c":"order","order":"guard"}`). Ignored
+/// while the touch HUD is off or no match runs.
+#[wasm_bindgen]
+pub fn touch_hud_command(json: String) {
+    let queued = BRIDGE.with(|bridge| {
         let mut bridge = bridge.borrow_mut();
-        let was = bridge.active;
-        *bridge = Bridge::default();
-        was
+        if bridge.active {
+            bridge.commands.push_back(json);
+        }
+        bridge.active
     });
-    if was {
-        unmount_mobile_hud();
+    if queued {
+        super::wake();
     }
 }
 
@@ -78,9 +75,12 @@ pub(crate) fn take_command() -> Option<String> {
     BRIDGE.with(|bridge| bridge.borrow_mut().commands.pop_front())
 }
 
-/// Hand the overlay what it shows.
-pub(crate) fn publish(state: &str) {
-    if active() {
-        update_mobile_hud(state);
-    }
+/// Keep what [`touch_hud_state`] returns.
+pub(crate) fn publish(state: String) {
+    BRIDGE.with(|bridge| {
+        let mut bridge = bridge.borrow_mut();
+        if bridge.active {
+            bridge.state = state;
+        }
+    });
 }
