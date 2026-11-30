@@ -1267,12 +1267,12 @@ fn reinforcement_busy_exit_deletes_the_member_without_breaking_the_existing_cont
     assert_eq!(review, None);
     assert_eq!(sim.entities().len(), before);
     assert_eq!(
-        sim.entities().get(building).unwrap().seldom.radio_contacts,
-        producer_contacts
+        *sim.entities().get(building).unwrap().seldom.radio_contacts,
+        *producer_contacts
     );
     assert_eq!(
-        sim.entities().get(contact).unwrap().seldom.radio_contacts,
-        member_contacts
+        *sim.entities().get(contact).unwrap().seldom.radio_contacts,
+        *member_contacts
     );
 }
 
