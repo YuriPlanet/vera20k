@@ -61,6 +61,7 @@ use crate::sim::world::world_commands::local_grant_source;
 use crate::sim::world::world_commands::planning_command_actor_allowed;
 use crate::sim::world::world_commands::resolve_command_grant_source;
 use crate::sim::world::world_commands::resolve_event_token;
+use crate::sim::world::world_commands::techno_select;
 use crate::sim::world::world_commands::techno_select_admits;
 use crate::sim::world::world_orders::control_projection;
 use crate::sim::world::world_orders::house_is_human_player;
@@ -2109,7 +2110,20 @@ impl Simulation {
                 .get(member)
                 .is_some_and(|entity| entity.seldom.selection.is_selected());
             if !selected {
-                self.techno_select(member, context.reborrow());
+                techno_select(
+                    &mut self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.interner,
+                    &self.session,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_outputs,
+                    &self.houses,
+                    member,
+                    context.reborrow(),
+                );
+                // Its Tag event and the rest of its Select, inside the guard.
+                self.apply_call_follow_ups(context.rules(), context.effects());
             }
         }
         self.planning.select_expanding = false;

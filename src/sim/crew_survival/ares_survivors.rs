@@ -17,6 +17,7 @@ use crate::sim::passenger::{DepartureRoute, depart_cargo_head};
 use crate::sim::world::entity_object_type;
 use crate::sim::world::foot_can_enter;
 use crate::sim::world::owner_is_human;
+use crate::sim::world::techno_select;
 use crate::sim::world::{FrameEffects, SimSoundEvent, UninitContext};
 use crate::util::fixed_math::SimFixed;
 
@@ -207,7 +208,19 @@ impl Simulation {
             entity.seldom.building_entry.clear_occupy_seeks();
         }
         if selected {
-            self.techno_select(id, UninitContext::new(rules).with_effects(effects));
+            techno_select(
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_outputs,
+                &self.houses,
+                id,
+                UninitContext::new(rules).with_effects(effects),
+            );
+            self.apply_call_follow_ups(rules, effects);
         }
         true
     }

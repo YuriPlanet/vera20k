@@ -103,10 +103,14 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
+use crate::sim::trigger_runtime::TagNote;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::DamageNote;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
+use crate::sim::world::gated::ReceiverFixture;
 use crate::sim::world::{FrameAdvanceError, FrameEffects, Simulation, UninitContext};
 
 /// Shared per-building C4 / PostMortem detonation timer.
@@ -416,80 +420,89 @@ impl Simulation {
         self.scatter_from_building(id, building, rules, registry, effects)?;
         Ok(PLANTED)
     }
+}
 
-    /// Ares' Saboteur arm of `InfantryClass::Per_Cell_Process`
-    /// (`InfantryClass_UpdatePosition_Saboteur @ 100260D0`, hook
-    /// `0x00519FF8`), for a `Saboteur=` infantryman entering a building it
-    /// may blow up (`InfiltrateAction::Sabotage`):
-    /// - When the building is Iron Curtained, being warped out or being sold
-    ///   (vt+0x160, vt+0x1D4, vt+0x184), the infantryman stops (`0x004DF0D0`)
-    ///   and uncloaks (vt+0x45C(0)).
-    /// - Otherwise, unless it already holds a charge (`+0x6DF`), the charge
-    ///   is planted: the infantryman becomes C4AppliedBy (`+0x540`), the
-    ///   building flashes for half of [`RuleSet::c4_delay_frames`] (integer
-    ///   halving, vt+0x148) and its C4Timer starts for the whole, then its
-    ///   Tag hears event 1 with the infantryman as actor. Answers true:
-    ///   the caller consumes the infantryman (`0x0051A010`).
-    ///
-    /// Answering false, it has rearmed ([`Self::rearm_c4_planter`]) and the
-    /// caller turns it away (`0x0051A03E`). RNG: the rearm's GetROF draw;
-    /// timers: the fuse and the rearm.
-    pub(crate) fn infantry_per_cell_sabotage(
-        &mut self,
-        id: u64,
-        building: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        let frame = self.session.binary_frame();
-        let Some(target) = self.substrate.entities.get(building) else {
-            return false;
-        };
-        let refused = crate::sim::superweapon::invulnerability::is_invulnerable(
-            target.invulnerability.as_ref(),
-            frame,
-        ) || target.is_warped_out()
-            || target.mission.effective().known() == Some(MissionType::Selling);
-        if refused {
-            if let Some(infantry) = self.substrate.entities.get_mut(id) {
-                infantry.navigation.stop_moving();
-            }
-            crate::sim::combat::world_fire::start_uncloaking_to_fire(
-                &mut self.substrate,
-                &self.interner,
-                &self.session,
-                &self.receiver_fixture,
-                &mut self.sound_events,
-                rules,
-                id,
-            );
-        } else if target.building.pending_c4_detonation.pending().is_none() {
-            let fuse = rules.c4_delay_frames();
-            self.substrate.flash_building(building, fuse / 2, frame);
-            if let Some(target) = self.substrate.entities.get_mut(building) {
-                let note = target.note_names();
-                target
-                    .building
-                    .pending_c4_detonation
-                    .plant(frame as i32, fuse, id, note);
-            }
-            let context = UninitContext::new(rules).with_effects(effects);
-            self.dispatch_object_tag_event(building, 1, Some(id), None, context);
-            return true;
+/// Ares' Saboteur arm of `InfantryClass::Per_Cell_Process`
+/// (`InfantryClass_UpdatePosition_Saboteur @ 100260D0`, hook
+/// `0x00519FF8`), for a `Saboteur=` infantryman entering a building it
+/// may blow up (`InfiltrateAction::Sabotage`):
+/// - When the building is Iron Curtained, being warped out or being sold
+///   (vt+0x160, vt+0x1D4, vt+0x184), the infantryman stops (`0x004DF0D0`)
+///   and uncloaks (vt+0x45C(0)).
+/// - Otherwise, unless it already holds a charge (`+0x6DF`), the charge
+///   is planted: the infantryman becomes C4AppliedBy (`+0x540`), the
+///   building flashes for half of [`RuleSet::c4_delay_frames`] (integer
+///   halving, vt+0x148) and its C4Timer starts for the whole, then its
+///   Tag hears event 1 with the infantryman as actor, left for the
+///   caller to raise right after this returns. Answers true: the caller
+///   consumes the infantryman (`0x0051A010`).
+///
+/// Answering false, it has rearmed ([`Self::rearm_c4_planter`]) and the
+/// caller turns it away (`0x0051A03E`). RNG: the rearm's GetROF draw;
+/// timers: the fuse and the rearm.
+pub(crate) fn infantry_per_cell_sabotage(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    receiver_fixture: &ReceiverFixture,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &Houses,
+    id: u64,
+    building: u64,
+    rules: &RuleSet,
+) -> bool {
+    let frame = session.binary_frame();
+    let Some(target) = substrate.entities.get(building) else {
+        return false;
+    };
+    let refused = crate::sim::superweapon::invulnerability::is_invulnerable(
+        target.invulnerability.as_ref(),
+        frame,
+    ) || target.is_warped_out()
+        || target.mission.effective().known() == Some(MissionType::Selling);
+    if refused {
+        if let Some(infantry) = substrate.entities.get_mut(id) {
+            infantry.navigation.stop_moving();
         }
-        Self::rearm_c4_planter(
-            &self.interner,
-            &self.session,
-            &mut self.scenario_rng,
-            &mut self.substrate,
-            &self.houses,
-            id,
-            building,
+        crate::sim::combat::world_fire::start_uncloaking_to_fire(
+            &mut *substrate,
+            interner,
+            session,
+            receiver_fixture,
+            &mut *sounds,
             rules,
+            id,
         );
-        false
+    } else if target.building.pending_c4_detonation.pending().is_none() {
+        let fuse = rules.c4_delay_frames();
+        substrate.flash_building(building, fuse / 2, frame);
+        if let Some(target) = substrate.entities.get_mut(building) {
+            let note = target.note_names();
+            target
+                .building
+                .pending_c4_detonation
+                .plant(frame as i32, fuse, id, note);
+        }
+        substrate
+            .call_follow_ups
+            .tag(TagNote::object(building, 1, Some(id), None));
+        return true;
     }
+    Simulation::rearm_c4_planter(
+        interner,
+        session,
+        &mut *rng,
+        &mut *substrate,
+        houses,
+        id,
+        building,
+        rules,
+    );
+    false
+}
 
+impl Simulation {
     /// The C4 cell arm (`0x0051A667..0x0051A7F2`): when the cell at the
     /// infantryman's own coordinate (`Map[GetCoords]`, `0x00565730`) is its
     /// NavCom, in order:

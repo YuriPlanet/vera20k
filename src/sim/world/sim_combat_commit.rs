@@ -41,6 +41,7 @@ use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::particles::spawn::maintain_damage_smoke_after_receive;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::vision::FogState;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::client_world;
 use crate::sim::world::damage_consequences::commit_work_pending;
 use crate::sim::world::sim_house_ownership::owner_is_human;
@@ -1232,32 +1233,46 @@ impl Simulation {
         )
         .commit(self, rules, frame_effects)
     }
+}
 
-    /// HouseClass::NotifyUnderAttack4F93E0 submits its radar/EVA/Voc before
-    /// the dynamic House Tag walk4F95D4. Callbacks may change alliances or
-    /// client admission state, so both selection and delivery precede them.
-    pub(crate) fn notify_house_under_attack(
-        &mut self,
-        event: crate::sim::combat::UnderAttackEvent,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        submit_under_attack_warning(
-            &self.substrate.entities,
-            &self.interner,
-            &self.session,
-            &self.fog,
-            &self.house_alliances,
-            &mut self.sound_events,
-            &self.houses,
-            self.resolved_terrain.as_ref(),
-            &self.super_weapons,
-            event,
-            rules,
-            effects,
-        );
-        self.raise_house_attacked_tags(event.owner, rules, Some(rules.overlay_registry()), effects);
-    }
+/// HouseClass::NotifyUnderAttack4F93E0 submits its radar/EVA/Voc before
+/// the dynamic House Tag walk4F95D4. Callbacks may change alliances or
+/// client admission state, so both selection and delivery precede them.
+/// The walk ends the call: left for the world caller
+/// ([`crate::sim::trigger_runtime::TagNote::HouseAttacked`]), which raises
+/// it right after this returns.
+pub(crate) fn notify_house_under_attack(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut crate::sim::world::FrameChannel<crate::sim::world::SimSoundEvent>,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    super_weapons: &SuperWeapons,
+    event: crate::sim::combat::UnderAttackEvent,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) {
+    submit_under_attack_warning(
+        entities,
+        interner,
+        session,
+        fog,
+        alliances,
+        &mut *sounds,
+        houses,
+        terrain,
+        super_weapons,
+        event,
+        rules,
+        effects,
+    );
+    call_follow_ups.tag(crate::sim::trigger_runtime::TagNote::HouseAttacked(
+        event.owner,
+    ));
 }
 
 /// Unit73851D/738530 and Temporal71B04C/71B05F submit radar/EVA before

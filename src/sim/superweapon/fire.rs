@@ -589,13 +589,12 @@ fn click_fire(
                     cell,
                 );
                 super::raise_ares_activation_events(
-                    sim,
-                    rules,
+                    &mut sim.substrate.call_follow_ups,
                     owner,
                     sw_type_id,
                     cell,
-                    frame_effects,
                 );
+                sim.apply_call_follow_ups(rules, frame_effects);
             }
         }
         return called_launch;
@@ -705,7 +704,13 @@ fn click_fire(
             cell,
         );
         // Activate10032020 raises its trigger events once Launch returned.
-        super::raise_ares_activation_events(sim, rules, owner, sw_type_id, cell, frame_effects);
+        super::raise_ares_activation_events(
+            &mut sim.substrate.call_follow_ups,
+            owner,
+            sw_type_id,
+            cell,
+        );
+        sim.apply_call_follow_ups(rules, frame_effects);
     }
     // `0x006CBBDE..0x006CBC34`: a type that is neither pairs no anim.
     let one_time = super_instance(&mut sim.super_weapons, owner, sw_type_id)

@@ -348,12 +348,14 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::world::house_by_country_index;
 pub(crate) use actions::talk_bubble_set_object_and_frame;
+pub(crate) use ares::raise_ares_super_event;
 #[cfg(test)]
 use definitions::event_classification;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use dispatch::cell_trigger_tag_for_test;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use dispatch::clear_tag_dispatch_trace_for_test;
+pub(crate) use dispatch::dispatch_airborne_cell_tag_event;
 pub(crate) use dispatch::global_variables;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use dispatch::tag_dispatch_trace_for_test;
@@ -816,8 +818,8 @@ impl TriggerRuntime {
 /// Caller-owned parameters to native Tag6E53A0 / Register7264C0. `actor`
 /// supplies Entered's actual House; `source` is the live source Techno passed
 /// by Object5F5390, not a copied damage-source House.
-#[derive(Clone, Copy, Default)]
-struct TagEventInput {
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub(crate) struct TagEventInput {
     kind: i32,
     actor: Option<u64>,
     source: Option<u64>,
@@ -825,6 +827,60 @@ struct TagEventInput {
     force: bool,
     /// A non-Techno object Ares passes in the Techno source slot.
     ares_source: Option<AresEventSource>,
+}
+
+/// A Tag raise a callee makes as its last act, which the world caller makes
+/// right after the call returns ([`crate::sim::world::CallFollowUp::Tag`]).
+/// gamemd raises it before the call returns, so nothing runs between; the
+/// raise then runs as a direct one: Register, Spring and the actions, nested
+/// in it as they are natively ([`Simulation::raise_tag_note`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TagNote {
+    /// Tag6E53A0 on the object's attached Tag, then the modules' raise
+    /// ([`Simulation::dispatch_object_tag_event`]).
+    Object { subject: u64, input: TagEventInput },
+    /// Tag6E53A0 on the Tag the callee found: a cell's.
+    Live { tag: usize, input: TagEventInput },
+    /// NotifyUnderAttack's House Tag walk
+    /// ([`Simulation::raise_house_attacked_tags`]).
+    HouseAttacked(crate::sim::intern::InternedId),
+    /// Ares' RaiseOwnerTagEvent on the owner's House Tags, then the modules'
+    /// ([`Simulation::raise_ares_super_event`]).
+    AresSuper {
+        owner: crate::sim::intern::InternedId,
+        kind: i32,
+        source: AresEventSource,
+    },
+}
+
+impl TagNote {
+    /// `kind` on `subject`'s attached Tag, with the actor and source
+    /// [`Simulation::dispatch_object_tag_event`] takes.
+    pub(crate) fn object(subject: u64, kind: i32, actor: Option<u64>, source: Option<u64>) -> Self {
+        Self::Object {
+            subject,
+            input: TagEventInput {
+                kind,
+                actor,
+                source,
+                ..Default::default()
+            },
+        }
+    }
+
+    /// An Ares event on `subject`'s attached Tag whose source is not a
+    /// Techno ([`Simulation::dispatch_object_ares_event`]).
+    pub(crate) fn ares(subject: u64, kind: i32, source: Option<AresEventSource>) -> Self {
+        Self::Object {
+            subject,
+            input: TagEventInput {
+                kind,
+                actor: Some(subject),
+                ares_source: source,
+                ..Default::default()
+            },
+        }
+    }
 }
 
 /// What Ares 3.0 passes as RaiseEvent's `TechnoClass*` source when it is not

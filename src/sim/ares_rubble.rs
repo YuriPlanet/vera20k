@@ -29,6 +29,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::world::house_kind;
 use crate::sim::world::native_cell_content;
+use crate::sim::world::techno_select;
 use crate::sim::world::{
     ConcealOutcome, FrameEffects, PlacementEvidence, Simulation, UninitContext,
 };
@@ -274,7 +275,19 @@ impl Simulation {
             );
             if exit == crate::sim::ai_base_building::BuildingExit::Placed {
                 if selected {
-                    self.techno_select(foot, context.reborrow());
+                    techno_select(
+                        &mut self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &self.interner,
+                        &self.session,
+                        &self.fog,
+                        &self.house_alliances,
+                        &mut self.lifecycle_outputs,
+                        &self.houses,
+                        foot,
+                        context.reborrow(),
+                    );
+                    self.apply_call_follow_ups(context.rules(), context.effects());
                 }
             } else {
                 self.uninit_with_context(foot, context.reborrow());
@@ -332,7 +345,19 @@ impl Simulation {
             context.effects(),
         );
         if selected {
-            self.techno_select(engineer_id, context);
+            techno_select(
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_outputs,
+                &self.houses,
+                engineer_id,
+                context.reborrow(),
+            );
+            self.apply_call_follow_ups(context.rules(), context.effects());
         }
         true
     }

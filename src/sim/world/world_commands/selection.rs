@@ -8,8 +8,10 @@ use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::vision::FogState;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::selection_voice::selection_voice_request;
 use crate::sim::world::world_orders::control_projection;
 use crate::sim::world::world_orders::local_techno_controllable;
@@ -318,9 +320,23 @@ impl Simulation {
     pub(crate) fn try_select_object(
         &mut self,
         stable_id: u64,
-        context: super::super::UninitContext<'_>,
+        mut context: super::super::UninitContext<'_>,
     ) -> bool {
-        self.object_select(stable_id, false, context)
+        let selected = object_select(
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.interner,
+            &self.session,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_outputs,
+            &self.houses,
+            stable_id,
+            false,
+            context.reborrow(),
+        );
+        self.apply_call_follow_ups(context.rules(), context.effects());
+        selected
     }
 
     /// `TechnoClass::Select @ 0x006FBFA0`'s gate (`0x006FBFA3..0x006FBFC3`):
@@ -414,150 +430,221 @@ pub(crate) fn object_deselect(
     }
 }
 
-impl Simulation {
-    /// `ObjectClass::Select @ 0x005F4520` and the Selected tag event that
-    /// `TechnoClass::Select` raises after it (`0x006FBFD0..0x006FBFE4`). A
-    /// Select the game makes itself (`logic`) first runs Unselect_All
-    /// (`0x0048DC90`: Deselect `0x005F44A0` of every selected object, each
-    /// releasing Follow, [`LifecycleOutput::FollowReleased`]) when
-    /// [`Self::select_unselects_all`] says so, then reports its insertion
-    /// into the current-objects vector ([`LifecycleOutput::ObjectSelected`]),
-    /// before the tag event can Select anything else. An input Select arrives
-    /// as a snapshot its owner already resolved.
-    ///
-    /// The simulation keeps selected bytes, not the vector's order, so this
-    /// reads the first selected object in store order as `[0]`. Every
-    /// Select keeps a selection all the player's or a single other object,
-    /// so any member answers as `[0]` would; they differ only if a selected
-    /// object changed owner and stayed selected.
-    ///
-    /// VERA-only: a network game (LAN or online) raises no Selected event.
-    /// Selection is client-local: no EventClass event carries it (the input
-    /// Select is frame ingress, never sent), and the game's own Selects
-    /// follow the local selected byte (crew, parasite and planning
-    /// reselects). Native raises event 33 here with no session test, and
-    /// `TagClass::RaiseEvent @ 0x006E53A0`, `TriggerClass::RegisterEvent @
-    /// 0x007264C0` and `TEventClass::HasOccurred @ 0x0071E940` (event 33
-    /// needs only the raised kind and a clear map-editor byte) add none, so
-    /// in a native network game only the selecting client springs the
-    /// trigger. `0x006FBFE2` is the program's only immediate push of 33.
-    /// Residual: trigger, a tag with event 33 on an object in a network game;
-    /// effect, its trigger never springs online, where native springs it on
-    /// the selecting client alone (a desync unless its actions are local
-    /// text or sound); frequency, rare, a map authoring Selected-by-player
-    /// triggers for multiplayer; downstream risk, only that trigger's actions.
-    ///
-    /// [`LifecycleOutput::ObjectSelected`]: super::LifecycleOutput::ObjectSelected
-    /// [`LifecycleOutput::FollowReleased`]: super::LifecycleOutput::FollowReleased
-    fn object_select(
-        &mut self,
-        stable_id: u64,
-        logic: bool,
-        context: super::super::UninitContext<'_>,
-    ) -> bool {
-        if !can_select_object(
-            &self.substrate.entities,
-            &self.interner,
-            &self.session,
-            &self.fog,
-            &self.house_alliances,
-            &self.houses,
-            stable_id,
-            context.rules(),
-        ) || self
-            .substrate
-            .entities
-            .get(stable_id)
-            .is_some_and(|e| e.seldom.selection.is_selected())
-        {
-            return false;
-        }
-        if logic {
-            let first = self
-                .substrate
-                .entities
-                .values()
-                .find(|entity| entity.seldom.selection.is_selected())
-                .map(|entity| entity.stable_id());
-            if first.is_some_and(|first| {
-                select_unselects_all(
-                    &self.substrate.entities,
-                    &self.session,
-                    &self.houses,
-                    first,
-                    stable_id,
-                )
-            }) {
-                // Deselect writes only the visited object and the output
-                // channel, so the store is walked in place, in id order.
-                let outputs = &mut self.lifecycle_outputs;
-                self.substrate.entities.for_each_entry_mut(
-                    |_| true,
-                    |entry| deselect_entity(entry.into_mut(), outputs),
-                );
-            }
-        }
-        let Some(entity) = self.substrate.entities.get_mut(stable_id) else {
-            return false;
-        };
-        entity.seldom.selection.select();
-        if logic {
-            self.lifecycle_outputs
-                .emit(super::super::LifecycleOutput::ObjectSelected { stable_id });
-        }
-        // Selection has already changed when the synchronous Tag actions run.
-        // They may change ownership, remove the Tag, or retire the object.
-        if !self.session.execution_topology().is_lockstep() {
-            self.dispatch_object_tag_event(stable_id, 33, Some(stable_id), None, context);
-        }
-        true
+/// `ObjectClass::Select @ 0x005F4520` and the Selected tag event that
+/// `TechnoClass::Select` raises after it (`0x006FBFD0..0x006FBFE4`). A
+/// Select the game makes itself (`logic`) first runs Unselect_All
+/// (`0x0048DC90`: Deselect `0x005F44A0` of every selected object, each
+/// releasing Follow, [`LifecycleOutput::FollowReleased`]) when
+/// [`Self::select_unselects_all`] says so, then reports its insertion
+/// into the current-objects vector ([`LifecycleOutput::ObjectSelected`]),
+/// before the tag event can Select anything else. An input Select arrives
+/// as a snapshot its owner already resolved.
+///
+/// The simulation keeps selected bytes, not the vector's order, so this
+/// reads the first selected object in store order as `[0]`. Every
+/// Select keeps a selection all the player's or a single other object,
+/// so any member answers as `[0]` would; they differ only if a selected
+/// object changed owner and stayed selected.
+///
+/// VERA-only: a network game (LAN or online) raises no Selected event.
+/// Selection is client-local: no EventClass event carries it (the input
+/// Select is frame ingress, never sent), and the game's own Selects
+/// follow the local selected byte (crew, parasite and planning
+/// reselects). Native raises event 33 here with no session test, and
+/// `TagClass::RaiseEvent @ 0x006E53A0`, `TriggerClass::RegisterEvent @
+/// 0x007264C0` and `TEventClass::HasOccurred @ 0x0071E940` (event 33
+/// needs only the raised kind and a clear map-editor byte) add none, so
+/// in a native network game only the selecting client springs the
+/// trigger. `0x006FBFE2` is the program's only immediate push of 33.
+/// Residual: trigger, a tag with event 33 on an object in a network game;
+/// effect, its trigger never springs online, where native springs it on
+/// the selecting client alone (a desync unless its actions are local
+/// text or sound); frequency, rare, a map authoring Selected-by-player
+/// triggers for multiplayer; downstream risk, only that trigger's actions.
+///
+/// [`LifecycleOutput::ObjectSelected`]: super::LifecycleOutput::ObjectSelected
+/// [`LifecycleOutput::FollowReleased`]: super::LifecycleOutput::FollowReleased
+fn object_select(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_outputs: &mut crate::sim::world::FrameChannel<
+        crate::sim::world::lifecycle::LifecycleOutput,
+    >,
+    houses: &Houses,
+    stable_id: u64,
+    logic: bool,
+    context: super::super::UninitContext<'_>,
+) -> bool {
+    if !can_select_object(
+        &*entities,
+        interner,
+        session,
+        fog,
+        alliances,
+        houses,
+        stable_id,
+        context.rules(),
+    ) || entities
+        .get(stable_id)
+        .is_some_and(|e| e.seldom.selection.is_selected())
+    {
+        return false;
     }
+    if logic {
+        let first = entities
+            .values()
+            .find(|entity| entity.seldom.selection.is_selected())
+            .map(|entity| entity.stable_id());
+        if first.is_some_and(|first| {
+            select_unselects_all(&*entities, session, houses, first, stable_id)
+        }) {
+            // Deselect writes only the visited object and the output
+            // channel, so the store is walked in place, in id order.
+            let outputs = &mut *lifecycle_outputs;
+            entities
+                .for_each_entry_mut(|_| true, |entry| deselect_entity(entry.into_mut(), outputs));
+        }
+    }
+    let Some(entity) = entities.get_mut(stable_id) else {
+        return false;
+    };
+    entity.seldom.selection.select();
+    if logic {
+        lifecycle_outputs.emit(super::super::LifecycleOutput::ObjectSelected { stable_id });
+    }
+    // Selection has already changed when the synchronous Tag actions run.
+    // They may change ownership, remove the Tag, or retire the object.
+    // The raise ends the Select: left for the world caller.
+    if !session.execution_topology().is_lockstep() {
+        call_follow_ups.tag(crate::sim::trigger_runtime::TagNote::object(
+            stable_id,
+            33,
+            Some(stable_id),
+            None,
+        ));
+    }
+    true
+}
 
+impl Simulation {
     /// `TechnoClass::Select @ 0x006FBFA0` (vt+0x14C) for a logic caller: an
     /// object [`Self::techno_select_admits`] refuses is not selected; then
-    /// ObjectClass::Select and the tag event ([`Self::object_select`]);
-    /// then, for a human player's
+    /// ObjectClass::Select and the tag event ([`Self::object_select`]),
+    /// left for the world caller with the rest of the Select after it
+    /// ([`crate::sim::world::CallFollowUp::SelectTail`]), which reads what the
+    /// event's actions changed: so the caller applies both right after this
+    /// returns. The rest is, for a human player's
     /// or passive house's object while the selection-voice latch
-    /// `0x00822CF2` is set (`0x006FBFF4..0x006FC018`), VoiceSelect (vt+0x360)
+    /// `0x00822CF2` is set (`0x006FBFE9..0x006FC018`), VoiceSelect (vt+0x360)
     /// through [`Self::selection_voice_request`]; last, the planning-node add
     /// (`0x006FC020`, [`Self::planning_select_tail_node`]), which in the local
     /// player's Planning Mode Selects this object's tail-node partners
     /// through this same function. A passenger or parasite keeps its path
     /// through Limbo, so a reselected escapee or released parasite pulls in
     /// its node's partners.
+    #[cfg(test)]
     pub(crate) fn techno_select(
         &mut self,
         stable_id: u64,
-        mut context: super::super::UninitContext<'_>,
+        context: super::super::UninitContext<'_>,
     ) -> bool {
-        if !techno_select_admits(
-            &self.substrate.entities,
-            &self.session,
-            &self.houses,
-            stable_id,
-        ) || !self.object_select(stable_id, true, context.reborrow())
-        {
-            return false;
-        }
-        let rules = context.rules();
-        if let Some(sound_id) = selection_voice_request(
-            &self.substrate.entities,
+        techno_select(
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
             &self.interner,
             &self.session,
-            &mut self.main_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_outputs,
             &self.houses,
-            rules,
             stable_id,
-            context.effects().selection_voice_enabled(),
-        ) {
-            let sound_id = rules.sound_name(sound_id);
-            self.sound_events.emit(SimSoundEvent::UnitVoiceRequested {
-                owner: stable_id,
-                sound_id,
-            });
-        }
-        self.planning_select_tail_node(stable_id, context);
-        true
+            context,
+        )
+    }
+}
+
+/// `TechnoClass::Select @ 0x006FBFA0` (vt+0x14C) for a logic caller: an
+/// object [`Self::techno_select_admits`] refuses is not selected; then
+/// ObjectClass::Select and the tag event ([`Self::object_select`]),
+/// left for the world caller with the rest of the Select after it
+/// ([`crate::sim::world::CallFollowUp::SelectTail`]), which reads what the
+/// event's actions changed: so the caller applies both right after this
+/// returns. The rest is, for a human player's
+/// or passive house's object while the selection-voice latch
+/// `0x00822CF2` is set (`0x006FBFE9..0x006FC018`), VoiceSelect (vt+0x360)
+/// through [`Self::selection_voice_request`]; last, the planning-node add
+/// (`0x006FC020`, [`Self::planning_select_tail_node`]), which in the local
+/// player's Planning Mode Selects this object's tail-node partners
+/// through this same function. A passenger or parasite keeps its path
+/// through Limbo, so a reselected escapee or released parasite pulls in
+/// its node's partners.
+pub(crate) fn techno_select(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_outputs: &mut crate::sim::world::FrameChannel<
+        crate::sim::world::lifecycle::LifecycleOutput,
+    >,
+    houses: &Houses,
+    stable_id: u64,
+    context: super::super::UninitContext<'_>,
+) -> bool {
+    if !techno_select_admits(&*entities, session, houses, stable_id)
+        || !object_select(
+            entities,
+            call_follow_ups,
+            interner,
+            session,
+            fog,
+            alliances,
+            lifecycle_outputs,
+            houses,
+            stable_id,
+            true,
+            context,
+        )
+    {
+        return false;
+    }
+    call_follow_ups.push(crate::sim::world::CallFollowUp::SelectTail { id: stable_id });
+    true
+}
+
+/// VoiceSelect after a Select's Tag event (`0x006FBFE9..0x006FC018`),
+/// through [`selection_voice_request`] with the frame's voice latch.
+pub(crate) fn techno_select_voice(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    main_rng: &mut SimRng,
+    sounds: &mut crate::sim::world::FrameChannel<SimSoundEvent>,
+    houses: &Houses,
+    stable_id: u64,
+    rules: &RuleSet,
+    effects: &mut crate::sim::world::FrameEffects<'_>,
+) {
+    if let Some(sound_id) = selection_voice_request(
+        entities,
+        interner,
+        session,
+        &mut *main_rng,
+        houses,
+        rules,
+        stable_id,
+        effects.selection_voice_enabled(),
+    ) {
+        let sound_id = rules.sound_name(sound_id);
+        sounds.emit(SimSoundEvent::UnitVoiceRequested {
+            owner: stable_id,
+            sound_id,
+        });
     }
 }
 
