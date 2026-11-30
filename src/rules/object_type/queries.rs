@@ -297,6 +297,10 @@ impl ObjectType {
         self.cloak_power.sensor_array_warn()
     }
 
+    pub(crate) fn bind_sensor_warning(&mut self, enabled: bool) {
+        self.cloak_power.bind_sensor_warning(enabled);
+    }
+
     /// The cloak (`false`) or decloak (`true`) sound override, `None` when
     /// unset. Hooks70380A/70375B use it before their Rules fallbacks.
     pub(crate) fn cloak_sound_override(&self, decloak: bool) -> Option<Option<&str>> {

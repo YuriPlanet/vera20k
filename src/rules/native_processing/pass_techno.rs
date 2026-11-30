@@ -421,6 +421,8 @@ impl RulesPassProcessor {
                     let member = &mut self.family_mut(family)[index];
                     member.turret_rot_override =
                         raw.read_ares_nullable_int("TurretROT", member.turret_rot_override);
+                } else {
+                    self.family_mut(family)[index].cloak_power.read_sensor_warning(&raw);
                 }
                 let member = &mut self.family_mut(family)[index];
                 crate::rules::ares_switch::not_ares_read(|| {

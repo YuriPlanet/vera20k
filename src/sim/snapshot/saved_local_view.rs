@@ -33,6 +33,9 @@ pub struct SavedPowerBar {
 pub struct SavedRadarEvents {
     pub events: Vec<SavedRadarEvent>,
     pub last_advanced_frame: Option<u64>,
+    /// P1 10022540 / 10022E80 save the independent local detection cooldowns.
+    #[serde(default)]
+    pub sensor_speech_timers: [crate::sim::timer::CdTimer; 2],
 }
 
 /// Animation scalars retain their binary32 bits without moving presentation

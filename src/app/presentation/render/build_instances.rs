@@ -1068,6 +1068,7 @@ pub(super) fn update_minimap(state: &mut AppState, local_owner: &Option<String>)
                         .unwrap_or(&presentation.house_color_map),
                     view.session().tick(),
                     view.session().binary_frame(),
+                    view.session().game_options(),
                     local_owner
                         .as_deref()
                         .and_then(|owner| view.interner().get(owner)),
@@ -1091,6 +1092,9 @@ pub(super) fn update_minimap(state: &mut AppState, local_owner: &Option<String>)
         match transaction {
             Ok(_) => {}
             Err(never) => match never {},
+        }
+        for voice in minimap.take_sensor_speech() {
+            crate::app::input::dispatch::push_local_eva(state, voice);
         }
     }
 }

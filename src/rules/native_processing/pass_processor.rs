@@ -331,6 +331,9 @@ impl RulesPassProcessor {
             let _builtin = crate::rules::ares_switch::not_ares_reads();
             self.ares_global_controls.building.read_tunnel_types(pass);
             self.ares_global_controls.read_silos_needed_message(pass);
+            if let Some(section) = pass.section("AudioVisual") {
+                self.ares_global_controls.cloak_power.read_speak_delays(section);
+            }
         }
         self.ares_global_controls.read_chrono_infantry_crush(pass);
         // The same 1002AB60 reads the tiberium globals after CanMakeStuffUp;

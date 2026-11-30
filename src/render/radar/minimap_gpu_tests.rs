@@ -266,6 +266,7 @@ fn present(
                     &colors,
                     view.session().tick(),
                     view.session().binary_frame(),
+                    view.session().game_options(),
                     view.session().current_house(),
                     view.fog(),
                     view.house_alliances(),
