@@ -122,7 +122,7 @@ use crate::sim::world::{ConcealOutcome, FrameEffects, SimSoundEvent, Simulation,
 /// head, so every native consumer — transport unload, paradrop, sell eject —
 /// releases the LAST boarded passenger first.
 ///
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PassengerCargo {
     /// Stable IDs in CargoClass head order (last boarded first).
     passengers: Vec<u64>,
@@ -148,7 +148,7 @@ pub struct PassengerCargo {
     carrier_relation: CarrierRelation,
 }
 
-#[derive(Debug, Default, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum CarrierRelation {
     #[default]
     Outside,
@@ -372,7 +372,7 @@ impl PassengerCargo {
 /// BuildingClass's independent append-order Occupants vector (+684/+688/+694)
 /// and signed DWORD firing cursor (+69C). BuildingCtor43B8DC..43B907 creates
 /// this empty state independently of CanBeOccupied/MaxNumberOccupants/Cargo.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct BuildingOccupants {
     ids: Vec<u64>,
     fire_index: i32,
@@ -731,7 +731,7 @@ impl Simulation {
 /// hull it rides in inside that hold. This module owns all of it: other
 /// modules read it through these methods and change it through its boarding,
 /// unload and teardown methods.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PassengerRole {
     role: Role,
     #[serde(default)]
@@ -741,10 +741,18 @@ pub struct PassengerRole {
     transporter: Option<u64>,
 }
 
+impl crate::util::sparse::SparseDefault for PassengerRole {
+    fn sparse_default() -> &'static Self {
+        static DEFAULT: std::sync::LazyLock<PassengerRole> =
+            std::sync::LazyLock::new(PassengerRole::default);
+        &DEFAULT
+    }
+}
+
 /// The stored shape of a [`PassengerRole`]. A transport keeps its own cargo
 /// while riding in another hull; other entities keep the Inside
 /// representation.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 enum Role {
     /// Entity has no passenger/transport role. Most entities are this.
     #[default]
@@ -2277,6 +2285,28 @@ mod tests {
     use crate::rules::ruleset::RuleSet;
 
     use crate::sim::world::RevealOutcome;
+
+    #[test]
+    fn sparse_passenger_role_avoids_default_storage_and_roundtrips() {
+        let mut role = crate::util::sparse::Sparse::<PassengerRole>::default();
+        assert!(!role.is_stored());
+        assert_eq!(
+            crate::util::save_codec::serialize(&role).unwrap(),
+            crate::util::save_codec::serialize(&PassengerRole::default()).unwrap()
+        );
+        *role = PassengerRole::inside_for_test(7, true);
+        assert!(role.is_stored());
+        let bytes = crate::util::save_codec::serialize(&role).unwrap();
+        let loaded: crate::util::sparse::Sparse<PassengerRole> =
+            crate::util::save_codec::deserialize(&bytes).unwrap();
+        assert_eq!(*loaded, *role);
+        assert_eq!(loaded.inside_transport(), Some((7, true)));
+        assert_eq!(
+            crate::util::save_codec::layout::describe::<crate::util::sparse::Sparse<PassengerRole>>()
+                .unwrap(),
+            crate::util::save_codec::layout::describe::<PassengerRole>().unwrap()
+        );
+    }
 
     /// Replays the original CargoTotalSize execution controls. Size is added
     /// to the signed accumulator in passenger-list order and FTOL's low dword

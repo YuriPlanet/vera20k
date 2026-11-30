@@ -483,7 +483,7 @@ pub struct GameEntity {
     /// The passenger relation and cargo hold (`TechnoClass+0x114` CargoClass,
     /// `+0x11C` Transporter, `+0x82` InOpenToppedTransport), a
     /// [`PassengerRole`] that `sim::passenger` owns.
-    passenger_role: PassengerRole,
+    passenger_role: Sparse<PassengerRole>,
     /// Both ends of the tank-bunker reciprocal link, a [`BunkerLinks`] that
     /// `docking::bunker_link` owns.
     ///
@@ -523,7 +523,7 @@ pub struct GameEntity {
     pub(crate) produce_cash: crate::sim::credit_income::ProduceCash,
     /// The Floating Disc drain link pair ([`credit_income`](crate::sim::credit_income)).
     #[serde(default)]
-    pub drain: crate::sim::credit_income::Drain,
+    pub drain: Sparse<crate::sim::credit_income::Drain>,
     /// The parasite fields: the ParasiteClass a dog or drone owns, the eater
     /// attached to a victim, paralysis ([`parasite`](crate::sim::combat::parasite)).
     #[serde(default)]
@@ -2133,7 +2133,7 @@ impl GameEntity {
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_passenger_role_for_test(&mut self, role: PassengerRole) {
         let _ = self.note_names();
-        self.passenger_role = role;
+        *self.passenger_role = role;
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -2582,7 +2582,7 @@ impl GameEntity {
             move_sound: crate::sim::world::MoveSoundState::default(),
             crash: crate::sim::world::CrashLatch::default(),
             sinking: crate::sim::world::SinkingState::default(),
-            passenger_role: PassengerRole::default(),
+            passenger_role: Sparse::default(),
             bunker: Default::default(),
             door: crate::sim::door::DoorClass::at_frame(construction_frame),
             behind_anim: None,
@@ -2596,7 +2596,7 @@ impl GameEntity {
             passive_scan: crate::sim::world::PassiveScan::new(construction_frame),
             mission_leaf: MissionLeafState::constructed(category, construction_frame as i32),
             produce_cash: crate::sim::credit_income::ProduceCash::new(construction_frame),
-            drain: Default::default(),
+            drain: Sparse::default(),
             parasite: crate::sim::combat::parasite::FootParasite::new(construction_frame),
             cached_spatial_threat: Default::default(),
             turret_anim_frame: Default::default(),

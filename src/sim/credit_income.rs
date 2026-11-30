@@ -107,7 +107,7 @@ fn ares_cash_timer_mut(
 }
 
 /// The Floating Disc drain link pair, `TechnoClass+0x1CC`/`+0x1D0`.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Drain {
     /// `TechnoClass+0x1CC DrainTarget`: the building this object is draining
     /// (Floating Disc). Set by `Fire_At`'s `DrainWeapon` arm
@@ -125,6 +125,13 @@ pub struct Drain {
     /// the link. Persisted (v422); not hashed, since the anim and its owner
     /// are hashed with the anims.
     anim: Option<crate::sim::anim_class::AnimId>,
+}
+
+impl crate::util::sparse::SparseDefault for Drain {
+    fn sparse_default() -> &'static Self {
+        static DEFAULT: std::sync::LazyLock<Drain> = std::sync::LazyLock::new(Drain::default);
+        &DEFAULT
+    }
 }
 
 impl Drain {
@@ -1050,7 +1057,7 @@ pub(crate) fn clear_drain_links_on_expiry(
         } //7020FB /70791D
     }
     if let Some(entity) = substrate.entities.get_mut(expired_id) {
-        entity.drain = Drain::default();
+        entity.drain = Default::default();
     }
 }
 
@@ -1277,6 +1284,30 @@ mod tests {
     use crate::sim::combat::TargetKind;
     use crate::sim::command::{Command, CommandEnvelope};
     use crate::sim::house_state::HouseState;
+
+    #[test]
+    fn sparse_drain_avoids_default_storage_and_roundtrips() {
+        let mut drain = crate::util::sparse::Sparse::<Drain>::default();
+        assert!(!drain.is_stored());
+        assert_eq!(
+            crate::util::save_codec::serialize(&drain).unwrap(),
+            crate::util::save_codec::serialize(&Drain::default()).unwrap()
+        );
+        drain.set_target_for_test(Some(7));
+        drain.set_draining_me_for_test(Some(8));
+        assert!(drain.is_stored());
+        let bytes = crate::util::save_codec::serialize(&drain).unwrap();
+        let loaded: crate::util::sparse::Sparse<Drain> =
+            crate::util::save_codec::deserialize(&bytes).unwrap();
+        assert_eq!(*loaded, *drain);
+        assert_eq!(loaded.target(), Some(7));
+        assert_eq!(loaded.draining_me(), Some(8));
+        assert_eq!(
+            crate::util::save_codec::layout::describe::<crate::util::sparse::Sparse<Drain>>()
+                .unwrap(),
+            crate::util::save_codec::layout::describe::<Drain>().unwrap()
+        );
+    }
 
     /// Retail shape: `GAPOWR` is `Drainable=yes` only; the refineries carry
     /// both `ResourceDestination=yes` and `Drainable=yes` (rulesmd.ini
