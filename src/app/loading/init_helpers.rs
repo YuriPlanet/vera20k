@@ -371,9 +371,64 @@ pub(crate) fn bind_rules_art_metadata(
     // This load's art problems, shown once its match has loaded
     // (`input::messages::post_art_problems`), start here.
     crate::rules::art_problems::begin();
-    rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(fixed_art));
+    let mut art = crate::rules::art_data::ArtRegistry::from_ini(fixed_art);
+    adopt_game_folder_pictures(&mut art, assets, theater_ext, theater_name);
+    rules.install_art_data(art);
     let (populated, fallback) = rules.populate_anim_frame_dims(assets, theater_ext, theater_name);
     log::info!("Anim frame dims: {populated} populated, {fallback} fallback (defaults to 30x30)");
+}
+
+/// The largest game-folder art INI [`adopt_game_folder_pictures`] reads.
+const GAME_FOLDER_ART_MAX: usize = 64 << 20;
+
+/// VERA (docs/picture-model-art.md, "Pictures a game folder declares"): a
+/// game whose art is not the game folder's own (a mod's `artmd.ini`, or
+/// RA2 Mode's art) draws the pictures the game folder's art root and
+/// `artmd.ini` declare for the sections whose SHP neither the mod nor the
+/// game folder holds ([`ArtRegistry::adopt_game_folder_pictures`]), the
+/// first file declaring a section winning. A picture pack leaves out the
+/// SHPs its pictures replace, so without this those sections draw nothing.
+fn adopt_game_folder_pictures(
+    art: &mut crate::rules::art_data::ArtRegistry,
+    assets: &AssetManager,
+    theater_ext: &str,
+    theater_name: &str,
+) {
+    let root = assets.ini_roots().art();
+    if !assets.mod_selected() && root.eq_ignore_ascii_case("artmd.ini") {
+        return;
+    }
+    let mut names = vec![root];
+    if !root.eq_ignore_ascii_case("artmd.ini") {
+        names.push("artmd.ini");
+    }
+    for name in names {
+        let Some((bytes, source)) = assets
+            .base_asset_candidates(name, GAME_FOLDER_ART_MAX)
+            .next()
+        else {
+            continue;
+        };
+        let folder_art = match IniFile::from_bytes(bytes) {
+            Ok(ini) => ini,
+            Err(error) => {
+                log::warn!("Game folder {name} from {source} does not read ({error})");
+                continue;
+            }
+        };
+        let adopted =
+            art.adopt_game_folder_pictures(&folder_art, theater_ext, theater_name, |file| {
+                assets.contains(file)
+            });
+        if !adopted.is_empty() {
+            log::info!(
+                "{} art sections without their SHP draw the pictures the game folder's {name} \
+                 ({source}) declares, such as {}",
+                adopted.len(),
+                adopted[..adopted.len().min(8)].join(", ")
+            );
+        }
+    }
 }
 
 /// The common post-terrain asset binding order. Saved loading supplies the
