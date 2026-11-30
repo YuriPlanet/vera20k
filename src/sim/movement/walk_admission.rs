@@ -32,6 +32,7 @@ use crate::sim::movement::foot_path::foot_path_zone_precheck;
 use crate::sim::movement::mech::mech_crush_ahead;
 use crate::sim::movement::path_batch::batched_code2_urgency;
 use crate::sim::movement::track_fresh::find_blocking_object;
+use crate::sim::movement::track_fresh::scatter_cell_contacts;
 use crate::sim::movement::track_fresh::track_stop_band;
 use crate::sim::movement::walk_head::walk_find_sub_cell_dest;
 use crate::sim::movement::walk_path::walk_stop_moving;
@@ -605,7 +606,17 @@ impl Simulation {
             .wrapping_abs()
                 > 2;
         let at = cells.coord(cell);
-        self.scatter_cell_contacts(at, deck, true, rules);
+        scatter_cell_contacts(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.interner,
+            &self.houses,
+            at,
+            deck,
+            true,
+            rules,
+        );
         self.apply_call_follow_ups(rules, frame_effects);
         Ok(())
     }

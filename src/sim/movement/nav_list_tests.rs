@@ -8,6 +8,7 @@ use crate::sim::combat::TargetKind;
 use crate::sim::components::NavTargetRef;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
+use crate::sim::movement::nav_list::queue_navigation_list;
 use crate::sim::world::{FrameEffects, Simulation};
 
 const A: NavTargetRef = NavTargetRef::Cell { rx: 14, ry: 10 };
@@ -97,7 +98,14 @@ fn a_queued_post_sends_an_idle_guard_there_at_once() {
                 .radio_contacts
                 .insert(factory);
         }
-        sim.queue_navigation_list(e1, A, &rules);
+        queue_navigation_list(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.interner,
+            e1,
+            A,
+            &rules,
+        );
         sim.apply_call_follow_ups(&rules, &mut FrameEffects::default());
         if case == "guard" {
             assert_eq!(nav_com(&sim, e1), Some(A), "{case}");
@@ -121,13 +129,34 @@ fn queueing_itself_makes_the_list_loop() {
         .spawn_object("E1", "Americans", 10, 10, 0, &rules)
         .unwrap();
     set_mission(&mut sim, e1, MissionType::Move);
-    sim.queue_navigation_list(e1, A, &rules);
+    queue_navigation_list(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.interner,
+        e1,
+        A,
+        &rules,
+    );
     sim.apply_call_follow_ups(&rules, &mut FrameEffects::default());
     let itself = NavTargetRef::object(e1);
-    sim.queue_navigation_list(e1, itself, &rules);
+    queue_navigation_list(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.interner,
+        e1,
+        itself,
+        &rules,
+    );
     sim.apply_call_follow_ups(&rules, &mut FrameEffects::default());
     assert_eq!(list(&sim, e1), (vec![A], true));
-    sim.queue_navigation_list(e1, B, &rules);
+    queue_navigation_list(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.interner,
+        e1,
+        B,
+        &rules,
+    );
     sim.apply_call_follow_ups(&rules, &mut FrameEffects::default());
     assert_eq!(list(&sim, e1), (vec![A, B], true));
     sim.substrate
@@ -136,7 +165,14 @@ fn queueing_itself_makes_the_list_loop() {
         .unwrap()
         .navigation
         .set_nav_list_for_test(vec![], true);
-    sim.queue_navigation_list(e1, B, &rules);
+    queue_navigation_list(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.interner,
+        e1,
+        B,
+        &rules,
+    );
     sim.apply_call_follow_ups(&rules, &mut FrameEffects::default());
     assert_eq!(list(&sim, e1), (vec![B], false));
     sim.substrate
@@ -145,7 +181,14 @@ fn queueing_itself_makes_the_list_loop() {
         .unwrap()
         .navigation
         .set_nav_list_for_test(vec![], true);
-    sim.queue_navigation_list(e1, itself, &rules);
+    queue_navigation_list(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.interner,
+        e1,
+        itself,
+        &rules,
+    );
     sim.apply_call_follow_ups(&rules, &mut FrameEffects::default());
     assert_eq!(list(&sim, e1), (vec![itself], false));
 }

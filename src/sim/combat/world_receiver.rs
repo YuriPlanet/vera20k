@@ -57,6 +57,7 @@ use crate::sim::house_threat::refresh_spatial_threat;
 use crate::sim::houses::Houses;
 use crate::sim::infantry::infantry_take_web;
 use crate::sim::limpet::clear_limpets;
+use crate::sim::movement::receive_damage_scatter;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::ore_growth::OreGrowthConfig;
@@ -2012,7 +2013,16 @@ fn commit_entity(
                     .and_then(WarheadType::ares_combat)
                     .is_some_and(|combat| combat.prevent_scatter());
             if !prevent_scatter {
-                if let Err(cause) = world.receive_damage_scatter(target_id, retaliation, rules) {
+                if let Err(cause) = receive_damage_scatter(
+                    &world.substrate.entities,
+                    &mut world.substrate.call_follow_ups,
+                    &world.interner,
+                    &world.session,
+                    &world.houses,
+                    target_id,
+                    retaliation,
+                    rules,
+                ) {
                     log::debug!("damaged {target_id} did not scatter: {cause}");
                 }
                 world.apply_call_follow_ups(rules, run.effects());

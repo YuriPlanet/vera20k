@@ -45,7 +45,10 @@ use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::owner_is_human;
 
 /// The two flags every Scatter call passes after its coordinate, under
@@ -300,81 +303,81 @@ fn receive_damage_scatter_admitted(
     ))
 }
 
+/// `TechnoClass::ReceiveDamage`'s scatter tail
+/// (`0x00702B47..0x00702D0B`), after the retaliation decision and any
+/// `Override_Mission`: when [`receive_damage_scatter_admitted`] passes,
+/// `Scatter(null, RECEIVE_DAMAGE_SCATTER_FLAGS)`, the tail's last act: left
+/// for the world caller ([`crate::sim::world::CallFollowUp::Scatter`]),
+/// which makes it right after this returns.
+///
+/// Evidence: tools/spatial_oracle/receive_damage_scatter.{py,json,meta.json}
+/// executes the original gates on both arms and records the call's
+/// arguments; the null-coordinate Scatter bodies have their own corpora.
+pub(crate) fn receive_damage_scatter(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &crate::sim::houses::Houses,
+    id: u64,
+    retaliation: DamageRetaliation,
+    rules: &RuleSet,
+) -> Result<(), String> {
+    let Some(entity) = entities.get(id) else {
+        return Ok(());
+    };
+    // A Foot whose type the rules do not resolve owns no locomotor;
+    // native always has one, whose answers would decide the gates and the
+    // Scatter body. Such a Foot never takes this Scatter.
+    if entity.locomotor.is_none() {
+        return Ok(());
+    }
+    let human = owner_is_human(session, houses, entity.owner());
+    if !receive_damage_scatter_admitted(entity, retaliation, human, rules, interner)? {
+        return Ok(());
+    }
+    call_follow_ups.scatter(id, None, RECEIVE_DAMAGE_SCATTER_FLAGS);
+    Ok(())
+}
+
+/// `FootClass::AI`'s idle scatter (`0x004DADF5..0x004DAE59`), after the
+/// move sound and before the piggyback end: on every frame whose low six
+/// bits are all set, a Foot with no NavCom (`+0x5A4`), off a bridge
+/// (`+0x8C`), on a flat cell (GetCell `0x005F6960`, slope `+0x11C`),
+/// whose terrain projection names another cell (vt+0x2B0 `0x0070C620`)
+/// and with GetHeight (`0x005F5F40`) zero takes `Scatter(null, true,
+/// false)`. A unit left at the foot of a cliff, drawn over the higher
+/// cell, moves off. The Scatter ends the check: left for the world caller
+/// ([`crate::sim::world::CallFollowUp::Scatter`]).
+pub(crate) fn foot_idle_scatter(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    id: u64,
+) {
+    if binary_frame & 0x3F != 0x3F {
+        return;
+    }
+    let (Some(entity), Some(terrain)) = (entities.get(id), resolved_terrain) else {
+        return;
+    };
+    if !entity.category().is_foot() || entity.navigation.nav_com().is_some() || entity.on_bridge() {
+        return;
+    }
+    let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+    let location = super::ground_pose::position_world_coord(&entity.position);
+    let cell = super::ground_pose::query_object_cell(&cells, location);
+    if cells.ground_fields(cell).1 != 0
+        || !super::ground_pose::terrain_projection_differs(&cells, [location.x, location.y])
+        || super::air_movement::current_fly_height(entity, Some(terrain)) != 0
+    {
+        return;
+    }
+    call_follow_ups.scatter(id, None, ScatterFlags::new(true, false));
+}
+
 impl Simulation {
-    /// `TechnoClass::ReceiveDamage`'s scatter tail
-    /// (`0x00702B47..0x00702D0B`), after the retaliation decision and any
-    /// `Override_Mission`: when [`receive_damage_scatter_admitted`] passes,
-    /// `Scatter(null, RECEIVE_DAMAGE_SCATTER_FLAGS)`, the tail's last act: left
-    /// for the world caller ([`crate::sim::world::CallFollowUp::Scatter`]),
-    /// which makes it right after this returns.
-    ///
-    /// Evidence: tools/spatial_oracle/receive_damage_scatter.{py,json,meta.json}
-    /// executes the original gates on both arms and records the call's
-    /// arguments; the null-coordinate Scatter bodies have their own corpora.
-    pub(crate) fn receive_damage_scatter(
-        &mut self,
-        id: u64,
-        retaliation: DamageRetaliation,
-        rules: &RuleSet,
-    ) -> Result<(), String> {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return Ok(());
-        };
-        // A Foot whose type the rules do not resolve owns no locomotor;
-        // native always has one, whose answers would decide the gates and the
-        // Scatter body. Such a Foot never takes this Scatter.
-        if entity.locomotor.is_none() {
-            return Ok(());
-        }
-        let human = owner_is_human(&self.session, &self.houses, entity.owner());
-        if !receive_damage_scatter_admitted(entity, retaliation, human, rules, &self.interner)? {
-            return Ok(());
-        }
-        self.substrate
-            .call_follow_ups
-            .scatter(id, None, RECEIVE_DAMAGE_SCATTER_FLAGS);
-        Ok(())
-    }
-
-    /// `FootClass::AI`'s idle scatter (`0x004DADF5..0x004DAE59`), after the
-    /// move sound and before the piggyback end: on every frame whose low six
-    /// bits are all set, a Foot with no NavCom (`+0x5A4`), off a bridge
-    /// (`+0x8C`), on a flat cell (GetCell `0x005F6960`, slope `+0x11C`),
-    /// whose terrain projection names another cell (vt+0x2B0 `0x0070C620`)
-    /// and with GetHeight (`0x005F5F40`) zero takes `Scatter(null, true,
-    /// false)`. A unit left at the foot of a cliff, drawn over the higher
-    /// cell, moves off. The Scatter ends the check: left for the world caller
-    /// ([`crate::sim::world::CallFollowUp::Scatter`]).
-    pub(crate) fn foot_idle_scatter(&mut self, id: u64) {
-        if self.session.binary_frame() & 0x3F != 0x3F {
-            return;
-        }
-        let (Some(entity), Some(terrain)) = (
-            self.substrate.entities.get(id),
-            self.resolved_terrain.as_ref(),
-        ) else {
-            return;
-        };
-        if !entity.category().is_foot()
-            || entity.navigation.nav_com().is_some()
-            || entity.on_bridge()
-        {
-            return;
-        }
-        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-        let location = super::ground_pose::position_world_coord(&entity.position);
-        let cell = super::ground_pose::query_object_cell(&cells, location);
-        if cells.ground_fields(cell).1 != 0
-            || !super::ground_pose::terrain_projection_differs(&cells, [location.x, location.y])
-            || super::air_movement::current_fly_height(entity, Some(terrain)) != 0
-        {
-            return;
-        }
-        self.substrate
-            .call_follow_ups
-            .scatter(id, None, ScatterFlags::new(true, false));
-    }
-
     /// `TechnoClass::Scatter(coord, forced, no_kidding)` (vtable `+0x174`):
     /// `source` is the coordinate to scatter away from; `None`, like the
     /// all-zero coordinate the receivers test for, takes the null arms.
@@ -640,79 +643,90 @@ pub(super) fn scatter_nearby_cell(
     )
 }
 
-impl Simulation {
-    /// `CellClass::Scatter_Objects @ 0x00481670` on `layer`'s list (`+0xE4`
-    /// ground, `+0xE8` deck): the list is snapshotted, then each occupant
-    /// [`retain_scatter_admitted`] selects takes `Scatter(source, flags)`
-    /// (`vt+0x174`, [`Self::scatter`]) in list order. The gate reads nothing
-    /// a receiver writes, so selecting first dispatches the same objects, and
-    /// the walk reads nothing after it: each Scatter is left for the world
-    /// caller in list order ([`crate::sim::world::CallFollowUp::Scatter`]).
-    pub(crate) fn scatter_cell_objects(
-        &mut self,
-        cell: (u16, u16),
-        layer: MovementLayer,
-        source: Option<DriveCoord>,
-        flags: ScatterFlags,
-        rules: &RuleSet,
-    ) {
-        let mut admitted = self
-            .substrate
-            .occupancy
-            .get(cell.0, cell.1)
-            .map_or_else(Vec::new, |occ| occ.snapshot_layer(layer));
-        retain_scatter_admitted(
-            &mut admitted,
-            flags.no_kidding,
-            rules,
-            &self.substrate.entities,
-            &self.houses,
-            &self.interner,
-        );
-        for id in admitted {
-            self.substrate.call_follow_ups.scatter(id, source, flags);
-        }
+/// `CellClass::Scatter_Objects @ 0x00481670` on `layer`'s list (`+0xE4`
+/// ground, `+0xE8` deck): the list is snapshotted, then each occupant
+/// [`retain_scatter_admitted`] selects takes `Scatter(source, flags)`
+/// (`vt+0x174`, [`Self::scatter`]) in list order. The gate reads nothing
+/// a receiver writes, so selecting first dispatches the same objects, and
+/// the walk reads nothing after it: each Scatter is left for the world
+/// caller in list order ([`crate::sim::world::CallFollowUp::Scatter`]).
+pub(crate) fn scatter_cell_objects(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    houses: &crate::sim::houses::Houses,
+    cell: (u16, u16),
+    layer: MovementLayer,
+    source: Option<DriveCoord>,
+    flags: ScatterFlags,
+    rules: &RuleSet,
+) {
+    let mut admitted = occupancy
+        .get(cell.0, cell.1)
+        .map_or_else(Vec::new, |occ| occ.snapshot_layer(layer));
+    retain_scatter_admitted(
+        &mut admitted,
+        flags.no_kidding,
+        rules,
+        entities,
+        houses,
+        interner,
+    );
+    for id in admitted {
+        call_follow_ups.scatter(id, source, flags);
     }
+}
 
-    /// `Scatter_Objects(&Location, 1, 0, 0)` on the ground list of the
-    /// Target's cell (`Map[Target vt+0x48]`, `0x00565730`), even for a Target
-    /// on a bridge: its objects scatter away from `firer`'s Location (+0x9C).
-    /// `AircraftClass::Mission_Attack` asks it after each strike (`0x004184BD`
-    /// and the later shots), `InfantryClass::Fire_At_Target`'s tail after a
-    /// slow weapon's fire frame (`0x00520A85..0x00520AC7`). Each Scatter is
-    /// left for the world caller ([`Self::scatter_cell_objects`]).
-    pub(crate) fn scatter_target_cell_from(
-        &mut self,
-        firer: u64,
-        target: crate::sim::combat::TargetKind,
-        rules: &RuleSet,
-    ) {
-        let Some(actor) = self.substrate.entities.get(firer) else {
-            return;
-        };
-        let source = super::ground_pose::object_location(actor, self.resolved_terrain.as_ref());
-        let cells = self
-            .resolved_terrain
-            .as_ref()
-            .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-        let Some(cell) = super::ground_pose::target_get_coords(
-            target,
-            &self.substrate.entities,
-            &self.substrate.voxel_anims,
-            &self.terrain_objects,
-            cells.as_ref(),
-        )
-        .and_then(|coord| Self::map_coord_cell(&self.resolved_terrain, coord.x, coord.y)) else {
-            return;
-        };
-        self.scatter_cell_objects(
-            cell,
-            MovementLayer::Ground,
-            Some(source),
-            ScatterFlags::new(true, false),
-            rules,
-        );
-    }
+/// `Scatter_Objects(&Location, 1, 0, 0)` on the ground list of the
+/// Target's cell (`Map[Target vt+0x48]`, `0x00565730`), even for a Target
+/// on a bridge: its objects scatter away from `firer`'s Location (+0x9C).
+/// `AircraftClass::Mission_Attack` asks it after each strike (`0x004184BD`
+/// and the later shots), `InfantryClass::Fire_At_Target`'s tail after a
+/// slow weapon's fire frame (`0x00520A85..0x00520AC7`). Each Scatter is
+/// left for the world caller ([`Self::scatter_cell_objects`]).
+pub(crate) fn scatter_target_cell_from(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    houses: &crate::sim::houses::Houses,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    firer: u64,
+    target: crate::sim::combat::TargetKind,
+    rules: &RuleSet,
+) {
+    let Some(actor) = entities.get(firer) else {
+        return;
+    };
+    let source = super::ground_pose::object_location(actor, resolved_terrain.as_ref());
+    let cells = resolved_terrain
+        .as_ref()
+        .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+    let Some(cell) = super::ground_pose::target_get_coords(
+        target,
+        entities,
+        voxel_anims,
+        terrain_objects,
+        cells.as_ref(),
+    )
+    .and_then(|coord| Simulation::map_coord_cell(resolved_terrain, coord.x, coord.y)) else {
+        return;
+    };
+    scatter_cell_objects(
+        occupancy,
+        entities,
+        call_follow_ups,
+        interner,
+        houses,
+        cell,
+        MovementLayer::Ground,
+        Some(source),
+        ScatterFlags::new(true, false),
+        rules,
+    );
 }
 
 #[cfg(all(test, tests_sim_movement))]

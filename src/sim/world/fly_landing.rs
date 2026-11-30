@@ -23,6 +23,7 @@ use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
@@ -493,47 +494,61 @@ impl Simulation {
                 .fly_runtime_mut()
                 .unwrap()
                 .finish_destination();
-            self.clear_landed_fly_destination(id, rules);
+            clear_landed_fly_destination(
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                self.resolved_terrain.as_ref(),
+                id,
+                rules,
+            );
             self.apply_call_follow_ups(rules, frame_effects);
         }
     }
+}
 
-    /// Landing4CEF6E -> null MoveTo -> AssignDestination(NULL,1). Both native
-    /// IsMoving inputs are now zero; Foot's Stop receiver returns immediately.
-    /// The setter is left for the caller, which makes it right after this
-    /// returns.
-    fn clear_landed_fly_destination(&mut self, id: u64, rules: &RuleSet) {
-        let entity = self.substrate.entities.get(id).unwrap();
-        if !air_movement::fly_coordinate_admitted(entity) {
-            self.clear_fly_foot_destination(id);
-            return;
-        }
-        let current = ground_pose::position_world_coord(&entity.position);
-        let height = air_movement::current_fly_height(entity, self.resolved_terrain.as_ref());
-        let base = crate::sim::aircraft::landing_base::landing_base(
-            entity,
-            &self.substrate.entities,
-            Some((rules, &self.interner)),
-        );
-        let entity = self.substrate.entities.get_mut(id).unwrap();
-        let begin = entity
-            .locomotor
-            .as_mut()
-            .unwrap()
-            .fly_runtime_mut()
-            .unwrap()
-            .null_destination(current, height, base);
-        debug_assert!(!begin, "landed null MoveTo cannot request another landing");
-        self.clear_fly_foot_destination(id);
+/// Landing4CEF6E -> null MoveTo -> AssignDestination(NULL,1). Both native
+/// IsMoving inputs are now zero; Foot's Stop receiver returns immediately.
+/// The setter is left for the caller, which makes it right after this
+/// returns.
+fn clear_landed_fly_destination(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let entity = entities.get(id).unwrap();
+    if !air_movement::fly_coordinate_admitted(entity) {
+        clear_fly_foot_destination(call_follow_ups, id);
+        return;
     }
+    let current = ground_pose::position_world_coord(&entity.position);
+    let height = air_movement::current_fly_height(entity, terrain);
+    let base = crate::sim::aircraft::landing_base::landing_base(
+        entity,
+        &*entities,
+        Some((rules, interner)),
+    );
+    let entity = entities.get_mut(id).unwrap();
+    let begin = entity
+        .locomotor
+        .as_mut()
+        .unwrap()
+        .fly_runtime_mut()
+        .unwrap()
+        .null_destination(current, height, base);
+    debug_assert!(!begin, "landed null MoveTo cannot request another landing");
+    clear_fly_foot_destination(call_follow_ups, id);
+}
 
-    /// The class setter's `vt+0x480(NULL, 1)` after a landing (`0x004CEF88`)
-    /// or on reaching the ground layer (`0x004CD2A0`'s layer arm), through
-    /// [`Simulation::assign_null_destination`]: the caller's last act, left
-    /// for its world caller ([`super::CallFollowUp::NullDestination`]).
-    fn clear_fly_foot_destination(&mut self, id: u64) {
-        self.substrate.call_follow_ups.null_destination(id);
-    }
+/// The class setter's `vt+0x480(NULL, 1)` after a landing (`0x004CEF88`)
+/// or on reaching the ground layer (`0x004CD2A0`'s layer arm), through
+/// [`Simulation::assign_null_destination`]: the caller's last act, left
+/// for its world caller ([`super::CallFollowUp::NullDestination`]).
+fn clear_fly_foot_destination(call_follow_ups: &mut CallFollowUps, id: u64) {
+    call_follow_ups.null_destination(id);
 }
 
 /// `FootClass::IsLandZoneClear @ 0x004DDC60` (vt+0x550) for `destination`:
@@ -680,7 +695,7 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) {
         if layer == Some(DisplayLayer::GROUND) {
-            self.clear_fly_foot_destination(id);
+            clear_fly_foot_destination(&mut self.substrate.call_follow_ups, id);
             self.apply_call_follow_ups(rules, frame_effects);
             crate::sim::radio::broadcast_object_message(
                 &mut self.substrate,

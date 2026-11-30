@@ -67,6 +67,7 @@ use crate::sim::movement::infantry_scatter::set_infantry_null_destination;
 use crate::sim::movement::jumpjet_movement::jumpjet_move_to;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::locomotor_owner::try_end_piggyback;
+use crate::sim::movement::nav_list::queue_navigation_list;
 use crate::sim::movement::navcom::foot_null_destination;
 use crate::sim::movement::navcom::locomotor_stop_moving;
 use crate::sim::movement::track_fresh::track_stop_band;
@@ -1625,7 +1626,14 @@ impl Simulation {
             // 0x00742E28: the order joins the navigation list for the next
             // idle, the arm's last step before the setter returns.
             if let Some(order) = order {
-                self.queue_navigation_list(id, order, rules);
+                queue_navigation_list(
+                    &mut self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.interner,
+                    id,
+                    order,
+                    rules,
+                );
                 self.apply_call_follow_ups(rules, frame_effects);
             }
             return true;

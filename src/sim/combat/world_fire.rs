@@ -22,6 +22,7 @@ use crate::sim::houses::Houses;
 use crate::sim::movement::foot_stop_driver;
 use crate::sim::movement::infantry_action::infantry_do_action;
 use crate::sim::movement::infantry_action::infantry_fire_refused_action;
+use crate::sim::movement::scatter_target_cell_from;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::occupancy::OccupancyGrid;
@@ -3649,7 +3650,19 @@ fn infantry_fire_tail(
     if !slow {
         return;
     }
-    world.scatter_target_cell_from(id, target, rules);
+    scatter_target_cell_from(
+        &world.substrate.occupancy,
+        &world.substrate.entities,
+        &mut world.substrate.call_follow_ups,
+        &world.substrate.voxel_anims,
+        &world.interner,
+        &world.terrain_objects,
+        &world.houses,
+        &world.resolved_terrain,
+        id,
+        target,
+        rules,
+    );
     world.apply_call_follow_ups(rules, effects);
 }
 

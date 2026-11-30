@@ -38,6 +38,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::movement::foot_mark::unit_mark_up_raw_cleared;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::locomotor_owner::locomotor_occupation_cleared;
+use crate::sim::movement::scatter_cell_contacts;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::occupancy::{CellObjectMember, RawCellKey};
@@ -456,7 +457,17 @@ pub(crate) fn flush_for_placement(
         {
             continue;
         }
-        sim.scatter_cell_contacts(cell, false, true, rules);
+        scatter_cell_contacts(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.interner,
+            &sim.houses,
+            cell,
+            false,
+            true,
+            rules,
+        );
         sim.apply_call_follow_ups(rules, effects);
     }
     if scattered {

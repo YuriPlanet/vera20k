@@ -29,6 +29,7 @@ use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::movement::ground_pose::set_object_z;
+use crate::sim::movement::queue_navigation_list;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
@@ -1256,7 +1257,14 @@ fn infantry_exit_post(
         &producer,
         spawned,
     ) {
-        sim.queue_navigation_list(spawned, post, rules);
+        queue_navigation_list(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.interner,
+            spawned,
+            post,
+            rules,
+        );
         sim.apply_call_follow_ups(rules, effects);
     }
 }
