@@ -330,7 +330,7 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "rules/voxel_asset_catalog/lazy_model.rs",
-        5,
+        4,
         "the browser build's decode cache of one declared model: admission's \
          skeleton until binding ends, then the full decode its first draw makes; \
          the digest and sizes the simulation reads are fixed at binding",

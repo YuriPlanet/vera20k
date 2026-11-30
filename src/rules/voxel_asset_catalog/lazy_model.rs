@@ -25,8 +25,6 @@ pub struct LazyModel {
     /// FNV-1a of the bytes admission decoded: a read whose bytes differ
     /// draws nothing rather than another model than the one admitted.
     digest: u64,
-    /// About how many bytes the full decode holds ([`decoded_bytes`]).
-    bytes: usize,
     /// While binding runs: what admission checks of the decode.
     admission: Mutex<Option<Arc<Model>>>,
     /// The full decode, from the first draw on.
@@ -48,38 +46,35 @@ impl LazyModel {
     /// `digest`: its skeleton serves the admissions of the file until
     /// [`end_binding`].
     pub fn admitting(file: String, source: Option<Reread>, digest: u64, model: Model) -> Self {
-        let bytes = decoded_bytes(&model);
         Self {
             file,
             source,
             digest,
-            bytes,
             admission: Mutex::new(Some(Arc::new(admission_skeleton(model)))),
             drawn: OnceLock::new(),
         }
     }
 
-    /// `model`, decoded at binding and admitted already (a `NoSpawnAlt=`
-    /// model): nothing of it is kept.
-    pub fn released(file: String, source: Option<Reread>, digest: u64, model: &Model) -> Self {
+    /// The model of `file`, decoded at binding from the bytes whose digest is
+    /// `digest` and admitted already (a `NoSpawnAlt=` model): nothing of it
+    /// is kept.
+    pub fn released(file: String, source: Option<Reread>, digest: u64) -> Self {
         Self {
             file,
             source,
             digest,
-            bytes: decoded_bytes(model),
             admission: Mutex::new(None),
             drawn: OnceLock::new(),
         }
     }
 
     /// A model decoded already (tests of drawing).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn decoded(model: Arc<Model>) -> Self {
-        let bytes = decoded_bytes(&model);
         Self {
             file: String::new(),
             source: None,
             digest: 0,
-            bytes,
             admission: Mutex::new(None),
             drawn: OnceLock::from(model),
         }
@@ -96,7 +91,7 @@ impl LazyModel {
         held.unwrap_or_else(|| Arc::clone(self.drawn()))
     }
 
-    pub fn is_decoded(&self) -> bool {
+    fn is_decoded(&self) -> bool {
         self.drawn.get().is_some()
     }
 
@@ -115,20 +110,10 @@ impl LazyModel {
             Some(_) => Err("its bytes differ from those bound".into()),
             None => Err("it cannot be read again".into()),
         };
-        match decoded {
-            Ok(model) => {
-                log::info!(
-                    "Model={} decoded when first drawn ({:.1} MiB)",
-                    self.file,
-                    mib(decoded_bytes(&model))
-                );
-                Arc::new(model)
-            }
-            Err(why) => {
-                log::warn!("Model={} is not drawn: {why}", self.file);
-                Arc::new(empty())
-            }
-        }
+        Arc::new(decoded.unwrap_or_else(|why| {
+            log::warn!("Model={} is not drawn: {why}", self.file);
+            empty()
+        }))
     }
 }
 
@@ -141,34 +126,13 @@ impl std::ops::Deref for LazyModel {
     }
 }
 
-/// Binding is over: drop the skeletons `models` hold for admission, and log
-/// how many were declared, how many are decoded already and how much the
-/// others' decodes wait for their first draw. A file several sections
-/// declare may be listed more than once.
+/// Binding is over: drop the skeletons `models` hold for admission.
 pub fn end_binding<'a>(models: impl Iterator<Item = &'a Arc<LazyModel>>) {
-    let mut seen = std::collections::BTreeSet::new();
-    let (mut declared, mut decoded, mut waiting) = (0, 0, 0);
     for model in models {
-        if !seen.insert(Arc::as_ptr(model)) {
-            continue;
-        }
         *model
             .admission
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = None;
-        declared += 1;
-        if model.is_decoded() {
-            decoded += 1;
-        } else {
-            waiting += model.bytes;
-        }
-    }
-    if declared > 0 {
-        log::info!(
-            "Declared models: {declared} bound, {decoded} decoded; \
-             {:.1} MiB of geometry and textures decode when first drawn",
-            mib(waiting)
-        );
     }
 }
 
@@ -190,34 +154,6 @@ fn admission_skeleton(mut model: Model) -> Model {
         primitive.indices = Vec::new();
     }
     model
-}
-
-/// About how many bytes `model`'s vertex, index, image and key data hold.
-fn decoded_bytes(model: &Model) -> usize {
-    let primitives: usize = model
-        .meshes
-        .iter()
-        .flat_map(|mesh| &mesh.primitives)
-        .map(|p| {
-            p.positions.len() * 12
-                + p.normals.as_ref().map_or(0, |n| n.len() * 12)
-                + p.uvs.as_ref().map_or(0, |uvs| uvs.len() * 8)
-                + p.colors.as_ref().map_or(0, |c| c.len() * 16)
-                + p.indices.len() * 4
-        })
-        .sum();
-    let images: usize = model.images.iter().map(|image| image.rgba.len()).sum();
-    let keys: usize = model
-        .animations
-        .iter()
-        .flat_map(|animation| &animation.channels)
-        .map(|channel| channel.times.len() * 4 + channel.values.len() * 16)
-        .sum();
-    primitives + images + keys
-}
-
-fn mib(bytes: usize) -> f64 {
-    bytes as f64 / (1024.0 * 1024.0)
 }
 
 fn empty() -> Model {
@@ -284,7 +220,6 @@ mod tests {
             "TANK.GLB".into(),
             Some(Reread::from(Arc::<[u8]>::from(other.as_slice()))),
             super::super::fnv1a64(&glb),
-            &Model::from_glb(&glb).unwrap(),
         );
         assert!(model.nodes.is_empty());
         assert!(model.body_bounds().is_none());

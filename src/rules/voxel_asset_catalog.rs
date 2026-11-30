@@ -219,16 +219,18 @@ fn admit_declared_model(
     let (model, digest) = decoded
         .entry(decl.file.to_ascii_uppercase())
         .or_insert_with(|| {
-            // The browser build reads the model for its decode alone: a
-            // borrowed lookup would keep every model's bytes in wasm memory,
-            // which never shrinks, beside the decoded model.
-            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-            let shared = assets.get_shared(&decl.file);
-            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-            let found = shared.as_deref();
-            // ... and reads it again when it is first drawn.
+            // The browser build reads the model for its decode alone, and
+            // again when it is first drawn: a borrowed lookup would keep
+            // every model's bytes in wasm memory, which never shrinks, beside
+            // the decoded model.
             #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
             let source = assets.get_reread(&decl.file);
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            let shared = source
+                .as_ref()
+                .and_then(crate::assets::mix_archive::Reread::read);
+            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+            let found = shared.as_deref();
             #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
             let found = assets.get_ref(&decl.file);
             let Some(bytes) = found else {
@@ -356,11 +358,11 @@ fn no_spawn_alt_model(
         None => format!("{}WO", decl.file),
     };
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    let shared = assets.get_shared(&file)?;
+    let source = assets.get_reread(&file)?;
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let shared = source.read()?;
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     let bytes = &*shared;
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    let source = assets.get_reread(&file);
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     let bytes = assets.get_ref(&file)?;
     let model = match crate::assets::model_file::Model::from_glb(bytes) {
@@ -386,8 +388,14 @@ fn no_spawn_alt_model(
             return None;
         }
     };
+    // The browser build keeps nothing of the decode: the model decodes
+    // again when first drawn (`lazy_model`).
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    let lazy = lazy_model::LazyModel::released(file.clone(), source, fnv1a64(bytes), &model);
+    drop(model);
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let digest = fnv1a64(bytes);
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let lazy = lazy_model::LazyModel::released(file.clone(), Some(source), digest);
     Some(DeclaredModel {
         section: section.to_owned(),
         decl: crate::rules::art_data::ModelDecl {
@@ -400,7 +408,10 @@ fn no_spawn_alt_model(
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         model: Arc::new(lazy),
         half_sizes,
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         digest: fnv1a64(bytes),
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        digest,
         no_spawn_alt: None,
     })
 }
@@ -832,20 +843,7 @@ impl VoxelAssetCatalog {
         // The browser build's admissions are over: their skeletons go, and
         // each model decodes when first drawn.
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        {
-            let alternates = declared
-                .values()
-                .flatten()
-                .filter_map(|admitted| admitted.no_spawn_alt.as_ref())
-                .map(|alt| &alt.model);
-            lazy_model::end_binding(
-                decoded
-                    .values()
-                    .flatten()
-                    .map(|(model, _)| model)
-                    .chain(alternates),
-            );
-        }
+        lazy_model::end_binding(decoded.values().flatten().map(|(model, _)| model));
         let unopened: BTreeSet<LibraryRequest> =
             if declared.is_empty() && building_guns.is_empty() && voxel_anim_models.is_empty() {
                 BTreeSet::new()
