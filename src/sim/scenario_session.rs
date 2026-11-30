@@ -1215,6 +1215,35 @@ impl ScenarioSession {
             .collect()
     }
 
+    /// VERA's No Harvester Auto-Attack ([`GameOptions::no_harvester_auto_attack`]),
+    /// which a match plays only where it plays its room's options, as the
+    /// session's Harvester Truce reaches bit `0x800` only there
+    /// ([`ScenarioDescriptor::with_authored_special_flags`]); a campaign
+    /// never plays it.
+    pub const fn no_harvester_auto_attack(&self) -> bool {
+        self.rule_policy.uses_room_options() && self.game_options.no_harvester_auto_attack
+    }
+
+    /// Whether No Harvester Auto-Attack keeps automatic target picks (the
+    /// threat scan, the Hunter Seeker's pick, a team script's hijack search)
+    /// off an object of `category` and `ty`. VERA's own set, wider than the
+    /// truce's lists: a vehicle with `Harvester=yes` (the War Miner and
+    /// Chrono Miner) or `Enslaves=` (Yuri's Slave Miner, not its deployed
+    /// refinery) and an infantryman with `Slaved=yes`, freed or not.
+    pub fn no_harvester_auto_attack_spares(
+        &self,
+        category: crate::map::entities::EntityCategory,
+        ty: &crate::rules::object_type::ObjectType,
+    ) -> bool {
+        use crate::map::entities::EntityCategory;
+        self.no_harvester_auto_attack()
+            && match category {
+                EntityCategory::Unit => ty.harvester || ty.enslaves.is_some(),
+                EntityCategory::Infantry => ty.slaved,
+                _ => false,
+            }
+    }
+
     pub const fn lighting(&self) -> &ScenarioLightingState {
         &self.lighting
     }
@@ -2411,6 +2440,11 @@ impl ScenarioSession {
         opts.game_speed.hash(hasher);
         opts.ai_difficulty.hash(hasher);
         opts.ai_players.hash(hasher);
+        // VERA's own option, folded only while on, so a match without it
+        // hashes as it did before the option.
+        if opts.no_harvester_auto_attack {
+            b"no-harvester-auto-attack-v1".hash(hasher);
+        }
     }
 
     /// Scenario+34B4 (`[Basic] IgnoreGlobalAITriggers=`): the computer's

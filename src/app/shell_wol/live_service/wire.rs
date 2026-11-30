@@ -706,6 +706,7 @@ mod tests {
                 spy: true,
                 stolen_tech: true,
             },
+            no_harvester_auto_attack: true,
             teams: Some(*ROOM_TEAMS.end()),
             queue: vec!["Player28".into(), "Player29".into()],
             host_rules: HostRules::from_own(&own),

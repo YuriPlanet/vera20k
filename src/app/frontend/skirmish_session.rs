@@ -2699,6 +2699,7 @@ mod tests {
             fog_of_war: true,
             multi_engineer: true,
             harvester_truce: true,
+            no_harvester_auto_attack: true,
         };
         assert_ne!(launch.options.room_options(), room);
         assert_ne!(launch.options.session_options(), session);

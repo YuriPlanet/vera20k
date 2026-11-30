@@ -216,7 +216,14 @@ game then turns it off, says so and sends its options again, keeping the other r
 lobby from before the Building Production Queue refuses options that carry
 `building_production_queue`; since such a lobby may list matches, the host's game turns
 the queue off on any refusal of options that carry it, says so and sends its options
-again, before anything else. A
+again, before anything but No Harvester Auto-Attack.
+`launch.options.no_harvester_auto_attack`, VERA's
+[No Harvester Auto-Attack](no-harvester-auto-attack.md), is `true` or left out while it
+is off, and every player's match plays it. A lobby from before it refuses options that
+carry it; such a lobby may list matches too, so the host's game turns it off on any
+refusal of options that carry it, says so and sends its options again, before anything
+else. A Quick Match room refuses it, as it refuses `host_rules`, with 400 `invalid_options`:
+Quick Match plays the original game. A
 lobby from before the room's rules refuses them in the same way; the host's game then
 drops the room's rules, says so and sends its options again, before it stops queueing and
 then turns Teams Off if the lobby still refuses. `watching`, the room's Watching, is `off`,

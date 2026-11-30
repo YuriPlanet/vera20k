@@ -1134,9 +1134,24 @@ versions differ, and an older LAN guest is refused at the build check. A lobby f
 before it lists matches, so the capability check that retires the older rules cannot
 tell it apart: the host's game turns the queue off whenever the lobby refuses options
 that carry it, says so and sends its options again with its other rules
-(`shell_network_setup::lobby_refused_building_queue`). A rollback of the game plays
+(`shell_network_setup::lobby_refused_newest_option`). A rollback of the game plays
 every room without it; a rollback of the lobby refuses it again, which the host's
 game handles the same way.
+
+[No Harvester Auto-Attack](no-harvester-auto-attack.md) is a match option beside
+Harvester Truce, not one of these rules: the host ticks it on the first page of the
+room's Game Options, and every player's match plays it from the launch options, online
+as `launch.options.no_harvester_auto_attack` and on LAN as
+`body.room.options.no_harvester_auto_attack` (`true`, left out while off). It is not in
+the rules digest, which compares what each player's own game sets. Changing it retires
+the guests' acceptance, as a change of credits or speed does
+(`shell_network_setup::settings_materially_changed`). An older guest cannot read options
+that carry it, in a room that cannot start as its players' versions differ, and an
+older LAN guest is refused at the build check. A lobby from before it lists matches, so
+the host's game turns it off whenever the lobby refuses options that carry it, before
+the Building Production Queue, says so and sends its options again
+(`lobby_refused_newest_option`). A rollback of the game plays every room without it; a
+rollback of the lobby refuses it again, which the host's game handles the same way.
 
 The player's [Ares setting](ares.md#the-ares-setting) (`[VERA] Ares=`, or a launch
 file's `[Settings] Ares=`) is not a room rule: like the mod, each game reads it at start

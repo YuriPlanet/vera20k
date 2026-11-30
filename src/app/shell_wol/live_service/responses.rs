@@ -421,13 +421,13 @@ pub(super) fn apply_response(
             }
             "options" if failure == http::CommandFailure::InvalidOptions => {
                 if service.is_room_publication(id)
-                    && let Some(key) = crate::app::shell_network_setup::lobby_refused_building_queue(
+                    && let Some(key) = crate::app::shell_network_setup::lobby_refused_newest_option(
                         &mut state.frontend.network_setup_protocol,
                         &mut state.match_state.session,
                     )
                 {
-                    // The newest room rule first: a lobby from before it lists
-                    // matches, so the capability check below cannot tell.
+                    // The newest room options first: a lobby from before them
+                    // lists matches, so the capability check below cannot tell.
                     notice(
                         &mut state.frontend,
                         &state.platform.window,

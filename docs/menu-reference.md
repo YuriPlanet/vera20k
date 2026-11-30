@@ -43,7 +43,8 @@ Launch
     │   │   ├─ Start Game / Back
     │   │   ├─ Game Options box: Superweapon Limit (Off, 2–20)【[VERA] SuperweaponLimit】, Tech Level (1–10), Bases, Fog of War,
     │   │   │     Multi-Engineer, Harvester Truce【[Skirmish] TechLevel / Bases / FogOfWar / MultiEngineer / HarvesterTruce】,
-    │   │   │     Terrain Deformation【[VERA] TerrainDeformation】, Allow cheat codes【[VERA] SkirmishCheats】, OK
+    │   │   │     No Harvester Auto-Attack【[Skirmish] NoHarvesterAutoAttack】, Terrain Deformation【[VERA] TerrainDeformation】,
+    │   │   │     Allow cheat codes【[VERA] SkirmishCheats】, OK
     │   │   └─ Choose Map
     │   │       ├─ Game type list (incl. Favorites), map list, search field, Add/Remove Favorite【MapFavorites.txt】
     │   │       ├─ Use Map / Cancel
@@ -88,7 +89,7 @@ Launch
     │   ├─ Co-op difficulty, chat; with a missing map: Download / Leave
     │   └─ Room Game Options popup, two pages:
     │       ├─ speed, credits, unit count, Tech Level, the five retail checkboxes, Bases, Fog of War,
-    │       │     Multi-Engineer, Harvester Truce; More Options
+    │       │     Multi-Engineer, Harvester Truce, No Harvester Auto-Attack; More Options
     │       └─ Superweapon Limit, Destroyable Bridges, In-game Allying, No Yuri, No France, No Spy, No Stolen Tech,
     │             Terrain Deformation, Building Production Queue; Main Options
     │       【retail items in [LAN] or [WonlinePref]; VERA's additions this run only】
@@ -184,7 +185,7 @@ Remove an item here once it is fixed.
 **One rule set, saved three times**
 
 - Skirmish, LAN rooms and online rooms each keep their own Short Game, Crates, Credits and so on: in `[Skirmish]`, `[LAN]` and `[WonlinePref]`.
-- The room's own additions (country bans, bridges, allying) and its Superweapon Limit, Terrain Deformation and Building Production Queue are never saved when changed in the room.
+- The room's own additions (country bans, bridges, allying, No Harvester Auto-Attack) and its Superweapon Limit, Terrain Deformation and Building Production Queue are never saved when changed in the room.
 - Room name, ranked game, lobby watching and max players reset when the game restarts.
 
 **Changes not saved, or shown state out of date**

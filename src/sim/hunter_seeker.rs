@@ -112,6 +112,11 @@ impl crate::sim::world::Simulation {
                 || (self.session.harvester_immune()
                     && candidate.category() == EntityCategory::Unit
                     && ty.harvester)
+                // VERA: No Harvester Auto-Attack spares its harvesters here
+                // too (`docs/no-harvester-auto-attack.md`).
+                || self
+                    .session
+                    .no_harvester_auto_attack_spares(candidate.category(), ty)
             {
                 continue;
             }

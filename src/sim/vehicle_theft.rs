@@ -196,6 +196,15 @@ impl Simulation {
             let Some(candidate) = self.substrate.entities.get(id) else {
                 continue;
             };
+            // VERA: No Harvester Auto-Attack keeps this automatic search off
+            // its harvesters (`docs/no-harvester-auto-attack.md`); a player's
+            // own capture order still takes one.
+            if entity_object_type(&self.interner, candidate, rules).is_some_and(|ty| {
+                self.session
+                    .no_harvester_auto_attack_spares(candidate.category(), ty)
+            }) {
+                continue;
+            }
             let to = position_world_coord(&candidate.position);
             let distance = [(from.x, to.x), (from.y, to.y), (from.z, to.z)]
                 .into_iter()

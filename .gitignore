@@ -164,6 +164,7 @@ Thumbs.db
 !/docs/picture-model-tutorial.zh-CN.md
 !/docs/opus-audio.md
 !/docs/zoom-one-pass.md
+!/docs/no-harvester-auto-attack.md
 
 .mcp.json
 # Cloudflare CLI cache: holds the account ID and email wherever `cf` runs.
