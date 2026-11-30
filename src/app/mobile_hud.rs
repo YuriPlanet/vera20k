@@ -125,8 +125,6 @@ enum Command {
         id: String,
         #[serde(default)]
         right: bool,
-        #[serde(default)]
-        shift: bool,
     },
     Super {
         section: String,
@@ -172,16 +170,12 @@ enum Command {
     Base,
     Event,
     Menu,
-    Diplomacy,
     /// Send `text` as a chat line, as the chat edit and Enter do.
     Chat {
         text: String,
     },
     Repair,
     Sell,
-    Scroll {
-        up: bool,
-    },
     /// Move the camera by (`dx`, `dy`) CSS pixels of the screen: the
     /// overlay's stick, sent every frame it is held.
     Pan {
@@ -284,7 +278,7 @@ fn apply(state: &mut AppState, command: Command) {
                 sidebar(state, SidebarAction::SelectTab(tab));
             }
         }
-        Command::Cameo { id, right, shift } => {
+        Command::Cameo { id, right } => {
             let at_build_limit = state
                 .match_state
                 .match_presentation
@@ -301,7 +295,7 @@ fn apply(state: &mut AppState, command: Command) {
                 SidebarAction::CameoPress {
                     type_id: id,
                     right,
-                    shift,
+                    shift: false,
                     at_build_limit,
                 },
             );
@@ -406,7 +400,6 @@ fn apply(state: &mut AppState, command: Command) {
         Command::Base => dispatch_hud_hotkey(state, HotkeyCommand::CenterBase),
         Command::Event => dispatch_hud_hotkey(state, HotkeyCommand::CenterOnRadarEvent),
         Command::Menu => dispatch_hud_hotkey(state, HotkeyCommand::Options),
-        Command::Diplomacy => sidebar(state, SidebarAction::OpenDiplomacy),
         Command::Chat { text } => crate::app::input::chat::send_line(state, &text),
         Command::Repair => sidebar(state, SidebarAction::ToggleRepairMode),
         Command::Sell => sidebar(state, SidebarAction::ToggleSellMode),
@@ -441,14 +434,6 @@ fn apply(state: &mut AppState, command: Command) {
             crate::app::input::camera::set_camera_position(input, position);
         }
         Command::Pan { .. } => {}
-        Command::Scroll { up } => dispatch_hud_hotkey(
-            state,
-            if up {
-                HotkeyCommand::SidebarUp
-            } else {
-                HotkeyCommand::SidebarDown
-            },
-        ),
     }
 }
 
@@ -1089,7 +1074,6 @@ fn strip_items(state: &mut AppState) -> (Vec<Value>, Vec<Value>) {
                 "progress": item.progress,
                 "online": !item.is_on_hold,
                 "armed": item.is_armed,
-                "enabled": item.enabled,
             }));
             continue;
         }
@@ -1108,8 +1092,6 @@ fn strip_items(state: &mut AppState) -> (Vec<Value>, Vec<Value>) {
             "building": item.is_building_this_type,
             "queued": item.queued_count,
             "enabled": item.enabled,
-            "limit": item.at_build_limit,
-            "armed": item.is_armed,
         }));
     }
     (items, supers)
