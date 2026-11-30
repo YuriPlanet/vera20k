@@ -1209,8 +1209,12 @@ pub struct Simulation {
     /// or hashed. Terrain/query/input clones do not share its mutable state.
     #[serde(skip)]
     native_local_cell_cursor: Forked<Option<crate::map::resolved_terrain::NativeLocalCellCursor>>,
+    /// The shared allocated-cell Reset/Next cursor (`0x00578350` /
+    /// `0x00578290`): each walk over the allocated cells
+    /// (`allocated_map_cells`) steps it, a cell's work may move it, and a
+    /// nested walk overwrites it. Scratch, not saved or hashed.
     #[serde(skip)]
-    native_allocated_cell_cursor:
+    pub(crate) native_allocated_cell_cursor:
         Forked<Option<crate::map::resolved_terrain::NativeAllocatedCellCursor>>,
     /// Serialized value authority for allocated real CellClass bridge bits.
     /// The derived terrain grid is skipped; load installs its pristine map
