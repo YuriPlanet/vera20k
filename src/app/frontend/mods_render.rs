@@ -6,6 +6,7 @@ use std::borrow::Cow;
 
 use anyhow::Result;
 
+use crate::app::frontend::main_menu_shell_render as main_menu;
 use crate::app::frontend::menu_page_render::{
     FamilyFrame, encode_family_page, family_art_ready, page_panel_state, page_tree,
 };
@@ -20,6 +21,7 @@ use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
 use crate::render::hud_paint::Material;
+use crate::render::movie_backdrop::WidePage;
 use crate::render::shell_paint::SHELL_TEXT_RGB_ENABLED;
 use crate::ui::mods_shell::{self, PAGE};
 use crate::ui::movies_credits_shell::{family_list_selected, find_family_list};
@@ -136,7 +138,8 @@ pub(crate) fn render_mods_page(
     ) {
         return Ok(false);
     }
-    let layout = crate::app::frontend::shell_layout::mods_layout(&renderer.gpu);
+    let layout =
+        crate::app::frontend::shell_layout::mods_layout(&renderer.gpu, frontend.wide_menus);
     let (scale, dialog) = (layout.page.scale, PAGE.dialog);
     // Use This Mod is dark while the selection is nothing to change to, Check
     // Files while it is the original game.
@@ -178,7 +181,10 @@ pub(crate) fn render_mods_page(
         dialog,
         &tree,
     );
-    frame.backdrop = true;
+    let is_wide = layout.page.is_wide();
+    frame.backdrop = !is_wide;
+    frame.wide =
+        main_menu::wide_still_draws(renderer, frontend, &layout.page, WidePage::Options);
     // Android: the name dialog is painted over the finished page, so the
     // page's pass must not draw the cursor under the dialog's art; the
     // dialog's own pass draws it last.
@@ -248,8 +254,14 @@ pub(crate) fn render_mods_page(
                 style,
             );
         }
-        frame.list_boxes.push((layout.list, geometry.scrollbar));
-        frame.list_boxes.push((layout.details, None));
+        if is_wide {
+            let grounds = [layout.list, layout.details];
+            let draw = main_menu::wide_grounds(frontend, &grounds);
+            frame.under.extend(draw);
+        } else {
+            frame.list_boxes.push((layout.list, geometry.scrollbar));
+            frame.list_boxes.push((layout.details, None));
+        }
         if let Some(atlas) = atlas {
             frame.over.draw(Material::Controls, |details, _| {
                 crate::app::frontend::skirmish_shell_render::paint_list_frame(

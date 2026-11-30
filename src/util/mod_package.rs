@@ -199,10 +199,19 @@ mod native {
     }
 
     fn asset_directory(name: &str) -> bool {
-        // `hd_art`: an HD art pack (`render::hd_art`), alone or in a mod.
-        ["ini", "resources", "maps", "mixfiles", "taunts", "hd_art"]
-            .iter()
-            .any(|asset| asset.eq_ignore_ascii_case(name))
+        // `hd_art`: an HD art pack (`render::hd_art`), and `widescreen`: wide
+        // menu pictures (`render::movie_backdrop`), alone or in a mod.
+        [
+            "ini",
+            "resources",
+            "maps",
+            "mixfiles",
+            "taunts",
+            "hd_art",
+            "widescreen",
+        ]
+        .iter()
+        .any(|asset| asset.eq_ignore_ascii_case(name))
     }
 
     fn is_game_root(path: &Path) -> io::Result<bool> {
@@ -1257,6 +1266,44 @@ mod tests {
             drop(ready);
             assert!(!prepared_path.exists());
         }
+    }
+
+    /// A mod of wide menu pictures alone is one expanded mod, not parts to
+    /// assemble, even beside another folder of its own.
+    #[test]
+    fn a_mod_of_wide_pictures_alone_is_read_where_it_is() {
+        let root = tempfile::tempdir().unwrap();
+        write_files(
+            root.path(),
+            &[
+                ("mod.ini", b"[Mod]\nName=Wide"),
+                ("Widescreen/MenuBackground.png", b"picture"),
+                ("Extras/notes.png", b"picture"),
+            ],
+        );
+        let folder = ModFolder::open(root.path(), None).unwrap();
+        assert!(!folder.is_prepared());
+        assert_eq!(folder.path(), root.path());
+    }
+
+    /// Add Mod takes a download of wide menu pictures alone.
+    #[cfg(any(
+        windows,
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "android"
+    ))]
+    #[test]
+    fn add_mod_imports_wide_pictures_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let (mods, download) = (root.path().join("Mods"), root.path().join("Wide.zip"));
+        let picture = ("widescreen/MenuBackground.png", b"picture".as_slice());
+        write_zip(&download, &[picture], zip::CompressionMethod::Stored);
+        let plan = ModImport::plan(&[download]).unwrap();
+        let import = plan.prepare(&mods, &AtomicBool::new(false)).unwrap();
+        let folder = ModFolder::open(&mods.join(import.install().unwrap()), None).unwrap();
+        assert!(!folder.is_prepared());
+        assert_eq!(fs::read(folder.join(picture.0)).unwrap(), picture.1);
     }
 
     #[test]

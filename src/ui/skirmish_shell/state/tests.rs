@@ -1682,6 +1682,70 @@ fn accepted_map_shrink_resets_and_hides_complete_opponent_rows_atomically() {
 }
 
 #[test]
+fn the_wide_page_scrolls_thirty_players_seven_computer_rows_at_a_time() {
+    let maps = [test_map_entry_with_starts("thirty.mmx", 30)];
+    let mut shell = SkirmishShellState::default();
+    initialize_rows_for_selected_map(&mut shell, &maps);
+    shell.set_wide(true, 30);
+    let layout = super::super::compute_wide_layout(1920, 1080).expect("wide page");
+    assert_eq!(layout.shown_rows, shell.shown_rows(30));
+    assert_eq!(super::opponent_scroll_rows(&shell, &maps), Some((29, 7)));
+
+    // Four pages of seven show computer rows 1 to 28 once each. The last one
+    // shows where the scrolling ends, below.
+    let mut seen = vec![0; 30];
+    for first in [0, 7, 14, 21] {
+        shell.first_opponent = first;
+        for (row, count) in seen.iter_mut().enumerate().skip(1) {
+            let shows = player_row_visible(&shell, &maps, row);
+            let placed = combo_rect(&layout, &shell, SkirmishComboId::AiType(row - 1));
+            assert_eq!(shows, placed.is_some(), "row {row} from {first}");
+            *count += usize::from(shows);
+        }
+    }
+    assert!(seen[1..29].iter().all(|&count| count == 1), "{seen:?}");
+    assert_eq!(seen[29], 0);
+
+    // The last place it scrolls to ends on player thirty, and the ordinary
+    // page, which shows more rows, does not scroll so far.
+    shell.first_opponent = 29;
+    shell.set_wide(true, 30);
+    assert_eq!(shell.first_opponent, 22);
+    assert!(player_row_visible(&shell, &maps, 29));
+    shell.set_wide(false, 30);
+    assert_eq!((shell.first_opponent, shell.shown_rows(30)), (17, 13));
+    assert!(player_row_visible(&shell, &maps, 29));
+}
+
+#[test]
+fn switch_layout_is_a_button_on_the_wide_pages_alone() {
+    use super::super::layout::LAYOUT_SWITCH;
+    let maps = [test_map_entry_with_starts("thirty.mmx", 30)];
+    let wide = super::super::compute_wide_layout(1920, 1080).expect("wide page");
+    let panel = super::super::compute_wide_panel_map_layout(1920, 1080, 30).expect("wide page");
+    for (panel_map, layout) in [(false, wide), (true, panel)] {
+        let mut shell = SkirmishShellState::default();
+        initialize_rows_for_selected_map(&mut shell, &maps);
+        shell.panel_map = panel_map;
+        shell.set_wide(true, 30);
+        // The rows that show and the ones it scrolls by agree on either page.
+        assert_eq!(layout.shown_rows, shell.shown_rows(30));
+        let rows = super::opponent_scroll_rows(&shell, &maps);
+        assert_eq!(rows, Some((29, layout.shown_rows - 1)));
+        shell.first_opponent = 29;
+        shell.set_wide(true, 30);
+        assert!(player_row_visible(&shell, &maps, 29));
+
+        let button = layout.static_rect(LAYOUT_SWITCH);
+        let (x, y) = (button.x + button.w / 2, button.y + button.h / 2);
+        drive(&mut shell, &layout, &maps, page::Pointer::Down, x, y);
+        let action = drive(&mut shell, &layout, &maps, page::Pointer::Up, x, y);
+        assert_eq!(action, Some(SkirmishShellAction::SwitchLayout));
+    }
+    assert!(compute_layout(800, 600).statics.get(LAYOUT_SWITCH).is_none());
+}
+
+#[test]
 fn thirty_start_map_scrolls_its_computer_rows_through_to_player_thirty() {
     let maps = [test_map_entry_with_starts("thirty.mmx", 30)];
     let mut shell = SkirmishShellState::default();

@@ -325,12 +325,18 @@ impl MapPictureSession {
             std::mem::take(&mut self.readback_armed),
             "a frame arrived that was not asked for"
         );
+        // The readback hands every 8-bit colour frame over as BGRA bytes; an
+        // RGBA one (`GpuContext::new_offscreen`'s, the Android helper's) was
+        // swapped there.
         ensure!(
             matches!(
                 format,
-                wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
+                wgpu::TextureFormat::Bgra8Unorm
+                    | wgpu::TextureFormat::Bgra8UnormSrgb
+                    | wgpu::TextureFormat::Rgba8Unorm
+                    | wgpu::TextureFormat::Rgba8UnormSrgb
             ),
-            "the frame is {format:?}, not BGRA8"
+            "the frame is {format:?}, not an 8-bit colour frame"
         );
         let plan = self.plan.as_mut().context("no plan for the frame")?;
         // The renderer draws the world at the rounded camera (`update_camera`).

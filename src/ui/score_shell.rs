@@ -26,7 +26,7 @@ use crate::ui::shell::geom::RectPx;
 use crate::ui::shell::geom::ShellAlign;
 use crate::ui::shell::layout::RectTable;
 use crate::ui::shell::layout_data;
-use crate::ui::shell::menu_page::{MenuPageButtonSpec, MenuPageLayout, MenuPageSpec};
+use crate::ui::shell::menu_page::{self, MenuPageButtonSpec, MenuPageLayout, MenuPageSpec};
 use crate::ui::shell::paging::RowPage;
 use crate::ui::shell::static_reveal::{Kind1Params, Kind1RevealWindow, PresentedKind1Static};
 
@@ -309,6 +309,17 @@ pub fn compute_layout(screen_w: u32, screen_h: u32) -> ScoreLayout {
         h,
     );
     ScoreLayout { page, table }
+}
+
+/// VERA's wide page: the panel docked to the window's right edge, the table
+/// in the middle of the space beside it. None in a window no wider than 4:3.
+pub fn compute_wide_layout(screen_w: u32, screen_h: u32) -> Option<ScoreLayout> {
+    use vera20k_gui::shell::geom::ScaledRects;
+    let docked = menu_page::wide_scale(screen_w as i32, screen_h as i32)?;
+    let authored = compute_layout(800, 600);
+    let page = authored.page.scaled_rects(docked).widened();
+    let table = authored.table.placed(|rect| page.wide_content(rect));
+    Some(ScoreLayout { page, table })
 }
 
 impl ScoreLayout {
@@ -848,5 +859,37 @@ mod tests {
         );
         assert_eq!(format_game_number(&model, "%d%% %s"), "2% %s");
         assert_eq!(format_game_number(&model, "Game: %d"), "Game: 2");
+    }
+
+    /// VERA: the wide page docks the panel, with Continue and the paging pair,
+    /// and keeps the table and its shade in the middle of the space beside it.
+    #[test]
+    fn the_wide_page_centres_its_table_beside_the_docked_panel() {
+        use crate::ui::shell::geom::fit_window;
+        for (w, h) in [(1280, 720), (1366, 768), (1920, 1080), (1920, 1200)]
+            .into_iter()
+            .chain([(2560, 1440), (3440, 1440), (3840, 2160)])
+        {
+            let wide = compute_wide_layout(w, h).unwrap();
+            let page = fit_window(w, h, compute_layout);
+            let panel_x = wide.page.right_panel.top.x;
+            let step = wide.page.scale.factor().ceil() as i32 + 1;
+            assert!(wide.page.is_wide() && !page.page.is_wide(), "{w}x{h}");
+            assert_eq!(wide.page.lower_strip.x, 0, "{w}x{h}");
+            for (id, centred) in page.table.iter() {
+                let placed = wide.table.get(id).unwrap();
+                assert!((placed.x - centred.x).abs() <= step, "{id:#x} at {w}x{h}");
+                assert_eq!((placed.y, placed.h), (centred.y, centred.h));
+                assert!(placed.x >= 0 && placed.x + placed.w <= panel_x, "{w}x{h}");
+            }
+            let (shade, centred) = (wide.shaded_rect(8).unwrap(), page.shaded_rect(8).unwrap());
+            assert!((shade.x - centred.x).abs() <= step, "{w}x{h}");
+            assert_eq!((shade.y, shade.h), (centred.y, centred.h), "{w}x{h}");
+            for id in [CONTINUE_BUTTON, PREVIOUS_PAGE, NEXT_PAGE] {
+                assert!(wide.control_rect(id, true).unwrap().x >= panel_x, "{w}x{h}");
+            }
+        }
+        assert!(compute_wide_layout(1024, 768).is_none());
+        assert!(compute_wide_layout(800, 600).is_none());
     }
 }

@@ -250,7 +250,8 @@ pub struct GpuContext {
     // Android suspension drops it while retaining the device and game resources.
     surface: Mutex<Option<wgpu::Surface<'static>>>,
     instance: wgpu::Instance,
-    window: Arc<Window>,
+    /// The window a swapchain is made from; `None` for an offscreen context.
+    window: Option<Arc<Window>>,
     /// The logical GPU device — used to create buffers, textures, pipelines.
     pub device: wgpu::Device,
     /// The command queue — used to submit render commands to the GPU.
@@ -315,6 +316,87 @@ impl GpuContext {
             on_adapter,
         ))
         .context(GraphicsUnavailable)
+    }
+
+    /// Initialize wgpu for a hidden run with no window.
+    ///
+    /// Frames render into a texture of this size and are read back, never
+    /// presented: the Android map-picture helper runs in a service with no
+    /// activity. `CaptureTarget` already provides that texture for a hidden
+    /// capture window; here it is the only frame source.
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    pub(crate) fn new_offscreen(size: (u32, u32), backends: wgpu::Backends) -> Result<Self> {
+        block_on(Self::new_offscreen_async(size, backends)).context(GraphicsUnavailable)
+    }
+
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    async fn new_offscreen_async(size: (u32, u32), backends: wgpu::Backends) -> Result<Self> {
+        let (width, height) = (size.0.max(1), size.1.max(1));
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends,
+            flags: instance_flags(),
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                compatible_surface: None,
+                force_fallback_adapter: false,
+                apply_limit_buckets: false,
+            })
+            .await
+            .context("No suitable GPU adapter found — is a GPU available?")?;
+        let adapter_info = adapter.get_info();
+        log::info!(
+            "Using GPU adapter (offscreen): {} ({:?}, driver {} {})",
+            adapter_info.name,
+            adapter_info.backend,
+            adapter_info.driver,
+            adapter_info.driver_info
+        );
+        let texture_dim = requested_texture_dim(
+            adapter_info.backend,
+            adapter_info.device_type,
+            adapter.limits().max_texture_dimension_2d,
+        );
+        // OpenGL gets the WebGL2 fallback's device, as a windowed start does.
+        let gl_fallback = adapter_info.backend == wgpu::Backend::Gl;
+        let (device, queue) = request_device(&adapter, texture_dim, gl_fallback).await?;
+        watch_device_loss(&device);
+        // RGBA renders on every backend; the readback hands it over as BGRA
+        // (`PendingTextureReadback`).
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST,
+            format,
+            width,
+            height,
+            present_mode: wgpu::PresentMode::Fifo,
+            alpha_mode: wgpu::CompositeAlphaMode::Opaque,
+            view_formats: vec![],
+            desired_maximum_frame_latency: 2,
+            color_space: wgpu::SurfaceColorSpace::Auto,
+        };
+        let capture_target = CaptureTarget::new(&device, &config);
+        let handoff = super::frame_handoff::FrameHandoff::new();
+        let queue = super::frame_handoff::HandoffQueue::new(queue, handoff.waiter());
+        Ok(Self {
+            handoff,
+            surface: Mutex::new(None),
+            instance,
+            window: None,
+            device,
+            queue,
+            config,
+            surface_format: format,
+            adapter_info,
+            capture_target: Some(capture_target),
+            timer: super::gpu_timer::GpuTimer::default(),
+            color_vision: super::color_vision::ColorVisionFilter::new(),
+            web_present: None,
+        })
     }
 
     /// Async initialization — called by new() via block_on(). `backends` is
@@ -630,7 +712,7 @@ impl GpuContext {
             handoff,
             surface: Mutex::new(Some(surface)),
             instance,
-            window,
+            window: Some(window),
             device,
             queue,
             config,
@@ -808,9 +890,13 @@ impl GpuContext {
         if slot.is_some() {
             return Ok(());
         }
+        let window = self
+            .window
+            .as_ref()
+            .context("this context has no window to restore a surface from")?;
         let surface = self
             .instance
-            .create_surface(self.window.clone())
+            .create_surface(window.clone())
             .context("recreate the wgpu surface after a resume")?;
         surface.configure(&self.device, &self.config);
         *slot = Some(surface);
@@ -891,12 +977,12 @@ impl GpuContext {
         // queue clones that do not wait for themselves (`HandoffQueue`).
         self.handoff.waiter().wait();
         let mut surface = self.surface.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(surface) = surface.as_mut() else {
-            return Ok(None);
-        };
         if let Some(target) = &self.capture_target {
             return Ok(Some(target.frame()));
         }
+        let Some(surface) = surface.as_mut() else {
+            return Ok(None);
+        };
         acquire_with_recovery(|recovery| {
             if let Some(recovery) = recovery {
                 log::warn!(
@@ -905,9 +991,13 @@ impl GpuContext {
                     self.config.height
                 );
                 if recovery == SurfaceRecovery::Recreate {
+                    let window = self
+                        .window
+                        .as_ref()
+                        .context("this context has no window to recreate a surface from")?;
                     *surface = self
                         .instance
-                        .create_surface(self.window.clone())
+                        .create_surface(window.clone())
                         .context("recreate lost wgpu surface")?;
                 }
                 surface.configure(&self.device, &self.config);

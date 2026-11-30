@@ -246,7 +246,7 @@ fn with_transcript(
     renderer: &RendererState,
     f: impl FnOnce(&mut WolQuickMatchPage, &dyn Fn(&mut WolQuickMatchPage, LanChatLine)),
 ) {
-    let layout = layout(&renderer.gpu);
+    let layout = layout(frontend.wol.as_ref(), &renderer.gpu);
     let rect = layout
         .rect_of(crate::ui::wol_quick_match::TRANSCRIPT)
         .unwrap_or_default();
@@ -283,8 +283,13 @@ pub(crate) fn append_line(
     with_transcript(frontend, renderer, |ui, add| add(ui, line));
 }
 
-pub(crate) fn layout(gpu: &GpuContext) -> WolQuickMatchLayout {
-    shell_layout::on(gpu, WolQuickMatchLayout::new)
+pub(crate) fn layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolQuickMatchLayout {
+    shell_layout::on_wide(
+        gpu,
+        super::wide_pages(wol),
+        WolQuickMatchLayout::new,
+        WolQuickMatchLayout::widened,
+    )
 }
 
 /// The status help under the pointer (`0x006040B0`).
@@ -294,7 +299,7 @@ pub(crate) fn status_key(wol: Option<&WolVisit>) -> Option<&str> {
 
 /// Builds and places `0x117`'s widgets; under a box they take no pointer.
 pub(crate) fn sync(frontend: &mut FrontendState, renderer: &RendererState) -> Option<NodeId> {
-    let layout = layout(&renderer.gpu);
+    let layout = layout(frontend.wol.as_ref(), &renderer.gpu);
     let boxed = App::wol_box_owns_input(frontend.wol.as_ref());
     let root = leaf::sync(
         &mut frontend.shell_controller,

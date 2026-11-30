@@ -216,8 +216,14 @@ impl LanShellRuntime {
     }
 }
 
-pub(crate) fn layout(gpu: &GpuContext) -> LanLobbyLayout {
-    shell_layout::on(gpu, LanLobbyLayout::new)
+/// BB for painting and for the pointer alike. `wide` is
+/// [`FrontendState::wide_menus`].
+pub(crate) fn layout(gpu: &GpuContext, wide: bool) -> LanLobbyLayout {
+    shell_layout::on(gpu, |width, height, scale| {
+        wide.then(|| LanLobbyLayout::wide(width, height))
+            .flatten()
+            .unwrap_or_else(|| LanLobbyLayout::new(width, height, scale))
+    })
 }
 
 pub(crate) fn create_box_layout(gpu: &GpuContext) -> crate::ui::shell::modal::LanCreateGameLayout {
@@ -635,7 +641,7 @@ fn append_chat_to(
         let chat_log = layout.control_rect(crate::ui::wol_lobby::CHAT_LOG);
         (chat_log.unwrap_or_default(), layout.page.scale, 1.0)
     } else {
-        let layout = layout(&renderer.gpu);
+        let layout = layout(&renderer.gpu, frontend.wide_menus);
         (
             layout.rect(CHAT_LOG).unwrap_or_default(),
             layout.page.scale,
@@ -1207,7 +1213,10 @@ pub(crate) fn ime_chat_rect(
         .filter(|runtime| {
             routed && runtime.modal.is_none() && !runtime.creating && runtime.lobby.enabled && chat
         })
-        .map(|_| layout(gpu).chat_text().unwrap_or_default())
+        .map(|_| {
+            let layout = layout(gpu, frontend.wide_menus);
+            layout.chat_text().unwrap_or_default()
+        })
 }
 
 pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Option<&str>) {
@@ -1259,7 +1268,7 @@ pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Optio
 /// view of their caret, the observer box and whether the page takes input;
 /// and the box over it, if any, on its layout.
 pub(crate) fn sync_gui(renderer: &RendererState, frontend: &mut FrontendState) {
-    let layout = layout(&renderer.gpu);
+    let layout = layout(&renderer.gpu, frontend.wide_menus);
     let create = create_box_layout(&renderer.gpu);
     let (width, height) = (
         renderer.render_width(&frontend.screen) as i32,
@@ -1384,7 +1393,7 @@ pub(crate) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) {
     let (x, y) = state.match_state.input.cursor_px();
     // VERA's send key: a platform without Enter sends from the chat box.
     if pressed
-        && layout(&state.renderer.gpu)
+        && layout(&state.renderer.gpu, state.frontend.wide_menus)
             .with_touch_send(state.platform.touch_send)
             .chat_send()
             .is_some_and(|rect| rect.contains(x, y))

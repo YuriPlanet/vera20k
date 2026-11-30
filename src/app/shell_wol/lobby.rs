@@ -550,19 +550,29 @@ impl WolLobby {
 }
 
 pub(crate) fn layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolLobbyLayout {
-    shell_layout::on(gpu, |w, h, scale| match lobby(wol) {
-        Some(lobby) => lobby.ui.layout(w, h, scale),
-        None => WolLobbyLayout::new(w, h, scale, &PAGE),
-    })
+    shell_layout::on_wide(
+        gpu,
+        super::wide_pages(wol),
+        |w, h, scale| match lobby(wol) {
+            Some(lobby) => lobby.ui.layout(w, h, scale),
+            None => WolLobbyLayout::new(w, h, scale, &PAGE),
+        },
+        WolLobbyLayout::widened,
+    )
 }
 
 /// [`layout`] as the online page's chat view lays it out, whichever view
 /// shows: the log the lobby's chat wraps its messages to.
 pub(crate) fn chat_layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolLobbyLayout {
-    shell_layout::on(gpu, |w, h, scale| match lobby(wol) {
-        Some(lobby) => lobby.ui.chat_layout(w, h, scale),
-        None => WolLobbyLayout::new(w, h, scale, &PAGE),
-    })
+    shell_layout::on_wide(
+        gpu,
+        super::wide_pages(wol),
+        |w, h, scale| match lobby(wol) {
+            Some(lobby) => lobby.ui.chat_layout(w, h, scale),
+            None => WolLobbyLayout::new(w, h, scale, &PAGE),
+        },
+        WolLobbyLayout::widened,
+    )
 }
 
 fn lobby(wol: Option<&WolVisit>) -> Option<&WolLobby> {

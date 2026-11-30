@@ -9,7 +9,7 @@ use crate::skirmish_launch::{
 use crate::skirmish_modes::{SkirmishGameMode, mode_by_id};
 
 use super::super::SkirmishStatics;
-use super::super::layout::shown_player_rows;
+use super::super::layout::{SKIRMISH_ROW_COUNT, shown_player_rows};
 use super::trackbars::SkirmishTrackbarBounds;
 use super::{
     ChooseMapModalState, RandomMapSetupModalState, SkirmishModeSelection, SkirmishShellOpponent,
@@ -173,6 +173,12 @@ pub struct SkirmishShellState {
     /// page shows. A map with more than eight starts scrolls its computer
     /// rows under the player's own row; 0 on a retail map.
     pub(crate) first_opponent: usize,
+    /// VERA's wide page is in use ([`Self::set_wide`]): it has room for the
+    /// retail eight rows only, so more players scroll.
+    pub(crate) wide: bool,
+    /// `[VERA] SkirmishPanelMap=`: the wide page has its map preview in the
+    /// right panel, not large under the player rows.
+    pub(crate) panel_map: bool,
     pub selected_mode_allies_allowed: bool,
     pub selected_mode_must_ally: bool,
     pub choose_map_modal: Option<ChooseMapModalState>,
@@ -306,6 +312,8 @@ impl Default for SkirmishShellState {
             session: skirmish_session_options(&options),
             opponents: default_opponents(LaunchCountry::Russia),
             first_opponent: 0,
+            wide: false,
+            panel_map: false,
             selected_mode_allies_allowed: true,
             selected_mode_must_ally: false,
             choose_map_modal: None,
@@ -338,6 +346,34 @@ impl SkirmishShellState {
         self.mcv_redeploy = options.mcv_redeploy;
         self.launch_options_base = SkirmishLaunchOptions::from_game_options(options);
         self.session = skirmish_session_options(&self.launch_options_base);
+    }
+
+    /// Whether the window shows VERA's wide page. The rows on show and the
+    /// first computer row follow it, for the map's `rows` admitted rows.
+    pub(crate) fn set_wide(&mut self, wide: bool, rows: usize) {
+        self.wide = wide;
+        self.first_opponent = self.first_opponent.min(self.last_first_opponent(rows));
+    }
+
+    pub(crate) fn is_wide(&self) -> bool {
+        self.wide
+    }
+
+    /// The player rows the page shows for a map admitting `rows`: eight over
+    /// the wide page's large map preview, or [`shown_player_rows`]. The layout and the scrolling
+    /// both read it, so they cannot disagree.
+    pub fn shown_rows(&self, rows: usize) -> usize {
+        if self.wide && !self.panel_map {
+            SKIRMISH_ROW_COUNT
+        } else {
+            shown_player_rows(rows)
+        }
+    }
+
+    /// The last [`Self::first_opponent`] for `rows` admitted player rows,
+    /// which shows the map's last computer rows; 0 while every row shows.
+    fn last_first_opponent(&self, rows: usize) -> usize {
+        rows.saturating_sub(self.shown_rows(rows))
     }
 
     /// The row slot (`0..shown`, [`SkirmishShellLayout::shown_rows`])
@@ -393,7 +429,7 @@ pub fn player_row_visible(state: &SkirmishShellState, maps: &[MapMenuEntry], row
         return true;
     }
     let rows = selected_player_rows(state, maps);
-    row < rows && state.row_slot(row, shown_player_rows(rows)).is_some()
+    row < rows && state.row_slot(row, state.shown_rows(rows)).is_some()
 }
 
 /// The player rows the selected map admits: the retail eight with no map.
@@ -410,16 +446,11 @@ fn admitted_player_rows(capacity: i32) -> usize {
     capacity.clamp(0, SKIRMISH_MAX_SLOT_COUNT as i32) as usize
 }
 
-/// The last [`SkirmishShellState::first_opponent`] for `rows` admitted player
-/// rows, which shows the map's last computer rows; 0 while every row shows
-/// ([`shown_player_rows`]).
-pub(super) fn last_first_opponent(rows: usize) -> usize {
-    rows.saturating_sub(shown_player_rows(rows))
-}
-
 fn reset_rows_hidden_by_capacity(state: &mut SkirmishShellState, capacity: i32) {
     let capacity = admitted_player_rows(capacity);
-    state.first_opponent = state.first_opponent.min(last_first_opponent(capacity));
+    state.first_opponent = state
+        .first_opponent
+        .min(state.last_first_opponent(capacity));
     let visible_opponents = capacity.saturating_sub(1);
     let team_default = inactive_ai_team_default(state);
     for opponent in state.opponents.iter_mut().skip(visible_opponents) {

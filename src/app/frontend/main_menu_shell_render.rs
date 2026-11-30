@@ -31,6 +31,7 @@ use crate::render::batch::SpriteInstance;
 use crate::render::bink_movie::BinkMovieSurface;
 use crate::render::gpu::GpuContext;
 use crate::render::main_menu_shell_chrome::MainMenuShellChromeAtlas;
+use crate::render::movie_backdrop::{MovieBackdrop, WidePage, beside_panel};
 use crate::render::shell_paint::{
     self, CURSOR_DEPTH, MOVIE_DEPTH, PaintLabel, SHELL_TEXT_RGB_ENABLED,
 };
@@ -41,6 +42,7 @@ use crate::render::shell_ui_style_assets::{
 use crate::ui::main_menu_shell::{MAIN_MENU_PAGE, MainMenuMovieBase, MainMenuShellLayout};
 use crate::ui::shell::geom::RectPx;
 use crate::ui::shell::geom::ShellAlign;
+use crate::ui::shell::menu_page::MenuPageLayout;
 use crate::ui::shell::static_reveal::Kind1RevealWindow;
 
 /// Archive holding the Red Alert 2 menu loop used by the unchecked default.
@@ -364,6 +366,203 @@ pub(crate) fn movie_draw(
     })
 }
 
+/// The player's own background for wide `page`, once the menus' art is
+/// loaded.
+fn wide_picture<'a>(
+    renderer: &RendererState,
+    frontend: &'a FrontendState,
+    page: WidePage,
+) -> Option<&'a MovieBackdrop> {
+    let atlas = frontend.skirmish_shell_chrome.as_ref()?;
+    let pictures = &atlas.wide_pictures;
+    pictures.get(&renderer.gpu, &renderer.batch_renderer, page)
+}
+
+/// Keep the movie's blurred copy while a wide page has no picture to draw.
+pub(super) fn sync_wide_backdrop(
+    renderer: &RendererState,
+    frontend: &mut FrontendState,
+    layout: &MenuPageLayout,
+    page: WidePage,
+) {
+    let blurred = layout.is_wide() && wide_picture(renderer, frontend, page).is_none();
+    if let Some(movie) = frontend.main_menu_movie.as_mut() {
+        movie.show_backdrop(&renderer.gpu, &renderer.batch_renderer, blurred);
+    }
+}
+
+/// VERA: what a wide movie page draws behind its movie, also while a slide
+/// hides that ([`FamilyFrame::wide`]), down to the movie's bottom edge,
+/// which the lower strip covers: the player's picture centred on the movie
+/// ([`MovieBackdrop::around_movie`]), or the movie's blurred copy left of
+/// the panel. None on a page that is not wide.
+pub(super) fn wide_backdrop_draws<'a>(
+    renderer: &RendererState,
+    frontend: &'a FrontendState,
+    layout: &MenuPageLayout,
+    page: WidePage,
+) -> Option<Vec<TexturedDraw<'a>>> {
+    if !layout.is_wide() {
+        return None;
+    }
+    let depth = shell_paint::WIDE_BACKDROP_DEPTH;
+    let blurred = || {
+        let beside_panel = RectPx {
+            x: 0,
+            w: layout.right_panel.top.x,
+            ..layout.movie
+        };
+        let backdrop = frontend.main_menu_movie.as_ref()?.backdrop()?;
+        Some((backdrop, vec![backdrop.instance(beside_panel, depth)]))
+    };
+    let shown = wide_picture(renderer, frontend, page)
+        .map(|picture| {
+            let quads = picture.around_movie(layout.screen, layout.movie, depth);
+            (picture, quads)
+        })
+        .or_else(blurred);
+    let draw = shown.map(|(backdrop, instances)| TexturedDraw {
+        texture: backdrop.batch_texture(),
+        instances,
+    });
+    Some(draw.into_iter().collect())
+}
+
+/// VERA: what a wide page without the movie draws in place of the parent
+/// background, as wide Options does: the player's picture beside the panel
+/// ([`beside_panel`]), or a blurred background over the window: Campaign's
+/// and the online pages' own, or the shell's. None on a page that is not
+/// wide.
+pub(super) fn wide_still_draws<'a>(
+    renderer: &RendererState,
+    frontend: &'a FrontendState,
+    layout: &MenuPageLayout,
+    page: WidePage,
+) -> Option<Vec<TexturedDraw<'a>>> {
+    if !layout.is_wide() {
+        return None;
+    }
+    let blurred = || {
+        let campaign = || frontend.campaign_art.as_ref()?.wide_background.as_ref();
+        let online = |dialog| {
+            let art = crate::app::shell_wol::leaf::art(&frontend.wol_art, dialog)?;
+            art.wide_background.as_ref()
+        };
+        let own = match page {
+            WidePage::Campaign | WidePage::CampaignRa2 => campaign(),
+            WidePage::OnlineLogin => online(crate::ui::wol_login::DIALOG),
+            WidePage::OnlineLobby => online(crate::ui::wol_lobby::DIALOG),
+            WidePage::OnlineOptions => online(crate::ui::wol_options::DIALOG),
+            WidePage::OnlineQuickMatch => online(crate::ui::wol_quick_match::DIALOG),
+            _ => None,
+        };
+        let atlas = frontend.skirmish_shell_chrome.as_ref()?;
+        let background = own.or(atlas.wide_shell_background.as_ref())?;
+        Some((background, layout.screen))
+    };
+    let area = beside_panel(layout.right_panel.top.x, layout.scale);
+    let draw = wide_picture(renderer, frontend, page)
+        .map(|picture| (picture, area))
+        .or_else(blurred)
+        .map(|(background, area)| TexturedDraw {
+            texture: background.batch_texture(),
+            instances: vec![background.instance(area, shell_paint::WIDE_BACKDROP_DEPTH)],
+        });
+    Some(draw.into_iter().collect())
+}
+
+/// VERA: the player's own picture for a wide `page`, RA2 mode's Campaign or
+/// a campaign score, in place of the dialog's background at `background`: as
+/// tall, and centred on it, so that what it shows of the page's opaque art
+/// lies under that in every window. None without that picture.
+pub(super) fn wide_aligned_draws<'a>(
+    renderer: &RendererState,
+    frontend: &'a FrontendState,
+    layout: &MenuPageLayout,
+    background: RectPx,
+    page: WidePage,
+) -> Option<Vec<TexturedDraw<'a>>> {
+    let pictures = &frontend.skirmish_shell_chrome.as_ref()?.wide_pictures;
+    let (gpu, batch) = (&renderer.gpu, &renderer.batch_renderer);
+    let picture = pictures.own(gpu, batch, page)?;
+    let depth = shell_paint::WIDE_BACKDROP_DEPTH;
+    Some(vec![TexturedDraw {
+        texture: picture.batch_texture(),
+        instances: picture.around_movie(layout.screen, background, depth),
+    }])
+}
+
+/// VERA: the first of the player's own pictures for a wide score `0x108`,
+/// beside the panel. None without one: the side's art shows instead, with
+/// [`wide_blurred_draws`] at its sides.
+pub(super) fn wide_score_draws<'a>(
+    renderer: &RendererState,
+    frontend: &'a FrontendState,
+    layout: &MenuPageLayout,
+    pages: &[WidePage],
+) -> Option<Vec<TexturedDraw<'a>>> {
+    let pictures = &frontend.skirmish_shell_chrome.as_ref()?.wide_pictures;
+    let (gpu, batch) = (&renderer.gpu, &renderer.batch_renderer);
+    let picture = pages.iter().find_map(|&page| pictures.own(gpu, batch, page))?;
+    let area = beside_panel(layout.right_panel.top.x, layout.scale);
+    Some(vec![TexturedDraw {
+        texture: picture.batch_texture(),
+        instances: vec![picture.instance(area, shell_paint::WIDE_BACKDROP_DEPTH)],
+    }])
+}
+
+/// VERA: `background`, a page's own art blurred, over a wide page's window.
+pub(super) fn wide_blurred_draws<'a>(
+    layout: &MenuPageLayout,
+    background: Option<&'a MovieBackdrop>,
+) -> Vec<TexturedDraw<'a>> {
+    let draw = background.map(|background| TexturedDraw {
+        texture: background.batch_texture(),
+        instances: vec![background.instance(layout.screen, shell_paint::WIDE_BACKDROP_DEPTH)],
+    });
+    draw.into_iter().collect()
+}
+
+/// VERA: the darker ground of a family list box `window` over
+/// [`wide_still_draws`], inside its frame ring as
+/// [`push_family_list_backing`] has it on the 4:3 page.
+pub(super) fn wide_list_backing(
+    frontend: &FrontendState,
+    window: RectPx,
+) -> Option<TexturedDraw<'_>> {
+    wide_grounds(frontend, &[window])
+}
+
+/// [`wide_list_backing`] behind each of `windows`.
+pub(super) fn wide_grounds<'a>(
+    frontend: &'a FrontendState,
+    windows: &[RectPx],
+) -> Option<TexturedDraw<'a>> {
+    let atlas = frontend.skirmish_shell_chrome.as_ref()?;
+    let pixel = atlas.white_pixel?;
+    let depth = shell_paint::PARENT_BACKGROUND_DEPTH;
+    let shade = |&window: &RectPx| shell_paint::wide_list_shade(pixel, window, depth);
+    Some(TexturedDraw {
+        texture: &atlas.texture,
+        instances: windows.iter().map(shade).collect(),
+    })
+}
+
+/// VERA: score `0x108`'s shaded `rect` over the player's picture, as dark as
+/// the proc leaves the side's art (`0x00621B80`, colour 0, weight `0x9F`).
+pub(super) fn wide_score_ground(
+    frontend: &FrontendState,
+    rect: RectPx,
+    depth: f32,
+) -> Option<TexturedDraw<'_>> {
+    let atlas = frontend.skirmish_shell_chrome.as_ref()?;
+    let shade = shell_paint::wide_shade(atlas.white_pixel?, rect, 159.0 / 255.0, depth);
+    Some(TexturedDraw {
+        texture: &atlas.texture,
+        instances: vec![shade],
+    })
+}
+
 pub(crate) fn ensure_movie_for_current_layout(
     renderer: &RendererState,
     frontend: &mut FrontendState,
@@ -371,7 +570,8 @@ pub(crate) fn ensure_movie_for_current_layout(
     options_profile: &RetailOptionsProfile,
     requested_owner: Ra2tsDialogOwner,
 ) -> Result<()> {
-    let layout = shell_layout::main_menu_layout(&renderer.gpu);
+    let layout =
+        shell_layout::main_menu_layout(&renderer.gpu, options_profile.wide_main_menu);
     let yr_original_style = options_profile.plays_yr_original_style();
     let requested_identity =
         Ra2tsMovieSessionIdentity::new(requested_owner, layout.movie_base, yr_original_style);
@@ -633,8 +833,10 @@ fn render_main_menu(
         return Ok(false);
     }
 
-    let layout = shell_layout::main_menu_layout(&renderer.gpu);
+    let wide_main_menu = persistence.options_profile.wide_main_menu;
+    let layout = shell_layout::main_menu_layout(&renderer.gpu, wide_main_menu);
     let page = layout.page();
+    sync_wide_backdrop(renderer, frontend, &page, WidePage::MainMenu);
     // The teardown slide starts with a full dialog repaint (`0x00622C4F`)
     // that covers the children, and the engine pumps no messages until it
     // ends: the heading, status and version statics stay blank and the
@@ -667,7 +869,7 @@ fn render_main_menu(
         title: title_window.filter(|_| !backdrop),
         status,
     };
-    let tree = FamilyPage::MainMenu.tree(&renderer.gpu, frontend);
+    let tree = FamilyPage::MainMenu.tree(&renderer.gpu, frontend, wide_main_menu);
     // An open box paints over the page next, with the cursor above it.
     let boxed = frontend.shell_message_box.is_some();
     let title = MAIN_MENU_PAGE.title_key;
@@ -677,6 +879,7 @@ fn render_main_menu(
         &tree,
     );
     frame.backdrop = true;
+    frame.wide = wide_backdrop_draws(renderer, frontend, &page, WidePage::MainMenu);
     frame
         .under
         .extend(movie_draw(&frontend.main_menu_movie, page.movie).filter(|_| movie_shown));

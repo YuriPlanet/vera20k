@@ -60,6 +60,7 @@ pub mod loading_screen_chrome;
 pub mod locomotor_visual;
 pub mod main_menu_shell_chrome;
 pub(crate) mod model_draw;
+pub(crate) mod movie_backdrop;
 pub mod native_surface_format;
 pub mod native_z;
 pub mod overlay_assets;

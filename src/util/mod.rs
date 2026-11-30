@@ -81,6 +81,7 @@ pub mod native_affine;
 // Platform services retain the standard-library types on native targets.
 pub mod file_system;
 pub mod sync;
+pub mod mappic;
 pub mod thread_stack;
 pub mod time;
 

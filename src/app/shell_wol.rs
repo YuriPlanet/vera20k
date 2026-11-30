@@ -259,6 +259,8 @@ pub(crate) struct WolVisit {
     provider: WolProvider,
     /// Full retail controls belong to explicit native UI captures only.
     legacy_ui: bool,
+    /// [`FrontendState::wide_menus`], for the layouts that see the visit alone.
+    pub(crate) wide_menus: bool,
     live_service: Option<live_service::LiveService>,
     requests: Vec<WolServiceRequest>,
     /// Latest account form submission, including one still queued for the next poll.
@@ -329,6 +331,11 @@ pub(crate) struct WolVisit {
     spawned: Option<live_service::SpawnedVisit>,
 }
 
+/// [`WolVisit::wide_pages`] of the visit, if there is one.
+pub(crate) fn wide_pages(wol: Option<&WolVisit>) -> bool {
+    wol.is_some_and(WolVisit::wide_pages)
+}
+
 impl WolVisit {
     fn open(saved_shuffle: bool) -> Self {
         Self {
@@ -344,6 +351,7 @@ impl WolVisit {
             flow: None,
             provider: WolProvider::Unavailable,
             legacy_ui: false,
+            wide_menus: false,
             live_service: None,
             requests: Vec::new(),
             account_attempt: 0,
@@ -372,6 +380,11 @@ impl WolVisit {
             quick_match: Default::default(),
             spawned: None,
         }
+    }
+
+    /// Whether the visit's pages go wide: the normal online visit's.
+    pub(crate) fn wide_pages(&self) -> bool {
+        self.wide_menus && self.modern_ui()
     }
 
     pub(crate) fn modern_ui(&self) -> bool {
@@ -691,6 +704,7 @@ impl App {
         let mut visit = WolVisit::open(saved_shuffle);
         visit.provider = frontend.wol_capture_provider.unwrap_or(WolProvider::Online);
         visit.set_legacy_ui(frontend.native_shell_ui);
+        visit.wide_menus = frontend.wide_menus;
         frontend.wol = Some(visit);
         // Persona I/O is selected by the new visit's provider, never a
         // previous visit (or the absence of one).

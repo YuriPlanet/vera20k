@@ -484,7 +484,7 @@ impl GameOptionsLayout {
     /// under them on the left, VERA's own on the right, and OK in the room's
     /// place.
     pub fn over(page: &SkirmishShellLayout) -> Self {
-        let scale = page.scale;
+        let scale = page.content_scale();
         // The retail page sits in its own window; a fitted one is the
         // 800x600 page, scaled.
         let menu = if scale.is_unscaled() {

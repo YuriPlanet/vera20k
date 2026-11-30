@@ -148,7 +148,7 @@ impl App {
         }
         let modal = (frontend.skirmish_shell_state.choose_map_modal.as_ref())
             .filter(|modal| modal.message_box.is_none() && !modal.is_hidden())?;
-        let layout = choose_map_layout(renderer, &frontend.screen);
+        let layout = choose_map_layout(renderer, frontend);
         Some(
             crate::app::frontend::skirmish_shell_render::choose_map_search_ime_area(
                 &platform.ime,
@@ -210,7 +210,7 @@ impl App {
         {
             return false;
         }
-        let layout = choose_map_layout(renderer, &frontend.screen);
+        let layout = choose_map_layout(renderer, frontend);
         let Some(modal) = frontend.skirmish_shell_state.choose_map_modal.as_mut() else {
             return false;
         };
@@ -398,6 +398,7 @@ impl App {
             Vec::new()
         };
         let dialog_background = frontend.shell_dialog_background.clone();
+        let config = crate::util::config::GameConfig::load().ok();
         let started = crate::util::time::Instant::now();
         frontend.skirmish_shell_chrome =
             crate::render::skirmish_shell_chrome::build_skirmish_shell_chrome_atlas(
@@ -409,6 +410,7 @@ impl App {
                 dialog_background
                     .as_ref()
                     .map(|(image, palette)| (image.as_str(), palette.as_str())),
+                config.as_ref().map(|config| config.paths.settings_dir()),
             );
         let ready = frontend.skirmish_shell_chrome.is_some();
         if ready {
@@ -468,8 +470,26 @@ impl App {
                 Self::open_skirmish_setups(renderer, frontend, process_assets);
                 None
             }
+            SkirmishShellAction::SwitchLayout => {
+                Some(ClientStep::Now(Box::new(Self::switch_skirmish_layout)))
+            }
             SkirmishShellAction::None => None,
         }
+    }
+
+    /// VERA's Switch Layout: the wide page's map preview goes between large
+    /// under the player rows and the right panel, and VERA.INI keeps it.
+    fn switch_skirmish_layout(state: &mut AppState) {
+        let profile = &mut state.persistence.options_profile;
+        profile.skirmish_panel_map = !profile.skirmish_panel_map;
+        crate::app::persistence::options::persist_options_profile(&state.platform, profile);
+        // The next press already finds the new page.
+        crate::app::frontend::shell_layout::sync_skirmish_wide(
+            &state.renderer,
+            &mut state.frontend,
+            &state.persistence.options_profile,
+        );
+        state.platform.window.request_redraw();
     }
 
     /// VERA's Game Options over `0x102`, on the rules the profile keeps.
@@ -728,7 +748,7 @@ impl App {
         } else {
             Self::reload_skirmish_catalog(platform, frontend, process_assets, current_record_index)
         };
-        let layout = choose_map_layout(renderer, &frontend.screen);
+        let layout = choose_map_layout(renderer, frontend);
         let session = &match_state.session;
         let context = if frontend.shell_route == ShellRoute::NetworkSetup {
             let room = session.network_room();
@@ -781,7 +801,7 @@ impl App {
     ) {
         let dir = Self::random_map_dir(game_config);
         let layout =
-            crate::app::frontend::shell_layout::choose_map_layout(renderer, &frontend.screen);
+            crate::app::frontend::shell_layout::choose_map_layout(renderer, frontend);
         if let Some(modal) = frontend
             .skirmish_shell_state
             .choose_map_modal
@@ -901,7 +921,7 @@ impl App {
         ) else {
             return;
         };
-        let layout = choose_map_layout(renderer, &frontend.screen);
+        let layout = choose_map_layout(renderer, frontend);
         if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal.as_mut() {
             modal.replace_rows(rows, frontend.scenario_catalog.records(), &layout, clicked);
         }
@@ -1027,7 +1047,7 @@ impl App {
         sfx_player: &mut Option<SfxPlayer>,
         at: Pointer,
     ) -> Option<ClientStep> {
-        let layout = choose_map_layout(renderer, &frontend.screen);
+        let layout = choose_map_layout(renderer, frontend);
         let (x, y) = match_state.input.cursor_px();
         let modal = frontend.skirmish_shell_state.choose_map_modal.as_mut()?;
         let input = crate::ui::skirmish_shell::choose_map_page::pointer(
@@ -1072,7 +1092,7 @@ impl App {
         renderer: &RendererState,
         frontend: &mut FrontendState,
     ) -> Option<Instant> {
-        let layout = choose_map_layout(renderer, &frontend.screen);
+        let layout = choose_map_layout(renderer, frontend);
         let modal = frontend.skirmish_shell_state.choose_map_modal.as_mut()?;
         let (moved, next) = crate::ui::skirmish_shell::choose_map_page::poll(
             &mut frontend.shell_controller,
@@ -1142,7 +1162,7 @@ impl App {
         session: &MatchSession,
         fired_button: ChooseMapModalButton,
     ) -> Option<ClientStep> {
-        let layout = choose_map_layout(renderer, &frontend.screen);
+        let layout = choose_map_layout(renderer, frontend);
         let modal = frontend.skirmish_shell_state.choose_map_modal.as_mut()?;
         // Every way out slides `0x6B` out first (`0x007757E0` ->
         // `ShellDialog__SlideOutAndWait`); its result runs afterwards.

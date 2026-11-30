@@ -159,9 +159,10 @@ pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Optio
     apply(state, effects);
 }
 
-/// The popups follow the lobby page's shell mapping, so they grow with it.
+/// The popups follow the lobby page's shell mapping, so they grow with it,
+/// but stay centred where the page is wide.
 pub(crate) fn popup_scale(wol: Option<&WolVisit>, gpu: &GpuContext) -> ShellScale {
-    layout(wol, gpu).page.scale
+    layout(wol, gpu).page.scale.centred()
 }
 
 fn popup_screen(gpu: &GpuContext) -> (i32, i32) {

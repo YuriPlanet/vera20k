@@ -425,6 +425,9 @@ pub(crate) struct GuiStyle<'a> {
     /// Combo faces show their caption whole in the arrow-reserved text
     /// rect, clipped there, rather than squeezed and cut (BC6's).
     pub(crate) clipped_faces: bool,
+    /// Owner-draw combos, by id, whose face centres its caption left of the
+    /// arrow. None on every page but VERA's wide Skirmish.
+    pub(crate) centred_faces: Option<&'a dyn Fn(i32) -> bool>,
     /// A NewEdit paints this many base pixels inside its node's rect (in
     /// its one-pixel resource frame, BC6's chat); the node keeps the whole
     /// rect for its hits and its caret's scrolling.
@@ -506,6 +509,7 @@ impl Default for GuiStyle<'_> {
             focus_of: None,
             ime_target: None,
             clipped_faces: false,
+            centred_faces: None,
             edit_inset: None,
             hint_of: None,
             edit_face_of: None,
@@ -2323,14 +2327,22 @@ fn paint_combo(
         } else if let Some(face) = face.filter(|_| caption) {
             // Cut to gamemd's arrow reserve (`0x00617250`), squeezed first;
             // drawn in the face less its `TextInset` when it has one.
-            let at = inset(gui, node, rect, scale)
-                .unwrap_or_else(|| combo_face_text_draw_rect(rect, scale));
+            let centred = (style.centred_faces.zip(gui.id_of(node)))
+                .is_some_and(|(centred, id)| centred(id));
+            let (at, align) = if centred {
+                let at = crate::ui::skirmish_shell::combo_centred_text_rect(rect, scale);
+                (at, ShellAlign::H_CENTER | ShellAlign::V_CENTER)
+            } else {
+                let at = inset(gui, node, rect, scale)
+                    .unwrap_or_else(|| combo_face_text_draw_rect(rect, scale));
+                (at, ShellAlign::V_CENTER)
+            };
             fit_owner_draw_label(font, face, combo_face_text_fit_width(rect, scale), |face| {
                 paint.texts.push(text(
                     bit_font,
                     face,
                     at,
-                    ShellAlign::V_CENTER,
+                    align,
                     style.face_factor.unwrap_or(scale.factor()),
                     rgb,
                     SHELL_CONTROL_TEXT_DEPTH,

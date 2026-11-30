@@ -1,9 +1,9 @@
 //! Process-local platform lifecycle and frame-pacing state.
 
-use std::sync::Arc;
-
 use winit::dpi::PhysicalSize;
-use winit::window::{UserAttentionType, Window};
+use winit::window::UserAttentionType;
+
+use super::PlatformWindow;
 
 use crate::app::frontend::startup_options::ScreenSize;
 use crate::app::match_runtime::frame_pacer::LocalFramePacer;
@@ -13,7 +13,7 @@ use crate::app::match_runtime::frame_pacer::LocalFramePacer;
 /// This state is process-local: it is never serialized, hashed, or read by the
 /// deterministic simulation.
 pub(crate) struct PlatformState {
-    pub(crate) window: Arc<Window>,
+    pub(crate) window: PlatformWindow,
     /// Whether the OS cursor is clipped to the window rectangle
     /// edge-scroll lock), so it cannot leave the game while the player scrolls
     /// the map. Off until startup copies the player's saved `LockCursor`
@@ -152,7 +152,7 @@ impl Default for CapturePresentation {
 
 impl PlatformState {
     pub(crate) fn new(
-        window: Arc<Window>,
+        window: PlatformWindow,
         game_config: Option<crate::util::config::GameConfig>,
         capture_client_size: Option<PhysicalSize<u32>>,
         launch_window_size: ScreenSize,

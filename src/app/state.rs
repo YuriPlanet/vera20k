@@ -9,8 +9,10 @@ use super::OverlayTypeRegistry;
 use crate::app::shell_route::ShellRoute;
 
 mod platform;
+mod platform_window;
 
 pub(crate) use platform::{CapturePresentation, PlatformState};
+pub(crate) use platform_window::PlatformWindow;
 
 /// All initialized state. Created in `resumed()` when the window is available.
 /// pub(crate) so the app presentation/render paths can access fields.

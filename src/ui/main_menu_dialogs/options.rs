@@ -1014,6 +1014,9 @@ pub(crate) enum LauncherCheckboxId {
     SmoothSidebar,
     /// The online client's enlarged art draws lightly smoothed.
     SmoothOnlineMenus,
+    /// The main menu, Single Player, Movies & Credits, Skirmish and Options
+    /// fill a wide window.
+    WideMainMenu,
     VSync,
     /// Moving tanks draw between two committed simulation poses.
     RenderInterpolation,
@@ -1259,6 +1262,7 @@ pub(crate) const ROWS: &[Row] = {
             "RenderInterpolation"
         ),
         row!(General, Checkbox(SmoothOnlineMenus), "SmoothOnlineMenus"),
+        row!(General, Checkbox(WideMainMenu), "WideMainMenu"),
         row!(General, Checkbox(HdMapPreviews), "HdMapPreviews"),
         row!(General, Checkbox(VeraIcon), "VeraIcon"),
         row!(General, Checkbox(SkipIntro), "SkipIntro"),
