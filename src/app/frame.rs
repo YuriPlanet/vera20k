@@ -1216,22 +1216,6 @@ impl App {
         if let Some(session) = hidden_run.as_deref_mut() {
             session.drive_before_render(state)?;
         }
-        // A match that loaded picture art changed the browser's render scale:
-        // pointer positions already arrive in the new render pixels, so the
-        // surface and its targets follow before this frame draws.
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        if crate::browser_render_scale::take_changed() {
-            Self::follow_window_size(
-                &mut state.platform,
-                &mut state.renderer,
-                &state.diag,
-                &mut state.frontend,
-                &mut state.match_state,
-                &state.process_assets,
-                &mut state.audio,
-                &state.persistence,
-            );
-        }
         state
             .match_state
             .match_diagnostics

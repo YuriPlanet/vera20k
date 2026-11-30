@@ -589,10 +589,7 @@ impl GpuContext {
         }
 
         // Configure the surface with our chosen format and the window's current size.
-        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         let window_size: winit::dpi::PhysicalSize<u32> = window.inner_size();
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        let window_size = crate::browser_render_scale::window_render_size(&window);
         let (present_mode, desired_maximum_frame_latency) = present_settings(true);
         let config: wgpu::SurfaceConfiguration = wgpu::SurfaceConfiguration {
             usage: required_surface_usages,
@@ -617,8 +614,6 @@ impl GpuContext {
             config.present_mode
         );
         surface.configure(&device, &config);
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        crate::browser_render_scale::log_surface(config.width, config.height);
         let web_present = present_offscreen
             .then(|| Arc::new(web_present::WebPresent::new(&device, &queue, &config)));
         let surface_format = if present_offscreen {
@@ -885,8 +880,6 @@ impl GpuContext {
             )));
         }
         log::debug!("Surface resized to {}x{}", width, height);
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        crate::browser_render_scale::log_surface(width, height);
     }
 
     /// Present in step with the display (`Fifo`), or as soon as a frame is

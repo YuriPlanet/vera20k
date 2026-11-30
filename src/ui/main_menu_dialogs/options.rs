@@ -133,19 +133,8 @@ pub(crate) fn zoom_label(zoom: Zoom, (width, height): (u32, u32), original_shape
     } else {
         FrameShape::Window
     };
-    // The browser names battle sizes against its surface at 100%; a step
-    // under it shows the larger battle its surface renders.
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    let (width, height) = crate::browser_render_scale::at_hundred_percent(width, height);
     let geometry = ZoomGeometry::new(width, height, zoom.percent(width, height), shape);
     let (width, height) = (&geometry.src_width, &geometry.src_height);
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    let stretched = match zoom {
-        Zoom::Percent(percent) if percent < 100 => Some((width * 100 / percent, height * 100 / percent)),
-        _ => None,
-    };
-    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    let (width, height) = stretched.as_ref().map_or((width, height), |(w, h)| (w, h));
     match zoom {
         Zoom::Auto => {
             crate::i18n::tr_fill("VERA:ZoomAuto", &[("width", width), ("height", height)])
@@ -291,29 +280,13 @@ impl Zoom {
     /// The combo's rows for a window of `width` x `height`, top to bottom:
     /// Auto, then every step from 100% to the largest this window allows.
     pub(crate) fn choices(width: u32, height: u32) -> Vec<Self> {
-        // The browser lists against its surface at 100% and, with picture
-        // art, offers a step under it (`browser_render_scale`).
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        let (width, height) = crate::browser_render_scale::at_hundred_percent(width, height);
-        let choices = std::iter::once(Self::Auto)
+        std::iter::once(Self::Auto)
             .chain(
                 (100..=Self::largest_percent(width, height))
                     .step_by(Self::STEP as usize)
                     .map(Self::Percent),
             )
-            .collect::<Vec<_>>();
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        let choices = {
-            let mut choices = choices;
-            if crate::browser_render_scale::offers_zoom_below_hundred() {
-                choices.insert(
-                    1,
-                    Self::Percent(crate::browser_render_scale::LOWEST_PICTURE_ZOOM_PERCENT),
-                );
-            }
-            choices
-        };
-        choices
+            .collect()
     }
 
     /// The largest step that still shows gamemd's smallest mode, 640x480.
@@ -345,10 +318,6 @@ impl Zoom {
         match u32::try_from(value) {
             Ok(factor @ 1..=3) => Self::Percent(factor * 100),
             Ok(percent @ 100..=10_000) if percent % Self::STEP == 0 => Self::Percent(percent),
-            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-            Ok(crate::browser_render_scale::LOWEST_PICTURE_ZOOM_PERCENT) => {
-                Self::Percent(crate::browser_render_scale::LOWEST_PICTURE_ZOOM_PERCENT)
-            }
             _ => Self::Auto,
         }
     }

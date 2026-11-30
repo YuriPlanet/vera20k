@@ -924,14 +924,6 @@ impl App {
                         .ok()
                 })
                 .unwrap_or((None, None));
-            // The browser's render scale follows the art this start loaded;
-            // the surface takes it when startup ends (`follow_window_size`).
-            #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-            crate::browser_render_scale::choose(
-                startup_rules
-                    .as_ref()
-                    .is_some_and(|rules| rules.art().declares_any_picture()),
-            );
             // Return to the host only after the process Rules registry is complete.
             InitializationStep::pending(window.clone(), move || {
                 if let Some(assets) = startup_asset_manager.as_mut() {

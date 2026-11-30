@@ -88,7 +88,3 @@ mod browser_lifecycle;
 #[cfg(all(feature = "wasm", any(test, all(target_arch = "wasm32", target_os = "unknown"))))]
 #[path = "web/ime_protocol.rs"]
 mod browser_ime;
-
-#[cfg(all(feature = "wasm", any(test, all(target_arch = "wasm32", target_os = "unknown"))))]
-#[path = "web/render_scale.rs"]
-mod browser_render_scale;
