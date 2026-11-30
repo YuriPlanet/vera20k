@@ -1,7 +1,6 @@
-//! Selling44A002/44A16B: real Track-on-Water refusal, refund and kept constructor.
-//! Legal custom-map placement; no shipped water-yard or native playback claim.
-//! Ares BuildingClass_Mi_Selling_PutMcv (1005C5D0, hook 0x449FF8) forces the
-//! Put, so there the water cell takes the MCV.
+//! Ares 3.0p1 BuildingClass_Mi_Selling_PutMcv (`0x449FF8` → `0x1005D2D0`):
+//! a repacked MCV enters its water cell under the usual placement scope.
+//! This authored fixture uses real Track/Water rules and a custom yard position.
 use super::*;
 use crate::map::map_file::{MapCell, MapFile};
 use crate::rules::locomotor_type::SpeedType;
@@ -9,8 +8,7 @@ use crate::rules::terrain_rules::LandType;
 use crate::sim::command::Command;
 use crate::sim::house_state::HouseState;
 use crate::sim::runtime::{SimResources, SimRuntime};
-use crate::sim::snapshot::GameSnapshot;
-use crate::sim::world::{CellActionQuery, FrameStep, MoveAction, TickLane};
+use crate::sim::world::TickLane;
 
 fn scene() -> Option<(SimRuntime, u64)> {
     let mut retail = crate::rules::retail_ini_fixture::retail_battle_rules()?;
@@ -36,8 +34,12 @@ fn scene() -> Option<(SimRuntime, u64)> {
         b"[Map]\nTheater=TEMPERATE\nSize=0,0,16,16\nLocalSize=0,0,16,16\n\
           [IsoMapPack5]\n1=DwALABwBAAIA/////wAAABEAAA==\n\
           [Basic]\nNewINIFormat=4\nPlayer=Americans\n\
-          [Structures]\n0=Americans,GACNST,256,16,16,128,None,0,0,1,0,0,None,None,None,0,0\n\
-          1=Russians,GAPOWR,256,12,20,0,None,0,0,1,0,0,None,None,None,0,0\n",
+          [Structures]\n0=Americans,GACNST,256,16,16,128,REPACK_TAG,0,0,1,0,0,None,None,None,0,0\n\
+          1=Russians,GAPOWR,256,12,20,0,None,0,0,1,0,0,None,None,None,0,0\n\
+          [Triggers]\nREPACK=Americans,<none>,Repack,0,1,1,1,0\n\
+          [Events]\nREPACK=1,33,0,0\n\
+          [Actions]\nREPACK=1,28,0,9,0,0,0,0,A\n\
+          [Tags]\nREPACK_TAG=0,Repack,REPACK\n",
     )
     .unwrap();
     // Supplied map layout, not a new pack encoder: real registered TMPs and
@@ -137,44 +139,15 @@ fn scene() -> Option<(SimRuntime, u64)> {
     ))
 }
 
-fn assert_retained(sim: &Simulation, owner: InternedId, id: u64) {
-    let unit = sim
-        .entities()
-        .get(id)
-        .expect("failed placement keeps its constructed AMCV");
-    assert_eq!(sim.interner().resolve(unit.type_ref()), "AMCV");
-    assert_eq!(unit.owner(), owner);
-    assert!(unit.is_object_alive() && unit.in_limbo());
-    assert!(!unit.lifecycle.cell_marked() && !unit.death.is_dying());
-    assert_eq!(
-        (unit.position.rx(), unit.position.ry(), unit.position.z()),
-        (0, 0, 0)
-    );
-    // 28058fc9d constructs the repacked unit with the yard's DeployFacing
-    // (retail GACNST sets none: 0x80). Residual: gamemd applies it only in a
-    // successful Unlimbo (`TechnoClass::Unlimbo @ 0x006F6CA0` returns at
-    // `0x006F6CB1`'s refusal before its Set_Current), so its kept unit keeps
-    // the constructor's facing; the unit stays in limbo, where none shows.
-    assert_eq!(unit.body_facing_byte(sim.session().binary_frame()), 0x80);
-    assert!(!sim.logic_order().contains(&id));
-    let tracked = sim.houses.get(&owner).unwrap().tracking();
-    assert_eq!(
-        tracked.owned_count(EntityCategory::Unit, unit.type_ref()),
-        1
-    );
-    assert_eq!(
-        tracked.active_count(EntityCategory::Unit, unit.type_ref()),
-        0
-    );
-    assert_eq!(tracked.buildings(), 0);
-}
-
 #[test]
-fn ares_forces_the_repacked_mcv_onto_the_water_cell() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
+fn builtin_yard_repack_forces_water_placement_without_ares() {
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
     let Some((mut runtime, yard)) = scene() else {
         return;
     };
+    assert!(!runtime.resources.rules.ares());
+    assert!(runtime.simulation.object_has_trigger_tag(yard));
+    assert!(!runtime.simulation.trigger_runtime().object_tag_is_transferable(yard));
     let owner = runtime.simulation.entities().get(yard).unwrap().owner();
     let initial = i32::MAX - 1000;
     runtime
@@ -217,6 +190,10 @@ fn ares_forces_the_repacked_mcv_onto_the_water_cell() {
         .find(|entity| runtime.simulation.interner().resolve(entity.type_ref()) == "AMCV")
         .expect("the repacked MCV");
     assert!(!mcv.in_limbo() && mcv.lifecycle.cell_marked());
+    assert_eq!((mcv.position.rx(), mcv.position.ry()), (17, 17));
+    assert!(runtime.simulation.object_has_trigger_tag(mcv.stable_id()));
+    let tracked = runtime.simulation.houses.get(&owner).unwrap().tracking();
+    assert_eq!(tracked.active_count(EntityCategory::Unit, mcv.type_ref()), 1);
     assert_eq!(
         runtime
             .simulation
@@ -227,168 +204,5 @@ fn ares_forces_the_repacked_mcv_onto_the_water_cell() {
             .credits(),
         initial,
         "no refund"
-    );
-}
-
-#[test]
-fn authored_water_yard_refusal_refunds_keeps_constructor_and_survives_short_game() {
-    let Some((mut runtime, yard)) = scene() else {
-        return;
-    };
-    let owner = runtime.simulation.entities().get(yard).unwrap().owner();
-    let initial = i32::MAX - 1000;
-    runtime
-        .simulation
-        .houses
-        .get_mut(&owner)
-        .unwrap()
-        .economy_mut()
-        .set_credits_for_test(initial);
-    let refund =
-        production::techno_refund(&runtime.simulation, &runtime.resources.rules, yard).unwrap();
-    assert_eq!(
-        refund, 1500,
-        "stock3000, neutral human factors and stock50% refund"
-    );
-    // LocalSize normalization reserves native margins even for a fully
-    // materialized map. This clear Cell is inside that clipped playfield.
-    let clicked = (12, 14);
-    assert!(crate::sim::cell_rect::cell_is_in_playfield_height_aware(
-        (i32::from(clicked.0), i32::from(clicked.1)),
-        runtime.simulation.playfield_bounds(),
-        runtime.simulation.resolved_terrain.as_ref(),
-    ));
-    assert_eq!(
-        runtime
-            .simulation
-            .building_can_enter(
-                yard,
-                (clicked.0 as i16, clicked.1 as i16),
-                &runtime.resources.rules,
-            )
-            .unwrap(),
-        0,
-        "ordinary marked yard admits the empty clear clicked Cell"
-    );
-    assert_eq!(
-        runtime
-            .simulation
-            .cell_move_action(
-                owner,
-                yard,
-                clicked,
-                CellActionQuery {
-                    mouse_over: false,
-                    shift: false
-                },
-                &runtime.resources.rules,
-            )
-            .unwrap(),
-        MoveAction::Move
-    );
-    let archive = runtime
-        .simulation
-        .factory_rally_cell_input(yard, clicked, &runtime.resources.rules)
-        .unwrap()
-        .expect("SetRally search or its real redeploy-yard fallback");
-    // Core receiver timing is supplied. The actual input query prepares the
-    // archive before semantic Archive+SELL; no client/raw-wire replay claim.
-    assert!(runtime.apply_command_for_test(
-        "Americans",
-        &Command::SetRally {
-            rx: archive.0,
-            ry: archive.1,
-            producer_ids: vec![yard],
-        }
-    ));
-    assert!(
-        runtime
-            .simulation
-            .entities()
-            .get(yard)
-            .unwrap()
-            .archive_target()
-            .is_some()
-    );
-    assert!(
-        runtime.apply_command_for_test("Americans", &Command::SellBuilding { entity_id: yard })
-    );
-    let [_, frames, rate] = runtime.resources.rules.buildup_control("GACNST");
-    for _ in 0..(frames * rate * 4 + 240) {
-        runtime
-            .advance_frame(&[], 33, TickLane::Ordinary, &mut FrameEffects::default())
-            .unwrap();
-        if runtime.simulation.entities().get(yard).is_none() {
-            break;
-        }
-    }
-    assert!(
-        runtime.simulation.entities().get(yard).is_none(),
-        "scheduled Selling retires old yard"
-    );
-    assert_eq!(
-        runtime
-            .simulation
-            .houses
-            .get(&owner)
-            .unwrap()
-            .economy()
-            .credits(),
-        initial.wrapping_add(refund)
-    );
-    let held = runtime
-        .simulation
-        .entities()
-        .values()
-        .find(|entity| runtime.simulation.interner().resolve(entity.type_ref()) == "AMCV")
-        .expect("real Track/Water Unlimbo refusal retains the constructor")
-        .stable_id();
-    assert_retained(&runtime.simulation, owner, held);
-    runtime.simulation.take_frame_step_trace();
-    runtime
-        .advance_frame(&[], 33, TickLane::Ordinary, &mut FrameEffects::default())
-        .unwrap();
-    assert!(
-        runtime
-            .simulation
-            .take_frame_step_trace()
-            .contains(&FrameStep::Houses)
-    );
-    assert!(!runtime.simulation.houses.get(&owner).unwrap().is_defeated());
-    assert_retained(&runtime.simulation, owner, held);
-    assert_eq!(
-        runtime
-            .simulation
-            .houses
-            .get(&owner)
-            .unwrap()
-            .economy()
-            .credits(),
-        initial.wrapping_add(refund),
-        "no repeated failure refund"
-    );
-    let base_units = runtime
-        .resources
-        .rules
-        .general
-        .base_unit_types
-        .iter()
-        .map(|name| runtime.simulation.interner().get(name))
-        .collect::<Vec<_>>();
-    let tracked = runtime.simulation.houses.get(&owner).unwrap().tracking();
-    let ares = runtime.resources.rules.ares_form();
-    assert!(tracked.game_alive(ares, true, base_units.iter().copied(), None, |_| false));
-    assert!(
-        !tracked.game_alive(ares, false, base_units.iter().copied(), None, |_| false),
-        "normal-game active counters stay empty"
-    );
-    let saved = GameSnapshot::save_validated(&runtime.simulation, 0, 0, "failed-yard-repack", 0);
-    let mut restored = GameSnapshot::load(&saved).unwrap().sim;
-    restored.restore_after_snapshot_load().unwrap();
-    assert_retained(&restored, owner, held);
-    assert!(restored.entities().get(yard).is_none());
-    assert_eq!(
-        restored.houses.get(&owner).unwrap().economy().credits(),
-        initial.wrapping_add(refund)
     );
 }

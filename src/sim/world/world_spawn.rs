@@ -3057,11 +3057,11 @@ impl Simulation {
     /// (`+0x218`, read at `0x00449E84`) sends the unit there through its
     /// class setter `vt+0x480(archive, 1)` and `Queue_Mission(Move, 0)`
     /// (`0x0044A091..0x0044A0AE`), and the listed attackers target the unit
-    /// (`0x0044A146..0x0044A167`). The building's UnInit comes last. Not
-    /// carried over: its AttachedTag (`+0x34`, `0x0044A0B4`) and looping sound
-    /// handles (`+0x4DC..+0x4F4`). A refused Unit Unlimbo refunds the cached
-    /// building value to its current owner and retains the limbo constructor
-    /// (`0x0044A16B..0x0044A176`).
+    /// (`0x0044A146..0x0044A167`). The building moves its AttachedTag and
+    /// voice before Select, then calls UnInit. Ares 3.0p1 `0x449FF8` → `0x1005D2D0`
+    /// brackets Put with `0xA8E7AC` and resumes at `0x44A010` even if Put
+    /// returns false. A refused constructor stays in limbo and takes the
+    /// conversion tail before the original building is removed.
     pub(crate) fn finish_undeploy(
         &mut self,
         sid: u64,
@@ -3142,9 +3142,6 @@ impl Simulation {
             unit
         };
         let (new_sid, position) = self.store_with_constructor_managers(unit, rules, frame_effects);
-        // Selling449E74/449E80 caches the building's refund before its Limbo
-        // and the new Unit's Unlimbo. Those callbacks may change the owner.
-        let failed_unlimbo_refund = production::techno_refund(self, rules, sid);
         // Selling449F12..449F1E turns the light off before the attacker list.
         self.lighting_sources.set_building_light_active(sid, false);
         let targeters: Vec<u64> = self
@@ -3166,60 +3163,32 @@ impl Simulation {
             sid,
             super::UninitContext::new(rules).with_effects(frame_effects),
         );
-        // Ares 3.0 BuildingClass_Mi_Selling_PutMcv (1005C5D0, hook 0x449FF8)
-        // puts the unit with A8E7AC raised, so no Can_Enter_Cell refuses it.
-        let (new_sid, outcome) = self.unlimbo_constructed_parent(
-            new_sid,
-            position,
-            rules,
-            overlay_registry,
-            rules.ares(),
-            frame_effects,
-        );
-        if !matches!(
-            outcome,
-            RevealOutcome::Revealed { .. } | RevealOutcome::Consumed
-        ) {
-            //44A16B..44A176 pays the cached signed amount to the live owner.
-            //The following tail never deletes the new Unit: its existing
-            //limbo identity/Tracking remain, including ShortGame's BaseUnit count.
-            // 1005C5D0 ignores the result: no refund, and the building goes
-            // with the unit left in limbo. RESIDUAL: Ares runs the rest of
-            // the conversion (health, veterancy, archive, attackers) on that
-            // limbo unit; VERA stops here. Trigger: a forced Put that still
-            // fails (no cell under the yard). Effect: none visible.
-            if !rules.ares()
-                && let Some(refund) = failed_unlimbo_refund
-                && let Some(owner) = self
-                    .substrate
-                    .entities
-                    .get(sid)
-                    .map(|entity| entity.owner())
-            {
-                crate::sim::credit_income::add_credits(&mut self.houses, owner, refund);
-            }
-            self.uninit_with_context(
-                sid,
-                super::UninitContext::new(rules).with_effects(frame_effects),
+        // Ares 3.0p1 BuildingClass_Mi_Selling_PutMcv: `0x449FF8` →
+        // `0x1005D2D0` raises A8E7AC only around vt+0xD8, replacing the
+        // failure/refund branch at `0x44A008`. The receiver's remaining
+        // admission and Mark checks still run inside the shared Put owner.
+        let (_, outcome) = self.with_object_placement_scope(|sim| {
+            sim.unlimbo_constructed_parent(
+                new_sid,
+                position,
+                rules,
+                overlay_registry,
+                false,
+                frame_effects,
+            )
+        });
+        if matches!(outcome, RevealOutcome::Revealed { .. }) {
+            Self::initialize_cloak_after_unlimbo(
+                &self.interner,
+                &self.session,
+                &mut self.substrate,
+                new_sid,
+                rules,
             );
-            return;
         }
-        Self::initialize_cloak_after_unlimbo(
-            &self.interner,
-            &self.session,
-            &mut self.substrate,
-            new_sid,
-            rules,
-        );
+        // P1 resumes at 0x44A010, including for the still-limbo unit.
         if let Some(unit) = self.substrate.entities.get_mut(new_sid) {
             converted_health.apply(unit);
-            // RESIDUAL: native Selects the new unit (vt+0x14C, `0x0044A137`)
-            // with the voice latch cleared (`0x0044A123`); this raw flag
-            // skips its discovery/IsHumanPlayer gate, ObjectClass::Select and
-            // tag event 0x21.
-            if was_selected {
-                unit.seldom.selection.select();
-            }
             // gamemd.exe BuildingClass::Mission_Selling copies +214 at44A052.
             unit.assign_object_group_copy(source_group);
             // The VeterancyClass (`+0x150`); the rank cache (`+0x13C`) stays
@@ -3244,9 +3213,6 @@ impl Simulation {
         {
             self.copy_ares_emp_to_undeployed(sid, new_sid, rules);
         }
-        // BuildingClass::Mission_Selling 0x0044A0D4..0x0044A115: the unit
-        // takes the building's voice handle and latch.
-        self.move_unit_voice(sid, new_sid);
         // Cell clicks, object clicks (event 0x1E) and the SlaveManager
         // relocation share ArchiveTarget; conversion sends the new Unit to
         // that existing goal, a Cell or an object: vt+0x480
@@ -3264,6 +3230,22 @@ impl Simulation {
                     ),
                 );
             }
+        }
+        if self.substrate.entities.get(new_sid).is_some() {
+            self.trigger_runtime.move_object_tag(sid, new_sid);
+        }
+        // BuildingClass::Mission_Selling 0x0044A0D4..0x0044A115: the unit
+        // takes the building's voice handle and latch.
+        self.move_unit_voice(sid, new_sid);
+        // Selling `0x44A11B..0x44A141` invokes the normal Select with
+        // selection voice suppressed. ObjectClass::Select rejects a
+        // still-limbo unit at `0x5F452E..0x5F4536`.
+        if was_selected {
+            let mut silent = frame_effects.without_selection_voice();
+            self.techno_select(
+                new_sid,
+                super::UninitContext::new(rules).with_effects(&mut silent),
+            );
         }
         let target = Some(TargetKind::Entity(new_sid));
         for targeter in targeters {

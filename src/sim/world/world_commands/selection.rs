@@ -159,8 +159,8 @@ impl Simulation {
     /// ([`Self::select_unselects_all`]) before emitting the ordered Select
     /// command. Keep the graphical-client B73550 gate there: replaying this
     /// command must not depend on a renderer.
-    /// The MCV deploy and undeploy reselections still write the byte
-    /// directly ([`Selection::select`]) and raise no event 33.
+    /// MCV deployment still writes the selected byte directly. A building
+    /// repacking into a unit calls [`Self::techno_select`] after its Put.
     pub(crate) fn try_select_object(
         &mut self,
         stable_id: u64,

@@ -879,6 +879,16 @@ impl TriggerRuntime {
             self.replace_trigger_tag_attachment(TagAttachment::Object(target), tag);
         }
     }
+
+    /// BuildingClass::Mission_Selling 44A0B4..44A0CD sets the new MCV's
+    /// Tag before clearing the yard's reference, without a capture gate.
+    pub(crate) fn move_object_tag(&mut self, source: u64, target: u64) {
+        let source = TagAttachment::Object(source);
+        if let Some(tag) = self.attachments.get(&source).copied() {
+            self.replace_trigger_tag_attachment(TagAttachment::Object(target), Some(tag));
+            self.replace_trigger_tag_attachment(source, None);
+        }
+    }
 }
 
 fn validate_live_registry<T>(
