@@ -220,7 +220,8 @@ again, before anything but No Harvester Auto-Attack.
 is off, and every player's match plays it. A lobby from before it refuses options that
 carry it; such a lobby may list matches too, so the host's game turns it off on any
 refusal of options that carry it, says so and sends its options again, before anything
-else. A
+else. A Quick Match room refuses it, as it refuses `host_rules`, with 400 `invalid_options`:
+Quick Match plays the original game. A
 lobby from before the room's rules refuses them in the same way; the host's game then
 drops the room's rules, says so and sends its options again, before it stops queueing and
 then turns Teams Off if the lobby still refuses. `watching`, the room's Watching, is `off`,
