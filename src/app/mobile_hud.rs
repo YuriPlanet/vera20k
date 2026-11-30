@@ -830,6 +830,29 @@ pub(crate) fn radar_fraction(state: &AppState) -> Option<[f32; 4]> {
     Some([rect.x / w, rect.y / h, rect.w / w, rect.h / h])
 }
 
+/// The part of the floating column the screen shows while the overlay is on:
+/// the radar's map picture, in `frame`'s pixels, a pixel wider each way. The
+/// overlay frames it; the rest of the column, empty, would cover the
+/// battlefield. `None` while the HUD is off, so the whole column is copied.
+pub(crate) fn column_copy_area(
+    match_state: &crate::app::match_runtime::state::MatchState,
+    frame: crate::ui::sidebar::SidebarFrame,
+) -> Option<(u32, u32, u32, u32)> {
+    if !active() {
+        return None;
+    }
+    let presentation = &match_state.match_presentation;
+    let spec = &presentation.sidebar_layout_spec;
+    let view = presentation.sidebar_projection.view()?;
+    let rect = frame.rect_to_frame(view.layout.minimap_rect(spec));
+    let (width, height) = frame.frame_size();
+    let left = (rect.x.floor() - 1.0).max(0.0) as u32;
+    let top = (rect.y.floor() - 1.0).max(0.0) as u32;
+    let right = ((rect.x + rect.w).ceil() + 1.0).min(width as f32) as u32;
+    let bottom = ((rect.y + rect.h).ceil() + 1.0).min(height as f32) as u32;
+    Some((left, top, right.saturating_sub(left), bottom.saturating_sub(top)))
+}
+
 fn snapshot(state: &mut AppState) -> Value {
     let (items, supers) = strip_items(state);
     let frontend = &state.frontend;
