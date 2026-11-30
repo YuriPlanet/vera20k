@@ -1946,6 +1946,7 @@ pub(crate) use building_missions::ares_prism_breaks_support;
 pub(crate) use building_missions::ares_prism_change_owner;
 pub(crate) use building_missions::ares_prism_shot_damage_add;
 pub(crate) use building_missions::building_admits_target;
+pub(crate) use building_retaliation::building_c4_alarm;
 pub(crate) use common_body::object_seen_by;
 #[cfg(test)]
 pub(crate) use mission_handlers::infantry_idle_guard_pick_for_test;

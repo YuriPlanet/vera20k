@@ -25,14 +25,17 @@ use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::superweapon::SuperWeapons;
 use crate::sim::terrain_object::TerrainObjectStore;
 #[cfg(test)]
 use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
 #[cfg(test)]
 use crate::sim::wave::ActiveWaveLinks;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
@@ -854,101 +857,143 @@ mod receiver {
             {
                 manager.suspend_work();
             }
-            self.announce_ares_emp_attack(target, rules, effects);
+            announce_ares_emp_attack(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.sound_events,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                &self.super_weapons,
+                target,
+                rules,
+                effects,
+            );
             // NotifyUnderAttack's House Tag walk, before 100624C5 reads Alive.
             self.apply_call_follow_ups(rules, effects);
             false
         }
-        /// Installed EMPulse::announceAttack10062150, the last call of
-        /// enableEMPEffect10062B40. Its Owner == PlayerPtr test (10062162)
-        /// is the human-house test here: the House Tags NotifyUnderAttack
-        /// raises are state every peer shares, and the app plays the radar
-        /// event and EVA for the local owner alone. In a game with several
-        /// humans native raises those Tags on the victim's client only.
-        /// A gatherer building (Type+5EC) and a Unit Harvester (+E0E) or
-        /// gatherer get CreateRadarEvent(4) at GetMapCoords41BEA0 and
-        /// EVA_OreMinerUnderAttack (100621F9..1006222C); another building
-        /// neither Insignificant (+232) nor BaseNormal=no (+154F) gets
-        /// NotifyUnderAttack4F93E0 for PlayerPtr (100621B3..100621CB),
-        /// which returns at once for a 1x1 undeployer (4F93EB..4F93FB).
-        fn announce_ares_emp_attack(
-            &mut self,
-            target: u64,
-            rules: &RuleSet,
-            effects: &mut FrameEffects<'_>,
-        ) {
-            use crate::sim::combat::{UnderAttackEvent, UnderAttackLine};
-            let Some(entity) = self.substrate.entities.get(target) else {
-                return;
-            };
-            if !self
-                .houses
-                .get(&entity.owner())
-                .is_some_and(|house| house.is_human())
-            {
-                return;
-            }
-            let Some(object) = self.interner.object_type(entity.type_ref(), rules) else {
-                return;
-            };
-            let line = match entity.category() {
-                EntityCategory::Structure if object.resource_gatherer => UnderAttackLine::OreMiner,
-                EntityCategory::Structure
-                    if !object.insignificant
-                        && object.base_normal
-                        && !object.is_1x1_with_undeploy() =>
-                {
-                    UnderAttackLine::House { allies: false }
-                }
-                EntityCategory::Unit if object.harvester || object.resource_gatherer => {
-                    UnderAttackLine::OreMiner
-                }
-                _ => return,
-            };
-            // The ore-miner cell is Location's; NotifyUnderAttack's own radar
-            // cell is GetCoords' (the foundation centre, 4F950E).
-            let (rx, ry) = if line == UnderAttackLine::OreMiner {
-                (entity.position.rx(), entity.position.ry())
-            } else {
-                let Some((rx, ry, _, _)) = crate::sim::combat::resolve_target_coords(
-                    &crate::sim::combat::TargetKind::Entity(target),
-                    &self.substrate.entities,
-                    &self.terrain_objects,
-                    self.resolved_terrain.as_ref(),
-                ) else {
-                    return;
-                };
-                (rx, ry)
-            };
-            let event = UnderAttackEvent {
-                rx,
-                ry,
-                owner: entity.owner(),
-                victim_type: entity.type_ref(),
-                // Ares Malicious hook 10053980 reads the global ReceiveDamage
-                // sets (100536A0); outside it the own line plays.
-                own_alert: true,
-                line,
-            };
-            if line == UnderAttackLine::OreMiner {
-                crate::sim::world::submit_under_attack_warning(
-                    &self.substrate.entities,
-                    &self.interner,
-                    &self.session,
-                    &self.fog,
-                    &self.house_alliances,
-                    &mut self.sound_events,
-                    &self.houses,
-                    self.resolved_terrain.as_ref(),
-                    &self.super_weapons,
-                    event,
-                    rules,
-                    effects,
-                );
-            } else {
-                self.notify_house_under_attack(event, rules, effects);
-            }
+    }
+
+    /// Installed EMPulse::announceAttack10062150, the last call of
+    /// enableEMPEffect10062B40. Its Owner == PlayerPtr test (10062162)
+    /// is the human-house test here: the House Tags NotifyUnderAttack
+    /// raises are state every peer shares, and the app plays the radar
+    /// event and EVA for the local owner alone. In a game with several
+    /// humans native raises those Tags on the victim's client only.
+    /// A gatherer building (Type+5EC) and a Unit Harvester (+E0E) or
+    /// gatherer get CreateRadarEvent(4) at GetMapCoords41BEA0 and
+    /// EVA_OreMinerUnderAttack (100621F9..1006222C); another building
+    /// neither Insignificant (+232) nor BaseNormal=no (+154F) gets
+    /// NotifyUnderAttack4F93E0 for PlayerPtr (100621B3..100621CB),
+    /// which returns at once for a 1x1 undeployer (4F93EB..4F93FB).
+    fn announce_ares_emp_attack(
+        entities: &EntityStore,
+        call_follow_ups: &mut CallFollowUps,
+        interner: &StringInterner,
+        terrain_objects: &TerrainObjectStore,
+        session: &ScenarioSession,
+        fog: &FogState,
+        alliances: &crate::sim::house_diplomacy::HouseAlliances,
+        sounds: &mut FrameChannel<SimSoundEvent>,
+        houses: &Houses,
+        terrain: Option<&ResolvedTerrainGrid>,
+        super_weapons: &SuperWeapons,
+        target: u64,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        use crate::sim::combat::{UnderAttackEvent, UnderAttackLine};
+        let Some(entity) = entities.get(target) else {
+            return;
+        };
+        if !houses
+            .get(&entity.owner())
+            .is_some_and(|house| house.is_human())
+        {
+            return;
         }
+        let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+            return;
+        };
+        let line = match entity.category() {
+            EntityCategory::Structure if object.resource_gatherer => UnderAttackLine::OreMiner,
+            EntityCategory::Structure
+                if !object.insignificant
+                    && object.base_normal
+                    && !object.is_1x1_with_undeploy() =>
+            {
+                UnderAttackLine::House { allies: false }
+            }
+            EntityCategory::Unit if object.harvester || object.resource_gatherer => {
+                UnderAttackLine::OreMiner
+            }
+            _ => return,
+        };
+        // The ore-miner cell is Location's; NotifyUnderAttack's own radar
+        // cell is GetCoords' (the foundation centre, 4F950E).
+        let (rx, ry) = if line == UnderAttackLine::OreMiner {
+            (entity.position.rx(), entity.position.ry())
+        } else {
+            let Some((rx, ry, _, _)) = crate::sim::combat::resolve_target_coords(
+                &crate::sim::combat::TargetKind::Entity(target),
+                entities,
+                terrain_objects,
+                terrain,
+            ) else {
+                return;
+            };
+            (rx, ry)
+        };
+        let event = UnderAttackEvent {
+            rx,
+            ry,
+            owner: entity.owner(),
+            victim_type: entity.type_ref(),
+            // Ares Malicious hook 10053980 reads the global ReceiveDamage
+            // sets (100536A0); outside it the own line plays.
+            own_alert: true,
+            line,
+        };
+        if line == UnderAttackLine::OreMiner {
+            crate::sim::world::submit_under_attack_warning(
+                entities,
+                interner,
+                session,
+                fog,
+                alliances,
+                &mut *sounds,
+                houses,
+                terrain,
+                super_weapons,
+                event,
+                rules,
+                effects,
+            );
+        } else {
+            crate::sim::world::notify_house_under_attack(
+                entities,
+                call_follow_ups,
+                interner,
+                session,
+                fog,
+                alliances,
+                sounds,
+                houses,
+                terrain,
+                super_weapons,
+                event,
+                rules,
+                effects,
+            );
+        }
+    }
+
+    impl Simulation {
         fn disable_ares_emp(
             &mut self,
             target: u64,

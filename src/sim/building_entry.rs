@@ -90,6 +90,7 @@ use crate::sim::movement::ground_pose::object_get_coords;
 #[cfg(all(test, tests_sim_a_b))]
 use crate::sim::radio::transmit;
 use crate::sim::radio::{RadioMessage, RadioPayload, RadioResponse};
+use crate::sim::reverse_engineering::ares_entered_grinder;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::house_absorbers;
@@ -365,7 +366,22 @@ impl Simulation {
         // Ares 3.0 100498D0 (hook 0x5198AD) / 1004C460 (hook 0x73A1BC), first
         // in the Grinding arm: reverse engineering and the hijacker refund.
         if rules.ares_form() && grinding {
-            self.ares_entered_grinder(id, building_id, rules);
+            ares_entered_grinder(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.type_tech_levels,
+                &self.production,
+                &self.session,
+                &self.debug_tools,
+                &mut self.sound_events,
+                &mut self.houses,
+                &self.trigger_runtime,
+                &self.ext_modules,
+                id,
+                building_id,
+                rules,
+            );
             self.apply_call_follow_ups(rules, context.effects());
         }
         if grinding

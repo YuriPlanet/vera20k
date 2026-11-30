@@ -135,6 +135,7 @@ use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::module_target_before;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::native_identity::NativeUniqueIdCursor;
@@ -150,15 +151,19 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::superweapon::AresChronoWarps;
+use crate::sim::superweapon::SuperWeapons;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::cost_of;
 use crate::sim::world::dispatch_unit_lost_events;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::notify_house_under_attack;
 use crate::sim::world::object_deselect;
 use crate::sim::world::submit_under_attack_warning;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
@@ -546,7 +551,22 @@ impl Simulation {
                 if let Some(link) = self.substrate.temporal_link_mut(attacker) {
                     link.warp_remaining = warp;
                 }
-                self.temporal_warp_start_notice(target, rules, effects);
+                temporal_warp_start_notice(
+                    &self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.sound_events,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    &self.super_weapons,
+                    target,
+                    rules,
+                    effects,
+                );
                 // Its House Tag walk runs before the warp goes on.
                 self.apply_call_follow_ups(rules, effects);
             }
@@ -626,81 +646,103 @@ impl Simulation {
             );
         }
     }
+}
 
-    /// The first attacker's notice (`0x0071AFBC..0x0071B0CF`): a harvester
-    /// raises the ore-miner alert (`CreateRadarEvent(4)` and the EVA, both
-    /// gated on the player's own house, which the app applies); a building
-    /// that is not `Insignificant=` and not a 1x1 undeployer (`vtable+0x80`,
-    /// `0x00465D40`, as on the damage path) notifies its house it is under
-    /// attack (`0x0071B0CA`), whose call ends by raising event 6 on that
-    /// House's Tags, left for the caller
-    /// ([`Self::notify_house_under_attack`]).
-    fn temporal_warp_start_notice(
-        &mut self,
-        target: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(entity) = self.substrate.entities.get(target) else {
-            return;
-        };
-        let Some(object) = self.object_type(entity.type_ref(), rules) else {
-            return;
-        };
-        let notify_house = match entity.category() {
-            EntityCategory::Unit if object.harvester => false,
-            EntityCategory::Structure
-                if !object.insignificant && !object.is_1x1_with_undeploy() =>
-            {
-                // HouseNotify owns the deployed-miner subtype.
-                true
-            }
-            _ => return,
-        };
-        // The radar cell is the victim's GetCoords (vt+0x48): a building's
-        // foundation centre (`0x00447AC0`; NotifyUnderAttack `0x004F94AE`,
-        // `0x004F950E`, `0x004F956A`).
-        let Some((rx, ry, _, _)) = crate::sim::combat::resolve_target_coords(
-            &crate::sim::combat::TargetKind::Entity(target),
-            &self.substrate.entities,
-            &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
-        ) else {
-            return;
-        };
-        let event = crate::sim::combat::UnderAttackEvent {
-            rx,
-            ry,
-            owner: entity.owner(),
-            victim_type: entity.type_ref(),
-            own_alert: true,
-            line: if notify_house {
-                crate::sim::combat::UnderAttackLine::House { allies: true }
-            } else {
-                crate::sim::combat::UnderAttackLine::OreMiner
-            },
-        };
-        if notify_house {
-            self.notify_house_under_attack(event, rules, effects);
-            return;
+/// The first attacker's notice (`0x0071AFBC..0x0071B0CF`): a harvester
+/// raises the ore-miner alert (`CreateRadarEvent(4)` and the EVA, both
+/// gated on the player's own house, which the app applies); a building
+/// that is not `Insignificant=` and not a 1x1 undeployer (`vtable+0x80`,
+/// `0x00465D40`, as on the damage path) notifies its house it is under
+/// attack (`0x0071B0CA`), whose call ends by raising event 6 on that
+/// House's Tags, left for the caller
+/// ([`Self::notify_house_under_attack`]).
+fn temporal_warp_start_notice(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    super_weapons: &SuperWeapons,
+    target: u64,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) {
+    let Some(entity) = entities.get(target) else {
+        return;
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    let notify_house = match entity.category() {
+        EntityCategory::Unit if object.harvester => false,
+        EntityCategory::Structure if !object.insignificant && !object.is_1x1_with_undeploy() => {
+            // HouseNotify owns the deployed-miner subtype.
+            true
         }
-        // Temporal71B04C/71B05F's harvester branch calls radar/EVA directly, with
-        // no House Tags, and also completes before returning to the warp.
-        submit_under_attack_warning(
-            &self.substrate.entities,
-            &self.interner,
-            &self.session,
-            &self.fog,
-            &self.house_alliances,
-            &mut self.sound_events,
-            &self.houses,
-            self.resolved_terrain.as_ref(),
-            &self.super_weapons,
+        _ => return,
+    };
+    // The radar cell is the victim's GetCoords (vt+0x48): a building's
+    // foundation centre (`0x00447AC0`; NotifyUnderAttack `0x004F94AE`,
+    // `0x004F950E`, `0x004F956A`).
+    let Some((rx, ry, _, _)) = crate::sim::combat::resolve_target_coords(
+        &crate::sim::combat::TargetKind::Entity(target),
+        entities,
+        terrain_objects,
+        terrain,
+    ) else {
+        return;
+    };
+    let event = crate::sim::combat::UnderAttackEvent {
+        rx,
+        ry,
+        owner: entity.owner(),
+        victim_type: entity.type_ref(),
+        own_alert: true,
+        line: if notify_house {
+            crate::sim::combat::UnderAttackLine::House { allies: true }
+        } else {
+            crate::sim::combat::UnderAttackLine::OreMiner
+        },
+    };
+    if notify_house {
+        notify_house_under_attack(
+            entities,
+            call_follow_ups,
+            interner,
+            session,
+            fog,
+            alliances,
+            sounds,
+            houses,
+            terrain,
+            super_weapons,
             event,
             rules,
             effects,
         );
+        return;
     }
+    // Temporal71B04C/71B05F's harvester branch calls radar/EVA directly, with
+    // no House Tags, and also completes before returning to the warp.
+    submit_under_attack_warning(
+        entities,
+        interner,
+        session,
+        fog,
+        alliances,
+        &mut *sounds,
+        houses,
+        terrain,
+        super_weapons,
+        event,
+        rules,
+        effects,
+    );
 }
 
 /// `TemporalClass::CanWarpTarget @ 0x0071AE50`: a `Warpable=` type, not

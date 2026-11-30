@@ -19,6 +19,7 @@ use crate::sim::combat::EntityDamageEvent;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::movement::DestinationTiming;
 use crate::sim::movement::locomotor::LocomotorState;
+use crate::sim::world::world_commands::techno_select_voice;
 
 /// What a new discovery leaves for the world when its caller is the sight
 /// walk's cell notification, a Foot's cell entry or a Foot's Place_Down
@@ -451,7 +452,17 @@ impl Simulation {
                 CallFollowUp::Light(request) => self.combat_light_requests.emit(request),
                 CallFollowUp::Tag(note) => self.raise_tag_note(note, rules, frame_effects),
                 CallFollowUp::SelectTail { id } => {
-                    self.techno_select_voice(id, rules, frame_effects);
+                    techno_select_voice(
+                        &self.substrate.entities,
+                        &self.interner,
+                        &self.session,
+                        &mut self.main_rng,
+                        &mut self.sound_events,
+                        &self.houses,
+                        id,
+                        rules,
+                        frame_effects,
+                    );
                     self.planning_select_tail_node(
                         id,
                         super::UninitContext::new(rules).with_effects(frame_effects),

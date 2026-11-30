@@ -348,12 +348,14 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::world::house_by_country_index;
 pub(crate) use actions::talk_bubble_set_object_and_frame;
+pub(crate) use ares::raise_ares_super_event;
 #[cfg(test)]
 use definitions::event_classification;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use dispatch::cell_trigger_tag_for_test;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use dispatch::clear_tag_dispatch_trace_for_test;
+pub(crate) use dispatch::dispatch_airborne_cell_tag_event;
 pub(crate) use dispatch::global_variables;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use dispatch::tag_dispatch_trace_for_test;

@@ -91,6 +91,7 @@ use crate::sim::world::entity_object_type;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::object_deselect;
+use crate::sim::world::techno_select;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 
 /// String `0x00824E4C`.
@@ -435,7 +436,18 @@ impl Simulation {
         if selected {
             let mut silent = effects.without_selection_voice();
             let context = crate::sim::world::UninitContext::new(rules).with_effects(&mut silent);
-            self.techno_select(id, context);
+            techno_select(
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &self.house_alliances,
+                &mut self.lifecycle_outputs,
+                &self.houses,
+                id,
+                context,
+            );
             self.apply_call_follow_ups(rules, &mut silent);
         }
         if let Some(focus) = focus

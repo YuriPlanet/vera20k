@@ -81,6 +81,7 @@ use crate::sim::world::ExpiryListeners;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::TypeTechLevels;
+use crate::sim::world::building_c4_alarm;
 use crate::sim::world::defer_unit_death;
 use crate::sim::world::dispatch_unit_lost_events;
 use crate::sim::world::effective_shared_cell_dummy;
@@ -2032,7 +2033,22 @@ fn commit_entity(
             && fatal_category == EntityCategory::Structure
             && event.warhead_ref == world.interner.intern(&rules.bridge_warheads.c4_name)
         {
-            world.building_c4_alarm(target_id, rules, run.effects());
+            building_c4_alarm(
+                &world.substrate.entities,
+                &mut world.substrate.call_follow_ups,
+                &world.interner,
+                &world.terrain_objects,
+                &world.session,
+                &world.fog,
+                &world.house_alliances,
+                &mut world.sound_events,
+                &world.houses,
+                world.resolved_terrain.as_ref(),
+                &world.super_weapons,
+                target_id,
+                rules,
+                run.effects(),
+            );
             world.apply_call_follow_ups(rules, run.effects());
         }
         if entered_techno_death {

@@ -694,6 +694,7 @@ pub(crate) use shroud_refresh::trigger_reveal_at_waypoint;
 pub(crate) use shroud_refresh::update_object_sight_in_view;
 pub(crate) use shroud_refresh::update_object_sight_with_context;
 pub(crate) use sim_combat_commit::dispatch_unit_lost_events;
+pub(crate) use sim_combat_commit::notify_house_under_attack;
 pub(crate) use sim_combat_commit::submit_under_attack_warning;
 pub(crate) use sim_combat_commit::terrain_cell_level;
 #[cfg(test)]
@@ -809,6 +810,7 @@ pub(crate) use techno_ai::batch_target_scans;
 pub(crate) use techno_ai::batched_scans_used;
 pub(crate) use techno_ai::bounce_cell_is_water;
 pub(crate) use techno_ai::building_admits_target;
+pub(crate) use techno_ai::building_c4_alarm;
 pub(crate) use techno_ai::engage_check;
 pub(crate) use techno_ai::finish_batched_scans;
 pub(crate) use techno_ai::greatest_threat_represented;
@@ -864,6 +866,7 @@ pub(crate) use world_commands::order_actor_admits;
 #[cfg(test)]
 pub(crate) use world_commands::order_object_token_admits;
 pub(crate) use world_commands::resolve_event_token;
+pub(crate) use world_commands::techno_select;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use world_hash::owned_object_counts;
 pub(crate) use world_orders::announce_building_capture;

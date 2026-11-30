@@ -12,6 +12,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::carryall::carryall_tote_action;
 use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::ares_tunnel::ares_tunnel_type;
+use crate::sim::c4_plant::infantry_per_cell_sabotage;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat;
 use crate::sim::control_authority::{CommandCapability, ControlScope};
@@ -3501,7 +3502,18 @@ impl Simulation {
             true
         } else {
             let planted = action == Some(InfiltrateAction::Sabotage)
-                && self.infantry_per_cell_sabotage(infantry_id, building_id, rules);
+                && infantry_per_cell_sabotage(
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &self.receiver_fixture,
+                    &mut self.sound_events,
+                    &self.houses,
+                    infantry_id,
+                    building_id,
+                    rules,
+                );
             // The building's event 1 the plant left.
             self.apply_call_follow_ups(rules, frame_effects);
             planted

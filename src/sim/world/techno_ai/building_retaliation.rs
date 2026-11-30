@@ -59,55 +59,89 @@
 use super::building_missions::building_weapon0_aims;
 use super::target_scan::{can_fire_at, select_weapon};
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::combat_weapon::is_ally_by_object;
 use crate::sim::combat::damage::DamageState;
 use crate::sim::combat::{TargetKind, UnderAttackEvent, resolve_target_coords};
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::superweapon::SuperWeapons;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::world::CallFollowUps;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::SimSoundEvent;
 use crate::sim::world::gap_generator::building_operational_state;
+use crate::sim::world::sim_combat_commit::notify_house_under_attack;
 use crate::sim::world::sim_house_ownership::owner_is_human;
 use crate::sim::world::{FrameEffects, Simulation};
 
-impl Simulation {
-    /// NPatch (NPExt item 81, #2939): a C4 demolition is one fatal packet,
-    /// so the receiver's non-fatal hit response never runs. NPExt still
-    /// warns the owner; this emits the same NotifyUnderAttack ping without
-    /// the retaliation tail a dying building cannot use. Its House Tag walk
-    /// is left for the world caller ([`Self::notify_house_under_attack`]).
-    pub(crate) fn building_c4_alarm(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(building) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let Some(obj) = self.object_type(building.type_ref(), rules) else {
-            return;
-        };
-        if obj.insignificant || obj.is_1x1_with_undeploy() {
-            return;
-        }
-        let Some((rx, ry, _, _)) = resolve_target_coords(
-            &TargetKind::Entity(id),
-            &self.substrate.entities,
-            &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
-        ) else {
-            return;
-        };
-        let ping = UnderAttackEvent {
-            rx,
-            ry,
-            owner: building.owner(),
-            victim_type: building.type_ref(),
-            own_alert: true,
-            line: crate::sim::combat::UnderAttackLine::House { allies: true },
-        };
-        self.notify_house_under_attack(ping, rules, effects);
+/// NPatch (NPExt item 81, #2939): a C4 demolition is one fatal packet,
+/// so the receiver's non-fatal hit response never runs. NPExt still
+/// warns the owner; this emits the same NotifyUnderAttack ping without
+/// the retaliation tail a dying building cannot use. Its House Tag walk
+/// is left for the world caller ([`Self::notify_house_under_attack`]).
+pub(crate) fn building_c4_alarm(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    super_weapons: &SuperWeapons,
+    id: u64,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) {
+    let Some(building) = entities.get(id) else {
+        return;
+    };
+    let Some(obj) = interner.object_type(building.type_ref(), rules) else {
+        return;
+    };
+    if obj.insignificant || obj.is_1x1_with_undeploy() {
+        return;
     }
+    let Some((rx, ry, _, _)) =
+        resolve_target_coords(&TargetKind::Entity(id), entities, terrain_objects, terrain)
+    else {
+        return;
+    };
+    let ping = UnderAttackEvent {
+        rx,
+        ry,
+        owner: building.owner(),
+        victim_type: building.type_ref(),
+        own_alert: true,
+        line: crate::sim::combat::UnderAttackLine::House { allies: true },
+    };
+    notify_house_under_attack(
+        entities,
+        call_follow_ups,
+        interner,
+        session,
+        fog,
+        alliances,
+        sounds,
+        houses,
+        terrain,
+        super_weapons,
+        ping,
+        rules,
+        effects,
+    );
+}
 
+impl Simulation {
     /// The block for building `id`, alive after a hit whose ReceiveDamage
     /// `result` is not PostMortem. Returns the already submitted
     /// NotifyUnderAttack ping for component observations.
@@ -130,40 +164,103 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> Option<UnderAttackEvent> {
-        // No source (`0x00442942`) or a result of 0 (`0x0044294A`).
-        let source = source.filter(|&source| self.substrate.entities.contains(source))?;
-        if result == DamageState::Unaffected {
-            return None;
-        }
-        let building = self.substrate.entities.get(id)?;
-        let obj = self.object_type(building.type_ref(), rules)?;
-        // The radar cell is the building's GetCoords (vt+0x48, `0x00447AC0`,
-        // the foundation centre; `0x004F94AE`, `0x004F950E`, `0x004F956A`).
-        let (rx, ry, _, _) = resolve_target_coords(
-            &TargetKind::Entity(id),
+        building_hit_response(
             &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.interner,
             &self.terrain_objects,
+            &self.session,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.sound_events,
+            &self.houses,
             self.resolved_terrain.as_ref(),
-        )?;
-        let ping = (!obj.insignificant && !obj.is_1x1_with_undeploy()).then(|| UnderAttackEvent {
-            rx,
-            ry,
-            owner: building.owner(),
-            victim_type: building.type_ref(),
-            own_alert: malicious,
-            line: crate::sim::combat::UnderAttackLine::House { allies: true },
-        });
-        // NotifyUnderAttack (`0x0044297B`) ends with its House Tag raise
-        // before `0x00442980` asks the source for its House.
-        if let Some(ping) = ping {
-            self.notify_house_under_attack(ping, rules, effects);
-        }
-        self.substrate
-            .call_follow_ups
-            .push(crate::sim::world::CallFollowUp::BuildingHitTail { id, source });
-        ping
+            &self.super_weapons,
+            id,
+            source,
+            result,
+            malicious,
+            rules,
+            effects,
+        )
     }
+}
 
+/// The block for building `id`, alive after a hit whose ReceiveDamage
+/// `result` is not PostMortem. Returns the already submitted
+/// NotifyUnderAttack ping for component observations.
+/// NotifyUnderAttack's House Tag walk and the retaliation after it
+/// (`0x00442980` on, [`Self::building_hit_retaliation`]) are left for the
+/// world caller in that order, which applies them right after this
+/// returns: the retaliation reads what the walk's actions changed.
+///
+/// `source` is the source object; one no longer in the store is NULL, as
+/// native detaches a destroyed object (a bullet's source is cleared when
+/// its firer expires). `malicious` is the hit warhead's Ares
+/// `Malicious=` (BuildingClass_ReceiveDamage_Malicious, hook 0x442974,
+/// hands it to NotifyUnderAttack); a game without Ares passes true.
+pub(crate) fn building_hit_response(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    super_weapons: &SuperWeapons,
+    id: u64,
+    source: Option<u64>,
+    result: DamageState,
+    malicious: bool,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) -> Option<UnderAttackEvent> {
+    // No source (`0x00442942`) or a result of 0 (`0x0044294A`).
+    let source = source.filter(|&source| entities.contains(source))?;
+    if result == DamageState::Unaffected {
+        return None;
+    }
+    let building = entities.get(id)?;
+    let obj = interner.object_type(building.type_ref(), rules)?;
+    // The radar cell is the building's GetCoords (vt+0x48, `0x00447AC0`,
+    // the foundation centre; `0x004F94AE`, `0x004F950E`, `0x004F956A`).
+    let (rx, ry, _, _) =
+        resolve_target_coords(&TargetKind::Entity(id), entities, terrain_objects, terrain)?;
+    let ping = (!obj.insignificant && !obj.is_1x1_with_undeploy()).then(|| UnderAttackEvent {
+        rx,
+        ry,
+        owner: building.owner(),
+        victim_type: building.type_ref(),
+        own_alert: malicious,
+        line: crate::sim::combat::UnderAttackLine::House { allies: true },
+    });
+    // NotifyUnderAttack (`0x0044297B`) ends with its House Tag raise
+    // before `0x00442980` asks the source for its House.
+    if let Some(ping) = ping {
+        notify_house_under_attack(
+            entities,
+            call_follow_ups,
+            interner,
+            session,
+            fog,
+            alliances,
+            sounds,
+            houses,
+            terrain,
+            super_weapons,
+            ping,
+            rules,
+            effects,
+        );
+    }
+    call_follow_ups.push(crate::sim::world::CallFollowUp::BuildingHitTail { id, source });
+    ping
+}
+
+impl Simulation {
     /// The rest of [`Self::building_hit_response`] after NotifyUnderAttack
     /// (`0x00442980..`), for building `id` hit by `source`: the source's House
     /// index, then turning to face or targeting the source. The source is

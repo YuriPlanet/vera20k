@@ -17,6 +17,8 @@ use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
 use crate::sim::rng::SimRng;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
+use crate::sim::world::techno_ai::building_retaliation::building_c4_alarm;
+use crate::sim::world::techno_ai::building_retaliation::building_hit_response;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 /// The oracle fixture's frame.
@@ -241,7 +243,18 @@ fn the_block_matches_the_original() {
         assert_eq!(indices(&sim.scenario_rng), row["rng"][0], "{name} indices");
 
         let mut effects = crate::sim::world::FrameEffects::default();
-        let ping = sim.building_hit_response(
+        let ping = building_hit_response(
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.sound_events,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.super_weapons,
             building,
             source,
             result(input["result"].as_i64().unwrap_or(1)),
@@ -452,7 +465,22 @@ fn npatch_c4_demolition_alarm_reaches_the_owner() {
     rules.set_npatch_for_test(true);
     let (mut sim, building, _source) = production_fixture(&rules, "DEF", false, OUT_OF_RANGE);
     let mut effects = crate::sim::world::FrameEffects::default();
-    sim.building_c4_alarm(building, &rules, &mut effects);
+    building_c4_alarm(
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        &sim.super_weapons,
+        building,
+        &rules,
+        &mut effects,
+    );
     sim.apply_call_follow_ups(&rules, &mut effects);
     assert_eq!(
         sim.sound_events

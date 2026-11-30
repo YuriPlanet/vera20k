@@ -28,6 +28,7 @@ use crate::sim::movement::{self, teleport_movement};
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::SuperWeapons;
+use crate::sim::trigger_runtime::dispatch_airborne_cell_tag_event;
 use crate::sim::vision::FogState;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
@@ -1753,7 +1754,13 @@ impl Simulation {
                 rules,
                 &mut object_ctx.effects,
             );
-            sim.dispatch_airborne_cell_tag_event(
+            dispatch_airborne_cell_tag_event(
+                &sim.substrate.entities,
+                &mut sim.substrate.call_follow_ups,
+                &sim.interner,
+                sim.resolved_terrain.as_ref(),
+                &sim.trigger_runtime,
+                sim.session.binary_frame(),
                 stable_id,
                 super::UninitContext::new(rules).with_effects(&mut object_ctx.effects),
             );
