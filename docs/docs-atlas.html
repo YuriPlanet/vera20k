@@ -1444,6 +1444,51 @@ function snippet(text, q) {
     '<mark>' + MONO(text.slice(i, i + q.length)) + '</mark>' +
     MONO(text.slice(i + q.length, b)).replace(/\n/g, ' ') + (b < text.length ? '…' : '');
 }
+const LOCAL_SUMMARY = new Map();
+function plainSummary(md, key) {
+  if (LOCAL_SUMMARY.has(key)) return LOCAL_SUMMARY.get(key);
+  const lines = String(md || '').replace(/\r\n/g, '\n').split('\n');
+  const parts = [];
+  let started = false, inFence = false;
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line) { if (started) break; continue; }
+    if (line.startsWith('```')) { if (started) break; inFence = !inFence; continue; }
+    if (inFence) continue;
+    if (!started) {
+      if (/^#{1,6}\s/.test(line) || /^\|/.test(line) || /^!\[/.test(line)) continue;
+      if (/^<\/?[a-z]/.test(line)) continue;
+      if (/^\*\*(?:English|Deutsch|简体中文|Français|Русский)\b/i.test(line)) continue;
+      if (/^\*(?:本页由机器初译|Maschinelle Erstübersetzung|Machine first translation)(?:\*|[;；:]|$)/.test(line)) continue;
+      if (/^[-*_]{3,}$/.test(line)) continue;
+      started = true;
+    }
+    if (/^#{1,6}\s/.test(line)) break;
+    let s = line.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '')
+      .replace(/!\[[^\]]*\]\([^)]+\)/g, '')
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/[*_~`]/g, '')
+      .replace(/<[^>]+>/g, '')
+      .replace(/\s+/g, ' ').trim();
+    if (s) parts.push(s);
+    if (parts.join(' ').length > 220) break;
+  }
+  let out = parts.join(' ');
+  if (out.length > 220) out = out.slice(0, 220).replace(/\s+\S*$/, '') + '…';
+  LOCAL_SUMMARY.set(key, out);
+  return out;
+}
+function docMeta(d) {
+  const wanted = docLangForUi(LANG);
+  const path = d && d.langs && d.langs[wanted];
+  const tr = path ? LANG_DOCS[path] : null;
+  if (!tr) return { title: d.title, summary: d.summary, path: d.path };
+  return {
+    title: tr.title || d.title,
+    summary: tr.summary || plainSummary(tr.content, path) || d.summary,
+    path
+  };
+}
 function copyText(t) {
   const done = () => toast(tr('toast.copied'));
   if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -1597,8 +1642,11 @@ function renderRail() {
 /* ========== filters ========== */
 function matchDoc(d, q) {
   if (!q) return true;
+  const meta = docMeta(d);
   return matchPos(d._t, q) >= 0 || matchPos(d._p, q) >= 0 || matchPos(d._g, q) >= 0 ||
-    matchPos(d._s, q) >= 0 || matchPos(d._c, q) >= 0;
+    matchPos(d._s, q) >= 0 || matchPos(d._c, q) >= 0 ||
+    matchPos(String(meta.title || '').toLowerCase(), q) >= 0 ||
+    matchPos(String(meta.summary || '').toLowerCase(), q) >= 0;
 }
 function filtered() {
   const q = S.q.trim().toLowerCase();
@@ -1704,12 +1752,15 @@ function renderList() {
 function rowHtml(d, q, maxBytes) {
   const p = PILL[d.pillar] || PILL.misc;
   const same = d.path === d.target;
-  const sum = (q && matchPos(d._c, q) >= 0 && matchPos(d._t, q) < 0 && matchPos(d._s, q) < 0) ? snippet(d.content, q) : hi(d.summary || tr('row.nosum'), q);
+  const meta = docMeta(d);
+  const sum = (q && matchPos(d._c, q) >= 0 && matchPos(d._t, q) < 0 && matchPos(d._s, q) < 0 &&
+      matchPos(String(meta.title || '').toLowerCase(), q) < 0 && matchPos(String(meta.summary || '').toLowerCase(), q) < 0)
+    ? snippet(d.content, q) : hi(meta.summary || tr('row.nosum'), q);
   const sig = d._sig.includes('meta') ? 'meta' : d._sig.includes('orphan') ? 'orphan' : d._sig.includes('big') ? 'big' : '';
   return `<button class="row" data-id="${d.id}">
     <span class="idx">${pad(d.id + 1)}</span>
     <span class="row-main">
-      <span class="row-title">${hi(d.title, q)}</span>
+      <span class="row-title">${hi(meta.title, q)}</span>
       <span class="row-sum">${sum}</span>
       <span class="row-path">
         ${same ? `<span class="from">${MONO(d.path)}</span><span class="arw" style="color:var(--faint)">·</span><span class="to">${tr('row.inplace')}</span>`
