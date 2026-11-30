@@ -23,7 +23,6 @@ use crate::ui::main_menu_shell::MainMenuShellState;
 use crate::ui::shell::page::PageCue;
 use crate::ui::single_player_shell::SinglePlayerShellState;
 use crate::util::time::{Duration, Instant};
-use winit::window::Window;
 
 /// Puts `tag`'s language in use as a pick in the Language list does:
 /// from the next frame every label reads in it, as the string table takes
@@ -75,7 +74,7 @@ pub(crate) fn refresh_string_key_labels(
 /// The String Keys hotkey: with the Developer box ticked, keys and texts
 /// swap in place; with it off, the key does nothing.
 pub(crate) fn toggle_string_keys_view(
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     frontend: &mut FrontendState,
     match_state: &mut MatchState,
     process_assets: &mut ProcessAssets,
@@ -790,7 +789,7 @@ impl App {
     /// `0x0052E119`, `0x0052E168` -> `0x006AE2C0`). Its Back returns to
     /// Single Player either way (GameMode 0, state 1, `0x0052E175`).
     pub(super) fn enter_native_skirmish_from_single_player(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &mut MatchState,
@@ -2388,7 +2387,7 @@ impl App {
 
     /// Open the Exit-Game confirm message box, resolving its labels from CSF.
     fn open_exit_confirm(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
@@ -2405,7 +2404,7 @@ impl App {
     }
 
     fn open_terminal_confirm(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
@@ -2472,7 +2471,7 @@ impl App {
 
     /// ShellMessageBox__Run `0x005D3490` over the empty shell backdrop.
     pub(super) fn open_shell_message_box(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,
@@ -2496,7 +2495,7 @@ impl App {
 
     /// An OK box that only says `text`, in place of any box already open.
     pub(crate) fn open_shell_notice(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         process_assets: &ProcessAssets,

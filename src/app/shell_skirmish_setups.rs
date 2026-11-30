@@ -219,7 +219,7 @@ impl App {
     }
 
     fn apply_skirmish_setups_input(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &MatchState,
@@ -244,7 +244,7 @@ impl App {
     }
 
     pub(super) fn handle_skirmish_setups_key(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &MatchState,
@@ -281,7 +281,7 @@ impl App {
     /// Each frame, and on a pointer move: the scroll repeat, a held thumb
     /// and the edit's scroll.
     pub(super) fn update_skirmish_setups_scroll(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &MatchState,
@@ -312,7 +312,7 @@ impl App {
     }
 
     pub(super) fn skirmish_setups_pointer(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         renderer: &RendererState,
         frontend: &mut FrontendState,
         match_state: &MatchState,

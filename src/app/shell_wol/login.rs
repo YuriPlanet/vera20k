@@ -24,7 +24,6 @@ use crate::ui::wol_account::{AccountSuccess, POPUP, WolAccountForm};
 use crate::ui::wol_login::*;
 use crate::util::config::GameConfig;
 use winit::keyboard::{KeyCode, ModifiersState};
-use winit::window::Window;
 
 pub(crate) fn login_layout(wol: Option<&WolVisit>, gpu: &GpuContext) -> WolLoginLayout {
     // The page's own step: the legacy WOL page, or VERA online's entry
@@ -293,7 +292,7 @@ pub(super) fn key_press(
 
 pub(super) fn cursor_moved(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
@@ -316,7 +315,7 @@ pub(super) fn cursor_moved(
 #[must_use]
 pub(super) fn mouse(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     game_config: Option<&GameConfig>,
     match_state: &MatchState,
     process_assets: &ProcessAssets,

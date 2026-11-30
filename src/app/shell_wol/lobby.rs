@@ -109,7 +109,6 @@ use visit::{
 };
 pub(super) use visit::{page_target, visit_ends};
 pub(crate) use visit::{visit_lobby, visiting};
-use winit::window::Window;
 
 /// The list wait `0x0077F120` gives up after 30 s.
 const LIST_WAIT: Duration = Duration::from_millis(30_000);
@@ -1970,7 +1969,7 @@ fn join_picked_lobby(state: &mut AppState, skip_full: bool, entry: bool) -> bool
 #[must_use]
 fn join_channel(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
@@ -2239,7 +2238,7 @@ fn leave_finished(state: &mut AppState, left: bool) {
 /// The Buddy List runner goes back to its dialog loop.
 fn join_failed_locally(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
@@ -2373,7 +2372,7 @@ pub(crate) fn commit_hide(state: &mut AppState) {
 #[must_use]
 fn begin_join(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
@@ -2517,7 +2516,7 @@ pub(super) fn watch_refusal_key(code: u32) -> &'static str {
 #[must_use]
 fn continue_join(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
@@ -3277,7 +3276,7 @@ pub(super) fn box_command(state: &mut AppState, answer: usize) -> Option<ClientS
 #[must_use]
 pub(super) fn poll(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     renderer: &RendererState,

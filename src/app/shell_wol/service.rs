@@ -22,7 +22,6 @@ use crate::ui::wol_lobby::{WolChannel, WolMember, WolRoomSummary};
 use crate::ui::wol_login::WolCredential;
 use crate::ui::wol_shell::{WolMode, WolWaitBox};
 use crate::util::config::GameConfig;
-use winit::window::Window;
 
 /// Which WOLAPI stands behind the visit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1297,7 +1296,7 @@ pub(super) fn message_box(process_assets: &ProcessAssets, body: String, yes_no: 
 /// welcome (the online visit's sign-in). False outside WOL.
 pub(super) fn show_text_box(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     process_assets: &ProcessAssets,
     body: &str,
 ) -> bool {
@@ -1322,7 +1321,7 @@ pub(super) fn show_text_box(
 /// failure opened shows `body` instead. False when no box is open.
 pub(super) fn replace_open_box_body(
     wol: Option<&mut WolVisit>,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     body: &str,
 ) -> bool {
     match wol.map(|visit| &mut visit.page) {

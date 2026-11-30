@@ -1,14 +1,17 @@
 //! B8 orchestration and physical input. Original6B6300 owns control projection;
 //! Options/Theme retain values and playback, including while simulation is paused.
 use super::dialog_page::InGameDialog;
+use crate::app::App;
+use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
+use crate::app::persistence::PersistenceState;
 use crate::app::persistence::options::audio::{AudioVolume, apply_volume};
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
-use crate::app::App;
+use crate::app::renderer_state::RendererState;
 use crate::audio::theme::ThemeRuntime;
 use crate::ui::pause_menu::InGameMenuState;
 use crate::ui::shell::page::PageEvent;
@@ -16,10 +19,6 @@ use crate::ui::shell::sound::{
     self, SoundButton, SoundControl, SoundLayout, SoundSlider, SoundState, SoundTrackRow,
 };
 use crate::util::time::Instant;
-use winit::window::Window;
-use crate::app::PlatformState;
-use crate::app::persistence::PersistenceState;
-use crate::app::renderer_state::RendererState;
 
 fn channel(id: SoundSlider) -> AudioVolume {
     match id {
@@ -42,7 +41,9 @@ pub(crate) const DIALOG: InGameDialog = InGameDialog {
     help_under_held: true,
     help_fallback: |key| {
         let mut helps = SoundControl::ALL.into_iter().map(SoundControl::help);
-        helps.find(|(of, _)| *of == key).map_or("", |(_, fallback)| fallback)
+        helps
+            .find(|(of, _)| *of == key)
+            .map_or("", |(_, fallback)| fallback)
     },
 };
 pub(crate) fn open(
@@ -233,7 +234,7 @@ fn activate(
 
 /// Poll the captured list gesture and return its next event-loop wake deadline.
 pub(crate) fn poll_scroll_repeat(
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     presentation: &mut MatchPresentationState,
 ) -> Option<Instant> {
     if presentation.in_game_menu != InGameMenuState::Sound {
@@ -385,16 +386,12 @@ pub(super) fn pointer(
                 persistence,
                 button,
             ),
-            Some(SoundControl::Shuffle) => toggle_score_option(
-                &mut audio.theme,
-                &mut persistence.options_profile,
-                true,
-            ),
-            Some(SoundControl::Repeat) => toggle_score_option(
-                &mut audio.theme,
-                &mut persistence.options_profile,
-                false,
-            ),
+            Some(SoundControl::Shuffle) => {
+                toggle_score_option(&mut audio.theme, &mut persistence.options_profile, true)
+            }
+            Some(SoundControl::Repeat) => {
+                toggle_score_option(&mut audio.theme, &mut persistence.options_profile, false)
+            }
             _ => {}
         }
     }

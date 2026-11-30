@@ -29,15 +29,6 @@ impl Clone for PlatformWindow {
     }
 }
 
-impl std::ops::Deref for PlatformWindow {
-    type Target = Window;
-
-    #[track_caller]
-    fn deref(&self) -> &Window {
-        self.expect_winit()
-    }
-}
-
 impl PlatformWindow {
     pub(crate) fn headless(size: PhysicalSize<u32>) -> Self {
         Self::Headless(size)
@@ -50,22 +41,7 @@ impl PlatformWindow {
         }
     }
 
-    /// The real winit window. Only a path that cannot run headless asks for it.
-    #[track_caller]
-    pub(crate) fn expect_winit(&self) -> &Arc<Window> {
-        match self.winit() {
-            Some(window) => window,
-            None => {
-                log::error!(
-                    "headless window dereferenced at {}",
-                    std::panic::Location::caller()
-                );
-                panic!("a headless run has no platform window")
-            }
-        }
-    }
-
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     pub(crate) fn as_winit(&self) -> Option<&Arc<Window>> {
         self.winit()
     }
@@ -182,6 +158,56 @@ impl PlatformWindow {
 
     pub(crate) fn current_monitor(&self) -> Option<MonitorHandle> {
         self.winit().and_then(|window| window.current_monitor())
+    }
+
+    pub(crate) fn primary_monitor(&self) -> Option<MonitorHandle> {
+        self.winit().and_then(|window| window.primary_monitor())
+    }
+
+    /// The desktop's screens; a hidden run has none.
+    pub(crate) fn available_monitors(&self) -> impl Iterator<Item = MonitorHandle> {
+        self.winit()
+            .into_iter()
+            .flat_map(|window| window.available_monitors())
+    }
+
+    /// The size with the window's frame; a hidden run has no frame.
+    pub(crate) fn outer_size(&self) -> PhysicalSize<u32> {
+        match self {
+            Self::Winit(window) => window.outer_size(),
+            Self::Headless(size) => *size,
+        }
+    }
+
+    /// The client area's corner on the desktop; a hidden run is on no desktop.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn inner_position(&self) -> Option<winit::dpi::PhysicalPosition<i32>> {
+        self.winit().and_then(|window| window.inner_position().ok())
+    }
+
+    /// Ask for a new client size. A hidden run keeps its frame size and
+    /// answers `None`, as a window that resizes later does.
+    pub(crate) fn request_inner_size(&self, size: impl Into<Size>) -> Option<PhysicalSize<u32>> {
+        self.winit()
+            .and_then(|window| window.request_inner_size(size))
+    }
+
+    pub(crate) fn set_maximized(&self, maximized: bool) {
+        if let Some(window) = self.winit() {
+            window.set_maximized(maximized);
+        }
+    }
+
+    pub(crate) fn set_outer_position(&self, position: impl Into<Position>) {
+        if let Some(window) = self.winit() {
+            window.set_outer_position(position);
+        }
+    }
+
+    pub(crate) fn set_window_icon(&self, icon: Option<winit::window::Icon>) {
+        if let Some(window) = self.winit() {
+            window.set_window_icon(icon);
+        }
     }
 
     /// The native window handle, where a real window provides one.

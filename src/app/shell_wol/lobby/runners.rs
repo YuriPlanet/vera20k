@@ -25,7 +25,6 @@ use crate::app::shell_main_menu::ClientStep;
 use crate::app::shell_wol::WolVisit;
 use crate::render::gpu::GpuContext;
 use crate::util::config::GameConfig;
-use winit::window::Window;
 
 pub(super) fn new_runner(
     runner: Runner,
@@ -106,7 +105,7 @@ pub(in crate::app::shell_wol) fn open_runner(
 #[must_use]
 pub(in crate::app::shell_wol) fn quick_match_join(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
@@ -136,7 +135,7 @@ pub(in crate::app::shell_wol) fn quick_match_join(
 #[must_use]
 pub(in crate::app::shell_wol) fn quick_match_join_game(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
@@ -309,7 +308,7 @@ pub(crate) fn host_setup_left(mut wol: Option<&mut WolVisit>) {
 #[must_use]
 pub(in crate::app::shell_wol) fn buddy_join(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &mut MatchState,
     process_assets: &ProcessAssets,
     renderer: &RendererState,

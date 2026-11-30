@@ -32,7 +32,6 @@ use crate::ui::shell::page::{PageCue, PageEvent};
 use crate::ui::wol_chat::{self, WolChatLine};
 use crate::ui::wol_page::*;
 use vera20k_gui::{NodeId, Prop, Value};
-use winit::window::Window;
 
 /// `[0x7EEF2C]`: `0x11E`'s own echo.
 const REPLY_COLOR: u32 = 0xF0F0;
@@ -335,7 +334,7 @@ pub(super) fn current_window_line(
 /// takes every input until Back and the page repaints after it.
 pub(super) fn page_received_line(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
     line: LanChatLine,
 ) {
@@ -351,7 +350,7 @@ pub(super) fn page_received_line(
 /// Its list is empty, so its reply-to is the selected buddy.
 pub(crate) fn open_received_modal(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
 ) {
     open_received(frontend, renderer, true);
@@ -359,7 +358,7 @@ pub(crate) fn open_received_modal(
 }
 
 /// `0x718` names the pager.
-fn name_pager(frontend: &mut FrontendState, window: &Window) {
+fn name_pager(frontend: &mut FrontendState, window: &crate::app::state::PlatformWindow) {
     with_received(frontend, |received, c| {
         received.reply_to = received.pager_from_list(c)
     });
@@ -381,7 +380,7 @@ fn open_received(frontend: &mut FrontendState, renderer: &RendererState, modal: 
 /// the result.
 pub(super) fn located(
     mut wol: Option<&mut WolVisit>,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     process_assets: &ProcessAssets,
     result: &Result<crate::ui::wol_lobby::WolChannel, u32>,
 ) -> bool {
@@ -410,7 +409,11 @@ pub(super) fn located(
     )
 }
 
-fn set_status(wol: Option<&mut WolVisit>, window: &Window, text: String) -> bool {
+fn set_status(
+    wol: Option<&mut WolVisit>,
+    window: &crate::app::state::PlatformWindow,
+    text: String,
+) -> bool {
     if let Some(page) = wol.and_then(|visit| visit.page_dialog.as_mut()) {
         page.status = text;
     }
@@ -525,7 +528,7 @@ fn notice(
 
 fn apply_received(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
     action: Option<WolPageReceivedAction>,
 ) {
@@ -568,7 +571,7 @@ fn with_received<R>(
 
 pub(crate) fn cursor_moved(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
     match_state: &MatchState,
     process_assets: &ProcessAssets,
     renderer: &RendererState,
@@ -712,7 +715,7 @@ pub(crate) fn key_press(
 /// The transcripts' scrollbar repeats.
 pub(super) fn poll_scroll_repeat(
     frontend: &mut FrontendState,
-    window: &Window,
+    window: &crate::app::state::PlatformWindow,
 ) -> Option<crate::util::time::Instant> {
     close_stale(frontend);
     leaf::poll(

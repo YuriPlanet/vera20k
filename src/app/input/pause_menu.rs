@@ -30,7 +30,6 @@ use crate::ui::shell::pause_menu::{
     PauseMenuTemplate, pause_menu_layout,
 };
 use crate::ui::skirmish_shell::SavedSeedMode;
-use winit::window::Window;
 
 /// FF's two trackbars' positions as the dialog holds them between init and
 /// Resume; the trackbars report each move here.
@@ -492,7 +491,10 @@ pub(crate) fn multiplayer_control(match_state: &MatchState) -> Option<Multiplaye
 
 /// The explicit relay action is serviced without simulation ticks. Repeats
 /// while awaiting confirmation are consumed, never queued as toggles.
-pub(crate) fn toggle_multiplayer_pause(window: &Window, match_state: &mut MatchState) -> bool {
+pub(crate) fn toggle_multiplayer_pause(
+    window: &crate::app::state::PlatformWindow,
+    match_state: &mut MatchState,
+) -> bool {
     let Some(control) = multiplayer_control(match_state) else {
         return false;
     };
@@ -512,7 +514,11 @@ fn live_pause(
 
 /// Asks the relay to pause or resume, unless the match is ending. True when
 /// the request went out.
-fn request_multiplayer_pause(window: &Window, match_state: &mut MatchState, paused: bool) -> bool {
+fn request_multiplayer_pause(
+    window: &crate::app::state::PlatformWindow,
+    match_state: &mut MatchState,
+    paused: bool,
+) -> bool {
     let sent = match_state.scenario_exit.is_none()
         && match_state.scenario_outcome.is_none()
         && match_state

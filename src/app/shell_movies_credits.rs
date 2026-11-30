@@ -27,7 +27,6 @@ use crate::ui::movies_credits_shell::{
 };
 use crate::ui::shell::controller::DialogController;
 use winit::keyboard::ModifiersState;
-use winit::window::Window;
 
 /// The Sneak Peeks movie (`0x0052DE55`).
 const SNEAK_PEEK_MOVIE: &str = "RENEGADE.BIK";
@@ -120,8 +119,7 @@ impl App {
         frontend: &mut FrontendState,
         wide_main_menu: bool,
     ) -> crate::ui::movies_credits_shell::MovieListLayout {
-        let layout =
-            crate::app::frontend::shell_layout::movie_list_layout(gpu, wide_main_menu);
+        let layout = crate::app::frontend::shell_layout::movie_list_layout(gpu, wide_main_menu);
         let retained = frontend.movie_list_selection;
         let controller = &mut frontend.shell_controller;
         controller.ensure_active(MOVIE_LIST_DIALOG);
@@ -148,7 +146,7 @@ impl App {
     /// (`0x0061D215..0x0061D2C8`) while its page shows; returns the next
     /// wake deadline.
     pub(super) fn poll_family_list(
-        window: &Window,
+        window: &crate::app::state::PlatformWindow,
         controller: &mut DialogController,
     ) -> Option<Instant> {
         (*controller).poll_then(|| window.request_redraw())
