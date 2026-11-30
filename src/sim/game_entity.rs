@@ -344,7 +344,7 @@ pub struct GameEntity {
     #[serde(default)]
     pub gattling: crate::sim::combat::gattling::GattlingState,
     /// Optional presentation-only native recoil, owned by voxel_recoil.
-    voxel_recoil: Option<Box<voxel_recoil::VoxelRecoil>>,
+    voxel_recoil: Option<voxel_recoil::VoxelRecoil>,
     /// The state only a Building has, a [`BuildingPart`] kept out of line
     /// and only once written: by a Building, or by an Ares spotlight carrier.
     #[serde(default)]
