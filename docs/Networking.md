@@ -305,6 +305,12 @@ succeeds. A room-list reply cannot clear that warning. A lobby from before
 watching still answers 404 and leaves an empty watch list. Older games
 keep their previous refresh messages.
 
+The game list also shows the matches in play on the player's version that they may
+not watch, greyed and tagged Running, with a lock for a room with a password and never
+who plays; picking one says it can't be watched. They come with the matches to watch
+(`running`, [Watching](lobby-protocol.md#watching)). Released games ignore them, and a
+lobby from before them sends none, so the list shows what it did before.
+
 The online lobby's Options page has a Translate Chat Into list: Off, or one of 14
 languages, saved as `[VERA] TranslateChat=`, and under it a Translate in Matches box, on
 by default and saved as `[VERA] TranslateMatches=`. With a language chosen, other

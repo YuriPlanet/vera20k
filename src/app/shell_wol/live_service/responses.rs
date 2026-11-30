@@ -274,13 +274,15 @@ pub(super) fn apply_response(
                     );
                 }
             }
+            // A match to watch comes before one that only runs.
+            let (watchable, running) = matches
+                .map(|list| (list.matches, list.running))
+                .unwrap_or_default();
             service_event(
                 state,
                 WolServiceEvent::Matches(
-                    matches
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(Into::into)
+                    (watchable.into_iter().map(Into::into))
+                        .chain(running.into_iter().map(Into::into))
                         .collect(),
                 ),
             );

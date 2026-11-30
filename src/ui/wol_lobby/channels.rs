@@ -376,9 +376,9 @@ pub(crate) struct WolGameRow {
     /// Cooperative mode's name for a co-op room. The app sets it; the
     /// native list has no such column.
     pub(crate) tag: Option<String>,
-    /// VERA: a running match the player can watch, listed after the rooms
-    /// by the modern list; `record` is then its index in the lobby's match
-    /// list, and it has no ping.
+    /// VERA: a running match, which the player can watch or only see
+    /// running, listed after the rooms by the modern list; `record` is then
+    /// its index in the lobby's match list, and it has no ping.
     pub(crate) watch: bool,
 }
 
