@@ -426,12 +426,12 @@ fn name_key(name: &str) -> String {
 /// mod's archives can be large.
 fn file_digest(path: &Path) -> std::io::Result<(u64, [u8; 32])> {
     let mut digest = crate::util::sha256::Sha256::new();
-    // The browser hashes an imported file where it lies, and one the page
-    // keeps a piece at a time.
+    // The browser holds a mod's files in memory: hashed where they lie.
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     {
-        let size = file_system::read_chunks(path, |piece| digest.update(piece))?;
-        Ok((size, digest.finalize()))
+        let bytes = file_system::read_shared(path)?;
+        digest.update(&bytes);
+        Ok((bytes.len() as u64, digest.finalize()))
     }
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     {

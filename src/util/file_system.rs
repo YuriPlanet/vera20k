@@ -174,6 +174,21 @@ pub(crate) mod memory {
                 Self::External(file) => file.len,
             }
         }
+        /// The bytes in storage of their own: an imported file's, or an
+        /// external file read whole.
+        fn into_shared(self) -> io::Result<Arc<[u8]>> {
+            match self {
+                Self::Bytes(bytes) => Ok(bytes),
+                Self::External(file) => file.read_shared(0, external_len(file)?),
+            }
+        }
+        /// The bytes copied out, an external file's read straight into them.
+        fn into_vec(self) -> io::Result<Vec<u8>> {
+            match self {
+                Self::Bytes(bytes) => Ok(bytes.to_vec()),
+                Self::External(file) => file.read_vec(0, external_len(file)?),
+            }
+        }
     }
 
     /// Reads `into.len()` bytes at an offset of the external file with this
@@ -223,17 +238,21 @@ pub(crate) mod memory {
                 .ok_or_else(|| io::Error::other("no reader for external files"))?;
             read(self.id, offset, into)
         }
+        /// `len` bytes from `offset`.
+        pub fn read_vec(&self, offset: u64, len: usize) -> io::Result<Vec<u8>> {
+            let mut bytes = vec![0; len];
+            self.read_at(offset, &mut bytes)?;
+            Ok(bytes)
+        }
         /// `len` bytes from `offset` in storage of their own, so a caller may
         /// keep them without the rest of the file.
         pub fn read_shared(&self, offset: u64, len: usize) -> io::Result<Arc<[u8]>> {
-            // An allocation that cannot grow memory aborts the page, so ask
-            // the fallible `Vec` call first, as `web::import_begin` does: wasm
-            // memory never shrinks, so the slice below reuses that space.
-            Vec::<u8>::new()
-                .try_reserve_exact(len.saturating_add(64))
-                .map_err(|_| {
-                    io::Error::new(io::ErrorKind::OutOfMemory, "no memory for the file")
-                })?;
+            if !room_for_shared(len) {
+                return Err(io::Error::new(
+                    io::ErrorKind::OutOfMemory,
+                    "no memory for the file",
+                ));
+            }
             // SAFETY: zeroed bytes are initialized `u8`s.
             let mut bytes = unsafe { Arc::<[u8]>::new_zeroed_slice(len).assume_init() };
             let into = Arc::get_mut(&mut bytes)
@@ -241,6 +260,24 @@ pub(crate) mod memory {
             self.read_at(offset, into)?;
             Ok(bytes)
         }
+    }
+
+    /// Room beside a share's bytes for what `Arc<[u8]>` allocates with them:
+    /// its two counters and the allocator's rounding.
+    const ARC_SLACK: usize = 64;
+
+    /// Whether wasm memory can grow to hold an `Arc<[u8]>` of `len` bytes,
+    /// asked before one is made. Stable Rust has no fallible `Arc` slice,
+    /// and an infallible one that cannot grow memory aborts the page. So
+    /// this reserves the slice through the fallible `Vec` call and frees it:
+    /// wasm memory never shrinks, so a slice made next reuses that space
+    /// unless a worker thread of a threads build takes it in between. It asks
+    /// for the slice with its `Arc` counters, so a length within that of the
+    /// address space is refused here and not by a panic in the slice's
+    /// layout.
+    pub fn room_for_shared(len: usize) -> bool {
+        len.checked_add(ARC_SLACK)
+            .is_some_and(|bytes| Vec::<u8>::new().try_reserve_exact(bytes).is_ok())
     }
 
     /// The host tests' stand-in for the page's reader: files held here, by id.
@@ -340,33 +377,7 @@ pub(crate) mod memory {
                 let start = offset.min(bytes.len() as u64) as usize;
                 Ok(bytes[start..start + len].to_vec())
             }
-            Contents::External(file) => {
-                let mut bytes = vec![0; len];
-                file.read_at(offset, &mut bytes)?;
-                Ok(bytes)
-            }
-        }
-    }
-    /// Hand the whole file to `each` a piece at a time, without holding an
-    /// external one whole (a digest of an archive). Returns its length.
-    pub fn read_chunks(path: impl AsRef<Path>, mut each: impl FnMut(&[u8])) -> io::Result<u64> {
-        const PIECE: u64 = 1 << 20;
-        match contents(path.as_ref())? {
-            Contents::Bytes(bytes) => {
-                each(&bytes);
-                Ok(bytes.len() as u64)
-            }
-            Contents::External(file) => {
-                let mut piece = vec![0; PIECE.min(file.len) as usize];
-                let mut offset = 0;
-                while offset < file.len {
-                    let piece = &mut piece[..PIECE.min(file.len - offset) as usize];
-                    file.read_at(offset, piece)?;
-                    each(piece);
-                    offset += piece.len() as u64;
-                }
-                Ok(file.len)
-            }
+            Contents::External(file) => file.read_vec(offset, len),
         }
     }
     /// The browser build's stand-in for the disk that `std::fs` reaches
@@ -467,22 +478,33 @@ pub(crate) mod memory {
     }
     /// An imported file's own bytes; an external file read whole, which
     /// suits a loose INI or sound and never an archive (`read_range`,
-    /// `read_chunks`).
+    /// `external_file`).
     pub fn read_shared(path: impl AsRef<Path>) -> io::Result<Arc<[u8]>> {
-        match contents(path.as_ref())? {
-            Contents::Bytes(bytes) => Ok(bytes),
-            Contents::External(file) => file.read_shared(0, external_len(file)?),
-        }
+        contents(path.as_ref())?.into_shared()
     }
     pub fn read(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
-        match contents(path.as_ref())? {
-            Contents::Bytes(bytes) => Ok(bytes.to_vec()),
-            Contents::External(file) => {
-                let mut bytes = vec![0; external_len(file)?];
-                file.read_at(0, &mut bytes)?;
-                Ok(bytes)
-            }
-        }
+        contents(path.as_ref())?.into_vec()
+    }
+    /// [`read_shared`] once `admit` takes the file's length, which it sees
+    /// before anything is read: an external file is read whole, so a caller
+    /// with a limit refuses a large one first.
+    pub fn read_shared_admitted<E: From<io::Error>>(
+        path: impl AsRef<Path>,
+        admit: impl FnOnce(u64) -> Result<(), E>,
+    ) -> Result<Arc<[u8]>, E> {
+        let contents = contents(path.as_ref())?;
+        admit(contents.len())?;
+        Ok(contents.into_shared()?)
+    }
+    /// [`read`] once `admit` takes the file's length, as
+    /// [`read_shared_admitted`] reads.
+    pub fn read_admitted<E: From<io::Error>>(
+        path: impl AsRef<Path>,
+        admit: impl FnOnce(u64) -> Result<(), E>,
+    ) -> Result<Vec<u8>, E> {
+        let contents = contents(path.as_ref())?;
+        admit(contents.len())?;
+        Ok(contents.into_vec()?)
     }
     fn external_len(file: ExternalFile) -> io::Result<usize> {
         usize::try_from(file.len)
@@ -719,8 +741,7 @@ mod tests {
     #[test]
     fn external_files_list_like_imports_and_read_in_ranges() {
         let root = "/web-fs-external-test";
-        // Two pieces and a bit, so a whole pass reads in three.
-        let archive: Vec<u8> = (0..(2 << 20) + 5).map(|i| (i % 251) as u8).collect();
+        let archive: Vec<u8> = (0..4096).map(|i| (i % 251) as u8).collect();
         let file = memory::fake::file(archive.clone());
         let sound = memory::fake::file(vec![7, 8, 9]);
         memory::import_file(format!("{root}/kept.ini"), vec![1]);
@@ -757,16 +778,6 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        let mut pieces = Vec::new();
-        let mut whole = Vec::new();
-        let len = memory::read_chunks(format!("{root}/RA2MD.MIX"), |piece| {
-            pieces.push(piece.len());
-            whole.extend_from_slice(piece);
-        })
-        .unwrap();
-        assert_eq!(len, archive.len() as u64);
-        assert_eq!(pieces, [1 << 20, 1 << 20, 5]);
-        assert_eq!(whole, archive);
         assert_eq!(
             memory::read(format!("{root}/Taunts/TAUAM01.WAV")).unwrap(),
             [7, 8, 9]

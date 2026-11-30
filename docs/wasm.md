@@ -215,7 +215,7 @@ python3 -m unittest tools.tests.test_wasm_build
 
 The memory-filesystem tests check nested resources, shared archive bytes, missing
 files, directory creation, exclusive save creation and restored modification
-times, and mounted files read in ranges and pieces; the MIX tests (with
+times, and mounted files read in ranges; the MIX tests (with
 `--features wasm`) check that an archive in a mounted file reads only its index
 when it opens and each entry once, as the same archive in memory reads; the
 reader's own test (`tools/wasm/tests/retail_reader.test.cjs`) runs its worker

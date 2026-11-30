@@ -33,7 +33,7 @@ impl MixArchive {
         start: usize,
         len: usize,
     ) -> Result<Self, AssetError> {
-        let header = read(file, start, index_end(file, start, len)?)?;
+        let header = file.read_vec(start as u64, index_end(file, start, len)?)?;
         let parsed = Self::from_data(MixData::from_owned(header))?;
         let entries = parsed.entries.iter().map(|_| OnceLock::new()).collect();
         Ok(Self {
@@ -89,19 +89,19 @@ impl MixArchive {
         // The same bounds as the bytes in memory have: past the archive's
         // end is no entry.
         let view = self.entry_view(entry)?;
-        match external.file.read_shared(view.start as u64, view.len) {
-            Ok(bytes) => Some(bytes),
-            Err(error) => {
+        external
+            .file
+            .read_shared(view.start as u64, view.len)
+            .map_err(|error| {
                 log::warn!(
                     "Cannot read entry {:08X} of {}: {error}",
                     entry.id as u32,
                     self.container_path
                         .as_deref()
                         .map_or_else(|| "an archive".into(), |path| path.display().to_string())
-                );
-                None
-            }
-        }
+                )
+            })
+            .ok()
     }
 }
 
@@ -121,28 +121,13 @@ impl From<Arc<[u8]>> for Reread {
 }
 
 impl Reread {
-    /// The file's bytes: the share, or read from the page's file for this
-    /// caller alone, as a share of an unread entry is. None when that read
-    /// fails (logged).
+    /// The file's bytes, as [`Self::read_range`] reads a part: the share, or
+    /// read from the page's file for this caller alone, as a share of an
+    /// unread entry is. None when that read fails (logged).
     pub fn read(&self) -> Option<SharedBytes> {
-        let MixBytes::External(external) = &self.0.bytes else {
-            return Some(SharedBytes(self.0.clone()));
-        };
-        match external.file.read_shared(self.0.start as u64, self.0.len) {
-            Ok(bytes) => Some(SharedBytes::from(bytes)),
-            Err(error) => {
-                log::warn!(
-                    "Cannot read {} bytes at {} of an archive again: {error}",
-                    self.0.len,
-                    self.0.start
-                );
-                None
-            }
-        }
+        self.read_range(0, self.0.len)
     }
-}
 
-impl Reread {
     /// The file's length in bytes.
     pub fn len(&self) -> usize {
         self.0.len
@@ -153,23 +138,21 @@ impl Reread {
         self.0.len == 0
     }
 
-    /// `len` bytes of the file from `start`, read for this caller alone as
-    /// [`Self::read`] reads the whole file (one sample of an audio bag),
-    /// else a share of the storage that holds them. None past the file's
-    /// end, or when the read fails (logged).
+    /// `len` bytes of the file from `start` (one sample of an audio bag),
+    /// read for this caller alone, else a share of the storage that holds
+    /// them. None past the file's end, or when the read fails (logged).
     pub fn read_range(&self, start: usize, len: usize) -> Option<SharedBytes> {
         let end = start.checked_add(len).filter(|&end| end <= self.0.len)?;
         let MixBytes::External(external) = &self.0.bytes else {
             return self.0.subrange(start, end).map(SharedBytes);
         };
         let at = self.0.start.checked_add(start)?;
-        match external.file.read_shared(at as u64, len) {
-            Ok(bytes) => Some(SharedBytes::from(bytes)),
-            Err(error) => {
-                log::warn!("Cannot read {len} bytes at {at} of an archive: {error}");
-                None
-            }
-        }
+        external
+            .file
+            .read_shared(at as u64, len)
+            .map(SharedBytes::from)
+            .map_err(|error| log::warn!("Cannot read {len} bytes at {at} of an archive: {error}"))
+            .ok()
     }
 
     /// Hand the whole file to `each` a piece at a time, without holding it
@@ -221,20 +204,13 @@ impl MixArchive {
     }
 }
 
-fn read(file: ExternalFile, start: usize, len: usize) -> Result<Vec<u8>, AssetError> {
-    let mut bytes = vec![0; len];
-    file.read_at(start as u64, &mut bytes)?;
-    Ok(bytes)
-}
-
 /// How many bytes from the archive's start its header and index take, as
 /// the parsers read them: the whole archive when it is shorter, so they
 /// refuse it as they refuse the same bytes in memory.
 fn index_end(file: ExternalFile, start: usize, len: usize) -> Result<usize, AssetError> {
     const ENCRYPTED_START: usize = NEW_FORMAT_HEADER_SIZE + RSA_KEY_BLOCK_SIZE;
-    let peek = read(
-        file,
-        start,
+    let peek = file.read_vec(
+        start as u64,
         (ENCRYPTED_START + BLOWFISH_BLOCK_SIZE).min(len),
     )?;
     let (Some(first_word), Some(flags)) = (read_u16_le(&peek, 0), read_u16_le(&peek, 2)) else {
