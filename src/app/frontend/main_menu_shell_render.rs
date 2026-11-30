@@ -277,11 +277,8 @@ pub(crate) fn shell_parent_background_instances(
     out
 }
 
-/// A family list box `window` (`0x00619230`) over that parent background:
-/// inside its inner frame ring the background one RGB565 unit darker
-/// (translucency 0), and, when the list has a scrollbar `bar`, the
-/// background undarkened inside the bar. Both come from the same texels
-/// [`shell_parent_background_instances`] draws there.
+/// A family list box `window` over that parent background
+/// ([`push_list_backing`]).
 pub(crate) fn push_family_list_backing(
     out: &mut Vec<SpriteInstance>,
     atlas: &MainMenuShellChromeAtlas,
@@ -290,7 +287,7 @@ pub(crate) fn push_family_list_backing(
     window: RectPx,
     bar: Option<RectPx>,
 ) {
-    let (plain, dark) = match scale.is_unscaled() && screen_w == 640 {
+    let backgrounds = match scale.is_unscaled() && screen_w == 640 {
         true => (
             atlas.parent_background_640_mnscrns,
             atlas.parent_background_640_mnscrns_list,
@@ -300,6 +297,25 @@ pub(crate) fn push_family_list_backing(
             atlas.parent_background_large_mnscrnl_list,
         ),
     };
+    push_list_backing(out, backgrounds, (screen_w, screen_h), scale, window, bar);
+}
+
+/// A list box `window` (`0x00619230`) over its dialog's background `plain`,
+/// drawn from the dialog's origin: inside its inner frame ring `dark`, the
+/// background one RGB565 unit darker (translucency 0), and, when the list
+/// has a scrollbar `bar`, `plain` inside the bar. Both come from the texels
+/// the background draws there.
+pub(crate) fn push_list_backing(
+    out: &mut Vec<SpriteInstance>,
+    (plain, dark): (
+        Option<crate::render::main_menu_shell_chrome::MainMenuShellChromeEntry>,
+        Option<crate::render::main_menu_shell_chrome::MainMenuShellChromeEntry>,
+    ),
+    (screen_w, screen_h): (i32, i32),
+    scale: crate::ui::shell::geom::ShellScale,
+    window: RectPx,
+    bar: Option<RectPx>,
+) {
     // In front of the background (the pass depth-tests), the bar over the
     // interior, both behind the panel art.
     let back = shell_paint::PARENT_BACKGROUND_DEPTH;

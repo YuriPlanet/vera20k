@@ -13,8 +13,8 @@ on purpose are in [ares-skipped-hooks.md](ares-skipped-hooks.md).
   [ares-bugfixes.md](ares-bugfixes.md)).
 - INI keys: the restored Ares source reads 684 distinct keys. The engine reads every
   gameplay key among them. The keys still unread are UI and front-end keys (uimd.ini
-  `[UISettings]` other than the campaign buttons, campaign `DebugOnly` and `Summary`,
-  the movie list, `DebugKeysEnabled`, `DirectX.Force`) and the presentation keys
+  `[UISettings]` other than the campaign buttons and list, the movie list,
+  `DebugKeysEnabled`, `DirectX.Force`) and the presentation keys
   `DamageSmokeParticleSystems` / `DamageSparksParticleSystems`. Ares
   3.0 itself never loads `[RadiationTypes]` or `AttachEffect.Damage`/`.DamageDelay`
   (no reader in the DLL; see [ares-radiation.md](ares-radiation.md) and
@@ -112,9 +112,7 @@ Resurrection's nine pairs) have no such pair.
   [ares-anim-particles.md](ares-anim-particles.md) and [ares-bugfixes.md](ares-bugfixes.md).
 - Audio: the move sound under a Magnetron (`0x4DAA68`, `0x7101CF`), the amphibious
   water sound (`0x51D799`), and loose WAV samples and extra audio bags (`0x4016F0`).
-- The Ares campaign list (uimd.ini `[UISettings]` `CampaignList`, `CampaignListSize`,
-  `ShowSummary`, `ShowDebugCampaigns`, the campaign keys `DebugOnly`/`Summary`) and
-  unlimited player colours (`[Colors] Count` above 8). Ares' defaults match the
+- Unlimited player colours (`[Colors] Count` above 8). Ares' defaults match the
   engine. See [ares-sidebar-ui-hooks.md](ares-sidebar-ui-hooks.md).
 - Ares' MapSnapshot keyboard command (hook `0x533058`); FPSCounter, TogglePower
   and the debug commands are in [ares-commands.md](ares-commands.md).

@@ -1282,7 +1282,11 @@ impl App {
             ScreenPage::NetworkSetup if !chooser_open => {
                 crate::app::input::multiplayer_setup::wheel(state, lines);
             }
-            ScreenPage::Campaign => Self::campaign_catalog_wheel(&mut state.frontend, lines),
+            // A mission catalog's list. gamemd's list has no wheel case
+            // (`0x00618D40`), so Ares's list does not scroll.
+            ScreenPage::Campaign if state.process_assets.client_campaigns().is_some() => {
+                Self::campaign_catalog_wheel(&mut state.frontend, lines)
+            }
             ScreenPage::Mods => {
                 Self::handle_mods_wheel(&state.renderer.gpu, &mut state.frontend, lines)
             }
@@ -1354,7 +1358,11 @@ impl App {
             ScreenPage::MovieList | ScreenPage::Mods => {
                 Self::poll_family_list(window, &mut frontend.shell_controller)
             }
-            ScreenPage::Campaign if process_assets.client_campaigns().is_some() => {
+            // A mission catalog's or Ares's list, which shows no emblem.
+            ScreenPage::Campaign
+                if process_assets.client_campaigns().is_some()
+                    || (frontend.campaign.as_ref()).is_some_and(|c| c.menu().list().is_some()) =>
+            {
                 Self::poll_family_list(window, &mut frontend.shell_controller)
             }
             ScreenPage::Campaign => Self::poll_campaign(frontend, process_assets, sfx_player),

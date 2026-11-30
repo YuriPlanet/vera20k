@@ -1,12 +1,10 @@
-//! Ares 3.0 uimd.ini `[UISettings]` campaign buttons: the campaigns the
-//! campaign menu `0x94` offers as emblems (`ui::campaign_shell` places them).
+//! Ares 3.0 uimd.ini `[UISettings]` campaign menu settings: the campaigns the
+//! campaign menu `0x94` offers as emblems (`ui::campaign_shell` places them),
+//! and the list it shows instead with `CampaignList`.
 //!
 //! `Ares::UISettings::Load` (Ares.dll 10005990, from hook 0x5FACDF in
-//! OptionsClass::ReadFromINI 0x5FA620) reads `Campaign1` to `Campaign4` once
-//! from the opened uimd.ini; a missing file reads as an empty one. The list
-//! mode keys (`CampaignList`, `CampaignListSize`, `ShowSummary`,
-//! `ShowDebugCampaigns`) are not read: VERA always shows the emblems
-//! (residual R1 in docs/ares-sidebar-ui-hooks.md).
+//! OptionsClass::ReadFromINI 0x5FA620) reads them once from the opened
+//! uimd.ini; a missing file reads as an empty one.
 //!
 //! ## Dependency rules
 //! - Part of rules/ — no dependencies on app/, render/, ui/, sim/ or audio/.
@@ -143,27 +141,100 @@ impl CampaignButton {
     }
 }
 
-/// `[UISettings]` `Campaign1` to `Campaign4` (`Ares::UISettings::Campaigns`).
+/// What the campaign menu reads from uimd.ini's `[UISettings]`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct CampaignButtons([CampaignButton; 4]);
+pub struct CampaignMenuSettings {
+    /// `Campaign1` to `Campaign4`.
+    pub buttons: CampaignButtons,
+    /// `CampaignList` and the keys that shape the list.
+    pub list: CampaignListSettings,
+}
 
-impl CampaignButtons {
+impl CampaignMenuSettings {
     /// From the bytes of uimd.ini, or Ares's defaults without the file.
     pub fn from_uimd_bytes(bytes: Option<&[u8]>, image_loads: impl Fn(&str) -> bool) -> Self {
         let ini = bytes
             .map(IniFile::from_bytes)
             .transpose()
             .unwrap_or_else(|error| {
-                log::warn!("Could not parse UIMD.INI for the campaign buttons: {error}");
+                log::warn!("Could not parse UIMD.INI for the campaign menu: {error}");
                 None
             });
         let section = match &ini {
             Some(ini) => ini.section_or_empty("UISettings"),
             None => IniSection::empty(),
         };
-        Self::from_section(section, image_loads)
+        Self {
+            list: CampaignListSettings::from_section(section),
+            buttons: CampaignButtons::from_section(section, image_loads),
+        }
+    }
+}
+
+/// The list mode keys (`Ares::UISettings`), which `Load` reads with gamemd's
+/// ReadBool (0x5295F0) and ReadInteger (0x5276D0) over their defaults.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CampaignListSettings {
+    list: bool,
+    show_debug: bool,
+    show_summary: bool,
+    size: i32,
+}
+
+impl Default for CampaignListSettings {
+    /// The initializers in Ares.UISettings.cpp.
+    fn default() -> Self {
+        Self {
+            list: false,
+            show_debug: false,
+            show_summary: true,
+            size: -1,
+        }
+    }
+}
+
+impl CampaignListSettings {
+    pub fn from_section(section: &IniSection) -> Self {
+        let defaults = Self::default();
+        Self {
+            list: section.read_bool("CampaignList", defaults.list),
+            show_debug: section.read_bool("ShowDebugCampaigns", defaults.show_debug),
+            show_summary: section.read_bool("ShowSummary", defaults.show_summary),
+            size: section.read_int("CampaignListSize", defaults.size),
+        }
     }
 
+    /// `CampaignList`: the menu lists the campaigns instead of offering the
+    /// buttons.
+    pub fn list(&self) -> bool {
+        self.list
+    }
+
+    /// `ShowDebugCampaigns`: the list holds `DebugOnly` campaigns too
+    /// (`CampaignExt::ExtData::IsVisible`).
+    pub fn show_debug(&self) -> bool {
+        self.show_debug
+    }
+
+    /// `ShowSummary`: the selected campaign's summary shows under the slider.
+    pub fn show_summary(&self) -> bool {
+        self.show_summary
+    }
+
+    /// The rows the list is tall (`Interface::updateMenu`, Ares.dll
+    /// 10065F50): `CampaignListSize`, 7 when it is negative, at least 3, and
+    /// at most 14 with the summary or 18 without.
+    pub fn rows(&self) -> i32 {
+        let size = if self.size < 0 { 7 } else { self.size };
+        size.clamp(3, if self.show_summary { 14 } else { 18 })
+    }
+}
+
+/// `[UISettings]` `Campaign1` to `Campaign4` (`Ares::UISettings::Campaigns`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CampaignButtons([CampaignButton; 4]);
+
+impl CampaignButtons {
     pub fn from_section(section: &IniSection, image_loads: impl Fn(&str) -> bool) -> Self {
         Self(std::array::from_fn(|index| {
             CampaignButton::read(section, index + 1, &DEFAULTS[index], &image_loads)
@@ -193,7 +264,7 @@ mod tests {
             Campaign3.Subline=STT:YuriCampaignIcon_TooLongForTheField\n\
             Campaign4.Image=FSALG.SHP\n";
         let shipped = |name: &str| ["FSALG.SHP", "FSSLG.SHP", "FSYLG.SHP"].contains(&name);
-        let buttons = CampaignButtons::from_uimd_bytes(Some(uimd), shipped);
+        let buttons = CampaignMenuSettings::from_uimd_bytes(Some(uimd), shipped).buttons;
         assert_eq!(
             buttons.valid(),
             [true, true, true, false],
@@ -212,13 +283,32 @@ mod tests {
         assert_eq!(third.tooltip(), third.subline());
         assert_eq!(third.palette(), "FSBCLG.PAL");
 
-        let missing = CampaignButtons::from_uimd_bytes(Some(uimd), |name| name != "FSYLG.SHP");
+        let missing =
+            CampaignMenuSettings::from_uimd_bytes(Some(uimd), |name| name != "FSYLG.SHP").buttons;
         assert_eq!(
             missing.valid(),
             [true, true, false, false],
             "image not shipped"
         );
-        let without_file = CampaignButtons::from_uimd_bytes(None, |_| true);
+        let without_file = CampaignMenuSettings::from_uimd_bytes(None, |_| true).buttons;
         assert_eq!(without_file.valid(), [true, true, false, false]);
+    }
+
+    #[test]
+    fn the_list_keys_switch_the_list_on_and_its_size_is_clamped() {
+        let read = |text: &str| {
+            CampaignMenuSettings::from_uimd_bytes(Some(text.as_bytes()), |_| true).list
+        };
+        let defaults = read("[UISettings]\nQuickExit=yes\n");
+        assert!(!defaults.list() && !defaults.show_debug() && defaults.show_summary());
+        assert_eq!(defaults.rows(), 7, "an unset size shows 7 rows");
+        let list = read(
+            "[UISettings]\nCampaignList=yes\nShowDebugCampaigns=true\n\
+             ShowSummary=no\nCampaignListSize=30\n",
+        );
+        assert!(list.list() && list.show_debug() && !list.show_summary());
+        assert_eq!(list.rows(), 18, "18 rows at most without the summary");
+        assert_eq!(read("[UISettings]\nCampaignListSize=30\n").rows(), 14);
+        assert_eq!(read("[UISettings]\nCampaignListSize=1\n").rows(), 3);
     }
 }

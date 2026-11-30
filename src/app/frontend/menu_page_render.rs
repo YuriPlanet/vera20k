@@ -127,15 +127,21 @@ impl FamilyPage {
     }
 
     /// Controls the dialog proc runtime-disables: Single Player disables Load
-    /// Saved Game on `0x497` when no loadable save exists.
+    /// Saved Game on `0x497` when no loadable save exists; Ares's campaign
+    /// list disables Load until it has a selection.
     pub(crate) fn enabled(
         self,
         single_player_shell_state: &SinglePlayerShellState,
+        campaign: Option<&CampaignShellState>,
     ) -> Option<(u16, bool)> {
-        (self == Self::SinglePlayer).then(|| {
-            let shell = single_player_shell_state;
-            (0x0689, shell.load_saved_game_enabled)
-        })
+        match self {
+            Self::SinglePlayer => {
+                let shell = single_player_shell_state;
+                Some((0x0689, shell.load_saved_game_enabled))
+            }
+            Self::Campaign => campaign.and_then(CampaignShellState::enabled),
+            Self::MainMenu | Self::MoviesAndCredits => None,
+        }
     }
 
     /// Whether the page reads its press and hover now: `0xE2` keeps painting
@@ -167,7 +173,10 @@ impl FamilyPage {
             Some(campaign) => campaign.control_rect(menu, id),
             None => layout.button_rect(id),
         };
-        let enabled = self.enabled(&frontend.single_player_shell_state);
+        let enabled = self.enabled(
+            &frontend.single_player_shell_state,
+            frontend.campaign.as_ref(),
+        );
         page_tree(
             &mut frontend.shell_controller,
             self.dialog(),

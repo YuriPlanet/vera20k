@@ -57,17 +57,36 @@ takes its Ares form, in every build, when Ares plays in the game
   switched in the front end brings its own. Under `-ra2` the menu keeps Red Alert
   2's three emblems.
 
+- **Campaign list from uimd.ini** (`Options_LoadFromINI` 0x5FACDF,
+  `CampaignClass_LoadFromINI` 0x46CD56, `Dialog_Show_UpdateControls` 0x6226EE,
+  `CampaignMenu_hDlg_PopulateCampaignList` 0x52F00B,
+  `CampaignMenu_hDlg_PreHandleGeneral` 0x52EC18 and `CampaignMenu_hDlg_ClickedPlay`
+  0x52ED21): with `[UISettings]` `CampaignList=yes` the campaign menu lists the
+  rules' campaigns instead of the emblems (`AresCampaignList`,
+  `src/ui/campaign_shell/ares_list.rs`), each by its `Description` as gamemd's own
+  list shows it: the label's string-table text, or for a campaign with
+  `DebugOnly=yes` the value as written and " - for debug/testing"
+  (`CampaignDefinition::description`, `src/rules/campaigns.rs`). A `DebugOnly`
+  campaign is listed only with `ShowDebugCampaigns=yes`. The list shows
+  `CampaignListSize` rows (7 when unset or negative, then 3 to 14, or to 18 with
+  `ShowSummary=no`; `CampaignListSettings`, `src/rules/ares_ui_settings.rs`) under
+  the `GUI:SelectCampaign` caption, with the difficulty slider below it. Choosing another
+  campaign plays its hover sound and, unless `ShowSummary=no`, shows its `Summary`
+  label under the slider;
+  Play stays greyed until a campaign is chosen and starts it at the slider's
+  difficulty (`CampaignShellState::list_selected`, `src/ui/campaign_shell/mod.rs`;
+  `start_selected_mission`, `src/app/shell_campaign.rs`). Ares places these
+  controls in pixels of the dialog's 632-pixel work area, without the offset that
+  centres the stock controls on a larger screen (`ListLayout`). gamemd's list takes
+  no mouse wheel (`0x00618D40`), and neither does this one.
+
 ## Residuals
 
-- **R1, Ares campaign list.** Trigger: uimd.ini `[UISettings]` `CampaignList`,
-  `CampaignListSize`, `ShowSummary`, `ShowDebugCampaigns`, and the rules campaign
-  keys `DebugOnly` and `Summary`. Effect: instead of the emblems, a list of every
-  campaign (debug ones only with `ShowDebugCampaigns`) with a summary, hover sound
-  and a Play button. VERA always shows the emblems. Why open: it needs a list page
-  for `0x94`; none exists yet. Also: a `CampaignN.Palette` with `~~~` names the
-  startup theater's palette (`CustomPalette::LoadFromINI`); VERA looks the name up
-  as written, so such an emblem draws through SHELL.PAL, the fallback 0x60378B
-  keeps for a palette that does not load.
+- **R1, `~~~` in an emblem palette.** Trigger: a `CampaignN.Palette` with `~~~`,
+  which names the startup theater's palette (`CustomPalette::LoadFromINI`). Effect:
+  VERA looks the name up as written, so such an emblem draws through SHELL.PAL, the
+  fallback 0x60378B keeps for a palette that does not load. Only a mod that names
+  its emblem palette this way sees it; nothing else depends on it.
 - **R2, unlimited player colours.** Trigger: uimd.ini `[Colors]` `Count` above 8 (up to
   16), `Slot%d.ColorScheme`, `.Tooltip`, `.DisplayColor` and the `Observer.*` keys.
   Effect: the lobby offers `Count` colours chosen by scheme name, random colours are
@@ -142,13 +161,13 @@ takes its Ares form, in every build, when Ares plays in the game
 | `0x69B949` | `10067090` | Game_ProcessRandomPlayers_ColorsA | `Misc/Interface.PlayerColors.cpp` | Equivalent | same draw for a human row, `resolve_human_color`, `src/skirmish_launch.rs`; Count > 8 is residual R2 |
 | `0x69B97D` | `100670F0` | Game_ProcessRandomPlayers_ObserverColor | `Misc/Interface.PlayerColors.cpp` | Equivalent | the observer's colour is 8 = `ColorCount` (`human.slot.color_index = 8`, `src/skirmish_launch.rs`); Count > 8 is residual R2 |
 | `0x69BA13` | `100670C0` | Game_ProcessRandomPlayers_ColorsB | `Misc/Interface.PlayerColors.cpp` | Equivalent | same draw for an AI row, `src/skirmish_launch.rs`; Count > 8 is residual R2 |
-| `0x46CD56` | `1001B050` | CampaignClass_LoadFromINI | `Ext/Campaign/Body.cpp` | Ported | `HoverSound` (`CampaignDefinition::read_ares_hover_sound`, `src/rules/campaigns.rs`); `DebugOnly` and `Summary` are R1 |
-| `0x5FACDF` | `10006030` | Options_LoadFromINI | `Ares.UISettings.cpp` | Ported | `[UISettings]` `Campaign1` to `Campaign4` (`CampaignButtons`, `src/rules/ares_ui_settings.rs`); the list keys are R1, `[Colors]` is R2, `QuickExit` and `AllowMultiEngineer` are not read |
-| `0x52EC18` | `10066CF0` | CampaignMenu_hDlg_PreHandleGeneral | `Misc/Interface.cpp` | Residual | R1: campaign list mode ([UISettings] CampaignList), selection change and summary text |
-| `0x52ED21` | `10066BA0` | CampaignMenu_hDlg_ClickedPlay | `Misc/Interface.cpp` | Residual | R1: campaign list mode, Play starts the selected list item |
+| `0x46CD56` | `1001B050` | CampaignClass_LoadFromINI | `Ext/Campaign/Body.cpp` | Ported | `DebugOnly`, `HoverSound` and `Summary` (`CampaignDefinition::read_ares_extension`, `src/rules/campaigns.rs`) |
+| `0x5FACDF` | `10006030` | Options_LoadFromINI | `Ares.UISettings.cpp` | Ported | `[UISettings]` `Campaign1` to `Campaign4` (`CampaignButtons`) and `CampaignList`, `CampaignListSize`, `ShowSummary` and `ShowDebugCampaigns` (`CampaignListSettings`), both in `src/rules/ares_ui_settings.rs`; `[Colors]` is R2, `QuickExit` and `AllowMultiEngineer` are not read |
+| `0x52EC18` | `10066CF0` | CampaignMenu_hDlg_PreHandleGeneral | `Misc/Interface.cpp` | Ported | choosing another campaign in the list plays its `HoverSound` and shows its `Summary`; Play is enabled while a campaign is chosen (`CampaignShellState::list_selected` and `enabled`, `src/ui/campaign_shell/mod.rs`; `campaign_pointer`, `src/app/shell_campaign.rs`) |
+| `0x52ED21` | `10066BA0` | CampaignMenu_hDlg_ClickedPlay | `Misc/Interface.cpp` | Ported | Play starts the chosen row's campaign (`start_selected_mission`, `src/app/shell_campaign.rs`) |
 | `0x52EE04` | `10066DE0` | CampaignMenu_hDlg_SelectHoverSound | `Misc/Interface.cpp` | Ported | hover voice: the `HoverSound` of the campaign the slot's Battle names (`CampaignMenu::voice`, `src/ui/campaign_shell/mod.rs`) |
 | `0x52EF39` | `10066BE0` | CampaignMenu_hDlg_ImageMouseDown | `Misc/Interface.cpp` | Equivalent | emblem press is the shell's press/release handling (`CampaignShellState`); a slot without a campaign has no window to press |
-| `0x52F00B` | `10066C40` | CampaignMenu_hDlg_PopulateCampaignList | `Misc/Interface.cpp` | Residual | R1: campaign list mode fills a list box from the rules' campaigns |
+| `0x52F00B` | `10066C40` | CampaignMenu_hDlg_PopulateCampaignList | `Misc/Interface.cpp` | Ported | the list holds the visible campaigns' descriptions with none chosen, and Play starts greyed (`AresCampaignList`, `src/ui/campaign_shell/ares_list.rs`) |
 | `0x52F191` | `100669E0` | CampaignMenu_InitializeMoreButtons | `Misc/Interface.cpp` | Ported | the valid campaigns' order over the four slots and their captions (`CampaignMenu::ares`, `src/ui/campaign_shell/mod.rs`) |
 | `0x52F232` | `10066EA0` | CampaignMenu_hDlg_StartCampaign | `Misc/Interface.cpp` | Ported | the pressed slot's Battle starts (`commit_campaign_start`, `src/app/shell_campaign.rs`) |
 | `0x60357E` | `10066B20` | CampaignMenu_SetAnimationDuration | `Misc/Interface.cpp` | Ported | every slot animates on the emblem timer (`CampaignShellState::advance_emblems`) |
@@ -158,4 +177,4 @@ takes its Ares form, in every build, when Ares plays in the game
 | `0x6041F5` | `10066F10` | DialogFunc_CampaignMenu_CampaignIconB | `Misc/Interface.cpp` | Not applicable | skips gamemd's own campaign-icon tooltip after 6041ED; no engine counterpart |
 | `0x60A90A` | `10066B60` | CampaignMenu_StaticButtonImage | `Misc/Interface.cpp` | Ported | every slot paints as an emblem static, centred in its window and cut to it (`push_emblem`, `src/app/frontend/campaign_shell_render.rs`) |
 | `0x62267F` | `10066F90` | Dialog_Show_GetTemplate | `Misc/Interface.cpp` | Not applicable | Win32 dialog template id cache; the engine opens its own shell pages |
-| `0x6226EE` | `10066FA0` | Dialog_Show_UpdateControls | `Misc/Interface.cpp` | Ported | the campaign part of `updateMenu`: emblem and caption places (`ares_places`, `src/ui/campaign_shell/mod.rs`); the main-menu button actions belong to Interface.Buttons |
+| `0x6226EE` | `10066FA0` | Dialog_Show_UpdateControls | `Misc/Interface.cpp` | Ported | the campaign part of `updateMenu`: emblem and caption places (`ares_places`, `src/ui/campaign_shell/mod.rs`), or the list's (`ListLayout`, `src/ui/campaign_shell/ares_list.rs`); the main-menu button actions belong to Interface.Buttons |

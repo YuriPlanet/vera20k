@@ -4,13 +4,14 @@
 //! `CampaignClass::ReadINI @ 0x0046CCD0` reads their current fields. The
 //! original list survives ClearScene, which rereads the campaign sources.
 //! The native corpus is `tools/input_oracle/campaign_start.json`.
-//! `DebugOnly=` (`0x0046CD5E`) and `Description=` (`0x0046CD7B`, or
-//! `0x0046CDA3` when DebugOnly) are not read: nothing displays a campaign
-//! description yet. Ares's CampaignExt adds `HoverSound=`, which only its
-//! campaign menu plays; its `DebugOnly=` and `Summary=` belong to the list
-//! mode VERA does not show (residual R1, docs/ares-sidebar-ui-hooks.md).
+//! `Description=` follows `DebugOnly=` (`0x0046CD5E`): a string-table label
+//! (`0x0046CD7B`), or with DebugOnly the text as written (`0x0046CDA3`); only
+//! Ares's campaign list shows it. Ares's CampaignExt adds `HoverSound=`, which
+//! only its campaign menu plays, and its own `DebugOnly=` and `Summary=`,
+//! which only its campaign list reads.
 
 use crate::rules::ini_parser::{IniFile, IniSection, is_native_none_type_name};
+use crate::rules::ini_value::truncate_native_bytes;
 use crate::rules::movies::MovieRegistry;
 use crate::rules::native_processing::abstract_type_stored_id;
 
@@ -21,9 +22,47 @@ pub struct CampaignDefinition {
     scenario: String,
     final_movie: i32,
     enabled: bool,
+    description: Description,
     /// Ares `CampaignExt::HoverSound` (`AresFixedString<0x20>`): `None` until
     /// a read finds the campaign's section, where the extension initializes.
     hover_sound: Option<String>,
+    /// Ares `CampaignExt::DebugOnly` (`Valueable<bool>`, false from the
+    /// extension's constructor).
+    debug_only: bool,
+    /// The label of Ares `CampaignExt::Summary` (`Valueable<CSFText>`, its
+    /// `FixedString<0x20>`); empty for none.
+    summary: String,
+}
+
+/// `CampaignClass::Description` (`wchar_t[0x80]` at +0x2A0) as the constructor
+/// or the last ReadINI left it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+enum Description {
+    /// Campaign ctor 0x46CB60 copies the empty string (0x887734).
+    #[default]
+    Empty,
+    /// ReadINI without DebugOnly: the text of this string-table label
+    /// (`CCINIClass::ReadStringtableEntry` 0x529160 reads the value into
+    /// 0x400 bytes and trims it; an absent key is the label `""`).
+    Label(String),
+    /// ReadINI with DebugOnly (0x46CDA3..0x46CDE2): the value as written
+    /// (ReadString, 0x400 bytes) and " - for debug/testing" (0x81B18C),
+    /// widened (0x735060).
+    Text(String),
+}
+
+impl Description {
+    /// ReadINI 0x46CD5E: a fresh ReadBool over false on every read, apart
+    /// from Ares's `DebugOnly`.
+    fn read(section: &IniSection) -> Self {
+        let debug_only = section.read_bool("DebugOnly", false);
+        let value = section.read_string("Description", "", 0x400);
+        if debug_only {
+            Self::Text(format!("{value} - for debug/testing"))
+        } else {
+            Self::Label(value)
+        }
+    }
 }
 
 impl CampaignDefinition {
@@ -35,7 +74,10 @@ impl CampaignDefinition {
             scenario: String::new(),
             final_movie: -1,
             enabled: true,
+            description: Description::Empty,
             hover_sound: None,
+            debug_only: false,
+            summary: String::new(),
         }
     }
 
@@ -59,16 +101,63 @@ impl CampaignDefinition {
         self.final_movie
     }
 
+    /// The `Description` Ares's campaign list shows (hook 0x52F00B adds it
+    /// as gamemd's own list does, 0x52F02B), `lookup` giving a label's
+    /// string-table text (StringTable::LoadString 0x734E60). It keeps 0x7F
+    /// UTF-16 units, as ReadStringtableEntry's `wcsncpy` into the 0x80-unit
+    /// field does; a DebugOnly text keeps as many, where the native widening
+    /// takes no limit and writes past the field.
+    pub fn description(&self, lookup: impl FnOnce(&str) -> String) -> String {
+        let text = match &self.description {
+            Description::Empty => return String::new(),
+            Description::Label(label) => lookup(label),
+            Description::Text(text) => text.clone(),
+        };
+        let mut units = 0;
+        text.chars()
+            .take_while(|character| {
+                units += character.len_utf16();
+                units <= 0x7F
+            })
+            .collect()
+    }
+
     /// Ares's hover sound for the campaign menu; empty for none.
     pub fn hover_sound(&self) -> &str {
         self.hover_sound.as_deref().unwrap_or_default()
     }
 
+    /// Ares's `DebugOnly`: its campaign list leaves the campaign out unless
+    /// `ShowDebugCampaigns` (`CampaignExt::ExtData::IsVisible`).
+    pub fn debug_only(&self) -> bool {
+        self.debug_only
+    }
+
+    /// The label of Ares's `Summary`, whose string-table text its campaign
+    /// list shows for the selected campaign; empty for none.
+    pub fn summary(&self) -> &str {
+        &self.summary
+    }
+
     /// Ares CampaignExt (hook 0x46CD56, Ares.dll 1001B050, past ReadINI's
-    /// section check): its first load initializes the sound by ID
-    /// (`Initialize`, `strcmpi`), then `HoverSound=` replaces it and `none`
-    /// or `<none>` clears it (`AresFixedString<0x20>::Read`). Every game
-    /// reads it; only the Ares campaign menu plays it.
+    /// section check): `LoadFromINIFile` reads `DebugOnly`, `HoverSound` and
+    /// `Summary`, in that order. Every game reads them; only the Ares
+    /// campaign menu uses them.
+    fn read_ares_extension(&mut self, section: &IniSection) {
+        // Valueable<bool>: an absent, empty or unparsable value keeps it.
+        self.debug_only = section.read_ares_bool("DebugOnly", self.debug_only);
+        let _ares = crate::rules::ares_switch::ares_reads();
+        self.read_ares_hover_sound(section);
+        // Valueable<CSFText>: a value INI_EX's ReadString (2048 bytes) returns
+        // becomes the label, cut to FixedString<0x20>; there is no `none`.
+        if let Some(label) = section.read_name("Summary", 0x800) {
+            self.summary = truncate_native_bytes(label, 0x1F).to_owned();
+        }
+    }
+
+    /// The extension's first load initializes the sound by ID (`Initialize`,
+    /// `strcmpi`), then `HoverSound=` replaces it and `none` or `<none>`
+    /// clears it (`AresFixedString<0x20>::Read`).
     fn read_ares_hover_sound(&mut self, section: &IniSection) {
         let id = &self.id;
         let sound = self.hover_sound.get_or_insert_with(|| {
@@ -113,7 +202,10 @@ impl CampaignRegistry {
                     scenario: mission.scenario.clone(),
                     final_movie: movies.find_index(&mission.final_movie),
                     enabled: mission.enabled,
+                    description: Description::Empty,
                     hover_sound: None,
+                    debug_only: false,
+                    summary: String::new(),
                 })
                 .collect(),
             client_catalog: true,
@@ -148,7 +240,9 @@ impl CampaignRegistry {
             entry.final_movie = section.read_movie("FinalMovie", entry.final_movie, movies);
             entry.scenario = section.read_string("Scenario", &entry.scenario, 512);
             entry.scenario.make_ascii_uppercase();
-            entry.read_ares_hover_sound(section);
+            // Ares hook 0x46CD56 runs here, before ReadINI's DebugOnly.
+            entry.read_ares_extension(section);
+            entry.description = Description::read(section);
         }
     }
 
@@ -199,5 +293,47 @@ mod tests {
         assert_eq!(sound("YURI1"), "YuriCampaignSelect");
         assert_eq!(sound("TUT1"), "BootCampSelect", "an empty value keeps it");
         assert_eq!(sound("NOBODY"), "", "no section, no extension load");
+    }
+
+    #[test]
+    fn the_campaign_list_reads_debug_only_summaries_and_descriptions() {
+        let summary = "Name:AlliedCampaignSummary_TooLong";
+        let ini = IniFile::from_str(&format!(
+            "[Battles]\n1=ALL1\n2=TEST1\n3=NOBODY\n\
+             [ALL1]\nDescription=Name:All1\nSummary={summary}\n\
+             [TEST1]\nDebugOnly=yes\nDescription=Test map\n"
+        ));
+        let mut campaigns = CampaignRegistry::default();
+        campaigns.apply_ini(&ini, &MovieRegistry::default());
+        let get = |campaigns: &CampaignRegistry, id| {
+            campaigns
+                .get(campaigns.find_index(id).unwrap())
+                .unwrap()
+                .clone()
+        };
+        let label = |label: &str| format!("<{label}>");
+        let allied = get(&campaigns, "ALL1");
+        assert!(!allied.debug_only());
+        assert_eq!(allied.summary(), &summary[..31], "FixedString<0x20>");
+        assert_eq!(allied.description(label), "<Name:All1>");
+        let test = get(&campaigns, "TEST1");
+        assert!(test.debug_only());
+        assert_eq!(test.summary(), "");
+        assert_eq!(test.description(label), "Test map - for debug/testing");
+        assert_eq!(
+            get(&campaigns, "NOBODY").description(label),
+            "",
+            "ctor text"
+        );
+
+        // A later read without the key: gamemd reads DebugOnly afresh, Ares
+        // keeps its own.
+        campaigns.apply_ini(
+            &IniFile::from_str("[Battles]\n1=TEST1\n[TEST1]\nCD=1\n"),
+            &MovieRegistry::default(),
+        );
+        let test = get(&campaigns, "TEST1");
+        assert!(test.debug_only());
+        assert_eq!(test.description(label), "<>");
     }
 }
