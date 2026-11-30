@@ -2179,12 +2179,7 @@ fn an_infantry_corpse_keeps_its_sight_until_its_uninit() {
         .unwrap()
         .health
         .set_for_test(0);
-    sim.begin_infantry_death_sequence(
-        id,
-        crate::sim::world::InfantryDeathSequence::Die1,
-        &rules,
-        &mut FrameEffects::default(),
-    );
+    sim.begin_infantry_death_sequence(id, crate::sim::world::InfantryDeathSequence::Die1, &rules);
     let mut visits = 0;
     while sim
         .substrate

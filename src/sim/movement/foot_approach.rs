@@ -579,7 +579,6 @@ impl Simulation {
                     super::infantry_action::DO_UNDEPLOY,
                     false,
                     rules,
-                    frame_effects,
                 );
                 self.apply_stop_follow_ups(rules, frame_effects);
                 if let Err(cause) = answer {
@@ -624,7 +623,6 @@ impl Simulation {
             &self.trigger_runtime,
             id,
             rules,
-            frame_effects,
         );
         self.apply_stop_follow_ups(rules, frame_effects);
         if let Err(cause) = answer {

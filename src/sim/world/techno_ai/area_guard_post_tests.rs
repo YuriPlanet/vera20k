@@ -394,7 +394,6 @@ fn ready_area_guard(
             crate::sim::movement::infantry_action::DO_READY,
             false,
             rules,
-            &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap()
     );

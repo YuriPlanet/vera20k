@@ -101,7 +101,6 @@ impl CruiseHost<'_> {
             crate::sim::movement::infantry_action::DO_AIR_DEATH_START,
             false,
             self.rules,
-            &mut self.frame_effects,
         );
         self.sim
             .apply_stop_follow_ups(self.rules, &mut self.frame_effects);

@@ -116,8 +116,7 @@ fn idle_request_respects_action_refusal_and_other_foot_classes_are_empty_receive
             member,
             DO_DOWN,
             true,
-            rules,
-            &mut FrameEffects::default()
+            rules
         )
         .unwrap()
     );

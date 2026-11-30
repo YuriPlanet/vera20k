@@ -1168,16 +1168,7 @@ fn rocketeer_crash_fixture(
     // The row's action, started by Do_Action (forced) as the oracle starts it.
     let doing = input["doing"].as_i64().unwrap() as i32;
     if doing != -1 {
-        assert!(
-            sim.infantry_do_action(
-                1,
-                doing,
-                true,
-                &rules,
-                &mut crate::sim::world::FrameEffects::default()
-            )
-            .unwrap()
-        );
+        assert!(sim.infantry_do_action(1, doing, true, &rules).unwrap());
     }
     let shooter_type = sim.interner.intern("SHOOTER");
     let soviets = sim.interner.intern("Soviets");

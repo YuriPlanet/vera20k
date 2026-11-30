@@ -63,12 +63,7 @@ impl Simulation {
     /// Original Stop/callback controls: infantry_deploy_action.json. This
     /// dispatch also preserves Do_Action's zero-health synchronous re-entry.
     #[cfg(test)]
-    pub(crate) fn walk_stop_moving(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<(), String> {
+    pub(crate) fn walk_stop_moving(&mut self, id: u64, rules: &RuleSet) -> Result<(), String> {
         walk_stop_moving(
             self.playfield_bounds(),
             self.playfield_size_height(),
@@ -94,7 +89,6 @@ impl Simulation {
             &self.trigger_runtime,
             id,
             rules,
-            frame_effects,
         )
     }
 }
@@ -128,7 +122,6 @@ pub(crate) fn walk_stop_moving(
     triggers: &TriggerRuntime,
     id: u64,
     rules: &RuleSet,
-    frame_effects: &mut FrameEffects<'_>,
 ) -> Result<(), String> {
     let actor = substrate
         .entities
@@ -165,7 +158,6 @@ pub(crate) fn walk_stop_moving(
             triggers,
             id,
             rules,
-            frame_effects,
         )?;
     }
     Ok(())
@@ -240,12 +232,7 @@ impl Simulation {
     /// Jumpjet's re-targets the nearest passable cell (a Scenario draw for
     /// Infantry placement); a Teleport's drops an armed warp.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn infantry_stop_driver(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<(), String> {
+    pub(crate) fn infantry_stop_driver(&mut self, id: u64, rules: &RuleSet) -> Result<(), String> {
         infantry_stop_driver(
             self.playfield_bounds(),
             self.playfield_size_height(),
@@ -271,7 +258,6 @@ impl Simulation {
             &self.trigger_runtime,
             id,
             rules,
-            frame_effects,
         )
     }
 }
@@ -313,7 +299,6 @@ pub(crate) fn infantry_stop_driver(
     triggers: &TriggerRuntime,
     id: u64,
     rules: &RuleSet,
-    frame_effects: &mut FrameEffects<'_>,
 ) -> Result<(), String> {
     let actor = substrate
         .entities
@@ -367,7 +352,6 @@ pub(crate) fn infantry_stop_driver(
         false,
         &facts,
         rules,
-        frame_effects,
     )?;
 
     let terrain = resolved_terrain
@@ -451,7 +435,6 @@ pub(crate) fn infantry_stop_driver(
         triggers,
         id,
         rules,
-        frame_effects,
     )
 }
 
@@ -567,7 +550,6 @@ impl Simulation {
             &self.trigger_runtime,
             id,
             rules,
-            frame_effects,
         );
         self.apply_stop_follow_ups(rules, frame_effects);
         answer

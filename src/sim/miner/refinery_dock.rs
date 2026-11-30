@@ -164,7 +164,6 @@ pub(crate) fn mission_unload(
             &sim.trigger_runtime,
             rules,
             id,
-            effects,
         );
         sim.apply_stop_follow_ups(rules, effects);
         commence_if_ready(
@@ -486,7 +485,6 @@ fn unload_finishing(
             &sim.trigger_runtime,
             rules,
             id,
-            effects,
         );
         sim.apply_stop_follow_ups(rules, effects);
         commence_if_ready(
@@ -791,7 +789,6 @@ fn stop_if_moving(
     triggers: &TriggerRuntime,
     rules: &RuleSet,
     id: u64,
-    effects: &mut FrameEffects<'_>,
 ) {
     if let Some(entity) = substrate.entities.get(id)
         && crate::sim::movement::motion_query::is_moving(entity).unwrap_or(false)
@@ -820,7 +817,6 @@ fn stop_if_moving(
             triggers,
             id,
             rules,
-            effects,
         )
     {
         log::warn!("Harvester {id} could not stop: {cause}");

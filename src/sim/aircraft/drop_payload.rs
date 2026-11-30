@@ -399,7 +399,6 @@ pub(crate) fn spawn_parachuted(
         DO_PARADROP,
         true,
         rules,
-        effects,
     );
     sim.apply_stop_follow_ups(rules, effects);
     if let Err(cause) = answer {

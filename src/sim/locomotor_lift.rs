@@ -493,7 +493,6 @@ impl Simulation {
                     &self.trigger_runtime,
                     target,
                     rules,
-                    effects,
                 );
                 self.apply_stop_follow_ups(rules, effects);
                 if let Err(cause) = answer {

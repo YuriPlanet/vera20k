@@ -266,7 +266,6 @@ pub(crate) fn dispatch_foot_mission(
                 &sim.trigger_runtime,
                 id,
                 rules,
-                &mut ctx.effects,
             );
             sim.apply_stop_follow_ups(rules, &mut ctx.effects);
             MissionHandlerEvaluation::cadence(1)
@@ -318,7 +317,6 @@ pub(crate) fn dispatch_foot_mission(
                 crate::sim::movement::infantry_action::DO_UNDEPLOY,
                 false,
                 rules,
-                &mut ctx.effects,
             );
             sim.apply_stop_follow_ups(rules, &mut ctx.effects);
             let count = sim
@@ -635,7 +633,6 @@ pub(crate) fn dispatch_foot_mission(
                     31,
                     false,
                     rules,
-                    &mut ctx.effects,
                 );
                 sim.apply_stop_follow_ups(rules, &mut ctx.effects);
                 let count = rules
@@ -748,7 +745,6 @@ pub(crate) fn dispatch_foot_mission(
                         29,
                         false,
                         rules,
-                        &mut ctx.effects,
                     );
                     sim.apply_stop_follow_ups(rules, &mut ctx.effects);
                     let count = rules
@@ -1047,7 +1043,6 @@ pub(crate) fn dispatch_foot_mission(
                 crate::sim::movement::infantry_action::DO_UNDEPLOY,
                 false,
                 rules,
-                &mut ctx.effects,
             );
             sim.apply_stop_follow_ups(rules, &mut ctx.effects);
             if let Err(cause) = answer {
@@ -1382,7 +1377,6 @@ fn infantry_automatic_guard_delay(
         &sim.trigger_runtime,
         id,
         rules,
-        effects,
     );
     sim.apply_stop_follow_ups(rules, effects);
     if stopped.is_err() {

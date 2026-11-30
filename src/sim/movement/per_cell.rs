@@ -2411,7 +2411,6 @@ impl Simulation {
                     &self.trigger_runtime,
                     id,
                     rules,
-                    effects,
                 );
                 self.apply_stop_follow_ups(rules, effects);
             }

@@ -920,7 +920,6 @@ impl Simulation {
                     &self.trigger_runtime,
                     id,
                     rules,
-                    frame_effects,
                 );
                 self.apply_stop_follow_ups(rules, frame_effects);
             }
@@ -950,7 +949,6 @@ impl Simulation {
                     &self.trigger_runtime,
                     id,
                     rules,
-                    frame_effects,
                 );
                 self.apply_stop_follow_ups(rules, frame_effects);
             }
@@ -1503,7 +1501,6 @@ impl Simulation {
                     id,
                     None,
                     rules,
-                    frame_effects,
                 );
                 self.apply_stop_follow_ups(rules, frame_effects);
             }
@@ -1552,7 +1549,6 @@ impl Simulation {
                 &self.trigger_runtime,
                 id,
                 rules,
-                frame_effects,
             );
             self.apply_stop_follow_ups(rules, frame_effects);
             return true;
@@ -1590,7 +1586,6 @@ impl Simulation {
                 id,
                 requested_cell,
                 rules,
-                frame_effects,
             );
         self.apply_stop_follow_ups(rules, frame_effects);
         unit_tunnel_arm(
@@ -1686,7 +1681,6 @@ impl Simulation {
                             &self.trigger_runtime,
                             id,
                             rules,
-                            frame_effects,
                         );
                         self.apply_stop_follow_ups(rules, frame_effects);
                         return true;
@@ -2118,7 +2112,6 @@ pub(crate) fn unit_teleporter_arm(
     id: u64,
     cell: Option<(u16, u16)>,
     rules: &RuleSet,
-    frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
     let Some(actor) = substrate.entities.get(id) else {
         return false;
@@ -2198,7 +2191,6 @@ pub(crate) fn unit_teleporter_arm(
             triggers,
             id,
             rules,
-            frame_effects,
         ) {
             log::warn!("Teleporter {id} could not stop: {cause}");
         }
@@ -2315,7 +2307,6 @@ impl Simulation {
                 id,
                 None,
                 rules,
-                frame_effects,
             );
             self.apply_stop_follow_ups(rules, frame_effects);
         }
@@ -2363,7 +2354,6 @@ impl Simulation {
             &self.trigger_runtime,
             id,
             rules,
-            frame_effects,
         );
         self.apply_stop_follow_ups(rules, frame_effects);
         true

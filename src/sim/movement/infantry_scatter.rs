@@ -150,7 +150,6 @@ impl Simulation {
         id: u64,
         flags: ScatterFlags,
         rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
     ) -> Result<bool, String> {
         infantry_scatter_admitted(
             self.playfield_bounds(),
@@ -178,7 +177,6 @@ impl Simulation {
             id,
             flags,
             rules,
-            frame_effects,
         )
     }
 }
@@ -216,7 +214,6 @@ pub(super) fn infantry_scatter_admitted(
     id: u64,
     flags: ScatterFlags,
     rules: &RuleSet,
-    frame_effects: &mut FrameEffects<'_>,
 ) -> Result<bool, String> {
     let infantry = substrate
         .entities
@@ -262,7 +259,6 @@ pub(super) fn infantry_scatter_admitted(
                 DO_UNDEPLOY,
                 false,
                 rules,
-                frame_effects,
             )?;
         } else if human {
             return Ok(false);
@@ -352,7 +348,6 @@ impl Simulation {
             id,
             flags,
             rules,
-            frame_effects,
         );
         self.apply_stop_follow_ups(rules, frame_effects);
         if !admitted? {
@@ -471,7 +466,6 @@ impl Simulation {
             id,
             flags,
             rules,
-            frame_effects,
         );
         self.apply_stop_follow_ups(rules, frame_effects);
         if !admitted? {
@@ -939,7 +933,6 @@ impl Simulation {
                     &self.trigger_runtime,
                     id,
                     rules,
-                    frame_effects,
                 );
                 self.apply_stop_follow_ups(rules, frame_effects);
                 answer?;
@@ -989,7 +982,6 @@ impl Simulation {
                 7,
                 false,
                 rules,
-                frame_effects,
             );
             self.apply_stop_follow_ups(rules, frame_effects);
             answer?;
@@ -1038,7 +1030,6 @@ impl Simulation {
                         &self.trigger_runtime,
                         id,
                         rules,
-                        frame_effects,
                     );
                     self.apply_stop_follow_ups(rules, frame_effects);
                     return Ok(true);
@@ -1092,7 +1083,6 @@ impl Simulation {
                     &self.trigger_runtime,
                     id,
                     rules,
-                    frame_effects,
                 );
                 self.apply_stop_follow_ups(rules, frame_effects);
                 return Ok(true);
@@ -1297,12 +1287,7 @@ impl Simulation {
     /// caller's overlay registry for synchronous damage. Walk's virtual class
     /// callers dispatch through [`Self::assign_null_destination`].
     #[cfg(test)]
-    pub(crate) fn set_infantry_null_destination(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    pub(crate) fn set_infantry_null_destination(&mut self, id: u64, rules: &RuleSet) -> bool {
         set_infantry_null_destination(
             self.playfield_bounds(),
             self.playfield_size_height(),
@@ -1328,7 +1313,6 @@ impl Simulation {
             &self.trigger_runtime,
             id,
             rules,
-            frame_effects,
         )
     }
 }
@@ -1375,7 +1359,6 @@ pub(crate) fn set_infantry_null_destination(
     triggers: &TriggerRuntime,
     id: u64,
     rules: &RuleSet,
-    frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
     let Some(actor) = substrate.entities.get(id) else {
         return false;
@@ -1411,7 +1394,6 @@ pub(crate) fn set_infantry_null_destination(
         triggers,
         id,
         rules,
-        frame_effects,
     );
     true
 }

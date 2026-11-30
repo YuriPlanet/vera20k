@@ -3999,7 +3999,6 @@ fn train_stop_reaches_the_linked_car_only_with_a_committed_head() {
             &sim.trigger_runtime,
             1,
             &retail.rules,
-            &mut FrameEffects::default(),
         )
         .unwrap();
         let loco = sim

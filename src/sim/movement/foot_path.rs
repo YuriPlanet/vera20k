@@ -712,7 +712,6 @@ impl Simulation {
                     &self.trigger_runtime,
                     id,
                     rules,
-                    frame_effects,
                 );
                 self.apply_stop_follow_ups(rules, frame_effects);
                 answer?;
@@ -729,12 +728,7 @@ impl Simulation {
     /// calls the active locomotor's Stop_Moving (+0x48,
     /// [`crate::sim::movement::navcom::locomotor_stop_moving`]).
     #[cfg(test)]
-    pub(crate) fn foot_stop_driver(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<(), String> {
+    pub(crate) fn foot_stop_driver(&mut self, id: u64, rules: &RuleSet) -> Result<(), String> {
         foot_stop_driver(
             self.playfield_bounds(),
             self.playfield_size_height(),
@@ -760,7 +754,6 @@ impl Simulation {
             &self.trigger_runtime,
             id,
             rules,
-            frame_effects,
         )
     }
 }
@@ -796,7 +789,6 @@ pub(crate) fn foot_stop_driver(
     triggers: &TriggerRuntime,
     id: u64,
     rules: &RuleSet,
-    frame_effects: &mut FrameEffects<'_>,
 ) -> Result<(), String> {
     let actor = substrate
         .entities
@@ -828,7 +820,6 @@ pub(crate) fn foot_stop_driver(
             triggers,
             id,
             rules,
-            frame_effects,
         ),
         EntityCategory::Unit | EntityCategory::Aircraft => locomotor_stop_moving(
             playfield_bounds,
@@ -855,7 +846,6 @@ pub(crate) fn foot_stop_driver(
             triggers,
             id,
             rules,
-            frame_effects,
         ),
         EntityCategory::Structure => {
             Err("Foot +0x500 receiver for this class is not represented".into())

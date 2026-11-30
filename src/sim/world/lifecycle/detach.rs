@@ -397,7 +397,6 @@ impl Simulation {
                 &self.trigger_runtime,
                 stable_id,
                 context.rules(),
-                context.effects(),
             );
             self.apply_stop_follow_ups(context.rules, context.effects());
             if let Err(cause) = answer {
@@ -429,7 +428,6 @@ impl Simulation {
                 &self.trigger_runtime,
                 stable_id,
                 context.rules,
-                context.effects(),
             );
             self.apply_stop_follow_ups(context.rules, context.effects());
             if let Err(cause) = answer {

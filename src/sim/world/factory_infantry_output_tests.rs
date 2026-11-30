@@ -1095,15 +1095,7 @@ pub fn check_initialized_ground_reissues(names: &[&str], produce: GroundCommandP
                     .find(|boundary| boundary["label"] == "actual_GI_DoAction_Down")
                     .unwrap();
                 assert_eq!(down["args"], json!([5, 1, 0]));
-                let _ = sim
-                    .infantry_do_action(
-                        id,
-                        5,
-                        true,
-                        &rules,
-                        &mut crate::sim::world::FrameEffects::default(),
-                    )
-                    .unwrap();
+                let _ = sim.infantry_do_action(id, 5, true, &rules).unwrap();
                 assert_ground_command_fields(&sim, id, row, &down["after"]);
             }
             sim.session.set_binary_frame_for_test(
@@ -1379,15 +1371,7 @@ fn initialized_gi_retained_priors_and_stop_reissues_match_original_returns() {
                 .find(|boundary| boundary["label"] == "actual_GI_DoAction_Down")
                 .unwrap();
             assert_eq!(down["args"], json!([5, 1, 0]));
-            let _ = sim
-                .infantry_do_action(
-                    id,
-                    5,
-                    true,
-                    &rules,
-                    &mut crate::sim::world::FrameEffects::default(),
-                )
-                .unwrap();
+            let _ = sim.infantry_do_action(id, 5, true, &rules).unwrap();
             assert_ground_command_fields(&sim, id, row, &down["after"]);
         }
         if name == "paid_head_Stop_B" {
@@ -1451,8 +1435,7 @@ fn replay_original_stop(sim: &mut Simulation, rules: &RuleSet, id: u64, row: &Va
         .iter()
         .find(|boundary| boundary["label"] == "actual_GI_Stop")
         .unwrap();
-    sim.infantry_stop_driver(id, rules, &mut crate::sim::world::FrameEffects::default())
-        .unwrap();
+    sim.infantry_stop_driver(id, rules).unwrap();
     assert_ground_command_fields(sim, id, row, &stop["after"]);
 }
 

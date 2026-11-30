@@ -975,18 +975,20 @@ fn walking(scene: &HeadlessScenario, id: u64) -> bool {
         .is_some_and(|entity| crate::sim::movement::motion_query::is_moving(entity) == Some(true))
 }
 
-/// A walking GI whose deploy is pending asks `DeployAllowed` once the Walk
-/// stop that runs his Stop callback (`0x00521B40`) has returned: with a
-/// decider that leaves the answer alone he deploys where he stops, with one
-/// that refuses he stands there, the pending byte dropped either way.
+/// A walking GI whose deploy is pending still asks `DeployAllowed` when his
+/// Walk stop runs the Stop callback (`0x00521B40`), now as a stop follow-up
+/// applied once the stop has returned: with a decider that leaves the answer
+/// alone he deploys where he stops, with one that refuses he stands there,
+/// the pending byte dropped either way.
 #[test]
-fn a_walking_gis_pending_deploy_asks_deploy_allowed_after_its_stop() {
+fn a_walking_gis_pending_deploy_still_asks_deploy_allowed() {
     use crate::sim::command::Command;
+    // `None` only when the retail scene is missing.
     let walk_and_stop = |key: i32| {
         let (mut scene, gi) = lone_gi()?;
         install_decider(&mut scene, EVENT_DEPLOY_ALLOWED, key, gi as i64);
         let (x, y) = {
-            let entity = scene.sim().entities().get(gi)?;
+            let entity = scene.sim().entities().get(gi).expect("the GI");
             (entity.position.rx(), entity.position.ry())
         };
         let order = Command::Move {
@@ -1001,7 +1003,8 @@ fn a_walking_gis_pending_deploy_asks_deploy_allowed_after_its_stop() {
             .simulation
             .substrate
             .entities
-            .get_mut(gi)?
+            .get_mut(gi)
+            .expect("the GI")
             .mission_leaf
             .set_infantry_pending_deploy(1);
         for _ in 0..150 {
@@ -1025,9 +1028,9 @@ fn a_walking_gis_pending_deploy_asks_deploy_allowed_after_its_stop() {
         let pending = scene
             .sim()
             .entities()
-            .get(gi)?
-            .mission_leaf
-            .as_infantry()?
+            .get(gi)
+            .and_then(|entity| entity.mission_leaf.as_infantry())
+            .expect("the GI")
             .pending_deploy();
         assert_eq!(pending, 0, "the Stop callback dropped the pending byte");
         Some(deploying(&scene, gi))

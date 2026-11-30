@@ -443,11 +443,9 @@ fn walk_path_timer_waits_without_double_aging_or_losing_owner_state() {
         // Native null setter writes persistent timers; the next accepted order
         // must not recreate or truncate the dword count.
         sim.session.set_binary_frame_for_test(200);
-        assert!(sim.set_infantry_null_destination(
-            1,
-            crate::rules::ruleset::RuleSet::empty_for_test(),
-            &mut crate::sim::world::FrameEffects::default()
-        ));
+        assert!(
+            sim.set_infantry_null_destination(1, crate::rules::ruleset::RuleSet::empty_for_test())
+        );
         let actor = sim.substrate.entities.get(1).unwrap();
         assert_eq!(
             actor.navigation.path_runtime().movement_timer(),

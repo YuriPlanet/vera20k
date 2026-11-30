@@ -1512,12 +1512,7 @@ fn an_infantry_corpse_in_the_rally_cell_refuses_the_naval_fast_path() {
         Some(0),
         CellListInsertion::PrependNonBuilding,
     );
-    sim.begin_infantry_death_sequence(
-        50,
-        crate::sim::world::InfantryDeathSequence::Die1,
-        &rules,
-        &mut crate::sim::world::FrameEffects::default(),
-    );
+    sim.begin_infantry_death_sequence(50, crate::sim::world::InfantryDeathSequence::Die1, &rules);
     let corpse = sim.substrate.entities.get(50).unwrap();
     assert_eq!(corpse.mission_leaf.as_infantry().unwrap().doing(), 11);
     assert_ne!(deliver_naval_yard_ship(&mut sim, &rules), (14, 12));

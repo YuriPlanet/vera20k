@@ -181,7 +181,6 @@ pub(crate) fn infantry_cheer(
     id: u64,
     bypass_admission: bool,
     rules: &RuleSet,
-    effects: &mut FrameEffects<'_>,
 ) {
     let Some(actor) = substrate.entities.get(id) else {
         return;
@@ -222,7 +221,6 @@ pub(crate) fn infantry_cheer(
         DO_CHEER,
         false,
         rules,
-        effects,
     ) {
         log::debug!("infantry {id} Cheer: {cause}");
     }
@@ -277,7 +275,6 @@ impl Simulation {
             action,
             false,
             rules,
-            effects,
         );
         self.apply_stop_follow_ups(rules, effects);
         if let Err(cause) = answer {
@@ -295,7 +292,6 @@ impl Simulation {
         requested: i32,
         force: bool,
         rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
     ) -> Result<bool, String> {
         infantry_do_action(
             self.playfield_bounds(),
@@ -324,7 +320,6 @@ impl Simulation {
             requested,
             force,
             rules,
-            effects,
         )
     }
 }
@@ -359,7 +354,6 @@ pub(crate) fn infantry_do_action(
     requested: i32,
     force: bool,
     rules: &RuleSet,
-    effects: &mut FrameEffects<'_>,
 ) -> Result<bool, String> {
     infantry_do_action_from(
         playfield_bounds,
@@ -389,7 +383,6 @@ pub(crate) fn infantry_do_action(
         force,
         false,
         rules,
-        effects,
     )
 }
 
@@ -424,7 +417,6 @@ pub(crate) fn infantry_do_action_random_start(
     requested: i32,
     force: bool,
     rules: &RuleSet,
-    effects: &mut FrameEffects<'_>,
 ) -> Result<bool, String> {
     infantry_do_action_from(
         playfield_bounds,
@@ -454,7 +446,6 @@ pub(crate) fn infantry_do_action_random_start(
         force,
         true,
         rules,
-        effects,
     )
 }
 
@@ -486,7 +477,6 @@ fn infantry_do_action_from(
     force: bool,
     random_start: bool,
     rules: &RuleSet,
-    effects: &mut FrameEffects<'_>,
 ) -> Result<bool, String> {
     let actor = substrate
         .entities
@@ -523,7 +513,6 @@ fn infantry_do_action_from(
         random_start,
         &facts,
         rules,
-        effects,
     )
 }
 
@@ -590,7 +579,6 @@ pub(super) fn apply_infantry_do_action(
     random_start: bool,
     facts: &DoActionType,
     rules: &RuleSet,
-    effects: &mut FrameEffects<'_>,
 ) -> Result<bool, String> {
     //51D701: -1 returns before the type record or water-state reads.
     if requested == -1 {
@@ -755,6 +743,9 @@ pub(super) fn apply_infantry_do_action(
     // in the frame's sound facts for the next synchronous delivery or the
     // frame tail, behind the same facts and ahead of the same later ones:
     // the same sound plays at the same place in the same order.
+    // RESIDUAL: playback decides at delivery whether the local player hears
+    // it (that cell's shroud); a reveal or gap generator that changes the
+    // cell later in the same frame decides it the other way.
     Simulation::emit_deploy_action_sound(
         &mut *interner,
         &*substrate,
@@ -818,7 +809,6 @@ pub(super) fn apply_infantry_do_action(
             triggers,
             id,
             rules,
-            effects,
         )
     {
         log::debug!("infantry {id} Do_Action Stop_Driver: {cause}");
@@ -903,7 +893,6 @@ impl Simulation {
                 requested,
                 false,
                 rules,
-                effects,
             );
             self.apply_stop_follow_ups(rules, effects);
             answer?;
@@ -1055,7 +1044,6 @@ impl Simulation {
                         DO_PRONE,
                         true,
                         rules,
-                        effects,
                     );
                     self.apply_stop_follow_ups(rules, effects);
                     if let Err(cause) = answer {
@@ -1091,7 +1079,6 @@ impl Simulation {
                         DO_AIR_DEATH_FALLING,
                         true,
                         rules,
-                        effects,
                     );
                     self.apply_stop_follow_ups(rules, effects);
                     if let Err(cause) = answer {
@@ -1155,7 +1142,6 @@ impl Simulation {
                         id,
                         action,
                         rules,
-                        effects,
                     );
                     self.apply_stop_follow_ups(rules, effects);
                     false
@@ -1237,7 +1223,6 @@ impl Simulation {
                         requested,
                         true,
                         rules,
-                        effects,
                     );
                     self.apply_stop_follow_ups(rules, effects);
                     if let Err(cause) = answer {
@@ -1285,7 +1270,6 @@ impl Simulation {
                 DO_READY,
                 true,
                 rules,
-                effects,
             );
             self.apply_stop_follow_ups(rules, effects);
             if let Err(cause) = answer {
@@ -1444,7 +1428,6 @@ impl Simulation {
             DO_AIR_DEATH_FINISH,
             true,
             rules,
-            effects,
         );
         self.apply_stop_follow_ups(rules, effects);
         if let Err(cause) = answer {
@@ -1723,7 +1706,6 @@ impl Simulation {
             requested,
             false,
             rules,
-            effects,
         );
         self.apply_stop_follow_ups(rules, effects);
         if let Err(cause) = answer {
@@ -1792,7 +1774,6 @@ impl Simulation {
             requested,
             false,
             rules,
-            &mut effects,
         );
         self.apply_stop_follow_ups(rules, &mut effects);
         if let Err(cause) = answer {
@@ -1831,7 +1812,6 @@ pub(crate) fn infantry_fire_refused_action(
     triggers: &TriggerRuntime,
     id: u64,
     rules: &RuleSet,
-    effects: &mut FrameEffects<'_>,
 ) {
     let Some(actor) = substrate.entities.get(id) else {
         return;
@@ -1882,7 +1862,6 @@ pub(crate) fn infantry_fire_refused_action(
         requested,
         false,
         rules,
-        effects,
     ) {
         log::debug!("infantry {id} refused fire action: {cause}");
     }
@@ -1925,7 +1904,6 @@ fn infantry_default_action(
     id: u64,
     action: i32,
     rules: &RuleSet,
-    effects: &mut FrameEffects<'_>,
 ) {
     let Some(actor) = substrate.entities.get(id) else {
         return;
@@ -1973,7 +1951,6 @@ fn infantry_default_action(
             requested,
             true,
             rules,
-            effects,
         ) {
             log::debug!("infantry {id} designation repeat: {cause}");
         }
@@ -2018,7 +1995,6 @@ fn infantry_default_action(
         requested,
         true,
         rules,
-        effects,
     );
     if let Err(cause) = result {
         log::debug!("infantry {id} action {action} completion: {cause}");

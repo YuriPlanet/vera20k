@@ -412,7 +412,6 @@ pub(crate) fn infantry_take_web(
     id: u64,
     web: &crate::rules::warhead_type::WarheadWeb,
     rules: &crate::rules::ruleset::RuleSet,
-    effects: &mut FrameEffects<'_>,
 ) -> bool {
     let Some(target) = substrate.entities.get(id) else {
         return false;
@@ -463,7 +462,6 @@ pub(crate) fn infantry_take_web(
         struggle,
         true,
         rules,
-        effects,
     ) {
         log::debug!("infantry {id} Struggle: {cause}");
     }
@@ -605,7 +603,6 @@ impl crate::sim::world::Simulation {
                         7,
                         false,
                         rules,
-                        effects,
                     );
                     self.apply_stop_follow_ups(rules, effects);
                     answer?;
@@ -668,7 +665,6 @@ impl crate::sim::world::Simulation {
                             5,
                             false,
                             rules,
-                            effects,
                         );
                         self.apply_stop_follow_ups(rules, effects);
                         answer?;
@@ -943,7 +939,6 @@ impl crate::sim::world::Simulation {
                     action,
                     false,
                     rules,
-                    effects,
                 );
                 self.apply_stop_follow_ups(rules, effects);
                 answer?;

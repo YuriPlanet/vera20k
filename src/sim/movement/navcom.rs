@@ -1135,7 +1135,6 @@ impl crate::sim::world::Simulation {
         &mut self,
         id: u64,
         rules: &crate::rules::ruleset::RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
     ) {
         foot_null_destination(
             self.playfield_bounds(),
@@ -1162,7 +1161,6 @@ impl crate::sim::world::Simulation {
             &self.trigger_runtime,
             id,
             rules,
-            frame_effects,
         )
     }
 }
@@ -1210,7 +1208,6 @@ pub(crate) fn foot_null_destination(
     triggers: &TriggerRuntime,
     id: u64,
     rules: &crate::rules::ruleset::RuleSet,
-    frame_effects: &mut FrameEffects<'_>,
 ) {
     use crate::sim::mission::{MissionId, MissionType};
     let Some(entity) = substrate.entities.get_mut(id) else {
@@ -1252,7 +1249,6 @@ pub(crate) fn foot_null_destination(
             triggers,
             id,
             rules,
-            frame_effects,
         )
         .unwrap_or_else(|cause| panic!("Foot null destination {id}: {cause}"));
         if substrate.stop_follow_ups.len() > left {
@@ -1300,7 +1296,6 @@ impl crate::sim::world::Simulation {
         &mut self,
         id: u64,
         rules: &crate::rules::ruleset::RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), String> {
         locomotor_stop_moving(
             self.playfield_bounds(),
@@ -1327,7 +1322,6 @@ impl crate::sim::world::Simulation {
             &self.trigger_runtime,
             id,
             rules,
-            frame_effects,
         )
     }
 }
@@ -1379,7 +1373,6 @@ pub(crate) fn locomotor_stop_moving(
     triggers: &TriggerRuntime,
     id: u64,
     rules: &crate::rules::ruleset::RuleSet,
-    frame_effects: &mut FrameEffects<'_>,
 ) -> Result<(), String> {
     if let Some(cars) = train_cars_to_stop(&substrate.entities, &*interner, id, rules) {
         // A car normally has its follower byte set. A change of owner can
@@ -1420,7 +1413,6 @@ pub(crate) fn locomotor_stop_moving(
                         triggers,
                         car,
                         rules,
-                        frame_effects,
                     )?;
                 }
             } else {
@@ -1449,7 +1441,6 @@ pub(crate) fn locomotor_stop_moving(
                     triggers,
                     *engine,
                     rules,
-                    frame_effects,
                 )?;
                 pending.pop();
             }
@@ -1481,7 +1472,6 @@ pub(crate) fn locomotor_stop_moving(
             triggers,
             id,
             rules,
-            frame_effects,
         )
     }
 }
@@ -1531,7 +1521,6 @@ fn stop_active_locomotor(
     triggers: &TriggerRuntime,
     id: u64,
     rules: &crate::rules::ruleset::RuleSet,
-    frame_effects: &mut FrameEffects<'_>,
 ) -> Result<(), String> {
     let Some(entity) = substrate.entities.get_mut(id) else {
         return Ok(());
@@ -1568,7 +1557,6 @@ fn stop_active_locomotor(
             triggers,
             id,
             rules,
-            frame_effects,
         )?,
         LocomotorKind::Jumpjet => {
             if !jumpjet_stop_moving(

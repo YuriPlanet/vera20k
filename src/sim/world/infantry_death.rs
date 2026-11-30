@@ -797,7 +797,6 @@ impl Simulation {
                 &self.trigger_runtime,
                 id,
                 rules,
-                effects,
             );
             self.apply_stop_follow_ups(rules, effects);
             if let Err(cause) = answer {
@@ -923,7 +922,6 @@ impl Simulation {
                     id,
                     InfantryDeathSequence::Die1,
                     rules,
-                    effects,
                 );
                 self.apply_stop_follow_ups(rules, effects);
                 if inf_death == VIRUS_INF_DEATH {
@@ -999,7 +997,6 @@ impl Simulation {
                         id,
                         InfantryDeathSequence::Die2,
                         rules,
-                        effects,
                     );
                     self.apply_stop_follow_ups(rules, effects);
                     ReceiverDeathRecipe::Sequence
@@ -1033,7 +1030,6 @@ impl Simulation {
                         id,
                         sequence,
                         rules,
-                        effects,
                     );
                     self.apply_stop_follow_ups(rules, effects);
                     ReceiverDeathRecipe::Sequence
@@ -1069,7 +1065,6 @@ impl Simulation {
         id: u64,
         sequence: InfantryDeathSequence,
         rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
     ) {
         begin_infantry_death_sequence(
             self.playfield_bounds(),
@@ -1097,7 +1092,6 @@ impl Simulation {
             id,
             sequence,
             rules,
-            effects,
         )
     }
 }
@@ -1138,7 +1132,6 @@ pub fn begin_infantry_death_sequence(
     id: u64,
     sequence: InfantryDeathSequence,
     rules: &RuleSet,
-    effects: &mut FrameEffects<'_>,
 ) {
     let action = i32::from(crate::rules::infantry_sequence::action_id(
         sequence.animation(),
@@ -1170,7 +1163,6 @@ pub fn begin_infantry_death_sequence(
         action,
         true,
         rules,
-        effects,
     ) {
         log::debug!("infantry {id} death Do_Action: {cause}");
     }
@@ -1298,12 +1290,7 @@ mod corpse_tests {
     fn kill_with_die1(sim: &mut Simulation, rules: &RuleSet, id: u64) {
         let entity = sim.substrate.entities.get_mut(id).unwrap();
         entity.health.set_for_test(0);
-        sim.begin_infantry_death_sequence(
-            id,
-            InfantryDeathSequence::Die1,
-            rules,
-            &mut FrameEffects::default(),
-        );
+        sim.begin_infantry_death_sequence(id, InfantryDeathSequence::Die1, rules);
     }
 
     /// FootClass::AI's radiation (`0x004DA554..0x004DA635`) has no Health

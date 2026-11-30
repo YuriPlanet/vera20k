@@ -1839,7 +1839,6 @@ impl Simulation {
                     slave,
                     DO_SHOVEL,
                     rules,
-                    frame_effects,
                 );
                 self.apply_stop_follow_ups(rules, frame_effects);
             }
@@ -1889,7 +1888,6 @@ impl Simulation {
             slave,
             DO_READY,
             rules,
-            frame_effects,
         );
         self.apply_stop_follow_ups(rules, frame_effects);
         Ok((1, true))
@@ -1922,7 +1920,6 @@ fn slave_do_action(
     slave: u64,
     action: i32,
     rules: &RuleSet,
-    frame_effects: &mut FrameEffects<'_>,
 ) {
     // Mission_Harvest (`0x00522E87`, `0x00522EEB`, `0x00522F90`)
     // pushes force0. Cheer uses the shared Infantry virtual388 owner.
@@ -1953,7 +1950,6 @@ fn slave_do_action(
         action,
         false,
         rules,
-        frame_effects,
     ) {
         log::debug!("slave {slave} Do_Action({action}): {cause}");
     }
@@ -2158,7 +2154,6 @@ impl Simulation {
                 slave,
                 true,
                 rules,
-                frame_effects,
             );
             self.apply_stop_follow_ups(rules, frame_effects);
             first_freed.get_or_insert(slave);

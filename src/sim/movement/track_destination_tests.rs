@@ -93,7 +93,7 @@ fn shared_null_destination_matches_original_gate_and_timer_boundaries() {
                 &mut crate::sim::world::FrameEffects::default(),
             );
         } else {
-            sim.foot_null_destination(1, &rules, &mut crate::sim::world::FrameEffects::default());
+            sim.foot_null_destination(1, &rules);
         }
         let e = sim.substrate.entities.get(1).unwrap();
         let (destination, head) = if input["family"] == "drive" {

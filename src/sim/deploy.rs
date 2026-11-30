@@ -592,7 +592,6 @@ impl Simulation {
             crate::sim::movement::infantry_action::DO_DEPLOY,
             force,
             rules,
-            effects,
         );
         self.apply_stop_follow_ups(rules, effects);
         answer.map(Some)
@@ -609,7 +608,6 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
     ) -> Result<(), String> {
         infantry_pending_deploy_stop_callback(
             self.playfield_bounds(),
@@ -636,7 +634,6 @@ impl Simulation {
             &self.trigger_runtime,
             id,
             rules,
-            effects,
         )
     }
 }
@@ -672,7 +669,6 @@ pub(crate) fn infantry_pending_deploy_stop_callback(
     triggers: &TriggerRuntime,
     id: u64,
     rules: &RuleSet,
-    effects: &mut FrameEffects<'_>,
 ) -> Result<(), String> {
     let actor = substrate
         .entities
@@ -726,7 +722,6 @@ pub(crate) fn infantry_pending_deploy_stop_callback(
         crate::sim::movement::infantry_action::DO_DEPLOY,
         false,
         rules,
-        effects,
     )?;
     Ok(())
 }
@@ -775,7 +770,6 @@ impl Simulation {
             next,
             true,
             rules,
-            effects,
         );
         self.apply_stop_follow_ups(rules, effects);
         answer?;
@@ -872,7 +866,6 @@ impl Simulation {
                     31,
                     true,
                     rules,
-                    effects,
                 );
                 self.apply_stop_follow_ups(rules, effects);
                 undeploy?;

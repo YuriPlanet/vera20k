@@ -68,7 +68,6 @@ fn drive_stop_retains_speed_until_an_eligible_process_rest_tail() {
         &sim.trigger_runtime,
         id,
         &rules,
-        &mut FrameEffects::default(),
     )
     .unwrap();
     assert_eq!(
@@ -154,7 +153,6 @@ fn ship_stop_retains_speed_until_the_process_rest_tail() {
         &sim.trigger_runtime,
         id,
         &rules,
-        &mut FrameEffects::default(),
     )
     .unwrap();
     let speed = |sim: &crate::sim::world::Simulation| {
@@ -199,7 +197,6 @@ fn a_ship_halted_mid_track_rests_when_its_head_is_gone() {
         &sim.trigger_runtime,
         id,
         &rules,
-        &mut FrameEffects::default(),
     )
     .unwrap();
     let entity = sim.substrate.entities.get_mut(id).unwrap();
@@ -365,7 +362,6 @@ fn drive_stop_rest_and_immediate_reorder_match_native_departure_frames() {
             &sim.trigger_runtime,
             id,
             &rules,
-            &mut FrameEffects::default(),
         )
         .unwrap();
         if row["rest"] == true {
@@ -461,7 +457,6 @@ fn native_stop_and_null_destination_histories_preserve_frame_order() {
                 &sim.trigger_runtime,
                 id,
                 &rules,
-                &mut FrameEffects::default(),
             )
             .unwrap();
         } else {
@@ -587,7 +582,6 @@ fn drive_stop_rest_and_departure_survive_production_snapshot_restore() {
             &original.trigger_runtime,
             id,
             &rules,
-            &mut FrameEffects::default(),
         )
         .unwrap();
         let bytes = GameSnapshot::save(&original, 0, 0, "drive-rest", 0);

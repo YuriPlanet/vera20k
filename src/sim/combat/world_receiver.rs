@@ -1294,7 +1294,6 @@ fn commit_entity(
                 target_id,
                 &web,
                 rules,
-                run.effects(),
             );
             world.apply_stop_follow_ups(rules, run.effects());
             if webbed {

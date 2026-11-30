@@ -575,7 +575,6 @@ impl Simulation {
             &self.trigger_runtime,
             id,
             rules,
-            effects,
         );
         self.apply_stop_follow_ups(rules, effects);
         answer.map_err(|cause| frame_error(self, cause))?;

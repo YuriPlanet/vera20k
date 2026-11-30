@@ -117,7 +117,6 @@ fn cheer_matches_original_admission_and_shared_do_action_clock() {
             id,
             input["bypass_admission"].as_bool().unwrap_or(false),
             &rules,
-            &mut FrameEffects::default(),
         );
         let actor = sim.substrate.entities.get(id).unwrap();
         let after = &row["after"];
@@ -335,15 +334,7 @@ fn jumpjet_infantry_actions_match_the_native_bodies() {
             "do_action" => {
                 let request = input["request"].as_i64().unwrap() as i32;
                 let force = input["force"].as_bool().unwrap_or(false);
-                let accepted = sim
-                    .infantry_do_action(
-                        id,
-                        request,
-                        force,
-                        &rules,
-                        &mut crate::sim::world::FrameEffects::default(),
-                    )
-                    .unwrap();
+                let accepted = sim.infantry_do_action(id, request, force, &rules).unwrap();
                 assert_eq!(accepted, output["accepted"].as_bool().unwrap(), "{name}");
             }
             "movement" => sim.infantry_movement_actions(
@@ -383,14 +374,8 @@ fn jumpjet_infantry_actions_match_the_native_bodies() {
                 if !input["jumpjet"].as_bool().unwrap() {
                     continue;
                 }
-                sim.infantry_do_action(
-                    id,
-                    DO_FIRE_FLY,
-                    false,
-                    &rules,
-                    &mut crate::sim::world::FrameEffects::default(),
-                )
-                .unwrap();
+                sim.infantry_do_action(id, DO_FIRE_FLY, false, &rules)
+                    .unwrap();
             }
             other => panic!("unknown row kind {other}"),
         }
@@ -825,8 +810,7 @@ fn retail_full_slaves_remap_walk_before_fear_and_keep_the_action_clock_on_refusa
                 id,
                 request,
                 false,
-                &rules,
-                &mut FrameEffects::default()
+                &rules
             )
             .unwrap(),
             accepted,

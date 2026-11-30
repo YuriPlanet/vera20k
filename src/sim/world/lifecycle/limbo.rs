@@ -623,7 +623,6 @@ impl Simulation {
                 &self.trigger_runtime,
                 stable_id,
                 rules,
-                context.effects(),
             );
             self.apply_stop_follow_ups(rules, context.effects());
             if let Err(cause) = answer {

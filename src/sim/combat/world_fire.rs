@@ -557,7 +557,6 @@ fn admit_attacker_fire<'r>(
                         &world.trigger_runtime,
                         snap.stable_id,
                         rules,
-                        effects,
                     );
                     world.apply_stop_follow_ups(rules, effects);
                 }
@@ -674,7 +673,6 @@ fn admit_attacker_fire<'r>(
                 requested,
                 false,
                 rules,
-                effects,
             );
             world.apply_stop_follow_ups(rules, effects);
             if let Err(cause) = answer {
@@ -714,7 +712,6 @@ fn admit_attacker_fire<'r>(
                 &world.trigger_runtime,
                 snap.stable_id,
                 rules,
-                effects,
             );
             world.apply_stop_follow_ups(rules, effects);
             if let Err(cause) = answer {
@@ -804,7 +801,6 @@ fn admit_attacker_fire<'r>(
                 &world.trigger_runtime,
                 snap.stable_id,
                 rules,
-                effects,
             );
             world.apply_stop_follow_ups(rules, effects);
             return None;

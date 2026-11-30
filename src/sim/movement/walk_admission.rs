@@ -325,7 +325,6 @@ impl Simulation {
                     &self.trigger_runtime,
                     id,
                     rules,
-                    frame_effects,
                 );
                 self.apply_stop_follow_ups(rules, frame_effects);
                 answer?;
@@ -572,7 +571,6 @@ impl Simulation {
                 &self.trigger_runtime,
                 id,
                 rules,
-                frame_effects,
             );
             self.apply_stop_follow_ups(rules, frame_effects);
             answer?;

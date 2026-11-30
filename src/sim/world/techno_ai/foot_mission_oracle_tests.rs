@@ -2254,8 +2254,7 @@ fn original_ground_fireup_stage_uses_absolute_native_frames() {
                 fixture.actor,
                 4,
                 false,
-                &rules,
-                &mut crate::sim::world::FrameEffects::default()
+                &rules
             )
             .unwrap()
         );
@@ -2437,7 +2436,6 @@ fn dying_infantry_visits_shared_native_clock() {
         fixture.actor,
         crate::sim::world::InfantryDeathSequence::Die1,
         &rules,
-        &mut crate::sim::world::FrameEffects::default(),
     );
     let actor = fixture
         .sim
@@ -2585,7 +2583,6 @@ fn original_do_action_restart_preserves_independent_stage_fields() {
             signed(&args[0]),
             args[1] != 0,
             &rules,
-            &mut crate::sim::world::FrameEffects::default(),
         )
         .unwrap();
         assert_eq!(

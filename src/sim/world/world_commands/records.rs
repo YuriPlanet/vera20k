@@ -90,7 +90,6 @@ impl Simulation {
                     id,
                     false,
                     rules,
-                    effects,
                 );
                 self.apply_stop_follow_ups(rules, effects);
             }

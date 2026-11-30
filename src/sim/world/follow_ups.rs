@@ -173,15 +173,20 @@ impl Simulation {
 /// chain does after the stop on its way out runs first. Foot's null
 /// destination and Fly's Power_Off leave their own tails behind the stop's
 /// follow-ups, so they keep their order; the other callers do nothing after
-/// the stop, but on owners no retail type gives these. Walk's pending deploy
-/// waits only while a Wasm module decides `DeployAllowed` (VERA's own
+/// the stop, except on the owners the residuals below name. Walk's pending
+/// deploy waits only while a Wasm module decides `DeployAllowed` (VERA's own
 /// feature, asked with the world); without one it runs in the stop.
 /// - RESIDUAL: a Tunnel infantryman whose accepted action at Health 0
-///   re-enters Stop_Driver (`0x0051DAF0`) finishes Do_Action before his
-///   stop's self-destruct.
+///   re-enters Stop_Driver (`0x0051DAF0`, its Can_Enter_Cell call and second
+///   stop) finishes Do_Action before his stop's self-destruct. Mods only:
+///   retail gives no infantry a Tunnel locomotor.
 /// - RESIDUAL: a teleporting Unit (`Teleporter=`) with a Jumpjet or Tunnel
 ///   locomotor active at its pad takes its arm's reassign, mission and
-///   Enter before its stop's follow-up.
+///   Enter before its stop's follow-up. Retail data can give one: the
+///   Magnetron's `LocomotorBeam` (`IsLocomotor=yes`, Jumpjet) on a Chrono
+///   Miner still lifted and moving, whose landing search then fails. Not
+///   traced to a mission that reaches the arm; the miner still dies when
+///   the world call that reached it returns.
 /// - RESIDUAL: a train car with a Jumpjet or Tunnel locomotor active lets
 ///   the cars after it stop before its stop's follow-up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
