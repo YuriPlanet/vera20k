@@ -635,7 +635,20 @@ fn arm_chrono_warp(
         destination,
         frame,
     ));
-    crate::sim::radio::broadcast_break(sim, id, rules, frame_effects);
+    crate::sim::radio::broadcast_object_message(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.ares_tunnels,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        &mut sim.lifecycle_test_events,
+        id,
+        crate::sim::radio::RadioMessage::Break,
+        rules,
+    );
     // `0x006CCC67`: the Super's owner, credited if the warp sinks the object.
     if let Some(entity) = sim.substrate.entities.get_mut(id) {
         entity.seldom.drop_credit.credit_warp(warp.owner);
@@ -1108,7 +1121,20 @@ fn ares_chronoport(
     if category == EntityCategory::Structure {
         // SendToEachLink(RequestRedraw) only redraws; SendToEachLink
         // (NotifyUnlink) is the OVER_OUT to every contact.
-        crate::sim::radio::broadcast_break(sim, id, rules, frame_effects);
+        crate::sim::radio::broadcast_object_message(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.ares_tunnels,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            &mut sim.lifecycle_test_events,
+            id,
+            crate::sim::radio::RadioMessage::Break,
+            rules,
+        );
     }
     if chrono.kill_cargo {
         let context = crate::sim::world::UninitContext::new(rules).with_effects(frame_effects);
@@ -1538,7 +1564,20 @@ fn ares_arm_chrono_warp(
         destination,
         frame,
     ));
-    crate::sim::radio::broadcast_break(sim, id, rules, frame_effects);
+    crate::sim::radio::broadcast_object_message(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.ares_tunnels,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        &mut sim.lifecycle_test_events,
+        id,
+        crate::sim::radio::RadioMessage::Break,
+        rules,
+    );
     if let Some(entity) = sim.substrate.entities.get_mut(id) {
         entity.seldom.drop_credit.credit_warp(warp.owner);
     }

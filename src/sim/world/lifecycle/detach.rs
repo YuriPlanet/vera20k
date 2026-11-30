@@ -97,11 +97,19 @@ impl Simulation {
                     stable_id,
                     context.effects(),
                 );
-                crate::sim::radio::broadcast_break(
-                    self,
+                crate::sim::radio::broadcast_object_message(
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.house_alliances,
+                    &self.houses,
+                    &self.ares_tunnels,
+                    &self.terrain_objects,
+                    self.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
+                    &mut self.lifecycle_test_events,
                     stable_id,
+                    crate::sim::radio::RadioMessage::Break,
                     context.rules(),
-                    context.effects(),
                 );
             }
             EntityCategory::Structure => {
@@ -425,7 +433,20 @@ impl Simulation {
         if !self.substrate.entities.contains(stable_id) {
             return;
         }
-        crate::sim::radio::broadcast_break(self, stable_id, context.rules(), context.effects());
+        crate::sim::radio::broadcast_object_message(
+            &mut self.substrate,
+            &self.interner,
+            &self.house_alliances,
+            &self.houses,
+            &self.ares_tunnels,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            &mut self.lifecycle_test_events,
+            stable_id,
+            crate::sim::radio::RadioMessage::Break,
+            context.rules(),
+        );
         // `0x006FCD6B..0x006FCD79`: a lifted Foot keeps its spawns, their
         // targets and its listeners. The `+0x14 & 4` test only guards the
         // Foot-only `+0x6AD` read; every other object runs the block.

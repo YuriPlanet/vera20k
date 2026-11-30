@@ -213,14 +213,21 @@ pub fn mark_war_factory_spawn_contact(
         crate::sim::radio::RadioMessage::Hello,
         crate::sim::radio::RadioMessage::Tether,
     ] {
-        crate::sim::radio::transmit(
-            sim,
+        crate::sim::radio::transmit_object_message(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.ares_tunnels,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            &mut sim.lifecycle_test_events,
             producer_id,
             produced_id,
             message,
             crate::sim::radio::RadioPayload::default(),
             rules,
-            effects,
         );
     }
 }

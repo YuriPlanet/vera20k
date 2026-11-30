@@ -204,7 +204,20 @@ impl Simulation {
             //44EED0 repeats OVER_OUT after production, independently of
             //RadioLimbo65AA91's earlier contact pass. Repeated Conceal
             //returns before this BuildingDetach arm.
-            crate::sim::radio::broadcast_break(self, stable_id, context.rules(), context.effects());
+            crate::sim::radio::broadcast_object_message(
+                &mut self.substrate,
+                &self.interner,
+                &self.house_alliances,
+                &self.houses,
+                &self.ares_tunnels,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                &mut self.lifecycle_test_events,
+                stable_id,
+                crate::sim::radio::RadioMessage::Break,
+                context.rules(),
+            );
         }
         // The Foot prelude leaves the object's team before Limbo is set, so
         // the object still takes its idle mode. It skips that inside an
@@ -868,7 +881,20 @@ impl Simulation {
             .get(stable_id)
             .is_some_and(|entity| !entity.lifecycle.in_limbo)
         {
-            crate::sim::radio::broadcast_break(self, stable_id, context.rules(), context.effects());
+            crate::sim::radio::broadcast_object_message(
+                &mut self.substrate,
+                &self.interner,
+                &self.house_alliances,
+                &self.houses,
+                &self.ares_tunnels,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                &mut self.lifecycle_test_events,
+                stable_id,
+                crate::sim::radio::RadioMessage::Break,
+                context.rules(),
+            );
         }
         let outcome = self.object_conceal_with_context(stable_id, context.reborrow());
         // Ares 3.0 UnitClass_Remove (1005D610, hook 0x7440BD), after a Foot

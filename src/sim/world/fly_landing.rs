@@ -123,12 +123,19 @@ impl Simulation {
         {
             fly.resume_hunt(flight_level);
         }
-        crate::sim::radio::transmit_to_contact(
-            self,
+        crate::sim::radio::transmit_object_message_to_contact(
+            &mut self.substrate,
+            &self.interner,
+            &self.house_alliances,
+            &self.houses,
+            &self.ares_tunnels,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            &mut self.lifecycle_test_events,
             id,
             crate::sim::radio::RadioMessage::Break,
             rules,
-            frame_effects,
         );
         let frame = self.session.binary_frame();
         let _ = mission_queue_exact(
@@ -656,7 +663,20 @@ impl Simulation {
         use crate::sim::radio::{self, RadioMessage};
         if layer == Some(DisplayLayer::GROUND) {
             self.clear_fly_foot_destination(id, rules, frame_effects);
-            radio::broadcast(self, id, RadioMessage::Tether, rules, frame_effects);
+            crate::sim::radio::broadcast_object_message(
+                &mut self.substrate,
+                &self.interner,
+                &self.house_alliances,
+                &self.houses,
+                &self.ares_tunnels,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                &mut self.lifecycle_test_events,
+                id,
+                crate::sim::radio::RadioMessage::Tether,
+                rules,
+            );
             refresh_object_sight(
                 self.playfield_bounds(),
                 self.playfield_size_height(),
@@ -684,7 +704,20 @@ impl Simulation {
             // ShroudBuffer rebuilds from this owner when its generation
             // changes; there is no second simulation fog-edge authority.
         } else {
-            radio::broadcast(self, id, RadioMessage::Untether, rules, frame_effects);
+            crate::sim::radio::broadcast_object_message(
+                &mut self.substrate,
+                &self.interner,
+                &self.house_alliances,
+                &self.houses,
+                &self.ares_tunnels,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                &mut self.lifecycle_test_events,
+                id,
+                crate::sim::radio::RadioMessage::Untether,
+                rules,
+            );
             if self.substrate.entities.get(id).is_some_and(|e| {
                 !e.seldom.radio_contacts.is_empty()
                     && e.navigation.nav_com().is_some()
@@ -696,7 +729,20 @@ impl Simulation {
                         None => false,
                     }
             }) {
-                radio::broadcast_break(self, id, rules, frame_effects);
+                crate::sim::radio::broadcast_object_message(
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.house_alliances,
+                    &self.houses,
+                    &self.ares_tunnels,
+                    &self.terrain_objects,
+                    self.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
+                    &mut self.lifecycle_test_events,
+                    id,
+                    crate::sim::radio::RadioMessage::Break,
+                    rules,
+                );
             }
         }
     }

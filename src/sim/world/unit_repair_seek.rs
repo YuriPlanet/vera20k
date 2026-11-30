@@ -234,14 +234,21 @@ impl Simulation {
             {
                 continue;
             }
-            let answer = transmit(
-                self,
+            let answer = crate::sim::radio::transmit_object_message(
+                &mut self.substrate,
+                &self.interner,
+                &self.house_alliances,
+                &self.houses,
+                &self.ares_tunnels,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                &mut self.lifecycle_test_events,
                 id,
                 station,
-                RadioMessage::CanEnter,
-                RadioPayload::default(),
+                crate::sim::radio::RadioMessage::CanEnter,
+                crate::sim::radio::RadioPayload::default(),
                 rules,
-                effects,
             );
             // 1005CB50 also takes only ROGER; the original any answer.
             if answer == RadioResponse::None || rules.ares() && answer != RadioResponse::Roger {

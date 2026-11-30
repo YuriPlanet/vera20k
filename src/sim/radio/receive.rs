@@ -36,6 +36,7 @@ use crate::sim::building_art::set_building_anim_slot;
 use crate::sim::components::NavTargetRef;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::limpet::clear_limpets;
 use crate::sim::mission::authority::LiveReadyInputProvider;
@@ -45,7 +46,10 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::ScatterFlags;
 use crate::sim::movement::navcom::navigation_target_coordinate;
 use crate::sim::occupancy::OccupancyGrid;
-use crate::sim::radio::{RadioMessage, RadioPayload, RadioResponse, transmit};
+use crate::sim::radio::{
+    RadioMessage, RadioPayload, RadioResponse, transmit, transmit_object_message,
+    transmit_object_message_to_contact,
+};
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
 #[cfg(any(test, feature = "test-support"))]
@@ -83,7 +87,8 @@ fn dock_pad_cell_at(rx: u16, ry: u16, offset: [i32; 2]) -> (u16, u16) {
 
 /// Receiver-side radio dispatch. `target_sid` is the receiver; `sender_sid` is
 /// the RTTI-filtered sender (`None` when the sender failed the Techno filter).
-/// Returns the receiver's response code.
+/// Returns the receiver's response code. An object message
+/// ([`RadioMessage::is_object_message`]) takes [`receive_object_message`].
 pub(crate) fn receive_radio(
     sim: &mut Simulation,
     target_sid: u64,
@@ -93,8 +98,23 @@ pub(crate) fn receive_radio(
     rules: &RuleSet,
     effects: &mut FrameEffects<'_>,
 ) -> RadioResponse {
-    if msg == RadioMessage::AnimStop {
-        return anim_stop_receive(&sim.substrate, &sim.interner, target_sid, sender_sid, rules);
+    if msg.is_object_message() {
+        return receive_object_message(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.ares_tunnels,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            &mut sim.lifecycle_test_events,
+            target_sid,
+            sender_sid,
+            msg,
+            payload,
+            rules,
+        );
     }
     let Some(category) = sim.substrate.entities.get(target_sid).map(|t| t.category()) else {
         return RadioResponse::None;
@@ -112,6 +132,99 @@ pub(crate) fn receive_radio(
         EntityCategory::Aircraft => {
             aircraft_receive(sim, target_sid, sender_sid, msg, payload, rules, effects)
         }
+    }
+}
+
+/// An object message ([`RadioMessage::is_object_message`]) through the
+/// receiver's class chain, for a sender that does not hold the whole world:
+/// the class's object arms ([`building_object_arms`], [`unit_object_arms`],
+/// [`aircraft_object_arms`]; Infantry enters at [`foot_object_arms`]), then
+/// Foot's and Techno's ([`techno_object_arms`]) and the Radio receiver. A
+/// receiver no longer stored answers 0.
+pub(crate) fn receive_object_message(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    ares_tunnels: &AresTunnels,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    target: u64,
+    sender: Option<u64>,
+    msg: RadioMessage,
+    payload: RadioPayload,
+    rules: &RuleSet,
+) -> RadioResponse {
+    if msg == RadioMessage::AnimStop {
+        return anim_stop_receive(substrate, interner, target, sender, rules);
+    }
+    let Some(category) = substrate.entities.get(target).map(|t| t.category()) else {
+        return RadioResponse::None;
+    };
+    match category {
+        EntityCategory::Structure => building_object_arms(
+            substrate,
+            interner,
+            alliances,
+            houses,
+            ares_tunnels,
+            terrain_objects,
+            terrain,
+            binary_frame,
+            lifecycle_test_events,
+            target,
+            sender,
+            msg,
+            payload,
+            rules,
+        ),
+        EntityCategory::Unit => unit_object_arms(
+            substrate,
+            interner,
+            alliances,
+            houses,
+            ares_tunnels,
+            terrain_objects,
+            terrain,
+            binary_frame,
+            lifecycle_test_events,
+            target,
+            sender,
+            msg,
+            rules,
+        ),
+        EntityCategory::Infantry => foot_object_arms(
+            substrate,
+            interner,
+            alliances,
+            houses,
+            ares_tunnels,
+            terrain_objects,
+            terrain,
+            binary_frame,
+            lifecycle_test_events,
+            target,
+            sender,
+            msg,
+            rules,
+        ),
+        EntityCategory::Aircraft => aircraft_object_arms(
+            substrate,
+            interner,
+            alliances,
+            houses,
+            ares_tunnels,
+            terrain_objects,
+            terrain,
+            binary_frame,
+            lifecycle_test_events,
+            target,
+            sender,
+            msg,
+            rules,
+        ),
     }
 }
 
@@ -143,8 +256,9 @@ pub(crate) fn anim_stop_receive(
     }
 }
 
-/// `BuildingClass::Receive_Radio @ 0x0043C2D0`. AnimStop has its own port
-/// ([`anim_stop_receive`]).
+/// `BuildingClass::Receive_Radio @ 0x0043C2D0`: the arms that reach beyond
+/// the objects (0x0C, 0x0E, 0x15). An object message takes
+/// [`building_object_arms`], AnimStop [`anim_stop_receive`].
 fn building_receive(
     sim: &mut Simulation,
     building: u64,
@@ -155,30 +269,6 @@ fn building_receive(
     effects: &mut FrameEffects<'_>,
 ) -> RadioResponse {
     match msg {
-        // Original43CD01: Begin_Mode(IDLE) precedes the common teardown.
-        // Human PLACE reaches this while the child's body is Construction0.
-        RadioMessage::Break => {
-            if let Some(entity) = sim.substrate.entities.get_mut(building) {
-                entity.begin_building_body(
-                    crate::sim::building_construction::BuildingBodyMode::Idle,
-                    sim.session.binary_frame() as i32,
-                );
-            }
-            let _ = techno_receive(sim, building, sender, msg, payload, rules, effects);
-            RadioResponse::Roger
-        }
-        // Original43CC39/43CCE0: the Construction status-zero first-contact
-        // message queues Repair, then delegates to Techno and answers ROGER.
-        RadioMessage::DockApproach => {
-            if let Some(entity) = sim.substrate.entities.get_mut(building) {
-                crate::sim::mission::authority::queue_entity_mission_deferred(
-                    entity,
-                    MissionId::from_known(MissionType::Repair),
-                );
-            }
-            let _ = techno_receive(sim, building, sender, msg, payload, rules, effects);
-            RadioResponse::Roger
-        }
         // Original43CC4C..43CCE0: C queues Guard unless Selling. A yard
         // replaces PreProduction7/Idle18 with the live health's Production8.
         RadioMessage::DockArrived => {
@@ -265,13 +355,101 @@ fn building_receive(
         }
         RadioMessage::CanDock => building_docking(sim, building, sender, rules, effects),
         RadioMessage::DockNow => building_dock_now(sim, building, sender, payload, rules, effects),
-        RadioMessage::CanEnter => building_can_load(sim, building, sender, payload, rules, effects),
+        _ => techno_receive(sim, building, sender, msg, payload, rules, effects),
+    }
+}
+
+/// The arms of `BuildingClass::Receive_Radio @ 0x0043C2D0` an object message
+/// takes (3, 8, 0x0B, 0x0F), then Techno's ([`techno_object_arms`]).
+fn building_object_arms(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    ares_tunnels: &AresTunnels,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    building: u64,
+    sender: Option<u64>,
+    msg: RadioMessage,
+    payload: RadioPayload,
+    rules: &RuleSet,
+) -> RadioResponse {
+    match msg {
+        // Original43CD01: Begin_Mode(IDLE) precedes the common teardown.
+        // Human PLACE reaches this while the child's body is Construction0.
+        RadioMessage::Break => {
+            if let Some(entity) = substrate.entities.get_mut(building) {
+                entity.begin_building_body(
+                    crate::sim::building_construction::BuildingBodyMode::Idle,
+                    binary_frame as i32,
+                );
+            }
+            let _ = techno_object_arms(
+                substrate,
+                interner,
+                alliances,
+                houses,
+                ares_tunnels,
+                terrain_objects,
+                terrain,
+                binary_frame,
+                lifecycle_test_events,
+                building,
+                sender,
+                msg,
+                rules,
+            );
+            RadioResponse::Roger
+        }
+        // Original43CC39/43CCE0: the Construction status-zero first-contact
+        // message queues Repair, then delegates to Techno and answers ROGER.
+        RadioMessage::DockApproach => {
+            if let Some(entity) = substrate.entities.get_mut(building) {
+                crate::sim::mission::authority::queue_entity_mission_deferred(
+                    entity,
+                    MissionId::from_known(MissionType::Repair),
+                );
+            }
+            let _ = techno_object_arms(
+                substrate,
+                interner,
+                alliances,
+                houses,
+                ares_tunnels,
+                terrain_objects,
+                terrain,
+                binary_frame,
+                lifecycle_test_events,
+                building,
+                sender,
+                msg,
+                rules,
+            );
+            RadioResponse::Roger
+        }
+        RadioMessage::CanEnter => building_can_load(
+            substrate,
+            interner,
+            alliances,
+            houses,
+            ares_tunnels,
+            terrain_objects,
+            terrain,
+            binary_frame,
+            lifecycle_test_events,
+            building,
+            sender,
+            payload,
+            rules,
+        ),
         RadioMessage::RequestClearance => {
-            let Some(object) = sim
-                .substrate
+            let Some(object) = substrate
                 .entities
                 .get(building)
-                .and_then(|entity| entity_object_type(&sim.interner, entity, rules))
+                .and_then(|entity| entity_object_type(interner, entity, rules))
             else {
                 return RadioResponse::None;
             };
@@ -281,10 +459,9 @@ fn building_receive(
             // is answered ROGER (`0x0043CD4D..0x0043CDC8`).
             if (object.unit_repair || object.bunker)
                 && sender
-                    .and_then(|from| sim.substrate.entities.get(from))
-                    .zip(sim.substrate.entities.get(building))
+                    .and_then(|from| substrate.entities.get(from))
+                    .zip(substrate.entities.get(building))
                     .is_some_and(|(from, dock)| {
-                        let terrain = sim.resolved_terrain.as_ref();
                         let a = crate::sim::movement::ground_pose::object_get_coords(dock, terrain);
                         let b = crate::sim::movement::ground_pose::object_get_coords(from, terrain);
                         crate::util::native_x87::distance_3d_leptons(
@@ -296,12 +473,25 @@ fn building_receive(
                 return RadioResponse::Roger;
             }
             //43CDDD delegates before re-reading the live type at43CDE2.
-            let _ = techno_receive(sim, building, sender, msg, payload, rules, effects);
-            if sim
-                .substrate
+            let _ = techno_object_arms(
+                substrate,
+                interner,
+                alliances,
+                houses,
+                ares_tunnels,
+                terrain_objects,
+                terrain,
+                binary_frame,
+                lifecycle_test_events,
+                building,
+                sender,
+                msg,
+                rules,
+            );
+            if substrate
                 .entities
                 .get(building)
-                .and_then(|entity| entity_object_type(&sim.interner, entity, rules))
+                .and_then(|entity| entity_object_type(interner, entity, rules))
                 .is_some_and(|object| object.weapons_factory || object.unit_repair || object.bunker)
             {
                 RadioResponse::Queued //43CE18 returns literal0x17.
@@ -309,7 +499,21 @@ fn building_receive(
                 RadioResponse::Roger
             }
         }
-        _ => techno_receive(sim, building, sender, msg, payload, rules, effects),
+        _ => techno_object_arms(
+            substrate,
+            interner,
+            alliances,
+            houses,
+            ares_tunnels,
+            terrain_objects,
+            terrain,
+            binary_frame,
+            lifecycle_test_events,
+            building,
+            sender,
+            msg,
+            rules,
+        ),
     }
 }
 
@@ -529,35 +733,49 @@ pub(crate) fn can_load(
 }
 
 fn building_can_load(
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    ares_tunnels: &AresTunnels,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    lifecycle_test_events: &mut LifecycleTestEvents,
     building_id: u64,
     sender: Option<u64>,
     payload: RadioPayload,
     rules: &RuleSet,
-    effects: &mut FrameEffects<'_>,
 ) -> RadioResponse {
     let Some(from) = sender else {
         return RadioResponse::None;
     };
     match can_load(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.house_alliances,
-        &sim.ares_tunnels,
+        &substrate.entities,
+        interner,
+        alliances,
+        ares_tunnels,
         building_id,
         from,
         payload,
         rules,
     ) {
         CanLoad::Answer(reply) => reply,
-        CanLoad::AskOccupied => match transmit(
-            sim,
+        CanLoad::AskOccupied => match transmit_object_message(
+            substrate,
+            interner,
+            alliances,
+            houses,
+            ares_tunnels,
+            terrain_objects,
+            terrain,
+            binary_frame,
+            lifecycle_test_events,
             building_id,
             from,
             RadioMessage::IsOccupied,
             RadioPayload::default(),
             rules,
-            effects,
         ) {
             RadioResponse::Roger => RadioResponse::Negatory,
             _ => RadioResponse::Roger,
@@ -1065,7 +1283,9 @@ fn building_dock_now(
     )
 }
 
-/// `UnitClass::Receive_Radio @ 0x00737430`.
+/// `UnitClass::Receive_Radio @ 0x00737430`: the arms that reach beyond the
+/// objects (7, 0x0E, 0x15, 0x16, 0x17). An object message takes
+/// [`unit_object_arms`].
 fn unit_receive(
     sim: &mut Simulation,
     unit: u64,
@@ -1076,23 +1296,6 @@ fn unit_receive(
     effects: &mut FrameEffects<'_>,
 ) -> RadioResponse {
     match msg {
-        // 0x00737B14: a unit on Return queues Guard, then the Foot receiver;
-        // the answer is always ROGER.
-        RadioMessage::Break => {
-            if sim.substrate.entities.get(unit).is_some_and(|e| {
-                e.mission.effective() == MissionId::from_known(MissionType::Return)
-            }) {
-                let _ = sim.mission_queue_exact(
-                    unit,
-                    MissionId::from_known(MissionType::Guard),
-                    0,
-                    sim.session.binary_frame(),
-                    &LiveReadyInputProvider { rules },
-                );
-            }
-            let _ = foot_receive(sim, unit, sender, msg, payload, rules, effects);
-            RadioResponse::Roger
-        }
         RadioMessage::PrepareToDock => {
             unit_prepare_to_dock(sim, unit, sender, payload, rules, effects)
         }
@@ -1101,32 +1304,105 @@ fn unit_receive(
             unit_run_away(sim, unit, rules, effects);
             foot_receive(sim, unit, sender, msg, payload, rules, effects)
         }
-        RadioMessage::CanEnter => unit_can_enter_radio(
-            &sim.substrate.occupancy,
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.house_alliances,
-            unit,
-            sender,
-            rules,
-        ),
         RadioMessage::CanDock => match sender {
             Some(from) => unit_docking(sim, unit, from, payload, rules, effects),
             None => RadioResponse::None,
         },
         RadioMessage::HoldStill => unit_hold_still(sim, unit, sender, payload, rules, effects),
-        RadioMessage::WantRide => unit_want_ride(
-            &sim.substrate.entities,
-            &sim.substrate.voxel_anims,
-            &sim.interner,
-            &sim.terrain_objects,
-            sim.resolved_terrain.as_ref(),
-            unit,
-            rules,
-        ),
         // 0x15: the service arm has no represented sender.
         RadioMessage::DockNow => RadioResponse::None,
         _ => foot_receive(sim, unit, sender, msg, payload, rules, effects),
+    }
+}
+
+/// The arms of `UnitClass::Receive_Radio @ 0x00737430` an object message
+/// takes (3, 0x0F, 0x24), then Foot's ([`foot_object_arms`]).
+fn unit_object_arms(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    ares_tunnels: &AresTunnels,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    unit: u64,
+    sender: Option<u64>,
+    msg: RadioMessage,
+    rules: &RuleSet,
+) -> RadioResponse {
+    match msg {
+        // 0x00737B14: a unit on Return queues Guard, then the Foot receiver;
+        // the answer is always ROGER.
+        RadioMessage::Break => {
+            if substrate.entities.get(unit).is_some_and(|e| {
+                e.mission.effective() == MissionId::from_known(MissionType::Return)
+            }) {
+                let _ = mission_queue_exact(
+                    &substrate.occupancy,
+                    &mut substrate.entities,
+                    interner,
+                    houses,
+                    terrain,
+                    binary_frame,
+                    unit,
+                    MissionId::from_known(MissionType::Guard),
+                    0,
+                    binary_frame,
+                    &LiveReadyInputProvider { rules },
+                );
+            }
+            let _ = foot_object_arms(
+                substrate,
+                interner,
+                alliances,
+                houses,
+                ares_tunnels,
+                terrain_objects,
+                terrain,
+                binary_frame,
+                lifecycle_test_events,
+                unit,
+                sender,
+                msg,
+                rules,
+            );
+            RadioResponse::Roger
+        }
+        RadioMessage::CanEnter => unit_can_enter_radio(
+            &substrate.occupancy,
+            &substrate.entities,
+            interner,
+            alliances,
+            unit,
+            sender,
+            rules,
+        ),
+        RadioMessage::WantRide => unit_want_ride(
+            &substrate.entities,
+            &substrate.voxel_anims,
+            interner,
+            terrain_objects,
+            terrain,
+            unit,
+            rules,
+        ),
+        _ => foot_object_arms(
+            substrate,
+            interner,
+            alliances,
+            houses,
+            ares_tunnels,
+            terrain_objects,
+            terrain,
+            binary_frame,
+            lifecycle_test_events,
+            unit,
+            sender,
+            msg,
+            rules,
+        ),
     }
 }
 
@@ -1691,6 +1967,22 @@ struct AircraftHold {
     cargo: i32,
 }
 
+impl AircraftHold {
+    fn of(
+        entity: &crate::sim::game_entity::GameEntity,
+        object: Option<&crate::rules::object_type::ObjectType>,
+    ) -> Self {
+        Self {
+            carryall: object.is_some_and(|object| object.carryall),
+            passengers: object.map_or(0, |object| object.passengers),
+            cargo: entity
+                .passenger_role()
+                .cargo()
+                .map_or(0, |cargo| cargo.count() as i32),
+        }
+    }
+}
+
 /// `AircraftClass::Receive_Radio @ 0x004190B0`. An aircraft on Retreat or a
 /// paradrop or Spy Plane mission without an Airstrike (`+0x294`) answers
 /// every message 0 (`0x004190B6..0x004190E3`). Its own arms (table
@@ -1698,12 +1990,9 @@ struct AircraftHold {
 /// NEED_TO_MOVE (0x13) and RUN_AWAY (0x17). Message 8 takes the Foot path
 /// unless the type is `Carryall=` (`+0xDFC`, `0x004194C5`), and 0xE unless
 /// the type has `Passengers=` (`+0x5E0`) above its cargo (`+0x114`,
-/// `0x00419397`); the rest take the Foot path.
-///
-/// Message 8 (`0x004194C5..0x0041951F`): a `Carryall=` type on Move
-/// (Get_Mission) and tethered (`+0x418`) refuses it, NEGATORY, from its
-/// cargo's head (`+0x118`) or its NavCom (`+0x5A4`), so the Unit it flies to
-/// stays tethered (`aircraft::carryall`); otherwise the Foot path.
+/// `0x00419397`); the rest take the Foot path. This port holds the arms that
+/// reach beyond the objects; an object message takes
+/// [`aircraft_object_arms`].
 ///
 /// 0x21 (`0x0041918C`), which nothing sends, takes the Foot path.
 fn aircraft_receive(
@@ -1721,48 +2010,10 @@ fn aircraft_receive(
     if aircraft_refuses_radio(entity) {
         return RadioResponse::None;
     }
-    let ammo = entity.ammo().map_or(-1, |ammo| ammo.current());
-    let object = entity_object_type(&sim.interner, entity, rules);
-    let type_ammo = object.map_or(-1, |object| object.ammo);
-    let transport = AircraftHold {
-        carryall: object.is_some_and(|object| object.carryall),
-        passengers: object.map_or(0, |object| object.passengers),
-        cargo: entity
-            .passenger_role()
-            .cargo()
-            .map_or(0, |cargo| cargo.count() as i32),
-    };
-    let holds_release = transport.carryall
-        && entity.mission.effective() == MissionId::from_known(MissionType::Move)
-        && entity.seldom.tether.partner().is_some()
-        && sender.is_some_and(|sender| {
-            entity
-                .passenger_role()
-                .cargo()
-                .and_then(|cargo| cargo.passengers().first())
-                == Some(&sender)
-                || entity.navigation.nav_com() == Some(NavTargetRef::object(sender))
-        });
-    let target = entity.attack_target.target().is_some();
+    let transport = AircraftHold::of(entity, entity_object_type(&sim.interner, entity, rules));
     match msg {
-        // 0x00419109: half its type's Ammo or more and a Target, it does not
-        // need the round; otherwise Techno takes it (`0x006F4C9C`).
-        RadioMessage::Reload if ammo >= type_ammo / 2 && target => RadioResponse::Roger,
-        // 0x00419153: ready to leave the dock with no Target and full Ammo.
-        RadioMessage::QueryReloaded => {
-            if !target && ammo == type_ammo {
-                RadioResponse::Roger
-            } else {
-                RadioResponse::Negatory
-            }
-        }
         RadioMessage::MoveToCell => {
             aircraft_move_here(sim, aircraft, sender, payload, rules, effects)
-        }
-        RadioMessage::NeedToMove => {
-            // 0x00419274: Foot first, its answer dropped.
-            let _ = foot_receive(sim, aircraft, sender, msg, payload, rules, effects);
-            aircraft_need_to_move(&sim.substrate.entities, &sim.interner, aircraft, rules)
         }
         RadioMessage::RunAway => {
             // 0x004191AF: Queue(Move), off to the nearest friendly airfield,
@@ -1801,24 +2052,117 @@ fn aircraft_receive(
             );
             foot_receive(sim, aircraft, sender, msg, payload, rules, effects)
         }
-        RadioMessage::RequestClearance if holds_release => RadioResponse::Negatory,
         RadioMessage::CanDock if transport.passengers <= transport.cargo => {
             foot_receive(sim, aircraft, sender, msg, payload, rules, effects)
         }
         RadioMessage::CanDock if transport.passengers > 0 => {
             aircraft_docking(sim, aircraft, sender, payload, rules, effects)
         }
+        RadioMessage::DockNow => aircraft_dock_now(sim, aircraft, sender, rules, effects),
+        RadioMessage::CanDock => RadioResponse::None,
+        _ => foot_receive(sim, aircraft, sender, msg, payload, rules, effects),
+    }
+}
+
+/// The arms of `AircraftClass::Receive_Radio @ 0x004190B0` an object message
+/// takes (0x1F, 0x1D, 0x13, 8, 0x0F), behind the same mission gate
+/// ([`aircraft_refuses_radio`]), then Foot's ([`foot_object_arms`]).
+///
+/// Message 8 (`0x004194C5..0x0041951F`): a `Carryall=` type on Move
+/// (Get_Mission) and tethered (`+0x418`) refuses it, NEGATORY, from its
+/// cargo's head (`+0x118`) or its NavCom (`+0x5A4`), so the Unit it flies to
+/// stays tethered (`aircraft::carryall`); otherwise the Foot path.
+fn aircraft_object_arms(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    ares_tunnels: &AresTunnels,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    aircraft: u64,
+    sender: Option<u64>,
+    msg: RadioMessage,
+    rules: &RuleSet,
+) -> RadioResponse {
+    let Some(entity) = substrate.entities.get(aircraft) else {
+        return RadioResponse::None;
+    };
+    if aircraft_refuses_radio(entity) {
+        return RadioResponse::None;
+    }
+    let ammo = entity.ammo().map_or(-1, |ammo| ammo.current());
+    let object = entity_object_type(interner, entity, rules);
+    let type_ammo = object.map_or(-1, |object| object.ammo);
+    let holds_release = AircraftHold::of(entity, object).carryall
+        && entity.mission.effective() == MissionId::from_known(MissionType::Move)
+        && entity.seldom.tether.partner().is_some()
+        && sender.is_some_and(|sender| {
+            entity
+                .passenger_role()
+                .cargo()
+                .and_then(|cargo| cargo.passengers().first())
+                == Some(&sender)
+                || entity.navigation.nav_com() == Some(NavTargetRef::object(sender))
+        });
+    let target = entity.attack_target.target().is_some();
+    match msg {
+        // 0x00419109: half its type's Ammo or more and a Target, it does not
+        // need the round; otherwise Techno takes it (`0x006F4C9C`).
+        RadioMessage::Reload if ammo >= type_ammo / 2 && target => RadioResponse::Roger,
+        // 0x00419153: ready to leave the dock with no Target and full Ammo.
+        RadioMessage::QueryReloaded => {
+            if !target && ammo == type_ammo {
+                RadioResponse::Roger
+            } else {
+                RadioResponse::Negatory
+            }
+        }
+        RadioMessage::NeedToMove => {
+            // 0x00419274: Foot first, its answer dropped.
+            let _ = foot_object_arms(
+                substrate,
+                interner,
+                alliances,
+                houses,
+                ares_tunnels,
+                terrain_objects,
+                terrain,
+                binary_frame,
+                lifecycle_test_events,
+                aircraft,
+                sender,
+                msg,
+                rules,
+            );
+            aircraft_need_to_move(&substrate.entities, interner, aircraft, rules)
+        }
+        RadioMessage::RequestClearance if holds_release => RadioResponse::Negatory,
         RadioMessage::CanEnter => aircraft_can_enter_radio(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.house_alliances,
+            &substrate.entities,
+            interner,
+            alliances,
             aircraft,
             sender,
             rules,
         ),
-        RadioMessage::DockNow => aircraft_dock_now(sim, aircraft, sender, rules, effects),
-        RadioMessage::CanDock => RadioResponse::None,
-        _ => foot_receive(sim, aircraft, sender, msg, payload, rules, effects),
+        _ => foot_object_arms(
+            substrate,
+            interner,
+            alliances,
+            houses,
+            ares_tunnels,
+            terrain_objects,
+            terrain,
+            binary_frame,
+            lifecycle_test_events,
+            aircraft,
+            sender,
+            msg,
+            rules,
+        ),
     }
 }
 
@@ -2130,7 +2474,8 @@ fn aircraft_need_to_move(
     }
 }
 
-/// `FootClass::Receive_Radio @ 0x004D8FB0`.
+/// `FootClass::Receive_Radio @ 0x004D8FB0`: the arms that reach beyond the
+/// objects (0x12, 0x17, 0x1C). An object message takes [`foot_object_arms`].
 fn foot_receive(
     sim: &mut Simulation,
     foot: u64,
@@ -2142,17 +2487,10 @@ fn foot_receive(
 ) -> RadioResponse {
     match msg {
         RadioMessage::MoveToCell => foot_move_here(sim, foot, payload, rules, effects),
-        RadioMessage::NeedToMove => foot_need_to_move(&sim.substrate.entities, foot),
         RadioMessage::RunAway => {
             foot_run_away(sim, foot, rules, effects);
             techno_receive(sim, foot, sender, msg, payload, rules, effects)
         }
-        RadioMessage::IsOccupied => foot_is_occupied(
-            &sim.substrate.occupancy,
-            &sim.substrate.entities,
-            foot,
-            sender,
-        ),
         // Foot4D900E..4D9028: a live NavCom blocks the repair request before
         // the shared Techno cost/heal/payment receiver is reached.
         RadioMessage::RepairTick => {
@@ -2167,9 +2505,49 @@ fn foot_receive(
                 techno_receive(sim, foot, sender, msg, payload, rules, effects)
             }
         }
+        _ => techno_receive(sim, foot, sender, msg, payload, rules, effects),
+    }
+}
+
+/// The arms of `FootClass::Receive_Radio @ 0x004D8FB0` an object message
+/// takes (0x11, 0x13, 0x23), then Techno's ([`techno_object_arms`]).
+fn foot_object_arms(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    ares_tunnels: &AresTunnels,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    foot: u64,
+    sender: Option<u64>,
+    msg: RadioMessage,
+    rules: &RuleSet,
+) -> RadioResponse {
+    match msg {
+        RadioMessage::NeedToMove => foot_need_to_move(&substrate.entities, foot),
+        RadioMessage::IsOccupied => {
+            foot_is_occupied(&substrate.occupancy, &substrate.entities, foot, sender)
+        }
         // 0x11 has no represented sender.
         RadioMessage::IsUnitLinked => RadioResponse::None,
-        _ => techno_receive(sim, foot, sender, msg, payload, rules, effects),
+        _ => techno_object_arms(
+            substrate,
+            interner,
+            alliances,
+            houses,
+            ares_tunnels,
+            terrain_objects,
+            terrain,
+            binary_frame,
+            lifecycle_test_events,
+            foot,
+            sender,
+            msg,
+            rules,
+        ),
     }
 }
 
@@ -2352,37 +2730,98 @@ fn foot_need_to_move(entities: &EntityStore, foot: u64) -> RadioResponse {
     }
 }
 
-/// `TechnoClass::Receive_Radio @ 0x006F4AB0`.
+/// `TechnoClass::Receive_Radio @ 0x006F4AB0`: REPAIR_TICK, whose arm pays
+/// for the repair and can release a parasite ([`techno_repair_tick`]); every
+/// other arm is an object arm ([`techno_object_arms`]).
 fn techno_receive(
     sim: &mut Simulation,
     techno: u64,
     sender: Option<u64>,
     msg: RadioMessage,
-    payload: RadioPayload,
+    _payload: RadioPayload,
     rules: &RuleSet,
     effects: &mut FrameEffects<'_>,
 ) -> RadioResponse {
     match msg {
-        RadioMessage::Break => techno_over_out(sim, techno, sender, payload, rules, effects),
+        RadioMessage::RepairTick => techno_repair_tick(sim, techno, rules, effects),
+        _ => techno_object_arms(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.ares_tunnels,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            &mut sim.lifecycle_test_events,
+            techno,
+            sender,
+            msg,
+            rules,
+        ),
+    }
+}
+
+/// The arms of `TechnoClass::Receive_Radio @ 0x006F4AB0` but REPAIR_TICK
+/// ([`techno_receive`]), then the Radio receiver ([`radio_receive`]). The
+/// messages that reach beyond the objects take them too where their own
+/// class arms fall through: HOLD_STILL and PREPARE_TO_DOCK TETHER back.
+fn techno_object_arms(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    ares_tunnels: &AresTunnels,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    techno: u64,
+    sender: Option<u64>,
+    msg: RadioMessage,
+    rules: &RuleSet,
+) -> RadioResponse {
+    match msg {
+        RadioMessage::Break => techno_over_out(
+            substrate,
+            interner,
+            alliances,
+            houses,
+            ares_tunnels,
+            terrain_objects,
+            terrain,
+            binary_frame,
+            lifecycle_test_events,
+            techno,
+            sender,
+            rules,
+        ),
         // 0x006F4C6F (7, 9, 0x16): TETHER back to the sender, then the Radio
         // receiver; ROGER.
         RadioMessage::HoldStill | RadioMessage::TetherBack | RadioMessage::PrepareToDock => {
             if let Some(from) = sender {
-                transmit(
-                    sim,
+                transmit_object_message(
+                    substrate,
+                    interner,
+                    alliances,
+                    houses,
+                    ares_tunnels,
+                    terrain_objects,
+                    terrain,
+                    binary_frame,
+                    lifecycle_test_events,
                     techno,
                     from,
                     RadioMessage::Tether,
                     RadioPayload::default(),
                     rules,
-                    effects,
                 );
             }
             let _ = radio_receive(
-                &mut sim.substrate,
-                &sim.interner,
-                &sim.house_alliances,
-                &mut sim.lifecycle_test_events,
+                substrate,
+                interner,
+                alliances,
+                lifecycle_test_events,
                 techno,
                 sender,
                 msg,
@@ -2391,8 +2830,9 @@ fn techno_receive(
         }
         // Object5F5339..5382: inherited health query used by depot DOCKING.
         RadioMessage::IsRepairing => {
-            let Some((entity, object)) = sim.substrate.entities.get(techno).and_then(|entity| {
-                sim.object_type(entity.type_ref(), rules)
+            let Some((entity, object)) = substrate.entities.get(techno).and_then(|entity| {
+                interner
+                    .object_type(entity.type_ref(), rules)
                     .map(|object| (entity, object))
             }) else {
                 return RadioResponse::None;
@@ -2403,53 +2843,106 @@ fn techno_receive(
                 RadioResponse::Roger
             }
         }
-        RadioMessage::Tether => techno_tether(sim, techno, sender, rules, effects),
-        RadioMessage::Untether => techno_untether(sim, techno, sender, rules, effects),
+        RadioMessage::Tether => techno_tether(
+            substrate,
+            interner,
+            alliances,
+            houses,
+            ares_tunnels,
+            terrain_objects,
+            terrain,
+            binary_frame,
+            lifecycle_test_events,
+            techno,
+            sender,
+            rules,
+        ),
+        RadioMessage::Untether => techno_untether(
+            substrate,
+            interner,
+            alliances,
+            houses,
+            ares_tunnels,
+            terrain_objects,
+            terrain,
+            binary_frame,
+            lifecycle_test_events,
+            techno,
+            sender,
+            rules,
+        ),
         // Techno6F4C29: the RECEIVER sends0x19 then0x03 to the original sender.
         // Radio65A970/Techno's existing nested receivers own both endpoints.
         // Source: anytown_damage/unit_unlimbo factory exit radio controls.
         RadioMessage::RequestClearance => {
             if let Some(from) = sender {
-                transmit(
-                    sim,
+                transmit_object_message(
+                    substrate,
+                    interner,
+                    alliances,
+                    houses,
+                    ares_tunnels,
+                    terrain_objects,
+                    terrain,
+                    binary_frame,
+                    lifecycle_test_events,
                     techno,
                     from,
                     RadioMessage::Untether,
                     RadioPayload::default(),
                     rules,
-                    effects,
                 );
                 // Original6F4C47..6F4C4D returns the nested Break reply.
-                transmit(
-                    sim,
+                transmit_object_message(
+                    substrate,
+                    interner,
+                    alliances,
+                    houses,
+                    ares_tunnels,
+                    terrain_objects,
+                    terrain,
+                    binary_frame,
+                    lifecycle_test_events,
                     techno,
                     from,
                     RadioMessage::Break,
                     RadioPayload::default(),
                     rules,
-                    effects,
                 )
             } else {
                 // Radio65A970 resolves a null explicit target through slot0
                 // on EACH send. Re-read after the nested Untether callback.
-                crate::sim::radio::transmit_to_contact(
-                    sim,
+                transmit_object_message_to_contact(
+                    substrate,
+                    interner,
+                    alliances,
+                    houses,
+                    ares_tunnels,
+                    terrain_objects,
+                    terrain,
+                    binary_frame,
+                    lifecycle_test_events,
                     techno,
                     RadioMessage::Untether,
                     rules,
-                    effects,
                 );
-                crate::sim::radio::transmit_to_contact(
-                    sim,
+                transmit_object_message_to_contact(
+                    substrate,
+                    interner,
+                    alliances,
+                    houses,
+                    ares_tunnels,
+                    terrain_objects,
+                    terrain,
+                    binary_frame,
+                    lifecycle_test_events,
                     techno,
                     RadioMessage::Break,
                     rules,
-                    effects,
                 )
             }
         }
-        RadioMessage::RepairTick => techno_repair_tick(sim, techno, rules, effects),
-        RadioMessage::Reload => techno_reload(&sim.interner, &mut sim.substrate, techno, rules),
+        RadioMessage::Reload => techno_reload(interner, substrate, techno, rules),
         // 0x1A, 0x1B and 0x1E have no represented sender; neither has 0x1D
         // to anything but an aircraft, which answers it itself.
         RadioMessage::SecondaryLockSet
@@ -2457,10 +2950,10 @@ fn techno_receive(
         | RadioMessage::DeploySetNav
         | RadioMessage::QueryReloaded => RadioResponse::None,
         _ => radio_receive(
-            &mut sim.substrate,
-            &sim.interner,
-            &sim.house_alliances,
-            &mut sim.lifecycle_test_events,
+            substrate,
+            interner,
+            alliances,
+            lifecycle_test_events,
             techno,
             sender,
             msg,
@@ -2601,12 +3094,18 @@ fn techno_repair_tick(
 /// OVER_OUT, Techno case 3 (`0x006F4C50`): with both ends tethered it sends
 /// UNTETHER to the sender, then the Radio receiver drops the contact; ROGER.
 fn techno_over_out(
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    ares_tunnels: &AresTunnels,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    lifecycle_test_events: &mut LifecycleTestEvents,
     techno: u64,
     sender: Option<u64>,
-    _payload: RadioPayload,
     rules: &RuleSet,
-    effects: &mut FrameEffects<'_>,
 ) -> RadioResponse {
     if let Some(from) = sender {
         #[cfg(any(test, feature = "test-support"))]
@@ -2615,32 +3114,40 @@ fn techno_over_out(
             sender_sid: from,
         });
         #[cfg(any(test, feature = "test-support"))]
-        sim.trace_lifecycle_for_test(LifecycleTestEvent::BreakReceiverClassEffect {
-            target: techno,
-        });
+        trace_lifecycle_for_test(
+            lifecycle_test_events,
+            LifecycleTestEvent::BreakReceiverClassEffect { target: techno },
+        );
         let tethered = |id: u64| {
-            sim.substrate
+            substrate
                 .entities
                 .get(id)
                 .is_some_and(|e| e.seldom.tether.partner().is_some())
         };
         if tethered(techno) && tethered(from) {
-            transmit(
-                sim,
+            transmit_object_message(
+                substrate,
+                interner,
+                alliances,
+                houses,
+                ares_tunnels,
+                terrain_objects,
+                terrain,
+                binary_frame,
+                lifecycle_test_events,
                 techno,
                 from,
                 RadioMessage::Untether,
                 RadioPayload::default(),
                 rules,
-                effects,
             );
         }
     }
     let _ = radio_receive(
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.house_alliances,
-        &mut sim.lifecycle_test_events,
+        substrate,
+        interner,
+        alliances,
+        lifecycle_test_events,
         techno,
         sender,
         RadioMessage::Break,
@@ -2652,65 +3159,86 @@ fn techno_over_out(
 /// (AircraftType+0xE0D) and an already tethered receiver take the default
 /// path; otherwise set Techno+0x418 and send TETHER back; ROGER.
 fn techno_tether(
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    ares_tunnels: &AresTunnels,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    lifecycle_test_events: &mut LifecycleTestEvents,
     techno: u64,
     sender: Option<u64>,
     rules: &RuleSet,
-    effects: &mut FrameEffects<'_>,
 ) -> RadioResponse {
     let Some(from) = sender else {
         return RadioResponse::None;
     };
-    let Some(entity) = sim.substrate.entities.get(techno) else {
+    let Some(entity) = substrate.entities.get(techno) else {
         return RadioResponse::None;
     };
     let airport_bound = entity.category() == EntityCategory::Aircraft
-        && sim
+        && interner
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| object.airport_bound);
     if airport_bound || entity.seldom.tether.partner().is_some() {
         return radio_receive(
-            &mut sim.substrate,
-            &sim.interner,
-            &sim.house_alliances,
-            &mut sim.lifecycle_test_events,
+            substrate,
+            interner,
+            alliances,
+            lifecycle_test_events,
             techno,
             sender,
             RadioMessage::Tether,
         );
     }
-    if let Some(entity) = sim.substrate.entities.get_mut(techno) {
+    if let Some(entity) = substrate.entities.get_mut(techno) {
         entity.seldom.tether.attach(from);
     }
-    transmit(
-        sim,
+    transmit_object_message(
+        substrate,
+        interner,
+        alliances,
+        houses,
+        ares_tunnels,
+        terrain_objects,
+        terrain,
+        binary_frame,
+        lifecycle_test_events,
         techno,
         from,
         RadioMessage::Tether,
         RadioPayload::default(),
         rules,
-        effects,
     );
     RadioResponse::Roger
 }
 
 /// UNTETHER, Techno case 0x19 (`0x006F4B8D`): the mirror of TETHER.
 fn techno_untether(
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    ares_tunnels: &AresTunnels,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    lifecycle_test_events: &mut LifecycleTestEvents,
     techno: u64,
     sender: Option<u64>,
     rules: &RuleSet,
-    effects: &mut FrameEffects<'_>,
 ) -> RadioResponse {
-    let Some(entity) = sim.substrate.entities.get_mut(techno) else {
+    let Some(entity) = substrate.entities.get_mut(techno) else {
         return RadioResponse::None;
     };
     if entity.seldom.tether.partner().is_none() {
         return radio_receive(
-            &mut sim.substrate,
-            &sim.interner,
-            &sim.house_alliances,
-            &mut sim.lifecycle_test_events,
+            substrate,
+            interner,
+            alliances,
+            lifecycle_test_events,
             techno,
             sender,
             RadioMessage::Untether,
@@ -2718,14 +3246,21 @@ fn techno_untether(
     }
     entity.seldom.tether.release();
     if let Some(from) = sender {
-        transmit(
-            sim,
+        transmit_object_message(
+            substrate,
+            interner,
+            alliances,
+            houses,
+            ares_tunnels,
+            terrain_objects,
+            terrain,
+            binary_frame,
+            lifecycle_test_events,
             techno,
             from,
             RadioMessage::Untether,
             RadioPayload::default(),
             rules,
-            effects,
         );
     }
     RadioResponse::Roger
@@ -2864,8 +3399,8 @@ mod tests {
     use crate::sim::combat::Health;
     use crate::sim::game_entity::GameEntity;
     use crate::sim::radio::{
-        RadioMessage, RadioPayload, RadioResponse, RadioTestEvent, broadcast_break,
-        clear_test_trace, take_test_trace, transmit,
+        RadioMessage, RadioPayload, RadioResponse, RadioTestEvent, broadcast, clear_test_trace,
+        take_test_trace, transmit,
     };
     use crate::sim::world::Simulation;
 
@@ -3888,9 +4423,10 @@ mod tests {
             .insert(1);
 
         clear_test_trace();
-        broadcast_break(
+        broadcast(
             &mut sim,
             1,
+            RadioMessage::Break,
             crate::rules::ruleset::RuleSet::empty_for_test(),
             &mut crate::sim::world::FrameEffects::default(),
         );

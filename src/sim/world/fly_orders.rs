@@ -219,7 +219,20 @@ impl Simulation {
             {
                 return ControlFlow::Break(());
             }
-            radio::transmit_to_contact(self, id, RadioMessage::Break, rules, frame_effects);
+            crate::sim::radio::transmit_object_message_to_contact(
+                &mut self.substrate,
+                &self.interner,
+                &self.house_alliances,
+                &self.houses,
+                &self.ares_tunnels,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                &mut self.lifecycle_test_events,
+                id,
+                crate::sim::radio::RadioMessage::Break,
+                rules,
+            );
             if services {
                 archive(self, Some(dock));
                 return ControlFlow::Continue(None);
@@ -238,7 +251,20 @@ impl Simulation {
                 frame_effects,
             );
             if answer != RadioResponse::Roger {
-                radio::transmit_to_contact(self, id, RadioMessage::Break, rules, frame_effects);
+                crate::sim::radio::transmit_object_message_to_contact(
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.house_alliances,
+                    &self.houses,
+                    &self.ares_tunnels,
+                    &self.terrain_objects,
+                    self.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
+                    &mut self.lifecycle_test_events,
+                    id,
+                    crate::sim::radio::RadioMessage::Break,
+                    rules,
+                );
                 if services {
                     archive(self, Some(dock));
                     destination = None;
@@ -392,7 +418,20 @@ impl Simulation {
         if entity.seldom.radio_contacts.slot(0) == Some(pad)
             && destination != Some(NavTargetRef::object(pad))
         {
-            radio::transmit_to_contact(self, id, RadioMessage::Break, rules, frame_effects);
+            crate::sim::radio::transmit_object_message_to_contact(
+                &mut self.substrate,
+                &self.interner,
+                &self.house_alliances,
+                &self.houses,
+                &self.ares_tunnels,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                &mut self.lifecycle_test_events,
+                id,
+                crate::sim::radio::RadioMessage::Break,
+                rules,
+            );
         }
     }
 

@@ -305,7 +305,20 @@ pub(crate) fn unit_ai_nudge_off_refinery_pad(
         return;
     };
     if in_contact {
-        radio::transmit_to_contact(sim, id, RadioMessage::Break, rules, frame_effects);
+        crate::sim::radio::transmit_object_message_to_contact(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.ares_tunnels,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            &mut sim.lifecycle_test_events,
+            id,
+            crate::sim::radio::RadioMessage::Break,
+            rules,
+        );
     }
     drive_off_refinery(sim, rules, id, refinery, frame_effects);
     let now = sim.session.binary_frame();
@@ -1418,14 +1431,21 @@ fn scan_docking_type(
         {
             continue;
         }
-        if crate::sim::radio::transmit(
-            sim,
+        if crate::sim::radio::transmit_object_message(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.ares_tunnels,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            &mut sim.lifecycle_test_events,
             requester,
             sid,
             crate::sim::radio::RadioMessage::CanEnter,
             crate::sim::radio::RadioPayload::docking_query(ignore_dock_capacity),
             rules,
-            frame_effects,
         ) != crate::sim::radio::RadioResponse::Roger
         {
             continue;

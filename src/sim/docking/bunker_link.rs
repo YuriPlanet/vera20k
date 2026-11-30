@@ -587,14 +587,21 @@ fn break_first_contact(
         .get(building_id)
         .and_then(|building| building.seldom.radio_contacts.slot(0));
     if let Some(contact) = contact {
-        transmit(
-            sim,
+        crate::sim::radio::transmit_object_message(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.ares_tunnels,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            &mut sim.lifecycle_test_events,
             building_id,
             contact,
-            RadioMessage::Break,
-            RadioPayload::default(),
+            crate::sim::radio::RadioMessage::Break,
+            crate::sim::radio::RadioPayload::default(),
             rules,
-            effects,
         );
     }
 }
