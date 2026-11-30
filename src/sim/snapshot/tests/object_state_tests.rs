@@ -535,7 +535,9 @@ fn native_tiberium_cargo_identity_roundtrips_and_changes_miner_and_slave_hashes(
         if slave {
             *entity.seldom.slave = crate::sim::slave_manager::SlaveLink::for_test(None, cargo);
         } else {
-            entity.miner_mut().unwrap().set_cargo_for_test(cargo);
+            restored
+                .substrate
+                .update_miner(1, |record| record.set_cargo_for_test(cargo));
         }
         assert_ne!(restored.state_hash(), hash, "slave={slave}");
     }

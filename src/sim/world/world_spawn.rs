@@ -2328,6 +2328,7 @@ impl Simulation {
         ge.seldom.kill_record.reset_constructed();
 
         substrate.entities.insert(ge);
+        substrate.import_miner_cache(stable_id);
         // Phobos TechnoExt::InitializeState, hook 0x006F42F7: every Foot
         // requests the owner's existing tech-tree tail for Aux/NegTechnos.
         #[cfg(feature = "phobos")]

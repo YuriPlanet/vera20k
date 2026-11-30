@@ -259,10 +259,10 @@ pub(super) fn row_scene_with(input: &Value, edit: impl FnOnce(&mut String, &mut 
             let (x, y) = cell(archive);
             entity.set_archive_target(Some(TargetKind::Cell(x, y)));
         }
-        if let Some(miner) = entity.miner_mut() {
-            miner.set_harvesting_for_test(input["harvesting"] == true);
-        }
     }
+    s.sim.substrate.update_miner(s.miner, |record| {
+        record.set_harvesting_for_test(input["harvesting"] == true);
+    });
     *s.sim.scenario_rng = SimRng::new(input["seed"].as_u64().unwrap_or(1));
     if let Some(owned) = input["owned_by_current_house"].as_bool() {
         s.sim.session.set_game_mode(

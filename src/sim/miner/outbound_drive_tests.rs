@@ -361,22 +361,23 @@ fn spawn_stock_refinery(
 }
 
 fn arm_full_ore_return(sim: &mut Simulation, entity_id: u64, rules: &RuleSet) {
+    sim.substrate.update_miner(entity_id, |miner| {
+        miner.cargo = (0..miner.capacity_bales)
+            .map(|_| {
+                CargoBale::of_type(
+                    crate::rules::tiberium_type::TiberiumTypeId(0),
+                    ResourceType::Ore,
+                    rules,
+                )
+                .expect("rules list the first Tiberium type")
+            })
+            .collect();
+    });
     let entity = sim
         .substrate
         .entities
         .get_mut(entity_id)
         .expect("miner entity");
-    let miner = entity.miner_mut().expect("miner component");
-    miner.cargo = (0..miner.capacity_bales)
-        .map(|_| {
-            CargoBale::of_type(
-                crate::rules::tiberium_type::TiberiumTypeId(0),
-                ResourceType::Ore,
-                rules,
-            )
-            .expect("rules list the first Tiberium type")
-        })
-        .collect();
     entity
         .mission
         .set_handler_state(MinerState::ReturnToRefinery.cursor());

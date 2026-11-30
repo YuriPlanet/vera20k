@@ -96,13 +96,9 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
         )
         .unwrap(),
     ];
-    sim.substrate
-        .entities
-        .get_mut(members[0])
-        .unwrap()
-        .miner_mut()
-        .unwrap()
-        .set_cargo_for_test(cargo.clone());
+    sim.substrate.update_miner(members[0], |record| {
+        record.set_cargo_for_test(cargo.clone())
+    });
     update_ares_attach_effects(
         sim.object_placement_scope_depth(),
         &mut sim.substrate,

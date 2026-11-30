@@ -385,8 +385,9 @@ pub struct GameEntity {
     pub(crate) on_bridge: crate::sim::movement::movement_bridge::OnBridge,
     /// Infantry sprite animation state (sequence + frame + timing).
     pub animation: Option<Animation>,
-    /// The harvester's hold, unload and harvest latches, a [`Miner`] that
-    /// `sim::miner` owns; construction installs it for a harvester type.
+    /// The harvester's hold, unload and harvest latches: the derived
+    /// read/save cache of the record `sim::miner::MinerStore` owns.
+    /// Construction seeds it for a harvester type; the owner keeps it in step.
     miner: Option<Box<Miner>>,
     /// `SlaveManagerClass` of an `Enslaves=` master (`TechnoClass+0x2D8`).
     #[serde(default)]
@@ -2346,32 +2347,18 @@ impl GameEntity {
             .get_or_insert_with(|| Box::new(CloakRuntime::new(current_frame)))
     }
 
-    /// The harvester state owned by this entity, if any.
+    /// The entity's derived copy of its harvester record. `sim::miner::store`
+    /// owns the authoritative `MinerStore`; this box is its read/save cache and
+    /// is only written by that owner (or seeded before storage by construction).
     pub fn miner(&self) -> Option<&Miner> {
         self.miner.as_deref()
     }
 
-    pub(crate) fn miner_mut(&mut self) -> Option<&mut Miner> {
-        let _ = self.note_names();
-        self.miner.as_deref_mut()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn miner_mut_for_test(&mut self) -> Option<&mut Miner> {
-        self.miner_mut()
-    }
-
+    /// Seed the cache for an object that is not stored yet. The owner adopts it
+    /// through `ObjectSubstrate::import_miner_cache` once it is.
     pub(crate) fn install_miner(&mut self, miner: Box<Miner>) {
         let _ = self.note_names();
         self.miner = Some(miner);
-    }
-
-    pub(crate) fn change_miner_type_binding(
-        &mut self,
-        object: &crate::rules::object_type::ObjectType,
-    ) {
-        let _ = self.note_names();
-        Miner::change_type_binding(&mut self.miner, object);
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -2379,7 +2366,6 @@ impl GameEntity {
         self.install_miner(miner);
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn clear_miner(&mut self) {
         let _ = self.note_names();
         self.miner = None;

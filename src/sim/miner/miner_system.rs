@@ -175,7 +175,7 @@ pub(super) fn build_miner_snapshot(entities: &EntityStore, id: u64) -> Option<Mi
     if !entity.is_harvester() {
         return None;
     }
-    let miner = entity.miner()?;
+    let miner = sim.substrate.miner(id)?;
     let cursor = MinerState::from_cursor(entity.mission.handler_state());
     debug_assert!(
         cursor.is_some(),
@@ -201,15 +201,14 @@ pub(super) fn build_miner_snapshot(entities: &EntityStore, id: u64) -> Option<Mi
 /// `0x0073E714..0x0073EE68`). The snapshot's working copy of the miner moves
 /// back; its dispatch ends here.
 pub(super) fn commit_miner_snapshot(substrate: &mut ObjectSubstrate, snap: MinerSnapshot) {
-    let Some(entity) = substrate.entities.get_mut(snap.entity_id) else {
+    if substrate.entities.get(snap.entity_id).is_none() {
         return;
-    };
-    // The record's own box takes the working copy back; no allocation.
-    match entity.miner_mut() {
-        Some(miner) => *miner = snap.miner,
-        None => entity.install_miner(Box::new(snap.miner)),
     }
-    entity.mission.set_handler_state(snap.state.cursor());
+    // The owner takes the working copy back onto its record and cache.
+    substrate.install_miner_record(snap.entity_id, snap.miner);
+    if let Some(entity) = substrate.entities.get_mut(snap.entity_id) {
+        entity.mission.set_handler_state(snap.state.cursor());
+    }
 }
 
 /// Whether the unit's mission is Harvest, as `UnitClass::AI` asks it at
@@ -226,18 +225,17 @@ pub(crate) fn native_mission_is_harvest(entity: &crate::sim::game_entity::GameEn
 /// and nothing reads the byte in between, so this clear covers them.
 pub(crate) fn unit_ai_clear_harvesting(substrate: &mut ObjectSubstrate, id: u64) {
     // A quiet unit is not harvesting (`world::quiet_units`).
-    if !substrate.entities.is_quiet(id)
-        && let Some(miner) = substrate
-            .entities
-            .get_mut_if(id, |entity| {
-                !entity.death.is_dying()
-                    && entity.category() == EntityCategory::Unit
-                    && !native_mission_is_harvest(entity)
-                    && entity.miner().is_some_and(|miner| miner.harvesting)
-            })
-            .and_then(|entity| entity.miner_mut())
-    {
-        miner.harvesting = false;
+    if substrate.entities.is_quiet(id) {
+        return;
+    }
+    let clears = substrate.entities.get(id).is_some_and(|entity| {
+        !entity.death.is_dying()
+            && entity.category() == EntityCategory::Unit
+            && !native_mission_is_harvest(entity)
+            && entity.miner().is_some_and(|miner| miner.harvesting)
+    });
+    if clears {
+        substrate.update_miner(id, |miner| miner.harvesting = false);
     }
 }
 
@@ -726,13 +724,8 @@ pub(crate) fn harvest_ore_tick_for_test(
         overlay_registry,
         &mut snap,
     );
-    if let Some(entity) = substrate.entities.get_mut(id) {
-        // The record's own box takes the working copy back; no allocation.
-        match entity.miner_mut() {
-            Some(miner) => *miner = snap.miner,
-            None => entity.install_miner(Box::new(snap.miner)),
-        }
-    }
+    // The owner takes the working copy back onto its record and cache.
+    substrate.install_miner_record(id, snap.miner);
     result.expect("valid Tiberium image in harvest fixture")
 }
 

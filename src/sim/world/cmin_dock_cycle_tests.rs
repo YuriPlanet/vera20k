@@ -213,14 +213,16 @@ fn spawn_returning_cmin(s: &mut Scene, cell: (u16, u16)) -> u64 {
     entity
         .mission
         .set_handler_state(MinerState::ReturnToRefinery.cursor());
-    entity.miner_mut().unwrap().set_cargo_for_test(vec![
-        CargoBale {
-            tiberium_type: crate::rules::tiberium_type::TiberiumTypeId(0),
-            resource_type: ResourceType::Ore,
-            value: 25,
-        };
-        20
-    ]);
+    s.sim.substrate.update_miner(id, |record| {
+        record.set_cargo_for_test(vec![
+            CargoBale {
+                tiberium_type: crate::rules::tiberium_type::TiberiumTypeId(0),
+                resource_type: ResourceType::Ore,
+                value: 25,
+            };
+            20
+        ]);
+    });
     id
 }
 

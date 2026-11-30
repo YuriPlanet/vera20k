@@ -481,6 +481,10 @@ pub struct ObjectSubstrate {
     /// Plain-struct entity storage (dense, in stable_id order, + infantry registry).
     /// The authoritative object store — serialized verbatim (NOT skipped).
     pub(in crate::sim) entities: Forked<EntityStore>,
+    /// Authoritative entity→Miner records (harvester hold and latches). Entity
+    /// miner boxes are derived read/save caches; a load rebuilds this table.
+    #[serde(skip)]
+    pub(crate) miners: Forked<crate::sim::miner::MinerStore>,
     /// Synchronous Phobos limbo hook controls; stable saves restore enabled/idle.
     #[serde(skip)]
     pub(crate) phobos_limbo_control: Forked<crate::sim::world::gated::PhobosLimboControl>,
@@ -558,6 +562,7 @@ impl ObjectSubstrate {
             air_slots: Forked::new(AirSlotGrid::default()),
             base_reservations: Forked::new(CellReservationGrid::new()),
             entities: Forked::new(EntityStore::new()),
+            miners: Default::default(),
             phobos_limbo_control: Default::default(),
             anims: Forked::new(AnimStore::default()),
             discovery_follow_ups: Default::default(),
@@ -741,6 +746,7 @@ super::fork::fork_helpers! {
     air_slots,
     base_reservations,
     entities,
+    miners,
     phobos_limbo_control,
     anims,
     discovery_follow_ups,

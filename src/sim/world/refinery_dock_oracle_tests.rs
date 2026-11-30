@@ -135,19 +135,13 @@ fn income_scene(row: &Value) -> Scene {
     wallet.set_spent_for_test(7);
     // Cached pickup values deliberately disagree. Native payment must read
     // the live signed32 Tiberium type, including negative/large Values.
-    let miner = scene
-        .sim
-        .substrate
-        .entities
-        .get_mut(scene.miner)
-        .unwrap()
-        .miner_mut()
-        .unwrap();
-    let mut cargo = miner.cargo().to_vec();
-    for bale in &mut cargo {
-        bale.value = 1;
-    }
-    miner.set_cargo_for_test(cargo);
+    scene.sim.substrate.update_miner(scene.miner, |miner| {
+        let mut cargo = miner.cargo().to_vec();
+        for bale in &mut cargo {
+            bale.value = 1;
+        }
+        miner.set_cargo_for_test(cargo);
+    });
     scene
 }
 
@@ -738,34 +732,31 @@ fn dress(mut s: Scene, input: &Value) -> Scene {
             raw_stage[3],
             1,
         ));
-        if let Some(miner_state) = entity.miner_mut() {
-            miner_state.set_unload_active_for_test(input["unloading"] == true);
-            if let Some(storage) = input["storage"].as_array() {
-                miner_state.set_cargo_for_test(
-                    storage
-                        .iter()
-                        .enumerate()
-                        .flat_map(|(slot, amount)| {
-                            let tiberium_type =
-                                crate::rules::tiberium_type::TiberiumTypeId(slot as u8);
-                            let ty = s.rules.tiberium_types.get(tiberium_type).unwrap();
-                            std::iter::repeat_n(
-                                CargoBale {
-                                    tiberium_type,
-                                    resource_type:
-                                        crate::sim::tiberium::resource_type_for_tiberium_slot(
-                                            ty.id,
-                                        ),
-                                    value: ty.value as u16,
-                                },
-                                amount.as_f64().unwrap() as usize,
-                            )
-                        })
-                        .collect(),
-                );
-            }
-        }
     }
+    s.sim.substrate.update_miner(miner, |miner_state| {
+        miner_state.set_unload_active_for_test(input["unloading"] == true);
+        if let Some(storage) = input["storage"].as_array() {
+            miner_state.set_cargo_for_test(
+                storage
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(slot, amount)| {
+                        let tiberium_type = crate::rules::tiberium_type::TiberiumTypeId(slot as u8);
+                        let ty = s.rules.tiberium_types.get(tiberium_type).unwrap();
+                        std::iter::repeat_n(
+                            CargoBale {
+                                tiberium_type,
+                                resource_type:
+                                    crate::sim::tiberium::resource_type_for_tiberium_slot(ty.id),
+                                value: ty.value as u16,
+                            },
+                            amount.as_f64().unwrap() as usize,
+                        )
+                    })
+                    .collect(),
+            );
+        }
+    });
     if let Some(nav) = input.get("nav").filter(|n| !n.is_null()) {
         let nav = cell(nav);
         assert!(s.sim.set_unit_destination(
@@ -1110,16 +1101,23 @@ fn mission_harvest_states_two_and_three_match_the_original_dispatch() {
         }
         // Full cargo: the Harvest handler is on its return states.
         {
+            let capacity = s
+                .sim
+                .substrate
+                .miner(s.miner)
+                .expect("miner component")
+                .capacity_bales();
+            s.sim.substrate.update_miner(s.miner, |miner| {
+                miner.set_cargo_for_test(vec![
+                    CargoBale {
+                        tiberium_type: crate::rules::tiberium_type::TiberiumTypeId(0),
+                        resource_type: ResourceType::Ore,
+                        value: 25,
+                    };
+                    usize::from(capacity)
+                ]);
+            });
             let entity = s.sim.substrate.entities.get_mut(s.miner).unwrap();
-            let miner = entity.miner_mut().unwrap();
-            miner.set_cargo_for_test(vec![
-                CargoBale {
-                    tiberium_type: crate::rules::tiberium_type::TiberiumTypeId(0),
-                    resource_type: ResourceType::Ore,
-                    value: 25,
-                };
-                usize::from(miner.capacity_bales())
-            ]);
             entity
                 .mission
                 .set_handler_state(match input["status"].as_u64() {

@@ -195,7 +195,8 @@ fn retail_riparius_and_vinifera_pay_on_separate_unload_gates() {
     entity.body_facing = crate::sim::movement::FacingClass::new(0x4000, 5);
     entity.seldom.radio_contacts.set_slot(0, refinery);
     entity.mission.set_handler_state(3);
-    entity.miner_mut().unwrap().set_unload_active_for_test(true);
+    sim.substrate
+        .update_miner(miner, |record| record.set_unload_active_for_test(true));
     sim.substrate
         .entities
         .get_mut(refinery)

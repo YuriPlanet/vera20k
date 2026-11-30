@@ -332,10 +332,8 @@ fn unload_dumping(sim: &mut Simulation, rules: &RuleSet, id: u64) -> i32 {
         );
         let drained = sim
             .substrate
-            .entities
-            .get_mut(id)
-            .and_then(|entity| entity.miner_mut())
-            .and_then(|miner| drain_first_slot(&mut miner.cargo));
+            .update_miner(id, |miner| drain_first_slot(&mut miner.cargo))
+            .flatten();
         if let Some((slot, bales)) = drained {
             pay_refinery_owner(
                 &sim.substrate.entities,
@@ -643,12 +641,10 @@ fn set_unload_latch(
                 .and_then(|object| object.unloading_class.clone())
         })
         .map(|name| interner.intern(&name));
+    substrate.update_miner(id, |miner| miner.unload_active = true);
     let Some(entity) = substrate.entities.get_mut(id) else {
         return;
     };
-    if let Some(miner) = entity.miner_mut() {
-        miner.unload_active = true;
-    }
     entity.seldom.display_type_override.image = image;
 }
 
@@ -656,15 +652,14 @@ fn set_unload_latch(
 /// ticking at its rate until Mission_Harvest re-arms it. Returns whether the
 /// latch was set.
 pub(crate) fn clear_unload_latch(substrate: &mut ObjectSubstrate, id: u64) -> bool {
-    let Some(entity) = substrate.entities.get_mut(id) else {
+    let Some(was_set) = substrate.update_miner(id, |miner| {
+        std::mem::replace(&mut miner.unload_active, false)
+    }) else {
         return false;
     };
-    let Some(miner) = entity.miner_mut() else {
-        return false;
-    };
-    let was_set = miner.unload_active;
-    miner.unload_active = false;
-    entity.seldom.display_type_override.image = None;
+    if let Some(entity) = substrate.entities.get_mut(id) {
+        entity.seldom.display_type_override.image = None;
+    }
     was_set
 }
 

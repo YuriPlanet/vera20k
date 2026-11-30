@@ -372,7 +372,7 @@ impl SlaveLink {
     }
 
     /// [`crate::sim::miner::add_amount`] on this hold: the slave's harvest
-    /// and [`GameEntity::add_storage_bales`].
+    /// and [`crate::sim::world::ObjectSubstrate::add_storage_bales`].
     pub(crate) fn add_bales(&mut self, bale: CargoBale, amount: u16) {
         crate::sim::miner::add_amount(&mut self.cargo, bale, amount);
     }

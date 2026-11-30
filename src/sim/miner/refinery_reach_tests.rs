@@ -389,14 +389,15 @@ fn arm_full_ore_return(sim: &mut Simulation, miner: u64, rules: &crate::rules::r
         .and_then(|entity| entity.miner())
         .expect("miner component")
         .capacity_bales;
-    let entity = sim.substrate.entities.get_mut(miner).expect("miner");
     let bales = (0..capacity)
         .map(|_| {
             CargoBale::of_type(TiberiumTypeId(0), ResourceType::Ore, rules)
                 .expect("rules list the first Tiberium type")
         })
         .collect();
-    entity.miner_mut().expect("miner component").cargo = bales;
+    sim.substrate
+        .update_miner(miner, |record| record.cargo = bales);
+    let entity = sim.substrate.entities.get_mut(miner).expect("miner");
     entity
         .mission
         .set_handler_state(MinerState::ReturnToRefinery.cursor());

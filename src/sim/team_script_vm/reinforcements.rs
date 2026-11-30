@@ -1049,21 +1049,22 @@ impl Simulation {
                 let Some(member) = member else {
                     continue;
                 };
-                let entity = self
-                    .substrate
-                    .entities
-                    .get_mut(member)
-                    .expect("constructed member");
                 // CreateMembers65DE7B calls StorageClass::AddAmount6C9690
                 // after the concrete ctor zeroes storage, before veterancy.
                 // Positive u16 capacities are exact in the native f32 slot.
                 if full_storage > 0 {
-                    entity.add_storage_bales(
+                    self.substrate.add_storage_bales(
+                        member,
                         full_cargo.expect("Full storage preflight resolved slot0"),
                         u16::try_from(full_storage)
                             .expect("Full storage preflight bounded capacity"),
                     );
                 }
+                let entity = self
+                    .substrate
+                    .entities
+                    .get_mut(member)
+                    .expect("constructed member");
                 match metadata.veteran_level {
                     0 => entity.veterancy.set_rookie(),
                     2 => entity.veterancy.set_veteran(),
