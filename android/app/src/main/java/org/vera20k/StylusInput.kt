@@ -16,6 +16,9 @@ import kotlin.math.hypot
 /** The touch mapper's long press (`touch.rs`), so a pen hold feels the same. */
 private const val LONG_PRESS_MS = 400L
 
+/** The pen pressure (`AXIS_PRESSURE`, 0..1) a heavy hold needs. */
+private const val HEAVY_PRESSURE = 0.25f
+
 /**
  * The stylus half of the hardware-pointer bridge.
  *
@@ -36,6 +39,8 @@ class StylusInput(
     private var holdRunnable: Runnable? = null
     private var downX = 0f
     private var downY = 0f
+    /** The pressure the pen last reported, so a hold needs real force by then. */
+    private var lastPressure = 0f
     private val holdDeadZone: Float by lazy { 8f * activity.resources.displayMetrics.density }
 
     /** Whether the event came from a hardware mouse, touchpad or stylus. */
@@ -112,19 +117,22 @@ class StylusInput(
     private fun trackHold(event: MotionEvent) {
         val tool = event.getToolType(0)
         if (tool != MotionEvent.TOOL_TYPE_STYLUS && tool != MotionEvent.TOOL_TYPE_ERASER) return
+        lastPressure = event.pressure
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 cancelHold()
                 downX = event.x
                 downY = event.y
-                if (event.pressure < 0.25f) {
-                    return
-                }
+                // A pen's first sample can be light: a Wacom Intuos Pro reports
+                // 0.02-0.2 on ACTION_DOWN and only passes 0.25 as the tip bears
+                // down, so the timer arms on contact and the fire checks the
+                // pressure the pen has reached by then.
                 val x = event.x
                 val y = event.y
                 val runnable = Runnable {
                     holdRunnable = null
                     if (activity.isFinishing || activity.isDestroyed) return@Runnable
+                    if (lastPressure < HEAVY_PRESSURE) return@Runnable
                     hold(x, y, SystemClock.uptimeMillis())
                 }
                 holdRunnable = runnable

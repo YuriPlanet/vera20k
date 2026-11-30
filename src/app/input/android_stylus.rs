@@ -228,7 +228,13 @@ pub(super) fn translate_stylus(
         MOVE => {
             cursor(out);
             if event.pressure >= STYLUS_BOX_PRESSURE {
-                if let Some((_, x, y)) = device.stylus.pending {
+                // The tip's first contact sample can be lighter than the
+                // threshold: a Wacom Intuos Pro over USB OTG reports 0.02–0.2
+                // on ACTION_DOWN and only passes 0.25 on the following MOVEs, so
+                // the anchor is the point the contact started from, whichever
+                // field recorded it (a heavy down keeps `pending`, a light one
+                // keeps `tap` for the release click).
+                if let Some((_, x, y)) = device.stylus.pending.or(device.stylus.tap) {
                     let dx = event.x - x;
                     let dy = event.y - y;
                     if dx * dx + dy * dy > STYLUS_DRAG_SLOP * STYLUS_DRAG_SLOP {
@@ -561,6 +567,61 @@ mod tests {
             .collect();
         assert_eq!(right, [ElementState::Pressed, ElementState::Released]);
         assert!(mouse_edges(&out).is_empty(), "the hold is not a left click");
+    }
+
+    #[test]
+    fn a_light_first_sample_still_drags_when_the_pressure_rises() {
+        let mut pointer = PointerTracker::default();
+        let mut out = Vec::new();
+        let base = PointerEvent {
+            tool: TOOL_STYLUS,
+            x: 40.0,
+            y: 60.0,
+            ..Default::default()
+        };
+        // A Wacom pen's tip reports 0.02–0.2 on the first contact sample
+        // (measured on an Intuos Pro M over USB OTG); the force arrives on the
+        // following MOVEs.
+        pointer.translate(
+            PointerEvent {
+                action: DOWN,
+                pressure: 0.02,
+                ..base
+            },
+            true,
+            &mut out,
+        );
+        assert!(
+            mouse_edges(&out).is_empty(),
+            "the down point issues no order"
+        );
+        pointer.translate(
+            PointerEvent {
+                action: MOVE,
+                event_time: 16,
+                x: 120.0,
+                pressure: 0.45,
+                ..base
+            },
+            true,
+            &mut out,
+        );
+        pointer.translate(
+            PointerEvent {
+                action: UP,
+                event_time: 32,
+                x: 120.0,
+                pressure: 0.1,
+                ..base
+            },
+            true,
+            &mut out,
+        );
+        assert_eq!(
+            mouse_edges(&out),
+            [ElementState::Pressed, ElementState::Released],
+            "the drag presses once and releases once"
+        );
     }
 
     #[test]
