@@ -33,9 +33,9 @@ palabra sobre su rumbo.
 
 ¿Juegas en una Nintendo Switch? Prueba la [versión homebrew no oficial](https://gitee.com/chumenzuoguai/vera20k-switch/releases) de chumenzuoguai.
 
-## Estado y planes
+## Estado
 
-VERA20K sigue en desarrollo. Las escaramuzas y las partidas en red local o por internet funcionan, pero las campañas aún no están terminadas. Lo siguiente: terminar las campañas, que las batallas grandes funcionen bien en PC antiguos y añadir nuevas funciones de RTS, algunas nunca vistas.
+Las escaramuzas y las partidas en red local y por internet funcionan. Las campañas aún no están terminadas. Ahora queremos terminarlas, hacer que las batallas grandes vayan bien en PC antiguos y añadir funciones nuevas.
 
 ## Contribuir
 

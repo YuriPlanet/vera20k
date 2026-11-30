@@ -33,9 +33,9 @@ Takıldınız mı? [Yardım sayfasına](https://vera20k.org/tr/help) göz atın.
 
 Nintendo Switch kullanıyorsanız chumenzuoguai'nin resmî olmayan [homebrew sürümünü](https://gitee.com/chumenzuoguai/vera20k-switch/releases) deneyin.
 
-## Durum ve planlar
+## Durum
 
-VERA20K hâlâ geliştirme aşamasında. Çatışma, yerel ağ ve internet maçları çalışıyor, ancak kampanyalar henüz tamamlanmadı. Sırada kampanyaları bitirmek, büyük savaşları eski bilgisayarlarda da akıcı çalıştırmak ve bazıları daha önce hiç görülmemiş yeni RTS özellikleri eklemek var.
+Çatışma modu ile yerel ağ ve internet maçları çalışıyor. Kampanyalar henüz bitmedi. Sırada onları bitirmek, büyük savaşları eski bilgisayarlarda da akıcı hale getirmek ve yeni özellikler eklemek var.
 
 ## Katkıda bulunma
 

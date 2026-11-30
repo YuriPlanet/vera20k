@@ -34,9 +34,9 @@ Kommst du nicht weiter? Schau auf der [Hilfeseite](https://vera20k.org/de/help) 
 
 Spielst du auf einer Nintendo Switch? Probier die inoffizielle [Homebrew-Portierung](https://gitee.com/chumenzuoguai/vera20k-switch/releases) von chumenzuoguai aus.
 
-## Stand und Pläne
+## Aktueller Stand
 
-VERA20K ist noch in Entwicklung. Gefechte, LAN- und Online-Partien funktionieren, aber die Kampagnen sind noch nicht fertig. Als Nächstes: die Kampagnen fertigstellen, große Schlachten auch auf älteren PCs flüssig laufen lassen und neue RTS-Funktionen einbauen, darunter einige, die es noch nie gab.
+Gefechte, LAN- und Online-Partien funktionieren. Die Kampagnen sind noch nicht fertig. Als Nächstes wollen wir sie fertigstellen, große Schlachten auch auf älteren PCs flüssig laufen lassen und neue Funktionen einbauen.
 
 ## Mitmachen
 

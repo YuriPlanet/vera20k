@@ -33,9 +33,9 @@ Fastnat? Läs [hjälpsidan](https://vera20k.org/sv/help).
 
 Spelar du på en Nintendo Switch? Testa den inofficiella [homebrew-porten](https://gitee.com/chumenzuoguai/vera20k-switch/releases) av chumenzuoguai.
 
-## Status och planer
+## Status
 
-VERA20K är fortfarande under utveckling. Skirmish och matcher över LAN och internet fungerar, men kampanjerna är inte klara än. Härnäst: göra klart kampanjerna, få stora slag att flyta på äldre datorer och lägga till nya RTS-funktioner, några som aldrig setts förut.
+Skirmish och matcher över LAN och internet fungerar. Kampanjerna är inte klara än. Härnäst vill vi göra klart dem, få stora slag att gå smidigt på äldre datorer och lägga till nya funktioner.
 
 ## Bidra
 

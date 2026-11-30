@@ -33,9 +33,9 @@ Stuck? See the [help page](https://vera20k.org/help).
 
 On a Nintendo Switch? Try the unofficial [homebrew port](https://gitee.com/chumenzuoguai/vera20k-switch/releases) by chumenzuoguai.
 
-## Status and plans
+## Status
 
-VERA20K is still in development. Skirmish, LAN and online matches work, but the campaigns aren't finished yet. Next up: finishing the campaigns, running big battles well on older PCs, and new RTS features, some never seen before.
+Skirmish, LAN and online matches work. The campaigns aren't finished yet. Next we want to finish them, make big battles run well on older PCs and add new features.
 
 ## Contributing
 

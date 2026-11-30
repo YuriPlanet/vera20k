@@ -33,9 +33,9 @@ Gặp khó khăn? Xem [trang trợ giúp](https://vera20k.org/help) (tiếng Anh
 
 Chơi trên Nintendo Switch? Hãy thử [bản homebrew không chính thức](https://gitee.com/chumenzuoguai/vera20k-switch/releases) của chumenzuoguai.
 
-## Tình trạng và kế hoạch
+## Tình trạng
 
-VERA20K vẫn đang được phát triển. Chế độ Skirmish và các trận qua mạng LAN hoặc Internet đã chơi được, nhưng các chiến dịch vẫn chưa hoàn thiện. Tiếp theo: hoàn thiện các chiến dịch, giúp các trận đánh lớn chạy mượt trên máy tính cũ và thêm các tính năng RTS mới, có cả những tính năng chưa từng có.
+Chế độ Skirmish và các trận qua LAN hoặc Internet đã chơi được. Các chiến dịch vẫn chưa xong. Tiếp theo, chúng tôi muốn làm xong chúng, giúp các trận lớn chạy tốt trên máy tính cũ và thêm tính năng mới.
 
 ## Đóng góp
 
