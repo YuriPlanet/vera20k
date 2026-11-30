@@ -1,7 +1,7 @@
 # Widescreen pictures
 
 **Widescreen Menus** (off by default) lays out the menus and score pages for
-windows wider than 4:3. Tick it in **Options → Enhancements & Debug**; it is
+windows wider than 4:3. Tick it in **Options → Experimental**; it is
 `[VERA] WideMainMenu=` in `VERA.INI`. They fit without any pictures: a page
 then shows its original art, a blurred copy of it, or both. A mod can bring its
 own pictures for them, and for the in-game menus and the Skirmish, LAN and

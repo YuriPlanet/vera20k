@@ -1314,6 +1314,8 @@ pub enum Category {
     General,
     LauncherMain,
     Enhancements,
+    /// VERA's Experimental page, beside Enhancements under the main menu's Options.
+    Experimental,
     Extensions,
     /// The in-game menu's first page, which its own Game Controls button
     /// shows ([`GAME_CONTROLS`]). No column button.
@@ -1357,7 +1359,8 @@ impl Category {
             Self::Controls => "VERA:Controls",
             Self::General => "VERA:General",
             Self::LauncherMain => "GUI:OptionsMenu",
-            Self::Enhancements => "VERA:EnhancementsDebug",
+            Self::Enhancements => "VERA:Enhancements",
+            Self::Experimental => "VERA:Experimental",
             Self::Extensions => "VERA:ExtensionsOptions",
             Self::GameControls => "GUI:GameControls",
         }
@@ -1373,7 +1376,8 @@ impl Category {
             Self::Audio => Some("VERA:AudioPageHelp"),
             Self::Controls => Some("VERA:ControlsPageHelp"),
             Self::General => Some("VERA:GeneralPageHelp"),
-            Self::Enhancements => Some("VERA:EnhancementsDebugHelp"),
+            Self::Enhancements => Some("VERA:EnhancementsHelp"),
+            Self::Experimental => Some("VERA:ExperimentalHelp"),
             Self::Extensions => Some("VERA:ExtensionsOptionsHelp"),
             Self::LauncherMain | Self::GameControls => None,
         }
