@@ -165,8 +165,70 @@ fn seed_text(state: &AppState, target: Option<ImeTarget>) -> String {
             state.match_state.match_presentation.saved_game_browser.as_ref(),
         )
         .unwrap_or_default(),
+        Some(ImeTarget::ChooseMapSearch) => state
+            .frontend
+            .skirmish_shell_state
+            .choose_map_modal
+            .as_ref()
+            .map(|modal| modal.search.clone())
+            .unwrap_or_default(),
+        // A password never goes back into the system keyboard's buffer.
+        Some(ImeTarget::WolLoginEdit {
+            dialog,
+            control,
+            secret: false,
+        }) => {
+            use vera20k_gui::{Prop, Value};
+            let shell = &state.frontend.shell_controller;
+            shell
+                .control(dialog, control)
+                .and_then(|node| shell.gui().get(node, Prop::Text).ok().flatten())
+                .and_then(|value| match value {
+                    Value::Text(text) => Some(text.clone()),
+                    _ => None,
+                })
+                .unwrap_or_default()
+        }
         _ => String::new(),
     }
+}
+
+/// The chooser's search line: the keyboard's answer replaces what it opened with.
+#[cfg(target_os = "horizon")]
+fn replace_search_text(state: &mut AppState, text: &str) {
+    let seed = std::mem::take(&mut state.platform.ime.seed);
+    if text == seed {
+        return;
+    }
+    for _ in 0..seed.chars().count() {
+        crate::app::App::choose_map_search_backspace(state);
+    }
+    crate::app::App::choose_map_search_text(
+        &state.platform,
+        &state.renderer,
+        &mut state.frontend,
+        &state.match_state,
+        &state.persistence,
+        text,
+    );
+}
+
+/// A WOL login edit: the keyboard's answer replaces what it opened with.
+#[cfg(target_os = "horizon")]
+fn replace_wol_login_text(state: &mut AppState, text: &str) {
+    let seed = std::mem::take(&mut state.platform.ime.seed);
+    if text == seed {
+        return;
+    }
+    for _ in 0..seed.chars().count() {
+        crate::app::App::handle_wol_key(
+            state,
+            Some(winit::keyboard::KeyCode::Backspace),
+            true,
+            None,
+        );
+    }
+    crate::app::App::handle_wol_key(state, None, true, Some(text));
 }
 
 /// The keyboard's answer replaces the field: delete what it opened with, then
@@ -1026,6 +1088,9 @@ fn commit(state: &mut AppState, text: &str) {
         }
         #[cfg(not(target_os = "android"))]
         Some(ImeTarget::ChooseMapSearch) => {
+            #[cfg(target_os = "horizon")]
+            replace_search_text(state, text);
+            #[cfg(not(target_os = "horizon"))]
             crate::app::App::choose_map_search_text(
                 &state.platform,
                 &state.renderer,
@@ -1036,9 +1101,7 @@ fn commit(state: &mut AppState, text: &str) {
             );
         }
         #[cfg(target_os = "horizon")]
-        Some(ImeTarget::WolLoginEdit { .. }) => {
-            crate::app::App::handle_wol_key(state, None, true, Some(text));
-        }
+        Some(ImeTarget::WolLoginEdit { .. }) => replace_wol_login_text(state, text),
         #[cfg(target_os = "horizon")]
         Some(ImeTarget::SkirmishPlayerName) => {
             let frontend = &mut state.frontend;

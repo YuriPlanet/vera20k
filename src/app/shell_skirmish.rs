@@ -159,9 +159,9 @@ impl App {
         )
     }
 
-    /// Android: one Backspace in the chooser's search line, through the same
-    /// GUI input the desktop key reaches.
-    #[cfg(target_os = "android")]
+    /// One Backspace in the chooser's search line, through the same GUI input
+    /// the desktop key reaches: the input methods use it to replace the line.
+    #[cfg(any(target_os = "android", target_os = "horizon"))]
     pub(crate) fn choose_map_search_backspace(state: &mut AppState) -> bool {
         Self::choose_map_search_input(
             &state.platform,
