@@ -32,10 +32,10 @@ fn weapon_wave_visible(
     )
 }
 
-/// Ares GetWaveColorData (Ares.dll 10055270), which WaveClass_Draw_Colors
-/// (10057080, hook 0x75FA29) computes once per DrawIt: the colours of the
+/// Ares P1 GetWaveColorData (10055F20), which WaveClass_Draw_Colors
+/// (10057D30, hook 0x75FA29) computes once per DrawIt: the colours of the
 /// weapon CreateWave registered, with `Wave.IsHouseColor` taking the
-/// owner's House+56F9 through the shared colour-map lookup.
+/// owner's House RGB (+56F9..+56FB) through the shared colour-map lookup.
 pub(crate) fn ares_wave_blend(
     sim: &Simulation,
     frame: &crate::app::presentation::frame::PresentationFrame,

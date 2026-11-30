@@ -344,9 +344,9 @@ impl AresWeaponVisuals {
         })
     }
 
-    /// `GetWaveColorData` 10055270 for a wave of a weapon with these flags:
-    /// the kind's defaults (laser, Sonic, MagBeam at 100A1F98/100A1FB0/
-    /// 100A1FC8) under `Wave.Intensity`/`Wave.Color`, then the owner's House
+    /// `GetWaveColorData` P1 10055F20 for a wave of a weapon with these flags:
+    /// the kind's defaults (laser, Sonic, MagBeam at 100A3060/100A3078/
+    /// 100A3090) under `Wave.Intensity`/`Wave.Color`, then the owner's House
     /// colour for `Wave.IsHouseColor` when the wave has an owner. `None` when
     /// all six values are zero (the data is disabled).
     pub fn wave_color_data(

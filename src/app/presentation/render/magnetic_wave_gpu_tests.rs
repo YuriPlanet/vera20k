@@ -389,7 +389,7 @@ fn wave_pixels_reach_retained_display_and_shared_gpu_with_immutable_z_and_a() {
             .iter()
             .map(draw)
             .collect::<Vec<_>>();
-        // Ares ModifyWaveColor (Ares.dll 10055920) with each kind's
+        // Ares P1 ModifyWaveColor (100565D0) with each kind's
         // GetWaveColorData defaults (Sonic 0,256,256; MagBeam 128,0,1024; no
         // Color) reproduces both stock blends, so the folded mode 11 must
         // produce the same native planes.
