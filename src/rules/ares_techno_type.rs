@@ -1298,6 +1298,10 @@ impl AresTechnoTypeRules {
         &mut self.prerequisites
     }
 
+    pub(crate) fn read_building_storage(&mut self, section: &IniSection) {
+        self.tiberium.read_building_storage(section);
+    }
+
     pub(crate) fn tiberium(&self) -> &crate::rules::ares_tiberium::TiberiumTechnoRules {
         &self.tiberium
     }

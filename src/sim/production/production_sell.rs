@@ -988,10 +988,10 @@ pub(crate) fn sell_complete(
     // Detach/HouseAbandon and post-Limbo queue callback must observe this
     // phase, before UnInit's earlier PointerExpired/Alive cleanup.
     sim.techno_limbo_with_context(id, context.reborrow());
-    // When the money takes its Ares form (`RuleSet::ares_form`): the store
+    // When storage is enabled, the store
     // payout `0x0044A232..0x0044A285` through Ares' GiveTiberium
-    // (`10024290`, `sim::ares_tiberium_storage`).
-    if rules.ares_form() {
+    // (`10024DB0`, `sim::ares_tiberium_storage`).
+    if rules.tiberium_storage_enabled() {
         sim.ares_sale_storage_payout(id, rules);
     }
     sim.uninit_with_context(id, context);

@@ -977,6 +977,8 @@ pub struct RuleSet {
     builtin_generic_attach_effects: bool,
     /// A retained warhead has a nonzero EMP duration.
     builtin_emp: bool,
+    /// A building has explicitly enabled `Refinery.UseStorage`.
+    builtin_tiberium_storage: bool,
     /// Whether Phobos plays in this game, decided once from its Rules
     /// projection by `rules::phobos_switch`. Read through [`Self::phobos`].
     phobos: bool,

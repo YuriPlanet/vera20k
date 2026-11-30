@@ -638,8 +638,8 @@ fn admitted_techno_observer(
 /// Ares writes the bit (`sim::spy_infiltration::DisplayProductionTo`, which
 /// records why this arm stays out).
 /// Building6F67DC..67FE also admits CanBeOccupied/PipsDrawForAll; the
-/// mobile caller never reads the latter.709B61 suppresses the complete
-/// Building Tiberium tail. All pip/group consumers share these decisions.
+/// mobile caller never reads the latter. The storage tail uses the Ares
+/// 3.0p1 gate at 709B4E -> 10014E40. All pip/group consumers share it.
 /// Source: procedural_drawing_oracle/absorber_pips.
 fn entity_status_pips_drawable(
     sim: &crate::sim::world::Simulation,
@@ -664,7 +664,8 @@ fn entity_status_pips_drawable(
         .then(|| rules.and_then(|rules| sim.interner().object_type(entity.type_ref(), rules)))
         .flatten();
     if building_type
-        .is_some_and(|object| object.pip_scale == crate::rules::object_type::PipScale::Tiberium)
+        .zip(rules)
+        .is_some_and(|(object, rules)| object.building_skips_scale_pips(rules))
     {
         return false;
     }
@@ -2715,6 +2716,9 @@ fn scale_pip_rows(
         return Vec::new();
     };
     let building = entity.category() == EntityCategory::Structure;
+    if building && object.building_skips_scale_pips(rules) {
+        return Vec::new();
+    }
     let row_y = if building { 0 } else { 10 };
     let pip = |slot: usize, frame: usize, y: i32| ScalePipDraw {
         frame,
@@ -2774,7 +2778,10 @@ fn scale_pip_rows(
         }));
         return pips;
     }
-    if object.passengers > 0 && !rules.ares() {
+    if object.passengers > 0
+        && !rules.ares()
+        && !(building && object.pip_scale == crate::rules::object_type::PipScale::Tiberium)
+    {
         let slots = usize::try_from(object.pip_max(rules))
             .unwrap_or(0)
             .min(PIP_ROW_LIMIT);
@@ -2919,12 +2926,6 @@ fn scale_pip_rows(
     //70A1E9..70A340 reads the Techno's Storage (+0x33C) for every
     //PipScale=Tiberium type, with no harvester or slave test: a Yuri Slave
     //shows the load it digs as a War Miner does.
-    let bales = entity.storage_bales();
-    let gems = bales
-        .iter()
-        .filter(|bale| bale.resource_type == crate::sim::miner::ResourceType::Gem)
-        .count();
-    let ore = bales.len() - gems;
     let maximum = object.pip_max(rules);
     let slots = usize::try_from(maximum).unwrap_or(0).min(PIP_ROW_LIMIT);
     //70A230..29C independently rounds Storage slot1 (gems) and (slot3+2)+0
@@ -2932,13 +2933,21 @@ fn scale_pip_rows(
     //Ambient0E7F is PC53/chop: stock4/40 remains just below0.5 after the
     //multiply, so rational half-up is wrong. Reuse the existing numeric owner;
     //original executable controls: passenger_pips.json/numeric_results.
-    let count = |amount: usize| {
-        let rounded =
-            crate::sim::game_entity::rounded_pip_quantity(amount as i32, object.storage, maximum);
-        usize::try_from(rounded).unwrap_or(0).min(slots)
+    let (gems, ore) = if building {
+        sim.building_tiberium_pip_counts(entity.stable_id(), object.storage, maximum)
+    } else {
+        let bales = entity.storage_bales();
+        let gems = bales
+            .iter()
+            .filter(|bale| bale.resource_type == crate::sim::miner::ResourceType::Gem)
+            .count();
+        let count = |amount: usize| {
+            crate::sim::game_entity::rounded_pip_quantity(amount as i32, object.storage, maximum)
+        };
+        (count(gems), count(bales.len() - gems))
     };
-    let gem_pips = count(gems);
-    let ore_pips = count(ore).min(slots - gem_pips);
+    let gem_pips = usize::try_from(gems).unwrap_or(0).min(slots);
+    let ore_pips = usize::try_from(ore).unwrap_or(0).min(slots - gem_pips);
     pips.extend((0..slots).map(|slot| {
         let frame = if slot < gem_pips {
             5
@@ -3268,6 +3277,39 @@ mod tests {
         );
         assert_eq!(rows(unit), [reload]);
         assert_eq!(rows(building), rows(unit));
+    }
+
+    #[test]
+    fn refinery_storage_pips_follow_each_buildings_admission_with_ares_off() {
+        use crate::rules::ruleset::RuleSet;
+        let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+            "[BuildingTypes]\n0=STORE\n1=CASH\n2=SILO\n\
+             [STORE]\nStrength=100\nRefinery=yes\nStorage=20\nPipScale=Tiberium\nRefinery.UseStorage=yes\n\
+             [CASH]\nStrength=100\nResourceDestination=yes\nStorage=20\nPipScale=Tiberium\n\
+             [SILO]\nStrength=100\nStorage=20\nPipScale=Tiberium\n",
+        ))
+        .unwrap();
+        assert!(!rules.ares());
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
+        let ids = [("STORE", 8), ("CASH", 14), ("SILO", 20)].map(|(name, cell)| {
+            sim.spawn_object(name, "Americans", cell, 12, 0, &rules)
+                .unwrap()
+        });
+        let frame = crate::app::presentation::frame::PresentationFrame::of_test(&sim, &rules);
+        let pips = |id| {
+            super::scale_pip_draws(
+                &sim,
+                frame.object(id).unwrap(),
+                Some(id),
+                sim.interner().get("Americans"),
+                &rules,
+            )
+        };
+        for id in [ids[0], ids[2]] {
+            assert_eq!(pips(id).len(), 7);
+            assert!(pips(id).iter().all(|pip| pip.frame == 0));
+        }
+        assert!(pips(ids[1]).is_empty());
     }
 
     /// A huge `Ammo=` or `Passengers=` builds a pip row of

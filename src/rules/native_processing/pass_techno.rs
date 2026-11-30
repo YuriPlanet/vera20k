@@ -284,6 +284,9 @@ impl RulesPassProcessor {
                     retained.read_manual_passenger_controls(raw);
                     retained.read_berserk_immunity(raw);
                     retained.read_hunter_seeker_overrides(raw);
+                    if family == RulesTypeFamily::Building {
+                        retained.read_building_storage(raw);
+                    }
                     self.family_mut(family)[index].techno_combat = retained;
                 }
                 if ares_way {

@@ -142,10 +142,9 @@ impl Simulation {
                     .add_building_drain(drain);
             }
         }
-        // When the money takes its Ares form (`RuleSet::ares_form`, the one
-        // switch of Ares' stores): the building's store joins the House's
+        // When storage is enabled, the building's store joins the House's
         // (`0x00502B83`, `sim::ares_tiberium_storage`).
-        if rules.ares_form() {
+        if rules.tiberium_storage_enabled() {
             self.ares_storage_added_to_game(stable_id, rules);
         }
     }
@@ -180,10 +179,10 @@ impl Simulation {
         {
             house.remove_from_game_tracking(entity);
         }
-        // When the money takes its Ares form (`RuleSet::ares_form`): the
+        // When storage is enabled, the
         // building's store leaves the House's (`0x00502801..0x00502821`,
         // `sim::ares_tiberium_storage`).
-        if rules.ares_form() && structure {
+        if rules.tiberium_storage_enabled() && structure {
             self.ares_storage_removed_from_game(stable_id, owner);
         }
         if structure {

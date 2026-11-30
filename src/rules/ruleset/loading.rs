@@ -581,6 +581,8 @@ impl RuleSet {
         for (category, name, retained) in processed.techno_combat_states() {
             if let Some(handle) = rules.object_category_index.get(category, name) {
                 rules.object_list[handle.0 as usize].bind_techno_combat_rules(retained, ares_way);
+                rules.builtin_tiberium_storage |= category == ObjectCategory::Building
+                    && retained.tiberium().refinery_use_storage();
             }
         }
         for (name, trailer) in processed.aircraft_trailer_states() {
@@ -2098,6 +2100,7 @@ impl RuleSet {
             builtin_attach_effects: false,
             builtin_generic_attach_effects: false,
             builtin_emp: false,
+            builtin_tiberium_storage: false,
             phobos: false,
             reads_ares_way: false,
             ares_global_controls: processed.ares_global_controls().clone(),

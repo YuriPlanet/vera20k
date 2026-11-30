@@ -494,8 +494,8 @@ pub(crate) fn drain_first_slot(
 /// pays its master the same way (`0x00522D71..0x00522E36`). The unloader's
 /// `Weeder=` arm (`0x0073E474`) is not ported; no retail unit sets it.
 ///
-/// In a game read the Ares way (`RuleSet::ares_form`) both payments are
-/// replaced with `TechnoExt::DepositTiberium` (`10044230`; hooks `0x73E4A2`
+/// With refinery storage enabled both payments are replaced with
+/// Ares 3.0p1 `TechnoExt::DepositTiberium` (`10044D10`; hooks `0x73E4A2`
 /// and `0x522D75`, which zero the stock amounts so the stock calls pay
 /// nothing): [`Simulation::ares_deposit_tiberium`].
 pub(crate) fn pay_refinery_owner(
@@ -515,7 +515,7 @@ pub(crate) fn pay_refinery_owner(
     //73E42B..73E441 /522DCD..522DE3: count * bonus * amount,
     //stored to float BEFORE the base payment and positive-bonus test.
     let bonus = purifier_bonus_amount(amount, purifiers, rules.general.purifier_bonus);
-    if rules.ares_form() {
+    if rules.tiberium_storage_enabled() {
         sim.ares_deposit_tiberium(building, slot, amount, bonus, rules);
     } else {
         use crate::util::native_x87::MaskedX87Ordering;

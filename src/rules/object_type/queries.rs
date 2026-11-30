@@ -1120,11 +1120,11 @@ impl ObjectType {
         // (0x0045ECED..0x0045ED02), caps Tiberium pips at `Storage=`, or a
         // Weeder's at `[General] WeedCapacity=`, a negative one answering 0;
         // Power answers the cap, every other scale TechnoType's. Ares
-        // BuildingTypeClass_GetMaxPips (Ares.dll 10010150, hook 0x45ECE0)
+        // BuildingTypeClass_GetMaxPips (Ares 3.0p1 10010430, hook 0x45ECE0)
         // only loads a custom foundation's `Foundation.X` as that width and
         // resumes at 0x0045ECED. Stock buildings draw no Tiberium pips
-        // (DrawPipScalePips 0x00709B61), so the Tiberium arm shows only with
-        // Ares' storage pips (docs/ares-tiberium.md).
+        // (DrawPipScalePips 0x00709B61). The built-in storage row uses this
+        // same width cap.
         if self.category == ObjectCategory::Building {
             let cap = i32::from(self.foundation.dimensions().0) * 60 / 8;
             match self.pip_scale {
@@ -1181,6 +1181,17 @@ impl ObjectType {
                 .and_then(|name| rules.weapon(name))
                 .map_or(0, |weapon| weapon.damage),
         }
+    }
+
+    /// Ares 3.0p1 TechnoClass_DrawPipscale_SkipSkipTiberium
+    /// (709B4E -> 10014E40): positive-capacity refineries and resource
+    /// destinations take their pip admission from TechnoTypeExt+390.
+    pub fn building_skips_scale_pips(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        self.category == ObjectCategory::Building
+            && (rules.tiberium_storage_enabled() || self.pip_scale == PipScale::Tiberium)
+            && self.storage > 0
+            && (self.refinery || self.resource_destination)
+            && !self.techno_combat.tiberium().refinery_use_storage()
     }
 
     /// The authoritative BuildingType+EB8 class, including non-production

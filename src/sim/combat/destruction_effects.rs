@@ -736,13 +736,12 @@ impl Simulation {
             }
         }
 
-        // 10. Ares 3.0 BuildingClass_Destroy_Refinery (10023DA0, hook
+        // 10. Ares 3.0p1 BuildingClass_Destroy_Refinery (100248C0, hook
         // 0x441B30) replaces the stock spill to 0x441C0C: the store leaves
         // the building and House, spilling with TiberiumSpill
-        // (`sim::ares_tiberium_storage`), when the money takes its Ares form
-        // (`RuleSet::ares_form`), as everything that fills the store. The
+        // (`sim::ares_tiberium_storage`), when storage is enabled. The
         // stock spill has no store to read without it.
-        if rules.ares_form() {
+        if rules.tiberium_storage_enabled() {
             self.ares_destroy_refinery_storage(building_id, rules, effects);
         }
 

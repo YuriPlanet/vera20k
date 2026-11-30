@@ -41,6 +41,7 @@ mod pip_fill;
 mod type_conversion;
 pub(crate) use distributed_fire::DistributedFireCandidate;
 pub use pip_fill::rounded_pip_quantity;
+pub(crate) use pip_fill::rounded_pip_quantity_from_amount;
 pub(in crate::sim) use type_conversion::LiveTypeStore;
 
 use crate::sim::object_fall::ObjectFallState;

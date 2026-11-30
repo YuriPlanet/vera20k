@@ -83,7 +83,7 @@ fn active_slot(tier: i32) -> Option<u8> {
 }
 impl Simulation {
     /// The building's storage as the art reads it: a store its House holds
-    /// in game (only while the money takes its Ares form) comes from that
+    /// in game (while storage is enabled) comes from that
     /// House ([`Simulation::ares_ledger_store`]).
     fn storage_view(&self, id: u64) -> Option<BuildingStorage> {
         let storage = self.entities().get(id)?.building_art.storage;
@@ -94,6 +94,22 @@ impl Simulation {
             });
         }
         Some(storage)
+    }
+
+    /// Ares 3.0p1's 709B4E -> 10014E40 admits the original 70A1E9..70A340
+    /// colored row. Its two fills use the building's four physical amounts,
+    /// independently of BuildingClass_GetPipFillLevel_Tiberium (44D755).
+    /// The caller owns row clipping.
+    pub fn building_tiberium_pip_counts(&self, id: u64, capacity: i32, maximum: i32) -> (i32, i32) {
+        let Some(storage) = self.storage_view(id) else {
+            return (0, 0);
+        };
+        let [slot0, gems, slot2, slot3] = storage.amounts.map(X87::load_f32);
+        let ore = X87::add(X87::add(slot3, slot2), slot0);
+        let rounded = |amount| {
+            crate::sim::game_entity::rounded_pip_quantity_from_amount(amount, capacity, maximum)
+        };
+        (rounded(gems), rounded(ore))
     }
     /// `GetHealthRatio <= ConditionYellow` picks the slot's name and flag for `0x00451890`:
     /// OnConstructionComplete `0x00446021..0x0044605A`, UpdateAnimation `0x00450D2B..0x00450D5E`.

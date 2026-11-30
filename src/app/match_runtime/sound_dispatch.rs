@@ -1623,6 +1623,14 @@ pub(super) fn hud_messages(
                 owner,
                 event: crate::sim::house_eva::EVA_LOW_POWER,
             } => owner_is_local(interner, owner, local_owner_name).then_some(HudMessage::LowPower),
+            // 10025613 requests speech, then 10025655 posts independently
+            // of the EVA scheduler. Keep the same local House and event order.
+            SimSoundEvent::HouseEva {
+                owner,
+                event: crate::sim::house_eva::EVA_SILOS_NEEDED,
+            } => {
+                owner_is_local(interner, owner, local_owner_name).then_some(HudMessage::SilosNeeded)
+            }
             // Both MPlayer_Defeated branches post the line; the sim already
             // left out the observer House.
             SimSoundEvent::PlayerDefeated { house } => Some(HudMessage::PlayerDefeated(house)),
@@ -3629,6 +3637,34 @@ mod tests {
         sim.spawn_object_at_height("VETO", "Russians", 8, 8, 0, 0, &rules)
             .unwrap();
         assert!(hear(&sim).is_empty());
+    }
+
+    #[test]
+    fn silos_needed_advice_reaches_only_the_local_hud() {
+        let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+            "[General]\nMessage.SilosNeeded=NOSTR:Build more silos\n",
+        ))
+        .unwrap();
+        assert!(!rules.ares());
+        assert_eq!(rules.silos_needed_message(), Some("NOSTR:Build more silos"));
+        let csf = crate::assets::csf_file::test_csf(&[("MSG:Silos", "Build silos")]);
+        assert_eq!(
+            crate::app::input::messages::HudMessage::silos_needed_text(&rules, &csf).as_deref(),
+            Some("Build more silos")
+        );
+        let mut sim = Simulation::new();
+        let local = sim.intern("Local");
+        let other = sim.intern("Other");
+        let warning = |owner| SimSoundEvent::HouseEva {
+            owner,
+            event: crate::sim::house_eva::EVA_SILOS_NEEDED,
+        };
+        let events = [warning(other), warning(local)];
+        assert_eq!(
+            hud_messages(&events, sim.interner(), Some("local")).len(),
+            1
+        );
+        assert!(hud_messages(&events, sim.interner(), None).is_empty());
     }
 
     #[test]

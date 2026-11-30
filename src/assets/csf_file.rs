@@ -278,9 +278,13 @@ impl CsfFile {
     /// rest of itself, even when the table has that label.
     fn ares_literal<'k>(&self, key: &'k str) -> Option<&'k str> {
         match self.entries {
-            CsfEntries::Ares(_) => key.strip_prefix("NOSTR:").map(ares_dynamic_text),
+            CsfEntries::Ares(_) => Self::literal(key),
             CsfEntries::Raw(_) => None,
         }
+    }
+
+    fn literal(key: &str) -> Option<&str> {
+        key.strip_prefix("NOSTR:").map(ares_dynamic_text)
     }
 
     /// Stored key spelling and unnormalized text for the very same selected slot.
@@ -335,16 +339,27 @@ impl CsfFile {
     /// formats the missing text as a dynamic string, which caps it like a
     /// `NOSTR:` text.
     pub fn text<'a>(&'a self, key: &str) -> Cow<'a, str> {
-        if let Some(literal) = self.ares_literal(key) {
+        self.text_with_literals(key, matches!(self.entries, CsfEntries::Ares(_)))
+    }
+
+    /// A built-in extension's authored label enters the Ares 3.0p1
+    /// `LoadString` hook 734E83 -> 10061CA0 even with a stock CSF table.
+    pub fn ares_text<'a>(&'a self, key: &str) -> Cow<'a, str> {
+        self.text_with_literals(key, true)
+    }
+
+    fn text_with_literals<'a>(&'a self, key: &str, ares: bool) -> Cow<'a, str> {
+        if ares && let Some(literal) = Self::literal(key) {
             return Cow::Owned(literal.to_owned());
         }
         if let Some(text) = self.lookup_text(key) {
             return Cow::Borrowed(text.value.as_str());
         }
         let missing = format!("MISSING:'{key}'");
-        Cow::Owned(match self.entries {
-            CsfEntries::Ares(_) => ares_dynamic_text(&missing).to_owned(),
-            CsfEntries::Raw(_) => missing,
+        Cow::Owned(if ares {
+            ares_dynamic_text(&missing).to_owned()
+        } else {
+            missing
         })
     }
 

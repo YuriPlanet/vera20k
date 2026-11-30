@@ -487,6 +487,19 @@ impl RuleSet {
                 psionics.hash(&mut hasher);
             }
         }
+        if !self.ares_form() && self.builtin_tiberium_storage {
+            b"builtin-tiberium-storage-v1".hash(&mut hasher);
+            self.object_list
+                .iter()
+                .filter(|object| object.category == ObjectCategory::Building)
+                .filter_map(|object| {
+                    let storage = object.techno_combat().tiberium();
+                    let settings = (storage.refinery_use_storage(), storage.tiberium_spill());
+                    (settings != (false, false)).then(|| (object.id.to_ascii_uppercase(), settings))
+                })
+                .collect::<BTreeMap<_, _>>()
+                .hash(&mut hasher);
+        }
         if self.ares {
             b"ares-global-controls-v1".hash(&mut hasher);
             self.ares_global_controls.hash(&mut hasher);

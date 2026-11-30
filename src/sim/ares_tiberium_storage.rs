@@ -23,8 +23,8 @@
 //!   `BuildingClass::DestructionEffects @ 0x004415F0`) removes the store and
 //!   spills it with `TiberiumSpill`.
 //!
-//! One switch decides whether these stores are live: the game's money takes
-//! its Ares form ([`RuleSet::ares_form`]). The deposit, GiveTiberium
+//! The stores are live in a full Ares game or when a building explicitly
+//! enables `Refinery.UseStorage` ([`RuleSet::tiberium_storage_enabled`]). The deposit, GiveTiberium
 //! ([`Simulation::tiberium_gift`]), the sale's payout, the Added_To_Game
 //! merge, the Removed_From_Game withdrawal, the death's spill and the silo
 //! nag ask it; Spend_Money's drain, Available_Money's value and
@@ -614,8 +614,8 @@ impl Simulation {
     }
 
     /// What GiveTiberium (`0x004F9610`) does for `owner` and tiberium type
-    /// `slot`. When the money takes its Ares form ([`RuleSet::ares_form`])
-    /// it is Ares 3.0 `HouseClass_GiveTiberium_Storage @ 10024290`: a
+    /// `slot`. When storage is enabled
+    /// it is Ares 3.0p1 `HouseClass_GiveTiberium_Storage @ 10024DB0`: a
     /// campaign House or a human one stores ([`AresTiberiumStorage`]), any
     /// other is paid cash. Otherwise it is the stock body. A slot no type
     /// fills is worth 0 (natively it reads past `TiberiumClass::Array`).
@@ -631,7 +631,7 @@ impl Simulation {
             tiberium_value(rules, slot),
             self.owner_income_mult(owner, rules),
         );
-        if !rules.ares_form() {
+        if !rules.tiberium_storage_enabled() {
             return Some(TiberiumGift::Stock { value, income });
         }
         if self.session.rule_policy().uses_ai_economy() && !house.is_human() {

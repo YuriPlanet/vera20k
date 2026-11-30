@@ -40,6 +40,12 @@ impl RuleSet {
         self.ares_global_controls.general()
     }
 
+    /// The configured CSF label for the local House's storage warning.
+    pub fn silos_needed_message(&self) -> Option<&str> {
+        let label = self.ares_global_controls.general().message_silos_needed();
+        (!label.is_empty()).then_some(label)
+    }
+
     /// RulesExt `[General] EnemyWrench` (constructor true): a player not
     /// allied with a repairing building's owner sees its wrench.
     pub fn ares_enemy_wrench(&self) -> bool {

@@ -28,7 +28,7 @@ use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 pub const EVA_INSUFFICIENT_FUNDS: &str = "EVA_InsufficientFunds";
 /// `evamd.ini` section played at `0x004F8D14`.
 pub const EVA_LOW_POWER: &str = "EVA_LowPower";
-/// Ares `HouseClass_Update_SilosNeededEVA @ 10024AE0` (hook `0x4F8C23`).
+/// Ares 3.0p1 `HouseClass_Update_SilosNeededEVA @ 10025600` (hook `0x4F8C23`).
 pub const EVA_SILOS_NEEDED: &str = "EVA_SilosNeeded";
 
 /// `0x004F8B6F CMP EAX,0x64`: the nag runs while available money is below
@@ -78,7 +78,6 @@ fn owns_construction_yard(sim: &Simulation, rules: &RuleSet, owner: InternedId) 
 /// Advice inside the reached House body, after team creation and before
 /// defeat. The deterministic per-human projection is documented above.
 pub(crate) fn update_house_eva(sim: &mut Simulation, rules: &RuleSet, owner: InternedId) {
-    let ares = rules.ares_form();
     let now = sim.session.binary_frame() as i32;
     let delay = speak_delay_frames(rules, sim.session.game_options());
     let Some(house) = sim.houses.get(&owner) else {
@@ -119,13 +118,11 @@ pub(crate) fn update_house_eva(sim: &mut Simulation, rules: &RuleSet, owner: Int
     // minus `ftol(+0x2FC)` below 30, capacity above 50) re-arms it without a
     // line. The store stays empty in YR (`crate::sim::economy`), so capacity
     // would have to be both below 30 and above 50: it never re-arms.
-    // When the money takes its Ares form (`RuleSet::ares_form`) the store
-    // fills (`sim::ares_tiberium_storage`), and Ares 3.0
-    // HouseClass_Update_SilosNeededEVA (10024AE0, hook 0x4F8C23) speaks
-    // `EVA_SilosNeeded` before the re-arm. RESIDUAL (client): it also prints
-    // `[General] Message.SilosNeeded` for MessageDelay in the House's colour.
+    // Ares 3.0p1 HouseClass_Update_SilosNeededEVA (10025600, hook 0x4F8C23)
+    // speaks EVA_SilosNeeded and posts Message.SilosNeeded, then returns
+    // to the original re-arm. The app projects both from the same event.
     if timer.expired(now) && free < 30 && capacity > 50 {
-        if ares {
+        if rules.tiberium_storage_enabled() {
             sim.sound_events.emit(SimSoundEvent::HouseEva {
                 owner,
                 event: EVA_SILOS_NEEDED,

@@ -245,8 +245,7 @@ impl TiberiumTechnoRules {
         self.tiberium_spill = section.read_ares_bool("TiberiumSpill", self.tiberium_spill);
         self.tiberium_transmogrify =
             section.read_ares_nullable_int("TiberiumTransmogrify", self.tiberium_transmogrify);
-        self.refinery_use_storage =
-            section.read_ares_bool("Refinery.UseStorage", self.refinery_use_storage);
+        self.read_refinery_use_storage(section);
         self.harvester_long_scan =
             section.read_ares_nullable_leptons("Harvester.LongScan", self.harvester_long_scan);
         self.harvester_short_scan =
@@ -257,6 +256,17 @@ impl TiberiumTechnoRules {
             .read_ares_nullable_int("Harvester.TooFarDistance", self.harvester_too_far_distance);
         self.harvester_kick_delay =
             section.read_ares_nullable_int("Harvester.KickDelay", self.harvester_kick_delay);
+    }
+
+    fn read_refinery_use_storage(&mut self, section: &IniSection) {
+        // Ares 3.0p1 TechnoTypeExt read 1003F7D6..1003F7E7 into +390.
+        self.refinery_use_storage =
+            section.read_ares_bool("Refinery.UseStorage", self.refinery_use_storage);
+    }
+
+    pub(crate) fn read_building_storage(&mut self, section: &IniSection) {
+        self.tiberium_spill = section.read_ares_bool("TiberiumSpill", self.tiberium_spill);
+        self.read_refinery_use_storage(section);
     }
 
     /// `TiberiumProof`, else `default` (infantry can be hurt, others not).
@@ -280,7 +290,7 @@ impl TiberiumTechnoRules {
     }
 
     /// `Refinery.UseStorage`: the refinery's raw deposits go to its House's
-    /// silos (`TechnoExt::DepositTiberium @ 10044230`,
+    /// silos (Ares 3.0p1 `TechnoExt::DepositTiberium @ 10044D10`,
     /// `sim::ares_tiberium_storage`).
     pub(crate) fn refinery_use_storage(&self) -> bool {
         self.refinery_use_storage

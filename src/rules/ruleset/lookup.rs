@@ -876,6 +876,12 @@ impl RuleSet {
         self.reads_ares_way
     }
 
+    /// The House ledger is shared by a full Ares game and a stock-way game
+    /// with an explicit `Refinery.UseStorage=yes` building.
+    pub fn tiberium_storage_enabled(&self) -> bool {
+        self.ares_form() || self.builtin_tiberium_storage
+    }
+
     /// Resolve one retained palette request. Ares715857->715876 removes
     /// only the original successful-group limit: a supplied request resolves
     /// its own file; a failed file never inherits another type's group.
