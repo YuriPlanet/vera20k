@@ -1043,7 +1043,7 @@ pub(super) fn hash_entity_owed(
         entity.temporal.hash(hasher);
     }
     // A carried bomb (+38); an unbombed object folds nothing.
-    if let Some(bomb) = &entity.bomb {
+    if let Some(bomb) = entity.bomb() {
         0x38_u32.hash(hasher);
         bomb.hash(hasher);
     }

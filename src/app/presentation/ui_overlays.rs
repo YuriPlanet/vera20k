@@ -200,7 +200,7 @@ impl HudFacts {
             } else {
                 Vec::new()
             },
-            bomb: entity.bomb.is_some().then(|| HudBomb {
+            bomb: entity.bomb().is_some().then(|| HudBomb {
                 seen_by_observer: at
                     .observer_id
                     .is_some_and(|viewer| sim.bomb_seen_by(id, viewer)),

@@ -284,7 +284,7 @@ pub(super) fn disarm_bomb_engineers(
     let bombed = sim
         .entities()
         .get(target)
-        .is_some_and(|entity| entity.bomb.is_some());
+        .is_some_and(|entity| entity.bomb().is_some());
     // Ares InfantryClass_GetActionOnObject2 (10056C00, hook 0x51E488) skips
     // a bomb that is not `IvanBomb.Detachable`.
     if !bombed || !sim.bomb_detachable(target, rules) || !sim.bomb_seen_by(target, player) {
@@ -497,7 +497,7 @@ pub(crate) fn ivan_bomb_refused(
     target: &crate::sim::game_entity::GameEntity,
     target_obj: Option<&crate::rules::object_type::ObjectType>,
 ) -> bool {
-    target.bomb.is_some() || !target_obj.is_some_and(|o| o.bombable)
+    target.bomb().is_some() || !target_obj.is_some_and(|o| o.bombable)
 }
 
 /// [`ivan_bomb_refused`] for any object under the cursor, a Terrain object

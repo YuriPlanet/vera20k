@@ -164,7 +164,7 @@ pub(crate) fn rests(
         // The locomotor's owed destination setter and the NavCom stop.
         && !entity.navigation.destination_setter_owed()
         // The bomb, the managers and the cloak steps.
-        && entity.bomb.is_none()
+        && entity.bomb().is_none()
         && entity.slave_manager.is_none()
         && entity.capture_manager.is_none()
         && entity.spawn_manager.is_none()

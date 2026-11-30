@@ -466,7 +466,7 @@ fn ai_rests(entity: &GameEntity, object: &ObjectType, frame: u32, rules: &RuleSe
         // ObjectClass::AI's fall block.
         && !entity.is_falling_down()
         // The bomb, the managers and the cloak steps.
-        && entity.bomb.is_none()
+        && entity.bomb().is_none()
         && entity.slave_manager.is_none()
         && entity.capture_manager.is_none()
         && entity.spawn_manager.is_none()

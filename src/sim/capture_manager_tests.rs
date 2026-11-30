@@ -2744,7 +2744,7 @@ fn a_due_ivan_bomb_precedes_the_same_turn_mastermind_overload() {
             .entities()
             .get(mind)
             .unwrap()
-            .bomb
+            .bomb()
             .is_some()
     );
 
@@ -2753,8 +2753,7 @@ fn a_due_ivan_bomb_precedes_the_same_turn_mastermind_overload() {
         let controller = sim.entities().get(mind).unwrap();
         assert!(controller.lifecycle.object_alive());
         let expired = controller
-            .bomb
-            .as_ref()
+            .bomb()
             .unwrap()
             .expired(sim.session.binary_frame() as i32);
         if expired {

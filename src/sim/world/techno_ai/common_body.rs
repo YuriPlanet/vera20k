@@ -1401,7 +1401,7 @@ pub(super) fn techno_after_acquisition(
         return false;
     };
     if !quiet {
-        if entity.bomb.is_some()
+        if entity.bomb().is_some()
             || entity.slave_manager.is_some()
             || entity.capture_manager.is_some()
         {
