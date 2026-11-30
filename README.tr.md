@@ -31,7 +31,7 @@ oyuncular söylüyor.
 
 Takıldınız mı? [Yardım sayfasına](https://vera20k.org/tr/help) göz atın.
 
-Nintendo Switch kullanıyorsanız chumenzuoguai'nin resmî olmayan [homebrew sürümünü](https://gitee.com/chumenzuoguai/vera20k-switch/releases) deneyin.
+Nintendo Switch kullanıyorsanız chumenzuoguai'nin resmî olmayan [homebrew sürümünü](https://gitee.com/chumenzuoguai/vera20k-switch/releases) deneyin. · [Bilibili'de Switch oynanış videosu](https://www.bilibili.com/video/BV1NA1RzfEdJ/)
 
 ## Durum
 

@@ -31,7 +31,7 @@ VERA20K is made by gamers, for gamers, and gamers have the final say in where it
 
 Stuck? See the [help page](https://vera20k.org/help).
 
-On a Nintendo Switch? Try the unofficial [homebrew port](https://gitee.com/chumenzuoguai/vera20k-switch/releases) by chumenzuoguai.
+On a Nintendo Switch? Try the unofficial [homebrew port](https://gitee.com/chumenzuoguai/vera20k-switch/releases) by chumenzuoguai. · [Switch gameplay demonstration on Bilibili](https://www.bilibili.com/video/BV1NA1RzfEdJ/)
 
 ## Status
 

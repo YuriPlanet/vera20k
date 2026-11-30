@@ -27,7 +27,7 @@ VERA20K 由玩家打造、為玩家而做，專案的方向由玩家說了算。
 
 遇到問題？請看[幫助頁面](https://vera20k.org/zh/help)。
 
-想在 Nintendo Switch 上玩？可以試試 chumenzuoguai 製作的非官方[自製軟體移植版](https://gitee.com/chumenzuoguai/vera20k-switch/releases)。
+想在 Nintendo Switch 上玩？可以試試 chumenzuoguai 製作的非官方[自製軟體移植版](https://gitee.com/chumenzuoguai/vera20k-switch/releases)。 · [Switch 實機展示（Bilibili）](https://www.bilibili.com/video/BV1NA1RzfEdJ/)
 
 ## 現況
 

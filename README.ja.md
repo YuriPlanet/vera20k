@@ -27,7 +27,7 @@ VERA20K はゲーマーによる、ゲーマーのためのプロジェクトで
 
 うまくいかないときは[ヘルプページ](https://vera20k.org/help)（英語）をご覧ください。
 
-Nintendo Switch をお使いの方は、chumenzuoguai による非公式の[homebrew 移植版](https://gitee.com/chumenzuoguai/vera20k-switch/releases)をお試しください。
+Nintendo Switch をお使いの方は、chumenzuoguai による非公式の[homebrew 移植版](https://gitee.com/chumenzuoguai/vera20k-switch/releases)をお試しください。 · [Switch 版のプレイ映像（Bilibili）](https://www.bilibili.com/video/BV1NA1RzfEdJ/)
 
 ## 現状
 
