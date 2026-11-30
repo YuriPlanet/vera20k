@@ -487,7 +487,13 @@ pub(super) struct SequencedSession {
     pause_refused: bool,
     last_pause_control: Option<u32>,
     pause_request: Option<PauseRequest>,
-    next_pause_request: u64,
+    /// The ID of this game's next pause request, past every one the relay
+    /// holds for its source. The relay keeps a source's last request for the
+    /// whole match (relay `control_pause`): it answers a lower ID, or the
+    /// same request again, with its status, and refuses the same ID with
+    /// other content (ModifiedRetry). A game replacing a departed process
+    /// has none until its first PAUSE_STATUS names that process's last.
+    next_pause_request: Option<u64>,
     narrative_hold: Option<NarrativeHold>,
     narrative_pause_epoch: Option<u64>,
     late_narrative_pause_epoch: Option<u64>,
@@ -615,7 +621,7 @@ impl SequencedSession {
             pause_refused: false,
             last_pause_control: None,
             pause_request: None,
-            next_pause_request: 1,
+            next_pause_request: Some(1),
             narrative_hold: None,
             narrative_pause_epoch: None,
             late_narrative_pause_epoch: None,
@@ -650,9 +656,12 @@ impl SequencedSession {
     }
 
     /// A watcher joins a match under way too, but sends nothing: it has no
-    /// batch counter to restore.
+    /// batch counter to restore, nor pause requests to number.
     pub(super) fn begin_restore(&mut self) {
         self.restoring = self.watch.is_none();
+        if self.restoring {
+            self.next_pause_request = None;
+        }
     }
 
     pub(super) fn restoring(&self) -> bool {
@@ -848,18 +857,21 @@ impl SequencedSession {
         {
             return false;
         }
-        let Some(next) = self.next_pause_request.checked_add(1) else {
+        let Some(id) = self.next_pause_request else {
+            return false;
+        };
+        let Some(next) = id.checked_add(1) else {
             return false;
         };
         self.pause_request = Some(PauseRequest {
-            id: self.next_pause_request,
+            id,
             expected_epoch: self.pause.epoch,
             paused,
             narrative,
             last_sent: None,
             acknowledged_epoch: None,
         });
-        self.next_pause_request = next;
+        self.next_pause_request = Some(next);
         true
     }
 
@@ -1009,7 +1021,9 @@ impl SequencedSession {
                 request.last_sent = Some(now);
             }
         } else if !self.pause_refused
-            && !self.pause_status().available
+            // A rejoined game asks though a marker showed that the match
+            // pauses: only the status says which request the relay holds.
+            && (!self.pause_status().available || self.next_pause_request.is_none())
             && service_due(self.last_pause_control, now, PAUSE_PROBE_INTERVAL_MS)
             && transport.control_ordering_pause(0, 0, false).is_ok()
         {
@@ -1214,9 +1228,17 @@ impl SequencedSession {
             } => {
                 let sources = roster_mask(&self.houses);
                 if (supported_sources | active_sources) & !sources != 0
-                    || request_id >= self.next_pause_request
+                    || self
+                        .next_pause_request
+                        .is_some_and(|next| request_id >= next)
                 {
                     return Err(SequencedError::InvalidTimeline);
+                }
+                // A rejoined game's first status names the departed process's
+                // last request, which the relay keeps (relay `control_pause`);
+                // this game numbers its own past it.
+                if self.next_pause_request.is_none() {
+                    self.next_pause_request = Some(request_id.saturating_add(1));
                 }
                 // The relay counts this source as supporting pause from its
                 // first probe on (relay `control_pause`), so a reply without
@@ -2274,6 +2296,50 @@ mod restore_tests {
 
         session.settle_restore(990);
         assert!(!session.restoring());
+    }
+
+    /// The relay keeps each player's last pause request for the whole match
+    /// and takes one at or below it for a retry (relay `control_pause`). A
+    /// game that replaces a player's process asks to pause only once the
+    /// relay's status says which request it holds, though the history's
+    /// marker shows the match can pause, and numbers its own past it.
+    #[test]
+    fn a_rejoined_game_asks_to_pause_past_the_relays_last_request() {
+        let pause_status = |request_id| OrderEvent::PauseStatus {
+            supported_sources: 3,
+            active_sources: 3,
+            request_id,
+            epoch: 1,
+            paused: true,
+            frame: 0,
+        };
+        let mut session = session_for(&[0, 1]);
+        session.begin_restore();
+        session.receive(status(1, 0), Instant::now()).unwrap();
+        let marker = OrderEntry::Pause {
+            sequence: 1,
+            frame: 0,
+            epoch: 1,
+            paused: true,
+            source: 1,
+        };
+        session
+            .receive(OrderEvent::Entry(marker), Instant::now())
+            .unwrap();
+        session.assemble().unwrap();
+        assert!(session.pause_status().available);
+        assert!(!session.request_pause(false));
+
+        // The departed process's last request was its fourth.
+        session.receive(pause_status(4), Instant::now()).unwrap();
+        assert!(session.request_pause(false));
+        assert_eq!(
+            session.pause_request.as_ref().map(|request| request.id),
+            Some(5)
+        );
+        // The relay's answer to that request does not answer this one.
+        session.receive(pause_status(4), Instant::now()).unwrap();
+        assert!(session.pause_status().pending);
     }
 }
 
