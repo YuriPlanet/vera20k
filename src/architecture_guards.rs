@@ -3388,6 +3388,12 @@ fn mutable_handouts_and_setters_are_owner_operations() {
              computer house's commander, installed by scenario bootstrap before the match starts",
         ),
         (
+            "sim/house_state.rs",
+            "set_module_build_time",
+            "the module modifier owner installs the BuildTimeMultiplier it composes from every \
+             modifier on the house (RFC 0001 6c) after each change",
+        ),
+        (
             "sim/mission/state.rs",
             "set_handler_state",
             "the handler-state dword native mission handlers write while executing",
@@ -3526,6 +3532,11 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "sim/trigger_runtime/module_triggers.rs",
             "set_production_refusals",
             "the ProductionAllowed step installs all its vetoes together after asking every decider",
+        ),
+        (
+            "sim/trigger_runtime/module_triggers.rs",
+            "set_production_grants",
+            "the ProductionAllowed step installs all its grants together after asking every decider",
         ),
         (
             "sim/vehicle_theft.rs",
