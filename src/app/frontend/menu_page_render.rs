@@ -36,6 +36,7 @@ use crate::render::bit_font::BitFont;
 use crate::render::gpu::GpuContext;
 use crate::render::hud_paint::{HudPaint, Material};
 use crate::render::shell_paint::{self, CURSOR_DEPTH, PaintLabel, SHELL_TEXT_RGB_ENABLED};
+use crate::ui::campaign_shell::{CampaignMenu, CampaignShellState};
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::descriptor::DialogResourceId;
 use crate::ui::shell::geom::RectPx;
@@ -107,10 +108,12 @@ impl FamilyPage {
         }
     }
 
-    pub(crate) fn nodes(self) -> vera20k_gui::NodeSpec {
+    /// The page's nodes; the campaign page's are those of the `campaign`
+    /// menu it opened with.
+    pub(crate) fn nodes(self, campaign: &CampaignMenu) -> vera20k_gui::NodeSpec {
         match self {
             Self::MainMenu => crate::ui::main_menu_shell::nodes(crate::util::ra2_launch::enabled()),
-            Self::Campaign => crate::ui::campaign_shell::nodes(),
+            Self::Campaign => crate::ui::campaign_shell::nodes(campaign),
             _ => self.spec().nodes(),
         }
     }
@@ -158,15 +161,17 @@ impl FamilyPage {
     ) -> Option<(Gui, NodeId)> {
         let layout = self.layout(gpu);
         let campaign = (self == Self::Campaign).then(|| shell_layout::campaign_layout(gpu));
+        let stock = CampaignMenu::Stock;
+        let menu = (frontend.campaign.as_ref()).map_or(&stock, CampaignShellState::menu);
         let rect_of = |id| match &campaign {
-            Some(campaign) => campaign.control_rect(id),
+            Some(campaign) => campaign.control_rect(menu, id),
             None => layout.button_rect(id),
         };
         let enabled = self.enabled(&frontend.single_player_shell_state);
         page_tree(
             &mut frontend.shell_controller,
             self.dialog(),
-            || self.nodes(),
+            || self.nodes(menu),
             rect_of,
             enabled.as_slice(),
         )

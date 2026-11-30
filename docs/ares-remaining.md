@@ -13,16 +13,16 @@ on purpose are in [ares-skipped-hooks.md](ares-skipped-hooks.md).
   [ares-bugfixes.md](ares-bugfixes.md)).
 - INI keys: the restored Ares source reads 684 distinct keys. The engine reads every
   gameplay key among them. The keys still unread are UI and front-end keys (uimd.ini
-  `[UISettings]`, campaign `HoverSound`, the movie list,
-  `DebugKeysEnabled`, `DirectX.Force`) and the
-  presentation keys `DamageSmokeParticleSystems` / `DamageSparksParticleSystems`. Ares
+  `[UISettings]` other than the campaign buttons, campaign `DebugOnly` and `Summary`,
+  the movie list, `DebugKeysEnabled`, `DirectX.Force`) and the presentation keys
+  `DamageSmokeParticleSystems` / `DamageSparksParticleSystems`. Ares
   3.0 itself never loads `[RadiationTypes]` or `AttachEffect.Damage`/`.DamageDelay`
   (no reader in the DLL; see [ares-radiation.md](ares-radiation.md) and
   [ares-attach-effect.md](ares-attach-effect.md)). `ares-src/report/ini_coverage.tsv` is
   not exhaustive; use the key scan under Tools.
 - Hooks: Ares 3.0 installs 1448 (`report/hooks.tsv` also lists 234 0.A hooks that 3.0
-  removed). The engine source cites 1060; the chain docs give 384 more a disposition
-  (ported elsewhere, equivalent, not applicable, skipped or residual); 4 are
+  removed). The engine source cites 1071; the chain docs give 374 more a disposition
+  (ported elsewhere, equivalent, not applicable, skipped or residual); 3 are
   untouched, listed at the end. A residual disposition is still a gap: every
   residual in the chain docs is gathered on this page, the gameplay ones under
   [Smaller gameplay residuals](#smaller-gameplay-residuals).
@@ -112,14 +112,14 @@ Resurrection's nine pairs) have no such pair.
   [ares-anim-particles.md](ares-anim-particles.md) and [ares-bugfixes.md](ares-bugfixes.md).
 - Audio: the move sound under a Magnetron (`0x4DAA68`, `0x7101CF`), the amphibious
   water sound (`0x51D799`), and loose WAV samples and extra audio bags (`0x4016F0`).
-- The Ares campaign menu (uimd.ini `[UISettings]` `CampaignList`, `Campaign1`..`Campaign4`,
-  the campaign keys `DebugOnly`/`HoverSound`/`Summary`) and unlimited player colours
-  (`[Colors] Count` above 8). Ares' defaults match the engine. See
-  [ares-sidebar-ui-hooks.md](ares-sidebar-ui-hooks.md).
+- The Ares campaign list (uimd.ini `[UISettings]` `CampaignList`, `CampaignListSize`,
+  `ShowSummary`, `ShowDebugCampaigns`, the campaign keys `DebugOnly`/`Summary`) and
+  unlimited player colours (`[Colors] Count` above 8). Ares' defaults match the
+  engine. See [ares-sidebar-ui-hooks.md](ares-sidebar-ui-hooks.md).
 - Ares' MapSnapshot keyboard command (hook `0x533058`); FPSCounter, TogglePower
   and the debug commands are in [ares-commands.md](ares-commands.md).
-- The front-end hooks among the untouched ones below: the skirmish MultiEngineer
-  option and the uimd.ini settings. The DLL plumbing
+- The front-end hook among the untouched ones below: the skirmish MultiEngineer
+  option. The DLL plumbing
   (checksums, save stream, copy protection, log, swizzling, start and command
   line) is in [ares-skipped-hooks.md](ares-skipped-hooks.md).
 - Overlay radar colours (OverlayTypeClass_GetRadarColor, `1006ACC0`, hook `0x5FED00`):
@@ -197,7 +197,7 @@ Retail INIs for retail tests: run the repo's `extract-ini` into `ini/` and set `
 
 ## Untouched hooks
 
-These 4 Ares 3.0 hooks have no citation in the engine or in another chain doc (the
+These 3 Ares 3.0 hooks have no citation in the engine or in another chain doc (the
 hook script above skips this page).
 
 | Hook | Ares.dll | Name | Source |
@@ -205,4 +205,3 @@ hook script above skips this page).
 | `0x69801A` | `1006AF40` | Game_GetGameTypePrefs_MultiEngineer | `Misc/Skirmish.cpp` |
 | `0x699043` | `1006AF00` | GameMode_SaveGameSettings_MultiEngineer | `Misc/Skirmish.cpp` |
 | `0x6AEE6A` | `1006B070` | Skirmish_InitializeDialog_MultiEngineer | `Misc/Skirmish.cpp` |
-| `0x5FACDF` | `10006030` | Options_LoadFromINI | `Ares.UISettings.cpp` |

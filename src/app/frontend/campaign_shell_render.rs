@@ -18,23 +18,41 @@ use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
 use crate::render::batch::SpriteInstance;
-use crate::render::main_menu_shell_chrome::CampaignShellArt;
+use crate::render::main_menu_shell_chrome::{CampaignShellArt, MainMenuShellChromeEntry};
 use crate::render::shell_paint::{
     PARENT_BACKGROUND_DEPTH, PaintLabel, SHELL_TEXT_RGB_ENABLED, STATIC_IMAGE_DEPTH,
     push_entry_crop_scaled, push_entry_scaled,
 };
 use crate::ui::campaign_shell::CampaignShellState;
-use crate::ui::campaign_shell::{CAMPAIGN_PAGE, CampaignLayout, CampaignSide, DIFFICULTY_MAX};
+use crate::ui::campaign_shell::{CAMPAIGN_PAGE, CampaignLayout, DIFFICULTY_MAX, EMBLEMS};
 use crate::ui::shell::geom::ShellAlign;
-use crate::ui::shell::geom::{RectPx, centred_in_window};
+use crate::ui::shell::geom::{RectPx, ShellScale, centred_in_window};
 use vera20k_gui::shell::trackbar::TrackbarRange;
 
-/// Frame counts of the emblems (Allied / Soviet / Boot Camp). Boot Camp is
-/// empty under YR, which has only two emblems.
-pub(crate) fn emblem_frame_counts(campaign_art: &Option<CampaignShellArt>) -> [usize; 3] {
-    campaign_art.as_ref().map_or([0, 0, 0], |art| {
-        [art.allied.len(), art.soviet.len(), art.bootcamp.len()]
-    })
+/// Frame counts of the emblems by slot; 0 where no emblem shows.
+pub(crate) fn emblem_frame_counts(campaign_art: &Option<CampaignShellArt>) -> [usize; 4] {
+    campaign_art
+        .as_ref()
+        .map_or([0; 4], |art| art.emblems.each_ref().map(Vec::len))
+}
+
+/// An emblem frame as its kind-4 static paints it in `window`, authored
+/// pixels (`0x0061595E..0x0061597E`): centred along an axis where the window
+/// is larger, clipped to it where the shape is larger, as an image in an
+/// Ares emblem's narrower window is.
+fn push_emblem(
+    out: &mut Vec<SpriteInstance>,
+    entry: MainMenuShellChromeEntry,
+    window: RectPx,
+    scale: ShellScale,
+) {
+    let (w, h) = entry.native_size();
+    let (x, y) = centred_in_window(window, w, h);
+    if w <= window.w && h <= window.h {
+        push_entry_scaled(out, entry, x, y, scale, STATIC_IMAGE_DEPTH);
+    } else {
+        push_entry_crop_scaled(out, entry, (x, y), window, scale, STATIC_IMAGE_DEPTH);
+    }
 }
 
 /// The difficulty trackbar (`0x0061D950` paint): the area it saved under
@@ -117,18 +135,14 @@ fn campaign_sprites(
         background_origin,
         campaign.difficulty(),
     );
-    for &side in CampaignSide::active() {
-        let frames = match side {
-            CampaignSide::Allied => &art.allied,
-            CampaignSide::Soviet => &art.soviet,
-            CampaignSide::BootCamp => &art.bootcamp,
-        };
-        let Some(entry) = frames.get(campaign.emblem(side).shown_frame()).copied() else {
+    for (slot, frames) in art.emblems.iter().enumerate() {
+        let Some(window) = layout.emblem_rect(campaign.menu(), slot) else {
             continue;
         };
-        let (w, h) = entry.native_size();
-        let (x, y) = centred_in_window(scale.base_rect(layout.emblem(side)), w, h);
-        push_entry_scaled(&mut out, entry, x, y, scale, STATIC_IMAGE_DEPTH);
+        let Some(entry) = frames.get(campaign.emblem(slot).shown_frame()).copied() else {
+            continue;
+        };
+        push_emblem(&mut out, entry, scale.base_rect(window), scale);
     }
     out
 }
@@ -151,14 +165,16 @@ fn campaign_labels<'a>(
         path_a_reveal: None,
     };
     // game.exe RT_DIALOG 0x94 (0x00BBE210) has no emblem caption statics.
-    // gamemd.exe has 0x7A7 and 0x7A8 for the Allied and Soviet captions.
-    let caption_sides: &[CampaignSide] = if ra2_mode { &[] } else { &CampaignSide::ALL };
-    let captions = caption_sides.iter().map(|side| {
-        label(
-            side.caption_key(),
-            layout.caption(*side),
+    // gamemd.exe has 0x7A7 and 0x7A8 for the Allied and Soviet captions; Ares
+    // adds 0x7A9 and 0x7AA and shows each slot's beside its emblem.
+    let menu = campaign.menu();
+    let captions = (0..EMBLEMS.len()).filter(|_| !ra2_mode).filter_map(|slot| {
+        let caption = menu.campaign(slot)?.caption;
+        Some(label(
+            caption,
+            layout.caption_rect(menu, slot)?,
             ShellAlign::H_CENTER,
-        )
+        ))
     });
     let difficulty = [
         label("GUI:Difficulty", layout.difficulty_label, ShellAlign::NONE),
@@ -411,7 +427,8 @@ mod tests {
 
     #[test]
     fn campaign_labels_follow_the_launch_mode() {
-        let campaign = Some(CampaignShellState::open(1));
+        let menu = crate::ui::campaign_shell::CampaignMenu::Stock;
+        let campaign = Some(CampaignShellState::open(1, menu));
         let assets = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false);
 
         let layout = crate::ui::campaign_shell::compute_layout(800, 600);
@@ -428,8 +445,8 @@ mod tests {
         assert_eq!(
             yr_labels.iter().map(|label| label.rect).collect::<Vec<_>>(),
             [
-                layout.caption(CampaignSide::Allied),
-                layout.caption(CampaignSide::Soviet),
+                layout.caption(crate::ui::campaign_shell::CampaignSide::Allied),
+                layout.caption(crate::ui::campaign_shell::CampaignSide::Soviet),
                 layout.difficulty_label,
                 layout.difficulty_value,
             ]
