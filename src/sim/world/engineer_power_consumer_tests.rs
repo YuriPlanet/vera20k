@@ -402,6 +402,7 @@ fn settled_repair_native_health_sample_factory_cadence_radar_and_later_advice() 
                         &mut sim.production,
                         &sim.session,
                         &sim.debug_tools,
+                        &sim.ext_modules,
                         &mut sim.houses,
                     );
                     sim.assess_house_derived_state(

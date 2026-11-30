@@ -28,7 +28,7 @@ content as work lands; do not append a diary.
 | Custom sections `vera.vars`, `vera.actions`, `vera.delivery` (one reader) | `wasm-ext/src/sections.rs` |
 | Sandbox tests with a fake host | `wasm-ext/src/sandbox_tests.rs`, `trigger_tests.rs`, `sections_tests.rs`, `sdk_props_tests.rs` |
 | Simulation side: slots, module phase, host (`Host` holds `&mut Simulation`, the overlay registry and the frame effects during a call), saves, hash, checksum | `src/sim/ext_modules.rs`, tests in `ext_modules_tests.rs` and `ext_modules_trigger_tests.rs` (XMP03T4, retail) |
-| Modifier store and the per-object cache the combat and movement owners read | `src/sim/ext_modules/modifiers.rs` |
+| Modifier store and the per-object cache the combat and movement owners read; house modifiers (`BuildTimeMultiplier`, 0.3.0) compose into `HouseState::module_build_time_factor`, read by `object_time_to_build` | `src/sim/ext_modules/modifiers.rs` |
 | Declared variables (`vera.vars` values, IDs from 1000) | `src/sim/ext_modules/vars.rs` |
 | Module triggers: raising events, clauses, firing, delivery | `src/sim/ext_modules/triggers.rs`; registry `src/sim/trigger_runtime/module_triggers.rs` |
 | Event coverage: which kinds are raised (`events::raises`), event scopes, stock-event and poll glue | `src/sim/ext_modules/events.rs`; stock predicates shared with map triggers in `src/sim/trigger_runtime/events.rs` (`house_event_holds`, `near_waypoint`), glue in `trigger_runtime/module_events.rs` |
@@ -37,7 +37,8 @@ content as work lands; do not append a diary.
 | INI-declared triggers (`Wasm.Tags`, tag and trigger sections of the mod's `rulesmd.ini`) | `src/sim/ext_modules/ini_triggers.rs`; event names `wasm-ext/src/event_kinds.rs` |
 | Property writes (`Health`, `Owner`, `Rank`, `Mission`, `Ammo`, `Online`) | `src/sim/ext_modules/writes.rs` |
 | Object, type and global property reads beyond the basics; viewpoint reads (`read_in`) | `src/sim/ext_modules/props.rs` |
-| Action state kept across frames: `AllowType` forbids, timed `Convert` reversions | `src/sim/ext_modules/held.rs` |
+| Action state kept across frames: `AllowType` forbids, timed `Convert` reversions, the house production controls `IgnorePrerequisites` and `InstantProduction` (0.3.0) | `src/sim/ext_modules/held.rs`; read in `production::can_build` and `production::step_factories` (`FactoryEdit::complete_now`, shared with the trainer); tests `ext_modules_production_tests.rs` |
+| Live production rules (RFC 8, 0.3.0): `[General] BuildSpeed=` and `BuildTimeMultiplier=` written by `rules_set` during a match | `src/sim/production/live_rules.rs`, held in `ProductionState`, read by `time_to_build_inputs` and `type_build_time`; the write is the module host's `rules_set` in `src/sim/ext_modules.rs` |
 | INI registration (RFC 0001 section 6h): registered names, event IDs, string table | `src/sim/ext_modules/ini_names.rs`; start records `ini_start.rs`; `RaiseEvent` in `actions.rs`; `Event=Wasm:`, `Wasm:name(target,text)` in `ini_triggers.rs`; tests `ext_modules_ini_register_tests.rs`, demo smoke `ini_demo_mods_reach_their_marks` |
 | Modder guide | `docs/wasm-modules/guide.md` (`.zh-CN.md` beside each English page) |
 | Tutorials | `docs/wasm-modules/rust-tutorial.md` (Rust simulation module), `docs/wasm-modules/rust-ui-tutorial.md` (Rust client module); `docs/wasm-modules/ts-tutorial.zh-CN.md` (TypeScript) |

@@ -36,6 +36,15 @@
 //!   the model or the infantry image. A write of 0 drops it, and so does the
 //!   object leaving the game; a conversion keeps it, as a conversion stays
 //!   in the category.
+//! - The house production controls (appendix 7.5), by house array index:
+//!   `IgnorePrerequisites` lets CanBuild (`production::can_build`) skip the
+//!   technology, country and prerequisite gates for that house as the
+//!   developer trainer's Tech All does, but after the room bans and module
+//!   refusals, and keeping the build limits; `InstantProduction` finishes
+//!   that house's builds of the factory kinds in its mask in the Factory
+//!   sweep (`production::step_factories`), as the trainer's Instant Build
+//!   does. One value per house, whichever source wrote last; the house's
+//!   defeat leaves them, as it leaves `AllowType`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -100,6 +109,23 @@ pub(crate) struct ActionHeld {
     /// creation serial.
     #[serde(default)]
     images: BTreeMap<u64, String>,
+    /// `IgnorePrerequisites` and `InstantProduction` writes, by house array
+    /// index; a house both cleared drops out.
+    #[serde(default)]
+    houses: BTreeMap<u32, HouseControls>,
+}
+
+/// What modules set on one house's production (appendix 7.5).
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub(crate) struct HouseControls {
+    /// `IgnorePrerequisites`: CanBuild skips the technology, country and
+    /// prerequisite gates, keeping bans, module refusals and build limits.
+    pub(crate) ignore_prerequisites: bool,
+    /// `InstantProduction`: the factory kinds whose builds finish at once,
+    /// bits in `Factory.<Kind>` order.
+    pub(crate) instant_production: u8,
 }
 
 /// An animation a module keeps on an object.
@@ -122,6 +148,7 @@ impl ActionHeld {
             && self.forbidden.is_empty()
             && self.doors.is_empty()
             && self.images.is_empty()
+            && self.houses.is_empty()
             && self.anims.is_empty()
     }
 
@@ -138,6 +165,33 @@ impl ActionHeld {
             Some(open) => self.doors.insert(object, open),
             None => self.doors.remove(&object),
         };
+    }
+
+    /// One house's production controls, the defaults when none is held.
+    pub(super) fn house_controls(&self, house: u32) -> HouseControls {
+        self.houses.get(&house).copied().unwrap_or_default()
+    }
+
+    /// The production controls as checksum bytes, `None` when no house
+    /// holds any.
+    pub(super) fn house_controls_bytes(&self) -> Option<impl Iterator<Item = u8> + '_> {
+        (!self.houses.is_empty()).then(|| {
+            self.houses.iter().flat_map(|(house, c)| {
+                house
+                    .to_le_bytes()
+                    .into_iter()
+                    .chain([u8::from(c.ignore_prerequisites), c.instant_production])
+            })
+        })
+    }
+
+    /// Stores `house`'s production controls; the defaults drop the entry.
+    pub(super) fn set_house_controls(&mut self, house: u32, controls: HouseControls) {
+        if controls == HouseControls::default() {
+            self.houses.remove(&house);
+        } else {
+            self.houses.insert(house, controls);
+        }
     }
 
     /// `ImageOverride`: draws `object` as `image`, or as itself with `None`.
@@ -542,6 +596,74 @@ pub(super) fn destroy_held_anim(
             anim,
             rules,
         );
+    }
+}
+
+/// Whether a module's `IgnorePrerequisites` holds for `owner`.
+pub(crate) fn ext_module_ignores_prerequisites(
+    houses: &Houses,
+    ext_modules: &ExtModules,
+    owner: InternedId,
+) -> bool {
+    let held = &ext_modules.held.houses;
+    !held.is_empty()
+        && houses
+            .index_of(owner)
+            .and_then(|index| u32::try_from(index).ok())
+            .is_some_and(|house| held.get(&house).is_some_and(|c| c.ignore_prerequisites))
+}
+
+impl super::Host<'_, '_> {
+    /// `set` of `IgnorePrerequisites` (0 or 1) or `InstantProduction` (a
+    /// mask of the six factory kinds) on house `index` (module docs). A
+    /// change of `IgnorePrerequisites` asks for the house's tech-tree
+    /// recheck (House+0x1FC), as the trainer's Tech All does, so its
+    /// sidebar and superweapons follow at the late house step.
+    pub(super) fn write_house_controls(
+        &mut self,
+        index: usize,
+        name: &str,
+        value: i64,
+    ) -> Result<vera20k_wasm_ext::Status, vera20k_wasm_ext::Invalid> {
+        let valid = match name {
+            "IgnorePrerequisites" => (0..=1).contains(&value),
+            _ => (0..=i64::from(crate::sim::production::ALL_FACTORY_KINDS)).contains(&value),
+        };
+        if !valid {
+            return Err(vera20k_wasm_ext::Invalid(format!(
+                "{name} {value:#x} is out of range"
+            )));
+        }
+        let (Some(owner), Ok(house)) = (
+            self.sim.houses.order().get(index).copied(),
+            u32::try_from(index),
+        ) else {
+            return Ok(vera20k_wasm_ext::Status::Gone);
+        };
+        let held = &mut self.sim.ext_modules.held;
+        let mut controls = held.house_controls(house);
+        let was = controls.ignore_prerequisites;
+        match name {
+            "IgnorePrerequisites" => controls.ignore_prerequisites = value == 1,
+            _ => controls.instant_production = value as u8,
+        }
+        held.set_house_controls(house, controls);
+        if was != controls.ignore_prerequisites {
+            self.sim.houses.request_house_tech_tree_recheck(owner);
+        }
+        Ok(vera20k_wasm_ext::Status::Ok)
+    }
+}
+
+impl ExtModules {
+    /// Each house a module's `InstantProduction` holds for, by house array
+    /// index, with its factory-kind bits.
+    pub(crate) fn instant_production(&self) -> impl Iterator<Item = (usize, u8)> + '_ {
+        self.held
+            .houses
+            .iter()
+            .filter(|(_, c)| c.instant_production != 0)
+            .map(|(&house, c)| (house as usize, c.instant_production))
     }
 }
 

@@ -168,6 +168,7 @@ impl PaidHead {
                 &mut sim.production,
                 &sim.session,
                 &sim.debug_tools,
+                &sim.ext_modules,
                 &mut sim.houses,
             );
         }
@@ -298,6 +299,7 @@ impl PaidHead {
                 &mut sim.production,
                 &sim.session,
                 &sim.debug_tools,
+                &sim.ext_modules,
                 &mut sim.houses,
             ),
             "begin_online_barracks_sale" => assert!(production::sell_back(

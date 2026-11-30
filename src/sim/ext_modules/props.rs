@@ -462,6 +462,36 @@ impl Reader<'_> {
         })
     }
 
+    /// `ProductionQueued` (appendix 7.7, 0.3.0) of TechnoType `id` for the
+    /// viewpoint house: the copies of it its factory of that kind
+    /// (`FactoryRegistry::owner_view`) holds, the one in production
+    /// included; 0 without a factory. A direct `get` has no viewpoint and
+    /// answers `Unsupported`.
+    pub(super) fn production_queued(&self, id: u32, view: View) -> Result<(i64, Status), Invalid> {
+        let object = i32::try_from(id)
+            .ok()
+            .and_then(|id| techno_type(self.rules, id))
+            .ok_or_else(|| Invalid(format!("no TechnoType {id}")))?;
+        let house = match self.viewpoint(view) {
+            Ok(house) => house,
+            Err(status) => return Ok((0, status)),
+        };
+        let category = crate::sim::production::category_for_object(object);
+        let (Some(type_id), Some(factory)) = (
+            self.sim.interner.get(&object.id),
+            self.sim.production.factories().owner_view(house, category),
+        ) else {
+            return Ok((0, Status::Ok));
+        };
+        let active = factory.object.is_some_and(|held| held.type_id == type_id);
+        let queued = factory
+            .queue
+            .iter()
+            .filter(|e| e.type_id == type_id)
+            .count();
+        Ok((i64::from(active) + queued as i64, Status::Ok))
+    }
+
     /// `find` over types (scope 3), by type ID: a wildcard type
     /// (`0xFFFFFFFF`) lists every type of its name kind, a specific one only
     /// itself. TechnoTypes, Weapons and Warheads, the kinds with type

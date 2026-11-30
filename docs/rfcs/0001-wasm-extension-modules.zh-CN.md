@@ -4,7 +4,7 @@
 
 | | |
 | --- | --- |
-| RFC 版本 | 0.2.0 |
+| RFC 版本 | 0.3.0 |
 | 状态 | 预览：已实现，未冻结 |
 | 创建日期 | 2026-11-16 |
 | 涉及的 API | `vera:sim@1.0`、`vera:client@1.0`（预览） |
@@ -534,7 +534,7 @@ MapUI=overlay        ; overlay、full 或 no
 
 **派生属性和视点属性。** 有些属性是引擎算出来的：`HealthPercent`、`NearbyEnemyCount`、`TargetInRange`。还有少数属性取决于一个视点所属方（`Relation`、`Revealed`、`Buildable`、`Placeable`）：在筛选子句中，视点是触发器的所属方；在 `find` 中，视点是搜索的 `viewpoint` 字段；在客户端中，视点是本玩家。直接 `get` 它们时没有视点，返回 `Unsupported`。`Placeable` 还需要一个类型，所以只在 `find`（包括 `client_find`）中用查询的 `type` 求值，其他地方返回 `Unsupported`。
 
-**修饰器。** `modify(ref, prop, op, value, frames, source, group)` 在一个对象或所属方的可修饰属性上加一个修饰器，返回修饰器的句柄；`unmodify(modifier)` 提前移除它。SDK 用 `Modifier.add`、`Modifier.multiply`、`Modifier.override` 分别表示加、乘和覆盖，例如 `Modifier.multiply(unit, Prop.SpeedMultiplier, fixed(0.5), 150)`。三个入口都只调用一次 `modify`；可选的来源和组直接编码为整数，省略时均为 0。0.1.0 中修饰器只作用于对象：目标是所属方，或是引擎尚未接线的可修饰属性时，返回 `Unsupported`。
+**修饰器。** `modify(ref, prop, op, value, frames, source, group)` 在一个对象或所属方的可修饰属性上加一个修饰器，返回修饰器的句柄；`unmodify(modifier)` 提前移除它。SDK 用 `Modifier.add`、`Modifier.multiply`、`Modifier.override` 分别表示加、乘和覆盖，例如 `Modifier.multiply(unit, Prop.SpeedMultiplier, fixed(0.5), 150)`。三个入口都只调用一次 `modify`；可选的来源和组直接编码为整数，省略时均为 0。所属方的属性由所属方承担，0.3.0 起有 `BuildTimeMultiplier`（该所属方的建造时间），其余由对象承担。把所属方属性加在对象上，或把对象属性加在所属方上，返回 `Refused`；引擎尚未接线的可修饰属性返回 `Unsupported`。
 
 - 运算为加（`add`）、乘（`multiply`，定点数）和覆盖（`override`）。`frames` 为持续帧数，负数表示无限；`source` 是来源对象（用于击杀归属和来源规则），可为 0；`group` 是互斥组，0 表示不分组。
 - 叠加、互斥组和到期都由引擎持有，存档并计入哈希。
@@ -599,7 +599,7 @@ AI 操作统一经过现有 AI owner。模块也可以用 `order` 像玩家一�
 - mod 和地图的链式规则见第 2 节，不重入和额度见第 5 节。
 - 侧边栏和 AI 这类本地或频繁的读者读取缓存的结果：例如 `ProductionAllowed` 每帧对每个所属方和每个绑定类型决定一次，侧边栏显示这个结果。
 - 0.1.0 中带决定处理函数的触发器没有即时动作（`trigger_create` 返回 `Unsupported`）：在决定点执行原版或原子动作，会在正被决定的计算之中改变世界。可改用同一事件上的投递触发器，或在模块内存里记下请求、在 `on_frame` 中处理。
-- 0.1.0 在模块阶段开头询问 `ProductionAllowed`：每个未战败的所属方（含 Neutral 和 Special）乘以每个绑定了决定者的类型。回答 1 不能解除引擎自己的拒绝（前提条件、科技等级、建造上限）。没有 `Command` 编号或没有执行者的指令，以及原生 AI 下达的任务，都不询问 `CommandAllowed`。
+- 0.1.0 在模块阶段开头询问 `ProductionAllowed`：每个未战败的所属方（含 Neutral 和 Special）乘以每个绑定了决定者的类型。回答 1 不能解除引擎自己的拒绝（前提条件、科技等级、建造上限）。0.3.0 起回答 2 表示放行：跳过科技等级、国家和前提条件检查，房间禁用、`AllowType` 禁止和建造上限仍然有效；`native` 是不含上一步回答的引擎答案。绑定到所有类型的决定者每帧要做“所属方数 × 类型数”次决定；要给整个所属方解除这些检查，用它的 `IgnorePrerequisites` 属性（第 15 节）。没有 `Command` 编号或没有执行者的指令，以及原生 AI 下达的任务，都不询问 `CommandAllowed`。
 
 版本 1 冻结三个可决定事件：`TakeDamage`（结算后的最终伤害）、`ProductionQueued`（是否入队）、`Defeat`（否决引擎的判负）。拒绝电脑所属方的 `ProductionQueued` 时，引擎清除它对该类生产的选择，让它重选。
 
@@ -792,11 +792,12 @@ Trigger.on(Event.TakeDamage).bind(Rules.technoType("E1")).enqueue(giPanic).done(
 | 时机 | 能改什么 | 方式 |
 | --- | --- | --- |
 | `on_rules` | 任意规则键；新增类型（AI 定义除外，第 6d 节） | `rules_set(section, key, value)`：值是 INI 文本，走原生 INI 读取器、钳制和读后处理；计入大厅哈希 |
-| 对局中，按类型 | 版本 1 中没有 | `rules_set` 和类型引用、全局规则引用上的 `set` 返回 `Refused`；按对象的变化用属性、动作和修饰器 |
+| 对局中，按类型 | 0.3.0 起为白名单中的键：`[General] BuildSpeed=` 和 TechnoType 的 `BuildTimeMultiplier=` | `rules_set` 写 INI 文本，用原生读取器解析；其他键，以及类型引用、全局规则引用上的 `set`，返回 `Refused`；类型节名不是 TechnoType 时返回 `NotFound`；按对象的变化用属性、动作和修饰器 |
 | 对局中，按对象 | 生命值、所属方、任务、等级、弹药、变量；倍率等可修饰属性 | 通过现有的单对象 owner：`set`、`modify`、动作（第 6c 节） |
 
 - `rules_get(section, key, out, cap)` 读出原始字符串，除初始化函数外都可用。常用的键还是类型引用和全局规则引用上的带类型属性（附录 [7.7](0001-wasm-extension-modules-api.zh-CN.md#77-类型与规则)），读到的就是引擎实际使用的解析后的值；引擎从不读取的键，只能通过 `rules_get` 从合并后的文本中读出。在 `on_rules` 中，`get` 读到的是本层之前处理过的值，本次调用写入的值要等这一层处理完才读得到；对类型引用 `set` 等于用值的 INI 文本调用 `rules_set`（0.1.0 未实现：这样的 `set` 返回 `Unsupported`）。
-- 以后的次版本可以逐键开放对局中的修改。每个键必须先列出全部读者，写明已有对象、在飞抛射体、进行中的生产和计时器如何变化，以及要失效的缓存；值进入由模拟持有、存档、计入哈希和回放的覆盖层，所有读者只在帧边界看到新值。
+- 次版本逐键开放对局中的修改。每个键必须先列出全部读者，写明已有对象、在飞抛射体、进行中的生产和计时器如何变化，以及要失效的缓存；值进入由模拟持有、存档、计入哈希和回放的覆盖层。
+- 0.3.0 开放的是 `Time_To_Build` 在每次开始生产和速率重算时读取的生产键。写入在模块阶段立即生效：每个所属方正在进行的生产都换成新速率，和电力变化后一样，正在走的一步保留它的计时器；开始生产前侧边栏的预估时钟也读同一个值。写回规则载入时的值，就从覆盖层中去掉这个键。武器 `Damage` 等战斗键有一百多个读者，仍然只读。
 - 对局中不能新增类型。
 - 启用 Ares 或 Phobos 时，模块能在规则中看到它们的键，可在 `on_rules` 中修改，对局中同样只读。
 
@@ -897,7 +898,8 @@ INI 的节点种类、布局键和可写属性见[客户端节点表](0001-wasm-
 **通信。** 模拟到客户端不经过网络：客户端读取它能看到的状态和变量，模拟用 `send_notify` 发出通知。客户端到模拟只有命令流：
 
 - `client_send_message(ptr, len)`：消息进入命令流，在命令延迟之后的同一帧，在每台机器上到达同一来源的模拟模块的 `on_message`。
-- `client_send_order(ptr, len)`：标准玩家指令。客户端模块可以用它替本玩家操作（第 6i 节），条件是全局属性 `AutomationAllowed`（房间开关“允许自动操作”）为 1，否则返回 `Refused`；频率上限见第 15.4 节。
+- `client_send_order(ptr, len)`：标准玩家指令。0.3.0 起，模块处理一批客户端事件时，批中每个玩家输入可以作为玩家本人的输入发出一条指令，和点击原生侧边栏一样：点击它自己的节点的 `Click`、它捕获地图点击（`CaptureMapClick`）时的 `MapClick`，以及它的 `Hotkey` 事件中每个不同的按键各一条；这些指令不需要 `AutomationAllowed`，也不计入自动操作的频率上限。其余指令属于替本玩家操作（第 6i 节），条件是全局属性 `AutomationAllowed`（房间开关“允许自动操作”）为 1，否则返回 `Refused`；频率上限见第 15.4 节。
+- 本地动作 `BeginPlacement`（0.3.0）让本玩家已造好的某种建筑进入游戏自己的放置模式，和点击它的图标一样：光标、地基预览、放置检查和 `PlaceReadyBuilding` 指令都是游戏自己的。客户端事件 `PlacementEnded` 报告放置何时结束（已放下或已取消）。加上对类型的 `client_find`（`Buildable`、`ProductionQueued`）、所属方的 `Factory.<Kind>.*` 属性和上面的输入指令，模块可以做自己的侧边栏。
 - 两者都不可信：模拟必须校验内容，发送者由引擎填写，模块无法伪造。大小和频率有上限（第 15.4 节），回放记录它们。
 
 一个完整的来回：玩家点击按钮，界面发出消息，模拟校验后写入一个所属方变量，界面读这个变量来更新按钮：
@@ -1017,6 +1019,8 @@ onMessage((sender: House, data: Uint8Array): void => {
 
 10. **引擎代模块做的工作也有上限。** 轮询先判断是否到期再取持有者，类型绑定的持有者不靠每帧扫描全部对象得到；搜索使用所属方、类型和区域索引；队列、绑定和修饰器的增删不随总项数平方增长。这些工作要么计入所属模块的额度，要么有与对象总数无关的每帧上限，并显示在开销叠加层中。
 
+11. **用开关代替每帧决定（0.3.0）。** 所属方生产控制由引擎在自己的循环里读取，从不询问模块：`IgnorePrerequisites` 和 `ProductionAllowed` 放行在 CanBuild 中各是一次标志检查；`BuildTimeMultiplier` 和对局中的生产键在计算 `Time_To_Build` 处读取（开始生产和速率重算），变化时对该所属方重跑一次速率重算；`InstantProduction` 只在工厂扫描之后遍历持有它的所属方的工厂。没有这些时，每次读取是一次空表检查。绑定到很多类型的 `ProductionAllowed` 决定者则每帧每个所属方、每个类型调用一次 `on_decide`，所以给整个所属方解除检查用属性，不用决定。
+
 #### 15.2 引擎对模块的硬上限
 
 下面是提议的默认值，取值见第 15.4 节，实测确认后（待定问题 7）按 API 主版本固定（第 12 节）。
@@ -1134,6 +1138,7 @@ SDK 与模板按对象或所属方错开周期任务。读多个对象或属性�
 
 ## 修订记录
 
+- **0.3.0**（2026-11-30）：所属方生产控制。所属方可以加修饰器：`BuildTimeMultiplier`（231）缩放它的建造时间。新所属方属性 `IgnorePrerequisites`（232）为该所属方解除科技等级、国家和前提条件检查，`InstantProduction`（233）是立即完成生产的工厂种类掩码。`ProductionAllowed` 回答 2 为一个类型放行这些检查。TechnoType 新视点属性 `ProductionQueued`（234）。对局中 `rules_set` 可写 `[General] BuildSpeed=` 和 `BuildTimeMultiplier=`。客户端模块每个输入事件可以不经 `AutomationAllowed` 发出一条指令。新本地动作 `BeginPlacement`（9）和客户端事件 `PlacementEnded`（8）。开发者训练器的瞬间建造和科技全开走同一条完成生产和 CanBuild 路径；这部分共用代码在每个构建中都有，训练器本身仍是 `debug-tools` 工具。
 - **0.2.0**（2026-11-27）：战场视觉。可修饰属性 `TintColor`（覆盖 `0xRRGGBB`）和 `TintIntensity`（相加）成为 preview，和 Phobos 染色一起给对象染色，所有观看者一样。`AttachAnim` 支持帧数（负数：直到新动作 `DetachAnim`，1046）。写 `DoorOpen` 可以让战车工厂或大门的门一直画成开或关，门本身照常运行。新增对象属性 `ImageOverride`（230，preview），把单个对象画成同类别的另一个 TechnoType，建筑除外。客户端节点 `Decoration`（8）和 `MapMarker`（9）成为 preview；标记支持 `Items`（线经过的格子）、`Width`（地面圆）和 `Hold`（战场、雷达或两者）；`Palette` 和 `Anim` 仍为 `later`。新增客户端导入 `client_status`（21），以及 `veraui.ini` 和地图里的 `[VeraStatus]` 段，用来注册战场状态模板（[状态模板](../wasm-modules/status-templates.md)）；其 `HideNative=` 可以为 mod 和 `MapUI=full` 的地图隐藏原版的血条、点、标记和编组数字。
 - **0.1.0**（2026-11-26）：第 1 阶段、控制点和第 2 阶段都已合入，本文据此与引擎对齐：两者不一致之处改为以代码为准，尚未实现的设计保留并标为“0.1.0 未实现”。新的事件和动作种类从 1000 起编号（草案的 100000 + n 即 1000 + n，地图动作 `Module` 为 1036）；类型绑定键为 `Wasm.Tags`；附录列出属性 ID、客户端事件、动作和节点种类的编号，以及所属方和超级武器引用的实际编码；第 15.4 节给出引擎实际执行的上限（其中每个模块 256 个触发器、每帧 1,024 条记录、每帧 256 次连锁触发、8,192 个加权栈槽、每个模块 8 MiB）。标为未实现的有：`[VeraVars]`、地图动作 1036、批量内存的限制、`TargetArmor`、若干加载时形状上限、修饰器层数上限、拒绝缺少 `VeraMinVersion` 的模块地图、`ui.wasm` 的 `asset` 命令，以及大厅的 `Api=` 检查和第 6i 节的选项。待定问题 1（浏览器自己的 WebAssembly 引擎）和 5（编号）已定。Rust 示例改用实际的 SDK，并注明 TypeScript SDK 正在实现中。
 - **0.0.22**（2026-11-25）：新增单位控制点事件（附录 4.3、4.5）：只可决定的 `FireAllowed`、`Retaliate`、`DestinationSet`、`CrushAllowed`、`HarvestCell`、`DeployAllowed`（preview），投递的 `Deployed`、`Promoted`、`ExperienceGained`、`Cloaked`、`Decloaked`（v1）和 `MissionChanged`（later），从 100044 起编号。`TargetChanged`、`Detonated`、`Crushed`、`SpiedBy`、`ThievedBy` 升为 v1。`Birth` 覆盖部署、幸存者和乘员，进驻的乘客事件覆盖离开，`FatalDamage` 覆盖没有伤害提交的死亡。`SpeedMultiplier` 也作用于飞行、喷气背包和火箭的移动。

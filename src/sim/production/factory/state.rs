@@ -19,6 +19,9 @@ pub struct ProductionState {
     /// factory retains its active product and ordered queue; the global
     /// factory update charges the owning House before the House update.
     factories: FactoryRegistry,
+    /// Rules a Wasm module changed during the match (`live_rules`).
+    #[serde(default)]
+    live_rules: crate::sim::production::LiveProductionRules,
 }
 
 impl ProductionState {
@@ -29,6 +32,16 @@ impl ProductionState {
 
     pub fn factories(&self) -> &FactoryRegistry {
         &self.factories
+    }
+
+    /// The production rules in force over the reader output.
+    pub fn live_rules(&self) -> &crate::sim::production::LiveProductionRules {
+        &self.live_rules
+    }
+
+    /// The live rules' one writer: the Wasm module host's `rules_set`.
+    pub(crate) fn live_rules_mut(&mut self) -> &mut crate::sim::production::LiveProductionRules {
+        &mut self.live_rules
     }
 
     pub(in crate::sim::production) fn edit_factories(&mut self) -> FactoryEdit<'_> {
@@ -141,6 +154,7 @@ impl Default for ProductionState {
             primary_factories: BTreeSet::new(),
             next_enqueue_order: 1,
             factories: FactoryRegistry::default(),
+            live_rules: Default::default(),
         }
     }
 }

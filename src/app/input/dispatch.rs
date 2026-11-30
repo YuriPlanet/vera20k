@@ -81,7 +81,8 @@ pub(crate) use dev_tools::{
 };
 use hotkey_dispatch::{centre_placement_on_factory, open_pause_menu, press_super_weapon};
 pub(crate) use hotkey_dispatch::{
-    dispatch_command_bar, handle_hotkey_pressed, handle_type_select_key_edge, run_window_command,
+    dispatch_command_bar, handle_hotkey_pressed, handle_type_select_key_edge,
+    place_ready_building_for_tab, run_window_command,
 };
 pub(crate) use selection::{
     CommittedSelection, KeyModifiers, is_alt_held, is_ctrl_held, is_shift_held,

@@ -339,6 +339,7 @@ fn retail_builds_step_at_the_native_frames() {
             &sim.interner,
             &sim.houses,
             &sim.power_states,
+            sim.production.live_rules(),
             &rules,
             owner,
             obj,

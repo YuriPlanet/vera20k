@@ -17,6 +17,7 @@ mod can_build;
 mod factory;
 mod factory_ai;
 mod factory_lifecycle;
+mod live_rules;
 mod production_placement;
 mod production_queue;
 mod production_refinery;
@@ -29,6 +30,7 @@ mod production_types;
 mod wall_placement;
 
 // Re-export everything so external code can still use `production::X`.
+pub(crate) use self::factory::ALL_FACTORY_KINDS;
 pub use self::factory::{
     CancelOutcome, Factory, FactoryHolder, FactoryRegistry, FactoryView, PRODUCTION_STEPS,
     PendingObject, ProductionState, STEP_RATE_MAX, STEP_RATE_MIN, StepOutcome, TimeToBuildInputs,
@@ -40,6 +42,7 @@ pub use self::factory_lifecycle::{
     ProductionCancellation, cancel_production_for_owner, enqueue_by_type,
 };
 pub(crate) use self::factory_lifecycle::{suspend_production, validate_restored_factory_state};
+pub use self::live_rules::{LiveProductionRules, LiveWrite};
 pub(crate) use self::production_placement::cycle_active_producer_for_owner_category;
 pub(crate) use self::production_placement::place_production_with_overlays;
 pub use self::production_placement::{

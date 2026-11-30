@@ -410,7 +410,12 @@ fn rot_modifier(scene: &mut HeadlessScenario, target: u64, factor: i64) -> u64 {
     };
     sim.ext_modules
         .modifiers
-        .insert(&mut sim.substrate.entities, handle, modifier)
+        .insert(
+            &mut sim.substrate.entities,
+            &mut sim.houses,
+            handle,
+            modifier,
+        )
         .expect("the modifier fits");
     handle
 }
@@ -449,7 +454,7 @@ fn a_rot_multiplier_scales_the_body_rate() {
     for handle in [half, quadruple] {
         sim.ext_modules
             .modifiers
-            .remove(&mut sim.substrate.entities, handle)
+            .remove(&mut sim.substrate.entities, &mut sim.houses, handle)
             .expect("the modifier is held");
     }
     assert_eq!(body_rate(&scene, tank), native);

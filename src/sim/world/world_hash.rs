@@ -1226,6 +1226,12 @@ fn hash_production(
     production.hash_primary_factories(hasher);
     production.next_enqueue_order().hash(hasher);
     hash_factory_registry(production, hasher); // P5b: the authoritative factory registry
+    // A Wasm module's in-match production rules (RFC 0001 0.3.0); none in
+    // stock play, which keeps its hash.
+    if !production.live_rules().is_empty() {
+        b"live-production-rules-v1".hash(hasher);
+        production.live_rules().hash(hasher);
+    }
 
     // Live ore/gem identity and quantity are folded by `hash_overlay_grid`.
     ore_growth_config.hash_enabled(hasher);

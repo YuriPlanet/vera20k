@@ -699,7 +699,12 @@ fn tint_modifiers_compose_into_the_module_tint() {
         };
         sim.ext_modules
             .modifiers
-            .insert(&mut sim.substrate.entities, handle, modifier)
+            .insert(
+                &mut sim.substrate.entities,
+                &mut sim.houses,
+                handle,
+                modifier,
+            )
             .expect("the modifier fits");
     }
     let entity = sim.entities().get(target).expect("GI");
@@ -811,7 +816,12 @@ fn an_immunity_override_nullifies_a_radiation_hit() {
             };
             sim.ext_modules
                 .modifiers
-                .insert(&mut sim.substrate.entities, handle, modifier)
+                .insert(
+                    &mut sim.substrate.entities,
+                    &mut sim.houses,
+                    handle,
+                    modifier,
+                )
                 .expect("the modifier fits");
         }
         let entity = sim.entities().get(target)?;
@@ -904,7 +914,12 @@ fn put_modifier(
     };
     sim.ext_modules
         .modifiers
-        .insert(&mut sim.substrate.entities, handle, modifier)
+        .insert(
+            &mut sim.substrate.entities,
+            &mut sim.houses,
+            handle,
+            modifier,
+        )
         .expect("the modifier fits");
 }
 
