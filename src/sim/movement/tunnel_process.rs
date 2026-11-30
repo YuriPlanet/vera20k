@@ -38,22 +38,45 @@ use super::tunnel_movement::{
     TunnelState,
 };
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
+use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::movement::burrowing::live_cell_allows_burrowing;
 use crate::sim::movement::foot_coordinate::foot_should_be_on_bridge;
+use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::foot_path::estimate_zone_cost_in_query;
+use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::StopFollowUps;
+use crate::sim::world::StructureNavigationCells;
+use crate::sim::world::deselect_over_player_shroud;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::map_size_diamond;
+use crate::sim::world::mover_can_enter;
+use crate::sim::world::reveal_uncached_object_sight;
+use crate::sim::world::world_orders::house_is_human_player;
 
 /// The AnimClass constructor's draw flags the dig anim passes (`0x600`).
 const DIG_ANIM_DRAW_FLAGS: u32 = 0x600;
@@ -115,9 +138,8 @@ impl Simulation {
         coord: DriveCoord,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
     ) {
-        self.foot_set_location_marked(id, coord, rules, registry, effects);
+        self.foot_set_location_marked(id, coord, rules, registry);
     }
 }
 
@@ -156,52 +178,93 @@ fn tunnel_set_speed_fraction(entities: &mut EntityStore, id: u64, full: bool) {
     }
 }
 
-impl Simulation {
-    /// The dig sound and, with `effects.anim`, the dig anim at the owner's
-    /// Location: stock `VocClass::PlayAt([AudioVisual] DigSound=)` and
-    /// `AnimClass([AudioVisual] Dig=, Location, 0, 1, 0x600, 0, 0)`.
-    pub(crate) fn tunnel_dig_effects(&mut self, id: u64, effects: DigEffects, rules: &RuleSet) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let (sound, anim) = tunnel_dig_effect_types(&self.interner, entity, effects, rules);
-        if let Some(sound) = sound {
-            self.sound_events
-                .emit(crate::sim::world::SimSoundEvent::voc_at_location(
-                    rules.sound_name(sound),
-                    entity,
-                    self.resolved_terrain.as_ref(),
-                ));
-        }
-        if !effects.anim {
-            return;
-        }
-        let Some(anim) = anim else {
-            return;
-        };
-        let Some(location) =
-            tunnel_location(&self.substrate.entities, self.resolved_terrain.as_ref(), id)
-        else {
-            return;
-        };
-        let world = crate::sim::anim_class::AnimWorldCoord {
-            x: location.x,
-            y: location.y,
-            z: location.z,
-        };
-        let (rx, ry, sub_x, sub_y, z) = world.to_cell_sub_z();
-        let type_id = self.interner.intern(anim);
-        let descriptor = AnimClassSpawnDescriptor {
-            delay: 0,
-            loop_count: 1,
-            draw_flags: DIG_ANIM_DRAW_FLAGS,
-            z_adjust: 0,
-            reverse: false,
-            ..AnimClassSpawnDescriptor::new(type_id, rx, ry, sub_x, sub_y, z)
-        };
-        if let Err(error) = self.spawn_anim_at_world(rules, descriptor, world) {
-            log::debug!("Tunnel dig anim [{anim}] did not construct: {error}");
-        }
+/// The dig sound and, with `effects.anim`, the dig anim at the owner's
+/// Location: stock `VocClass::PlayAt([AudioVisual] DigSound=)` and
+/// `AnimClass([AudioVisual] Dig=, Location, 0, 1, 0x600, 0, 0)`.
+pub(crate) fn tunnel_dig_effects(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    effects: DigEffects,
+    rules: &RuleSet,
+) {
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    let (sound, anim) = tunnel_dig_effect_types(&*interner, entity, effects, rules);
+    if let Some(sound) = sound {
+        sounds.emit(crate::sim::world::SimSoundEvent::voc_at_location(
+            rules.sound_name(sound),
+            entity,
+            resolved_terrain.as_ref(),
+        ));
+    }
+    if !effects.anim {
+        return;
+    }
+    let Some(anim) = anim else {
+        return;
+    };
+    let Some(location) = tunnel_location(&substrate.entities, resolved_terrain.as_ref(), id) else {
+        return;
+    };
+    let world = crate::sim::anim_class::AnimWorldCoord {
+        x: location.x,
+        y: location.y,
+        z: location.z,
+    };
+    let (rx, ry, sub_x, sub_y, z) = world.to_cell_sub_z();
+    let type_id = interner.intern(anim);
+    let descriptor = AnimClassSpawnDescriptor {
+        delay: 0,
+        loop_count: 1,
+        draw_flags: DIG_ANIM_DRAW_FLAGS,
+        z_adjust: 0,
+        reverse: false,
+        ..AnimClassSpawnDescriptor::new(type_id, rx, ry, sub_x, sub_y, z)
+    };
+    if let Err(error) = spawn_anim_at_world(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        rules,
+        descriptor,
+        world,
+    ) {
+        log::debug!("Tunnel dig anim [{anim}] did not construct: {error}");
     }
 }
 
@@ -229,140 +292,197 @@ pub(super) fn tunnel_dig_effect_types<'r>(
     stock
 }
 
-impl Simulation {
-    /// `ILocomotion::Move_To` (`0x00728AF0`). A refusing owner keeps the
-    /// object as it was: EMP or the death-frame counter (vt+0x37C), a
-    /// parasite's paralysis (vt+0x380), warping out (vt+0x1D4) or in
-    /// (vt+0x1D8). Otherwise Destination takes `to` with its Z raised to the
-    /// ground (UnitType `0x00747EB0`); an owner below the ground that is
-    /// Idle, Digging or DugOut leaves its cell (Mark(UP)) and travels on
-    /// (State 4); an Idle object starts PreDigIn.
-    pub(crate) fn tunnel_move_to(
-        &mut self,
-        id: u64,
-        to: DriveCoord,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let frame = self.session.binary_frame();
-        let Some(actor) = self.substrate.entities.get(id) else {
-            return;
-        };
-        if tunnel_runtime(&self.substrate.entities, id).is_none()
-            || actor.is_under_emp()
-            || actor.parasite.is_paralyzed(frame)
-            || actor.is_warped_out()
-            || actor.is_warping_in()
-        {
-            return;
-        }
-        let ground = tunnel_ground_z(self.resolved_terrain.as_ref(), to);
-        let stored = DriveCoord {
-            z: to.z.max(ground),
-            ..to
-        };
-        let height = tunnel_height(&self.substrate.entities, self.resolved_terrain.as_ref(), id);
-        let runtime = tunnel_runtime_mut(&mut self.substrate.entities, id).expect("checked Tunnel");
-        runtime.set_destination(stored);
-        if to != NULL_COORD
-            && height < 0
-            && matches!(
-                runtime.state(),
-                TunnelState::Idle | TunnelState::Digging | TunnelState::DugOut
-            )
-        {
-            self.foot_mark_remove(id, rules, registry, effects);
-            tunnel_set_state(&mut self.substrate.entities, id, TunnelState::Digging);
-        }
-        let runtime = tunnel_runtime_mut(&mut self.substrate.entities, id).expect("checked Tunnel");
-        if runtime.state() == TunnelState::Idle {
-            runtime.set_state(TunnelState::PreDigIn);
-        }
+/// `ILocomotion::Move_To` (`0x00728AF0`). A refusing owner keeps the
+/// object as it was: EMP or the death-frame counter (vt+0x37C), a
+/// parasite's paralysis (vt+0x380), warping out (vt+0x1D4) or in
+/// (vt+0x1D8). Otherwise Destination takes `to` with its Z raised to the
+/// ground (UnitType `0x00747EB0`); an owner below the ground that is
+/// Idle, Digging or DugOut leaves its cell (Mark(UP)) and travels on
+/// (State 4); an Idle object starts PreDigIn.
+pub(crate) fn tunnel_move_to(
+    playfield_bounds: Option<PlayfieldBounds>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &StructureNavigationCells,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    overlay_grid: &mut Option<OverlayGrid>,
+    binary_frame: u32,
+    id: u64,
+    to: DriveCoord,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) {
+    let frame = binary_frame;
+    let Some(actor) = substrate.entities.get(id) else {
+        return;
+    };
+    if tunnel_runtime(&substrate.entities, id).is_none()
+        || actor.is_under_emp()
+        || actor.parasite.is_paralyzed(frame)
+        || actor.is_warped_out()
+        || actor.is_warping_in()
+    {
+        return;
     }
+    let ground = tunnel_ground_z(resolved_terrain.as_ref(), to);
+    let stored = DriveCoord {
+        z: to.z.max(ground),
+        ..to
+    };
+    let height = tunnel_height(&substrate.entities, resolved_terrain.as_ref(), id);
+    let runtime = tunnel_runtime_mut(&mut substrate.entities, id).expect("checked Tunnel");
+    runtime.set_destination(stored);
+    if to != NULL_COORD
+        && height < 0
+        && matches!(
+            runtime.state(),
+            TunnelState::Idle | TunnelState::Digging | TunnelState::DugOut
+        )
+    {
+        foot_mark_remove(
+            playfield_bounds,
+            substrate,
+            interner,
+            lifecycle_test_events,
+            zone_grid_slot,
+            path_grid_slot,
+            structure_navigation_cells,
+            resolved_terrain,
+            overlay_grid,
+            id,
+            rules,
+            registry,
+        );
+        tunnel_set_state(&mut substrate.entities, id, TunnelState::Digging);
+    }
+    let runtime = tunnel_runtime_mut(&mut substrate.entities, id).expect("checked Tunnel");
+    if runtime.state() == TunnelState::Idle {
+        runtime.set_state(TunnelState::PreDigIn);
+    }
+}
 
-    /// `ILocomotion::Stop_Moving` (`0x00728C00`): the State table
-    /// ([`TunnelRuntime::stop_moving`]), and for an owner travelling below
-    /// the cells farther than a cell diagonal from Destination, a new
-    /// Destination at the centre of a passable cell near it, at Z 0. With no
-    /// such cell the owner takes its own Health as C4Warhead damage and
-    /// Destination is nulled.
-    pub(crate) fn tunnel_stop_moving(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
+/// `ILocomotion::Stop_Moving` (`0x00728C00`): [`tunnel_stop_retarget`],
+/// and with no cell the owner takes its own Health as C4Warhead damage
+/// and Destination is nulled, which it leaves for the world
+/// ([`StopFollowUp::SelfDestruct`](crate::sim::world::StopFollowUp::SelfDestruct)).
+pub(crate) fn tunnel_stop_moving(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &mut EntityStore,
+    stop_follow_ups: &mut StopFollowUps,
+    terrain_objects: &TerrainObjectStore,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    id: u64,
+) {
+    if tunnel_stop_retarget(
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        &mut *entities,
+        terrain_objects,
+        zone_grid,
+        path_grid,
+        terrain,
+        overlays,
+        binary_frame,
+        id,
     ) {
-        let Some(runtime) = tunnel_runtime_mut(&mut self.substrate.entities, id) else {
-            return;
-        };
-        if !runtime.stop_moving() {
-            return;
-        }
-        let destination = runtime.raw_destination();
-        let Some(location) =
-            tunnel_location(&self.substrate.entities, self.resolved_terrain.as_ref(), id)
-        else {
-            return;
-        };
-        if !tunnel_movement::beyond_cell_diagonal(location, destination) {
-            return;
-        }
-        // 0x00728C94..0x00728D5A: Track, MovementZone Normal, then any zone.
-        let cell = tunnel_owner_cell(&self.substrate.entities, self.resolved_terrain.as_ref(), id);
-        let found = tunnel_nearby_cell(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
-            &self.terrain_objects,
-            self.zone_grid.as_ref(),
-            self.path_grid.as_deref(),
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
-            self.session.binary_frame(),
+        stop_follow_ups.push(crate::sim::world::StopFollowUp::SelfDestruct {
+            id,
+            then: crate::sim::world::SelfDestructTail::TunnelDestination,
+        });
+    }
+}
+
+/// [`tunnel_stop_moving`]'s State table
+/// ([`TunnelRuntime::stop_moving`]), and for an owner travelling below the
+/// cells farther than a cell diagonal from Destination, a new Destination at
+/// the centre of a passable cell near it, at Z 0. Answers true when there is
+/// no such cell.
+fn tunnel_stop_retarget(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &mut EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
+    id: u64,
+) -> bool {
+    let Some(runtime) = tunnel_runtime_mut(&mut *entities, id) else {
+        return false;
+    };
+    if !runtime.stop_moving() {
+        return false;
+    }
+    let destination = runtime.raw_destination();
+    let Some(location) = tunnel_location(&*entities, terrain, id) else {
+        return false;
+    };
+    if !tunnel_movement::beyond_cell_diagonal(location, destination) {
+        return false;
+    }
+    // 0x00728C94..0x00728D5A: Track, MovementZone Normal, then any zone.
+    let cell = tunnel_owner_cell(&*entities, terrain, id);
+    let found = tunnel_nearby_cell(
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        &*entities,
+        terrain_objects,
+        zone_grid,
+        path_grid,
+        terrain,
+        overlays,
+        binary_frame,
+        cell,
+        crate::rules::locomotor_type::MovementZone::Normal,
+        true,
+    )
+    .or_else(|| {
+        tunnel_nearby_cell(
+            playfield_bounds,
+            playfield_size_height,
+            occupancy,
+            raw_occupation,
+            &*entities,
+            terrain_objects,
+            zone_grid,
+            path_grid,
+            terrain,
+            overlays,
+            binary_frame,
             cell,
             crate::rules::locomotor_type::MovementZone::Normal,
-            true,
+            false,
         )
-        .or_else(|| {
-            tunnel_nearby_cell(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                &self.substrate.occupancy,
-                &self.substrate.raw_cell_occupation,
-                &self.substrate.entities,
-                &self.terrain_objects,
-                self.zone_grid.as_ref(),
-                self.path_grid.as_deref(),
-                self.resolved_terrain.as_ref(),
-                self.overlay_grid.as_ref(),
-                self.session.binary_frame(),
-                cell,
-                crate::rules::locomotor_type::MovementZone::Normal,
-                false,
-            )
+    });
+    let Some((x, y)) = found else {
+        return true;
+    };
+    if let Some(runtime) = tunnel_runtime_mut(&mut *entities, id) {
+        runtime.set_destination(DriveCoord {
+            x: i32::from(x) * 256 + 128,
+            y: i32::from(y) * 256 + 128,
+            z: 0,
         });
-        match found {
-            Some((x, y)) => {
-                if let Some(runtime) = tunnel_runtime_mut(&mut self.substrate.entities, id) {
-                    runtime.set_destination(DriveCoord {
-                        x: i32::from(x) * 256 + 128,
-                        y: i32::from(y) * 256 + 128,
-                        z: 0,
-                    });
-                }
-            }
-            None => {
-                self.receive_own_health_c4(id, rules, registry, effects);
-                if let Some(runtime) = tunnel_runtime_mut(&mut self.substrate.entities, id) {
-                    runtime.set_destination(NULL_COORD);
-                }
-            }
-        }
     }
+    false
 }
 
 /// `ObjectClass::Get_Cell_Packed` (vt+0x1B8): the Location's cell.
@@ -469,7 +589,29 @@ impl Simulation {
                 if height < 0 {
                     tunnel_set_state(&mut self.substrate.entities, id, TunnelState::DugIn);
                 } else {
-                    self.tunnel_pre_dig_in(id, rules);
+                    tunnel_pre_dig_in(
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &mut self.terrain_objects,
+                        &self.ore_growth_config,
+                        &mut self.ore_growth_state,
+                        &self.session,
+                        &mut self.scenario_rng,
+                        &mut self.native_unique_ids,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &mut self.projectiles,
+                        &mut self.waves,
+                        &mut self.resolved_terrain,
+                        &self.shared_cell_dummy,
+                        &mut self.overlay_grid,
+                        &mut self.smudge_grid,
+                        &mut self.dirty_cells,
+                        &mut self.alpha_shapes,
+                        id,
+                        rules,
+                    );
                 }
             }
             TunnelState::DiggingIn => {
@@ -481,12 +623,35 @@ impl Simulation {
                     // 0x00728ECC..0x00728F80.
                     tunnel_set_speed_fraction(&mut self.substrate.entities, id, true);
                     tunnel_set_state(&mut self.substrate.entities, id, TunnelState::DugIn);
-                    self.tunnel_dig_effects(id, DigEffects::DIG_IN, rules);
+                    tunnel_dig_effects(
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &mut self.terrain_objects,
+                        &self.ore_growth_config,
+                        &mut self.ore_growth_state,
+                        &self.session,
+                        &mut self.scenario_rng,
+                        &mut self.native_unique_ids,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &mut self.projectiles,
+                        &mut self.waves,
+                        &mut self.resolved_terrain,
+                        &self.shared_cell_dummy,
+                        &mut self.overlay_grid,
+                        &mut self.smudge_grid,
+                        &mut self.dirty_cells,
+                        &mut self.alpha_shapes,
+                        id,
+                        DigEffects::DIG_IN,
+                        rules,
+                    );
                     let context = UninitContext::new(rules).with_effects(effects);
                     self.detach_all(id, false, context);
                 }
             }
-            TunnelState::DugIn => self.tunnel_dug_in(id, coord_z, rules, registry, effects),
+            TunnelState::DugIn => self.tunnel_dug_in(id, coord_z, rules, registry),
             TunnelState::Digging => self.tunnel_digging(id, rules, registry, effects),
             TunnelState::PreDigOut => self.tunnel_pre_dig_out(id, rules, registry, effects),
             TunnelState::DiggingOut => {
@@ -512,7 +677,22 @@ impl Simulation {
                             && !entity.is_falling_down()
                     });
                     if on_map {
-                        self.tunnel_stop_moving(id, rules, registry, effects);
+                        tunnel_stop_moving(
+                            self.playfield_bounds(),
+                            self.playfield_size_height(),
+                            &self.substrate.occupancy,
+                            &self.substrate.raw_cell_occupation,
+                            &mut self.substrate.entities,
+                            &mut self.substrate.stop_follow_ups,
+                            &self.terrain_objects,
+                            self.zone_grid.as_ref(),
+                            self.path_grid.as_deref(),
+                            self.resolved_terrain.as_ref(),
+                            self.overlay_grid.as_ref(),
+                            self.session.binary_frame(),
+                            id,
+                        );
+                        self.apply_stop_follow_ups(rules, effects);
                         tunnel_end_move(&mut self.substrate.entities, id);
                     }
                 }
@@ -526,7 +706,15 @@ impl Simulation {
             }
         }
         // 0x007290F6..0x0072918F, the owner test `0x0050B6F0`.
-        self.deselect_over_player_shroud(id, Self::house_is_human_player);
+        deselect_over_player_shroud(
+            &mut self.substrate.entities,
+            &self.session,
+            &self.fog,
+            &mut self.lifecycle_outputs,
+            self.resolved_terrain.as_ref(),
+            id,
+            |_, session, _, _, _, owner| house_is_human_player(session, &self.houses, owner),
+        );
         tunnel_damage_smoke(
             &mut self.substrate,
             &self.interner,
@@ -572,50 +760,93 @@ fn tunnel_damage_smoke(
     }
 }
 
-impl Simulation {
-    /// ProcessPreDigIn (`0x007291F0`): while the owner's body is not
-    /// turning, face Destination (Do_Turn, `0x0072A0E0`), then start the
-    /// dig-in timer of `64 / ROT / TunnelSpeed` frames, enter DiggingIn and
-    /// play the dig-in effects.
-    fn tunnel_pre_dig_in(&mut self, id: u64, rules: &RuleSet) {
-        let frame = self.session.binary_frame();
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        if entity.body_facing.is_rotating(frame) {
-            return;
-        }
-        let destination = tunnel_runtime(&self.substrate.entities, id)
-            .map_or(NULL_COORD, TunnelRuntime::raw_destination);
-        // Ares 3.0 TunnelLocomotionClass_Turning (Ares.dll 1005D500, hook
-        // 0x0072920C): a null Destination ends the dig (State 7) instead of
-        // turning toward the map origin.
-        if rules.ares_form() && destination == NULL_COORD {
-            tunnel_set_state(&mut self.substrate.entities, id, TunnelState::DugOut);
-            return;
-        }
-        let Some(location) =
-            tunnel_location(&self.substrate.entities, self.resolved_terrain.as_ref(), id)
-        else {
-            return;
-        };
-        let facing = tunnel_movement::facing_toward(location, destination);
-        let entity = self.substrate.entities.get_mut(id).expect("same owner");
-        if facing != entity.body_facing.current(frame) {
-            super::drive_do_turn(entity, facing, frame);
-            return;
-        }
-        let frames = tunnel_movement::dig_in_frames(
-            tunnel_rot(&self.substrate.entities, &self.interner, id, rules),
-            rules.general.tunnel_speed,
-        );
-        if let Some(runtime) = tunnel_runtime_mut(&mut self.substrate.entities, id) {
-            runtime.set_state(TunnelState::DiggingIn);
-            runtime.start_dig_timer(frame, frames);
-        }
-        self.tunnel_dig_effects(id, DigEffects::DIG_IN, rules);
+/// ProcessPreDigIn (`0x007291F0`): while the owner's body is not
+/// turning, face Destination (Do_Turn, `0x0072A0E0`), then start the
+/// dig-in timer of `64 / ROT / TunnelSpeed` frames, enter DiggingIn and
+/// play the dig-in effects.
+fn tunnel_pre_dig_in(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let frame = session.binary_frame();
+    let Some(entity) = substrate.entities.get(id) else {
+        return;
+    };
+    if entity.body_facing.is_rotating(frame) {
+        return;
     }
+    let destination =
+        tunnel_runtime(&substrate.entities, id).map_or(NULL_COORD, TunnelRuntime::raw_destination);
+    // Ares 3.0 TunnelLocomotionClass_Turning (Ares.dll 1005D500, hook
+    // 0x0072920C): a null Destination ends the dig (State 7) instead of
+    // turning toward the map origin.
+    if rules.ares_form() && destination == NULL_COORD {
+        tunnel_set_state(&mut substrate.entities, id, TunnelState::DugOut);
+        return;
+    }
+    let Some(location) = tunnel_location(&substrate.entities, resolved_terrain.as_ref(), id) else {
+        return;
+    };
+    let facing = tunnel_movement::facing_toward(location, destination);
+    let entity = substrate.entities.get_mut(id).expect("same owner");
+    if facing != entity.body_facing.current(frame) {
+        super::drive_do_turn(entity, facing, frame);
+        return;
+    }
+    let frames = tunnel_movement::dig_in_frames(
+        tunnel_rot(&substrate.entities, &*interner, id, rules),
+        rules.general.tunnel_speed,
+    );
+    if let Some(runtime) = tunnel_runtime_mut(&mut substrate.entities, id) {
+        runtime.set_state(TunnelState::DiggingIn);
+        runtime.start_dig_timer(frame, frames);
+    }
+    tunnel_dig_effects(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        id,
+        DigEffects::DIG_IN,
+        rules,
+    );
+}
 
+impl Simulation {
     /// DugIn (`0x00728F86..0x00729030`): at Z -256 or below, Mark(UP) and
     /// Digging; otherwise sink by the vertical step, at most to -256.
     fn tunnel_dug_in(
@@ -624,7 +855,6 @@ impl Simulation {
         coord_z: i32,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
     ) {
         let Some(location) =
             tunnel_location(&self.substrate.entities, self.resolved_terrain.as_ref(), id)
@@ -632,7 +862,20 @@ impl Simulation {
             return;
         };
         if coord_z == TUNNEL_DEPTH_Z || location.z <= TUNNEL_DEPTH_Z {
-            self.foot_mark_remove(id, rules, registry, effects);
+            foot_mark_remove(
+                self.playfield_bounds(),
+                &mut self.substrate,
+                &self.interner,
+                &mut self.lifecycle_test_events,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                &mut self.overlay_grid,
+                id,
+                rules,
+                registry,
+            );
             tunnel_set_state(&mut self.substrate.entities, id, TunnelState::Digging);
             return;
         }
@@ -647,7 +890,7 @@ impl Simulation {
             rules.general.tunnel_speed,
         );
         let z = location.z.wrapping_sub(step).max(TUNNEL_DEPTH_Z);
-        self.tunnel_set_location(id, DriveCoord { z, ..location }, rules, registry, effects);
+        self.tunnel_set_location(id, DriveCoord { z, ..location }, rules, registry);
     }
 
     /// ProcessDigging (`0x00729580`): travel toward Destination; within
@@ -672,7 +915,7 @@ impl Simulation {
             .map_or(NULL_COORD, TunnelRuntime::raw_destination);
         if !tunnel_movement::within_arrival_radius(location, destination) {
             let next = tunnel_movement::underground_step(location, destination);
-            self.tunnel_set_location(id, next, rules, registry, effects);
+            self.tunnel_set_location(id, next, rules, registry);
             return;
         }
         let arrival = DriveCoord {
@@ -681,19 +924,34 @@ impl Simulation {
             z: TUNNEL_DEPTH_Z,
         };
         let cell = (location.x / 256, location.y / 256);
-        let blocked = self
-            .mover_can_enter(
-                id,
-                (cell.0 as i16, cell.1 as i16),
-                crate::sim::movement::infantry_entry::InfantryEntryArgs {
-                    direction: -1,
-                    height: -1,
-                    previous_cell: None,
-                },
-                crate::sim::movement::infantry_entry::EntryQueryMode::CheckLocomotor,
-                rules,
-            )
-            .is_ok_and(|code| code != 0);
+        let blocked = mover_can_enter(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.fog,
+            &self.house_alliances,
+            &self.team_script_vm,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            id,
+            (cell.0 as i16, cell.1 as i16),
+            crate::sim::movement::infantry_entry::InfantryEntryArgs {
+                direction: -1,
+                height: -1,
+                previous_cell: None,
+            },
+            crate::sim::movement::infantry_entry::EntryQueryMode::CheckLocomotor,
+            rules,
+        )
+        .is_ok_and(|code| code != 0);
         let in_playfield = crate::sim::cell_rect::cell_is_in_playfield_leptons(
             (location.x, location.y, location.z),
             self.playfield_bounds(),
@@ -742,7 +1000,17 @@ impl Simulation {
                 self.receive_own_health_c4(id, rules, registry, effects);
                 return;
             };
-            self.tunnel_move_to(
+            tunnel_move_to(
+                self.playfield_bounds(),
+                &mut self.substrate,
+                &self.interner,
+                &mut self.lifecycle_test_events,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                &mut self.overlay_grid,
+                self.session.binary_frame(),
                 id,
                 DriveCoord {
                     x: i32::from(x) * 256 + 128,
@@ -751,18 +1019,40 @@ impl Simulation {
                 },
                 rules,
                 registry,
-                effects,
             );
         } else {
             if tunnel_height(&self.substrate.entities, self.resolved_terrain.as_ref(), id)
                 > TUNNEL_SURFACE_EFFECT_HEIGHT
             {
-                self.tunnel_dig_effects(id, DigEffects::SURFACING, rules);
+                tunnel_dig_effects(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    &mut self.overlay_grid,
+                    &mut self.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
+                    id,
+                    DigEffects::SURFACING,
+                    rules,
+                );
             }
             tunnel_set_state(&mut self.substrate.entities, id, TunnelState::PreDigOut);
-            self.foot_mark_put(id, rules, registry, effects);
+            self.foot_mark_put(id, rules, registry);
         }
-        self.tunnel_set_location(id, arrival, rules, registry, effects);
+        self.tunnel_set_location(id, arrival, rules, registry);
     }
 
     /// ProcessPreDigOut (`0x007298F0`): below the ground, rise by the
@@ -796,18 +1086,64 @@ impl Simulation {
                 rules.general.tunnel_speed,
             );
             let z = location.z.wrapping_add(step).min(ground);
-            self.tunnel_set_location(id, DriveCoord { z, ..location }, rules, registry, effects);
+            self.tunnel_set_location(id, DriveCoord { z, ..location }, rules, registry);
             if before < TUNNEL_SURFACE_EFFECT_HEIGHT + 1
                 && tunnel_height(&self.substrate.entities, self.resolved_terrain.as_ref(), id)
                     > TUNNEL_SURFACE_EFFECT_HEIGHT
             {
-                self.tunnel_dig_effects(id, DigEffects::DIG_OUT, rules);
+                tunnel_dig_effects(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    &mut self.overlay_grid,
+                    &mut self.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
+                    id,
+                    DigEffects::DIG_OUT,
+                    rules,
+                );
             }
             return;
         }
         // 0x00729A3D..0x00729A8F.
         let context = UninitContext::new(rules).with_effects(effects);
-        self.reveal_uncached_object_sight(id, false, false, None, context);
+        reveal_uncached_object_sight(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &mut self.substrate.discovery_follow_ups,
+            &self.interner,
+            &self.session,
+            &mut self.fog,
+            &self.house_alliances,
+            &mut self.houses,
+            &mut self.reveal_viewers,
+            &self.path_grid,
+            &self.resolved_terrain,
+            &mut self.dirty_cells,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            id,
+            false,
+            false,
+            None,
+            context,
+        );
         let frame = self.session.binary_frame();
         let frames = tunnel_movement::dig_out_frames(tunnel_rot(
             &self.substrate.entities,
@@ -821,14 +1157,26 @@ impl Simulation {
         tunnel_set_speed_fraction(&mut self.substrate.entities, id, false);
         tunnel_set_state(&mut self.substrate.entities, id, TunnelState::DiggingOut);
     }
+}
 
-    /// The burrow test at the Cell `cell` names, on the map's canonical cells.
-    pub(crate) fn tunnel_cell_allows_burrowing(&self, cell: (i16, i16)) -> bool {
-        self.resolved_terrain.as_ref().is_none_or(|terrain| {
-            let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-            self.cell_allows_burrowing(&cells, cells.lookup(cell))
-        })
-    }
+/// The burrow test at the Cell `cell` names, on the map's canonical cells.
+pub(crate) fn tunnel_cell_allows_burrowing(
+    playfield_bounds: Option<PlayfieldBounds>,
+    occupancy: &OccupancyGrid,
+    terrain_objects: &TerrainObjectStore,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    cell: (i16, i16),
+) -> bool {
+    resolved_terrain.is_none_or(|terrain| {
+        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+        live_cell_allows_burrowing(
+            playfield_bounds,
+            occupancy,
+            terrain_objects,
+            &cells,
+            cells.lookup(cell),
+        )
+    })
 }
 
 /// `UnitClass::AStarAttempt @ 0x00746000`, whether a Tunnel Unit digs to
@@ -920,94 +1268,105 @@ fn tunnel_should_dig(
     .map_or(true, |cost| cost > 15)
 }
 
-impl Simulation {
-    /// The Unit setter's Tunnel arm (`0x007427C0..0x00742C14`), after its
-    /// Teleporter arm: a Unit whose active locomotor is an idle Tunnel at
-    /// height 0 keeps it when the trip is one to dig ([`Self::tunnel_should_dig`])
-    /// between two cells that allow burrowing ([`Self::cell_allows_burrowing`],
-    /// CellClass `0x00486FF0`)
-    /// to a destination off any bridge. Otherwise a fresh Drive suspends the
-    /// Tunnel (`0x00742833..0x00742BE3`) and drives the trip; the FootClass::AI
-    /// tail ends that Drive once it may end. Tunnel has no IPiggyback, so the
-    /// arm's END of an active piggyback never applies.
-    ///
-    /// RESIDUAL: the new Drive's Force_New_Slope with the owner Cell's slope
-    /// (ILocomotion +0x7C, `0x00742BE3`) is not ported; the Drive keeps its
-    /// constructor's slope state. Effect: a Tunnel Unit that starts a drive
-    /// on a slope draws flat until its next slope change. Mod-only.
-    pub(crate) fn unit_tunnel_arm(
-        &mut self,
-        id: u64,
-        requested: crate::sim::components::NavTargetRef,
-        rules: &RuleSet,
-    ) {
-        let Some(actor) = self.substrate.entities.get(id) else {
-            return;
-        };
-        if actor.category() != crate::map::entities::EntityCategory::Unit
-            || !tunnel_runtime(&self.substrate.entities, id)
-                .is_some_and(|runtime| !runtime.is_moving())
-            || tunnel_height(&self.substrate.entities, self.resolved_terrain.as_ref(), id) != 0
-        {
-            return;
-        }
-        // The destination's own coordinate (vt+0x48, `0x007428B0`).
-        let cells = self
-            .resolved_terrain
-            .as_ref()
-            .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-        let Some(destination) = super::ground_pose::target_get_coords(
-            requested.into(),
-            &self.substrate.entities,
-            &self.substrate.voxel_anims,
-            &self.terrain_objects,
-            cells.as_ref(),
-        ) else {
-            return;
-        };
-        let Some(location) =
-            tunnel_location(&self.substrate.entities, self.resolved_terrain.as_ref(), id)
-        else {
-            return;
-        };
-        let from = ((location.x / 256) as i16, (location.y / 256) as i16);
-        let to = ((destination.x / 256) as i16, (destination.y / 256) as i16);
-        // vt+0xBC, ShouldBeOnBridge(false) (`0x004DDC40`).
-        let on_bridge =
-            foot_should_be_on_bridge(&self.substrate.entities, self.resolved_terrain.as_ref(), id)
-                .unwrap_or(false);
-        let to_bridge = self.resolved_terrain.as_ref().is_some_and(|terrain| {
-            terrain.native_cell_flags(terrain.native_cell_identity(to)) & 0x100 != 0
-        });
-        let digs = !on_bridge
-            && !to_bridge
-            && self.tunnel_cell_allows_burrowing(from)
-            && self.tunnel_cell_allows_burrowing(to)
-            && tunnel_should_dig(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                &self.substrate.entities,
-                &self.interner,
-                &self.team_script_vm,
-                &self.houses,
-                self.zone_grid.as_ref(),
-                self.resolved_terrain.as_ref(),
-                id,
-                from,
-                to,
-                rules,
-            );
-        if digs {
-            return;
-        }
-        let frame = self.session.binary_frame();
-        if let Some(locomotor) = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .and_then(|actor| actor.locomotor.as_mut())
-        {
-            locomotor.begin_piggyback(crate::rules::locomotor_type::LocomotorKind::Drive, frame);
-        }
+/// The Unit setter's Tunnel arm (`0x007427C0..0x00742C14`), after its
+/// Teleporter arm: a Unit whose active locomotor is an idle Tunnel at
+/// height 0 keeps it when the trip is one to dig ([`Self::tunnel_should_dig`])
+/// between two cells that allow burrowing ([`Self::live_cell_allows_burrowing`],
+/// CellClass `0x00486FF0`)
+/// to a destination off any bridge. Otherwise a fresh Drive suspends the
+/// Tunnel (`0x00742833..0x00742BE3`) and drives the trip; the FootClass::AI
+/// tail ends that Drive once it may end. Tunnel has no IPiggyback, so the
+/// arm's END of an active piggyback never applies.
+///
+/// RESIDUAL: the new Drive's Force_New_Slope with the owner Cell's slope
+/// (ILocomotion +0x7C, `0x00742BE3`) is not ported; the Drive keeps its
+/// constructor's slope state. Effect: a Tunnel Unit that starts a drive
+/// on a slope draws flat until its next slope change. Mod-only.
+pub(crate) fn unit_tunnel_arm(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    id: u64,
+    requested: crate::sim::components::NavTargetRef,
+    rules: &RuleSet,
+) {
+    let Some(actor) = entities.get(id) else {
+        return;
+    };
+    if actor.category() != crate::map::entities::EntityCategory::Unit
+        || !tunnel_runtime(&*entities, id).is_some_and(|runtime| !runtime.is_moving())
+        || tunnel_height(&*entities, resolved_terrain, id) != 0
+    {
+        return;
+    }
+    // The destination's own coordinate (vt+0x48, `0x007428B0`).
+    let cells = resolved_terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+    let Some(destination) = super::ground_pose::target_get_coords(
+        requested.into(),
+        &*entities,
+        voxel_anims,
+        terrain_objects,
+        cells.as_ref(),
+    ) else {
+        return;
+    };
+    let Some(location) = tunnel_location(&*entities, resolved_terrain, id) else {
+        return;
+    };
+    let from = ((location.x / 256) as i16, (location.y / 256) as i16);
+    let to = ((destination.x / 256) as i16, (destination.y / 256) as i16);
+    // vt+0xBC, ShouldBeOnBridge(false) (`0x004DDC40`).
+    let on_bridge = foot_should_be_on_bridge(&*entities, resolved_terrain, id).unwrap_or(false);
+    let to_bridge = resolved_terrain.is_some_and(|terrain| {
+        terrain.native_cell_flags(terrain.native_cell_identity(to)) & 0x100 != 0
+    });
+    let digs = !on_bridge
+        && !to_bridge
+        && tunnel_cell_allows_burrowing(
+            playfield_bounds,
+            occupancy,
+            terrain_objects,
+            resolved_terrain,
+            from,
+        )
+        && tunnel_cell_allows_burrowing(
+            playfield_bounds,
+            occupancy,
+            terrain_objects,
+            resolved_terrain,
+            to,
+        )
+        && tunnel_should_dig(
+            playfield_bounds,
+            playfield_size_height,
+            &*entities,
+            interner,
+            teams,
+            houses,
+            zone_grid,
+            resolved_terrain,
+            id,
+            from,
+            to,
+            rules,
+        );
+    if digs {
+        return;
+    }
+    let frame = binary_frame;
+    if let Some(locomotor) = entities
+        .get_mut(id)
+        .and_then(|actor| actor.locomotor.as_mut())
+    {
+        locomotor.begin_piggyback(crate::rules::locomotor_type::LocomotorKind::Drive, frame);
     }
 }

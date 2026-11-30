@@ -7,6 +7,8 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::movement::owns_foot_approach;
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::path_grid_snapshot;
 
 fn flat_cell(rx: u16, ry: u16) -> crate::map::resolved_terrain::ResolvedTerrainCell {
     crate::map::resolved_terrain::ResolvedTerrainCell {
@@ -28,7 +30,7 @@ fn walk_attack_scene() -> (Simulation, RuleSet, u64, u64) {
     ))
     .unwrap();
     let mut sim = Simulation::with_seed(0x75bd25);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     for (index, (name, human)) in [("Local", true), ("Enemy", false)].into_iter().enumerate() {
         let owner = sim.interner.intern(name);
@@ -84,7 +86,7 @@ fn walk_attack_scene() -> (Simulation, RuleSet, u64, u64) {
 }
 
 fn walk_frame(sim: &mut Simulation, rules: &RuleSet) {
-    let grid = sim.path_grid_snapshot();
+    let grid = path_grid_snapshot(&sim.path_grid);
     sim.advance_tick(&[], Some(rules), grid.as_deref(), None, 67);
 }
 
@@ -129,7 +131,7 @@ fn wait_for_walk_head(
 #[test]
 fn walk_destination_search_observes_route_opened_before_process() {
     let (mut sim, rules, actor, _) = walk_attack_scene();
-    let open_grid = sim.path_grid_snapshot().unwrap();
+    let open_grid = path_grid_snapshot(&sim.path_grid).unwrap();
     // Controlled navigation input: no route crosses this full-height barrier
     // when the order is accepted. The canonical map used by the subsequent
     // object turn is open. This distinguishes deferred search from storing an
@@ -692,12 +694,7 @@ fn walk_null_setter_matches_original_caller_rows() {
                 loco.set_step_head(None);
             }
         }
-        assert!(sim.set_infantry_null_destination(
-            actor,
-            &rules,
-            None,
-            &mut crate::sim::world::FrameEffects::default()
-        ));
+        assert!(sim.set_infantry_null_destination(actor, &rules));
         let e = sim.substrate.entities.get(actor).unwrap();
         let loco = e.locomotor.as_ref().unwrap();
         assert_eq!(loco.walk_is_moving(), Some(row["moving"] == 1), "{input}");

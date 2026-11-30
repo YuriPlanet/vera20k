@@ -8,11 +8,13 @@
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::sim::components::DriveCoord;
+use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::navcom::navigation_target_coordinate;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::lifecycle::unmark_entity_remove;
 use crate::sim::world::{FrameEffects, Simulation};
 use crate::util::fixed_math::SimFixed;
 use crate::util::lepton::{
@@ -275,32 +277,31 @@ impl Position {
     }
 }
 
-impl Simulation {
-    /// Object+1C4, Object5F6A10: query virtual+4C with a null requester,
-    /// truncate its XY to signed cell words, then perform one Map5657A0
-    /// lookup. A Foot therefore uses its tube exit or paid head through
-    /// Foot4DBDF0; this is distinct from physical Object+1BC below.
-    /// Executed G730D60 callers: tools/input_oracle/area_guard.json.
-    pub(crate) fn object_navigation_cell(
-        &self,
-        id: u64,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> Result<(i16, i16), String> {
-        let cell = object_navigation_cell_identity(
-            &self.substrate.entities,
-            &self.substrate.voxel_anims,
-            &self.interner,
-            &self.terrain_objects,
-            self.resolved_terrain.as_ref(),
-            id,
-            rules,
-        )?;
-        let terrain = self
-            .resolved_terrain
-            .as_ref()
-            .ok_or("Object navigation-cell query requires the native map")?;
-        Ok(terrain.native_cell_coord(cell))
-    }
+/// Object+1C4, Object5F6A10: query virtual+4C with a null requester,
+/// truncate its XY to signed cell words, then perform one Map5657A0
+/// lookup. A Foot therefore uses its tube exit or paid head through
+/// Foot4DBDF0; this is distinct from physical Object+1BC below.
+/// Executed G730D60 callers: tools/input_oracle/area_guard.json.
+pub(crate) fn object_navigation_cell(
+    entities: &crate::sim::entity_store::EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &crate::sim::intern::StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> Result<(i16, i16), String> {
+    let cell = object_navigation_cell_identity(
+        entities,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        resolved_terrain,
+        id,
+        rules,
+    )?;
+    let terrain = resolved_terrain.ok_or("Object navigation-cell query requires the native map")?;
+    Ok(terrain.native_cell_coord(cell))
 }
 
 /// The same Object+1C4 lookup when the caller retains its Cell pointer.
@@ -343,7 +344,6 @@ impl Simulation {
         z: i32,
         rules: &crate::rules::ruleset::RuleSet,
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
     ) {
         let marked = self
             .substrate
@@ -353,7 +353,20 @@ impl Simulation {
             .lifecycle
             .cell_marked();
         if marked {
-            self.foot_mark_remove(id, rules, registry, effects);
+            foot_mark_remove(
+                self.playfield_bounds(),
+                &mut self.substrate,
+                &self.interner,
+                &mut self.lifecycle_test_events,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                &mut self.overlay_grid,
+                id,
+                rules,
+                registry,
+            );
         }
         self.substrate
             .entities
@@ -362,7 +375,7 @@ impl Simulation {
             .position
             .put_z(z);
         if marked {
-            self.foot_mark_put(id, rules, registry, effects);
+            self.foot_mark_put(id, rules, registry);
         }
     }
 }
@@ -454,11 +467,12 @@ pub(crate) fn terrain_projection_differs(cells: &NativeCellQuery<'_>, [x, y]: [i
 /// is 0) and [`terrain_projection_differs`] (vt+0x2B0) finds its screen
 /// projection in another cell: the event then ends at `0x004C8109` with no
 /// effect.
-pub(crate) fn event_hidden_flat_cell(sim: &Simulation, id: u64) -> bool {
-    let (Some(terrain), Some(actor)) = (
-        sim.resolved_terrain.as_ref(),
-        sim.substrate.entities.get(id),
-    ) else {
+pub(crate) fn event_hidden_flat_cell(
+    entities: &crate::sim::entity_store::EntityStore,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+) -> bool {
+    let (Some(terrain), Some(actor)) = (resolved_terrain, entities.get(id)) else {
         return false;
     };
     if actor.on_bridge() {
@@ -876,7 +890,9 @@ pub(crate) fn target_get_target_coords(
 /// target the raw Object+9C Location is returned, not its foundation center.
 pub(crate) fn current_destination_coords(
     entity: &crate::sim::game_entity::GameEntity,
-    world: &Simulation,
+    entities: &crate::sim::entity_store::EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    terrain_objects: &TerrainObjectStore,
     terrain: Option<&ResolvedTerrainGrid>,
 ) -> Option<DriveCoord> {
     use crate::sim::{combat::TargetKind, mission::MissionType};
@@ -894,15 +910,7 @@ pub(crate) fn current_destination_coords(
     };
     target.map_or_else(
         || Some(position_world_coord(&entity.position)),
-        |target| {
-            target_get_target_coords(
-                target,
-                &world.substrate.entities,
-                &world.substrate.voxel_anims,
-                &world.terrain_objects,
-                terrain,
-            )
-        },
+        |target| target_get_target_coords(target, entities, voxel_anims, terrain_objects, terrain),
     )
 }
 
@@ -1052,7 +1060,6 @@ impl Simulation {
         coord: DriveCoord,
         rules: &crate::rules::ruleset::RuleSet,
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
     ) {
         let marked = self
             .substrate
@@ -1060,7 +1067,20 @@ impl Simulation {
             .get(id)
             .is_some_and(|entity| entity.lifecycle.cell_marked());
         if marked {
-            self.foot_mark_remove(id, rules, registry, effects);
+            foot_mark_remove(
+                self.playfield_bounds(),
+                &mut self.substrate,
+                &self.interner,
+                &mut self.lifecycle_test_events,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                &mut self.overlay_grid,
+                id,
+                rules,
+                registry,
+            );
         }
         foot_set_location(
             &mut self.substrate.entities,
@@ -1070,7 +1090,7 @@ impl Simulation {
             &self.interner,
         );
         if marked {
-            self.foot_mark_put(id, rules, registry, effects);
+            self.foot_mark_put(id, rules, registry);
         }
     }
 
@@ -1096,7 +1116,21 @@ impl Simulation {
             .get(id)
             .is_some_and(|entity| entity.lifecycle.cell_marked());
         if marked {
-            self.unmark_entity_remove(id, context.reborrow());
+            unmark_entity_remove(
+                self.playfield_bounds(),
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &mut self.lifecycle_test_events,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &mut self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                self.bridge_state.as_ref(),
+                &mut self.overlay_grid,
+                id,
+                context.reborrow(),
+            );
         }
         Self::set_object_height_unmarked(&mut self.substrate, &self.resolved_terrain, id, height);
         if marked {

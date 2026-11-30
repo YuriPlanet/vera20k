@@ -10,6 +10,8 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::locomotor::{LocomotorState, MovementLayer};
 use crate::sim::movement::{DriveLocomotionRuntime, ShipLocomotionRuntime};
 use crate::sim::world::Simulation;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::install_fixture_path_grid;
 use crate::sim::world::next_cell_object;
 use crate::util::fixed_math::{SIM_ONE, SIM_ZERO, SimFixed};
 
@@ -262,7 +264,7 @@ fn walk_tick(sim: &mut Simulation, terrain: &ResolvedTerrainGrid, grid: &PathGri
         .into(),
     );
     crate::sim::arena_fixture::supply_native_map(sim);
-    sim.install_fixture_path_grid(Some(grid));
+    install_fixture_path_grid(&mut sim.path_grid, Some(grid));
     sim.session.set_tick_for_test(u64::from(frame));
     sim.session.set_binary_frame_for_test(frame);
     sim.process_ground_locomotor_stats_for_test(1, Some(&rules), None)
@@ -281,7 +283,7 @@ fn tick_with_rules(
     rules: Option<&RuleSet>,
 ) {
     *sim.resolved_terrain = Some(terrain.clone());
-    sim.install_fixture_path_grid(Some(grid));
+    install_fixture_path_grid(&mut sim.path_grid, Some(grid));
     sim.session.set_tick_for_test(u64::from(frame));
     sim.session.set_binary_frame_for_test(frame);
     sim.process_ground_locomotor_stats_for_test(1, rules, None)
@@ -1343,12 +1345,7 @@ fn two_marked_units() -> Simulation {
         entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
         entity.position.set_exact_z_leptons_for_test(Some(0));
         sim.substrate.entities.insert(entity);
-        assert!(sim.foot_mark_put(
-            id,
-            crate::rules::ruleset::RuleSet::empty_for_test(),
-            None,
-            &mut crate::sim::world::FrameEffects::default()
-        ));
+        assert!(sim.foot_mark_put(id, crate::rules::ruleset::RuleSet::empty_for_test(), None));
     }
     sim
 }
@@ -1403,11 +1400,10 @@ fn set_height_on_an_unmarked_object_writes_z_without_marking_it() {
         Some(30)
     );
 
-    assert!(sim.foot_mark_remove(
+    assert!(sim.foot_mark_remove_for_test(
         1,
         crate::rules::ruleset::RuleSet::empty_for_test(),
-        None,
-        &mut crate::sim::world::FrameEffects::default()
+        None
     ));
     sim.set_object_height(
         1,

@@ -4,8 +4,11 @@
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimWorldCoord;
+use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::components::AnimClassSpawnDescriptor;
+use crate::sim::particles::gas::spawn_gas_particle;
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
 use glam::IVec3;
 
 fn rules(gas: &str) -> RuleSet {
@@ -36,7 +39,7 @@ fn rules(gas: &str) -> RuleSet {
 
 fn world(rules: &RuleSet) -> Simulation {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 0x62C23D);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     sim
 }
@@ -59,8 +62,23 @@ fn ares_gas_damage_range_reaches_the_next_cell() {
         .spawn_object("TARGET", "Russians", 13, 12, 0, &rules)
         .unwrap();
     let kind = rules.p_type_id_by_name("GASP").unwrap();
-    sim.spawn_gas_particle(kind, IVec3::new(12 * 256 + 128, 12 * 256 + 128, 0), &rules)
-        .unwrap();
+    spawn_gas_particle(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.resolved_terrain.as_ref(),
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        kind,
+        IVec3::new(12 * 256 + 128, 12 * 256 + 128, 0),
+        &rules,
+    )
+    .unwrap();
     let system = sim.particle_systems().gas_cloud_system().unwrap();
     sim.substrate
         .particle_systems
@@ -89,7 +107,26 @@ fn ares_spawns_particle_range_spreads_the_particles() {
     };
     let (rx, ry, sx, sy, z) = world.to_cell_sub_z();
     let kind = sim.interner.intern("SPAWNER");
-    sim.spawn_anim_at_world(
+    spawn_anim_at_world(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
         &rules,
         AnimClassSpawnDescriptor::new(kind, rx, ry, sx, sy, z),
         world,

@@ -4,10 +4,12 @@
 
 use super::ResourceType;
 use super::pad_nudge_tests::{scene, spawn};
+use crate::sim::find_nearby_cell::techno_nearby_location;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::tiberium::test_support::{
     bales_at, overlay_registry_with_land, place_tiberium_on_map,
 };
+use crate::sim::world::path_grid_snapshot;
 
 /// No ore in reach: the scan miss sets the house's latch (`0x0073E911`) and
 /// 105 frames later state 4 drives the miner off the refinery pad and queues
@@ -135,8 +137,24 @@ fn blocked_pad() -> Option<(
     let refinery = spawn(&mut sim, &rules, "GAREFN", "Russians", 12, 13);
     let miner = spawn(&mut sim, &rules, "HARV", "Russians", 15, 14);
     assert!(
-        sim.techno_nearby_location(miner, Some(refinery), &rules)
-            .is_some()
+        techno_nearby_location(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.zone_grid.as_ref(),
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
+            miner,
+            Some(refinery),
+            &rules
+        )
+        .is_some()
     );
     for y in 13..=15 {
         for x in 12..=16 {
@@ -150,7 +168,23 @@ fn blocked_pad() -> Option<(
         }
     }
     assert_eq!(
-        sim.techno_nearby_location(miner, Some(refinery), &rules),
+        techno_nearby_location(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.zone_grid.as_ref(),
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
+            miner,
+            Some(refinery),
+            &rules
+        ),
         None
     );
     sim.substrate
@@ -170,7 +204,7 @@ fn failed_harvest_departure_still_assigns_the_zero_cell() {
     let Some((mut sim, rules, miner, refinery)) = blocked_pad() else {
         return;
     };
-    let grid = sim.path_grid_snapshot().unwrap();
+    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
     for _ in 0..105 {
         let commands = sim.take_due_commands();
         assert!(
@@ -195,7 +229,23 @@ fn failed_harvest_departure_still_assigns_the_zero_cell() {
     );
     assert_eq!(unit.navigation.nav_com(), None);
     assert_eq!(
-        sim.techno_nearby_location(miner, Some(refinery), &rules),
+        techno_nearby_location(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.zone_grid.as_ref(),
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
+            miner,
+            Some(refinery),
+            &rules
+        ),
         None
     );
 

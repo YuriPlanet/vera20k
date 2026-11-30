@@ -1,5 +1,6 @@
 //! Original candidate geometry observations, not a second search implementation.
 use super::*;
+use crate::sim::world::intern_rule_type_ids;
 use serde_json::Value;
 
 #[test]
@@ -126,7 +127,7 @@ fn retail_legionnaire_attacks_distant_object_after_teleport_recovery() {
         ("HTNK", 25, true),
     ] {
         let mut sim = Simulation::with_seed(11);
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         for (name, side) in [("Americans", 0), ("Russians", 1)] {
             let owner = sim.intern(name);

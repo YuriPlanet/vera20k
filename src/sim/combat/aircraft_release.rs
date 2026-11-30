@@ -10,10 +10,19 @@
 //! [`aircraft::fire_at`]: crate::sim::aircraft::fire_at
 
 use super::*;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::aircraft::attack_mission::{StrikeFacts, StrikeHost, strike_visit};
 use crate::sim::aircraft::fire_at::{AircraftShot, FireAtHost};
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::intern::StringInterner;
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::projectile::ProjectileVelocity;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::HumanPlayerClients;
+use crate::sim::world::human_player_client_set;
+use crate::sim::world::sight_height_grid;
+use crate::sim::world::sight_reveal_config;
 
 #[cfg(all(test, tests_sim_combat_a_c))]
 #[path = "aircraft_release_tests.rs"]
@@ -23,12 +32,18 @@ mod tests;
 /// A detached/null target still participates in SelectWeapon and the loop bound,
 /// but Techno FireAt6FDDAE returns without emitting or rearming.
 fn live_shot<'r>(
-    world: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    binary_frame: u32,
     rules: &'r RuleSet,
     id: u64,
 ) -> Option<(i32, Option<AdmittedFire<'r>>)> {
-    let entity = world.substrate.entities.get(id)?;
-    let obj = world.interner.object_type(entity.type_ref(), rules)?;
+    let entity = entities.get(id)?;
+    let obj = interner.object_type(entity.type_ref(), rules)?;
     let target = entity.attack_target.target();
     let (_, selected) = combat_weapon::select_weapon_against(
         rules,
@@ -36,41 +51,36 @@ fn live_shot<'r>(
         obj,
         &combat_weapon::attacker_facts(entity, obj),
         target.as_ref(),
-        &world.substrate.entities,
-        &world.terrain_objects,
-        world.overlay_grid.as_ref(),
-        world.session.binary_frame(),
-        &world.interner,
-        world.resolved_terrain.as_ref(),
-        Some(&world.house_alliances),
+        entities,
+        terrain_objects,
+        overlays,
+        binary_frame,
+        interner,
+        resolved_terrain,
+        Some(alliances),
     )?;
     let selected = selected?;
     let burst = selected.weapon.burst;
     let coordinates = match target {
-        Some(TargetKind::Entity(id)) => world
-            .substrate
-            .entities
+        Some(TargetKind::Entity(id)) => entities
             .get(id)
             .map(|target| (target_coords(target), target.type_ref()))
             .or_else(|| {
-                let terrain = world.terrain_objects.objects().get(&id)?;
+                let terrain = terrain_objects.objects().get(&id)?;
                 Some((
                     resolve_target_coords(
                         &TargetKind::Entity(id),
-                        &world.substrate.entities,
-                        &world.terrain_objects,
-                        world.resolved_terrain.as_ref(),
+                        entities,
+                        terrain_objects,
+                        resolved_terrain,
                     )?,
                     terrain.type_ref(),
                 ))
             }),
-        Some(target @ TargetKind::Cell(..)) => resolve_target_coords(
-            &target,
-            &world.substrate.entities,
-            &world.terrain_objects,
-            world.resolved_terrain.as_ref(),
-        )
-        .map(|coords| (coords, entity.type_ref())),
+        Some(target @ TargetKind::Cell(..)) => {
+            resolve_target_coords(&target, entities, terrain_objects, resolved_terrain)
+                .map(|coords| (coords, entity.type_ref()))
+        }
         None => None,
     };
     let shot = coordinates.map(|(target_coords, target_type_ref)| AdmittedFire {
@@ -111,7 +121,11 @@ pub(super) fn visit(
         .and_then(|name| rules.weapon(name));
     let facts = StrikeFacts {
         state,
-        target: crate::sim::combat::target_present(entity.attack_target.target(), world),
+        target: crate::sim::combat::target_present(
+            entity.attack_target.target(),
+            &world.substrate.entities,
+            &world.terrain_objects,
+        ),
         ammo: entity.ammo().map_or(-1, |ammo| ammo.current()),
         strafe: combat_weapon::aircraft_strafes(rules, obj, entity.veterancy.rank()),
         fighter: obj.fighter,
@@ -121,8 +135,8 @@ pub(super) fn visit(
         speed: crate::util::fixed_math::ra2_speed_to_leptons_per_frame(obj.speed),
     };
     let mut host = CombatStrike {
-        fog_enabled: fog_enabled(world),
-        world,
+        fog_enabled: fog_enabled_in(&world.receiver_fixture),
+        world: &mut *world,
         run,
         rules,
         binary_frame,
@@ -132,7 +146,7 @@ pub(super) fn visit(
         id,
     };
     let visit = strike_visit(&facts, &mut host);
-    let entity = host.world.substrate.entities.get_mut(id).unwrap();
+    let entity = world.substrate.entities.get_mut(id).unwrap();
     entity.mission.set_handler_state(u32::from(visit.state));
     if let Some(latch) = visit.latch
         && entity.mission_leaf.as_aircraft().is_some()
@@ -201,7 +215,18 @@ impl CombatStrike<'_, '_, '_> {
             Some(&world.house_alliances),
         )?;
         Some(ask(&fire_error_world::FireSubject {
-            world,
+            occupancy: &world.substrate.occupancy,
+            entities: &world.substrate.entities,
+            voxel_anims: &world.substrate.voxel_anims,
+            interner: &world.interner,
+            terrain_objects: &world.terrain_objects,
+            session: &world.session,
+            alliances: &world.house_alliances,
+            active_wave_links: &world.active_wave_links,
+            houses: &world.houses,
+            terrain: world.resolved_terrain.as_ref(),
+            overlays: world.overlay_grid.as_ref(),
+            power_states: &world.power_states,
             rules: self.rules,
             fog: self
                 .fog_enabled
@@ -265,7 +290,17 @@ impl FireAtHost for AircraftFireAt<'_, '_, '_, '_> {
         self.target = strike.target();
         let boundary = FireCommitBoundary::capture(strike.out);
         let mut fired = None;
-        if let Some((_, Some(shot))) = live_shot(strike.world, strike.rules, id) {
+        if let Some((_, Some(shot))) = live_shot(
+            &strike.world.substrate.entities,
+            &strike.world.interner,
+            &strike.world.terrain_objects,
+            &strike.world.house_alliances,
+            strike.world.resolved_terrain.as_ref(),
+            strike.world.overlay_grid.as_ref(),
+            strike.world.session.binary_frame(),
+            strike.rules,
+            id,
+        ) {
             let rot = bullet_type(shot.selected.weapon, strike.rules).rot;
             fired = emit_admitted_fire(
                 strike.world,
@@ -329,8 +364,14 @@ impl FireAtHost for AircraftFireAt<'_, '_, '_, '_> {
     }
 
     fn coords(&mut self) -> ProjectileCoord {
-        object_get_coords(self.strike.world, self.strike.id())
-            .unwrap_or(ProjectileCoord::new(0, 0, 0))
+        object_get_coords(
+            &self.strike.world.substrate.entities,
+            &self.strike.world.substrate.voxel_anims,
+            &self.strike.world.terrain_objects,
+            self.strike.world.resolved_terrain.as_ref(),
+            self.strike.id(),
+        )
+        .unwrap_or(ProjectileCoord::new(0, 0, 0))
     }
 
     fn target_coords(&mut self) -> ProjectileCoord {
@@ -376,7 +417,12 @@ impl FireAtHost for AircraftFireAt<'_, '_, '_, '_> {
     /// `PlayerControl=` house's shot asks the player's map too.
     fn player_clients(&mut self) -> HumanPlayerClients {
         self.entity().map_or(HumanPlayerClients::None, |entity| {
-            self.strike.world.human_player_client_set(entity.owner())
+            human_player_client_set(
+                &self.strike.world.session,
+                &self.strike.world.houses,
+                &self.strike.world.reveal_viewers,
+                entity.owner(),
+            )
         })
     }
 
@@ -433,7 +479,12 @@ impl FireAtHost for AircraftFireAt<'_, '_, '_, '_> {
             .general
             .attacking_aircraft_sight_range
             .clamp(0, i32::from(u16::MAX)) as u16;
-        let config = world.sight_reveal_config(strike.rules);
+        let config = sight_reveal_config(
+            world.playfield_bounds(),
+            world.playfield_size_height(),
+            &world.houses,
+            strike.rules,
+        );
         if !crate::sim::vision::reveal_admits(
             &world.house_alliances,
             owner,
@@ -443,7 +494,12 @@ impl FireAtHost for AircraftFireAt<'_, '_, '_, '_> {
         ) {
             return;
         }
-        let heights = world.sight_height_grid(&config);
+        let heights = sight_height_grid(
+            &world.fog,
+            &world.path_grid,
+            world.resolved_terrain.as_ref(),
+            &config,
+        );
         let _ = world.reveal_area(
             &[client],
             (
@@ -530,7 +586,17 @@ impl StrikeHost for CombatStrike<'_, '_, '_> {
             ammo.begin_release();
         }
         let mut count = 0i32;
-        while let Some((burst, _)) = live_shot(self.world, self.rules, id) {
+        while let Some((burst, _)) = live_shot(
+            &self.world.substrate.entities,
+            &self.world.interner,
+            &self.world.terrain_objects,
+            &self.world.house_alliances,
+            self.world.resolved_terrain.as_ref(),
+            self.world.overlay_grid.as_ref(),
+            self.world.session.binary_frame(),
+            self.rules,
+            id,
+        ) {
             if count >= burst {
                 break;
             }
@@ -577,7 +643,7 @@ impl StrikeHost for CombatStrike<'_, '_, '_> {
     }
 
     fn uncloak(&mut self) {
-        let sound = sound_enabled(self.world);
+        let sound = sound_enabled_in(&self.world.receiver_fixture);
         let id = self.id();
         uncloak_to_fire(
             &self.world.session,

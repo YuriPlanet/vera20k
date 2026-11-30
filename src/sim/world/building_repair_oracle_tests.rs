@@ -36,6 +36,7 @@ use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
 use crate::sim::production::{self, RepairControl};
 use crate::sim::rng::SimRng;
 use crate::sim::timer::CdTimer;
+use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
 use crate::sim::world::{SimSoundEvent, Simulation};
 use serde_json::{Value, json};
 
@@ -104,7 +105,16 @@ fn repair_click_retains_the_retail_cue_after_an_unknown_map_override() {
         ));
     for control in [RepairControl::Start, RepairControl::Stop] {
         sim.sound_events.clear_for_test();
-        assert!(production::toggle_repair(&mut sim, &rules, 1, control));
+        assert!(production::toggle_repair(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.sound_events,
+            &sim.houses,
+            &rules,
+            1,
+            control
+        ));
         let clicks: Vec<_> = sim
             .sound_events
             .iter()
@@ -317,7 +327,16 @@ fn toggle_repair_matches_the_original() {
         let timer_before = *sim.houses[&owner].repair_latch_timer();
         let latch_before = sim.houses[&owner].repair_start_latch();
         let (admitted, draws) = crate::sim::rng::trace_draws(|| {
-            production::toggle_repair(&mut sim, &rules, 1, control)
+            production::toggle_repair(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.session,
+                &mut sim.sound_events,
+                &sim.houses,
+                &rules,
+                1,
+                control,
+            )
         });
         assert!(admitted);
         assert!(
@@ -942,7 +961,7 @@ fn a_sale_s_first_visit_stops_the_repair() {
         let mut frames = Vec::new();
         for index in 0..2 {
             s.sim.sound_events.clear_for_test();
-            let grid = s.sim.path_grid_snapshot();
+            let grid = path_grid_snapshot(&s.sim.path_grid);
             let commands = if index == 0 {
                 std::slice::from_ref(&sale_order)
             } else {
@@ -1085,7 +1104,13 @@ fn buildings_wanting_repair_are_the_damaged_idle_ones_the_owner_can_pay_for() {
             .building
             .repairing
             .set_for_test(true);
-        production::buildings_wanting_repair(&sim, &rules, owner)
+        production::buildings_wanting_repair(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            &rules,
+            owner,
+        )
     };
     assert_eq!(wanting(1000), [1]);
     // A house that cannot pay one step gets none: the step would stop it.

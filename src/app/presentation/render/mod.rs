@@ -856,21 +856,10 @@ pub(crate) fn render_game(
     // EBolt4C2830 moves each owned bolt to its Unit's FLH before drawing it,
     // once per composite; the owner reads take no Main draw, so they run
     // ahead of the borrow.
-    if steps > 0
-        && let Some(runtime) = state.match_state.sim_runtime.presentation()
-    {
-        let sim = runtime.view().simulation();
-        let rules = &runtime.resources.rules;
-        state
-            .match_state
-            .match_presentation
+    if steps > 0 {
+        match_presentation
             .electric_bolts
-            .follow_owners(|owner| {
-                let point = crate::sim::combat::electric_bolt::owner_source(sim, rules, owner)?;
-                Some(crate::sim::projectile::ProjectileCoord::new(
-                    point.x, point.y, point.z,
-                ))
-            });
+            .follow_owners(&state.match_state.sim_runtime);
     }
     let presentation = &mut state.match_state.match_presentation;
     // Tactical6D4669 LaserDraw550240 precedes6D466E EBolt, then6D4673

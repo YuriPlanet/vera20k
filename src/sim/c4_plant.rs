@@ -80,23 +80,29 @@
 //! building route takes over.
 
 use crate::map::resolved_terrain::NativeCellQuery;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::LandType;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::{DriveCoord, NavTargetRef};
+use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::NameNote;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::LiveReadyInputProvider;
+use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::ScatterFlags;
 use crate::sim::movement::foot_current_coordinate;
+use crate::sim::movement::foot_stop_driver;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
+use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::{FrameAdvanceError, FrameEffects, Simulation, UninitContext};
 
@@ -385,7 +391,15 @@ impl Simulation {
         if let Some(infantry) = self.substrate.entities.get_mut(id) {
             infantry.navigation.stop_moving();
         }
-        crate::sim::combat::world_fire::start_uncloaking_to_fire(self, rules, id);
+        crate::sim::combat::world_fire::start_uncloaking_to_fire(
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &self.receiver_fixture,
+            &mut self.sound_events,
+            rules,
+            id,
+        );
         Self::rearm_c4_planter(
             &self.interner,
             &self.session,
@@ -437,7 +451,15 @@ impl Simulation {
             if let Some(infantry) = self.substrate.entities.get_mut(id) {
                 infantry.navigation.stop_moving();
             }
-            crate::sim::combat::world_fire::start_uncloaking_to_fire(self, rules, id);
+            crate::sim::combat::world_fire::start_uncloaking_to_fire(
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &self.receiver_fixture,
+                &mut self.sound_events,
+                rules,
+                id,
+            );
         } else if target.building.pending_c4_detonation.pending().is_none() {
             let fuse = rules.c4_delay_frames();
             self.substrate.flash_building(building, fuse / 2, frame);
@@ -472,7 +494,7 @@ impl Simulation {
     ///    BridgeStrength=` (`Rules+0x1740`) with `C4Warhead=`
     ///    (`Rules+0xFA8`), itself as the source and no house (`0x00489280`,
     ///    [`Self::c4_cell_blast`]);
-    /// 2. Stop_Driver (vt+0x500, [`Self::foot_stop_driver`]);
+    /// 2. Stop_Driver (vt+0x500, [`crate::sim::movement::foot_path::foot_stop_driver`]);
     /// 3. Scatter(coord, 1, 1) (vt+0x174, [`Self::scatter`]) away from its
     ///    Location stepped one cell along its body facing's octant
     ///    (`((Current >> 12) + 1) >> 1 & 7` of `+0x388`, the lepton table
@@ -528,8 +550,34 @@ impl Simulation {
         }
         let mut bridge_state_changed =
             self.c4_cell_blast(Some(id), location, rules, registry, effects);
-        self.foot_stop_driver(id, rules, registry, effects)
-            .map_err(|cause| frame_error(self, cause))?;
+        let answer = foot_stop_driver(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &self.team_script_vm,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            &self.trigger_runtime,
+            id,
+            rules,
+        );
+        self.apply_stop_follow_ups(rules, effects);
+        answer.map_err(|cause| frame_error(self, cause))?;
         // Native re-reads Location (+0x9C) and the facing (+0x388) after the
         // first blast and Stop_Driver (`0x0051A6D0..0x0051A71D`), and again
         // before each sourceless blast (`0x0051A76C`, `0x0051A7A3`).
@@ -559,7 +607,13 @@ impl Simulation {
             )
             .map_err(|cause| frame_error(self, cause))?;
         let now = self.session.binary_frame();
-        let _ = self.mission_queue_exact(
+        let _ = mission_queue_exact(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
             id,
             MissionId::from_known(MissionType::Move),
             0,
@@ -573,10 +627,16 @@ impl Simulation {
             .and_then(|infantry| infantry.navigation.nav_com());
         let marks = match nav_com {
             None => true,
-            Some(nav_com) => self.nav_com_cell_is_water(nav_com),
+            Some(nav_com) => nav_com_cell_is_water(
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                nav_com,
+            ),
         };
         if marks {
-            self.foot_mark_put(id, rules, registry, effects);
+            self.foot_mark_put(id, rules, registry);
         }
         for _ in 0..2 {
             let location = foot_current_coordinate(&self.substrate.entities, id)
@@ -589,7 +649,7 @@ impl Simulation {
             .get(id)
             .is_some_and(|infantry| infantry.lifecycle.object_alive());
         if alive {
-            self.foot_mark_put(id, rules, registry, effects);
+            self.foot_mark_put(id, rules, registry);
         }
         Ok(C4Arrival {
             returns: !alive,
@@ -630,31 +690,39 @@ impl Simulation {
         )
         .bridge_state_changed
     }
+}
 
-    /// `0x0051A738..0x0051A75E`: the land of the NavCom's cell
-    /// (`Map[NavCom->GetCoords()]`, `+0xEC`) is Water.
-    fn nav_com_cell_is_water(&self, nav_com: NavTargetRef) -> bool {
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
-            return false;
-        };
-        let cells = NativeCellQuery::canonical(terrain);
-        let target = match nav_com {
-            NavTargetRef::Cell { rx, ry } => TargetKind::Cell(rx, ry),
-            NavTargetRef::Object { id } => TargetKind::Entity(id),
-        };
-        crate::sim::movement::ground_pose::target_get_coords(
-            target,
-            &self.substrate.entities,
-            &self.substrate.voxel_anims,
-            &self.terrain_objects,
-            Some(&cells),
-        )
-        .is_some_and(|coord| {
-            cells.land_type(cells.lookup_world(coord.x, coord.y))
-                == i32::from(LandType::Water.as_index())
-        })
-    }
+/// `0x0051A738..0x0051A75E`: the land of the NavCom's cell
+/// (`Map[NavCom->GetCoords()]`, `+0xEC`) is Water.
+fn nav_com_cell_is_water(
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    terrain_objects: &TerrainObjectStore,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    nav_com: NavTargetRef,
+) -> bool {
+    let Some(terrain) = resolved_terrain else {
+        return false;
+    };
+    let cells = NativeCellQuery::canonical(terrain);
+    let target = match nav_com {
+        NavTargetRef::Cell { rx, ry } => TargetKind::Cell(rx, ry),
+        NavTargetRef::Object { id } => TargetKind::Entity(id),
+    };
+    crate::sim::movement::ground_pose::target_get_coords(
+        target,
+        entities,
+        voxel_anims,
+        terrain_objects,
+        Some(&cells),
+    )
+    .is_some_and(|coord| {
+        cells.land_type(cells.lookup_world(coord.x, coord.y))
+            == i32::from(LandType::Water.as_index())
+    })
+}
 
+impl Simulation {
     /// The planter's `RearmTimer.Start(GetROF(1))` (vt+0x318;
     /// `0x0051A55E..0x0051A587`, `0x0051A61E..0x0051A647`): its slot-1
     /// weapon at its own burst index (`+0x3B8`). Outside FireAt that index is

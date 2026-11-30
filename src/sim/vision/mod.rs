@@ -796,7 +796,7 @@ pub struct FogState {
     /// this logical client's native +250/+254/+260 authority is
     /// `sight_sources`.
     /// Private to the sight owner: its reveal and release events
-    /// (`Simulation::update_object_sight_in_view`,
+    /// (`crate::sim::world::object_sight::update_object_sight_in_view`,
     /// `Simulation::release_object_sight_with_context`) are the only writers.
     sight_admissions: BTreeMap<(u64, InternedId), SightAdmission>,
     /// One native Techno+250/+254/+260 cache per logical PlayerPtr client.
@@ -806,7 +806,7 @@ pub struct FogState {
     sight_sources: BTreeMap<(u64, InternedId), SightSource>,
     /// Admissions `TechnoClass::UpdateReveal @ 0x0070AF50` makes for an
     /// alternate house (`RevealToAll=`;
-    /// `Simulation::reveal_sight_to_current_house`), keyed like
+    /// `crate::sim::world::house_sight::reveal_sight_to_current_house`), keyed like
     /// `sight_admissions`. Kept apart so the source's own release never
     /// takes them, and a viewer that also shares the source's ordinary
     /// sight holds both contributions, as native does.
@@ -874,7 +874,7 @@ pub struct FogState {
     #[serde(skip)]
     reveal_cells: Vec<(u16, u16)>,
     /// The viewer buffer a sight reveal admits its maps into
-    /// (`Simulation::update_object_sight_in_view`), lent the same way
+    /// (`crate::sim::world::object_sight::update_object_sight_in_view`), lent the same way
     /// ([`Self::take_admitted_viewers`]). Never saved or hashed.
     #[serde(skip)]
     admitted_viewers: Vec<InternedId>,

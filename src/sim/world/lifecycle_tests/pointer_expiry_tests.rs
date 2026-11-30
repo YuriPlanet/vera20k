@@ -3,6 +3,8 @@
 //! duplicate uninit handling.
 
 use super::*;
+use crate::sim::particles::spawn::spawn_particle_system;
+use crate::sim::world::lifecycle::reveal_particle_system;
 
 #[test]
 fn lifecycle_authority_transport_uninits_passengers_in_cargo_order_before_carrier_notify() {
@@ -770,16 +772,7 @@ fn infantry_target_expiry_clears_firing_action_before_target() {
         );
         insert_entity(&mut sim, 2, EntityCategory::Unit);
         let _ = sim.try_reveal_entity(2, request(9, 11, PlacementEvidence::MarkSucceeded));
-        assert!(
-            sim.infantry_do_action(
-                1,
-                doing,
-                true,
-                &rules,
-                &mut crate::sim::world::FrameEffects::default()
-            )
-            .unwrap()
-        );
+        assert!(sim.infantry_do_action(1, doing, true, &rules).unwrap());
         let listener = sim.substrate.entities.get_mut(1).unwrap();
         listener
             .attack_target
@@ -1011,7 +1004,15 @@ fn completed_empty_smoke_limbo_clears_every_matching_techno_before_late_drain() 
     }
     for id in [4, 5] {
         insert_particle_system(&mut sim, id);
-        assert!(sim.reveal_particle_system(id));
+        assert!(reveal_particle_system(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.smudge_grid.as_ref(),
+            id
+        ));
     }
     sim.substrate
         .particle_systems
@@ -1181,17 +1182,26 @@ fn particle_system_physical_disposal_removes_retained_child_air_entries() {
         ))
         .unwrap();
     let mut sim = Simulation::new();
-    let system_id = sim
-        .spawn_particle_system(
-            crate::rules::particle_system_type::ParticleSystemTypeId(0),
-            IVec3::new(500, 700, 90),
-            None,
-            None,
-            IVec3::ZERO,
-            None,
-            &rules,
-        )
-        .unwrap();
+    let system_id = spawn_particle_system(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.resolved_terrain.as_ref(),
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        crate::rules::particle_system_type::ParticleSystemTypeId(0),
+        IVec3::new(500, 700, 90),
+        None,
+        None,
+        IVec3::ZERO,
+        None,
+        &rules,
+    )
+    .unwrap();
     assert!(crate::sim::particles::system_ai::tick_particle_system(
         &mut sim,
         &rules,

@@ -10,6 +10,8 @@
 
 use super::CarrierLink;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::passenger::remove_gunner;
 use crate::sim::world::{
     FrameEffects, PlacementEvidence, RevealOutcome, RevealPosition, RevealRequest, Simulation,
     UninitContext,
@@ -78,7 +80,17 @@ pub fn depart_cargo_head(
     if emptied {
         // Foot4DE710 also calls the empty-hold reset when RemoveFirst returns
         // null. Keep that lifecycle effect before reporting NoCargo.
-        sim.remove_gunner(rules, transport_id, removed.map(|(id, _)| id));
+        remove_gunner(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.houses,
+            &mut sim.power_states,
+            rules,
+            transport_id,
+            removed.map(|(id, _)| id),
+        );
     }
     let (passenger_id, passenger_size) = removed.ok_or(DepartureFailure::NoCargo)?;
     if route == DepartureRoute::Hospital
@@ -232,19 +244,52 @@ fn restore_departure(
 /// The spot a caller already placed the passenger in at an exit cell: the
 /// passenger's `sub_cell` offset inside `(rx, ry)` at level `z`.
 pub fn exit_cell_position(
-    sim: &Simulation,
+    entities: &EntityStore,
     passenger_id: u64,
     rx: u16,
     ry: u16,
     z: u8,
 ) -> RevealPosition {
-    let sub_cell = sim
-        .substrate
-        .entities
+    let sub_cell = entities
         .get(passenger_id)
         .and_then(|passenger| passenger.sub_cell());
     let (sub_x, sub_y) = lepton::subcell_lepton_offset(sub_cell);
     RevealPosition::new(rx, ry, z, None, sub_x, sub_y)
+}
+
+/// [`depart_cargo_head`] for a test outside the simulation: the head leaves
+/// at exit cell `(rx, ry)` and level `z` ([`exit_cell_position`]), revealed
+/// as a caller that raised A8E7AC reveals it ([`reveal_unloaded_passenger`]).
+#[cfg(any(test, feature = "test-support"))]
+pub fn depart_cargo_head_at_for_test(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    transport_id: u64,
+    route: DepartureRoute,
+    rx: u16,
+    ry: u16,
+    z: u8,
+) -> Result<(), DepartureFailure> {
+    depart_cargo_head(
+        sim,
+        rules,
+        transport_id,
+        route,
+        |sim, passenger, _| {
+            let position = exit_cell_position(&sim.substrate.entities, passenger, rx, ry, z);
+            reveal_unloaded_passenger(
+                sim,
+                rules,
+                transport_id,
+                passenger,
+                position,
+                PlacementEvidence::MarkSucceeded,
+                None,
+                &mut FrameEffects::default(),
+            )
+        },
+        &mut FrameEffects::default(),
+    )
 }
 
 /// Reveal a cargo passenger at `position` under the caller's Unlimbo

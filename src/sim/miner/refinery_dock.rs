@@ -53,13 +53,45 @@ use crate::sim::components::BaleDepositEvent;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::locomotor::MovementLayer;
-use crate::sim::radio::{self, RadioMessage};
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
+use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::ares_tiberium_storage::ares_deposit_tiberium;
+use crate::sim::ares_tiberium_storage::give_tiberium;
+use crate::sim::ares_tunnel::AresTunnels;
+use crate::sim::building_art::clear_building_anim_slot;
+use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::mission::authority::mission_host_promote;
+use crate::sim::mission::authority::mission_queue_exact;
+use crate::sim::mission::authority::mission_ready_to_commence;
+use crate::sim::movement::navcom::locomotor_stop_moving;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::ExpiryListeners;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::SimSoundEvent;
+use crate::sim::world::gated::DebugTools;
+use crate::sim::world::gated::LifecycleTestEvents;
 
 /// The type whose model a harvester shows while its unload latch
 /// (Unit+0x6D1) is set: the type's `UnloadingClass=`, which raising the latch
@@ -107,8 +139,43 @@ pub(crate) fn mission_unload(
     if entity.seldom.radio_contacts.is_empty() {
         sim.unit_enter_idle_mode(id, rules, false, effects);
         set_unload_latch(&mut sim.interner, &mut sim.substrate, rules, id, false);
-        stop_if_moving(sim, rules, id, effects);
-        commence_if_ready(sim, rules, id);
+        stop_if_moving(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            &sim.trigger_runtime,
+            rules,
+            id,
+        );
+        sim.apply_stop_follow_ups(rules, effects);
+        commence_if_ready(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            rules,
+            id,
+        );
         return 1;
     }
     // B 0x0073DF56: the hull must sit in the 8-bit East window
@@ -117,7 +184,12 @@ pub(crate) fn mission_unload(
     if rules.ares_form() {
         // Ares 3.0 10014910 (hook 0x0073DF66): the hull must face the dock's
         // DockUnloadFacing exactly, and a mid-swing turret counts as facing it.
-        let facing = crate::sim::radio::receive::dock_unload_facing(sim, id, rules);
+        let facing = crate::sim::radio::receive::dock_unload_facing(
+            &sim.substrate.entities,
+            &sim.interner,
+            id,
+            rules,
+        );
         if raw != facing && !entity.turret_rotation_latch.is_set() {
             if let Some(entity) = sim.substrate.entities.get_mut(id) {
                 crate::sim::movement::drive_do_turn(entity, facing, now);
@@ -142,14 +214,45 @@ pub(crate) fn mission_unload(
             entity.restart_native_stage(0, now as i32, 1);
         }
         set_unload_latch(&mut sim.interner, &mut sim.substrate, rules, id, true);
-        if let Some(building) = unload_building(sim, id) {
-            crate::sim::world::building_anim::start_refinery_unload(sim, rules, building);
+        if let Some(building) = unload_building(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            sim.resolved_terrain.as_ref(),
+            id,
+        ) {
+            crate::sim::world::building_anim::start_refinery_unload(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &mut sim.alpha_shapes,
+                rules,
+                building,
+            );
         }
         set_status(&mut sim.substrate, id, UNLOAD_DUMPING);
         return epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id);
     }
     match entity.mission.handler_state() {
-        UNLOAD_DUMPING => unload_dumping(sim, rules, id, effects),
+        UNLOAD_DUMPING => unload_dumping(sim, rules, id),
         UNLOAD_FINISHING => unload_finishing(sim, rules, id, effects),
         _ => epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id),
     }
@@ -157,17 +260,36 @@ pub(crate) fn mission_unload(
 
 /// E 0x0073E2BF: the dump state, re-reading the building west of the miner
 /// on every dispatch.
-fn unload_dumping(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    id: u64,
-    effects: &mut FrameEffects<'_>,
-) -> i32 {
+fn unload_dumping(sim: &mut Simulation, rules: &RuleSet, id: u64) -> i32 {
     let now = sim.session.binary_frame();
-    let Some(building) = unload_building(sim, id) else {
+    let Some(building) = unload_building(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        sim.resolved_terrain.as_ref(),
+        id,
+    ) else {
         // 0x0073E311..0x0073E350: no building → OVER_OUT, Queue(Harvest, 1).
-        radio::transmit_to_contact(sim, id, RadioMessage::Break, rules, effects);
-        let _ = sim.mission_queue_exact(
+        crate::sim::radio::transmit_object_message_to_contact(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.ares_tunnels,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            &mut sim.lifecycle_test_events,
+            id,
+            crate::sim::radio::RadioMessage::Break,
+            rules,
+        );
+        let _ = mission_queue_exact(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
             id,
             MissionId::from_known(MissionType::Harvest),
             1,
@@ -184,7 +306,33 @@ fn unload_dumping(
     // 0x0073E355..0x0073E374: `HarvesterDumpRate × 900 <= Value`. The
     // integer stage crosses at ceil(rate × 900) (`GeneralRules`).
     if stage >= i32::from(rules.general.harvester_dump_frames) {
-        crate::sim::world::building_anim::begin_refinery_unload_gate(sim, rules, building);
+        crate::sim::world::building_anim::begin_refinery_unload_gate(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            rules,
+            building,
+        );
         let drained = sim
             .substrate
             .entities
@@ -192,7 +340,16 @@ fn unload_dumping(
             .and_then(|entity| entity.miner.as_mut())
             .and_then(|miner| drain_first_slot(&mut miner.cargo));
         if let Some((slot, bales)) = drained {
-            pay_refinery_owner(sim, rules, building, slot, bales);
+            pay_refinery_owner(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &mut sim.houses,
+                rules,
+                building,
+                slot,
+                bales,
+            );
             if let Some(entity) = sim.substrate.entities.get_mut(id) {
                 // `Unit+0xF8 = 0` (`0x0073E493`).
                 entity.set_native_stage_value(0);
@@ -207,7 +364,33 @@ fn unload_dumping(
         } else {
             // 0x0073E4DC..0x0073E534: empty → ProductionAnim, state 4,
             // SpecialAnim destroyed.
-            crate::sim::world::building_anim::end_refinery_unload_empty(sim, rules, building);
+            crate::sim::world::building_anim::end_refinery_unload_empty(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.building_upgrade_art_names,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.fog,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                &mut sim.expiry_listeners,
+                &mut sim.resolved_terrain,
+                &sim.shared_cell_dummy,
+                &mut sim.overlay_grid,
+                &mut sim.smudge_grid,
+                &mut sim.dirty_cells,
+                &sim.power_states,
+                &mut sim.alpha_shapes,
+                rules,
+                building,
+            );
             set_status(&mut sim.substrate, id, UNLOAD_FINISHING);
             #[cfg(any(test, feature = "test-support"))]
             sim.bale_events.push(BaleDepositEvent {
@@ -220,8 +403,34 @@ fn unload_dumping(
     }
     // X 0x0073E539..0x0073E5AC: a new order (NavCom and a queued mission
     // other than Harvest) ends the unload early, gate or not.
-    if new_order_pending(sim, id) {
-        crate::sim::world::building_anim::end_refinery_unload_empty(sim, rules, building);
+    if new_order_pending(&sim.substrate.entities, id) {
+        crate::sim::world::building_anim::end_refinery_unload_empty(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.expiry_listeners,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            rules,
+            building,
+        );
         set_status(&mut sim.substrate, id, UNLOAD_FINISHING);
     }
     1
@@ -236,8 +445,12 @@ fn unload_finishing(
     effects: &mut FrameEffects<'_>,
 ) -> i32 {
     let now = sim.session.binary_frame();
-    if let Some(building) = unload_building(sim, id)
-        && let Some(building) = sim.substrate.entities.get(building)
+    if let Some(building) = unload_building(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        sim.resolved_terrain.as_ref(),
+        id,
+    ) && let Some(building) = sim.substrate.entities.get(building)
         && sim
             .object_type(building.type_ref(), rules)
             .is_some_and(|object| object.refinery)
@@ -246,11 +459,52 @@ fn unload_finishing(
         return 1;
     }
     set_unload_latch(&mut sim.interner, &mut sim.substrate, rules, id, false);
-    if new_order_pending(sim, id) {
-        stop_if_moving(sim, rules, id, effects);
-        commence_if_ready(sim, rules, id);
+    if new_order_pending(&sim.substrate.entities, id) {
+        stop_if_moving(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            &sim.path_grid,
+            &sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
+            &sim.trigger_runtime,
+            rules,
+            id,
+        );
+        sim.apply_stop_follow_ups(rules, effects);
+        commence_if_ready(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            rules,
+            id,
+        );
     } else {
-        let _ = sim.mission_queue_exact(
+        let _ = mission_queue_exact(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
             id,
             MissionId::from_known(MissionType::Harvest),
             0,
@@ -262,8 +516,30 @@ fn unload_finishing(
         // commences Harvest. A Chrono Miner's ore destination then keeps the
         // Teleport (the Unit setter's Teleporter arm) and warps, and the
         // warp's Per_Cell release drops the contact. Native reading; no row.
-        if sim.mission_ready_to_commence(id, rules) {
-            radio::transmit_to_contact(sim, id, RadioMessage::Break, rules, effects);
+        if mission_ready_to_commence(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            id,
+            rules,
+        ) {
+            crate::sim::radio::transmit_object_message_to_contact(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.house_alliances,
+                &sim.houses,
+                &sim.ares_tunnels,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                &mut sim.lifecycle_test_events,
+                id,
+                crate::sim::radio::RadioMessage::Break,
+                rules,
+            );
             let _ = sim.substrate.mission_commence_exact(id, now);
         }
     }
@@ -282,19 +558,26 @@ fn unload_finishing(
 /// queued Enter first. Evidence: tools/spatial_oracle/refinery_dock.json
 /// `per_cell_release` rows.
 pub(crate) fn per_cell_release_dock_contact(
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    ares_tunnels: &AresTunnels,
+    binary_frame: u32,
     rules: &RuleSet,
     id: u64,
-    effects: &mut FrameEffects<'_>,
 ) {
     let unload = MissionId::from_known(MissionType::Unload);
     let enter = MissionId::from_known(MissionType::Enter);
     // The Harvester arm, then the Weeder arm; each reads Contacts[0] afresh.
     for weeder in [false, true] {
-        let Some(entity) = sim.substrate.entities.get(id) else {
+        let Some(entity) = substrate.entities.get(id) else {
             return;
         };
-        let armed = sim
+        let armed = interner
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| {
                 if weeder {
@@ -315,9 +598,9 @@ pub(crate) fn per_cell_release_dock_contact(
                 .seldom
                 .radio_contacts
                 .slot(0)
-                .and_then(|contact| sim.substrate.entities.get(contact))
+                .and_then(|contact| substrate.entities.get(contact))
                 .filter(|contact| contact.category() == EntityCategory::Structure)
-                .and_then(|contact| sim.object_type(contact.type_ref(), rules))
+                .and_then(|contact| interner.object_type(contact.type_ref(), rules))
                 .is_some_and(|building| {
                     if weeder {
                         building.weeder
@@ -326,7 +609,20 @@ pub(crate) fn per_cell_release_dock_contact(
                     }
                 });
         if dock {
-            radio::transmit_to_contact(sim, id, RadioMessage::Break, rules, effects);
+            crate::sim::radio::transmit_object_message_to_contact(
+                &mut *substrate,
+                interner,
+                alliances,
+                houses,
+                ares_tunnels,
+                terrain_objects,
+                terrain,
+                binary_frame,
+                &mut *lifecycle_test_events,
+                id,
+                crate::sim::radio::RadioMessage::Break,
+                rules,
+            );
         }
     }
 }
@@ -384,21 +680,47 @@ pub(crate) fn clear_unload_latch(substrate: &mut ObjectSubstrate, id: u64) -> bo
 /// `Harvester=` type (`+0xE0E`) has the building west of it
 /// ([`unload_building`]) delete its Special animation (slot 10,
 /// `ClearAnimSlot @ 0x00451E40`), the one the unload gate starts.
-pub(crate) fn clear_unload_anim_for_destination(sim: &mut Simulation, rules: &RuleSet, id: u64) {
+pub(crate) fn clear_unload_anim_for_destination(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    fog: &mut FogState,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    expiry_listeners: &mut ExpiryListeners,
+    terrain: Option<&ResolvedTerrainGrid>,
+    smudge_grid: Option<&SmudgeGrid>,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    id: u64,
+) {
     let unload = MissionId::from_known(MissionType::Unload);
-    let Some(entity) = sim.substrate.entities.get(id) else {
+    let Some(entity) = substrate.entities.get(id) else {
         return;
     };
     if entity.mission.effective() != unload && entity.mission.queued() != unload {
         return;
     }
-    let harvester = sim
+    let harvester = interner
         .object_type(entity.type_ref(), rules)
         .is_some_and(|object| object.harvester);
-    if let Some(building) = unload_building(sim, id)
+    if let Some(building) = unload_building(&substrate.occupancy, &substrate.entities, terrain, id)
         && harvester
     {
-        sim.clear_building_anim_slot(building, 10);
+        clear_building_anim_slot(
+            substrate,
+            terrain_objects,
+            fog,
+            sounds,
+            projectiles,
+            waves,
+            expiry_listeners,
+            smudge_grid,
+            alpha_shapes,
+            building,
+            10,
+        );
     }
 }
 
@@ -406,12 +728,17 @@ pub(crate) fn clear_unload_anim_for_destination(sim: &mut Simulation, rules: &Ru
 /// The lookup also runs for non-harvesters in the destination setter's Unload
 /// arm741BC7..741C4A, before testing Harvester. Its Dummy stamp can change a
 /// retained Cell destination that Foot subsequently reads through virtual+4C.
-fn unload_building(sim: &Simulation, id: u64) -> Option<u64> {
-    let entity = sim.substrate.entities.get(id)?;
+fn unload_building(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+) -> Option<u64> {
+    let entity = entities.get(id)?;
     let location = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
     let x = crate::util::lepton::lepton_to_cell_packed(location.x).wrapping_sub(1) as u16;
     let y = crate::util::lepton::lepton_to_cell_packed(location.y) as u16;
-    let (x, y) = if let Some(terrain) = sim.resolved_terrain.as_ref() {
+    let (x, y) = if let Some(terrain) = resolved_terrain {
         let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
         let cell = cells.lookup((x as i16, y as i16));
         if cell == crate::map::cell_index::NativeCellIdentity::Dummy {
@@ -422,15 +749,13 @@ fn unload_building(sim: &Simulation, id: u64) -> Option<u64> {
     } else {
         (x, y)
     };
-    sim.substrate
-        .occupancy
-        .first_building_on_layer(x, y, MovementLayer::Ground)
+    occupancy.first_building_on_layer(x, y, MovementLayer::Ground)
 }
 
 /// `0x0073E539` / `0x0073E1F0`: a NavCom and a queued mission other than
 /// none or Harvest.
-fn new_order_pending(sim: &Simulation, id: u64) -> bool {
-    sim.substrate.entities.get(id).is_some_and(|entity| {
+fn new_order_pending(entities: &EntityStore, id: u64) -> bool {
+    entities.get(id).is_some_and(|entity| {
         let queued = entity.mission.queued();
         entity.navigation.nav_com().is_some()
             && queued != MissionId::NONE
@@ -439,19 +764,87 @@ fn new_order_pending(sim: &Simulation, id: u64) -> bool {
 }
 
 /// `vt+0x500` when the locomotor still moves (`0x0073DF1C` / `0x0073E22C`).
-fn stop_if_moving(sim: &mut Simulation, rules: &RuleSet, id: u64, effects: &mut FrameEffects<'_>) {
-    if let Some(entity) = sim.entities().get(id)
+fn stop_if_moving(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    triggers: &TriggerRuntime,
+    rules: &RuleSet,
+    id: u64,
+) {
+    if let Some(entity) = substrate.entities.get(id)
         && crate::sim::movement::motion_query::is_moving(entity).unwrap_or(false)
-        && let Err(cause) =
-            sim.locomotor_stop_moving(id, rules, Some(rules.overlay_registry()), effects)
+        && let Err(cause) = locomotor_stop_moving(
+            playfield_bounds,
+            playfield_size_height,
+            object_placement_scope_depth,
+            substrate,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            rng,
+            fog,
+            alliances,
+            lifecycle_test_events,
+            sounds,
+            teams,
+            houses,
+            zone_grid,
+            path_grid_slot,
+            resolved_terrain,
+            shared_cell_dummy,
+            overlays,
+            ares_firestorm,
+            triggers,
+            id,
+            rules,
+        )
     {
         log::warn!("Harvester {id} could not stop: {cause}");
     }
 }
 
 /// `Ready_To_Commence` (`vt+0x200`) then `Commence` (`vt+0x1EC`).
-fn commence_if_ready(sim: &mut Simulation, rules: &RuleSet, id: u64) {
-    sim.mission_host_promote(id, sim.session.binary_frame(), rules);
+fn commence_if_ready(
+    occupancy: &OccupancyGrid,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    rules: &RuleSet,
+    id: u64,
+) {
+    mission_host_promote(
+        occupancy,
+        entities,
+        interner,
+        houses,
+        terrain,
+        binary_frame,
+        id,
+        binary_frame,
+        rules,
+    );
 }
 
 /// Mission+0xBC: the harvester branch stores 3 at `0x0073E093` and 4 at
@@ -505,29 +898,40 @@ pub(crate) fn drain_first_slot(
 /// and `0x522D75`, which zero the stock amounts so the stock calls pay
 /// nothing): [`Simulation::ares_deposit_tiberium`].
 pub(crate) fn pay_refinery_owner(
-    sim: &mut Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &mut Houses,
     rules: &RuleSet,
     building: u64,
     slot: crate::rules::tiberium_type::TiberiumTypeId,
     bales: i32,
 ) {
     use crate::util::native_x87::MaskedX87Chop53 as X87;
-    let Some(owner) = sim.substrate.entities.get(building).map(|b| b.owner()) else {
+    let Some(owner) = entities.get(building).map(|b| b.owner()) else {
         return;
     };
-    let purifiers = super::miner_system::effective_purifier_count(sim, rules, owner);
+    let purifiers = super::miner_system::effective_purifier_count(
+        entities, interner, session, &*houses, rules, owner,
+    );
     let amount = X87::store_f32_masked_chop(X87::load_i32(bales));
     //73E42B..73E441 /522DCD..522DE3: count * bonus * amount,
     //stored to float BEFORE the base payment and positive-bonus test.
     let bonus = purifier_bonus_amount(amount, purifiers, rules.general.purifier_bonus);
     if rules.ares_form() {
-        sim.ares_deposit_tiberium(building, slot, amount, bonus, rules);
+        ares_deposit_tiberium(
+            entities, interner, session, houses, building, slot, amount, bonus, rules,
+        );
     } else {
         use crate::util::native_x87::MaskedX87Ordering;
         let slot = usize::from(slot.0);
-        sim.give_tiberium(owner, amount, slot, rules);
+        give_tiberium(
+            entities, interner, session, houses, owner, amount, slot, rules,
+        );
         if X87::compare(X87::load_f32(bonus), X87::load_i32(0)) == MaskedX87Ordering::Greater {
-            sim.give_tiberium(owner, bonus, slot, rules);
+            give_tiberium(
+                entities, interner, session, houses, owner, bonus, slot, rules,
+            );
         }
     }
 }

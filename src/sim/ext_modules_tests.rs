@@ -4,7 +4,15 @@
 use super::{ACTION_ADD_MONEY, ModuleSource, house_ref};
 use crate::headless_scenario::HeadlessScenario;
 use crate::rules::ini_parser::IniFile;
+use crate::sim::ext_modules::module_var_holder;
+use crate::sim::trigger_runtime::trigger_difficulty;
+use crate::sim::world::encode_megamission_record;
+use crate::sim::world::encode_module_message_record;
+use crate::sim::world::encode_scatter_record;
+use crate::sim::world::encode_stop_record;
+use crate::sim::world::entity_display_layer;
 use crate::sim::world::entity_object_type;
+use crate::sim::world::terrain_cell_level;
 
 const MAP: &str = "XMP03T4.MAP";
 const SEED: u32 = 0x1269;
@@ -697,9 +705,23 @@ fn order(
     use crate::sim::command::{Command, CommandEnvelope};
     let sim = &mut scene.runtime.simulation;
     let record = match command {
-        Command::Stop { entity_id } => sim.encode_stop_record(house, entity_id),
-        Command::Scatter { entity_id } => sim.encode_scatter_record(house, entity_id),
-        _ => sim.encode_megamission_record(house, &command),
+        Command::Stop { entity_id } => {
+            encode_stop_record(&sim.session, &sim.houses, house, entity_id)
+        }
+        Command::Scatter { entity_id } => encode_scatter_record(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            house,
+            entity_id,
+        ),
+        _ => encode_megamission_record(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            house,
+            &command,
+        ),
     }
     .expect("the order encodes");
     let tick = sim.session.tick();
@@ -918,9 +940,14 @@ fn muster_var(scene: &HeadlessScenario, index: usize, name: &str) -> i64 {
         .vars
         .lookup(ModuleSource::Mod, name)
         .unwrap_or_else(|| panic!("Muster Field declares {name}"));
-    let holder = sim
-        .module_var_holder(house_ref(index), var)
-        .expect("a house variable");
+    let holder = module_var_holder(
+        &sim.substrate.entities,
+        &sim.houses,
+        &sim.ext_modules,
+        house_ref(index),
+        var,
+    )
+    .expect("a house variable");
     sim.ext_modules.vars.read(var, holder).0
 }
 
@@ -934,8 +961,7 @@ fn muster_button(
 ) {
     use crate::sim::command::CommandEnvelope;
     let sim = &mut scene.runtime.simulation;
-    let record = sim
-        .encode_module_message_record(house, 0, &[what, index])
+    let record = encode_module_message_record(&sim.session, &sim.houses, house, 0, &[what, index])
         .expect("the message encodes");
     let tick = sim.session.tick();
     sim.queue_command(CommandEnvelope::synchronized(record, tick));
@@ -1072,7 +1098,7 @@ pub(super) fn spawn_for_computer(
         if !walkable || !empty {
             continue;
         }
-        let z = sim.terrain_cell_level(rx, ry).unwrap_or(0);
+        let z = terrain_cell_level(sim.resolved_terrain.as_ref(), rx, ry).unwrap_or(0);
         if let Some(id) = sim.spawn_object_at_height(type_name, owner.as_str(), rx, ry, 0, z, rules)
         {
             return (index, id, (rx, ry));
@@ -1804,7 +1830,8 @@ fn declared_variables_keep_their_scopes_defaults_and_saves() {
     assert_eq!(mem_i64(&scene, 0, 256), unit as i64);
     let read = |scene: &HeadlessScenario, scope: i64, var: i32| {
         let sim = scene.sim();
-        sim.ext_modules().declared_var(sim, scope, var)
+        sim.ext_modules()
+            .declared_var(&sim.substrate.entities, &sim.houses, scope, var)
     };
     let values = |scene: &HeadlessScenario| {
         [(0, 1000), (house, 1001), (unit as i64, 1002)].map(|(s, v)| read(scene, s, v))
@@ -1970,9 +1997,14 @@ fn a_rust_built_modifier_module_runs() {
         assert!(log.contains(&line), "{line} in {log:?}");
     }
     let sim = scene.sim();
-    assert_eq!(sim.ext_modules().declared_var(sim, 0, 1000), Some(8));
     assert_eq!(
-        sim.ext_modules().declared_var(sim, first as i64, 1001),
+        sim.ext_modules()
+            .declared_var(&sim.substrate.entities, &sim.houses, 0, 1000),
+        Some(8)
+    );
+    assert_eq!(
+        sim.ext_modules()
+            .declared_var(&sim.substrate.entities, &sim.houses, first as i64, 1001),
         Some(1)
     );
 }
@@ -2226,9 +2258,15 @@ fn a_module_reads_object_type_and_global_properties_through_their_owners() {
     };
     let expected = [
         i64::from(
-            sim.entity_display_layer(unit, rules)
-                .expect("layer")
-                .index(),
+            entity_display_layer(
+                &sim.substrate.entities,
+                &sim.interner,
+                sim.resolved_terrain.as_ref(),
+                unit,
+                rules,
+            )
+            .expect("layer")
+            .index(),
         ),
         i64::from(entity.body_facing_byte(sim.session.binary_frame())),
         object_type.armor_id().index() as i64,
@@ -2236,7 +2274,7 @@ fn a_module_reads_object_type_and_global_properties_through_their_owners() {
         0,
         i64::from(object_type.speed),
         category,
-        i64::from(sim.trigger_difficulty()),
+        i64::from(trigger_difficulty(&sim.session, &sim.trigger_runtime)),
     ];
     let values: Vec<i64> = (0..reads.len())
         .map(|i| mem_i64(&scene, 0, i * 8))

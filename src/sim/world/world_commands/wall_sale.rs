@@ -5,6 +5,8 @@
 use super::trace_wall_sell_zone_repair_step;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::bridge_state::BridgeRuntimeState;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::control_authority::CommandCapability;
 use crate::sim::intern::{InternKey, InternedId};
 use crate::sim::overlay_grid::{
@@ -14,6 +16,8 @@ use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_incremental::ZoneRepairKind;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::world::sim_map_services::cell_grid;
+use crate::sim::world::sim_navigation_rebuild::rebuild_zone_grid_full;
+use crate::sim::world::sim_state_access::control_scope_for_source;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation, SimulationWallRuntimeHost};
 
 impl Simulation {
@@ -48,64 +52,68 @@ impl Simulation {
             let _ = zone_grid.refresh_base_cell_attributes_at(terrain, rx, ry);
         }
     }
+}
 
-    /// Run the exact AssignOrphaned + local graph repair against the current
-    /// visit-prefix view. This does not publish `tail_grid`; the sale commits
-    /// the completed transaction once all cleanup visits finish.
-    fn repair_wall_sale_zone_prefix(
-        &mut self,
-        tail_grid: &PathGrid,
-        sold_cell: (u16, u16),
-        repair_cell: (u16, u16),
-        repair: ZoneRepairKind,
-    ) {
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
-            return;
-        };
-        #[cfg(not(any(test, feature = "test-support")))]
-        let _ = sold_cell;
-        let Some(_zone_grid) = self.zone_grid.as_mut() else {
-            return;
-        };
-        #[cfg(any(test, feature = "test-support"))]
-        trace_wall_sell_zone_repair_step(_zone_grid, tail_grid, sold_cell, repair_cell);
-        super::super::repair_zone_after_recalc(
-            &mut self.zone_grid,
-            tail_grid,
-            terrain,
-            self.bridge_state.as_ref(),
-            *self.playfield_bounds,
-            repair_cell,
-            repair,
-        );
+/// Run the exact AssignOrphaned + local graph repair against the current
+/// visit-prefix view. This does not publish `tail_grid`; the sale commits
+/// the completed transaction once all cleanup visits finish.
+fn repair_wall_sale_zone_prefix(
+    playfield_bounds: Option<PlayfieldBounds>,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    bridge_state: Option<&BridgeRuntimeState>,
+    tail_grid: &PathGrid,
+    sold_cell: (u16, u16),
+    repair_cell: (u16, u16),
+    repair: ZoneRepairKind,
+) {
+    let Some(terrain) = resolved_terrain else {
+        return;
+    };
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _ = sold_cell;
+    let Some(_zone_grid) = zone_grid_slot.as_mut() else {
+        return;
+    };
+    #[cfg(any(test, feature = "test-support"))]
+    trace_wall_sell_zone_repair_step(_zone_grid, tail_grid, sold_cell, repair_cell);
+    super::super::repair_zone_after_recalc(
+        &mut *zone_grid_slot,
+        tail_grid,
+        terrain,
+        bridge_state,
+        playfield_bounds,
+        repair_cell,
+        repair,
+    );
+}
+
+/// The canonical cell and overlay a wall sale's signed CellStruct names.
+pub(super) fn wall_sale_cell(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    x: i16,
+    y: i16,
+) -> Option<(u16, u16, crate::sim::overlay_grid::OverlayCell)> {
+    // EventClass rejects only the exact packed null CellStruct. Every
+    // other signed pair is resolved by the map's linear cell array (512
+    // wide on retail-size maps), so out-of-range components may alias a
+    // canonical slot.
+    if (x, y) == (0, 0) {
+        return None;
     }
-
-    /// The canonical cell and overlay a wall sale's signed CellStruct names.
-    pub(super) fn wall_sale_cell(
-        &self,
-        x: i16,
-        y: i16,
-    ) -> Option<(u16, u16, crate::sim::overlay_grid::OverlayCell)> {
-        // EventClass rejects only the exact packed null CellStruct. Every
-        // other signed pair is resolved by the map's linear cell array (512
-        // wide on retail-size maps), so out-of-range components may alias a
-        // canonical slot.
-        if (x, y) == (0, 0) {
-            return None;
-        }
-        let (rx, ry) = cell_grid(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.resolved_terrain.as_ref(),
-        )
+    let (rx, ry) = cell_grid(playfield_bounds, playfield_size_height, terrain)
         .canonical_coord(i32::from(x), i32::from(y))?;
-        let grid = self.overlay_grid.as_ref()?;
-        if rx >= grid.width() || ry >= grid.height() {
-            return None;
-        }
-        Some((rx, ry, *grid.cell(rx, ry)))
+    let grid = overlays?;
+    if rx >= grid.width() || ry >= grid.height() {
+        return None;
     }
+    Some((rx, ry, *grid.cell(rx, ry)))
+}
 
+impl Simulation {
     /// `HouseClass::Sell_Building_At_Cell @ 0x004FCE80` for house
     /// `command_owner` at cell `(x, y)`: the player's wall sale and the
     /// computer's in `AI_Manage_Build_Queue` (`sim::ai_build_need`). It sells
@@ -124,7 +132,14 @@ impl Simulation {
         overlays: &crate::rules::overlay_types::OverlayTypeRegistry,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let Some((rx, ry, cell)) = self.wall_sale_cell(x, y) else {
+        let Some((rx, ry, cell)) = wall_sale_cell(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            x,
+            y,
+        ) else {
             return false;
         };
         let (Some(overlay_id), Some(wall_owner)) = (cell.overlay_id, cell.wall_owner) else {
@@ -139,8 +154,7 @@ impl Simulation {
         let owner_admitted = native_owner_admitted
             || granted_source.is_some_and(|(source, primary)| {
                 primary != wall_owner
-                    && self
-                        .control_scope_for_source(source, wall_owner)
+                    && control_scope_for_source(&self.session, &self.houses, source, wall_owner)
                         .permits(CommandCapability::FullControl)
             });
         if !owner_admitted || !overlays.flags(overlay_id).is_some_and(|flags| flags.wall) {
@@ -247,7 +261,11 @@ impl Simulation {
             );
             let cleanup_zone_changed = recalc.zone_changed;
             if cleanup_zone_changed && let Some(prefix_grid) = tail_grid.as_ref() {
-                self.repair_wall_sale_zone_prefix(
+                repair_wall_sale_zone_prefix(
+                    self.playfield_bounds(),
+                    &mut self.zone_grid,
+                    self.resolved_terrain.as_ref(),
+                    self.bridge_state.as_ref(),
                     prefix_grid,
                     (rx, ry),
                     (nx, ny),
@@ -286,14 +304,26 @@ impl Simulation {
             if self.zone_grid.is_some() {
                 // HouseClass performs the sold-cell AssignOrphaned/graph tail
                 // after PostDestructionWallCleanup has completed every visit.
-                self.repair_wall_sale_zone_prefix(
+                repair_wall_sale_zone_prefix(
+                    self.playfield_bounds(),
+                    &mut self.zone_grid,
+                    self.resolved_terrain.as_ref(),
+                    self.bridge_state.as_ref(),
                     &tail_grid,
                     (rx, ry),
                     (rx, ry),
                     ZoneRepairKind::AssignOrphaned,
                 );
             } else {
-                self.rebuild_zone_grid_full(std::sync::Arc::clone(&tail_grid));
+                rebuild_zone_grid_full(
+                    self.playfield_bounds(),
+                    &mut self.zone_grid,
+                    &mut self.path_grid,
+                    self.resolved_terrain.as_ref(),
+                    self.bridge_state.as_ref(),
+                    self.overlay_grid.as_ref(),
+                    std::sync::Arc::clone(&tail_grid),
+                );
             }
             *self.path_grid = Some(tail_grid);
         }

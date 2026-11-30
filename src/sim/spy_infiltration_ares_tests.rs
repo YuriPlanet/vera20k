@@ -9,6 +9,8 @@ use crate::sim::intern::InternedId;
 use crate::sim::power_system::PowerState;
 use crate::sim::spy_infiltration::{AresInfiltrationArms, InfiltrationEffect};
 use crate::sim::superweapon::SuperWeaponInstance;
+use crate::sim::world::infiltrate_action;
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 const FRAME: u32 = 400;
@@ -17,7 +19,7 @@ const FRAME: u32 = 400;
 fn fixture(ini: &str) -> (Simulation, RuleSet, InternedId, InternedId) {
     let rules = RuleSet::from_ini(&IniFile::from_str(ini)).unwrap();
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
@@ -239,7 +241,7 @@ fn sabotage_arena() -> (Simulation, RuleSet) {
     )
     .unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x519FF8);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.session.set_binary_frame_for_test(FRAME);
     (sim, rules)
@@ -270,7 +272,16 @@ fn the_infiltrate_action_follows_the_ares_order() {
     let spy = spawn(&mut sim, "SPY", "Americans", 5);
     let thief = spawn(&mut sim, "THIEF", "Americans", 6);
     let seal = spawn(&mut sim, "SEAL", "Americans", 7);
-    let action = |sim: &Simulation, actor, target| sim.infiltrate_action(actor, target, &rules);
+    let action = |sim: &Simulation, actor, target| {
+        infiltrate_action(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.house_alliances,
+            actor,
+            target,
+            &rules,
+        )
+    };
     assert_eq!(action(&sim, saboteur, plant), A::Sabotage);
     assert_eq!(action(&sim, saboteur, vault), A::None, "immune");
     assert_eq!(action(&sim, spy, plant), A::Spy);
@@ -314,7 +325,6 @@ fn arrive(sim: &mut Simulation, rules: &RuleSet, building: u64) -> bool {
         },
         rules,
         None,
-        &mut FrameEffects::default(),
     );
     let result = sim
         .infantry_per_cell_building_entry(saboteur, rules, None, &mut FrameEffects::default())
@@ -435,7 +445,20 @@ fn stolen_tech_index_feeds_prerequisite_stolen_techs() {
     );
     let building = sim.spawn_object("B", "H0", 37, 52, 0, &rules).unwrap();
     let product = rules.object("Q").unwrap();
-    let status = |sim: &Simulation| requirements_met(sim, &rules, spy, &sim.houses[&spy], product);
+    let status = |sim: &Simulation| {
+        requirements_met(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &rules,
+            spy,
+            &sim.houses[&spy],
+            product,
+        )
+    };
     assert_eq!(status(&sim), RequirementStatus::Incomplete);
     sim.take_sound_events_for_test();
     for house in sim.houses.values_mut() {

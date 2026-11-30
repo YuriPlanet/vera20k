@@ -29,12 +29,9 @@ VERA20K 由玩家打造、為玩家而做，專案的方向由玩家說了算。
 
 想在 Nintendo Switch 上玩？可以試試 chumenzuoguai 製作的非官方[自製軟體移植版](https://gitee.com/chumenzuoguai/vera20k-switch/releases)。
 
-## 專案目標
+## 現況
 
-1. 保留原版《紅色警戒2：尤里的復仇》的玩法、畫面和氛圍。
-2. 支援在 500×500 的地圖上進行更大規模的戰鬥，最多容納 **20,000 個單位**。離線遭遇戰最多有 **120 個玩家席位**，區域網路與線上對戰最多有 **30 個**。
-3. 加入 RTS 遊戲中已有的功能，以及一些前所未見的功能。
-4. 內建多人遊戲客戶端
+遭遇戰、區域網路與線上對戰都已經能玩，VERA20K 還有不少原版沒有的功能，例如陣型指令、地形變形和 RA2 模式。模組和地圖還可以用 [Wasm 模組](docs/wasm-modules/guide.zh-CN.md)加入自己的程式碼。戰役還沒做完。接下來我們想把戰役做完，讓大規模戰鬥在舊電腦上也能流暢執行，再加入新的遊戲模式和功能。我們還想修正 bug、改進隨機地圖產生器，並把介面做得更好，尤其是多人遊戲的介面。
 
 ## 參與貢獻
 
@@ -140,7 +137,7 @@ VERA20K 預設使用《尤里的復仇》原版規則。你可以在 **Options**
 ## 地圖編輯器
 
 <p>
-  <a href="https://github.com/996666925/ra2-map-editor"><img src="https://avatars.githubusercontent.com/u/52450772?s=128" width="64" height="64" align="left" alt="996666925"></a>
+  <a href="https://github.com/996666925/ra2-map-editor"><img src="https://ra2.diy/favicon.svg" width="64" height="64" align="left" alt="YR Map Editor"></a>
   <a href="https://github.com/996666925/ra2-map-editor">YR Map Editor</a><br>
   製作《尤里的復仇》地圖，並在 VERA20K 中試玩。<br clear="all">
 </p>
@@ -149,6 +146,12 @@ VERA20K 預設使用《尤里的復仇》原版規則。你可以在 **Options**
   <a href="https://play.thaira2.com/fa2/"><img src="https://play.thaira2.com/fa2/assets/fa2/logo.png" width="64" height="64" align="left" alt="RA2:YR web map editor"></a>
   <a href="https://play.thaira2.com/fa2/">RA2:YR web map editor</a>（THAI RA2 LOVERS 製作）<br>
   在瀏覽器中用你自己的遊戲檔案製作《尤里的復仇》地圖。<br clear="all">
+</p>
+
+<p>
+  <a href="https://github.com/handama/FA2sp/releases"><img src="https://avatars.githubusercontent.com/u/55939089?s=128" width="64" height="64" align="left" alt="handama"></a>
+  <a href="https://github.com/handama/FA2sp/releases">FA2sp HDM Edition</a>（handama 製作）<br>
+  在 Windows 上製作《尤里的復仇》地圖，附帶大量額外工具與修正。<br clear="all">
 </p>
 
 ## 致謝與法律宣告

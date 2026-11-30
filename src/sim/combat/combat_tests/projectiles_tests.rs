@@ -3,6 +3,7 @@
 //! arms, clusters and rockers.
 
 use super::*;
+use crate::sim::world::effective_shared_cell_dummy;
 
 fn inviso_weapon_rules(inviso: bool, with_anim: bool) -> RuleSet {
     shooter_rules(
@@ -168,7 +169,8 @@ fn persistent_projectile_delays_damage_across_save_load_continuation() {
     sim.admit_projectile(projectile_id, fire.projectile_spawns[0]);
     let target_positions =
         BTreeMap::from([(2, ProjectileCoord::new(8 * 256 + 128, 5 * 256 + 128, 0))]);
-    let shared_cell_dummy = sim.effective_shared_cell_dummy();
+    let shared_cell_dummy =
+        effective_shared_cell_dummy(sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy);
     assert!(
         sim.projectiles
             .advance(0, &target_positions, None, &shared_cell_dummy, |_, _| None,)
@@ -180,7 +182,10 @@ fn persistent_projectile_delays_damage_across_save_load_continuation() {
     let mut restored = crate::sim::snapshot::GameSnapshot::load(&snapshot)
         .expect("pending projectile snapshot should load")
         .sim;
-    let restored_shared_cell_dummy = restored.effective_shared_cell_dummy();
+    let restored_shared_cell_dummy = effective_shared_cell_dummy(
+        restored.resolved_terrain.as_ref(),
+        &restored.shared_cell_dummy,
+    );
     let mut detonations = Vec::new();
     for _ in 0..8 {
         detonations = restored

@@ -15,7 +15,10 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::foot_approach::owns_foot_approach;
 use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::movement::infantry_action::{DO_DEPLOY, DO_DEPLOYED, DO_DEPLOYED_IDLE};
+use crate::sim::powered_unit::has_powered_center;
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::path_grid_snapshot;
 
 fn retail_rules() -> Option<RuleSet> {
     crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art()
@@ -24,7 +27,7 @@ fn retail_rules() -> Option<RuleSet> {
 /// The flat arena with the computer `Russians` and the human `Americans`.
 fn arena(rules: &RuleSet) -> Simulation {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 0x4D5690);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     sim.set_input_delay_ticks(0);
     sim.session.set_binary_frame_for_test(1);
@@ -61,7 +64,7 @@ fn order(sim: &mut Simulation, owner: &str, command: Command) {
 
 fn step(sim: &mut Simulation, rules: &RuleSet) {
     let commands = sim.take_due_commands();
-    let grid = sim.path_grid_snapshot();
+    let grid = path_grid_snapshot(&sim.path_grid);
     sim.advance_tick(&commands, Some(rules), grid.as_deref(), None, 33);
 }
 
@@ -255,12 +258,15 @@ fn a_robot_tank_stops_on_entering_the_first_cell_with_its_target_in_range() {
     // its orders (0x0070FBE0): order the tank after that.
     let americans = sim.interner.get("Americans").unwrap();
     for _ in 0..10 {
-        if sim.has_powered_center(americans) {
+        if has_powered_center(&sim.houses, americans) {
             break;
         }
         step(&mut sim, &rules);
     }
-    assert!(sim.has_powered_center(americans), "the Center powers up");
+    assert!(
+        has_powered_center(&sim.houses, americans),
+        "the Center powers up"
+    );
     order(
         &mut sim,
         "Americans",

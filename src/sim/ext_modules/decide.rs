@@ -11,16 +11,20 @@
 //!   (`0x005F5458` and `0x005F5468`) and the Strength write. Observation-only
 //!   receivers ask nothing. Clamped to
 //!   `0..=i32::MAX`; the native `min(Health)` follows.
-//! - `ProductionAllowed` → 1 allow, 0 disallow: once per frame at a fixed
+//! - `ProductionAllowed` → 1 allow, 0 disallow, 2 grant: once per frame at a fixed
 //!   step, the start of the module phase, for every house that is not
 //!   defeated (array order) and every TechnoType a `ProductionAllowed`
 //!   decider is bound to (ascending ID). `native` is
 //!   `HouseClass::CanBuild @ 0x004F7870` as the sidebar asks it (Yes is 1).
-//!   Explicit answers of 0 are kept in the trigger registry until the next
-//!   step. CanBuild's port ([`crate::sim::production::can_build`]) answers No for
-//!   them at its entry, beside VERA's room bans, whatever its flags. So the
+//!   Explicit answers of 0 and 2 are kept in the trigger registry until the
+//!   next step. CanBuild's port ([`crate::sim::production::can_build`])
+//!   answers No for a 0 at its entry, beside VERA's room bans, whatever its
+//!   flags; for a 2 (RFC 0001 0.3.0) it skips the technology, country and
+//!   prerequisite gates after the bans and module refusals, as the
+//!   developer trainer's Tech All does, keeping the build limits. So the
 //!   sidebar, a PRODUCE event, the per-frame production check, the AI's
-//!   choosers and FindFactory all read the cached result.
+//!   choosers and FindFactory all read the cached result. `native` is
+//!   CanBuild without the previous step's answers.
 //! - `ProductionQueued` → 1 allow, 0 refuse: `HouseClass::Begin_Production
 //!   @ 0x004FA350` for a PRODUCE event (player, module order), after the
 //!   held same-type resume (`0x004FA5A8..0x004FA5C4`) and before
@@ -98,7 +102,7 @@
 //!   decision and nothing nests deeper than two calls.
 //!
 //! Saves: decisions complete inside a frame, except the `ProductionAllowed`
-//! refusals, which the trigger registry saves and hashes. The substreams
+//! refusals and grants, which the trigger registry saves and hashes. The substreams
 //! start over each frame and are neither saved nor hashed. A handler's
 //! memory is saved and hashed.
 //!
@@ -117,7 +121,8 @@
 //!   `ProductionAllowed`, `ProductionQueued` and `Defeat` (not the
 //!   trigger's house).
 //! - `ProductionAllowed`: an answer of 1 cannot lift CanBuild's own refusal
-//!   (prerequisites, tech level, build limit); each request is its own
+//!   (prerequisites, tech level, build limit), 2 lifts all but the limit;
+//!   each request is its own
 //!   `on_decide` call (`count` 1), not one batch per module; the step asks
 //!   every house that is not defeated, the Neutral and Special houses too.
 //! - `CommandAllowed`: commands with no 8.3 number (Select, control groups,
@@ -145,9 +150,14 @@ use super::{ModuleEvent, ModuleSource, techno_type};
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::Command;
+use crate::sim::ext_modules::disable_ext_module;
+use crate::sim::ext_modules::triggers::module_trigger_house;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::production::{CanBuild, can_build};
 use crate::sim::rng::SimRng;
+use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::trigger_runtime::trigger_difficulty;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::{FrameEffects, Simulation};
 
@@ -432,7 +442,7 @@ impl Simulation {
         shape: Option<&LinkShape<'_>>,
         area: &mut ResultArea,
     ) -> Option<Link> {
-        let difficulty = self.trigger_difficulty();
+        let difficulty = trigger_difficulty(&self.session, &self.trigger_runtime);
         let trigger = self.trigger_runtime.module_triggers().get(handle)?;
         if !trigger.enabled || !trigger.admits_difficulty(difficulty) {
             return None;
@@ -449,9 +459,15 @@ impl Simulation {
         if self.ext_modules.slots[index].disabled.is_some() {
             return None;
         }
-        let house = house
-            .or(fixed_house)
-            .or_else(|| self.module_trigger_house(rules, event.subject));
+        let house = house.or(fixed_house).or_else(|| {
+            module_trigger_house(
+                &self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                rules,
+                event.subject,
+            )
+        });
         if !self.module_clauses_hold(rules, source, &clauses, event, house) {
             return None;
         }
@@ -512,7 +528,14 @@ impl Simulation {
                 answer.map(Link::Answered)
             }
             Err(fault) => {
-                self.disable_ext_module(index, Export::Decide, fault);
+                disable_ext_module(
+                    &mut self.trigger_effects,
+                    &mut self.trigger_runtime,
+                    &mut self.ext_modules,
+                    index,
+                    Export::Decide,
+                    fault,
+                );
                 None
             }
         }
@@ -576,14 +599,18 @@ impl Simulation {
     pub(super) fn decide_production_allowed(&mut self, rules: &RuleSet) {
         let triggers = self.trigger_runtime.module_triggers_mut();
         if !triggers.decides(EVENT_PRODUCTION_ALLOWED) {
-            if triggers.refuses_any_production() {
-                triggers.set_production_refusals(BTreeSet::new());
+            if triggers.refuses_any_production() || triggers.grants_any_production() {
+                let last = triggers.take_production_refusals();
+                let last_grants = triggers.take_production_grants();
+                self.recheck_changed_production(&last, &BTreeSet::new());
+                self.recheck_changed_production(&last_grants, &BTreeSet::new());
             }
             return;
         }
         let types = triggers.decided_types(EVENT_PRODUCTION_ALLOWED);
-        // `native` is CanBuild's own answer, with no module refusal kept.
+        // `native` is CanBuild's own answer, with no module answer kept.
         let last = triggers.take_production_refusals();
+        let last_grants = triggers.take_production_grants();
         let houses: Vec<(u32, InternedId)> = self
             .houses
             .order()
@@ -597,9 +624,25 @@ impl Simulation {
             .filter_map(|&id| Some((id, techno_type(rules, i32::try_from(id).ok()?)?)))
             .collect();
         let mut refusals = BTreeSet::new();
+        let mut grants = BTreeSet::new();
         for (house, owner) in houses {
             for &(type_id, object) in &objects {
-                let native = can_build(self, rules, owner, object, false, true) == CanBuild::Yes;
+                let native = can_build(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.type_tech_levels,
+                    &self.production,
+                    &self.session,
+                    &self.debug_tools,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    &self.ext_modules,
+                    rules,
+                    owner,
+                    object,
+                    false,
+                    true,
+                ) == CanBuild::Yes;
                 let event = ModuleEvent {
                     id: type_id as i32,
                     ..ModuleEvent::new(EVENT_PRODUCTION_ALLOWED, 0)
@@ -610,48 +653,109 @@ impl Simulation {
                     Some(house),
                     Some(type_id),
                     i64::from(native),
-                    // A refusal does not lapse because the budget did.
-                    last.contains(&(house, type_id)).then_some(0),
+                    // An answer does not lapse because the budget did.
+                    if last.contains(&(house, type_id)) {
+                        Some(0)
+                    } else {
+                        last_grants.contains(&(house, type_id)).then_some(2)
+                    },
                     None,
                     &mut ResultArea::none(),
-                    allow,
+                    allow_or_grant,
                 );
                 // The sidebar's native answer is the input to the decision.
-                // Only a module's veto is shared with other CanBuild routes.
-                if decided.answer == Some(0) {
-                    refusals.insert((house, type_id));
+                // A module's veto and grant are shared with every CanBuild
+                // route.
+                match decided.answer {
+                    Some(0) => {
+                        refusals.insert((house, type_id));
+                    }
+                    Some(2) => {
+                        grants.insert((house, type_id));
+                    }
+                    _ => {}
                 }
             }
         }
-        self.trigger_runtime
-            .module_triggers_mut()
-            .set_production_refusals(refusals);
+        self.recheck_changed_production(&last, &refusals);
+        self.recheck_changed_production(&last_grants, &grants);
+        let triggers = self.trigger_runtime.module_triggers_mut();
+        triggers.set_production_refusals(refusals);
+        triggers.set_production_grants(grants);
     }
 
-    /// Whether the latest `ProductionAllowed` step disallowed `object` to
-    /// `owner`: CanBuild's entry check (module docs). One branch without a
-    /// refusal kept.
-    pub(crate) fn module_refuses_production(
-        &self,
-        rules: &RuleSet,
-        owner: InternedId,
-        object: &ObjectType,
-    ) -> bool {
-        let triggers = self.trigger_runtime.module_triggers();
-        if !triggers.refuses_any_production() {
-            return false;
+    /// The tech-tree recheck (House+0x1FC) for each house whose kept
+    /// `ProductionAllowed` answers changed between `before` and `after`, so
+    /// its sidebar gains or drops the type at the late house step, as after
+    /// any other change to what it may build.
+    fn recheck_changed_production(
+        &mut self,
+        before: &BTreeSet<(u32, u32)>,
+        after: &BTreeSet<(u32, u32)>,
+    ) {
+        let mut houses: Vec<u32> = before
+            .symmetric_difference(after)
+            .map(|&(house, _)| house)
+            .collect();
+        houses.dedup();
+        for house in houses {
+            if let Some(owner) = self.houses.order().get(house as usize).copied() {
+                self.houses.request_house_tech_tree_recheck(owner);
+            }
         }
-        let (Some(house), Some(type_id)) = (
-            self.houses
-                .index_of(owner)
-                .and_then(|index| u32::try_from(index).ok()),
-            rules.type_handle(&object.id).map(|handle| handle.0),
-        ) else {
-            return false;
-        };
-        triggers.refuses_production(house, type_id)
     }
+}
 
+/// Whether the latest `ProductionAllowed` step disallowed `object` to
+/// `owner`: CanBuild's entry check (module docs). One branch without a
+/// refusal kept.
+pub(crate) fn module_refuses_production(
+    houses: &Houses,
+    trigger_runtime: &TriggerRuntime,
+    rules: &RuleSet,
+    owner: InternedId,
+    object: &ObjectType,
+) -> bool {
+    let triggers = trigger_runtime.module_triggers();
+    if !triggers.refuses_any_production() {
+        return false;
+    }
+    let (Some(house), Some(type_id)) = (
+        houses
+            .index_of(owner)
+            .and_then(|index| u32::try_from(index).ok()),
+        rules.type_handle(&object.id).map(|handle| handle.0),
+    ) else {
+        return false;
+    };
+    triggers.refuses_production(house, type_id)
+}
+
+/// Whether the latest `ProductionAllowed` step answered 2 for `object` and
+/// `owner`: CanBuild then skips the technology gates (module docs).
+pub(crate) fn module_grants_production(
+    houses: &Houses,
+    trigger_runtime: &TriggerRuntime,
+    rules: &RuleSet,
+    owner: InternedId,
+    object: &ObjectType,
+) -> bool {
+    let triggers = trigger_runtime.module_triggers();
+    if !triggers.grants_any_production() {
+        return false;
+    }
+    let (Some(house), Some(type_id)) = (
+        houses
+            .index_of(owner)
+            .and_then(|index| u32::try_from(index).ok()),
+        rules.type_handle(&object.id).map(|handle| handle.0),
+    ) else {
+        return false;
+    };
+    triggers.grants_production(house, type_id)
+}
+
+impl Simulation {
     /// `CommandAllowed` for `command` at the command receiver (module
     /// docs): one request per actor, each with `native` 1.
     pub(crate) fn module_admits_command(
@@ -662,7 +766,16 @@ impl Simulation {
         if !self.trigger_runtime.module_decides(EVENT_COMMAND_ALLOWED) {
             return CommandAdmission::Allowed;
         }
-        let Some(request) = super::orders::command_request(self, rules, command) else {
+        let Some(request) = super::orders::command_request(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.interner,
+            &self.session,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            rules,
+            command,
+        ) else {
             return CommandAdmission::Allowed;
         };
         let mut allowed = Vec::with_capacity(request.actors.len());
@@ -704,4 +817,12 @@ pub(crate) enum CommandAdmission {
 /// A yes/no result: 1 or 0; anything else keeps the previous result.
 pub(crate) fn allow(answer: i64) -> Option<i64> {
     matches!(answer, 0 | 1).then_some(answer)
+}
+
+/// `ProductionAllowed`'s result: 0 refuses, 1 keeps CanBuild's own answer,
+/// 2 allows past the technology, country and prerequisite gates (the room
+/// bans, `AllowType` forbids and build limits still hold); anything else
+/// keeps the previous result.
+pub(crate) fn allow_or_grant(answer: i64) -> Option<i64> {
+    matches!(answer, 0..=2).then_some(answer)
 }

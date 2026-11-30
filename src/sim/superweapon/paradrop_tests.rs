@@ -704,8 +704,14 @@ fn mission_plane(sim: &mut Simulation, rules: &RuleSet, row: &Value, target: (u1
                 .set_sub_y_for_test(SimFixed::from_num(y % 256));
             let entities = &sim.substrate.entities;
             let plane = entities.get(id).unwrap();
-            if crate::sim::combat::object_distance_to(plane.stable_id(), &goal, &sim)
-                == Some(distance)
+            if crate::sim::combat::object_distance_to(
+                plane.stable_id(),
+                &goal,
+                &sim.substrate.entities,
+                &sim.terrain_objects,
+                &sim.projectiles,
+                sim.resolved_terrain.as_ref(),
+            ) == Some(distance)
             {
                 placed = true;
                 break 'search;
@@ -847,7 +853,14 @@ fn drop_payload_matches_native() {
         entity.mission_leaf.set_paradrop_passes_for_test(passes);
         let rearm = entity.seldom.rearm_timer.timer();
         if flag(row, "team") {
-            crate::sim::team_script_vm::join_team_for_test(&mut sim, &[plane], false, false);
+            crate::sim::team_script_vm::join_team_for_test(
+                &sim.substrate.entities,
+                &mut sim.interner,
+                &mut sim.team_script_vm,
+                &[plane],
+                false,
+                false,
+            );
         }
         let ids = cargo(&sim, plane);
         let landing = events(row, "cell_at")

@@ -112,6 +112,43 @@ impl PictureHdPage {
         }
     }
 
+    /// The browser build's: [`Self::empty`], with a house layer only when
+    /// `house`: a page of the picture budget (`sprite_atlas_budget.rs`),
+    /// whose frames without house colour go on pages without one.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    pub(crate) fn empty_with(device: &wgpu::Device, side: u32, levels: u32, house: bool) -> Self {
+        let texture = |label, format, mip_level_count| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d {
+                        width: side,
+                        height: side,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default())
+        };
+        Self {
+            color: texture("Picture page", wgpu::TextureFormat::Rgba8Unorm, levels),
+            indices: texture("Picture page indices", wgpu::TextureFormat::R8Uint, 1),
+            house: house.then(|| {
+                texture(
+                    "Picture page house layer",
+                    wgpu::TextureFormat::Rg8Unorm,
+                    levels,
+                )
+            }),
+            size: [side, side],
+        }
+    }
+
     /// Write a rectangle of [`Self::empty`]'s page at `origin` texels, `size`
     /// texels at level 0 (both whole multiples of the last level's texel):
     /// `color` and `house`, their `levels` mip levels one after another

@@ -228,7 +228,7 @@ fn a_temporal_warp_start_on_a_building_raises_event6_on_its_house_tags() {
 /// the authored6+8 join House attachment, and action38 breaks the alliance.
 fn warning_precedes_house_tag_alliance_change(temporal: bool) {
     use crate::sim::intern::InternedId;
-    use crate::sim::world::{SimSoundEvent, SoundBoundary};
+    use crate::sim::world::{ClientWorld, SimSoundEvent, SoundBoundary};
     use std::cell::{Cell, RefCell};
 
     struct Listener {
@@ -240,7 +240,7 @@ fn warning_precedes_house_tag_alliance_change(temporal: bool) {
     impl SoundBoundary for Listener {
         fn consume(
             &mut self,
-            sim: &Simulation,
+            sim: ClientWorld<'_>,
             _: &crate::rules::ruleset::RuleSet,
             events: &[SimSoundEvent],
         ) {
@@ -250,9 +250,9 @@ fn warning_precedes_house_tag_alliance_change(temporal: bool) {
                     self.warnings
                         .borrow_mut()
                         .push(crate::map::houses::is_allied_with(
-                            sim.house_alliances.as_map(),
-                            sim.interner.resolve(self.victim),
-                            sim.interner.resolve(self.player),
+                            sim.house_alliances().as_map(),
+                            sim.interner().resolve(self.victim),
+                            sim.interner().resolve(self.player),
                         ));
                 }
             }

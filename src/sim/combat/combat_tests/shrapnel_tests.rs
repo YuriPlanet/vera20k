@@ -1,6 +1,9 @@
 //! Projectile shrapnel: admission, counts, aim and the shared dummy lookups.
 
 use super::*;
+use crate::sim::world::intern_rule_type_ids;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_next_stable_object_id_for_test;
 
 #[test]
 fn campaign_reverse_only_alliance_keeps_shrapnel_hostile_head_before_random_cell_child() {
@@ -248,8 +251,8 @@ fn shrapnel_world(rules: &RuleSet, entities: Vec<GameEntity>) -> Simulation {
     *sim.interner = test_interner();
     *sim.substrate.occupancy = OccupancyGrid::rebuild(&store);
     *sim.substrate.entities = store;
-    sim.set_next_stable_object_id_for_test(next_id);
-    sim.intern_rule_type_ids(rules);
+    set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, next_id);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     *sim.native_unique_ids =
         Some(crate::sim::native_identity::NativeUniqueIdCursor::for_synthetic_simulation());
@@ -729,7 +732,7 @@ fn gsi_04_01_projectile_shrapnel_captures_each_shared_dummy_lookup() {
     let mut sim = Simulation::with_seed(0x46_a310);
     *sim.substrate.entities = entities;
     *sim.substrate.occupancy = occupancy;
-    sim.set_next_stable_object_id_for_test(2);
+    set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 2);
     *sim.interner = interner;
     *sim.native_unique_ids =
         Some(crate::sim::native_identity::NativeUniqueIdCursor::for_synthetic_simulation());

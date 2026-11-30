@@ -18,6 +18,7 @@ use crate::sim::overlay_grid::OverlayCell;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::sim_map_services::cell_grid;
+use crate::sim::world::sim_navigation_rebuild::publish_cell_and_assign_orphaned_zone;
 
 impl Simulation {
     /// AreaDamage48A2C4..48A319 (original gamemd.exe): redraw, clear only
@@ -65,7 +66,20 @@ impl Simulation {
                 terrain.shared_cell_dummy().write_overlay_identity(-1);
             }
         }
-        self.publish_cell_and_assign_orphaned_zone(rules, coord, None);
+        publish_cell_and_assign_orphaned_zone(
+            self.playfield_bounds(),
+            &self.substrate.entities,
+            &self.interner,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &mut self.structure_navigation_cells,
+            self.resolved_terrain.as_ref(),
+            self.bridge_state.as_ref(),
+            self.overlay_grid.as_ref(),
+            rules,
+            coord,
+            None,
+        );
         self.stop_all_targeting_cell(coord.0, coord.1, rules, effects);
         true
     }
@@ -124,52 +138,57 @@ pub fn cell_objects<'w>(
     occupancy.cell_objects(cell.0, cell.1, layer, terrain_objects.members_at(cell))
 }
 
-impl Simulation {
-    /// `CellClass::GetContent`: the deck list (`+0xE8`) when the cell has a
-    /// `BridgeHead` (`+0x140 & 0x100`), otherwise the ground list (`+0xE4`).
-    pub(crate) fn native_cell_content(
-        &self,
-        cell: (u16, u16),
-    ) -> impl Iterator<Item = CellObjectMember> + '_ {
-        let layer = if self.cell_has_bridge_head(cell) {
-            MovementLayer::Bridge
-        } else {
-            MovementLayer::Ground
-        };
-        cell_objects(
-            &self.substrate.occupancy,
-            &self.terrain_objects,
-            cell,
-            layer,
+/// `CellClass::GetContent`: the deck list (`+0xE8`) when the cell has a
+/// `BridgeHead` (`+0x140 & 0x100`), otherwise the ground list (`+0xE4`).
+pub(crate) fn native_cell_content<'w>(
+    occupancy: &'w OccupancyGrid,
+    terrain_objects: &'w TerrainObjectStore,
+    terrain: Option<&'w ResolvedTerrainGrid>,
+    cell: (u16, u16),
+) -> impl Iterator<Item = CellObjectMember> + 'w {
+    let layer = if cell_has_bridge_head(terrain, cell) {
+        MovementLayer::Bridge
+    } else {
+        MovementLayer::Ground
+    };
+    cell_objects(occupancy, terrain_objects, cell, layer)
+}
+
+/// `CellClass::ContainsBridge`: the cell's `BridgeHead` flag.
+pub(crate) fn cell_has_bridge_head(
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    cell: (u16, u16),
+) -> bool {
+    resolved_terrain.is_some_and(|terrain| {
+        crate::sim::cell_rect::get_cellclass_fallback(
+            Some(terrain),
+            i32::from(cell.0),
+            i32::from(cell.1),
         )
-    }
+        .bridge_flags_0x1180()
+            & crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL
+            != 0
+    })
+}
 
-    /// `CellClass::ContainsBridge`: the cell's `BridgeHead` flag.
-    pub(crate) fn cell_has_bridge_head(&self, cell: (u16, u16)) -> bool {
-        self.resolved_terrain.as_ref().is_some_and(|terrain| {
-            crate::sim::cell_rect::get_cellclass_fallback(
-                Some(terrain),
-                i32::from(cell.0),
-                i32::from(cell.1),
-            )
-            .bridge_flags_0x1180()
-                & crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL
-                != 0
-        })
-    }
-
+impl Simulation {
     /// The head of a cell's ground list (`CellClass+0xE4`), the object
     /// `Tactical::PickObjectAtScreenPoint @ 0x006DA380` falls back to when no
     /// registered object is near the point (`0x006DA4B8..0x006DA4FB`).
     pub fn first_ground_cell_object(&self, cell: (u16, u16)) -> Option<CellObjectMember> {
-        cell_objects(
-            &self.substrate.occupancy,
-            &self.terrain_objects,
-            cell,
-            MovementLayer::Ground,
-        )
-        .next()
+        first_ground_cell_object(&self.substrate.occupancy, &self.terrain_objects, cell)
     }
+}
+
+/// The head of a cell's ground list (`CellClass+0xE4`), the object
+/// `Tactical::PickObjectAtScreenPoint @ 0x006DA380` falls back to when no
+/// registered object is near the point (`0x006DA4B8..0x006DA4FB`).
+pub fn first_ground_cell_object(
+    occupancy: &OccupancyGrid,
+    terrain_objects: &TerrainObjectStore,
+    cell: (u16, u16),
+) -> Option<CellObjectMember> {
+    cell_objects(occupancy, terrain_objects, cell, MovementLayer::Ground).next()
 }
 
 pub(crate) fn cell_object_list_location(
@@ -211,6 +230,7 @@ impl Simulation {
     /// Read Object+30 at the caller's before/after-hit continuation. Movement
     /// replaces the link; a found removal clears it. Never retain a snapshot
     /// of all targets across a synchronous receiver.
+    #[cfg(test)]
     pub(crate) fn next_cell_object(&self, object: CellObjectMember) -> Option<CellObjectMember> {
         next_cell_object(
             self.playfield_bounds(),

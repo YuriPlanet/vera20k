@@ -4,6 +4,9 @@ use super::Simulation;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::cell_content::cell_objects;
+use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use std::collections::BTreeMap;
 
 #[test]
@@ -12,7 +15,18 @@ fn custom_foundation_mark_navigation_outline_restore_and_uninit() {
     for row in crate::rules::foundation::custom_tests::native_rows() {
         let rules = crate::rules::foundation::custom_tests::rules(&row);
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x568411);
-        sim.rebuild_dynamic_navigation(&rules);
+        rebuild_dynamic_navigation(
+            sim.playfield_bounds(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &mut sim.structure_navigation_cells,
+            sim.resolved_terrain.as_ref(),
+            sim.bridge_state.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &rules,
+        );
         let id = sim
             .spawn_object("CUSTOM_TEST", "Americans", 20, 20, 0, &rules)
             .expect("synthetic custom Building through production Unlimbo");
@@ -34,11 +48,24 @@ fn custom_foundation_mark_navigation_outline_restore_and_uninit() {
                 )
             })
             .collect();
-        assert!(sim.rebuild_dynamic_navigation(&rules));
+        assert!(rebuild_dynamic_navigation(
+            sim.playfield_bounds(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &mut sim.structure_navigation_cells,
+            sim.resolved_terrain.as_ref(),
+            sim.bridge_state.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &rules
+        ));
         for y in 18..26 {
             for x in 18..25 {
                 assert_eq!(
-                    sim.path_grid_snapshot().unwrap().is_walkable(x, y),
+                    path_grid_snapshot(&sim.path_grid)
+                        .unwrap()
+                        .is_walkable(x, y),
                     !occupied.contains(&(x, y)),
                     "{} cell{x},{y}",
                     row["name"]
@@ -97,8 +124,29 @@ fn custom_foundation_mark_navigation_outline_restore_and_uninit() {
         let bytes = GameSnapshot::save(&sim, 0, 0, "custom-foundation.map", 0);
         let mut restored: Simulation = GameSnapshot::load(&bytes).unwrap().sim;
         restored.restore_after_snapshot_load().unwrap();
-        restored.install_resolved_terrain_for_new_map(terrain);
-        restored.rebuild_dynamic_navigation(&rules);
+        install_resolved_terrain_for_new_map(
+            &mut restored.terrain_objects,
+            &mut restored.houses,
+            &mut restored.movement_pass_cache,
+            &mut restored.resolved_terrain,
+            &mut restored.shared_cell_dummy,
+            &mut restored.real_cell_bridge_flags_0x1180,
+            &mut restored.dynamic_terrain_cells,
+            &mut restored.ice_cracks,
+            terrain,
+        );
+        rebuild_dynamic_navigation(
+            restored.playfield_bounds(),
+            &restored.substrate.entities,
+            &restored.interner,
+            &mut restored.zone_grid,
+            &mut restored.path_grid,
+            &mut restored.structure_navigation_cells,
+            restored.resolved_terrain.as_ref(),
+            restored.bridge_state.as_ref(),
+            restored.overlay_grid.as_ref(),
+            &rules,
+        );
         assert_eq!(
             restored
                 .entities()
@@ -110,15 +158,34 @@ fn custom_foundation_mark_navigation_outline_restore_and_uninit() {
             &rules.object("CUSTOM_TEST").unwrap().foundation
         );
         for &(x, y) in &occupied {
-            assert!(!restored.path_grid_snapshot().unwrap().is_walkable(x, y));
+            assert!(
+                !path_grid_snapshot(&restored.path_grid)
+                    .unwrap()
+                    .is_walkable(x, y)
+            );
         }
         restored.uninit_with_rules(id, &rules);
         restored.flush_pending_delete();
-        restored.rebuild_dynamic_navigation(&rules);
+        rebuild_dynamic_navigation(
+            restored.playfield_bounds(),
+            &restored.substrate.entities,
+            &restored.interner,
+            &mut restored.zone_grid,
+            &mut restored.path_grid,
+            &mut restored.structure_navigation_cells,
+            restored.resolved_terrain.as_ref(),
+            restored.bridge_state.as_ref(),
+            restored.overlay_grid.as_ref(),
+            &rules,
+        );
         assert!(restored.entities().get(id).is_none());
         assert_eq!(restored.substrate.hidden_occupation.entry_count(), 0);
         for &(x, y) in &occupied {
-            assert!(restored.path_grid_snapshot().unwrap().is_walkable(x, y));
+            assert!(
+                path_grid_snapshot(&restored.path_grid)
+                    .unwrap()
+                    .is_walkable(x, y)
+            );
             assert!(
                 !restored
                     .cell_objects((x, y), MovementLayer::Ground)

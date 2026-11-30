@@ -1120,12 +1120,12 @@ impl App {
                 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
                 let music_player = startup_audio
                     .initialize_music_output
-                    .then(MusicPlayer::new)
+                    .then(|| MusicPlayer::on_output(&options_profile.audio_output))
                     .flatten();
                 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
                 let sfx_player = startup_audio
                     .initialize_sfx_output
-                    .then(SfxPlayer::new)
+                    .then(|| SfxPlayer::on_output(&options_profile.audio_output))
                     .flatten();
                 let launcher_audio_available =
                     crate::app::audio_runtime::derive_launcher_audio_available(

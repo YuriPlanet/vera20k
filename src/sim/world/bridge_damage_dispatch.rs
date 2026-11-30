@@ -7,6 +7,7 @@ use crate::map::cell_index::NativeCellIdentity;
 use crate::sim::bridge_state::damage_dispatch::{self, CellFields, CellReader, DamageHost};
 use crate::sim::bridge_state::publication::CellCoord;
 use crate::sim::bridge_state::ramp_repair::{Family, HutCells};
+use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::cell_content::cell_overlay;
 use std::hash::{Hash, Hasher};
@@ -61,19 +62,20 @@ mod moving_collapse_tests;
 /// The live cell reads behind a driver selection and the CABHUT fallback's
 /// anchor search.
 pub(super) struct LiveCells<'a> {
-    sim: &'a Simulation,
+    terrain: Option<&'a crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    overlays: Option<&'a OverlayGrid>,
 }
 
 impl<'a> LiveCells<'a> {
-    pub(super) fn new(sim: &'a Simulation) -> Self {
-        Self { sim }
+    pub(super) fn new(
+        terrain: Option<&'a crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        overlays: Option<&'a OverlayGrid>,
+    ) -> Self {
+        Self { terrain, overlays }
     }
 
     fn terrain(&self) -> &'a ResolvedTerrainGrid {
-        self.sim
-            .resolved_terrain
-            .as_ref()
-            .expect("bridge damage terrain")
+        self.terrain.expect("bridge damage terrain")
     }
 }
 
@@ -102,12 +104,7 @@ impl CellReader for LiveCells<'_> {
     fn fields(&self, cell: Self::Cell) -> CellFields {
         let terrain = self.terrain();
         // Every bridge writer publishes CellClass+44 synchronously.
-        let overlay = cell_overlay(
-            self.sim.resolved_terrain.as_ref(),
-            self.sim.overlay_grid.as_ref(),
-            cell,
-        )
-        .overlay_id;
+        let overlay = cell_overlay(self.terrain, self.overlays, cell).overlay_id;
         CellFields {
             flags: terrain.native_cell_flags(cell),
             tile: terrain.native_cell_tile_index(cell),
@@ -181,8 +178,14 @@ impl<'a> BridgeDamageDrivers<'a> {
             .as_ref()
             .expect("bridge damage terrain")
             .native_cell_identity(input);
-        let returned = damage_dispatch::select_driver(&mut LiveCells::new(self.sim), cell)
-            .is_some_and(|path| self.run(input, path));
+        let returned = damage_dispatch::select_driver(
+            &mut LiveCells::new(
+                self.sim.resolved_terrain.as_ref(),
+                self.sim.overlay_grid.as_ref(),
+            ),
+            cell,
+        )
+        .is_some_and(|path| self.run(input, path));
         //587394 reloads the data and5873D4 reloads the live count after each
         //receiver: nested calls can clear this vector; callbacks can append.
         let mut index = 0;
@@ -249,7 +252,10 @@ struct LiveDamage<'a> {
 
 impl LiveDamage<'_> {
     fn cells(&self) -> LiveCells<'_> {
-        LiveCells::new(self.drivers.sim)
+        LiveCells::new(
+            self.drivers.sim.resolved_terrain.as_ref(),
+            self.drivers.sim.overlay_grid.as_ref(),
+        )
     }
 }
 

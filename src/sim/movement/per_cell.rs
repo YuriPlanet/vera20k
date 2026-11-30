@@ -18,23 +18,46 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::aircraft::aircraft_may_leave_map;
+use crate::sim::ares_tunnel::ares_tunnel_type;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::NavTargetRef;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::house_threat::spatial_threat_at_per_cell;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::lifecycle_request::{LifecycleRequest, UninitReason};
 use crate::sim::mission::authority::LiveReadyInputProvider;
+use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::movement::foot_range_stop::foot_per_cell_range_stop;
+use crate::sim::movement::infantry_scatter::set_infantry_null_destination;
+use crate::sim::movement::locomotion::power::locomotor_power_off;
 use crate::sim::movement::track_host::track_survives;
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::power_system::PowerStates;
 use crate::sim::radio::{self, RadioMessage, RadioPayload};
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::team_script_vm::member_team_is_moving_outside_playfield;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::DiscoveryFollowUps;
+use crate::sim::world::apply_wall_damage;
 use crate::sim::world::cell_overlay;
+use crate::sim::world::deselect_over_player_shroud;
+use crate::sim::world::each_represented_player_map;
 use crate::sim::world::entity_object_type;
+use crate::sim::world::foot_can_enter;
+use crate::sim::world::house_return_cell;
+use crate::sim::world::lifecycle::leave_techno_discovery;
+use crate::sim::world::promote_entity_playfield_membership_after_move;
+use crate::sim::world::refresh_object_sight;
+use crate::sim::world::refresh_object_sight_border;
+use crate::sim::world::represented_player_maps;
+use crate::sim::world::techno_discovered_by_viewer;
+use crate::sim::world::world_orders::house_is_human_player;
 use crate::sim::world::{
     FrameAdvanceError, FrameEffects, SimSoundEvent, Simulation, UninitContext,
 };
@@ -192,7 +215,26 @@ impl Simulation {
                 effects,
             );
             // `0x0073A52B`: ILoco+0x5C, Hover's override included.
-            self.locomotor_power_off(id, rules, registry, effects);
+            locomotor_power_off(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.lifecycle_test_events,
+                &self.team_script_vm,
+                &self.houses,
+                self.zone_grid.as_ref(),
+                self.path_grid.as_deref(),
+                &self.resolved_terrain,
+                self.overlay_grid.as_ref(),
+                id,
+                rules,
+            );
+            self.apply_stop_follow_ups(rules, effects);
             return true;
         }
         let Some(entity) = self.substrate.entities.get(id) else {
@@ -293,7 +335,23 @@ impl Simulation {
         }
         let cell = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain)
             .lookup_world(location.x, location.y);
-        let refused = self.foot_can_enter(
+        let refused = foot_can_enter(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.fog,
+            &self.house_alliances,
+            &self.team_script_vm,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
             id,
             cell,
             crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
@@ -331,11 +389,50 @@ impl Simulation {
         };
         let warhead_ref = self.interner.intern(&warhead.id);
         let at = crate::sim::projectile::ProjectileCoord::new(location.x, location.y, location.z);
-        let land = crate::sim::combat::detonation_anim::land_at(self, at);
-        if let Some(effect) = crate::sim::combat::detonation_anim::effect(
-            self, rules, warhead, strength, land, at, at, false,
+        let land = crate::sim::combat::detonation_anim::land_at(
+            self.resolved_terrain.as_ref(),
+            &self.shared_cell_dummy,
+            at,
+        );
+        if let Some(effect) = crate::sim::combat::detonation_anim::explosion_effect(
+            &mut self.interner,
+            &mut self.scenario_rng,
+            self.resolved_terrain.as_ref(),
+            &self.shared_cell_dummy,
+            &self.lightning_storm,
+            rules,
+            warhead,
+            strength,
+            land,
+            at,
+            at,
+            false,
         ) {
-            crate::sim::world::damage_consequences::admit_explosion_effect(self, rules, effect);
+            crate::sim::world::damage_consequences::admit_explosion_effect(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.houses,
+                &self.effect_anims,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
+                rules,
+                effect,
+            );
         }
         self.combat_light_requests
             .emit(crate::sim::combat::CombatLightRequest::Impact {
@@ -431,8 +528,39 @@ impl Simulation {
         // that `MapClass::Resize` (`0x00565C10`) allocates cells over, so no
         // arrival in a real cell fails it.
         if reason == PerCellReason::Arrival && per_cell_owner_alive(&self.substrate.entities, id) {
-            self.refresh_object_sight(id, rules, 0, effects);
-            self.refresh_object_sight_border(id, UninitContext::new(rules));
+            refresh_object_sight(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &mut self.substrate.discovery_follow_ups,
+                &self.interner,
+                &self.session,
+                &mut self.fog,
+                &self.house_alliances,
+                &mut self.houses,
+                &self.reveal_viewers,
+                &self.path_grid,
+                self.resolved_terrain.as_ref(),
+                &mut self.dirty_cells,
+                &mut self.power_states,
+                &self.trigger_runtime,
+                id,
+                rules,
+                0,
+                effects,
+            );
+            refresh_object_sight_border(
+                &self.substrate.entities,
+                &self.session,
+                &mut self.fog,
+                &self.houses,
+                &self.reveal_viewers,
+                &self.resolved_terrain,
+                id,
+                UninitContext::new(rules),
+            );
         }
         // Unit PerCell2 739EC0: after MCV retry, +6D1==0 admits
         // Ready(+200)73ACC2 -> Commence(+1EC)73ACD1, BEFORE full-cell
@@ -460,7 +588,19 @@ impl Simulation {
         // 0x0073ACD7..0x0073ADC4: a harvester (or weeder) off Enter/Unload
         // drops a refinery (weeder) contact at every track end.
         if reason == PerCellReason::Arrival {
-            crate::sim::miner::per_cell_release_dock_contact(self, rules, id, effects);
+            crate::sim::miner::per_cell_release_dock_contact(
+                &mut self.substrate,
+                &self.interner,
+                &self.terrain_objects,
+                &self.house_alliances,
+                &mut self.lifecycle_test_events,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                &self.ares_tunnels,
+                self.session.binary_frame(),
+                rules,
+                id,
+            );
         }
         // `0x0073AE1B..0x0073AFD3`: a stopped unit its own cell refuses
         // scatters on Enter; otherwise it blows itself up and returns before
@@ -701,7 +841,19 @@ impl Simulation {
             //defer it across this native boundary.
             effects.flush_sound(self, rules);
         }
-        self.apply_wall_damage(target, -1, registry);
+        apply_wall_damage(
+            self.playfield_bounds(),
+            &mut self.scenario_rng,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &mut self.resolved_terrain,
+            self.bridge_state.as_ref(),
+            &mut self.overlay_grid,
+            &mut self.dirty_cells,
+            target,
+            -1,
+            registry,
+        );
         if let Some(actor) = self.substrate.entities.get_mut(id) {
             actor.rocking_mut().recoil_after_overlay_crush();
             //73B067 clears Foot+6B5 after the damage call, even when the
@@ -733,7 +885,9 @@ impl Simulation {
         }
         let nav_com = unit.navigation.nav_com();
         let nav_techno = match nav_com {
-            Some(NavTargetRef::Object { id }) => crate::sim::radio::as_techno(self, id),
+            Some(NavTargetRef::Object { id }) => {
+                crate::sim::radio::as_techno(&self.substrate.entities, id)
+            }
             _ => None,
         };
         let mission = unit.mission.effective().known();
@@ -846,7 +1000,7 @@ impl Simulation {
             // Abstract+14 mask1 is Techno: ask that object to dock, ignore
             // its reply, then reach the shared building Scatter tail.
             if let Some(NavTargetRef::Object { id: target }) = nav_com
-                && let Some(target) = crate::sim::radio::as_techno(self, target)
+                && let Some(target) = crate::sim::radio::as_techno(&self.substrate.entities, target)
             {
                 crate::sim::radio::transmit(
                     self,
@@ -992,7 +1146,23 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) {
-        let Some(post) = self.house_return_cell(owner, id) else {
+        let Some(post) = house_return_cell(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.terrain_objects,
+            &mut self.scenario_rng,
+            &self.houses,
+            self.zone_grid.as_ref(),
+            self.path_grid.as_deref(),
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            self.session.binary_frame(),
+            owner,
+            id,
+        ) else {
             if let Some(unit) = self.substrate.entities.get_mut(id) {
                 unit.set_archive_target(None);
             }
@@ -1000,7 +1170,13 @@ impl Simulation {
         };
         let now = self.session.binary_frame();
         let readiness = LiveReadyInputProvider { rules };
-        let _ = self.mission_queue_exact(
+        let _ = mission_queue_exact(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
             id,
             MissionId::from_known(MissionType::Move),
             0,
@@ -1013,7 +1189,13 @@ impl Simulation {
         if let Some(unit) = self.substrate.entities.get_mut(id) {
             unit.set_archive_target(Some(crate::sim::combat::TargetKind::Cell(post.0, post.1)));
         }
-        let _ = self.mission_queue_exact(
+        let _ = mission_queue_exact(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
             id,
             MissionId::from_known(MissionType::AreaGuard),
             0,
@@ -1201,8 +1383,39 @@ impl Simulation {
             if reason == PerCellReason::Arrival
                 && per_cell_owner_alive(&self.substrate.entities, id)
             {
-                self.refresh_object_sight(id, rules, 0, effects);
-                self.refresh_object_sight_border(id, UninitContext::new(rules));
+                refresh_object_sight(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &self.substrate.occupancy,
+                    &mut self.substrate.entities,
+                    &mut self.substrate.discovery_follow_ups,
+                    &self.interner,
+                    &self.session,
+                    &mut self.fog,
+                    &self.house_alliances,
+                    &mut self.houses,
+                    &self.reveal_viewers,
+                    &self.path_grid,
+                    self.resolved_terrain.as_ref(),
+                    &mut self.dirty_cells,
+                    &mut self.power_states,
+                    &self.trigger_runtime,
+                    id,
+                    rules,
+                    0,
+                    effects,
+                );
+                refresh_object_sight_border(
+                    &self.substrate.entities,
+                    &self.session,
+                    &mut self.fog,
+                    &self.houses,
+                    &self.reveal_viewers,
+                    &self.resolved_terrain,
+                    id,
+                    UninitContext::new(rules),
+                );
             }
             if reason == PerCellReason::Arrival
                 && self.infantry_arrival_drowns(id, rules, registry, effects)
@@ -1429,7 +1642,8 @@ impl Simulation {
             // through CAN_LOAD; a refusal takes the transport arm's refusal
             // (`0x0051A488`).
             if rules.ares_form()
-                && let Some(tunnel) = self.ares_tunnel_type(candidate, rules)
+                && let Some(tunnel) =
+                    ares_tunnel_type(&self.substrate.entities, &self.interner, candidate, rules)
             {
                 let house = self
                     .substrate
@@ -1546,7 +1760,8 @@ impl Simulation {
         // CAN_LOAD and enters its own House's network (`sim::ares_tunnel`);
         // a refusal takes the refusal below (`0x0073A796`).
         if rules.ares_form()
-            && let Some(tunnel) = self.ares_tunnel_type(building, rules)
+            && let Some(tunnel) =
+                ares_tunnel_type(&self.substrate.entities, &self.interner, building, rules)
             && unit.mission.effective() == MissionId::from_known(MissionType::Enter)
             && nav_com_is(unit, building)
         {
@@ -1753,7 +1968,18 @@ impl Simulation {
         {
             return Ok(false);
         }
-        if crate::sim::passenger::building_can_be_occupied_by(self, rules, building, id) {
+        if crate::sim::passenger::building_can_be_occupied_by(
+            self.playfield_bounds(),
+            &self.substrate.entities,
+            &self.interner,
+            &self.type_tech_levels,
+            &self.house_alliances,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            rules,
+            building,
+            id,
+        ) {
             let context = UninitContext::new(rules).with_effects(effects);
             self.dispatch_object_tag_event(building, 1, Some(id), None, context);
             crate::sim::passenger::add_garrison_occupant(
@@ -1864,7 +2090,7 @@ impl Simulation {
     /// Foot uses 0x004DC790; Aircraft retains its separate 0x0041B890 override.
     ///
     /// The Techno tail ends with the open-ground discovery
-    /// ([`Self::discover_on_open_ground_after_cell_entry`]) and the Cell's
+    /// ([`discover_on_open_ground_after_cell_entry`]) and the Cell's
     /// ActivateVeins (`0x00486920`), which acts only on the veins overlay
     /// (index 0x7E) that retail maps never place: dormant, not run.
     pub(super) fn foot_per_cell_process(
@@ -1887,7 +2113,17 @@ impl Simulation {
         self.refresh_unit_sensor_at_per_cell(id, rules, registry);
         //4D8657..4D868D compares the two coarse threat buckets and migrates
         //the cached contribution BEFORE4D870E replaces retained Foot+55C.
-        self.spatial_threat_at_per_cell(id, rules);
+        spatial_threat_at_per_cell(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate,
+            &self.interner,
+            &self.house_alliances,
+            &mut self.houses,
+            self.resolved_terrain.as_ref(),
+            id,
+            rules,
+        );
         Self::foot_neighbors_at_per_cell(
             &mut self.substrate,
             &self.resolved_terrain,
@@ -1895,7 +2131,15 @@ impl Simulation {
             id,
         );
         crate::sim::world::techno_ai_cloak::uncloak_on_sensor_neighbour_after_cell_entry(
-            self, id, rules,
+            self.playfield_bounds(),
+            &mut self.substrate,
+            &self.interner,
+            &self.house_alliances,
+            &mut self.sound_events,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            id,
+            rules,
         );
         self.per_cell_range_stop(id, rules, registry, effects);
         self.dispatch_foot_cell_tag_events(
@@ -1942,7 +2186,15 @@ impl Simulation {
                 .entities
                 .get(id)
                 .is_some_and(|entity| match entity.category() {
-                    EntityCategory::Aircraft => self.aircraft_may_leave_map(id),
+                    EntityCategory::Aircraft => aircraft_may_leave_map(
+                        self.playfield_bounds(),
+                        &self.substrate.entities,
+                        &self.terrain_objects,
+                        &self.session,
+                        &self.team_script_vm,
+                        self.resolved_terrain.as_ref(),
+                        id,
+                    ),
                     EntityCategory::Unit | EntityCategory::Infantry => foot_is_leaving_map(
                         self.playfield_bounds(),
                         &self.substrate.entities,
@@ -1968,7 +2220,15 @@ impl Simulation {
         }
         // 0x004D8DA7..0x004D8DF5: another house's object arriving over the
         // player's shroud leaves the selection.
-        self.deselect_over_player_shroud(id, Self::house_is_human_player);
+        deselect_over_player_shroud(
+            &mut self.substrate.entities,
+            &self.session,
+            &self.fog,
+            &mut self.lifecycle_outputs,
+            self.resolved_terrain.as_ref(),
+            id,
+            |_, session, _, _, _, owner| house_is_human_player(session, &self.houses, owner),
+        );
         // `0x006F5090`'s head lets a held Temporal target go, then caches the
         // Cell of its GetCoords (`0x006F50B9..0x006F50F6`) for the tail.
         Self::temporal_release_if_warping(
@@ -1998,48 +2258,89 @@ impl Simulation {
             None,
             UninitContext::new(rules).with_effects(effects),
         );
-        self.promote_entity_playfield_membership_after_move(id);
+        promote_entity_playfield_membership_after_move(
+            self.playfield_bounds(),
+            &mut self.substrate.entities,
+            self.resolved_terrain.as_ref(),
+            id,
+        );
         if let Some(cell) = cell {
-            self.discover_on_open_ground_after_cell_entry(
+            discover_on_open_ground_after_cell_entry(
+                self.object_placement_scope_depth(),
+                &mut self.substrate.entities,
+                &mut self.substrate.discovery_follow_ups,
+                &self.interner,
+                &self.session,
+                &self.fog,
+                &mut self.houses,
+                &mut self.power_states,
+                &self.trigger_runtime,
                 id,
                 cell,
                 UninitContext::new(rules).with_effects(effects),
             );
         }
     }
+}
 
-    /// The Techno tail's discovery (`0x006F5140..0x006F516C`): an object the
-    /// current house (`0x00A83D4C`) has not discovered (`+0x41B`) that enters
-    /// a Cell whose ground it has open (`CellClass+0x12C` bit `0x10`, the Cell
-    /// of its GetCoords) is DiscoveredBy that house (vt+0x198). VERA's
-    /// shroud-refresh discovery covers Cells being revealed; this covers an
-    /// object walking into ground already open.
-    fn discover_on_open_ground_after_cell_entry(
-        &mut self,
-        id: u64,
-        (rx, ry): (u16, u16),
-        mut context: UninitContext<'_>,
-    ) {
-        //6F5140..6F516C runs for PlayerPtr on every native client. Use
-        //each represented human's retained admission and own ground plane.
-        let due = |sim: &Self, viewer| {
-            !sim.techno_discovered_by_viewer(id, viewer) && sim.fog.is_ground_open(viewer, rx, ry)
-        };
-        // Usually no map is due; only a discovery can change the answer for
-        // a later map, so the lists the loop needs are taken only then.
-        if !self
-            .each_represented_player_map()
-            .any(|viewer| due(self, viewer))
-        {
-            return;
-        }
-        for viewer in self.represented_player_maps() {
-            if due(self, viewer) {
-                self.discover_techno(id, viewer, context.reborrow());
-            }
+/// The Techno tail's discovery (`0x006F5140..0x006F516C`): an object the
+/// current house (`0x00A83D4C`) has not discovered (`+0x41B`) that enters
+/// a Cell whose ground it has open (`CellClass+0x12C` bit `0x10`, the Cell
+/// of its GetCoords) is DiscoveredBy that house (vt+0x198). VERA's
+/// shroud-refresh discovery covers Cells being revealed; this covers an
+/// object walking into ground already open.
+fn discover_on_open_ground_after_cell_entry(
+    object_placement_scope_depth: u32,
+    entities: &mut EntityStore,
+    discovery_follow_ups: &mut DiscoveryFollowUps,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &crate::sim::vision::FogState,
+    houses: &mut Houses,
+    power_states: &mut PowerStates,
+    triggers: &TriggerRuntime,
+    id: u64,
+    (rx, ry): (u16, u16),
+    context: UninitContext<'_>,
+) {
+    //6F5140..6F516C runs for PlayerPtr on every native client. Use
+    //each represented human's retained admission and own ground plane.
+    let due = |entities: &EntityStore,
+               session: &ScenarioSession,
+               fog: &crate::sim::vision::FogState,
+               houses: &Houses,
+               viewer| {
+        !techno_discovered_by_viewer(entities, session, houses, id, viewer)
+            && fog.is_ground_open(viewer, rx, ry)
+    };
+    // Usually no map is due; only a discovery can change the answer for
+    // a later map, so the lists the loop needs are taken only then.
+    if !each_represented_player_map(session, &*houses)
+        .any(|viewer| due(&*entities, session, fog, &*houses, viewer))
+    {
+        return;
+    }
+    for viewer in represented_player_maps(session, &*houses) {
+        if due(&*entities, session, fog, &*houses, viewer) {
+            leave_techno_discovery(
+                object_placement_scope_depth,
+                entities,
+                discovery_follow_ups,
+                interner,
+                session,
+                houses,
+                power_states,
+                triggers,
+                id,
+                viewer,
+                context.rules(),
+                0,
+            );
         }
     }
+}
 
+impl Simulation {
     /// The range stop (`0x004D882F..0x004D896E`): the class
     /// `Set_Destination(NULL, 1)` (vt `+0x480`), then `+0x5E0 = -1`, which
     /// runs even when the class refuses. See
@@ -2063,7 +2364,19 @@ impl Simulation {
         else {
             return;
         };
-        if !self.foot_per_cell_range_stop(id, rules, registry) {
+        if !foot_per_cell_range_stop(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.house_alliances,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            self.session.binary_frame(),
+            id,
+            rules,
+            registry,
+        ) {
             return;
         }
         match category {
@@ -2073,7 +2386,33 @@ impl Simulation {
             EntityCategory::Infantry => {
                 // With no head and no destination left, the next Walk
                 // Process takes its idle tail.
-                self.set_infantry_null_destination(id, rules, registry, effects);
+                set_infantry_null_destination(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &self.team_script_vm,
+                    &self.houses,
+                    self.zone_grid.as_ref(),
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    self.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    &self.trigger_runtime,
+                    id,
+                    rules,
+                );
+                self.apply_stop_follow_ups(rules, effects);
             }
             _ => {}
         }

@@ -1,6 +1,8 @@
 //! `BulletClass::SpawnShrapnel @ 0x0046A310`.
 
 use super::*;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
 
 /// The cell whose object lists a Map lookup answered: a real cell, by its own
 /// coordinate. The shared dummy cell never holds an object: `MapClass::
@@ -20,18 +22,17 @@ fn cell_list_position(
 }
 
 fn ground_head(
-    world: &Simulation,
+    occupancy: &OccupancyGrid,
+    terrain_objects: &TerrainObjectStore,
     cell: Option<(u16, u16)>,
 ) -> Option<crate::sim::occupancy::CellObjectMember> {
     let (rx, ry) = cell?;
-    world
-        .substrate
-        .occupancy
+    occupancy
         .cell_objects(
             rx,
             ry,
             crate::sim::movement::locomotor::MovementLayer::Ground,
-            world.terrain_objects.members_at((rx, ry)),
+            terrain_objects.members_at((rx, ry)),
         )
         .next()
 }
@@ -108,7 +109,11 @@ pub(super) fn emit_projectile_shrapnel(
             .ok()
             .zip(u16::try_from(center_ry).ok()),
     };
-    let admitted = match ground_head(world, bullet_cell) {
+    let admitted = match ground_head(
+        &world.substrate.occupancy,
+        &world.terrain_objects,
+        bullet_cell,
+    ) {
         Some(crate::sim::occupancy::CellObjectMember::Entity(id)) => world
             .substrate
             .entities
@@ -250,7 +255,13 @@ pub(super) fn emit_projectile_shrapnel(
                 );
             }
             let _ = laser::create(
-                world,
+                &world.substrate.entities,
+                &world.interner,
+                &world.terrain_objects,
+                &world.session,
+                &mut world.lifecycle_outputs,
+                world.resolved_terrain.as_ref(),
+                &world.shared_cell_dummy,
                 rules,
                 detonation.source_id,
                 target,
@@ -299,7 +310,7 @@ pub(super) fn emit_projectile_shrapnel(
             }
             None => u16::try_from(rx).ok().zip(u16::try_from(ry).ok()),
         };
-        let target = match ground_head(world, cell) {
+        let target = match ground_head(&world.substrate.occupancy, &world.terrain_objects, cell) {
             Some(crate::sim::occupancy::CellObjectMember::Entity(id)) => {
                 if id == detonation.source_id {
                     continue;

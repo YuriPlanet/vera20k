@@ -16,6 +16,8 @@
 
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+#[cfg(all(test, tests_sim_p_s))]
+use crate::sim::intern::StringInterner;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::Simulation;
@@ -95,34 +97,52 @@ impl Simulation {
     /// `MultiplayPassive` and is human (`+0x1EC`, `0x0050B730` in GameMode
     /// != 0), in `Houses[]` order.
     pub fn cooperative_score_rows(&self) -> Vec<CooperativeScoreRow> {
-        self.houses
-            .in_order()
-            .filter(|house| !house.multiplay_passive() && house.is_human())
-            .map(|house| {
-                let stats = house.stats();
-                CooperativeScoreRow {
-                    owner: house.name(),
-                    survived: !house.is_defeated(),
-                    kills: stats.kills(),
-                    losses: stats.losses(),
-                    built: stats
-                        .losses()
-                        .wrapping_add(house.tracking().active_total() as u32),
-                    score: house.economy().score().max(0),
-                }
-            })
-            .collect()
+        cooperative_score_rows(&self.houses)
     }
+}
 
+/// `0x0046DA70`/`0x0049B7E0`: one row per House that is not
+/// `MultiplayPassive` and is human (`+0x1EC`, `0x0050B730` in GameMode
+/// != 0), in `Houses[]` order.
+pub fn cooperative_score_rows(houses: &Houses) -> Vec<CooperativeScoreRow> {
+    houses
+        .in_order()
+        .filter(|house| !house.multiplay_passive() && house.is_human())
+        .map(|house| {
+            let stats = house.stats();
+            CooperativeScoreRow {
+                owner: house.name(),
+                survived: !house.is_defeated(),
+                kills: stats.kills(),
+                losses: stats.losses(),
+                built: stats
+                    .losses()
+                    .wrapping_add(house.tracking().active_total() as u32),
+                score: house.economy().score().max(0),
+            }
+        })
+        .collect()
+}
+
+impl Simulation {
     /// Cooperative `+0xA0`'s won test (`0x005C371E..0x005C3761`): some human
     /// House (`0x0050B730`) is not defeated. The terminal flag itself is
     /// only logged.
     pub fn cooperative_humans_won(&self) -> bool {
-        self.houses
-            .in_order()
-            .any(|house| house.is_human() && !house.is_defeated())
+        cooperative_humans_won(&self.houses)
     }
+}
 
+/// Cooperative `+0xA0`'s won test (`0x005C371E..0x005C3761`): some human
+/// House (`0x0050B730`) is not defeated. The terminal flag itself is
+/// only logged.
+pub fn cooperative_humans_won(houses: &Houses) -> bool {
+    houses
+        .in_order()
+        .any(|house| house.is_human() && !house.is_defeated())
+}
+
+impl Simulation {
     /// Read the already-finalized raw terminal score rows without mutation.
     pub fn terminal_score_snapshot(&self) -> Option<&TerminalScoreSnapshot> {
         self.terminal_score_snapshot.snapshot()
@@ -137,28 +157,45 @@ impl Simulation {
     /// therefore carry the raw `+0x54E8` score only, the value `0x005C99EB`
     /// adds before the survivor's `Random` bonus.
     pub fn live_score_snapshot(&self) -> TerminalScoreSnapshot {
-        let session = self.session();
-        let mut rows = Vec::new();
-        for owner in score_contenders(&self.houses, session) {
-            let Some(house) = self.houses.get(&owner) else {
-                continue;
-            };
-            let raw_score = house.economy().score();
-            let stats = house.stats();
-            rows.push(TerminalScoreRowSnapshot {
-                owner,
-                country: house.country(),
-                survived: !house.is_defeated(),
-                kills: stats.kills(),
-                losses: stats.losses(),
-                built: stats.built(),
-                raw_score,
-                score: raw_score.max(0),
-            });
-        }
-        TerminalScoreSnapshot { rows }
+        live_score_snapshot(&self.session, &self.houses)
     }
+}
 
+/// The rows a score page would show right now, without the terminal latch
+/// and without the survivor's victory bonus.
+///
+/// A match the player abandons has no natural win/loss edge to latch at,
+/// and leaving must not consume the Scenario RNG draws the terminal
+/// snapshot owns — those belong to the deterministic stream. The rows
+/// therefore carry the raw `+0x54E8` score only, the value `0x005C99EB`
+/// adds before the survivor's `Random` bonus.
+pub fn live_score_snapshot(
+    scenario_session: &ScenarioSession,
+    houses: &Houses,
+) -> TerminalScoreSnapshot {
+    let session = &*scenario_session;
+    let mut rows = Vec::new();
+    for owner in score_contenders(houses, session) {
+        let Some(house) = houses.get(&owner) else {
+            continue;
+        };
+        let raw_score = house.economy().score();
+        let stats = house.stats();
+        rows.push(TerminalScoreRowSnapshot {
+            owner,
+            country: house.country(),
+            survived: !house.is_defeated(),
+            kills: stats.kills(),
+            losses: stats.losses(),
+            built: stats.built(),
+            raw_score,
+            score: raw_score.max(0),
+        });
+    }
+    TerminalScoreSnapshot { rows }
+}
+
+impl Simulation {
     /// Latch the snapshot at the natural win/loss terminal edge.
     ///
     /// Only the master-frame orchestrator may call this mutating half of the
@@ -246,8 +283,12 @@ mod tests {
         built: u32,
     }
 
-    fn insert_house(sim: &mut Simulation, fixture: HouseFixture<'_>) -> InternedId {
-        let owner = sim.interner.intern(fixture.name);
+    fn insert_house(
+        interner: &mut StringInterner,
+        houses: &mut Houses,
+        fixture: HouseFixture<'_>,
+    ) -> InternedId {
+        let owner = interner.intern(fixture.name);
         let mut house = HouseState::new(owner, 0, None, false, 0, 10);
         house.set_is_defeated_for_test(fixture.defeated);
         house.set_multiplay_passive_for_test(fixture.passive);
@@ -261,7 +302,7 @@ mod tests {
                 fixture.built,
             ),
         );
-        sim.houses.register(house);
+        houses.register(house);
         owner
     }
 
@@ -269,7 +310,8 @@ mod tests {
     fn live_rows_report_raw_scores_without_latching_or_drawing() {
         let mut sim = Simulation::with_seed(0x51C0_1234);
         let alpha = insert_house(
-            &mut sim,
+            &mut sim.interner,
+            &mut sim.houses,
             HouseFixture {
                 name: "Alpha",
                 defeated: false,
@@ -283,7 +325,8 @@ mod tests {
             },
         );
         let lost = insert_house(
-            &mut sim,
+            &mut sim.interner,
+            &mut sim.houses,
             HouseFixture {
                 name: "Lost",
                 defeated: true,
@@ -297,7 +340,7 @@ mod tests {
             },
         );
 
-        let rows = sim.live_score_snapshot();
+        let rows = live_score_snapshot(&sim.session, &sim.houses);
 
         assert!(
             sim.terminal_score_snapshot().is_none(),
@@ -319,7 +362,8 @@ mod tests {
     fn terminal_score_draws_in_house_order_and_skips_ineligible_rows() {
         let mut sim = Simulation::with_seed(0x51C0_1234);
         let alpha = insert_house(
-            &mut sim,
+            &mut sim.interner,
+            &mut sim.houses,
             HouseFixture {
                 name: "Alpha",
                 defeated: false,
@@ -333,7 +377,8 @@ mod tests {
             },
         );
         let defeated = insert_house(
-            &mut sim,
+            &mut sim.interner,
+            &mut sim.houses,
             HouseFixture {
                 name: "Defeated",
                 defeated: true,
@@ -347,7 +392,8 @@ mod tests {
             },
         );
         let zero = insert_house(
-            &mut sim,
+            &mut sim.interner,
+            &mut sim.houses,
             HouseFixture {
                 name: "Zero",
                 defeated: false,
@@ -361,7 +407,8 @@ mod tests {
             },
         );
         let passive = insert_house(
-            &mut sim,
+            &mut sim.interner,
+            &mut sim.houses,
             HouseFixture {
                 name: "Passive",
                 defeated: false,
@@ -375,7 +422,8 @@ mod tests {
             },
         );
         let omega = insert_house(
-            &mut sim,
+            &mut sim.interner,
+            &mut sim.houses,
             HouseFixture {
                 name: "Omega",
                 defeated: false,
@@ -391,7 +439,7 @@ mod tests {
 
         sim.houses
             .reorder_for_test(&[omega, passive, alpha, defeated, zero]);
-        let mut expected_rng = sim.clone_scenario_rng();
+        let mut expected_rng = crate::sim::world::clone_scenario_rng(&sim.scenario_rng);
         let omega_score = 50 + 25 + expected_rng.next_range_u32_inclusive(25, 50) as i32;
         let alpha_score = 100 + 50 + expected_rng.next_range_u32_inclusive(50, 100) as i32;
         let before_hash = sim.state_hash();
@@ -430,7 +478,10 @@ mod tests {
         assert_eq!(snapshot.rows[2].score, 200);
         assert!(!snapshot.rows[2].survived);
         assert_eq!(snapshot.rows[3].score, 0);
-        assert_eq!(sim.clone_scenario_rng().state(), expected_rng.state());
+        assert_eq!(
+            crate::sim::world::clone_scenario_rng(&sim.scenario_rng).state(),
+            expected_rng.state()
+        );
         assert_ne!(
             sim.state_hash(),
             before_hash,
@@ -446,7 +497,8 @@ mod tests {
         let mut owners = Vec::new();
         for (name, defeated) in [("Survivor", false), ("Loser", true)] {
             owners.push(insert_house(
-                &mut sim,
+                &mut sim.interner,
+                &mut sim.houses,
                 HouseFixture {
                     name,
                     defeated,
@@ -461,7 +513,7 @@ mod tests {
             ));
         }
         sim.houses.reorder_for_test(&owners);
-        let cursor = sim.clone_scenario_rng().state();
+        let cursor = crate::sim::world::clone_scenario_rng(&sim.scenario_rng).state();
 
         assert!(Simulation::finalize_terminal_score_snapshot(
             &sim.session,
@@ -474,7 +526,10 @@ mod tests {
             assert_eq!(row.raw_score, -40);
             assert_eq!(row.score, 0);
         }
-        assert_eq!(sim.clone_scenario_rng().state(), cursor);
+        assert_eq!(
+            crate::sim::world::clone_scenario_rng(&sim.scenario_rng).state(),
+            cursor
+        );
     }
 
     /// 0x005C98E5: an observer House takes no row and draws nothing, and a
@@ -485,7 +540,8 @@ mod tests {
         let mut owners = Vec::new();
         for name in ["Player", "Observer", "Spectator"] {
             owners.push(insert_house(
-                &mut sim,
+                &mut sim.interner,
+                &mut sim.houses,
                 HouseFixture {
                     name,
                     defeated: false,
@@ -504,7 +560,7 @@ mod tests {
             crate::skirmish_modes::MpModeClass::Battle,
             vec![owners[1], owners[2]],
         );
-        let mut one_draw = sim.clone_scenario_rng();
+        let mut one_draw = crate::sim::world::clone_scenario_rng(&sim.scenario_rng);
         one_draw.next_range_u32_inclusive(25, 50);
 
         assert!(Simulation::finalize_terminal_score_snapshot(
@@ -522,7 +578,10 @@ mod tests {
                 .collect::<Vec<_>>(),
             [owners[0]]
         );
-        assert_eq!(sim.clone_scenario_rng().state(), one_draw.state());
+        assert_eq!(
+            crate::sim::world::clone_scenario_rng(&sim.scenario_rng).state(),
+            one_draw.state()
+        );
     }
 
     fn natural_terminal_sim(seed: u64) -> Simulation {
@@ -569,13 +628,16 @@ mod tests {
             .terminal_score_snapshot()
             .expect("natural terminal frame latches score")
             .clone();
-        let cursor_after_first = sim.clone_scenario_rng().state();
+        let cursor_after_first = crate::sim::world::clone_scenario_rng(&sim.scenario_rng).state();
 
         let second = sim.advance_tick(&[], None, None, None, 67);
         assert!(!second.frame_committed);
         assert!(!second.terminal_score_finalized);
         assert_eq!(second.state_hash, first.state_hash);
-        assert_eq!(sim.clone_scenario_rng().state(), cursor_after_first);
+        assert_eq!(
+            crate::sim::world::clone_scenario_rng(&sim.scenario_rng).state(),
+            cursor_after_first
+        );
         assert_eq!(
             sim.terminal_score_snapshot(),
             Some(&first_snapshot),
@@ -589,13 +651,16 @@ mod tests {
         sim.session.set_game_mode(
             crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(false),
         );
-        let cursor = sim.clone_scenario_rng().state();
+        let cursor = crate::sim::world::clone_scenario_rng(&sim.scenario_rng).state();
 
         let tick = sim.advance_tick(&[], None, None, None, 67);
 
         assert!(!tick.terminal_score_finalized);
         assert!(sim.terminal_score_snapshot().is_none());
-        assert_eq!(sim.clone_scenario_rng().state(), cursor);
+        assert_eq!(
+            crate::sim::world::clone_scenario_rng(&sim.scenario_rng).state(),
+            cursor
+        );
     }
 
     #[test]
@@ -620,22 +685,26 @@ mod tests {
     fn quit_and_connection_alone_do_not_score_but_ready_outcome_wins_exit_race() {
         let mut quit_only = Simulation::with_seed(0x51C0_B001);
         quit_only.set_quit_requested_for_test(true);
-        let quit_cursor = quit_only.clone_scenario_rng().state();
+        let quit_cursor = crate::sim::world::clone_scenario_rng(&quit_only.scenario_rng).state();
         let quit_tick = quit_only.advance_tick(&[], None, None, None, 67);
         assert!(!quit_tick.frame_committed);
         assert!(!quit_tick.terminal_score_finalized);
         assert!(quit_only.terminal_score_snapshot().is_none());
-        assert_eq!(quit_only.clone_scenario_rng().state(), quit_cursor);
+        assert_eq!(
+            crate::sim::world::clone_scenario_rng(&quit_only.scenario_rng).state(),
+            quit_cursor
+        );
 
         let mut connection_only = Simulation::with_seed(0x51C0_B002);
         connection_only.set_connection_lost_for_test(true);
-        let connection_cursor = connection_only.clone_scenario_rng().state();
+        let connection_cursor =
+            crate::sim::world::clone_scenario_rng(&connection_only.scenario_rng).state();
         let connection_tick = connection_only.advance_tick(&[], None, None, None, 67);
         assert!(!connection_tick.frame_committed);
         assert!(!connection_tick.terminal_score_finalized);
         assert!(connection_only.terminal_score_snapshot().is_none());
         assert_eq!(
-            connection_only.clone_scenario_rng().state(),
+            crate::sim::world::clone_scenario_rng(&connection_only.scenario_rng).state(),
             connection_cursor
         );
 
@@ -754,9 +823,16 @@ mod tests {
             (skirmish, skirmish.stock_rule_policy(cooperative), true),
         ] {
             let mut sim = Simulation::with_seed(0x5C4E_F000);
-            sim.install_session_admission(mode, cooperative, policy);
+            crate::sim::world::install_session_admission(
+                &mut sim.session,
+                &mut sim.mapgen_rng,
+                mode,
+                cooperative,
+                policy,
+            );
             insert_house(
-                &mut sim,
+                &mut sim.interner,
+                &mut sim.houses,
                 HouseFixture {
                     name: "Alpha",
                     defeated: false,
@@ -769,7 +845,7 @@ mod tests {
                     built: 0,
                 },
             );
-            let before = sim.clone_scenario_rng().state();
+            let before = crate::sim::world::clone_scenario_rng(&sim.scenario_rng).state();
             assert_eq!(
                 Simulation::finalize_terminal_score_snapshot(
                     &sim.session,
@@ -781,7 +857,10 @@ mod tests {
                 "{mode:?} {policy:?}"
             );
             assert_eq!(sim.terminal_score_snapshot().is_some(), scored);
-            assert_eq!(sim.clone_scenario_rng().state() != before, scored);
+            assert_eq!(
+                crate::sim::world::clone_scenario_rng(&sim.scenario_rng).state() != before,
+                scored
+            );
         }
     }
 
@@ -790,7 +869,8 @@ mod tests {
         use crate::map::entities::EntityCategory;
         let mut sim = Simulation::with_seed(7);
         let enemy = insert_house(
-            &mut sim,
+            &mut sim.interner,
+            &mut sim.houses,
             HouseFixture {
                 name: "Enemy",
                 defeated: false,
@@ -804,7 +884,8 @@ mod tests {
             },
         );
         let host = insert_house(
-            &mut sim,
+            &mut sim.interner,
+            &mut sim.houses,
             HouseFixture {
                 name: "Host",
                 defeated: true,
@@ -818,7 +899,8 @@ mod tests {
             },
         );
         let guest = insert_house(
-            &mut sim,
+            &mut sim.interner,
+            &mut sim.houses,
             HouseFixture {
                 name: "Guest",
                 defeated: false,
@@ -842,7 +924,7 @@ mod tests {
         tracking.set_active_for_test(EntityCategory::Structure, yard, 2);
         let _ = enemy;
 
-        let rows = sim.cooperative_score_rows();
+        let rows = cooperative_score_rows(&sim.houses);
         assert_eq!(
             rows,
             vec![
@@ -865,11 +947,14 @@ mod tests {
                 },
             ]
         );
-        assert!(sim.cooperative_humans_won());
+        assert!(cooperative_humans_won(&sim.houses));
         sim.houses
             .get_mut(&guest)
             .unwrap()
             .set_is_defeated_for_test(true);
-        assert!(!sim.cooperative_humans_won(), "the enemy is not human");
+        assert!(
+            !cooperative_humans_won(&sim.houses),
+            "the enemy is not human"
+        );
     }
 }

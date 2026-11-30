@@ -21,8 +21,14 @@ use crate::rules::ares_building_type::RubbleSwitch;
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::building_art::clear_all_building_anim_slots;
 use crate::sim::combat::destruction_effects::DeathAnimSpawn;
+use crate::sim::combat::destruction_effects::admit_death_anim;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
 use crate::sim::occupancy::CellObjectMember;
+use crate::sim::world::house_kind;
+use crate::sim::world::native_cell_content;
 use crate::sim::world::{
     ConcealOutcome, FrameEffects, PlacementEvidence, Simulation, UninitContext,
 };
@@ -63,7 +69,18 @@ impl Simulation {
         let facing = building.body_facing_dir(self.session.binary_frame());
         let context = UninitContext::new(rules).with_effects(effects);
         let _ = self.techno_limbo_with_context(building_id, context);
-        self.clear_all_building_anim_slots(building_id);
+        clear_all_building_anim_slots(
+            &mut self.substrate,
+            &mut self.terrain_objects,
+            &mut self.fog,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.expiry_listeners,
+            self.smudge_grid.as_ref(),
+            &mut self.alpha_shapes,
+            building_id,
+        );
 
         let mut new = None;
         if !switch.remove {
@@ -78,7 +95,9 @@ impl Simulation {
             // A missing named house (no Civilian side, Special or Neutral)
             // would hand CreateObject a null owner in the DLL; VERA skips the
             // successor instead.
-            let house = self.house_kind(
+            let house = house_kind(
+                &self.interner,
+                &self.houses,
                 switch.owner,
                 Some(owner),
                 None,
@@ -124,7 +143,27 @@ impl Simulation {
         }
         if let Some(anim) = switch.anim.as_deref() {
             let type_id = self.interner.intern(anim);
-            let _ = self.admit_death_anim(
+            let _ = admit_death_anim(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.houses,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
                 rules,
                 type_id,
                 DeathAnimSpawn::at(
@@ -150,7 +189,9 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        let Some(switch) = self.rubble_destroyed_switch(building_id, rules) else {
+        let Some(switch) =
+            rubble_destroyed_switch(&self.substrate.entities, &self.interner, building_id, rules)
+        else {
             return;
         };
         let _ = self.ares_switch_rubble(building_id, &switch, rules, registry, effects);
@@ -171,7 +212,9 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        if self.rubble_destroyed_switch(building_id, rules).is_none() {
+        if rubble_destroyed_switch(&self.substrate.entities, &self.interner, building_id, rules)
+            .is_none()
+        {
             return;
         }
         let Some(building) = self.substrate.entities.get(building_id) else {
@@ -186,23 +229,25 @@ impl Simulation {
         for cell in
             crate::sim::crew_survival::foundation_cells(origin.0, origin.1, &object.foundation)
         {
-            let feet: Vec<u64> = self
-                .native_cell_content(cell)
-                .filter_map(|member| match member {
-                    CellObjectMember::Entity(id) => Some(id),
-                    CellObjectMember::Terrain(_) => None,
+            let feet: Vec<u64> = native_cell_content(
+                &self.substrate.occupancy,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                cell,
+            )
+            .filter_map(|member| match member {
+                CellObjectMember::Entity(id) => Some(id),
+                CellObjectMember::Terrain(_) => None,
+            })
+            .filter(|&id| {
+                self.substrate.entities.get(id).is_some_and(|entity| {
+                    matches!(
+                        entity.category(),
+                        EntityCategory::Infantry | EntityCategory::Unit | EntityCategory::Aircraft
+                    )
                 })
-                .filter(|&id| {
-                    self.substrate.entities.get(id).is_some_and(|entity| {
-                        matches!(
-                            entity.category(),
-                            EntityCategory::Infantry
-                                | EntityCategory::Unit
-                                | EntityCategory::Aircraft
-                        )
-                    })
-                })
-                .collect();
+            })
+            .collect();
             for foot in feet {
                 let selected = self
                     .substrate
@@ -291,19 +336,24 @@ impl Simulation {
         }
         true
     }
+}
 
-    /// The `Rubble.Destroyed*` switch of a building's type, when it applies.
-    fn rubble_destroyed_switch(&self, building_id: u64, rules: &RuleSet) -> Option<RubbleSwitch> {
-        let building = self.substrate.entities.get(building_id)?;
-        if building.category() != EntityCategory::Structure {
-            return None;
-        }
-        let switch = &self
-            .object_type(building.type_ref(), rules)?
-            .building_type_ext()
-            .rubble_destroyed;
-        switch.applies().then(|| switch.clone())
+/// The `Rubble.Destroyed*` switch of a building's type, when it applies.
+fn rubble_destroyed_switch(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    building_id: u64,
+    rules: &RuleSet,
+) -> Option<RubbleSwitch> {
+    let building = entities.get(building_id)?;
+    if building.category() != EntityCategory::Structure {
+        return None;
     }
+    let switch = &interner
+        .object_type(building.type_ref(), rules)?
+        .building_type_ext()
+        .rubble_destroyed;
+    switch.applies().then(|| switch.clone())
 }
 
 #[cfg(all(test, tests_sim_a_b))]

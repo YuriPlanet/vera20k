@@ -23,6 +23,9 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::cell_contact::uncloak_contacts_at_cell;
 use crate::sim::movement::foot_approach::object_crushable_by_unit;
 use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
+use crate::sim::movement::foot_mark::foot_mark_remove;
+use crate::sim::movement::locomotor_owner::try_end_piggyback;
+use crate::sim::movement::tube_movement::track_tube_head;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
@@ -32,6 +35,7 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::cell_objects;
 use crate::sim::world::cell_overlay;
 use crate::sim::world::entity_object_type;
+use crate::sim::world::foot_can_enter;
 use crate::sim::world::next_cell_object;
 use crate::sim::world::{FrameEffects, Simulation};
 use std::sync::Arc;
@@ -121,7 +125,7 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
     ) -> bool {
         let ares = rules.ares_form();
-        self.force_track_observed(id, selector, supplied, ares, &mut |sim, id, coord| {
+        self.force_track_observed(id, selector, supplied, ares, |sim, id, coord| {
             sim.pickup_crate_at(
                 id,
                 super::foot_path::coord_cell(coord),
@@ -161,7 +165,7 @@ impl Simulation {
         selector: i32,
         supplied: DriveCoord,
         ares: bool,
-        receive: &mut impl FnMut(&mut Simulation, u64, DriveCoord) -> bool,
+        receive: impl FnOnce(&mut Simulation, u64, DriveCoord) -> bool,
     ) -> bool {
         use crate::rules::locomotor_type::LocomotorKind;
         let Some(entity) = self.substrate.entities.get_mut(id) else {
@@ -275,12 +279,20 @@ impl Simulation {
         }
         // Drive4B1297 / Ship6A095F: a tube word with no selected track enters
         // the tube instead of the paid loop.
-        if self.track_tube_head(
+        if track_tube_head(
+            self.playfield_bounds(),
+            &mut self.substrate,
+            &self.interner,
+            &mut self.lifecycle_test_events,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            &mut self.overlay_grid,
             invocation.entity_id,
             invocation.family,
             rules,
             registry,
-            effects,
         )? {
             return Ok(TrackPass::default());
         }
@@ -933,7 +945,20 @@ impl Simulation {
         let selected_cell = cell(coord);
         let crossing = old != selected_cell;
         if crossing {
-            self.foot_mark_remove(id, rules, registry, effects);
+            foot_mark_remove(
+                self.playfield_bounds(),
+                &mut self.substrate,
+                &self.interner,
+                &mut self.lifecycle_test_events,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                &mut self.overlay_grid,
+                id,
+                rules,
+                registry,
+            );
             observe(self, id, TrackWorldEvent::MarkRemove);
         }
         // A same-cell SetLocation runs with Marked cleared: the paid point
@@ -1025,13 +1050,9 @@ impl Simulation {
             self.substrate.replace_foot_marked_byte(id, marked);
         }
         if crossing {
-            self.foot_mark_put_observed(
-                id,
-                rules,
-                registry,
-                &mut |sim, id| observe(sim, id, TrackWorldEvent::MarkPut),
-                effects,
-            );
+            self.foot_mark_put_observed(id, rules, registry, &mut |sim, id| {
+                observe(sim, id, TrackWorldEvent::MarkPut)
+            });
         }
         if let Some(target) = pre_entry_cell {
             // Drive4B1999..4B1A58, after Mark(DOWN)4B1993 and before
@@ -1144,30 +1165,27 @@ impl Simulation {
             Self::track_raw_mark_at(substrate, path_grid, resolved_terrain, id, coord, put, ares);
         }
     }
+}
 
-    /// The raw (Cell, plane) pairs whose vehicle bit
-    /// [`Self::track_apply_occupation`]`(id, family, false)` clears, read
-    /// without clearing them.
-    pub(super) fn track_occupation_cleared(
-        &self,
-        id: u64,
-        family: TrackFamily,
-    ) -> Vec<((u16, u16), MovementLayer)> {
-        let supplied = head_or_null(self.substrate.entities.get(id), family);
-        Self::track_occupation_coords(&self.substrate, id, family, supplied)
-            .into_iter()
-            .flatten()
-            .map(|coord| {
-                super::foot_mark::raw_occupation_plane(
-                    coord,
-                    false,
-                    self.resolved_terrain.as_ref(),
-                    self.path_grid.as_deref(),
-                )
-            })
-            .collect()
-    }
+/// The raw (Cell, plane) pairs whose vehicle bit
+/// [`Self::track_apply_occupation`]`(id, family, false)` clears, read
+/// without clearing them.
+pub(super) fn track_occupation_cleared(
+    substrate: &ObjectSubstrate,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    family: TrackFamily,
+) -> Vec<((u16, u16), MovementLayer)> {
+    let supplied = head_or_null(substrate.entities.get(id), family);
+    Simulation::track_occupation_coords(substrate, id, family, supplied)
+        .into_iter()
+        .flatten()
+        .map(|coord| super::foot_mark::raw_occupation_plane(coord, false, terrain, path_grid))
+        .collect()
+}
 
+impl Simulation {
     /// The coordinates Apply_Track_Occupation_Mode marks or clears for
     /// `supplied`, in its order: the RawTrack handoff point while the turn
     /// has not passed it, then `supplied`. Neither without a track or for a
@@ -1268,7 +1286,23 @@ impl Simulation {
             );
             (height, cells.lookup(target))
         };
-        let code = self.foot_can_enter(
+        let code = foot_can_enter(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.fog,
+            &self.house_alliances,
+            &self.team_script_vm,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
             id,
             native,
             super::infantry_entry::InfantryEntryArgs {
@@ -1300,7 +1334,12 @@ impl Simulation {
             //4B1E6D..4B1EBB: the gate question, answer discarded.
             3 => {
                 let _ = crate::sim::gate_runtime::request_gate_open_for_cell(
-                    self,
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.house_alliances,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
                     (target.0 as u16, target.1 as u16),
                     id,
                     rules,
@@ -1501,7 +1540,16 @@ impl Simulation {
         // Foot4D831A..8376 asks the active IPiggyback, whatever its class,
         // and ends it before NavQueue when its Is_Ok_To_End allows.
         // Unit saves the base return but still executes its own receiver tail.
-        let ended = self.try_end_piggyback(id, rules);
+        let ended = try_end_piggyback(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            id,
+            rules,
+        );
         let Some(entity) = self.substrate.entities.get_mut(id) else {
             return false;
         };

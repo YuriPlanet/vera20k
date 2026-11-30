@@ -207,8 +207,6 @@ fn production_carrier_already_ordered_aboard_receives_no_passengers() {
     add(&mut sim, &rules, 10, "LCRF", 10);
     add(&mut sim, &rules, 11, "LCRF", 12);
     add(&mut sim, &rules, 1, "E1", 10);
-    assert!(crate::sim::passenger::can_enter_transport(
-        &sim, &rules, 10, 11
-    ));
+    assert!(sim.can_enter_transport(&rules, 10, 11));
     assert_eq!(pairs(&sim, &rules, &[10, 11, 1]), [(10, 11), (1, 11)]);
 }

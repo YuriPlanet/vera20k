@@ -358,12 +358,11 @@ fn retail_garrison_deploy_key_clears_target_before_releasing_real_occupants() {
                 .locomotor
                 .is_some()
         );
-        assert!(crate::sim::passenger::can_enter_transport(
-            &runtime.simulation,
-            &runtime.resources.rules,
-            gi,
-            house,
-        ));
+        assert!(
+            runtime
+                .simulation
+                .can_enter_transport(&runtime.resources.rules, gi, house,)
+        );
         // Infantry WhatAction9 -> FootClicked4D7716 emits Capture8.
         // Enter7 is the carrier path and does not occupy a civilian house.
         issue(

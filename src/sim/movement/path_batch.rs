@@ -219,23 +219,35 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::{LocomotorKind, MovementZone, SpeedType};
 use crate::rules::ruleset::RuleSet;
+use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionId;
 use crate::sim::movement::foot_path::find_path_redirect;
+use crate::sim::movement::foot_path::find_path_target_answer;
+use crate::sim::movement::foot_path::foot_core_search;
 use crate::sim::movement::foot_path::foot_path_threat_coefficient;
 use crate::sim::movement::foot_path::foot_search_allows_hierarchy;
+use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::pathfinding::zone_search::PathSearchFailure;
 use crate::sim::pathfinding::{BlockerNeighborCounts, PathGrid, search_steps};
 use crate::sim::radio::Contacts;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::vision::FogState;
+use crate::sim::world::gated::DebugTools;
+use crate::sim::world::path_grid_snapshot;
 use crate::sim::world::{EntryFacts, Simulation};
 
 /// The most registrations one turn of a live object pass takes: the turn of
@@ -749,9 +761,18 @@ fn heads_for_own_cell(
 impl Simulation {
     /// Batch the path searches from now on; see the module docs.
     pub fn batch_path_searches(&mut self) {
-        self.path_batch.get_or_insert_with(PathBatch::default);
+        batch_path_searches(&mut self.path_batch)
     }
+}
 
+/// Batch the path searches from now on; see the module docs.
+pub fn batch_path_searches(
+    path_batch_slot: &mut Option<crate::sim::movement::path_batch::PathBatch>,
+) {
+    path_batch_slot.get_or_insert_with(PathBatch::default);
+}
+
+impl Simulation {
     /// Whether `id`'s `request` waits for the next frame's batch, as if its
     /// movement timer still ran. It does, and registers, when batching is
     /// on, the batch can search this map, `id` has no unclaimed answer this
@@ -977,7 +998,7 @@ impl Simulation {
         turn.extend(others);
         let searched = turn.len();
         let (turns, expanded, repaths_made, largest_search, beside) =
-            match self.path_grid_snapshot() {
+            match path_grid_snapshot(&self.path_grid) {
                 Some(grid) if self.overlay_grid.is_some() && self.resolved_terrain.is_some() => {
                     self.search_batch(&turn, repaths, bounds, rules, &grid, beside)
                 }
@@ -1042,17 +1063,36 @@ impl Simulation {
     /// What the latest path batch pass did: its own counts and durations.
     /// `None` while the simulation searches serially, since then no pass runs.
     pub fn path_batch_stats(&self) -> Option<PathBatchStats> {
-        Some(self.path_batch.as_ref()?.stats.stats())
+        path_batch_stats(self.path_batch.as_ref())
     }
+}
 
+/// What the latest path batch pass did: its own counts and durations.
+/// `None` while the simulation searches serially, since then no pass runs.
+pub fn path_batch_stats(
+    path_batch: Option<&crate::sim::movement::path_batch::PathBatch>,
+) -> Option<PathBatchStats> {
+    Some(path_batch?.stats.stats())
+}
+
+impl Simulation {
     /// Actor ids whose requests are waiting for the next live object pass.
     /// A Foot can register more than once in a pass; callers needing a set
     /// deduplicate this read-only projection of the existing pending queue.
     pub fn pending_path_search_actor_ids(&self) -> impl Iterator<Item = u64> + '_ {
-        self.path_batch
-            .iter()
-            .flat_map(|batch| batch.pending.iter().map(|&(id, _)| id))
+        pending_path_search_actor_ids(&self.path_batch)
     }
+}
+
+/// Actor ids whose requests are waiting for the next live object pass.
+/// A Foot can register more than once in a pass; callers needing a set
+/// deduplicate this read-only projection of the existing pending queue.
+pub fn pending_path_search_actor_ids(
+    path_batch_slot: &Option<crate::sim::movement::path_batch::PathBatch>,
+) -> impl Iterator<Item = u64> + '_ {
+    path_batch_slot
+        .iter()
+        .flat_map(|batch| batch.pending.iter().map(|&(id, _)| id))
 }
 
 /// Empty the batch's entry-fact tables ([`EntryFacts`]) before a batch of
@@ -1143,7 +1183,7 @@ impl Simulation {
         // draw; tests check it anyway, as a guard against a draw added
         // through some other owner.
         #[cfg(any(test, feature = "test-support"))]
-        let rng = sim.rng_state();
+        let rng = crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         // Urgency-2 re-paths route around every moving friendly and cost the
         // most by far (match bench: a median of ~720 expansions against ~70
         // for the rest), so they start first, then the urgency-1 ones, each
@@ -1168,7 +1208,26 @@ impl Simulation {
             let base = search_steps();
             let search = |keep_searching: Option<&dyn Fn(u32) -> bool>| {
                 dummy.detached(|| {
-                    sim.batched_search(
+                    batched_search(
+                        sim.playfield_bounds(),
+                        sim.playfield_size_height(),
+                        sim.object_placement_scope_depth(),
+                        &sim.substrate.occupancy,
+                        &sim.substrate.raw_cell_occupation,
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        &sim.session,
+                        &sim.debug_tools,
+                        &sim.fog,
+                        &sim.house_alliances,
+                        &sim.team_script_vm,
+                        &sim.houses,
+                        sim.zone_grid.as_ref(),
+                        sim.path_grid.as_deref(),
+                        sim.resolved_terrain.as_ref(),
+                        sim.overlay_grid.as_ref(),
+                        &sim.ares_firestorm,
                         id,
                         request,
                         rules,
@@ -1212,7 +1271,11 @@ impl Simulation {
             |index| beside(sim, index),
         );
         #[cfg(any(test, feature = "test-support"))]
-        assert_eq!(rng, sim.rng_state(), "batched searches draw no RNG");
+        assert_eq!(
+            rng,
+            crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+            "batched searches draw no RNG"
+        );
         // Expansions the pass actually made, counted before the cut drops the
         // answers past the budget: that work was still done.
         let expanded: u64 = searched.iter().flatten().map(|entry| entry.1).sum();
@@ -1262,96 +1325,151 @@ impl Simulation {
             Some(beside),
         )
     }
+}
 
-    /// `id`'s search as its `request`'s Find_Path would run it now, without
-    /// effects, reading the batch's kept entry `facts`; `None` when it has
-    /// nothing to answer or `keep_searching` stopped it.
-    fn batched_search(
-        &self,
-        id: u64,
-        request: WaitingRequest,
-        rules: &RuleSet,
-        grid: &PathGrid,
-        counts: &BlockerNeighborCounts,
-        facts: Option<&EntryFacts>,
-        keep_searching: Option<&dyn Fn(u32) -> bool>,
-    ) -> Option<BatchedSearch> {
-        let request = match request {
-            WaitingRequest::Code2Ladder { urgency } => code2_ladder_request(
-                self.playfield_bounds(),
-                &self.substrate.entities,
-                id,
-                urgency,
-            )?,
-            WaitingRequest::NoQueue
-            | WaitingRequest::RetryRecursion
-            | WaitingRequest::StraightReentry { .. } => {
-                no_queue_request(self.playfield_bounds(), &self.substrate.entities, id)?
-            }
-        };
-        let goal = request.destination;
-        let answer = self.find_path_target_answer(id, goal, rules).ok()??;
-        if find_path_redirect(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
-            &self.interner,
-            &self.terrain_objects,
-            &self.team_script_vm,
-            &self.houses,
-            self.zone_grid.as_ref(),
-            self.path_grid.as_deref(),
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
-            self.session.binary_frame(),
-            id,
-            goal,
-            answer,
-            rules,
-        )
-        .ok()?
-        .is_some()
-        {
-            return None;
+/// `id`'s search as its `request`'s Find_Path would run it now, without
+/// effects, reading the batch's kept entry `facts`; `None` when it has
+/// nothing to answer or `keep_searching` stopped it.
+fn batched_search(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    ares_firestorm: &FirestormHouses,
+    id: u64,
+    request: WaitingRequest,
+    rules: &RuleSet,
+    grid: &PathGrid,
+    counts: &BlockerNeighborCounts,
+    facts: Option<&EntryFacts>,
+    keep_searching: Option<&dyn Fn(u32) -> bool>,
+) -> Option<BatchedSearch> {
+    let request = match request {
+        WaitingRequest::Code2Ladder { urgency } => {
+            code2_ladder_request(playfield_bounds, entities, id, urgency)?
         }
-        let (found, read_own_cell) = self.foot_core_search(
+        WaitingRequest::NoQueue
+        | WaitingRequest::RetryRecursion
+        | WaitingRequest::StraightReentry { .. } => {
+            no_queue_request(playfield_bounds, entities, id)?
+        }
+    };
+    let goal = request.destination;
+    let answer = find_path_target_answer(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        zone_grid,
+        terrain,
+        overlays,
+        ares_firestorm,
+        id,
+        goal,
+        rules,
+    )
+    .ok()??;
+    if find_path_redirect(
+        playfield_bounds,
+        playfield_size_height,
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        teams,
+        houses,
+        zone_grid,
+        path_grid,
+        terrain,
+        overlays,
+        session.binary_frame(),
+        id,
+        goal,
+        answer,
+        rules,
+    )
+    .ok()?
+    .is_some()
+    {
+        return None;
+    }
+    let (found, read_own_cell) = foot_core_search(
+        playfield_bounds,
+        object_placement_scope_depth,
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        fog,
+        alliances,
+        teams,
+        houses,
+        zone_grid,
+        terrain,
+        overlays,
+        ares_firestorm,
+        &request,
+        goal,
+        rules,
+        grid,
+        counts,
+        MoverLift::Emulated,
+        facts,
+        keep_searching,
+    );
+    if read_own_cell
+        || matches!(
+            found,
+            Err(MovePathFailure::MissingGrid
+                | MovePathFailure::Search(
+                    PathSearchFailure::CellEntryUnavailable(_) | PathSearchFailure::Stopped
+                ))
+        )
+    {
+        return None;
+    }
+    Some(BatchedSearch {
+        key: foot_search_key(
+            playfield_bounds,
+            entities,
+            interner,
+            session,
+            teams,
+            terrain,
             &request,
             goal,
             rules,
-            grid,
-            counts,
-            MoverLift::Emulated,
-            facts,
-            keep_searching,
-        );
-        if read_own_cell
-            || matches!(
-                found,
-                Err(MovePathFailure::MissingGrid
-                    | MovePathFailure::Search(
-                        PathSearchFailure::CellEntryUnavailable(_) | PathSearchFailure::Stopped
-                    ))
-            )
-        {
-            return None;
-        }
-        Some(BatchedSearch {
-            key: foot_search_key(
-                self.playfield_bounds(),
-                &self.substrate.entities,
-                &self.interner,
-                &self.session,
-                &self.team_script_vm,
-                self.resolved_terrain.as_ref(),
-                &request,
-                goal,
-                rules,
-            )?,
-            found,
-        })
-    }
+        )?,
+        found,
+    })
 }
 
 /// The no-queue request `id` makes now: Walk's toward its destination,

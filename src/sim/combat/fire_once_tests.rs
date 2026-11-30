@@ -10,6 +10,7 @@ use crate::sim::rng::{SimRng, trace_draws};
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::team_script_vm::{TeamScriptAction, TeamScriptDefinition, TeamTarget};
 use crate::sim::timer::CdTimer;
+use crate::sim::world::intern_rule_type_ids;
 use serde_json::{Value, json};
 
 fn integer(value: &Value) -> i32 {
@@ -61,7 +62,7 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, Vec<u64>, [u64; 2], Opt
     sim.session.set_map_width_for_test(128);
     sim.session.set_map_height_for_test(128);
     assert!(sim.rebuild_dynamic_navigation(rules));
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let owner = sim.interner.intern("Americans");
     sim.houses

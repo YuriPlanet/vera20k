@@ -5,6 +5,7 @@
 use super::*;
 use crate::sim::house_state::HouseState;
 use crate::sim::world::PlacementEvidence;
+use crate::sim::world::path_grid_snapshot;
 
 fn packet() -> &'static serde_json::Value {
     crate::test_fixture::json("tools/spatial_oracle/astar_threat_inputs.json")
@@ -127,8 +128,13 @@ fn invalid_grid_dependencies_fail_before_mutation() {
     let map = sim.resolved_terrain.take();
     let before = sim.state_hash();
     assert!(
-        sim.house_threat_at_cell(sim.interner.get("Russians").unwrap(), (13, 15))
-            .is_err()
+        house_threat_at_cell(
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.interner.get("Russians").unwrap(),
+            (13, 15)
+        )
+        .is_err()
     );
     assert_eq!(sim.state_hash(), before);
     *sim.resolved_terrain = map;
@@ -280,18 +286,21 @@ fn real_garrison_append_and_complete_ejection_refresh_the_existing_building_cach
             .cached_spatial_threat(),
         Some(7)
     );
-    assert!((sim.apply_command_with_overlays(
-        crate::sim::command::CommandSender::Player(None),
-        "Americans",
-        &crate::sim::command::Command::CaptureBuilding {
-            engineer_id: passenger,
-            target_building_id: building,
-        },
-        &rules,
-        Some(&registry),
-        &mut crate::sim::world::FrameEffects::default(),
-    )).is_ok());
-    let grid = sim.path_grid_snapshot().unwrap();
+    assert!(
+        (sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Americans",
+            &crate::sim::command::Command::CaptureBuilding {
+                engineer_id: passenger,
+                target_building_id: building,
+            },
+            &rules,
+            Some(&registry),
+            &mut crate::sim::world::FrameEffects::default(),
+        ))
+        .is_ok()
+    );
+    let grid = path_grid_snapshot(&sim.path_grid).unwrap();
     for _ in 0..64 {
         sim.advance_tick(&[], Some(&rules), Some(&grid), Some(&registry), 67);
         if sim

@@ -251,7 +251,7 @@ pub(super) fn infiltrator_capture_orders(
         );
         if !attacks
             || infantry_c4_action_with(sim, &control, rules, id, hover, attacks).is_some()
-            || crate::sim::passenger::can_enter_transport(sim, rules, id, hover.stable_id)
+            || sim.can_enter_transport(rules, id, hover.stable_id)
             || !sim.infiltrator_building_action_with(&control, id, hover.stable_id, rules)
         {
             return true;

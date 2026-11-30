@@ -483,9 +483,24 @@ fn attack_line_points(
     rules: &RuleSet,
 ) -> Option<[ScreenPoint; 2]> {
     let attack = entity.attack_target.target()?;
-    let start = crate::sim::combat::fire_coord::turret_pivot_coordinate(sim, rules, entity, 0)?;
+    let start = crate::sim::combat::fire_coord::turret_pivot_coordinate(
+        sim.entities(),
+        sim.interner(),
+        sim.terrain_objects(),
+        sim.resolved_terrain(),
+        sim.session().binary_frame(),
+        rules,
+        entity,
+        0,
+    )?;
     let end = crate::sim::combat::aim_coord::led_target_coordinate(
-        sim,
+        sim.entities(),
+        sim.voxel_anims(),
+        sim.interner(),
+        sim.terrain_objects(),
+        sim.houses(),
+        sim.resolved_terrain(),
+        sim.session().binary_frame(),
         rules,
         entity.stable_id(),
         Some(attack),

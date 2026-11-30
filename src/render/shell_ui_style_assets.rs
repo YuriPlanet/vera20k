@@ -148,6 +148,12 @@ pub(crate) fn decode_ui_pcx(bytes: &[u8]) -> Result<PcxFile, AssetError> {
 /// Decode an artwork path admitted by the client theme reader.
 pub(crate) fn read_client_png(path: &Path) -> Option<image::RgbaImage> {
     let decode = || -> anyhow::Result<_> {
+        // Before reading: a file the page keeps is read whole.
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        anyhow::ensure!(
+            crate::util::file_system::metadata(path)?.len() <= MAX_UI_ART_BYTES as u64,
+            "UI picture file is too large"
+        );
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         let bytes = crate::util::file_system::read_shared(path)?;
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]

@@ -948,11 +948,12 @@ struct RecordingBoundary<'a> {
 impl crate::sim::world::SoundBoundary for RecordingBoundary<'_> {
     fn consume(
         &mut self,
-        sim: &crate::sim::world::Simulation,
+        sim: crate::sim::world::ClientWorld<'_>,
         _rules: &crate::rules::ruleset::RuleSet,
         events: &[crate::sim::world::SimSoundEvent],
     ) {
         use crate::sim::world::SimSoundEvent;
+        let sim = sim.world_for_test();
         assert!(self.delivered.get() <= events.len());
         for event in &events[self.delivered.get()..] {
             let reached = match event {

@@ -522,8 +522,13 @@ fn self_action(
         let command = Command::TogglePrimaryFactory {
             entity_id: target.stable_id,
         };
-        return if crate::sim::production::can_select_factory_primary(sim, rules, target.stable_id)
-            && sim.can_issue_local_command(&command, rules)
+        return if crate::sim::production::can_select_factory_primary(
+            sim.entities(),
+            sim.interner(),
+            sim.production(),
+            rules,
+            target.stable_id,
+        ) && sim.can_issue_local_command(&command, rules)
         {
             // Building4472EC preserves Action4 only for a nonprimary
             // factory; Click443450..443494 queues this target's Event17.

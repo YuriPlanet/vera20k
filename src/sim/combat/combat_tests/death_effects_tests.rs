@@ -2,6 +2,8 @@
 //! detonation anims, and debris.
 
 use super::*;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_next_stable_object_id_for_test;
 
 // Phobos `ROF.RandomDelay` (`0x006FD0B5`) redraws the full-rearm jitter, so
 // this stock golden only holds without the capability.
@@ -1107,7 +1109,7 @@ fn a_buildings_death_weapon_detonates_at_its_foundation_centre() {
     victim.health.set_for_test(1000);
     sim.substrate.entities.insert(victim);
     let _ = sim.reveal(2);
-    sim.set_next_stable_object_id_for_test(3);
+    set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 3);
 
     let kill_wh = sim.interner.intern("KillWH");
     sim.commit_noncombat_aoe_hits(

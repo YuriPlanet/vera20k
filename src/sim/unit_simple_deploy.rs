@@ -4,18 +4,45 @@
 //! Evidence and executable boundary controls: tools/spatial_oracle/unit_simple_deploy.
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimWorldCoord;
+use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::components::{AnimClassSpawnDescriptor, NavTargetRef};
+use crate::sim::dirty_cells::DirtyCells;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::find_nearby_cell::techno_nearby_location;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::ore_growth::OreGrowthConfig;
+use crate::sim::ore_growth::OreGrowthState;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::projectile::ProjectileStore;
+use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::smudge_grid::SmudgeGrid;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::SimSoundEvent;
 use crate::sim::world::entity_object_type;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::{FrameEffects, Simulation};
 
-pub(crate) fn is_simple_deployer(sim: &Simulation, entity: &GameEntity, rules: &RuleSet) -> bool {
+pub(crate) fn is_simple_deployer(
+    interner: &StringInterner,
+    entity: &GameEntity,
+    rules: &RuleSet,
+) -> bool {
     entity.category() == EntityCategory::Unit
-        && sim
+        && interner
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| {
                 object.is_simple_deployer
@@ -196,9 +223,24 @@ impl Simulation {
                     //739D4F..739D62: animated completion passes even Empty
                     //through a fresh Map lookup and the concrete Unit setter.
                     if deploy_to_land {
-                        let (rx, ry) = self
-                            .techno_nearby_location(id, Some(id), rules)
-                            .unwrap_or((0, 0));
+                        let (rx, ry) = techno_nearby_location(
+                            self.playfield_bounds(),
+                            self.playfield_size_height(),
+                            &self.substrate.occupancy,
+                            &self.substrate.raw_cell_occupation,
+                            &self.substrate.entities,
+                            &self.interner,
+                            &self.terrain_objects,
+                            self.zone_grid.as_ref(),
+                            self.path_grid.as_deref(),
+                            self.resolved_terrain.as_ref(),
+                            self.overlay_grid.as_ref(),
+                            self.session.binary_frame(),
+                            id,
+                            Some(id),
+                            rules,
+                        )
+                        .unwrap_or((0, 0));
                         if let Some(terrain) = self.resolved_terrain.as_ref() {
                             terrain.native_cell_identity((rx, ry));
                         }
@@ -221,12 +263,44 @@ impl Simulation {
                 .landing_for_deploy()
         {
             if let Some(name) = configured_anim
-                && !(deploying && self.ares_simple_deploy_turning(id, rules))
+                && !(deploying
+                    && ares_simple_deploy_turning(
+                        &mut self.substrate.entities,
+                        &self.interner,
+                        &self.houses,
+                        self.session.binary_frame(),
+                        id,
+                        rules,
+                    ))
             {
                 let anim_id = if let Some(anim_id) = retained {
                     anim_id
                 } else {
-                    self.start_unit_deploy_anim(id, name, !deploying, rules)?
+                    start_unit_deploy_anim(
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &mut self.terrain_objects,
+                        &self.ore_growth_config,
+                        &mut self.ore_growth_state,
+                        &self.session,
+                        &mut self.scenario_rng,
+                        &mut self.native_unique_ids,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &mut self.projectiles,
+                        &mut self.waves,
+                        &mut self.resolved_terrain,
+                        &self.shared_cell_dummy,
+                        &mut self.overlay_grid,
+                        &mut self.smudge_grid,
+                        &mut self.dirty_cells,
+                        &mut self.alpha_shapes,
+                        id,
+                        name,
+                        !deploying,
+                        rules,
+                    )?
                 };
                 let anim = self
                     .anim(anim_id)
@@ -276,102 +350,142 @@ impl Simulation {
             rules,
         )
     }
+}
 
-    /// Ares 3.0 UnitClass_SimpleDeploy_Facing (1004C2D0, hook 0x739B8A): a
-    /// deployer with a `DeployingAnim=` first faces its type's `DeployDir`,
-    /// else `[AudioVisual] DeployDir`, in eighth turns; until it does, it
-    /// turns (Do_Turn, while its locomotor is not moving) and starts no
-    /// animation (0x739C70, the shared sound tail). True while it turns.
-    fn ares_simple_deploy_turning(&mut self, id: u64, rules: &RuleSet) -> bool {
-        if rules.ares_form() {
-            let frame = self.session.binary_frame();
-            let Some(entity) = self.substrate.entities.get(id) else {
-                return false;
-            };
-            let Some(object) = self.object_type(entity.type_ref(), rules) else {
-                return false;
-            };
-            let dir = object.techno_combat().movement().deploy_dir().map_or_else(
-                || ((((rules.general.deploy_dir as u16) >> 4) + 1) >> 1) & 7,
-                u16::from,
-            );
-            let current = entity.body_facing_current(frame);
-            if (((current >> 12) + 1) >> 1) & 7 == dir {
-                return false;
-            }
-            let moving = crate::sim::movement::motion_query::is_moving_now(
-                entity,
-                crate::sim::movement::SpeedRules::new(rules, &self.interner, &self.houses),
-                frame,
-            );
-            if !moving && let Some(entity) = self.substrate.entities.get_mut(id) {
-                crate::sim::movement::locomotor_do_turn(entity, dir << 13, frame);
-            }
-            true
-        } else {
-            false
-        }
-    }
-
-    fn start_unit_deploy_anim(
-        &mut self,
-        id: u64,
-        name: &str,
-        reverse: bool,
-        rules: &RuleSet,
-    ) -> Result<u64, String> {
-        let entity = self
-            .substrate
-            .entities
-            .get(id)
-            .ok_or("deployment animation owner retired")?;
-        let position = &entity.position;
-        let coord = crate::sim::movement::ground_pose::object_location(
-            entity,
-            self.resolved_terrain.as_ref(),
-        );
-        // GetRemapColour705D70 freezes the owner's current/disguised palette
-        // at this producer, rather than following later owner/disguise changes.
-        let remap_house = entity
-            .seldom
-            .disguise
-            .as_ref()
-            .filter(|state| state.is_disguised())
-            .and_then(|state| state.house())
-            .unwrap_or(entity.owner());
-        let (rx, ry, sx, sy, z) = (
-            position.rx(),
-            position.ry(),
-            position.sub_x(),
-            position.sub_y(),
-            position.z(),
-        );
-        let type_name = self.interner.intern(name);
-        let descriptor = AnimClassSpawnDescriptor {
-            draw_flags: 0x600,
-            reverse,
-            owner: Some(id),
-            ..AnimClassSpawnDescriptor::new(type_name, rx, ry, sx, sy, z)
+/// Ares 3.0 UnitClass_SimpleDeploy_Facing (1004C2D0, hook 0x739B8A): a
+/// deployer with a `DeployingAnim=` first faces its type's `DeployDir`,
+/// else `[AudioVisual] DeployDir`, in eighth turns; until it does, it
+/// turns (Do_Turn, while its locomotor is not moving) and starts no
+/// animation (0x739C70, the shared sound tail). True while it turns.
+fn ares_simple_deploy_turning(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    if rules.ares_form() {
+        let frame = binary_frame;
+        let Some(entity) = entities.get(id) else {
+            return false;
         };
-        let anim = self
-            .spawn_anim_at_world(
-                rules,
-                descriptor,
-                AnimWorldCoord {
-                    x: coord.x,
-                    y: coord.y,
-                    z: coord.z,
-                },
-            )
-            .map_err(|error| error.to_string())?;
-        self.substrate
-            .entities
-            .get_mut(id)
-            .expect("same Unit")
-            .retain_deploy_anim(anim);
-        self.substrate.anims.set_anim_house_remap(anim, remap_house);
-        Ok(anim)
+        let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+            return false;
+        };
+        let dir = object.techno_combat().movement().deploy_dir().map_or_else(
+            || ((((rules.general.deploy_dir as u16) >> 4) + 1) >> 1) & 7,
+            u16::from,
+        );
+        let current = entity.body_facing_current(frame);
+        if (((current >> 12) + 1) >> 1) & 7 == dir {
+            return false;
+        }
+        let moving = crate::sim::movement::motion_query::is_moving_now(
+            entity,
+            crate::sim::movement::SpeedRules::new(rules, interner, houses),
+            frame,
+        );
+        if !moving && let Some(entity) = entities.get_mut(id) {
+            crate::sim::movement::locomotor_do_turn(entity, dir << 13, frame);
+        }
+        true
+    } else {
+        false
     }
+}
+
+fn start_unit_deploy_anim(
+    object_placement_scope_depth: u32,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlay_grid: &mut Option<OverlayGrid>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    id: u64,
+    name: &str,
+    reverse: bool,
+    rules: &RuleSet,
+) -> Result<u64, String> {
+    let entity = substrate
+        .entities
+        .get(id)
+        .ok_or("deployment animation owner retired")?;
+    let position = &entity.position;
+    let coord =
+        crate::sim::movement::ground_pose::object_location(entity, resolved_terrain.as_ref());
+    // GetRemapColour705D70 freezes the owner's current/disguised palette
+    // at this producer, rather than following later owner/disguise changes.
+    let remap_house = entity
+        .seldom
+        .disguise
+        .as_ref()
+        .filter(|state| state.is_disguised())
+        .and_then(|state| state.house())
+        .unwrap_or(entity.owner());
+    let (rx, ry, sx, sy, z) = (
+        position.rx(),
+        position.ry(),
+        position.sub_x(),
+        position.sub_y(),
+        position.z(),
+    );
+    let type_name = interner.intern(name);
+    let descriptor = AnimClassSpawnDescriptor {
+        draw_flags: 0x600,
+        reverse,
+        owner: Some(id),
+        ..AnimClassSpawnDescriptor::new(type_name, rx, ry, sx, sy, z)
+    };
+    let anim = spawn_anim_at_world(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sounds,
+        projectiles,
+        waves,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
+        rules,
+        descriptor,
+        AnimWorldCoord {
+            x: coord.x,
+            y: coord.y,
+            z: coord.z,
+        },
+    )
+    .map_err(|error| error.to_string())?;
+    substrate
+        .entities
+        .get_mut(id)
+        .expect("same Unit")
+        .retain_deploy_anim(anim);
+    substrate.anims.set_anim_house_remap(anim, remap_house);
+    Ok(anim)
 }
 
 #[cfg(all(test, tests_sim_t_z))]

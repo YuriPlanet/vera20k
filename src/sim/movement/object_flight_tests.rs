@@ -212,12 +212,7 @@ fn a_falling_paratrooper_is_marked_again_at_the_head_of_its_cell() {
         infantry.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Walk));
         infantry.position.set_exact_z_leptons_for_test(Some(0));
         sim.substrate.entities.insert(infantry);
-        assert!(sim.foot_mark_put(
-            id,
-            crate::rules::ruleset::RuleSet::empty_for_test(),
-            None,
-            &mut crate::sim::world::FrameEffects::default()
-        ));
+        assert!(sim.foot_mark_put(id, crate::rules::ruleset::RuleSet::empty_for_test(), None));
     }
     assert!(begin_parachute_descent(
         &mut sim.substrate.entities,

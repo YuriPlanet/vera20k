@@ -4,6 +4,12 @@
 
 use super::*;
 use crate::sim::snapshot::saved_ids::{SavedIdError, check_saved_interned_ids};
+use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::reconstruct_cellclass_dummy_for_map_resize;
+use crate::sim::world::retain_process_state_for_load;
+use crate::sim::world::rng_state;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_logic_order_for_test;
 
 #[test]
 fn restore_validates_references_then_rebuilds_logic_particles_and_cells() {
@@ -46,7 +52,14 @@ fn restore_validates_references_then_rebuilds_logic_particles_and_cells() {
         .seldom
         .spark_particle_system
         .set_for_test(Some(particle_id));
-    sim.set_logic_order_for_test(vec![particle_id, entity_id]);
+    set_logic_order_for_test(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        vec![particle_id, entity_id],
+    );
 
     let bytes = GameSnapshot::save_validated(&sim, 7, 8, "Restore fixture", 9);
     let mut restored = GameSnapshot::load_validated(&bytes, 7, 8, "RESTORE.MAP")
@@ -825,7 +838,15 @@ fn gsi_04_01_snapshot_handoff_retains_live_process_dummy_without_serializing_it(
     assert_eq!(cold.shared_cell_dummy.neighbor_count(), 0);
 
     let mut restored = GameSnapshot::load(&bytes).expect("current snapshot").sim;
-    restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&live));
+    retain_process_state_for_load(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.session,
+        &mut restored.main_rng,
+        &mut restored.mapgen_rng,
+        &mut restored.resolved_terrain,
+        &mut restored.shared_cell_dummy,
+        crate::sim::world::SnapshotProcessState::Live(&live),
+    );
     assert_eq!(
         restored.substrate.raw_cell_occupation.dummy_for_hash(),
         live.substrate.raw_cell_occupation.dummy_for_hash()
@@ -860,7 +881,13 @@ fn gsi_04_01_snapshot_handoff_retains_live_process_dummy_without_serializing_it(
     assert!(rebuilt_dummy.same_identity(&process_dummy));
     assert_eq!(rebuilt_dummy.snapshot().coord, (7, 9));
 
-    restored.reconstruct_cellclass_dummy_for_map_resize();
+    reconstruct_cellclass_dummy_for_map_resize(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.substrate.base_reservations,
+        restored.resolved_terrain.as_ref(),
+        &restored.shared_cell_dummy,
+        &mut restored.trigger_runtime,
+    );
     assert!(
         restored
             .substrate
@@ -935,7 +962,8 @@ fn gsi_04_01_successful_load_restores_real_flags_and_zeroes_only_dummy() {
     // and the process dummy through their distinct native targets before
     // the snapshot is written.
     live.apply_runtime_bridge_flag_stamp(BridgeFlagStamp::new((1, 1), 0, false));
-    let process_dummy = live.effective_shared_cell_dummy();
+    let process_dummy =
+        effective_shared_cell_dummy(live.resolved_terrain.as_ref(), &live.shared_cell_dummy);
     assert_eq!(
         live.resolved_terrain
             .as_ref()
@@ -974,7 +1002,15 @@ fn gsi_04_01_successful_load_restores_real_flags_and_zeroes_only_dummy() {
     *live.scenario_rng = crate::sim::rng::SimRng::new(0);
     let bytes = GameSnapshot::save(&live, 0, 0, "bridge-dummy.map", 0);
     let mut restored = GameSnapshot::load(&bytes).expect("current snapshot").sim;
-    restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&live));
+    retain_process_state_for_load(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.session,
+        &mut restored.main_rng,
+        &mut restored.mapgen_rng,
+        &mut restored.resolved_terrain,
+        &mut restored.shared_cell_dummy,
+        crate::sim::world::SnapshotProcessState::Live(&live),
+    );
     restored
         .restore_after_snapshot_load()
         .expect("snapshot references restore");
@@ -1007,8 +1043,11 @@ fn gsi_04_01_successful_load_restores_real_flags_and_zeroes_only_dummy() {
     );
     *restored.real_cell_bridge_flags_0x1180 = serialized_cleared_authority.clone();
     assert_eq!(restored.state_hash(), hash_with_serialized_clear);
-    let candidate_dummy_before_authority_restore =
-        restored.effective_shared_cell_dummy().snapshot();
+    let candidate_dummy_before_authority_restore = effective_shared_cell_dummy(
+        restored.resolved_terrain.as_ref(),
+        &restored.shared_cell_dummy,
+    )
+    .snapshot();
     let ini = IniFile::from_str(
         "[InfantryTypes]\n[VehicleTypes]\n[AircraftTypes]\n[BuildingTypes]\n[OverlayTypes]\n",
     );
@@ -1017,7 +1056,10 @@ fn gsi_04_01_successful_load_restores_real_flags_and_zeroes_only_dummy() {
         .restore_map_authority_after_snapshot_load(&rules, &OverlayTypeRegistry::empty(), None)
         .expect("serialized real CellClass values restore directly");
 
-    let candidate_dummy = restored.effective_shared_cell_dummy();
+    let candidate_dummy = effective_shared_cell_dummy(
+        restored.resolved_terrain.as_ref(),
+        &restored.shared_cell_dummy,
+    );
     assert!(candidate_dummy.same_identity(&process_dummy));
     assert_eq!(
         candidate_dummy.snapshot(),
@@ -1082,9 +1124,18 @@ fn gsi_04_01_successful_load_restores_real_flags_and_zeroes_only_dummy() {
 
     // MouseClass::Load reaches Resize only at accepted commit. That ctor
     // zeros the same dummy identity and does not rewrite loaded real cells.
-    restored.reconstruct_cellclass_dummy_for_map_resize();
+    reconstruct_cellclass_dummy_for_map_resize(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.substrate.base_reservations,
+        restored.resolved_terrain.as_ref(),
+        &restored.shared_cell_dummy,
+        &mut restored.trigger_runtime,
+    );
 
-    let reconstructed = restored.effective_shared_cell_dummy();
+    let reconstructed = effective_shared_cell_dummy(
+        restored.resolved_terrain.as_ref(),
+        &restored.shared_cell_dummy,
+    );
     assert!(reconstructed.same_identity(&process_dummy));
     assert_eq!(
         reconstructed.snapshot(),
@@ -1191,12 +1242,23 @@ fn restore_clears_move_sound_without_playback_or_rng_draw() {
     let mut restored = GameSnapshot::load_validated(&bytes, 17, 18, "MOVESOUND.MAP")
         .expect("strict snapshot")
         .sim;
-    let rng_before = restored.rng_state();
+    let rng_before = rng_state(
+        &restored.scenario_rng,
+        &restored.main_rng,
+        &restored.mapgen_rng,
+    );
     restored
         .restore_after_snapshot_load()
         .expect("valid restored object graph");
     restored.resolve_type_handles(&rules);
-    assert_eq!(restored.rng_state(), rng_before);
+    assert_eq!(
+        rng_state(
+            &restored.scenario_rng,
+            &restored.main_rng,
+            &restored.mapgen_rng
+        ),
+        rng_before
+    );
     let entity = restored.substrate.entities.get(entity_id).expect("entity");
     assert!(!entity.move_sound.is_active());
     assert_eq!(entity.move_sound.countdown(), 0);

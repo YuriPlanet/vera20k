@@ -35,6 +35,8 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::replay::{ReplayHeader, ReplayLog, ReplayRunner};
+use crate::sim::world::sim_frame_upkeep::hash_state_every;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
 use std::collections::BTreeSet;
 
 const BRIDGE_HARNESS_SEED: u64 = 0x0B21_D6E5_C0DE;
@@ -675,7 +677,18 @@ fn seed_bridge_scenario(sim: &mut Simulation, rules: &RuleSet) {
         (records[0].endpoint_a, records[0].endpoint_b),
         ((ENTRY_RAMP_X, SPAN_Y), (EXIT_RAMP_X, SPAN_Y))
     );
-    assert!(sim.rebuild_dynamic_navigation(rules));
+    assert!(rebuild_dynamic_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        sim.resolved_terrain.as_ref(),
+        sim.bridge_state.as_ref(),
+        sim.overlay_grid.as_ref(),
+        rules
+    ));
     for (rx, ry) in (APPROACH_A_X..=APPROACH_B_X)
         .map(|rx| (rx, SPAN_Y))
         .chain(std::iter::once((58, 58)))
@@ -766,7 +779,7 @@ fn bridge_crossing_replay_is_deterministic_and_baseline_stable() {
 
     // ---- Record pass: drive the crossing through the live advance_tick path. ----
     let mut rec = Simulation::with_seed(BRIDGE_HARNESS_SEED);
-    rec.hash_state_every(std::num::NonZeroU64::MIN);
+    hash_state_every(&mut rec.state_hash_interval, std::num::NonZeroU64::MIN);
     let mut diagnostic = super::global_parity_harness_tests::replay_diagnostic_file("bridge");
     let mut seed = || seed_bridge_scenario(&mut rec, &rules);
     let (_, seed_draws) = if diagnostic.is_some() {

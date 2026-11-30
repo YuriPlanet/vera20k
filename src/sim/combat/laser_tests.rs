@@ -232,10 +232,26 @@ fn admitted_laser_births_match_original_building_and_unit_callers() {
                 let [x, y, z] = values_or(&input["payload"], [3600, 2700, 0]);
                 ProjectileCoord::new(x, y, z)
             };
-            laser::support(&mut sim, &rules, 1, to);
+            laser::support(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &mut sim.lifecycle_outputs,
+                sim.resolved_terrain.as_ref(),
+                &rules,
+                1,
+                to,
+            );
         } else {
             laser::fired(
-                &mut sim,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &mut sim.lifecycle_outputs,
+                sim.resolved_terrain.as_ref(),
+                &sim.shared_cell_dummy,
                 &rules,
                 1,
                 TargetKind::Entity(2),
@@ -294,7 +310,13 @@ fn an_infantry_house_color_laser_is_two_wide() {
         );
         place(&mut sim, 2, "TARGET", EntityCategory::Unit, [640, 640, 0]);
         laser::fired(
-            &mut sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.lifecycle_outputs,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
             &rules,
             1,
             TargetKind::Entity(2),
@@ -329,7 +351,13 @@ fn ares_laser_thickness_sets_the_fire_at_and_spawn_laser_widths() {
         place(&mut sim, 1, kind, category, [3200, 3200, 0]);
         place(&mut sim, 2, "TARGET", EntityCategory::Unit, [640, 640, 0]);
         laser::fired(
-            &mut sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.lifecycle_outputs,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
             &rules,
             1,
             TargetKind::Entity(2),
@@ -365,7 +393,13 @@ fn ares_laser_thickness_sets_the_fire_at_and_spawn_laser_widths() {
     place(&mut sim, 1, "UNIT", EntityCategory::Unit, [1280, 1280, 0]);
     place(&mut sim, 2, "TARGET", EntityCategory::Unit, [1536, 1280, 0]);
     let birth = *laser::create(
-        &mut sim,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &mut sim.lifecycle_outputs,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
         &rules,
         1,
         crate::sim::projectile::ProjectileTarget::Entity(2),
@@ -400,7 +434,13 @@ fn stock_single_color_laser_keeps_only_the_inner_colour() {
         place(&mut sim, 2, "TARGET", EntityCategory::Unit, [1536, 1280, 0]);
         let owner = sim.substrate.entities.get(1).unwrap().owner();
         let birth = *laser::create(
-            &mut sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.lifecycle_outputs,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
             &rules,
             1,
             crate::sim::projectile::ProjectileTarget::Entity(2),
@@ -462,7 +502,13 @@ fn direct_laser_keeps_explicit_source_and_native_constructor_defaults() {
     let owner = sim.substrate.entities.get(1).unwrap().owner();
     let from = ProjectileCoord::new(9000, 12000, 1000);
     let birth = *laser::create(
-        &mut sim,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &mut sim.lifecycle_outputs,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
         &rules,
         1,
         crate::sim::projectile::ProjectileTarget::Entity(2),
@@ -485,7 +531,13 @@ fn direct_laser_keeps_explicit_source_and_native_constructor_defaults() {
 
     for source in [None, Some(ProjectileCoord::new(0, 0, 0))] {
         let birth = *laser::create(
-            &mut sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.lifecycle_outputs,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
             &rules,
             1,
             crate::sim::projectile::ProjectileTarget::Entity(2),

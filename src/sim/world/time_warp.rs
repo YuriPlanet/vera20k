@@ -7,16 +7,23 @@
 
 use super::{FrameEffects, Simulation, UninitContext};
 use crate::map::cell_index::NativeCellIdentity;
+use crate::map::resolved_terrain::NativeAllocatedCellCursor;
 use crate::map::resolved_terrain::NativeCellQuery;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::{EntityDamageEvent, ReceiverCallFlags};
 use crate::sim::components::DriveCoord;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::movement::{ground_pose, locomotor::MovementLayer};
+use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::shroud_refresh::next_allocated_map_cell;
+use crate::sim::world::shroud_refresh::reset_allocated_map_cell_cursor;
 
 impl Simulation {
     /// Execute1186E2C20 -> Map588AC0. Clear footprint identities in the
@@ -25,40 +32,81 @@ impl Simulation {
     /// VERA rebuilds/uploads smudge instances every frame, including count0.
     /// No native redraw epoch becomes simulation/persistent/hash state.
     pub(crate) fn trigger_clear_all_smudges(&mut self, rules: &RuleSet) -> bool {
-        if self.resolved_terrain.is_none() || !self.reset_allocated_map_cell_cursor() {
+        trigger_clear_all_smudges(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.resolved_terrain.as_ref(),
+            &mut self.native_allocated_cell_cursor,
+            &mut self.smudge_grid,
+            &mut self.dirty_cells,
+            rules,
+        )
+    }
+}
+
+/// Execute1186E2C20 -> Map588AC0. Clear footprint identities in the
+/// existing shared allocated iterator, then publish existing drawing
+/// notifications.4F42F0(1)/578AC0 invalidate native surface/blit caches;
+/// VERA rebuilds/uploads smudge instances every frame, including count0.
+/// No native redraw epoch becomes simulation/persistent/hash state.
+pub(crate) fn trigger_clear_all_smudges(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    native_allocated_cell_cursor_slot: &mut Option<NativeAllocatedCellCursor>,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    dirty_cells: &mut DirtyCells,
+    rules: &RuleSet,
+) -> bool {
+    if resolved_terrain.is_none()
+        || !reset_allocated_map_cell_cursor(
+            playfield_bounds,
+            playfield_size_height,
+            native_allocated_cell_cursor_slot,
+        )
+    {
+        return false;
+    }
+    let context = UninitContext::new(rules);
+    while let Some(source) = next_allocated_map_cell(
+        playfield_bounds,
+        playfield_size_height,
+        resolved_terrain,
+        native_allocated_cell_cursor_slot,
+        &context,
+    ) {
+        if let (Some(grid), Some(terrain)) = (smudge_grid_slot.as_mut(), resolved_terrain)
+            && grid
+                .clear_footprint_identity_at(
+                    (source.0 as i16, source.1 as i16),
+                    &rules.smudge_types,
+                    terrain,
+                    |identity, at, changed| {
+                        if changed
+                            && matches!(
+                                identity,
+                                crate::map::cell_index::NativeCellIdentity::Real(_)
+                            )
+                        {
+                            dirty_cells.mark_cell((at.0 as u16, at.1 as u16));
+                        }
+                    },
+                )
+                .is_none()
+        {
+            log::debug!("Map588AC0 source has an unavailable SmudgeType");
+            crate::sim::world::Simulation::flush_smudge_dirty(
+                &mut *smudge_grid_slot,
+                &mut *dirty_cells,
+            );
             return false;
         }
-        let context = UninitContext::new(rules);
-        while let Some(source) = self.next_allocated_map_cell(&context) {
-            if let (Some(grid), Some(terrain)) =
-                (self.smudge_grid.as_mut(), self.resolved_terrain.as_ref())
-                && grid
-                    .clear_footprint_identity_at(
-                        (source.0 as i16, source.1 as i16),
-                        &rules.smudge_types,
-                        terrain,
-                        |identity, at, changed| {
-                            if changed
-                                && matches!(
-                                    identity,
-                                    crate::map::cell_index::NativeCellIdentity::Real(_)
-                                )
-                            {
-                                self.dirty_cells.mark_cell((at.0 as u16, at.1 as u16));
-                            }
-                        },
-                    )
-                    .is_none()
-            {
-                log::debug!("Map588AC0 source has an unavailable SmudgeType");
-                Self::flush_smudge_dirty(&mut self.smudge_grid, &mut self.dirty_cells);
-                return false;
-            }
-        }
-        Self::flush_smudge_dirty(&mut self.smudge_grid, &mut self.dirty_cells);
-        true
     }
+    crate::sim::world::Simulation::flush_smudge_dirty(&mut *smudge_grid_slot, &mut *dirty_cells);
+    true
+}
 
+impl Simulation {
     /// Successful ReadScenario684C05..684C1B: reverse House array, then
     /// House50D610's reverse full Techno registry. No alive/limbo/class gate.
     /// Repeated calls append duplicates; saved-world restoration never calls it.

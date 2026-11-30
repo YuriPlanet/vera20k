@@ -6,6 +6,8 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cloak_disguise::DisguiseRuntime;
 use crate::sim::command::{Command, CommandEnvelope};
+#[cfg(feature = "phobos")]
+use crate::sim::flashing::flash_selected_for_current_player;
 use crate::sim::house_state::HouseState;
 use crate::sim::world::{FrameEffects, Simulation};
 
@@ -347,7 +349,16 @@ fn a_new_selection_flashes_only_the_current_players_objects() {
     let tank = spawn(&mut sim, &rules, "HTNK", "Americans", 13, 10);
     let enemy = spawn(&mut sim, &rules, "HTNK", "Russians", 16, 10);
 
-    sim.flash_selected_for_current_player(&[gi, tank, enemy], &rules);
+    flash_selected_for_current_player(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.houses,
+        &[gi, tank, enemy],
+        &rules,
+    );
 
     assert_eq!(flash(&sim, gi), 12);
     assert_eq!(flash(&sim, tank), 12);
@@ -374,7 +385,16 @@ fn a_campaign_selection_flashes_a_player_controlled_allys_objects() {
             .set_player_control_for_test(true);
         let ally = spawn(&mut sim, &rules, "E1", "British", 10, 10);
 
-        sim.flash_selected_for_current_player(&[ally], &rules);
+        flash_selected_for_current_player(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.houses,
+            &[ally],
+            &rules,
+        );
 
         let expected = if skirmish { 0 } else { 12 };
         assert_eq!(flash(&sim, ally), expected, "skirmish={skirmish}");
@@ -390,7 +410,16 @@ fn a_zero_or_negative_selection_flash_duration_flashes_nothing() {
         let rules = selection_flash_rules(duration);
         let (mut sim, _grid) = arena(&rules, "Americans");
         let gi = spawn(&mut sim, &rules, "E1", "Americans", 10, 10);
-        sim.flash_selected_for_current_player(&[gi], &rules);
+        flash_selected_for_current_player(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.houses,
+            &[gi],
+            &rules,
+        );
         assert_eq!(flash(&sim, gi), 0, "duration {duration}");
     }
 }
@@ -406,7 +435,16 @@ fn a_selected_building_flashes_through_its_own_flash_owner() {
         .register(HouseState::new(americans, 0, None, true, 0, 10));
     sim.session.set_current_house_for_test(Some(americans));
     let power = spawn(&mut sim, &rules, "GAPOWR", "Americans", 10, 10);
-    sim.flash_selected_for_current_player(&[power], &rules);
+    flash_selected_for_current_player(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.houses,
+        &[power],
+        &rules,
+    );
     assert_eq!(flash(&sim, power), 5);
 }
 

@@ -7,7 +7,11 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::particles::ParticleSystem;
+use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::rng::SimRng;
+use crate::sim::world::intern_rule_type_ids;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_logic_order_for_test;
 use glam::IVec3;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -66,7 +70,7 @@ fn scene(rules: &RuleSet, cursor: &Value) -> (Simulation, Roles) {
     let owner = sim.interner.intern("Americans");
     sim.houses
         .register(HouseState::new(owner, 0, None, true, 0, 10));
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let mut roles = Roles::new();
     for row in native()["constructor_priors"].as_array().unwrap() {
@@ -97,7 +101,14 @@ fn scene(rules: &RuleSet, cursor: &Value) -> (Simulation, Roles) {
     }
     // These actors are constructor/coordinate priors, not live Unit AI.
     // Only the real constructed System enters Logic in this comparison.
-    sim.set_logic_order_for_test(Vec::new());
+    set_logic_order_for_test(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        Vec::new(),
+    );
     *sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
         int(cursor) as u32
     ));
@@ -291,19 +302,28 @@ fn original_particle_constructor_separates_supplied_coordinate_from_owner_target
                 .raw_flags = crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
         }
         let before = rng(&sim);
-        let id = sim
-            .spawn_particle_system(
-                rules
-                    .ps_type_id_by_name(input["system_type"].as_str().unwrap())
-                    .unwrap(),
-                xyz(&input["position"]),
-                target(&roles, &input["supplied_target"]),
-                input["owner"].as_str().map(|role| roles[role]),
-                xyz(&input["fifth"]),
-                None,
-                rules,
-            )
-            .unwrap();
+        let id = spawn_particle_system(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.resolved_terrain.as_ref(),
+            sim.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            rules
+                .ps_type_id_by_name(input["system_type"].as_str().unwrap())
+                .unwrap(),
+            xyz(&input["position"]),
+            target(&roles, &input["supplied_target"]),
+            input["owner"].as_str().map(|role| roles[role]),
+            xyz(&input["fifth"]),
+            None,
+            rules,
+        )
+        .unwrap();
         assert_eq!(
             system_state(sim.particle_systems().get(id).unwrap(), &roles),
             row["state"],
@@ -329,17 +349,26 @@ fn birth(rules: &RuleSet, row: &Value) -> (Simulation, Roles, u64) {
         .unwrap()
         .attack_target
         .set_for_test(Some(TargetKind::Entity(roles["target"])));
-    let id = sim
-        .spawn_particle_system(
-            rules.ps_type_id_by_name("WeldingSys").unwrap(),
-            xyz(&row["supplied_muzzle"]),
-            Some(TargetKind::Entity(roles["target"])),
-            Some(owner),
-            IVec3::ZERO,
-            None,
-            rules,
-        )
-        .unwrap();
+    let id = spawn_particle_system(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.resolved_terrain.as_ref(),
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        rules.ps_type_id_by_name("WeldingSys").unwrap(),
+        xyz(&row["supplied_muzzle"]),
+        Some(TargetKind::Entity(roles["target"])),
+        Some(owner),
+        IVec3::ZERO,
+        None,
+        rules,
+    )
+    .unwrap();
     sim.substrate
         .entities
         .get_mut(owner)

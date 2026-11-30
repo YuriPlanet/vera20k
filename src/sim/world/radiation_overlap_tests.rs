@@ -10,13 +10,16 @@ use crate::sim::combat::TargetKind;
 use crate::sim::combat::combat_weapon::WeaponSlot;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
 use crate::util::save_codec;
 
 const CENTERS: [(u16, u16); 3] = [(17, 24), (31, 24), (24, 17)];
 const DOG_CELL: (u16, u16) = (24, 24);
 
 fn advance(sim: &mut Simulation, rules: &RuleSet) -> super::SimFrameOutput {
-    let commands = sim.take_due_commands();
+    let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
     let output = sim
         .advance_app_frame(
             &commands,
@@ -156,12 +159,19 @@ fn saved_deso_fields_decay_on_the_first_resumed_frame() {
         .sim;
     loaded.restore_after_snapshot_load().unwrap();
     // PreparedLoad reattaches these skipped map/rule caches before resuming.
-    loaded.rebuild_caches_after_load(
+    rebuild_caches_after_load(
+        &mut loaded.interner,
+        &loaded.terrain_objects,
+        &mut loaded.resolved_terrain,
+        &loaded.shared_cell_dummy,
+        &mut loaded.bridge_explosions,
+        &mut loaded.metallic_debris,
+        &mut loaded.terrain_speed_config,
         (*sim.resolved_terrain).clone().unwrap(),
         sim.terrain_speed_config().clone(),
         &rules,
     );
-    loaded.resolve_type_handles(&rules);
+    resolve_type_handles(&mut loaded.interner, &mut loaded.rule_handles, &rules);
     assert_eq!(loaded.radiation.cell_level(DOG_CELL).to_bits(), field);
     let site = loaded.radiation.site_at(CENTERS[0]).unwrap();
     assert_eq!(site.remaining(), before.remaining());

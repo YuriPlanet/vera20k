@@ -4,6 +4,9 @@
 //! This tests selected data and its installed projection. Original cadence/RNG
 //! and the supplied movement/world boundaries belong to the continuation replay.
 use crate::rules::mission_data::MissionType;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
+use crate::sim::world::sim_state_access::retain_process_state_for_load;
 use serde_json::Value;
 
 fn int(value: &Value) -> i32 {
@@ -102,7 +105,16 @@ fn retail_riparius_and_vinifera_pay_on_separate_unload_gates() {
         );
         for _ in 0..5 {
             assert!(crate::sim::miner::miner_system::harvest_ore_tick_for_test(
-                &mut sim,
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.resolved_terrain,
+                &mut sim.overlay_grid,
+                &mut sim.dirty_cells,
                 &rules,
                 Some(&overlays),
                 miner,
@@ -137,9 +149,24 @@ fn retail_riparius_and_vinifera_pay_on_separate_unload_gates() {
         .sim;
     // Deserialization alone intentionally leaves cell-list indexes empty.
     // Run the existing production restoration owners before gameplay resumes.
-    restored.retain_process_state_for_load(super::SnapshotProcessState::Live(&sim));
+    retain_process_state_for_load(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.session,
+        &mut restored.main_rng,
+        &mut restored.mapgen_rng,
+        &mut restored.resolved_terrain,
+        &mut restored.shared_cell_dummy,
+        super::SnapshotProcessState::Live(&sim),
+    );
     restored.restore_after_snapshot_load().unwrap();
-    restored.rebuild_caches_after_load(
+    rebuild_caches_after_load(
+        &mut restored.interner,
+        &restored.terrain_objects,
+        &mut restored.resolved_terrain,
+        &restored.shared_cell_dummy,
+        &mut restored.bridge_explosions,
+        &mut restored.metallic_debris,
+        &mut restored.terrain_speed_config,
         sim.resolved_terrain.as_ref().unwrap().clone(),
         crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
         &rules,
@@ -160,7 +187,7 @@ fn retail_riparius_and_vinifera_pay_on_separate_unload_gates() {
         source_cargo,
         "mixed hold survives save/load"
     );
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let now = sim.session.binary_frame();
     sim.substrate
         .mission_assign_exact(miner, MissionId::from_known(MissionType::Unload), now)

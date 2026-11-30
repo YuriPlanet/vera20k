@@ -11,8 +11,20 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::cell_passability_map;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::game_entity::GameEntity;
+use crate::sim::light_sources::rebuild_lighting_sources_after_load;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::pathfinding::PathGrid;
+use crate::sim::trigger_runtime::attach_object_trigger_tag;
+use crate::sim::trigger_runtime::classify_map_triggers;
+use crate::sim::trigger_runtime::initialize_trigger_definitions;
+use crate::sim::trigger_runtime::install_authored_cell_trigger_tags;
+use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::install_fresh_process_main;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::path_grid_snapshot;
+use crate::sim::world::publish_scenario_started;
+use crate::sim::world::reconstruct_cellclass_dummy_for_map_resize;
+use crate::sim::world::retain_process_state_for_load;
 use crate::sim::world::{FrameEffects, Simulation};
 
 fn retail_rules() -> Option<RuleSet> {
@@ -71,10 +83,37 @@ fn magnetron_ground_release_change_house_at_touchdown() {
             &map.ini,
             RulePolicy::stock_multiplayer(),
         );
-        sim.initialize_trigger_definitions(&map, &teams, None, None, None);
-        sim.install_authored_cell_trigger_tags(&map);
-        sim.attach_object_trigger_tag(tank, Some("TRANSFER_TAG"));
-        sim.classify_map_triggers(&rules);
+        initialize_trigger_definitions(
+            &sim.session,
+            &mut sim.trigger_runtime,
+            &map,
+            &teams,
+            None,
+            None,
+            None,
+        );
+        install_authored_cell_trigger_tags(
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.resolved_terrain,
+            &mut sim.trigger_runtime,
+            &map,
+        );
+        attach_object_trigger_tag(
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.trigger_runtime,
+            tank,
+            Some("TRANSFER_TAG"),
+        );
+        classify_map_triggers(
+            &sim.interner,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.houses,
+            &mut sim.trigger_runtime,
+            &rules,
+        );
 
         assert_eq!(
             crate::sim::movement::air_movement::current_fly_height(
@@ -113,10 +152,9 @@ fn magnetron_ground_release_change_house_at_touchdown() {
 fn arena(rules: &RuleSet) -> (Simulation, PathGrid) {
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 0x1269);
     sim.set_input_delay_ticks(0);
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
-    let grid = sim
-        .path_grid_snapshot()
+    let grid = path_grid_snapshot(&sim.path_grid)
         .map(|grid| (*grid).clone())
         .unwrap();
     (sim, grid)
@@ -960,16 +998,30 @@ fn retail_magnetron_lifts_a_docked_aircraft_through_its_attack_order() {
         let mut restored = crate::sim::snapshot::GameSnapshot::load(&saved)
             .expect("held aircraft snapshot")
             .sim;
-        restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(
-            &runtime.simulation,
-        ));
+        retain_process_state_for_load(
+            &mut restored.substrate.raw_cell_occupation,
+            &mut restored.session,
+            &mut restored.main_rng,
+            &mut restored.mapgen_rng,
+            &mut restored.resolved_terrain,
+            &mut restored.shared_cell_dummy,
+            crate::sim::world::SnapshotProcessState::Live(&runtime.simulation),
+        );
         restored.bind_shared_cell_dummy(crate::map::resolved_terrain::SharedCellDummy::fresh());
-        restored.reconstruct_cellclass_dummy_for_map_resize();
+        reconstruct_cellclass_dummy_for_map_resize(
+            &mut restored.substrate.raw_cell_occupation,
+            &mut restored.substrate.base_reservations,
+            restored.resolved_terrain.as_ref(),
+            &restored.shared_cell_dummy,
+            &mut restored.trigger_runtime,
+        );
         restored
             .restore_after_snapshot_load()
             .expect("restore held aircraft owners");
         crate::sim::production::validate_restored_factory_state(
-            &restored,
+            &restored.substrate.entities,
+            &restored.interner,
+            &restored.production,
             &runtime.resources.rules,
         )
         .expect("restore production identities");
@@ -985,17 +1037,29 @@ fn retail_magnetron_lifts_a_docked_aircraft_through_its_attack_order() {
                 None,
             )
             .expect("restore retail map authority");
-        restored.intern_rule_type_ids(&runtime.resources.rules);
+        intern_rule_type_ids(&mut restored.interner, &runtime.resources.rules);
         restored.resolve_type_handles(&runtime.resources.rules);
-        restored.rebuild_lighting_sources_after_load(&runtime.resources.rules);
+        rebuild_lighting_sources_after_load(
+            &restored.substrate.entities,
+            &restored.interner,
+            &restored.session,
+            &mut restored.lighting_sources,
+            &runtime.resources.rules,
+        );
         // Commit the same process identities as PreparedLoad: retained tile
         // catalogs may share Main and the live fallback Cell with the map.
-        let live_dummy = runtime.simulation.effective_shared_cell_dummy();
-        live_dummy.adopt_prepared_load_state(&restored.effective_shared_cell_dummy());
+        let live_dummy = effective_shared_cell_dummy(
+            runtime.simulation.resolved_terrain.as_ref(),
+            &runtime.simulation.shared_cell_dummy,
+        );
+        live_dummy.adopt_prepared_load_state(&effective_shared_cell_dummy(
+            restored.resolved_terrain.as_ref(),
+            &restored.shared_cell_dummy,
+        ));
         restored.bind_shared_cell_dummy(live_dummy);
         // No app process cell here: the install writes a stand-in nothing reads.
-        restored.install_fresh_process_main(&crate::sim::rng::MainRng::new(0));
-        restored.publish_scenario_started();
+        install_fresh_process_main(&restored.main_rng, &crate::sim::rng::MainRng::new(0));
+        publish_scenario_started(&mut restored.session);
         runtime.replace_simulation(restored);
         assert_eq!(
             held_state(&runtime.simulation),

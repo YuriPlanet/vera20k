@@ -28,16 +28,21 @@
 //!   TiberiumDeathToVisceroid` (Scenario+0x34B3, default true) holds.
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ares_tiberium::HealStepKind;
 use crate::rules::object_type::{Ability, ObjectType};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::LandType;
 use crate::rules::tiberium_type::{TiberiumType, TiberiumTypeId};
+use crate::sim::anim_class::spawn_named_anim;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::components::DriveCoord;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::intern::StringInterner;
 use crate::sim::miner::CargoBale;
+use crate::sim::world::house_by_country_index;
 use crate::sim::world::{FrameEffects, PlacementEvidence, Simulation};
 use crate::util::native_x87::MaskedX87Chop53 as X87;
 
@@ -102,31 +107,39 @@ fn heal_step_kind(category: EntityCategory) -> HealStepKind {
     }
 }
 
+/// The tiberium on the cell an object stands in (`GetCell`, vt+0x1BC,
+/// then `CellClass::GetContainedTiberiumIndex`).
+fn tiberium_under<'r>(
+    entities: &EntityStore,
+    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
+    id: u64,
+    rules: &'r RuleSet,
+) -> Option<&'r TiberiumType> {
+    let entity = entities.get(id)?;
+    let grid = overlays?;
+    let (rx, ry) = (entity.position.rx(), entity.position.ry());
+    if rx >= grid.width() || ry >= grid.height() {
+        return None;
+    }
+    let view = ares_cell_view(grid, rules.overlay_registry(), rules, (rx, ry))?;
+    rules.tiberium_types.get(view.tiberium_type)
+}
+
+/// Whether `object` stands no higher than `[General] HoverHeight`
+/// (`GetHeight`, vt+0x1C8).
+fn at_tiberium_height(
+    entities: &EntityStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    entities.get(id).is_some_and(|entity| {
+        crate::sim::movement::air_movement::current_fly_height(entity, terrain)
+            <= rules.general.hover_height
+    })
+}
+
 impl Simulation {
-    /// The tiberium on the cell an object stands in (`GetCell`, vt+0x1BC,
-    /// then `CellClass::GetContainedTiberiumIndex`).
-    fn tiberium_under<'r>(&self, id: u64, rules: &'r RuleSet) -> Option<&'r TiberiumType> {
-        let entity = self.substrate.entities.get(id)?;
-        let grid = self.overlay_grid.as_ref()?;
-        let (rx, ry) = (entity.position.rx(), entity.position.ry());
-        if rx >= grid.width() || ry >= grid.height() {
-            return None;
-        }
-        let view = ares_cell_view(grid, rules.overlay_registry(), rules, (rx, ry))?;
-        rules.tiberium_types.get(view.tiberium_type)
-    }
-
-    /// Whether `object` stands no higher than `[General] HoverHeight`
-    /// (`GetHeight`, vt+0x1C8).
-    fn at_tiberium_height(&self, id: u64, rules: &RuleSet) -> bool {
-        self.substrate.entities.get(id).is_some_and(|entity| {
-            crate::sim::movement::air_movement::current_fly_height(
-                entity,
-                self.resolved_terrain.as_ref(),
-            ) <= rules.general.hover_height
-        })
-    }
-
     /// Ares 3.0 10049280 (hook 0x4D85E4): a Foot arriving on a tiberium cell
     /// takes that tiberium's `Damage` with its `Warhead` (TiberiumExt
     /// getters) unless it is `TiberiumProof` (default: everything but
@@ -144,7 +157,14 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
-        if !rules.ares_tiberium_globals().damage_enabled() || !self.at_tiberium_height(id, rules) {
+        if !rules.ares_tiberium_globals().damage_enabled()
+            || !at_tiberium_height(
+                &self.substrate.entities,
+                self.resolved_terrain.as_ref(),
+                id,
+                rules,
+            )
+        {
             return false;
         }
         let Some(entity) = self.substrate.entities.get(id) else {
@@ -167,7 +187,12 @@ impl Simulation {
         {
             return false;
         }
-        let Some(tiberium) = self.tiberium_under(id, rules) else {
+        let Some(tiberium) = tiberium_under(
+            &self.substrate.entities,
+            self.overlay_grid.as_ref(),
+            id,
+            rules,
+        ) else {
             return false;
         };
         let c4 = Some(rules.bridge_warheads.c4_name.as_str());
@@ -259,10 +284,9 @@ impl Simulation {
         if unit_in_cell || roll >= chance {
             return false;
         }
-        let Some(owner) = rules
-            .country_index_of_name("Neutral")
-            .and_then(|country| self.house_by_country_index(country, rules))
-        else {
+        let Some(owner) = rules.country_index_of_name("Neutral").and_then(|country| {
+            house_by_country_index(&self.interner, &self.houses, country, rules)
+        }) else {
             return false;
         };
         let level =
@@ -289,65 +313,77 @@ impl Simulation {
         }
         true
     }
+}
 
-    /// Ares 3.0 10014BA0 (hook 0x4DA53E), the tiberium arm: a live
-    /// `TiberiumHeal=` Foot (or one holding the TIBERIUM_HEAL ability), hurt
-    /// and no higher than HoverHeight, on a Tiberium land cell heals the
-    /// mineral's `GetHealStep` on frames divisible by
-    /// `ftol(GetHealDelay * 900)`, capped at Strength. A Tiberium land cell
-    /// without a mineral uses the type's repair step and `[General]
-    /// TiberiumHeal`.
-    ///
-    /// RESIDUAL: a delay below one frame divides by zero natively (a crash);
-    /// VERA heals nothing then.
-    pub(crate) fn ares_foot_tiberium_heal(&mut self, id: u64, rules: &RuleSet) {
-        if !rules.ares_tiberium_globals().heal_enabled() || !self.at_tiberium_height(id, rules) {
-            return;
-        }
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        if !entity.lifecycle.object_alive() {
-            return;
-        }
-        let Some(object) = self.object_type(entity.type_ref(), rules) else {
-            return;
-        };
-        if !Self::tiberium_heals(entity, object) {
-            return;
-        }
-        let (health, strength) = (entity.health.current(), object.strength);
-        if health <= 0 || health >= strength {
-            return;
-        }
-        let land_is_tiberium = self.resolved_terrain.as_ref().is_some_and(|terrain| {
-            terrain
-                .cell(entity.position.rx(), entity.position.ry())
-                .is_some_and(|cell| cell.land_type == LandType::Tiberium.as_index())
-        });
-        if !land_is_tiberium {
-            return;
-        }
-        let category = entity.category();
-        let mut delay = rules.general.tiberium_heal_minutes;
-        let mut step = repair_step(category, rules);
-        if let Some(tiberium) = self.tiberium_under(id, rules) {
-            delay = tiberium.ares().heal_delay(delay);
-            step = tiberium.ares().heal_step(heal_step_kind(category), step);
-        }
-        let interval = crate::rules::ruleset::native_minutes_to_frames(delay);
-        let frame = self.session.binary_frame() as i32;
-        if interval == 0 || frame.wrapping_rem(interval) != 0 {
-            return;
-        }
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            entity.health.heal(step);
-            if entity.health.current() > strength {
-                entity.health.set(strength);
-            }
+/// Ares 3.0 10014BA0 (hook 0x4DA53E), the tiberium arm: a live
+/// `TiberiumHeal=` Foot (or one holding the TIBERIUM_HEAL ability), hurt
+/// and no higher than HoverHeight, on a Tiberium land cell heals the
+/// mineral's `GetHealStep` on frames divisible by
+/// `ftol(GetHealDelay * 900)`, capped at Strength. A Tiberium land cell
+/// without a mineral uses the type's repair step and `[General]
+/// TiberiumHeal`.
+///
+/// RESIDUAL: a delay below one frame divides by zero natively (a crash);
+/// VERA heals nothing then.
+pub(crate) fn ares_foot_tiberium_heal(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) {
+    if !rules.ares_tiberium_globals().heal_enabled()
+        || !at_tiberium_height(&*entities, resolved_terrain, id, rules)
+    {
+        return;
+    }
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    if !entity.lifecycle.object_alive() {
+        return;
+    }
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    if !Simulation::tiberium_heals(entity, object) {
+        return;
+    }
+    let (health, strength) = (entity.health.current(), object.strength);
+    if health <= 0 || health >= strength {
+        return;
+    }
+    let land_is_tiberium = resolved_terrain.is_some_and(|terrain| {
+        terrain
+            .cell(entity.position.rx(), entity.position.ry())
+            .is_some_and(|cell| cell.land_type == LandType::Tiberium.as_index())
+    });
+    if !land_is_tiberium {
+        return;
+    }
+    let category = entity.category();
+    let mut delay = rules.general.tiberium_heal_minutes;
+    let mut step = repair_step(category, rules);
+    if let Some(tiberium) = tiberium_under(&*entities, overlays, id, rules) {
+        delay = tiberium.ares().heal_delay(delay);
+        step = tiberium.ares().heal_step(heal_step_kind(category), step);
+    }
+    let interval = crate::rules::ruleset::native_minutes_to_frames(delay);
+    let frame = binary_frame as i32;
+    if interval == 0 || frame.wrapping_rem(interval) != 0 {
+        return;
+    }
+    if let Some(entity) = entities.get_mut(id) {
+        entity.health.heal(step);
+        if entity.health.current() > strength {
+            entity.health.set(strength);
         }
     }
+}
 
+impl Simulation {
     /// `TiberiumHeal=` or the TIBERIUM_HEAL ability by rank
     /// (`TechnoTypeClass::HasAbility @ 100453B0`).
     fn tiberium_heals(entity: &crate::sim::game_entity::GameEntity, object: &ObjectType) -> bool {
@@ -360,18 +396,19 @@ impl Simulation {
     }
 }
 
-impl Simulation {
-    /// The cell of an object's GetCoords (vt+0x48), as `MapClass::GetCellAt`
-    /// takes it.
-    fn coords_cell(&self, id: u64) -> Option<(i32, i32)> {
-        let entity = self.substrate.entities.get(id)?;
-        let coord = crate::sim::movement::ground_pose::object_get_coords(
-            entity,
-            self.resolved_terrain.as_ref(),
-        );
-        Some((coord.x / 256, coord.y / 256))
-    }
+/// The cell of an object's GetCoords (vt+0x48), as `MapClass::GetCellAt`
+/// takes it.
+fn coords_cell(
+    entities: &EntityStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+) -> Option<(i32, i32)> {
+    let entity = entities.get(id)?;
+    let coord = crate::sim::movement::ground_pose::object_get_coords(entity, terrain);
+    Some((coord.x / 256, coord.y / 256))
+}
 
+impl Simulation {
     /// Ares 3.0 1004AEC0 (hook 0x702200), after the death sounds and before
     /// the Stun: a dying `TiberiumSpill=yes` non-building with stored
     /// tiberium and no HarvesterImmune spills Riparius (type 0) around the
@@ -379,12 +416,7 @@ impl Simulation {
     /// 9 (centre), 2, 7, 1, 4, 3, 0, 5, 6, until `min(Storage, 9)` scaled
     /// by its fill (`ftol(stored / Storage * max)`, else `max / 2`) is
     /// spent. 3.0 sums the stored amounts truncated to integers.
-    pub(crate) fn ares_spill_tiberium(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
+    pub(crate) fn ares_spill_tiberium(&mut self, id: u64, rules: &RuleSet) {
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
         };
@@ -411,7 +443,9 @@ impl Simulation {
         } else {
             max / 2
         };
-        let Some(center) = self.coords_cell(id) else {
+        let Some(center) =
+            coords_cell(&self.substrate.entities, self.resolved_terrain.as_ref(), id)
+        else {
             return;
         };
         self.ares_increase_tiberium_cells(rules, |sim, placed| {
@@ -425,7 +459,6 @@ impl Simulation {
                         neighbour_cell(center, direction),
                         TiberiumTypeId(0),
                         amount as u8,
-                        effects,
                     )?
                     .map(|placement| placement.cell()),
                 );
@@ -437,34 +470,40 @@ impl Simulation {
             Ok(())
         });
     }
+}
 
-    /// Ares 3.0 1004B050's test: whether a dying techno's `TiberiumRemains`
-    /// holds (default: `TiberiumHeal=yes` and `[General]
-    /// TiberiumHealEnabled`). The death plan reads it
-    /// (`combat::death_plan`), so its tiberium-remains bit is the one
-    /// decision.
-    pub(crate) fn ares_leaves_tiberium_remains(&self, id: u64, rules: &RuleSet) -> bool {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return false;
-        };
-        self.object_type(entity.type_ref(), rules).is_some_and(|object| {
+/// Ares 3.0 1004B050's test: whether a dying techno's `TiberiumRemains`
+/// holds (default: `TiberiumHeal=yes` and `[General]
+/// TiberiumHealEnabled`). The death plan reads it
+/// (`combat::death_plan`), so its tiberium-remains bit is the one
+/// decision.
+pub(crate) fn ares_leaves_tiberium_remains(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(entity) = entities.get(id) else {
+        return false;
+    };
+    interner
+        .object_type(entity.type_ref(), rules)
+        .is_some_and(|object| {
             let default = object.tiberium_heal && rules.ares_tiberium_globals().heal_enabled();
             object.techno_combat().tiberium().tiberium_remains(default)
         })
-    }
+}
 
+impl Simulation {
     /// Ares 3.0 1004B050 (hook 0x702216), after the Stun, for a death plan
     /// with its tiberium-remains bit ([`Self::ares_leaves_tiberium_remains`]
     /// natively): `RandomRanged(0, 2)` Riparius on the four orthogonal
     /// neighbours (directions 0, 2, 4, 6) and the centre (8) of the cell of
     /// the dying techno's GetCoords.
-    pub(crate) fn ares_tiberium_remains(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(center) = self.coords_cell(id) else {
+    pub(crate) fn ares_tiberium_remains(&mut self, id: u64, rules: &RuleSet) {
+        let Some(center) =
+            coords_cell(&self.substrate.entities, self.resolved_terrain.as_ref(), id)
+        else {
             return;
         };
         self.ares_increase_tiberium_cells(rules, |sim, placed| {
@@ -478,7 +517,6 @@ impl Simulation {
                         neighbour_cell(center, direction),
                         TiberiumTypeId(0),
                         amount as u8,
-                        effects,
                     )?
                     .map(|placement| placement.cell()),
                 );
@@ -577,7 +615,26 @@ impl Simulation {
             );
         }
         if let Some(anim) = globals.explosive_anim() {
-            self.spawn_named_anim(
+            spawn_named_anim(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.resolved_terrain,
+                &self.shared_cell_dummy,
+                &mut self.overlay_grid,
+                &mut self.smudge_grid,
+                &mut self.dirty_cells,
+                &mut self.alpha_shapes,
                 rules,
                 anim,
                 crate::sim::anim_class::AnimWorldCoord {
@@ -634,35 +691,33 @@ impl Simulation {
         };
         self.ares_cell_chain_react(cell, rules, registry, effects);
     }
+}
 
-    /// `CellClass::GetCoords` (`0x00486840`) of the cell `MapClass::GetCellAt`
-    /// returns for `cell`.
-    fn cell_get_coords(&self, cell: (u16, u16)) -> DriveCoord {
-        let cells = self
-            .resolved_terrain
-            .as_ref()
-            .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-        crate::sim::movement::navcom::target_cell_coord(cell.0, cell.1, cells.as_ref())
-    }
+/// `CellClass::GetCoords` (`0x00486840`) of the cell `MapClass::GetCellAt`
+/// returns for `cell`.
+fn cell_get_coords(terrain: Option<&ResolvedTerrainGrid>, cell: (u16, u16)) -> DriveCoord {
+    let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+    crate::sim::movement::navcom::target_cell_coord(cell.0, cell.1, cells.as_ref())
+}
 
-    /// Whether `cell`'s overlay is `ChainReaction=yes` (the stock gate of the
-    /// wave cell tail, `0x0075F44A`).
-    pub(crate) fn overlay_chain_reacts(
-        &self,
-        cell: (u16, u16),
-        registry: Option<&OverlayTypeRegistry>,
-    ) -> bool {
-        self.overlay_grid
-            .as_ref()
-            .zip(registry)
-            .and_then(|(grid, registry)| {
-                grid.cell(cell.0, cell.1)
-                    .overlay_id
-                    .and_then(|id| registry.flags(id))
-            })
-            .is_some_and(|flags| flags.chain_reaction)
-    }
+/// Whether `cell`'s overlay is `ChainReaction=yes` (the stock gate of the
+/// wave cell tail, `0x0075F44A`).
+pub(crate) fn overlay_chain_reacts(
+    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
+    cell: (u16, u16),
+    registry: Option<&OverlayTypeRegistry>,
+) -> bool {
+    overlays
+        .zip(registry)
+        .and_then(|(grid, registry)| {
+            grid.cell(cell.0, cell.1)
+                .overlay_id
+                .and_then(|id| registry.flags(id))
+        })
+        .is_some_and(|flags| flags.chain_reaction)
+}
 
+impl Simulation {
     /// Ares 3.0 CellChainReact (10050DD0, the body of `0x00489270`): a cell
     /// holding tiberium under a `ChainReaction=yes` overlay at density
     /// (Powerup) 2 or more reacts when `RandomRanged(0, 99) < 5 * density`.
@@ -691,7 +746,7 @@ impl Simulation {
         let Some(registry) = registry else {
             return;
         };
-        if !self.overlay_chain_reacts(cell, Some(registry)) {
+        if !overlay_chain_reacts(self.overlay_grid.as_ref(), cell, Some(registry)) {
             return;
         }
         let Some(view) = self
@@ -718,7 +773,7 @@ impl Simulation {
         }
         self.dirty_cells.mark_tactical_once(cell);
 
-        let coord = self.cell_get_coords(cell);
+        let coord = cell_get_coords(self.resolved_terrain.as_ref(), cell);
         let impact = crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z);
         let anim_coord = crate::sim::anim_class::AnimWorldCoord {
             x: coord.x,
@@ -731,9 +786,17 @@ impl Simulation {
             .explosion_warhead(c4)
             .and_then(|name| rules.warhead(name))
         {
-            let land = crate::sim::combat::detonation_anim::land_at(self, impact);
+            let land = crate::sim::combat::detonation_anim::land_at(
+                self.resolved_terrain.as_ref(),
+                &self.shared_cell_dummy,
+                impact,
+            );
             if let Some(anim) = crate::sim::combat::detonation_anim::select(
-                self,
+                &mut self.interner,
+                &mut self.scenario_rng,
+                self.resolved_terrain.as_ref(),
+                &self.shared_cell_dummy,
+                &self.lightning_storm,
                 rules,
                 warhead,
                 damage.wrapping_mul(4),
@@ -741,7 +804,33 @@ impl Simulation {
                 impact,
                 false,
             ) {
-                self.spawn_named_anim(rules, anim, anim_coord, 0, 0x600, 0);
+                spawn_named_anim(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    &mut self.overlay_grid,
+                    &mut self.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
+                    rules,
+                    anim,
+                    anim_coord,
+                    0,
+                    0x600,
+                    0,
+                );
             }
             let warhead_ref = self.interner.intern(&warhead.id);
             crate::sim::combat::world_receiver::apply_area_damage(
@@ -770,8 +859,27 @@ impl Simulation {
                     continue;
                 }
                 let delay = self.scenario_rng.next_range_i32_inclusive(15, 120) as u16;
-                let at = self.cell_get_coords(neighbour);
-                self.spawn_named_anim(
+                let at = cell_get_coords(self.resolved_terrain.as_ref(), neighbour);
+                spawn_named_anim(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    &mut self.overlay_grid,
+                    &mut self.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
                     rules,
                     "INVISO",
                     crate::sim::anim_class::AnimWorldCoord {

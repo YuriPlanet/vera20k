@@ -118,7 +118,15 @@ fn thief_capture_normal_ai_changes_owner_and_retains_captor_type() {
         0
     );
     assert!(super::check_build_limit(
-        &sim,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.production,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.houses,
+        &sim.trigger_runtime,
+        &sim.ext_modules,
         &rules,
         owner,
         rules.object("THIEF").unwrap(),
@@ -126,7 +134,8 @@ fn thief_capture_normal_ai_changes_owner_and_retains_captor_type() {
     if rules.ares_form() {
         assert_eq!(
             super::ares_owned_build_limit_count(
-                &sim,
+                &sim.substrate.entities,
+                &sim.interner,
                 &rules,
                 &sim.houses[&owner],
                 rules.object("THIEF").unwrap(),
@@ -136,7 +145,15 @@ fn thief_capture_normal_ai_changes_owner_and_retains_captor_type() {
     } else {
         assert_eq!(
             super::can_build(
-                &sim,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.production,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.houses,
+                &sim.trigger_runtime,
+                &sim.ext_modules,
                 &rules,
                 owner,
                 rules.object("THIEF").unwrap(),
@@ -151,13 +168,27 @@ fn thief_capture_normal_ai_changes_owner_and_retains_captor_type() {
     // Under its limit again; Ares 10024F80 (hook 0x50B370) still wants a
     // usable factory, and this house owns none.
     assert_eq!(
-        super::check_build_limit(&sim, &rules, owner, rules.object("THIEF").unwrap()),
+        super::check_build_limit(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            owner,
+            rules.object("THIEF").unwrap()
+        ),
         rules.ares_form()
     );
     if rules.ares_form() {
         assert_eq!(
             super::ares_owned_build_limit_count(
-                &sim,
+                &sim.substrate.entities,
+                &sim.interner,
                 &rules,
                 &sim.houses[&owner],
                 rules.object("THIEF").unwrap(),
@@ -167,7 +198,15 @@ fn thief_capture_normal_ai_changes_owner_and_retains_captor_type() {
     } else {
         assert_eq!(
             super::can_build(
-                &sim,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.production,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.houses,
+                &sim.trigger_runtime,
+                &sim.ext_modules,
                 &rules,
                 owner,
                 rules.object("THIEF").unwrap(),

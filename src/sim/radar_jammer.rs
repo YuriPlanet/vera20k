@@ -18,7 +18,13 @@
 //! Ledger: no RNG draws, no DetachAll; the only timer is LastScan.
 
 use crate::map::entities::EntityCategory;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::intern::StringInterner;
+use crate::sim::power_system::PowerStates;
+#[cfg(all(test, tests_sim_p_s))]
 use crate::sim::world::Simulation;
 use crate::sim::world::entity_object_type;
 
@@ -58,177 +64,173 @@ impl RadarJamState {
 /// JammerClass::ScanInterval: Update scans when more than 29 frames passed.
 const SCAN_INTERVAL: i32 = 30;
 
-impl Simulation {
-    /// TechnoClass_Update1004B320's jammer arm, after the operator update: a
-    /// deactivated object unjams its existing jammer; an active
-    /// `RadarJamRadius=` type creates one and updates it.
-    pub(crate) fn update_ares_radar_jammer(&mut self, id: u64, rules: &RuleSet) {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        if entity.deactivated.is_offline() {
-            if entity.seldom.ares.radar_jam.jammer.is_some() {
-                self.unjam_all(id);
-            }
-            return;
+/// TechnoClass_Update1004B320's jammer arm, after the operator update: a
+/// deactivated object unjams its existing jammer; an active
+/// `RadarJamRadius=` type creates one and updates it.
+pub(crate) fn update_ares_radar_jammer(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    terrain: Option<&ResolvedTerrainGrid>,
+    power_states: &mut PowerStates,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    if entity.deactivated.is_offline() {
+        if entity.seldom.ares.radar_jam.jammer.is_some() {
+            unjam_all(entities, power_states, id);
         }
-        let radius = entity_object_type(&self.interner, entity, rules)
-            .map_or(0, |object| object.cloak_power().radar_jam_radius());
-        if radius == 0 {
-            return;
-        }
-        let frame = self.session.binary_frame() as i32;
-        let entity = self.substrate.entities.get_mut(id).expect("same jammer");
-        let jammer = entity.seldom.ares.radar_jam.jammer.get_or_insert_default();
-        if frame.wrapping_sub(jammer.last_scan) < SCAN_INTERVAL {
-            return;
-        }
-        jammer.last_scan = frame;
-        let owner = entity.owner();
-        let location = crate::sim::movement::ground_pose::object_location(
-            entity,
-            self.resolved_terrain.as_ref(),
-        );
-        // 10068500 compares the binary64 distance of the two Locations with
-        // radius * 256.0; with integral leptons that is this exact squared
-        // comparison, and a negative radius reaches no building.
-        let reach = i128::from(radius) * 256;
-        let buildings: Vec<u64> = self
-            .substrate
-            .entities
-            .iter_sorted()
-            .filter(|&(_, target)| {
-                target.category() == EntityCategory::Structure
-                    // IsEligible: the jammer's house is not allied with the
-                    // building's, which provides Radar or SpySat.
-                    && !crate::sim::combat::combat_weapon::is_ally_by_object(
-                        Some(&self.house_alliances),
-                        &self.interner,
-                        owner,
-                        target.owner(),
-                    )
-                    && entity_object_type(&self.interner, target, rules)
-                        .is_some_and(|object| object.radar || object.spy_sat)
-            })
-            .map(|(building, _)| building)
-            .collect();
-        for building in buildings {
-            let target = self.substrate.entities.get(building).expect("listed above");
-            let at = crate::sim::movement::ground_pose::object_location(
-                target,
-                self.resolved_terrain.as_ref(),
-            );
-            let [dx, dy, dz] = [at.x - location.x, at.y - location.y, at.z - location.z]
-                .map(|delta| i128::from(delta));
-            let in_range = reach >= 0 && dx * dx + dy * dy + dz * dz <= reach * reach;
-            if in_range {
-                self.jam(id, building);
-            } else {
-                self.unjam(id, building);
-            }
+        return;
+    }
+    let radius = entity_object_type(interner, entity, rules)
+        .map_or(0, |object| object.cloak_power().radar_jam_radius());
+    if radius == 0 {
+        return;
+    }
+    let frame = binary_frame as i32;
+    let entity = entities.get_mut(id).expect("same jammer");
+    let jammer = entity.seldom.ares.radar_jam.jammer.get_or_insert_default();
+    if frame.wrapping_sub(jammer.last_scan) < SCAN_INTERVAL {
+        return;
+    }
+    jammer.last_scan = frame;
+    let owner = entity.owner();
+    let location = crate::sim::movement::ground_pose::object_location(entity, terrain);
+    // 10068500 compares the binary64 distance of the two Locations with
+    // radius * 256.0; with integral leptons that is this exact squared
+    // comparison, and a negative radius reaches no building.
+    let reach = i128::from(radius) * 256;
+    let buildings: Vec<u64> = entities
+        .iter_sorted()
+        .filter(|&(_, target)| {
+            target.category() == EntityCategory::Structure
+                // IsEligible: the jammer's house is not allied with the
+                // building's, which provides Radar or SpySat.
+                && !crate::sim::combat::combat_weapon::is_ally_by_object(
+                    Some(alliances),
+                    interner,
+                    owner,
+                    target.owner(),
+                )
+                && entity_object_type(interner, target, rules)
+                    .is_some_and(|object| object.radar || object.spy_sat)
+        })
+        .map(|(building, _)| building)
+        .collect();
+    for building in buildings {
+        let target = entities.get(building).expect("listed above");
+        let at = crate::sim::movement::ground_pose::object_location(target, terrain);
+        let [dx, dy, dz] = [at.x - location.x, at.y - location.y, at.z - location.z]
+            .map(|delta| i128::from(delta));
+        let in_range = reach >= 0 && dx * dx + dy * dy + dz * dz <= reach * reach;
+        if in_range {
+            jam(entities, power_states, id, building);
+        } else {
+            unjam(entities, power_states, id, building);
         }
     }
+}
 
-    /// JammerClass::Jam: a new registration marks the jammer and, as the
-    /// first one, rechecks the building owner's radar.
-    fn jam(&mut self, jammer: u64, building: u64) {
-        let Some(target) = self.substrate.entities.get_mut(building) else {
-            return;
-        };
-        if target
-            .seldom
-            .ares
-            .radar_jam
-            .registered_jammers
-            .contains(&jammer)
-        {
-            return;
-        }
-        target.seldom.ares.radar_jam.registered_jammers.push(jammer);
-        let first = target.seldom.ares.radar_jam.registered_jammers.len() == 1;
+/// JammerClass::Jam: a new registration marks the jammer and, as the
+/// first one, rechecks the building owner's radar.
+fn jam(entities: &mut EntityStore, power_states: &mut PowerStates, jammer: u64, building: u64) {
+    let Some(target) = entities.get_mut(building) else {
+        return;
+    };
+    if target
+        .seldom
+        .ares
+        .radar_jam
+        .registered_jammers
+        .contains(&jammer)
+    {
+        return;
+    }
+    target.seldom.ares.radar_jam.registered_jammers.push(jammer);
+    let first = target.seldom.ares.radar_jam.registered_jammers.len() == 1;
+    let owner = target.owner();
+    if first {
+        power_states.house_mut(owner).recheck_radar();
+    }
+    if let Some(state) = entities
+        .get_mut(jammer)
+        .and_then(|entity| entity.seldom.ares.radar_jam.jammer.as_mut())
+    {
+        state.registered = true;
+    }
+}
+
+/// JammerClass::Unjam100683F0: removing the last registration rechecks
+/// the building owner's radar.
+fn unjam(entities: &mut EntityStore, power_states: &mut PowerStates, jammer: u64, building: u64) {
+    let Some(target) = entities.get_mut(building) else {
+        return;
+    };
+    let Some(index) = target
+        .seldom
+        .ares
+        .radar_jam
+        .registered_jammers
+        .iter()
+        .position(|&registered| registered == jammer)
+    else {
+        return;
+    };
+    target
+        .seldom
+        .ares
+        .radar_jam
+        .registered_jammers
+        .remove(index);
+    if target.seldom.ares.radar_jam.registered_jammers.is_empty() {
         let owner = target.owner();
-        if first {
-            self.power_states.house_mut(owner).recheck_radar();
-        }
-        if let Some(state) = self
-            .substrate
-            .entities
-            .get_mut(jammer)
-            .and_then(|entity| entity.seldom.ares.radar_jam.jammer.as_mut())
-        {
-            state.registered = true;
-        }
+        power_states.house_mut(owner).recheck_radar();
     }
+}
 
-    /// JammerClass::Unjam100683F0: removing the last registration rechecks
-    /// the building owner's radar.
-    fn unjam(&mut self, jammer: u64, building: u64) {
-        let Some(target) = self.substrate.entities.get_mut(building) else {
-            return;
-        };
-        let Some(index) = target
-            .seldom
-            .ares
-            .radar_jam
-            .registered_jammers
-            .iter()
-            .position(|&registered| registered == jammer)
-        else {
-            return;
-        };
-        target
-            .seldom
-            .ares
-            .radar_jam
-            .registered_jammers
-            .remove(index);
-        if target.seldom.ares.radar_jam.registered_jammers.is_empty() {
-            let owner = target.owner();
-            self.power_states.house_mut(owner).recheck_radar();
-        }
+/// JammerClass::UnjamAll10068460: a jammer that registered anything
+/// unregisters from every building.
+pub(crate) fn unjam_all(entities: &mut EntityStore, power_states: &mut PowerStates, jammer: u64) {
+    let Some(state) = entities
+        .get_mut(jammer)
+        .and_then(|entity| entity.seldom.ares.radar_jam.jammer.as_mut())
+    else {
+        return;
+    };
+    if !state.registered {
+        return;
     }
-
-    /// JammerClass::UnjamAll10068460: a jammer that registered anything
-    /// unregisters from every building.
-    pub(crate) fn unjam_all(&mut self, jammer: u64) {
-        let Some(state) = self
-            .substrate
-            .entities
-            .get_mut(jammer)
-            .and_then(|entity| entity.seldom.ares.radar_jam.jammer.as_mut())
-        else {
-            return;
-        };
-        if !state.registered {
-            return;
-        }
-        state.registered = false;
-        // Unjam neither adds nor removes an object nor changes a category, so
-        // the Structures listed first are the ones the walk would reach.
-        let buildings = self
-            .substrate
-            .entities
-            .ids_of_categories(|category| category == EntityCategory::Structure);
-        for building in buildings {
-            self.unjam(jammer, building);
-        }
+    state.registered = false;
+    // Unjam neither adds nor removes an object nor changes a category, so
+    // the Structures listed first are the ones the walk would reach.
+    let buildings = entities.ids_of_categories(|category| category == EntityCategory::Structure);
+    for building in buildings {
+        unjam(entities, power_states, jammer, building);
     }
+}
 
-    /// TechnoClass_Remove1004B140: freeing the JammerClass unjams it first.
-    pub(crate) fn remove_radar_jammer(&mut self, jammer: u64) {
-        self.unjam_all(jammer);
-        if let Some(entity) = self.substrate.entities.get_mut(jammer) {
-            entity.seldom.ares.radar_jam.jammer = None;
-        }
+/// TechnoClass_Remove1004B140: freeing the JammerClass unjams it first.
+pub(crate) fn remove_radar_jammer(
+    entities: &mut EntityStore,
+    power_states: &mut PowerStates,
+    jammer: u64,
+) {
+    unjam_all(entities, power_states, jammer);
+    if let Some(entity) = entities.get_mut(jammer) {
+        entity.seldom.ares.radar_jam.jammer = None;
     }
+}
 
-    /// Building ChangeOwner100163B0: the captured building forgets its
-    /// jammers without a radar recheck; they register again on their next
-    /// scan.
-    pub(crate) fn clear_registered_jammers(&mut self, building: u64) {
-        if let Some(entity) = self.substrate.entities.get_mut(building) {
-            entity.seldom.ares.radar_jam.registered_jammers.clear();
-        }
+/// Building ChangeOwner100163B0: the captured building forgets its
+/// jammers without a radar recheck; they register again on their next
+/// scan.
+pub(crate) fn clear_registered_jammers(entities: &mut EntityStore, building: u64) {
+    if let Some(entity) = entities.get_mut(building) {
+        entity.seldom.ares.radar_jam.registered_jammers.clear();
     }
 }
 

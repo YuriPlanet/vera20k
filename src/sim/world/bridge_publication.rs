@@ -333,7 +333,18 @@ impl BridgePublicationHost for LivePublication<'_> {
             &mut self.sim.bridge_state,
             query,
         );
-        publish_bridge_navigation(self.sim, self.rules);
+        publish_bridge_navigation(
+            self.sim.playfield_bounds(),
+            &self.sim.substrate.entities,
+            &self.sim.interner,
+            &mut self.sim.zone_grid,
+            &mut self.sim.path_grid,
+            &mut self.sim.structure_navigation_cells,
+            self.sim.resolved_terrain.as_ref(),
+            self.sim.bridge_state.as_ref(),
+            self.sim.overlay_grid.as_ref(),
+            self.rules,
+        );
     }
     fn tile(&self, cell: Cell) -> i32 {
         LivePublication::tile(self, cell)

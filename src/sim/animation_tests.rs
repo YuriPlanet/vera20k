@@ -808,16 +808,7 @@ fn infantry_action_fixture_with(
         .unwrap()
         .lifecycle
         .set_in_limbo_for_test(false);
-    assert!(
-        sim.infantry_do_action(
-            id,
-            0,
-            false,
-            &rules,
-            &mut crate::sim::world::FrameEffects::default()
-        )
-        .unwrap()
-    );
+    assert!(sim.infantry_do_action(id, 0, false, &rules).unwrap());
     (sim, rules, id)
 }
 
@@ -975,16 +966,7 @@ fn infantry_walk_stage_uses_absolute_frames_and_presentation_leaves_it_alone() {
 #[test]
 fn presentation_preserves_infantry_fire_action_latch_and_signed_stage() {
     let (mut sim, rules, id) = infantry_action_fixture(Some("S"));
-    assert!(
-        sim.infantry_do_action(
-            id,
-            4,
-            false,
-            &rules,
-            &mut crate::sim::world::FrameEffects::default()
-        )
-        .unwrap()
-    );
+    assert!(sim.infantry_do_action(id, 4, false, &rules).unwrap());
     let actor = sim.substrate.entities.get_mut(id).unwrap();
     actor
         .attack_target
@@ -1015,16 +997,7 @@ fn gsi_05_07_idle_completion_snaps_current_hint_before_ready_dispatch() {
     let (mut sim, rules, id) = infantry_action_fixture(Some("S"));
     sim.session.set_binary_frame_for_test(77);
     sim.substrate.entities.get_mut(id).unwrap().body_facing = FacingClass::new(0, 4);
-    assert!(
-        sim.infantry_do_action(
-            id,
-            9,
-            false,
-            &rules,
-            &mut crate::sim::world::FrameEffects::default()
-        )
-        .unwrap()
-    );
+    assert!(sim.infantry_do_action(id, 9, false, &rules).unwrap());
     sim.substrate
         .entities
         .get_mut(id)
@@ -1044,16 +1017,7 @@ fn gsi_05_07_unhinted_completion_preserves_body_facing() {
     let (mut sim, rules, id) = infantry_action_fixture(None);
     sim.session.set_binary_frame_for_test(91);
     sim.substrate.entities.get_mut(id).unwrap().body_facing = FacingClass::new(0x2000, 4);
-    assert!(
-        sim.infantry_do_action(
-            id,
-            9,
-            false,
-            &rules,
-            &mut crate::sim::world::FrameEffects::default()
-        )
-        .unwrap()
-    );
+    assert!(sim.infantry_do_action(id, 9, false, &rules).unwrap());
     sim.substrate
         .entities
         .get_mut(id)
@@ -1220,16 +1184,7 @@ fn layered_slave_sequence_keeps_runtime_frames_and_sound_in_one_bank() {
         .unwrap()
         .lifecycle
         .set_in_limbo_for_test(false);
-    assert!(
-        sim.infantry_do_action(
-            id,
-            3,
-            false,
-            &rules,
-            &mut crate::sim::world::FrameEffects::default()
-        )
-        .unwrap()
-    );
+    assert!(sim.infantry_do_action(id, 3, false, &rules).unwrap());
     set_infantry_walk_motion(&mut sim, id, true);
     sim.substrate
         .entities
@@ -1298,16 +1253,7 @@ fn infantry_prone_state_drives_prone_crawl_and_fireprone_actions() {
         .as_mut()
         .unwrap()
         .set_is_prone_for_test(true);
-    assert!(
-        sim.infantry_do_action(
-            id,
-            2,
-            false,
-            &rules,
-            &mut crate::sim::world::FrameEffects::default()
-        )
-        .unwrap()
-    );
+    assert!(sim.infantry_do_action(id, 2, false, &rules).unwrap());
     assert_infantry_pose(&sim, id, 2, SequenceKind::Prone, 0);
     set_infantry_walk_motion(&mut sim, id, true);
     sim.infantry_movement_actions(
@@ -1325,16 +1271,7 @@ fn infantry_prone_state_drives_prone_crawl_and_fireprone_actions() {
         &mut crate::sim::world::FrameEffects::default(),
     );
     assert_infantry_pose(&sim, id, 2, SequenceKind::Prone, 0);
-    assert!(
-        sim.infantry_do_action(
-            id,
-            8,
-            false,
-            &rules,
-            &mut crate::sim::world::FrameEffects::default()
-        )
-        .unwrap()
-    );
+    assert!(sim.infantry_do_action(id, 8, false, &rules).unwrap());
     assert_infantry_pose(&sim, id, 8, SequenceKind::FireProne, 0);
     assert!(
         sim.substrate
@@ -1351,16 +1288,7 @@ fn infantry_prone_state_drives_prone_crawl_and_fireprone_actions() {
 #[test]
 fn infantry_down_and_up_remain_uninterruptible_until_sequence_completion() {
     let (mut sim, rules, id) = infantry_action_fixture(Some("S"));
-    assert!(
-        sim.infantry_do_action(
-            id,
-            5,
-            false,
-            &rules,
-            &mut crate::sim::world::FrameEffects::default()
-        )
-        .unwrap()
-    );
+    assert!(sim.infantry_do_action(id, 5, false, &rules).unwrap());
     assert!(
         sim.substrate
             .entities
@@ -1371,16 +1299,7 @@ fn infantry_down_and_up_remain_uninterruptible_until_sequence_completion() {
             .unwrap()
             .is_prone()
     );
-    assert!(
-        !sim.infantry_do_action(
-            id,
-            3,
-            false,
-            &rules,
-            &mut crate::sim::world::FrameEffects::default()
-        )
-        .unwrap()
-    );
+    assert!(!sim.infantry_do_action(id, 3, false, &rules).unwrap());
     sim.substrate
         .entities
         .get_mut(id)
@@ -1396,16 +1315,7 @@ fn infantry_down_and_up_remain_uninterruptible_until_sequence_completion() {
     assert!(!sim.infantry_sequencer(id, &rules, &mut crate::sim::world::FrameEffects::default()));
     assert_infantry_pose(&sim, id, 2, SequenceKind::Prone, 0);
 
-    assert!(
-        sim.infantry_do_action(
-            id,
-            7,
-            false,
-            &rules,
-            &mut crate::sim::world::FrameEffects::default()
-        )
-        .unwrap()
-    );
+    assert!(sim.infantry_do_action(id, 7, false, &rules).unwrap());
     assert!(
         !sim.substrate
             .entities
@@ -1416,16 +1326,7 @@ fn infantry_down_and_up_remain_uninterruptible_until_sequence_completion() {
             .unwrap()
             .is_prone()
     );
-    assert!(
-        !sim.infantry_do_action(
-            id,
-            3,
-            false,
-            &rules,
-            &mut crate::sim::world::FrameEffects::default()
-        )
-        .unwrap()
-    );
+    assert!(!sim.infantry_do_action(id, 3, false, &rules).unwrap());
     sim.substrate
         .entities
         .get_mut(id)
@@ -1445,16 +1346,7 @@ fn infantry_down_and_up_remain_uninterruptible_until_sequence_completion() {
 #[test]
 fn infantry_death_finishes_at_its_sequence_count_and_not_one_frame_early() {
     let (mut sim, rules, id) = infantry_action_fixture(Some("S"));
-    assert!(
-        sim.infantry_do_action(
-            id,
-            11,
-            true,
-            &rules,
-            &mut crate::sim::world::FrameEffects::default()
-        )
-        .unwrap()
-    );
+    assert!(sim.infantry_do_action(id, 11, true, &rules).unwrap());
     let actor = sim.substrate.entities.get_mut(id).unwrap();
     actor.death.set_dying_for_test(true);
     actor.health.set_for_test(0);

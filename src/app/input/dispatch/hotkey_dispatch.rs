@@ -324,8 +324,9 @@ fn select_sidebar_tab_command(
 /// ([`ready_tab_factory`]), and `HouseClass::Begin_Building_Placement`
 /// 4FB840. Native registers exactly one such building per structure tab
 /// (`BuildingClass::SetSidebarTabObject` 734250 by the type's BuildCat),
-/// which is this owner's ready building for that tab.
-fn place_ready_building_for_tab(
+/// which is this owner's ready building for that tab. A client module's
+/// `BeginPlacement` (RFC 0001 0.3.0) arms it the same way.
+pub(crate) fn place_ready_building_for_tab(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
@@ -408,7 +409,7 @@ pub(in crate::app::input) fn ready_tab_factory(
     rules: &crate::rules::ruleset::RuleSet,
     held: u64,
 ) -> Option<u64> {
-    crate::sim::production::object_find_factory(sim, rules, held, false, rules.ares_form())
+    sim.object_find_factory(rules, held, false, rules.ares_form())
 }
 
 /// Placement start centres the foundation on the Cell of `factory`, the

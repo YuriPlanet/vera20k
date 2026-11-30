@@ -7,6 +7,8 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::retail_ini_fixture::{RetailBattleRules, retail_battle_rules_with_map_patch};
 use crate::sim::combat::threat_range::ScanMission;
+use crate::sim::world::greatest_threat_represented;
+use crate::sim::world::intern_rule_type_ids;
 
 /// Retail rules with a map that gives the Rhino `any` and the Grizzly
 /// `inrange`, which turns Phobos on.
@@ -29,7 +31,7 @@ fn hunt_takes_ship(rules: &RuleSet, hunter: &str, ship_x: u16) -> bool {
         48,
         (0..48).flat_map(|y| (24..48).map(move |x| (x, y))),
     );
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     let hunter = sim
         .spawn_object(hunter, "Russians", 20, 24, 64, rules)
@@ -37,8 +39,32 @@ fn hunt_takes_ship(rules: &RuleSet, hunter: &str, ship_x: u16) -> bool {
     let ship = sim
         .spawn_object("DEST", "Americans", ship_x, 24, 64, rules)
         .expect("destroyer on water");
-    sim.greatest_threat_represented(rules, None, hunter, ScanMission::Hunt, None)
-        .and_then(crate::sim::combat::TargetKind::object_id)
+    greatest_threat_represented(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.zone_grid.as_ref(),
+        sim.path_grid.as_deref(),
+        sim.resolved_terrain.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &sim.power_states,
+        rules,
+        None,
+        hunter,
+        ScanMission::Hunt,
+        None,
+    )
+    .and_then(crate::sim::combat::TargetKind::object_id)
         == Some(ship)
 }
 

@@ -16,7 +16,10 @@ use crate::sim::docking::bunker_link::BunkerLink;
 use crate::sim::house_state::HouseState;
 use crate::sim::passenger::PassengerRole;
 use crate::sim::pathfinding::PathGrid;
+use crate::sim::team_script_vm::team_can_add;
 use crate::sim::team_script_vm::{TeamScriptAction, TeamScriptDefinition};
+use crate::sim::world::house_bunkers;
+use crate::sim::world::house_occupiables;
 use crate::sim::world::owner_is_human;
 
 const RULES: &str = "\
@@ -686,11 +689,35 @@ fn a_seeking_foot_is_not_recruited() {
     let (mut sim, _) = arena(&rules);
     let infantry = spawn(&mut sim, &rules, "INIT", "YuriCountry", 10, 10);
     let team = seek_team(&mut sim, 62, Vec::new());
-    assert_eq!(sim.team_can_add(team, infantry, true, &rules), Some(0));
+    assert_eq!(
+        team_can_add(
+            sim.object_placement_scope_depth(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.team_script_vm,
+            team,
+            infantry,
+            true,
+            &rules
+        ),
+        Some(0)
+    );
 
     set_should_enter_absorber_for_test(sim.substrate.entities.get_mut(infantry).unwrap(), true);
 
-    assert_eq!(sim.team_can_add(team, infantry, true, &rules), None);
+    assert_eq!(
+        team_can_add(
+            sim.object_placement_scope_depth(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.team_script_vm,
+            team,
+            infantry,
+            true,
+            &rules
+        ),
+        None
+    );
 }
 
 /// A loaded Bio Reactor accepts the player's Unload order and ejects its cargo
@@ -1589,7 +1616,19 @@ fn a_seeker_whose_reactor_dies_gives_up_and_can_be_recruited() {
         MissionId::from_known(MissionType::Enter)
     );
     let team = seek_team(&mut sim, 62, Vec::new());
-    assert!(sim.team_can_add(team, infantry, true, &rules).is_some());
+    assert!(
+        team_can_add(
+            sim.object_placement_scope_depth(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.team_script_vm,
+            team,
+            infantry,
+            true,
+            &rules
+        )
+        .is_some()
+    );
 }
 
 /// Two seekers for a reactor's last slot: the first HELLOs it and holds its
@@ -1666,13 +1705,7 @@ fn a_full_bio_reactor_takes_an_arriving_contact() {
         Some(reactor)
     );
     absorb(&mut sim, &rules, reactor, 5);
-    sim.foot_set_location_marked(
-        foot,
-        cell_centre(16, 10),
-        &rules,
-        None,
-        &mut FrameEffects::default(),
-    );
+    sim.foot_set_location_marked(foot, cell_centre(16, 10), &rules, None);
 
     sim.per_cell_process(
         foot,
@@ -1725,13 +1758,7 @@ fn a_unit_absorber_takes_a_unit_arriving_on_its_foundation() {
         entity(&sim, tank).mission.effective(),
         MissionId::from_known(MissionType::Enter)
     );
-    sim.foot_set_location_marked(
-        tank,
-        cell_centre(16, 10),
-        &rules,
-        None,
-        &mut FrameEffects::default(),
-    );
+    sim.foot_set_location_marked(tank, cell_centre(16, 10), &rules, None);
 
     sim.per_cell_process(
         tank,
@@ -1822,8 +1849,22 @@ fn an_order_into_an_absorber_is_admitted_by_its_can_load() {
     let reactor = spawn(&mut sim, &rules, "YAPOWR", "YuriCountry", 16, 10);
     let tank = spawn(&mut sim, &rules, "LTNK", "YuriCountry", 10, 12);
     let guest = spawn(&mut sim, &rules, "INIT", "Americans", 10, 10);
-    let admits =
-        |sim: &Simulation, id| crate::sim::passenger::can_enter_transport(sim, &rules, id, reactor);
+    let admits = |sim: &Simulation, id| {
+        crate::sim::passenger::can_enter_transport(
+            sim.playfield_bounds(),
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.ares_tunnels,
+            &rules,
+            id,
+            reactor,
+        )
+    };
     assert!(!admits(&sim, tank), "a vehicle into an infantry absorber");
     assert!(!admits(&sim, guest), "an enemy house's infantryman");
     for (house, ally) in [("YURICOUNTRY", "AMERICANS"), ("AMERICANS", "YURICOUNTRY")] {
@@ -1873,7 +1914,16 @@ fn the_nearest_own_bunker_with_room_takes_an_occupier() {
     let far = spawn(&mut sim, &rules, "NABNKR", "YuriCountry", 22, 10);
     let near = spawn(&mut sim, &rules, "NABNKR", "YuriCountry", 16, 10);
     let civilian = spawn(&mut sim, &rules, "CAGAS01", "YuriCountry", 12, 14);
-    assert_eq!(sim.house_occupiables(owner, &rules), [far, near]);
+    assert_eq!(
+        house_occupiables(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            owner,
+            &rules
+        ),
+        [far, near]
+    );
     let _ = civilian;
     let infantry = spawn(&mut sim, &rules, "E1", "YuriCountry", 10, 10);
     let tank = spawn(&mut sim, &rules, "LTNK", "YuriCountry", 10, 12);
@@ -2193,7 +2243,16 @@ fn a_retail_battle_bunker_admits_a_conscript() {
     let conscript = spawn(&mut sim, rules, "E2", "YuriCountry", 10, 10);
     let rhino = spawn(&mut sim, rules, "HTNK", "YuriCountry", 10, 13);
 
-    assert_eq!(sim.house_occupiables(owner, rules), [bunker]);
+    assert_eq!(
+        house_occupiables(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            owner,
+            rules
+        ),
+        [bunker]
+    );
     assert!(garrison_seek(&mut sim, rules, conscript));
     assert!(!garrison_seek(&mut sim, rules, rhino));
 }
@@ -2216,7 +2275,13 @@ fn the_nearest_free_own_tank_bunker_takes_the_tank() {
     let contacted = spawn(&mut sim, &rules, "NATBNK", "YuriCountry", 6, 13);
     let _enemy = spawn(&mut sim, &rules, "NATBNK", "Americans", 6, 7);
     assert_eq!(
-        sim.house_bunkers(owner, &rules),
+        house_bunkers(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            owner,
+            &rules
+        ),
         [far, free, occupied, claimed, contacted]
     );
     let occupant = spawn(&mut sim, &rules, "YTNK", "YuriCountry", 2, 2);
@@ -2595,14 +2660,23 @@ fn a_retail_tank_bunker_admits_the_lasher_and_the_gattling_tank() {
     let (mut sim, _) = arena(rules);
     let owner = sim.interner.intern("YuriCountry");
     let bunker = spawn(&mut sim, rules, "NATBNK", "YuriCountry", 20, 10);
-    assert_eq!(sim.house_bunkers(owner, rules), [bunker]);
+    assert_eq!(
+        house_bunkers(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            owner,
+            rules
+        ),
+        [bunker]
+    );
     let members = [
         "LTNK", "YTNK", "MIND", "TELE", "CAOS", "INIT", "YURI", "VIRUS",
     ];
     let mut admitted = Vec::new();
     for (column, kind) in (4..).step_by(2).zip(members) {
         let id = spawn(&mut sim, rules, kind, "YuriCountry", column, 16);
-        if can_auto_deploy_here(&sim, id, rules) {
+        if can_auto_deploy_here(&sim.substrate.entities, &sim.interner, id, rules) {
             admitted.push((kind, id));
         }
     }
@@ -2757,7 +2831,16 @@ fn script64_enters_a_neutral_civilian_building_outside_the_own_house_list() {
     let civilian = spawn(&mut sim, &rules, "CAGAS01", "Neutral", 16, 10);
     let occupier = spawn(&mut sim, &rules, "E1", "YuriCountry", 10, 10);
     let owner = entity(&sim, occupier).owner();
-    assert_eq!(sim.house_occupiables(owner, &rules), [own]);
+    assert_eq!(
+        house_occupiables(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            owner,
+            &rules
+        ),
+        [own]
+    );
     let team = seek_team(&mut sim, 64, vec![occupier]);
 
     sim.run_team_ai_pass(&rules, None, &mut FrameEffects::default());
@@ -2989,8 +3072,22 @@ fn npatch_own_red_health_bunker_admits_its_owner_again() {
         .health
         .set_for_test(250);
 
-    let admits =
-        |sim: &Simulation, id| crate::sim::passenger::can_enter_transport(sim, &rules, id, bunker);
+    let admits = |sim: &Simulation, id| {
+        crate::sim::passenger::can_enter_transport(
+            sim.playfield_bounds(),
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.ares_tunnels,
+            &rules,
+            id,
+            bunker,
+        )
+    };
     assert!(
         admits(&sim, infantry),
         "the owner's own red bunker admits its occupier again"

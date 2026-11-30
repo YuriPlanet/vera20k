@@ -228,7 +228,7 @@ mod tests {
         sim::{
             combat::{KillCallback, KillSource},
             house_state::HouseState,
-            world::UninitContext,
+            world::{ClientWorld, UninitContext},
         },
     };
     use std::cell::RefCell;
@@ -258,7 +258,7 @@ mod tests {
         sim.houses
             .register(HouseState::new(enemy, 0, Some(country), false, 0, 10));
         crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
-        sim.intern_rule_type_ids(&rules);
+        crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let hunter = sim
             .spawn_object("HUNTER", "Americans", 16, 16, 64, &rules)
@@ -328,7 +328,7 @@ mod tests {
             "opposite ally bit does not block bounty"
         );
         let events = RefCell::new(Vec::new());
-        let mut observe = |sim: &Simulation, _: &RuleSet, text: BountyText| {
+        let mut observe = |sim: ClientWorld<'_>, _: &RuleSet, text: BountyText| {
             events
                 .borrow_mut()
                 .push((text, sim.entities().get(text.entity_id).unwrap().owner()));

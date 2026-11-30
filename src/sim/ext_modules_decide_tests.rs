@@ -22,7 +22,7 @@ const SEED: u32 = 0x1269;
 /// the first request whose `value` is 2 (`CommandAllowed`'s Stop) and leave
 /// the others alone, counting those requests at 696.
 pub(super) const HALVE: i32 = 1;
-const IGNORE: i32 = 2;
+pub(super) const IGNORE: i32 = 2;
 const WRITE: i32 = 3;
 const DRAW: i32 = 4;
 pub(super) const REFUSE: i32 = 5;
@@ -313,7 +313,22 @@ fn a_production_allowed_refusal_makes_can_build_refuse_the_type() {
             .filter(|owner| sim.houses.get(owner).is_some_and(|h| !h.is_defeated()))
             .find_map(|&owner| {
                 let object = rules.all_objects().find(|object| {
-                    can_build(sim, rules, owner, object, false, true) == CanBuild::Yes
+                    can_build(
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.type_tech_levels,
+                        &sim.production,
+                        &sim.session,
+                        &sim.debug_tools,
+                        &sim.houses,
+                        &sim.trigger_runtime,
+                        &sim.ext_modules,
+                        rules,
+                        owner,
+                        object,
+                        false,
+                        true,
+                    ) == CanBuild::Yes
                 })?;
                 Some((owner, rules.type_handle(&object.id)?.0))
             })
@@ -325,7 +340,25 @@ fn a_production_allowed_refusal_makes_can_build_refuse_the_type() {
     let rules = &scene.runtime.resources.rules;
     let object = super::techno_type(rules, type_id as i32).expect("the bound type");
     assert_eq!(
-        can_build(scene.sim(), rules, owner, object, false, true),
+        {
+            let sim = scene.sim();
+            can_build(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.production,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.houses,
+                &sim.trigger_runtime,
+                &sim.ext_modules,
+                rules,
+                owner,
+                object,
+                false,
+                true,
+            )
+        },
         CanBuild::No
     );
     let record = memory(&scene)[512..672].to_vec();
@@ -343,7 +376,22 @@ fn a_production_allowed_refusal_makes_can_build_refuse_the_type() {
     sim.ext_modules.slots[0].charge_frame_ops(frame, 1);
     sim.decide_production_allowed(rules);
     assert_eq!(
-        can_build(sim, rules, owner, object, false, true),
+        can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            rules,
+            owner,
+            object,
+            false,
+            true
+        ),
         CanBuild::No
     );
 }
@@ -360,8 +408,38 @@ fn an_unhandled_production_decision_preserves_factory_admission() {
             .filter(|owner| sim.houses.get(owner).is_some_and(|h| !h.is_defeated()))
             .find_map(|&owner| {
                 let object = rules.all_objects().find(|object| {
-                    can_build(sim, rules, owner, object, false, true) == CanBuild::No
-                        && can_build(sim, rules, owner, object, true, true) == CanBuild::Yes
+                    can_build(
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.type_tech_levels,
+                        &sim.production,
+                        &sim.session,
+                        &sim.debug_tools,
+                        &sim.houses,
+                        &sim.trigger_runtime,
+                        &sim.ext_modules,
+                        rules,
+                        owner,
+                        object,
+                        false,
+                        true,
+                    ) == CanBuild::No
+                        && can_build(
+                            &sim.substrate.entities,
+                            &sim.interner,
+                            &sim.type_tech_levels,
+                            &sim.production,
+                            &sim.session,
+                            &sim.debug_tools,
+                            &sim.houses,
+                            &sim.trigger_runtime,
+                            &sim.ext_modules,
+                            rules,
+                            owner,
+                            object,
+                            true,
+                            true,
+                        ) == CanBuild::Yes
                 })?;
                 Some((owner, rules.type_handle(&object.id)?.0))
             })
@@ -380,11 +458,47 @@ fn an_unhandled_production_decision_preserves_factory_admission() {
     let rules = &scene.runtime.resources.rules;
     let object = super::techno_type(rules, type_id as i32).expect("the bound type");
     assert_eq!(
-        can_build(scene.sim(), rules, owner, object, false, true),
+        {
+            let sim = scene.sim();
+            can_build(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.production,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.houses,
+                &sim.trigger_runtime,
+                &sim.ext_modules,
+                rules,
+                owner,
+                object,
+                false,
+                true,
+            )
+        },
         CanBuild::No,
     );
     assert_eq!(
-        can_build(scene.sim(), rules, owner, object, true, true),
+        {
+            let sim = scene.sim();
+            can_build(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.production,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.houses,
+                &sim.trigger_runtime,
+                &sim.ext_modules,
+                rules,
+                owner,
+                object,
+                true,
+                true,
+            )
+        },
         CanBuild::Yes,
     );
 }

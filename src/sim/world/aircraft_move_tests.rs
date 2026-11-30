@@ -8,7 +8,15 @@ use super::*;
 use crate::map::entities::EntityCategory;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::mission::authority::mission_host_promote;
 use crate::sim::mission::{MissionDispatchTimer, MissionId};
+use crate::sim::world::command_schedule::pending_command_snapshot;
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::planning::encode_plan_commit_record;
+use crate::sim::world::planning::encode_planning_order_record;
+use crate::sim::world::planning::planning_paths;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::world_commands::decode_native_command_record;
 use crate::util::fixed_math::SimFixed;
 use serde_json::{Value, json};
 
@@ -41,23 +49,30 @@ fn fly_and_jumpjet_planned_move_legs_progress_through_native_arrival() {
             .spawn_object_with_overlay_registry(name, "Americans", 15, 15, 0, &rules, &registry)
             .unwrap();
         for target_rx in [18, 21] {
-            let record = sim
-                .encode_planning_order_record(
-                    owner,
-                    &Command::Move {
-                        entity_id: actor,
-                        target_rx,
-                        target_ry: 15,
-                    },
-                    None,
-                )
-                .unwrap();
-            let envelope = sim
-                .decode_native_command_record(&record, sim.session.tick())
-                .unwrap();
+            let record = encode_planning_order_record(
+                &sim.substrate.entities,
+                &sim.session,
+                &sim.houses,
+                owner,
+                &Command::Move {
+                    entity_id: actor,
+                    target_rx,
+                    target_ry: 15,
+                },
+                None,
+            )
+            .unwrap();
+            let envelope = decode_native_command_record(
+                &sim.substrate.entities,
+                &sim.session,
+                &sim.houses,
+                &record,
+                sim.session.tick(),
+            )
+            .unwrap();
             assert!(sim.apply_command("Americans", &envelope.payload, Some(&rules)));
         }
-        let record = sim.encode_plan_commit_record(owner).unwrap();
+        let record = encode_plan_commit_record(&sim.session, &sim.houses, owner).unwrap();
         let commit = CommandEnvelope::new(
             owner,
             sim.session.tick() + 1,
@@ -74,14 +89,22 @@ fn fly_and_jumpjet_planned_move_legs_progress_through_native_arrival() {
         let mut saw_first = false;
         let mut finished = false;
         for _ in 0..1200 {
-            let due = sim.take_due_commands();
+            let due = take_due_commands(&sim.session, &mut sim.pending_commands);
             sim.advance_tick(&due, Some(&rules), grid.as_deref(), Some(&registry), 67);
             let entity = sim.substrate.entities.get(actor).unwrap();
             saw_first |=
                 entity.position.rx().abs_diff(18) <= 1 && entity.position.ry().abs_diff(15) <= 1;
             if entity.position.rx().abs_diff(21) <= 1
                 && entity.position.ry().abs_diff(15) <= 1
-                && sim.planning_paths(owner).is_empty()
+                && planning_paths(
+                    &sim.substrate.entities,
+                    &sim.substrate.voxel_anims,
+                    &sim.terrain_objects,
+                    sim.resolved_terrain.as_ref(),
+                    &sim.planning,
+                    owner,
+                )
+                .is_empty()
             {
                 finished = true;
                 break;
@@ -94,8 +117,21 @@ fn fly_and_jumpjet_planned_move_legs_progress_through_native_arrival() {
                 .entities
                 .get(actor)
                 .map(|entity| entity.position),
-            sim.planning_paths(owner),
-            sim.pending_command_snapshot(),
+            planning_paths(
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref(),
+                &sim.planning,
+                owner
+            ),
+            pending_command_snapshot(
+                &sim.substrate.entities,
+                &sim.session,
+                &sim.houses,
+                &sim.pending_commands,
+                &sim.local_commands
+            ),
         );
         assert!(
             finished,
@@ -325,7 +361,25 @@ fn find_attack_cell_matches_original_searches() {
         let label = input["name"].as_str().unwrap();
         let (mut sim, rules) = fixture(input);
         let (result, draws) = crate::sim::rng::trace_draws(|| {
-            sim.aircraft_find_attack_cell(OWNER, param(input), &rules)
+            aircraft_find_attack_cell(
+                sim.playfield_bounds(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                *sim.object_placement_scope_depth,
+                &mut sim.scenario_rng,
+                &sim.team_script_vm,
+                sim.zone_grid.as_ref(),
+                sim.resolved_terrain.as_ref(),
+                sim.overlay_grid.as_ref(),
+                OWNER,
+                param(input),
+                &rules,
+            )
         });
         assert_eq!(name(result), row["result"], "{label}");
         assert_eq!(raw_words(&draws), row["raw"], "{label}");
@@ -353,7 +407,25 @@ fn find_attack_cell_ignores_the_asking_aircrafts_own_reservation() {
         .navigation
         .set_nav_com_for_test(Some(NavTargetRef::cell(64, 64)));
     assert_eq!(
-        sim.aircraft_find_attack_cell(OWNER, Some(NavTargetRef::cell(64, 64)), &rules),
+        aircraft_find_attack_cell(
+            sim.playfield_bounds(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            *sim.object_placement_scope_depth,
+            &mut sim.scenario_rng,
+            &sim.team_script_vm,
+            sim.zone_grid.as_ref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            OWNER,
+            Some(NavTargetRef::cell(64, 64)),
+            &rules
+        ),
         Some(NavTargetRef::cell(64, 64)),
         "the asker's own NavCom must not refuse its own cell"
     );
@@ -393,7 +465,25 @@ impl move_mission::MoveHost for RowHost<'_> {
             .unwrap()
             .navigation
             .nav_com();
-        let cell = self.sim.aircraft_find_attack_cell(OWNER, nav, self.rules);
+        let cell = aircraft_find_attack_cell(
+            self.sim.playfield_bounds(),
+            &self.sim.substrate.occupancy,
+            &self.sim.substrate.raw_cell_occupation,
+            &self.sim.substrate.entities,
+            &self.sim.substrate.voxel_anims,
+            &self.sim.interner,
+            &self.sim.terrain_objects,
+            &self.sim.session,
+            *self.sim.object_placement_scope_depth,
+            &mut self.sim.scenario_rng,
+            &self.sim.team_script_vm,
+            self.sim.zone_grid.as_ref(),
+            self.sim.resolved_terrain.as_ref(),
+            self.sim.overlay_grid.as_ref(),
+            OWNER,
+            nav,
+            self.rules,
+        );
         self.calls
             .push(json!(["assign_destination", name(cell), 1]));
     }
@@ -427,11 +517,29 @@ impl move_mission::MoveHost for RowHost<'_> {
     }
 
     fn nav_cell_is_own(&mut self) -> bool {
-        self.sim.aircraft_nav_cell_is_own(OWNER, self.rules)
+        aircraft_nav_cell_is_own(
+            &self.sim.substrate.entities,
+            &self.sim.substrate.voxel_anims,
+            &self.sim.interner,
+            &self.sim.terrain_objects,
+            self.sim.resolved_terrain.as_ref(),
+            OWNER,
+            self.rules,
+        )
     }
 
     fn nav_cell_free(&mut self) -> bool {
-        self.sim.aircraft_nav_cell_free(OWNER, self.rules)
+        aircraft_nav_cell_free(
+            self.sim.playfield_bounds(),
+            &self.sim.substrate.occupancy,
+            &self.sim.substrate.entities,
+            &self.sim.substrate.voxel_anims,
+            &self.sim.interner,
+            &self.sim.terrain_objects,
+            self.sim.resolved_terrain.as_ref(),
+            OWNER,
+            self.rules,
+        )
     }
 
     fn epilogue(&mut self) -> i32 {
@@ -530,7 +638,7 @@ fn retail_harrier_sent_onto_a_tank_stops_beside_it_and_crashes_without_an_airfie
             }
         })
         .expect("Hills admits a Harrier and a tank on open level ground");
-    sim.resolve_type_handles(rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
     let mut navs = Vec::new();
     let mut moves = Vec::new();
     let mut crashed = None;
@@ -653,7 +761,17 @@ fn a_move_queued_during_a_release_waits_for_mission_attack() {
     plane.mission_leaf.set_aircraft_action_latch(true);
 
     queue(&mut sim, MissionType::Move);
-    sim.mission_host_promote(OWNER, 1, &rules);
+    mission_host_promote(
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        OWNER,
+        1,
+        &rules,
+    );
     let plane = sim.substrate.entities.get(OWNER).unwrap();
     assert_eq!(
         crate::sim::aircraft::attack_state(plane),
@@ -666,7 +784,17 @@ fn a_move_queued_during_a_release_waits_for_mission_attack() {
         sim.substrate.entities.get_mut(OWNER).unwrap(),
         1,
     );
-    sim.mission_host_promote(OWNER, 2, &rules);
+    mission_host_promote(
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        OWNER,
+        2,
+        &rules,
+    );
     let plane = sim.substrate.entities.get(OWNER).unwrap();
     assert_eq!(
         plane.mission.current(),
@@ -725,7 +853,7 @@ fn first_cell_destination_for_a_tree_order(
     assert!(sim.apply_command("Americans", &order(actor, TREE), Some(&rules)));
     let grid = sim.path_grid.clone();
     for _ in 0..200 {
-        let due = sim.take_due_commands();
+        let due = take_due_commands(&sim.session, &mut sim.pending_commands);
         sim.advance_tick(&due, Some(&rules), grid.as_deref(), Some(&registry), 67);
         let nav = sim.substrate.entities.get(actor)?.navigation.nav_com();
         if let Some(NavTargetRef::Cell { rx, ry }) = nav {

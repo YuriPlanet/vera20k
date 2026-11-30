@@ -107,8 +107,8 @@ class VeraActivity : GameActivity() {
         }
         window.decorView.requestApplyInsets()
         window.decorView.setOnHoverListener { _, event ->
-            if (isHardwarePointer(event)) {
-                forwardPointer(event)
+            if (stylusInput.isHardwarePointer(event)) {
+                stylusInput.forward(event)
                 true
             } else {
                 false
@@ -425,20 +425,19 @@ class VeraActivity : GameActivity() {
         startActivityForResult(intent, REQUEST_PICK_FOLDER)
     }
 
-    /** Whether the event came from a hardware mouse or a touchpad. */
-    private fun isHardwarePointer(event: MotionEvent): Boolean {
-        val source = event.source
-        val mouse = source and InputDevice.SOURCE_MOUSE == InputDevice.SOURCE_MOUSE
-        val touchpad = source and InputDevice.SOURCE_TOUCHPAD == InputDevice.SOURCE_TOUCHPAD
-        return mouse || touchpad || event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE
-    }
+    private val stylusInput = StylusInput(
+        this,
+        pointer = { event, pencil -> forwardPointer(event, pencil) },
+        assist = { nativePencilAssist(it) },
+        hold = { x, y, eventTime -> nativePencilHold(x, y, eventTime) },
+    )
 
     /**
      * Hardware pointing devices bypass winit's Android backend, which reads
      * every MotionEvent as a touch and drops hover, wheel and button actions.
      * They go to Rust, which turns them back into cursor and mouse events.
      */
-    private fun forwardPointer(event: MotionEvent) {
+    private fun forwardPointer(event: MotionEvent, pencil: Boolean) {
         nativeMouseEvent(
             event.deviceId,
             event.actionMasked,
@@ -451,24 +450,42 @@ class VeraActivity : GameActivity() {
             event.getAxisValue(MotionEvent.AXIS_SCROLL),
             event.eventTime,
             event.getToolType(0),
+            event.getAxisValue(MotionEvent.AXIS_PRESSURE),
+            event.getAxisValue(MotionEvent.AXIS_TILT),
+            event.getAxisValue(MotionEvent.AXIS_ORIENTATION),
+            pencil,
         )
     }
 
+    override fun onResume() {
+        super.onResume()
+        stylusInput.register()
+    }
+
+    override fun onPause() {
+        stylusInput.pause()
+        super.onPause()
+    }
+
     override fun dispatchTouchEvent(event: MotionEvent?): Boolean {
-        if (event != null && isHardwarePointer(event)) {
-            forwardPointer(event)
+        if (event != null && stylusInput.isHardwarePointer(event)) {
+            stylusInput.forward(event)
             return true
         }
         return super.dispatchTouchEvent(event)
     }
 
     override fun dispatchGenericMotionEvent(event: MotionEvent?): Boolean {
-        if (event != null && isHardwarePointer(event)) {
-            forwardPointer(event)
+        if (event != null && stylusInput.isHardwarePointer(event)) {
+            stylusInput.forward(event)
             return true
         }
         return super.dispatchGenericMotionEvent(event)
     }
+
+    private external fun nativePencilAssist(eventTime: Long)
+
+    private external fun nativePencilHold(x: Float, y: Float, eventTime: Long)
 
     private external fun nativeMouseEvent(
         deviceId: Int,
@@ -482,6 +499,10 @@ class VeraActivity : GameActivity() {
         scroll: Float,
         eventTime: Long,
         tool: Int,
+        pressure: Float,
+        tilt: Float,
+        orientation: Float,
+        pencil: Boolean,
     )
 
     /**

@@ -901,9 +901,16 @@ pub(super) fn prepare_random_map_generation(
         cliff_back_impassability,
         &settings.extras,
     );
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     let blocks =
         crate::map::rmg::theater_blocks::TheaterTileBlocks::build(&theater.lookup, |name| {
             asset_manager.get_ref(name)
+        });
+    // The browser build's: each TMP read for its block alone, not kept.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let blocks =
+        crate::map::rmg::theater_blocks::TheaterTileBlocks::build_shared(&theater.lookup, |name| {
+            asset_manager.get_shared(name)
         });
     // The launch load refuses the same theater with this message
     // (app/loading/init.rs). Here the refusal reaches the player as the

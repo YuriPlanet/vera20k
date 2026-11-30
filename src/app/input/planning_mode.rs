@@ -19,7 +19,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::command::CommandEnvelope;
 use crate::sim::selection::SelectionState;
 use crate::sim::world::{
-    PlanningAppendMessage, PlanningPressRefusal, PlanningSelectionCheck, Simulation,
+    ClientWorld, PlanningAppendMessage, PlanningPressRefusal, PlanningSelectionCheck,
 };
 use crate::ui::game_screen::GameScreen;
 use winit::event::ElementState;
@@ -27,7 +27,7 @@ use winit::keyboard::KeyCode;
 
 /// The local house's PLANCOMMIT that leaving Planning Mode issues
 /// (Planning__EndMode ->637A10), stamped for the current tick.
-pub(crate) fn plan_commit_command(sim: &Simulation) -> Option<CommandEnvelope> {
+pub(crate) fn plan_commit_command(sim: ClientWorld<'_>) -> Option<CommandEnvelope> {
     let owner = sim.control_projection().local_command_house()?;
     let record = sim.encode_plan_commit_record(owner)?;
     Some(CommandEnvelope::synchronized(record, sim.session().tick()))
@@ -102,14 +102,15 @@ impl PlanningInputState {
     pub(crate) fn set_active(
         &mut self,
         active: bool,
-        sim: Option<&Simulation>,
+        sim: Option<ClientWorld<'_>>,
         rules: Option<&RuleSet>,
         selection: &mut SelectionState,
         sounds: &mut SoundEventQueue,
     ) -> Option<CommandEnvelope> {
         // Command536750 ->731A50 rejects entry after Session+300 is set.
         // Release731A70 still reaches637A10, including after defeat.
-        if self.active == active || (active && sim.is_some_and(Simulation::local_player_defeated)) {
+        if self.active == active || (active && sim.is_some_and(ClientWorld::local_player_defeated))
+        {
             return None;
         }
         let commit = if active {
@@ -592,7 +593,7 @@ fn set_active(
     let rt = match_state.sim_runtime.write_sim(SimWrite::Command);
     let command = match_state.input.planning.set_active(
         active,
-        rt.as_ref().map(|rt| &rt.simulation),
+        rt.as_ref().map(|rt| rt.simulation.client_world()),
         rt.as_ref()
             .map(|rt| &rt.resources.rules)
             .or(frontend.frontend_rules.as_ref()),
@@ -1673,7 +1674,7 @@ mod tests {
                 if let Some(active) = requested
                     && let Some(commit) = input.set_active(
                         active,
-                        Some(&sim),
+                        Some(sim.client_world()),
                         Some(rules),
                         &mut selection,
                         &mut sounds,

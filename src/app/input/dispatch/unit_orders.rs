@@ -632,7 +632,7 @@ fn deploy_key_command_with(
                     (super::context_order::is_simple_deploy_unit(entity, object)
                         || object.deploys_into.is_some()
                         || rules.is_some_and(|rules| {
-                            crate::sim::deploy::unit_fires_on_deploy(sim, entity, rules)
+                            crate::sim::deploy::unit_fires_on_deploy(sim.interner(), entity, rules)
                         }))
                     .then_some(Command::DeployMcv { entity_id })
                 })
