@@ -319,8 +319,8 @@ fn aircraft_uncached_sight_rereads_its_location_between_map_passes() {
     let rng = sim.scenario_rng.native_state_hex();
     let ((), trace) = trace_reveal_calls(|| {
         with_first_cell_receiver(
-            move |sim| {
-                let entity = sim.substrate.entities.get_mut(id).unwrap();
+            move |entities, _| {
+                let entity = entities.get_mut(id).unwrap();
                 entity.position.set_rx_for_test(20);
                 entity.position.put_z(416);
                 entity.seldom.sight.set_vision_range_for_test(10);
@@ -359,7 +359,7 @@ fn aircraft_uncached_sight_rereads_owner_before_the_second_house_admission() {
     *sim.fog = vision::FogState::new(32, 32);
     let ((), trace) = trace_reveal_calls(|| {
         with_first_cell_receiver(
-            move |sim| sim.substrate.entities.change_owner(id, other),
+            move |entities, _| entities.change_owner(id, other),
             || sim.reveal_uncached_object_sight(id, false, false, None, UninitContext::new(&rules)),
         )
     });
@@ -568,11 +568,15 @@ fn exact_zero_sight_gate_differs_from_empty_walk_and_override() {
     );
 }
 
-/// Regression of the native oracle's supplied first5865F0 nested-release
-/// control. This synthetic flat scene tests ordering/lifetime; native output
-/// comparison remains in the consumed frontier corpus, not hand-made goldens.
+/// A source's metadata precedes the first cell receiver of its Unlimbo walk,
+/// and a release of that source after the walk is not resurrected by the next
+/// frame. (gamemd's first5865F0 receiver can release the source inside the
+/// walk; VERA's receiver leaves a discovery's Tag for the world, so a release
+/// it causes follows the walk.) This synthetic flat scene tests
+/// ordering/lifetime; native output comparison remains in the consumed
+/// frontier corpus, not hand-made goldens.
 #[test]
-fn a_nested_source_release_is_not_resurrected_by_outer_walk_or_next_frame() {
+fn a_source_release_after_its_unlimbo_walk_is_not_resurrected_by_the_next_frame() {
     let Some((mut sim, rules, _)) = retail_arena() else {
         return;
     };
@@ -585,10 +589,9 @@ fn a_nested_source_release_is_not_resurrected_by_outer_walk_or_next_frame() {
     //Reset the synthetic knowledge fixture, retaining the same real source
     //object in Limbo; its next successful Unlimbo is the producer under test.
     *sim.fog = vision::FogState::new(32, 32);
-    let callback_rules = rules.clone();
     with_first_cell_receiver(
-        move |sim| {
-            let source = sim.fog.sight_admissions_for_test()[&(id, owner)].clone();
+        move |_, fog| {
+            let source = fog.sight_admissions_for_test()[&(id, owner)].clone();
             assert!(
                 source.latched,
                 "full source metadata precedes the first receiver"
@@ -596,21 +599,22 @@ fn a_nested_source_release_is_not_resurrected_by_outer_walk_or_next_frame() {
             assert!(source.cells.len() > 1);
             let later = source.cells[1];
             assert!(
-                !sim.fog.is_ground_open(owner, later.0, later.1),
+                !fog.is_ground_open(owner, later.0, later.1),
                 "metadata must not publish later Cell ground early"
-            );
-            sim.release_object_sight_with_context(id, UninitContext::new(&callback_rules));
-            let released = &sim.fog.sight_admissions_for_test()[&(id, owner)];
-            assert!(!released.latched);
-            assert_eq!(
-                (released.origin, released.radius),
-                (source.origin, source.radius)
             );
         },
         || {
             sim.reveal_entity_with_context(id, UninitContext::new(&rules));
             assert!(!sim.substrate.entities.get(id).unwrap().lifecycle.in_limbo());
         },
+    );
+    let source = sim.fog.sight_admissions_for_test()[&(id, owner)].clone();
+    sim.release_object_sight_with_context(id, UninitContext::new(&rules));
+    let released = &sim.fog.sight_admissions_for_test()[&(id, owner)];
+    assert!(!released.latched);
+    assert_eq!(
+        (released.origin, released.radius),
+        (source.origin, source.radius)
     );
     assert!(!sim.fog.sight_is_latched(id, owner));
     assert!(
@@ -656,9 +660,8 @@ fn unlimbo_keeps_its_single_alive_admission_across_sight_callbacks() {
         .active_count(category, type_id);
     *sim.fog = vision::FogState::new(32, 32);
     with_first_cell_receiver(
-        move |sim| {
-            sim.substrate
-                .entities
+        move |entities, _| {
+            entities
                 .get_mut(id)
                 .unwrap()
                 .lifecycle
@@ -1380,9 +1383,10 @@ fn retail_goldst_amcv_sight_follows_arrivals_then_survives_stop() {
     );
 }
 
-/// A supplied callback changes PlayerPtr during a native source event. The
-/// admitted original player remains the sole notification receiver across
-/// later logical planes; this is control flow, not a natural Tag trigger claim.
+/// The admitted original player remains the sole notification receiver of a
+/// source event across later logical planes. (gamemd's callback can change
+/// PlayerPtr during the event; VERA's walk holds the session for reading, so
+/// nothing changes it there.)
 #[test]
 fn a_source_event_keeps_one_notification_admission_across_logical_planes() {
     let Some((mut sim, rules, _)) = retail_arena() else {
@@ -1413,14 +1417,8 @@ fn a_source_event_keeps_one_notification_admission_across_logical_planes() {
     sim.techno_limbo_with_rules(id, &rules);
     *sim.fog = vision::FogState::new(32, 32);
     let ((), calls) = trace_reveal_calls(|| {
-        with_first_cell_receiver(
-            move |sim| sim.session.set_current_house_for_test(Some(ally)),
-            || {
-                sim.reveal_entity_with_context(id, UninitContext::new(&rules));
-            },
-        );
+        sim.reveal_entity_with_context(id, UninitContext::new(&rules));
     });
-    assert_eq!(sim.session.current_house(), Some(ally), "the callback ran");
     let source = &sim.fog.sight_admissions_for_test()[&(id, owner)];
     assert!(source.cells.len() > 1);
     assert_eq!(

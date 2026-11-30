@@ -1340,10 +1340,11 @@ fn visit_live_object(
         super::idle_sleep::SleepVisit::Check(check) => Some(check),
     };
     let turn = sim.advance_live_object_turn(stable_id, rules, object_ctx)?;
-    // What the turn's anims left for the world lands at the end of the turn,
-    // before its sleep is asked ([`crate::sim::anim_class::AnimFollowUp`]).
-    if sim.substrate.anims.has_follow_ups() {
-        sim.apply_anim_follow_ups(rules, &mut object_ctx.effects);
+    // What the turn's anims and discoveries left for the world lands at the
+    // end of the turn, before its sleep is asked
+    // ([`Simulation::apply_world_follow_ups`]).
+    if sim.has_world_follow_ups() {
+        sim.apply_world_follow_ups(rules, &mut object_ctx.effects);
     }
     if let Some(check) = check {
         sim.finish_sleep_check(stable_id, *check);

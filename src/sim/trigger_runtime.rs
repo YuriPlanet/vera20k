@@ -688,6 +688,16 @@ impl TriggerRuntime {
         self.module.listens(kind) || self.forwards_to_clients(kind)
     }
 
+    /// Whether object event `kind` raised on `subject` reaches anything: the
+    /// object's attached Tag, or a module or client listening for `kind`
+    /// (the two receivers of `Simulation::dispatch_object_tag_event`).
+    #[inline]
+    pub(crate) fn object_event_listened(&self, subject: u64, kind: i32) -> bool {
+        self.attachments
+            .contains_key(&TagAttachment::Object(subject))
+            || self.module_listens(kind)
+    }
+
     /// Whether an event of `kind` goes to the client outbox.
     #[inline]
     pub(crate) fn forwards_to_clients(&self, kind: i32) -> bool {

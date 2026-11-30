@@ -246,13 +246,19 @@ fn trace_reveal_calls<T>(run: impl FnOnce() -> T) -> (T, RevealCalls) {
 #[cfg(test)]
 thread_local! {
     /// Matches the native oracle's explicitly supplied first5865F0 callback,
-    /// not a claim that ordinary discovery naturally runs this mutation.
-    static FIRST_CELL_RECEIVER: std::cell::RefCell<Option<Box<dyn FnOnce(&mut Simulation)>>> = const { std::cell::RefCell::new(None) };
+    /// not a claim that ordinary discovery naturally runs this mutation. It
+    /// gets the objects and the fog, what the walk reads and writes; the walk
+    /// holds the rest for reading, and a discovery's Tag and opening wait for
+    /// the world (`Simulation::leave_techno_discovery`).
+    static FIRST_CELL_RECEIVER: std::cell::RefCell<Option<FirstCellReceiver>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
+type FirstCellReceiver = Box<dyn FnOnce(&mut EntityStore, &mut FogState)>;
+
+#[cfg(test)]
 fn with_first_cell_receiver<T>(
-    receiver: impl FnOnce(&mut Simulation) + 'static,
+    receiver: impl FnOnce(&mut EntityStore, &mut FogState) + 'static,
     run: impl FnOnce() -> T,
 ) -> T {
     FIRST_CELL_RECEIVER.with_borrow_mut(|hook| {
@@ -1218,7 +1224,7 @@ impl Simulation {
         cell: (u16, u16),
         viewer: crate::sim::intern::InternedId,
         fresh: bool,
-        mut context: UninitContext<'_>,
+        context: UninitContext<'_>,
     ) {
         // Its receivers reach state beyond the viewer's map.
         self.fog.note_shared_write();
@@ -1226,7 +1232,7 @@ impl Simulation {
         {
             let receiver = FIRST_CELL_RECEIVER.with_borrow_mut(Option::take);
             if let Some(receiver) = receiver {
-                receiver(self);
+                receiver(&mut self.substrate.entities, &mut self.fog);
             }
         }
         #[cfg(any(test, feature = "test-support"))]
@@ -1269,7 +1275,7 @@ impl Simulation {
                 crate::sim::movement::locomotor::MovementLayer::Ground,
                 None,
             ) {
-                self.discover_techno(id, viewer, context.reborrow());
+                self.leave_techno_discovery(id, viewer, context.rules());
             }
         }
     }

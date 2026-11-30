@@ -4447,7 +4447,7 @@ fn waypoint_cue_flare_scene() -> (Simulation, RuleSet, crate::sim::intern::Inter
 fn waypoint_cue_spring_flare(sim: &mut Simulation, rules: &RuleSet) -> AnimId {
     sim.advance_triggers(rules, None, &mut crate::sim::world::FrameEffects::default());
     // The step's end reveals the flare's DropZone.
-    sim.apply_anim_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
+    sim.apply_world_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
     let anim = sim
         .substrate
         .anims

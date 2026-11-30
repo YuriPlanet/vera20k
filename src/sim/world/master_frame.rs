@@ -292,10 +292,10 @@ impl Simulation {
         }
         // Nothing an anim left for the world waits between frames: the frame's
         // producers applied theirs, and none runs in the pending-delete drain
-        // or outside a frame ([`crate::sim::anim_class::AnimFollowUp`]).
+        // or outside a frame ([`Self::apply_world_follow_ups`]).
         debug_assert!(
-            !self.substrate.anims.has_follow_ups(),
-            "an anim follow-up was left between frames"
+            !self.has_world_follow_ups(),
+            "an anim or discovery follow-up was left between frames"
         );
         // The disabled path reads no clock and does not construct a ledger.
         let mut frame_clock = self
@@ -344,10 +344,10 @@ impl Simulation {
                 })?,
                 _ => self.run_logic_step(step, &mut inputs, request, &mut frame)?,
             }
-            // What the step's anims left for the world lands at the step's
-            // end ([`crate::sim::anim_class::AnimFollowUp`]).
-            if self.substrate.anims.has_follow_ups() {
-                self.apply_anim_follow_ups(inputs.rules, &mut inputs.effects);
+            // What the step's anims and discoveries left for the world lands
+            // at the step's end ([`Self::apply_world_follow_ups`]).
+            if self.has_world_follow_ups() {
+                self.apply_world_follow_ups(inputs.rules, &mut inputs.effects);
             }
             if let (Some(clock), Some(slot)) = (frame_clock.as_mut(), step.profile_slot()) {
                 clock.stamp(slot);
@@ -992,10 +992,10 @@ impl Simulation {
             // including earlier wait polls; never admit that journal twice.
             self.dispatch_owned_commands(&[], rules, frame.execute_tick, effects)
         };
-        // What the commands' anims left for the world lands after them
-        // ([`crate::sim::anim_class::AnimFollowUp`]).
-        if self.substrate.anims.has_follow_ups() {
-            self.apply_anim_follow_ups(rules, effects);
+        // What the commands' anims and discoveries left for the world lands
+        // after them ([`Self::apply_world_follow_ups`]).
+        if self.has_world_follow_ups() {
+            self.apply_world_follow_ups(rules, effects);
         }
         let failure = match result {
             Ok((executed, spawned)) => {
@@ -1024,8 +1024,8 @@ impl Simulation {
         // step (RFC 0001 section 6g). Without modules this does nothing.
         if failure.is_none() && pass != Some(NetworkQueuePass::SkipDispatch) {
             frame.spawned_entities |= self.run_ext_module_orders(rules, effects);
-            if self.substrate.anims.has_follow_ups() {
-                self.apply_anim_follow_ups(rules, effects);
+            if self.has_world_follow_ups() {
+                self.apply_world_follow_ups(rules, effects);
             }
         }
         frame
@@ -1092,11 +1092,11 @@ impl Simulation {
             LifecycleTestEvent::BinaryFrameCommitted,
         );
 
-        // Every producer above applied what its anims left for the world: none
-        // is saved, so none may wait for the next frame.
+        // Every producer above applied what its anims and discoveries left for
+        // the world: none is saved, so none may wait for the next frame.
         debug_assert!(
-            !self.substrate.anims.has_follow_ups(),
-            "an anim follow-up outlived its frame"
+            !self.has_world_follow_ups(),
+            "an anim or discovery follow-up outlived its frame"
         );
 
         // The one ordinary ProcessPendingDelete drain follows the native frame

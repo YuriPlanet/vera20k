@@ -301,7 +301,7 @@ impl Simulation {
             }
             // What the constructor left for the world lands before the next
             // cell's draw, where gamemd's constructor ran it.
-            self.apply_anim_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
+            self.apply_world_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
         }
         Ok(receipt)
     }

@@ -2200,7 +2200,7 @@ impl Simulation {
         &mut self,
         id: u64,
         (rx, ry): (u16, u16),
-        mut context: UninitContext<'_>,
+        context: UninitContext<'_>,
     ) {
         //6F5140..6F516C runs for PlayerPtr on every native client. Use
         //each represented human's retained admission and own ground plane.
@@ -2221,7 +2221,7 @@ impl Simulation {
         }
         for viewer in represented_player_maps(&self.session, &self.houses) {
             if due(self, viewer) {
-                self.discover_techno(id, viewer, context.reborrow());
+                self.leave_techno_discovery(id, viewer, context.rules());
             }
         }
     }

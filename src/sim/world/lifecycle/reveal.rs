@@ -246,14 +246,23 @@ impl Simulation {
         let Some(position) = current_reveal_position(&self.substrate.entities, stable_id) else {
             return RevealOutcome::Failed(RevealFailure::MissingObject);
         };
-        self.try_reveal_entity(
+        let outcome = self.try_reveal_entity(
             stable_id,
             RevealRequest {
                 position,
                 placement: PlacementEvidence::MarkSucceeded,
                 logic_eligible: true,
             },
-        )
+        );
+        // What its sight left for the world lands with it: callers reveal
+        // between frames.
+        if self.has_world_follow_ups() {
+            self.apply_world_follow_ups(
+                crate::rules::ruleset::RuleSet::empty_for_test(),
+                &mut crate::sim::world::FrameEffects::default(),
+            );
+        }
+        outcome
     }
 
     /// [`Self::reveal`] for an entity, with the rules context the type-reading
@@ -264,7 +273,11 @@ impl Simulation {
         stable_id: u64,
         rules: &RuleSet,
     ) -> RevealOutcome {
-        self.reveal_entity_with_context(stable_id, UninitContext::new(rules))
+        let outcome = self.reveal_entity_with_context(stable_id, UninitContext::new(rules));
+        if self.has_world_follow_ups() {
+            self.apply_world_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
+        }
+        outcome
     }
 
     /// A nested Reveal retains the enclosing frame and receiver authorities.

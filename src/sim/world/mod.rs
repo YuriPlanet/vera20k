@@ -125,6 +125,7 @@ mod expiry_listeners;
 mod fly_landing;
 mod fly_orders;
 mod fly_process;
+mod follow_ups;
 mod frame_error;
 #[cfg(all(test, tests_sim_world_c_o))]
 mod kratos_wreck_tests;
@@ -616,6 +617,7 @@ pub(crate) use house_defeat::network_ai_alone;
 #[cfg(test)]
 pub(crate) use house_defeat::techno_original_owner;
 pub(crate) use infantry_death::leave_dead_body;
+pub(crate) use follow_ups::{DiscoveryFollowUp, DiscoveryFollowUps};
 pub(crate) use lifecycle::base_reservation_house_index;
 pub(crate) use lifecycle::classify_object;
 pub(crate) use lifecycle::conceal_anim;

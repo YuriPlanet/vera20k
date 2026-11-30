@@ -9,6 +9,7 @@ use crate::sim::world::Simulation;
 
 use super::UninitContext;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::scenario_session::ScenarioSession;
@@ -17,6 +18,19 @@ use crate::sim::world::FrameContinuation;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::master_frame::pending_network_wait;
 use crate::sim::world::shroud_refresh::network_player_maps;
+use crate::sim::world::{DiscoveryFollowUp, FrameEffects};
+
+/// A DiscoveredBy's answer ([`Simulation::record_techno_discovery`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DiscoveryOutcome {
+    /// No new discovery: the view knew the object, or there is no such object
+    /// or viewing House. Nothing ran.
+    Known,
+    /// A new discovery, finished.
+    Finished,
+    /// A new discovery that left this to run.
+    Left(DiscoveryFollowUp),
+}
 
 impl Simulation {
     /// Building440E5C..440E7C, after registration: owner50B730 alone
@@ -288,15 +302,20 @@ impl Simulation {
     /// Live attached Tag event4 at6F4A18 enters the shared Tag dispatcher;
     /// the ordinary joined Engineer route carries NULL Tags. Missing House state
     /// is an unavailable headless boundary, not an invented native identity.
+    ///
+    /// Records the discovery and runs the rest of this body, except a due
+    /// Tag event 4, which it leaves with what follows it
+    /// ([`DiscoveryFollowUp::TagEvent`]). The Building tail is not part of it
+    /// ([`Self::building_discovery_tail`]).
     pub(super) fn record_techno_discovery(
         &mut self,
         stable_id: u64,
         viewer: InternedId,
-        mut context: UninitContext<'_>,
+        rules: &RuleSet,
         admitted_network_views: u32,
-    ) -> bool {
+    ) -> DiscoveryOutcome {
         let Some(entity) = self.substrate.entities.get(stable_id) else {
-            return false;
+            return DiscoveryOutcome::Known;
         };
         //6F4960..6F4972 compares the nonnull viewer against PlayerPtr;
         //there is no null-Player guard. A headless owner callback therefore
@@ -326,10 +345,10 @@ impl Simulation {
             history.discovered_by_other_house
         };
         if seen {
-            return false;
+            return DiscoveryOutcome::Known;
         }
         let Some(house) = self.houses.get(&viewer) else {
-            return false;
+            return DiscoveryOutcome::Known;
         };
         let controlled = house.is_controlled_by_human(self.session.rule_policy());
         let owner = entity.owner();
@@ -382,31 +401,40 @@ impl Simulation {
                 ),
             );
         }
+        let scenario_initialization =
+            object_placement_scope_active(*self.object_placement_scope_depth);
         if current {
             //6F49DE invalidates both House bytes even for a Foot. Another
             //Building's repaired health can therefore become visible before
             //its next own health sample, through this independent writer.
             Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, true);
-            if !owned {
-                if !object_placement_scope_active(*self.object_placement_scope_depth) {
-                    //6F4A03..6F4A18: the attachment owner resolves the Tag,
-                    // including an Event48-only chain's no-match traversal.
-                    self.dispatch_object_tag_event(
-                        stable_id,
-                        4,
-                        Some(stable_id),
-                        None,
-                        context.reborrow(),
-                    );
-                }
+            //6F4A03..6F4A18: the attachment owner resolves the Tag,
+            // including an Event48-only chain's no-match traversal. A Tag
+            // nothing listens for does nothing, so only a listened one waits.
+            if !owned
+                && !scenario_initialization
+                && self.trigger_runtime.object_event_listened(stable_id, 4)
+            {
+                return DiscoveryOutcome::Left(DiscoveryFollowUp::TagEvent {
+                    id: stable_id,
+                    viewer,
+                });
             }
         }
+        self.finish_techno_discovery_body(stable_id, current && !owned, rules);
+        DiscoveryOutcome::Finished
+    }
+
+    /// What follows Tag event 4 in the Techno body, reading the object as
+    /// gamemd reads it after the Tag's callbacks: Ares's tech-tree recheck
+    /// and House `+0x1F4` (`notify_owner`: discovered by the current House
+    /// and not its own).
+    fn finish_techno_discovery_body(&mut self, id: u64, notify_owner: bool, rules: &RuleSet) {
         // Ares3.0's successful discovery sites6F4A1D/6F4A37 share1004E840.
         // The live owner is read after Tag callbacks, before the conditional
         //1F4 notification; repeated discovery returned before either site.
-        let rules = context.rules();
-        if context.rules.ares()
-            && let Some(owner) = self.substrate.entities.get(stable_id).and_then(|entity| {
+        if rules.ares()
+            && let Some(owner) = self.substrate.entities.get(id).and_then(|entity| {
                 (entity.category() != EntityCategory::Structure
                     && rules.is_ares_prerequisite_alternate(
                         entity.category().into(),
@@ -418,64 +446,40 @@ impl Simulation {
             self.houses.request_house_tech_tree_recheck(owner);
         }
         //6F4A1D reloads owner AFTER synchronous Tag actions.
-        if current
-            && !owned
-            && let Some(owner) = self
-                .substrate
-                .entities
-                .get(stable_id)
-                .map(|entity| entity.owner())
+        if notify_owner
+            && let Some(owner) = self.substrate.entities.get(id).map(|entity| entity.owner())
             && let Some(house) = self.houses.get_mut(&owner)
         {
             // Network Event5 sees discovery by any represented human;
             // every peer executes that same admitted-view callback order.
             house.notify_discovered_by_current_house();
         }
-        true
     }
 
-    /// The Techno virtual DiscoveredBy slot (+198): Foot uses6F4960;
-    /// Building44D5D0 calls that same base before its own admission. A
-    /// repeated base callback returns false before any Building tail.
-    /// Original execution controls: trigger_action_values.py's discovery
-    /// aggregate, including owner-entry/current/repeat and6E4 fast return.
-    pub(crate) fn discover_techno(
+    /// The Techno virtual DiscoveredBy slot (+198): Building44D5D0's tail,
+    /// after the shared base admitted a new discovery. Leaves the
+    /// Grand_Opening it admits.
+    fn building_discovery_tail(
         &mut self,
         id: u64,
         viewer: InternedId,
-        context: UninitContext<'_>,
-    ) -> bool {
-        self.discover_techno_in_views(id, viewer, context, 0)
-    }
-
-    /// The same virtual owner with a single CellPUT's represented admission
-    /// set. Shared Tag/Building tails run once, not once per stored map.
-    fn discover_techno_in_views(
-        &mut self,
-        id: u64,
-        viewer: InternedId,
-        mut context: UninitContext<'_>,
-        admitted_network_views: u32,
-    ) -> bool {
-        if !self.record_techno_discovery(id, viewer, context.reborrow(), admitted_network_views) {
-            return false;
-        }
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return true;
-        };
-        if entity.category() != EntityCategory::Structure {
-            return true;
-        }
+        scenario_initialization: bool,
+        rules: &RuleSet,
+    ) -> Option<DiscoveryFollowUp> {
+        let entity = self
+            .substrate
+            .entities
+            .get(id)
+            .filter(|entity| entity.category() == EntityCategory::Structure)?;
         let owner = entity.owner();
         let no_radio = entity.seldom.radio_contacts.is_empty();
         //44D5ED..44D60D records the owner's last BuildingType after shared
         //discovery admits, outside ScenarioInit, before Grand_Opening.
         //This shares House's field owner with Record_Last_Built4FB6B0 and
         //does not score a produced object. Executed: --build-type-events.
-        if !object_placement_scope_active(*self.object_placement_scope_depth) {
+        if !scenario_initialization {
             let type_id = self.interner.resolve(entity.type_ref());
-            let type_index = context
-                .rules()
+            let type_index = rules
                 .building_type_index(type_id)
                 .expect("a discovered building belongs to its Type registry");
             if let Some(house) = self.houses.get_mut(&owner) {
@@ -507,19 +511,129 @@ impl Simulation {
         //44D61A precedes Grand_Opening, independent of ScenarioInit. The
         //owner's existing House tail sees this request from nested callbacks.
         self.houses.request_house_tech_tree_recheck(owner);
-        if no_radio && grand_admitted {
-            self.grand_opening(
-                id,
-                false,
-                object_placement_scope_active(*self.object_placement_scope_depth),
-                context.rules(),
-                context.registry(),
-                context.effects(),
-            );
-        }
         //House246's 90-frame notification remains the separate timer residual
         //in ai_base_building; it is not consumed by the built-type predicate.
-        true
+        (no_radio && grand_admitted).then_some(DiscoveryFollowUp::GrandOpening {
+            id,
+            scenario_initialization,
+        })
+    }
+
+    /// The whole virtual: the Techno body, then, when it finished, the
+    /// Building tail with ScenarioInit as it stands.
+    fn discover_techno_with_tail(
+        &mut self,
+        id: u64,
+        viewer: InternedId,
+        rules: &RuleSet,
+        admitted_network_views: u32,
+    ) -> DiscoveryOutcome {
+        match self.record_techno_discovery(id, viewer, rules, admitted_network_views) {
+            DiscoveryOutcome::Finished => {
+                let scenario_initialization =
+                    object_placement_scope_active(*self.object_placement_scope_depth);
+                self.building_discovery_tail(id, viewer, scenario_initialization, rules)
+                    .map_or(DiscoveryOutcome::Finished, DiscoveryOutcome::Left)
+            }
+            outcome => outcome,
+        }
+    }
+
+    /// Run what a discovery left ([`DiscoveryFollowUp`]): at once from
+    /// [`Self::discover_techno`], or from [`Self::apply_world_follow_ups`]
+    /// for [`Self::leave_techno_discovery`]. A left Tag event fires for an
+    /// object still stored, even one that died after its discovery in the
+    /// same turn (residual: there its "discovered" event follows its death's).
+    pub(crate) fn apply_discovery_follow_up(
+        &mut self,
+        follow_up: DiscoveryFollowUp,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        match follow_up {
+            DiscoveryFollowUp::TagEvent { id, viewer } => {
+                if !self.substrate.entities.contains(id) {
+                    return;
+                }
+                self.dispatch_object_tag_event(
+                    id,
+                    4,
+                    Some(id),
+                    None,
+                    UninitContext::new(rules).with_effects(effects),
+                );
+                self.finish_techno_discovery_body(id, true, rules);
+                if let Some(follow_up) = self.building_discovery_tail(id, viewer, false, rules) {
+                    self.apply_discovery_follow_up(follow_up, rules, effects);
+                }
+            }
+            DiscoveryFollowUp::GrandOpening {
+                id,
+                scenario_initialization,
+            } => self.grand_opening(
+                id,
+                false,
+                scenario_initialization,
+                rules,
+                Some(rules.overlay_registry()),
+                effects,
+            ),
+        }
+    }
+
+    /// The Techno virtual DiscoveredBy slot (+198): Foot uses6F4960;
+    /// Building44D5D0 calls that same base before its own admission. A
+    /// repeated base callback returns false before any Building tail.
+    /// Original execution controls: trigger_action_values.py's discovery
+    /// aggregate, including owner-entry/current/repeat and6E4 fast return.
+    pub(crate) fn discover_techno(
+        &mut self,
+        id: u64,
+        viewer: InternedId,
+        context: UninitContext<'_>,
+    ) -> bool {
+        self.discover_techno_in_views(id, viewer, context, 0)
+    }
+
+    /// The same virtual owner with a single CellPUT's represented admission
+    /// set. Shared Tag/Building tails run once, not once per stored map.
+    fn discover_techno_in_views(
+        &mut self,
+        id: u64,
+        viewer: InternedId,
+        mut context: UninitContext<'_>,
+        admitted_network_views: u32,
+    ) -> bool {
+        match self.discover_techno_with_tail(id, viewer, context.rules(), admitted_network_views) {
+            DiscoveryOutcome::Known => false,
+            DiscoveryOutcome::Finished => true,
+            DiscoveryOutcome::Left(follow_up) => {
+                self.apply_discovery_follow_up(follow_up, context.rules(), context.effects());
+                true
+            }
+        }
+    }
+
+    /// [`Self::discover_techno`] for the sight walk's cell notification
+    /// (CellChangeNotify `0x005865F0`) and a Foot's cell entry
+    /// (`0x006F5140..0x006F516C`), which leave what waits for the world
+    /// ([`DiscoveryFollowUp`], sim-scale deviation): a Tag's "discovered"
+    /// event and an opening admitted from sight run after the walk's or the
+    /// move's turn, in the same frame.
+    pub(crate) fn leave_techno_discovery(
+        &mut self,
+        id: u64,
+        viewer: InternedId,
+        rules: &RuleSet,
+    ) -> bool {
+        match self.discover_techno_with_tail(id, viewer, rules, 0) {
+            DiscoveryOutcome::Known => false,
+            DiscoveryOutcome::Finished => true,
+            DiscoveryOutcome::Left(follow_up) => {
+                self.substrate.discovery_follow_ups.push(follow_up);
+                true
+            }
+        }
     }
 
     /// DiscoveredBy(PlayerPtr) for every represented player map: CellPUT's
