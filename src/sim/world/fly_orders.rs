@@ -70,7 +70,7 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) {
         let Some(requested) = requested else {
-            self.foot_null_destination(id, rules, Some(rules.overlay_registry()), frame_effects);
+            self.foot_null_destination(id, rules, frame_effects);
             return;
         };
         let high = requested.object_id().is_some_and(|target| {
@@ -83,7 +83,7 @@ impl Simulation {
             })
         });
         if high {
-            self.foot_null_destination(id, rules, Some(rules.overlay_registry()), frame_effects);
+            self.foot_null_destination(id, rules, frame_effects);
             return;
         }
         let entering = self.substrate.entities.get(id).is_some_and(|entity| {
@@ -107,7 +107,7 @@ impl Simulation {
         };
         self.aircraft_pad_departure(id, destination, rules, frame_effects);
         let Some(destination) = destination else {
-            self.foot_null_destination(id, rules, Some(rules.overlay_registry()), frame_effects);
+            self.foot_null_destination(id, rules, frame_effects);
             return;
         };
         if !self.begin_foot_destination(
@@ -711,7 +711,6 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) {
         let moving = self
@@ -734,7 +733,7 @@ impl Simulation {
         fly_state_mut(&mut self.substrate.entities, id)
             .expect("moving Fly")
             .start_spin(if negate { rate.wrapping_neg() } else { rate });
-        self.fly_stop_moving(id, rules, registry, frame_effects);
+        self.fly_stop_moving(id, rules, frame_effects);
         if let Some(state) = fly_state_mut(&mut self.substrate.entities, id) {
             state.clear_fall();
         }
@@ -760,7 +759,6 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
         let order = fly_stop_order(
@@ -794,7 +792,12 @@ impl Simulation {
         match order {
             None => {}
             Some(FlyStopOrder::SelfDestruct) => {
-                self.receive_own_health_c4(id, rules, registry, frame_effects);
+                self.receive_own_health_c4(
+                    id,
+                    rules,
+                    Some(rules.overlay_registry()),
+                    frame_effects,
+                );
                 if let Some(state) = fly_state_mut(&mut self.substrate.entities, id) {
                     state.clear_destination();
                 }

@@ -26,6 +26,7 @@ use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::light_sources::retain_anim_cell_light;
+use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
@@ -1089,11 +1090,24 @@ impl Simulation {
                     .z
         });
         if lift {
-            self.foot_mark_remove(infantry, rules, overlay_registry, frame_effects);
+            foot_mark_remove(
+                self.playfield_bounds(),
+                &mut self.substrate,
+                &self.interner,
+                &mut self.lifecycle_test_events,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                &mut self.overlay_grid,
+                infantry,
+                rules,
+                overlay_registry,
+            );
             if let Some(entity) = self.substrate.entities.get_mut(infantry) {
                 entity.on_bridge.store(true);
             }
-            self.foot_mark_put(infantry, rules, overlay_registry, frame_effects);
+            self.foot_mark_put(infantry, rules, overlay_registry);
         }
         let human = self
             .houses

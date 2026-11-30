@@ -34,6 +34,7 @@ use crate::sim::mission::MissionId;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
+use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::path_batch::answered_recursion;
 use crate::sim::movement::path_batch::empty_entry_facts;
@@ -680,7 +681,7 @@ impl Simulation {
                     .navigation
                     .path_runtime_mut()
                     .start_movement(frame, rules.general.path_delay_ticks());
-                self.foot_stop_driver(id, rules, registry, frame_effects)?;
+                self.foot_stop_driver(id, rules, frame_effects)?;
                 self.finish_find_path_failure(id, goal, rules, registry, frame_effects)?;
                 Ok(FindPathResult::Failed)
             }
@@ -697,7 +698,6 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), String> {
         let actor = self
@@ -706,11 +706,9 @@ impl Simulation {
             .get(id)
             .ok_or("retired Foot Stop_Driver receiver")?;
         match actor.category() {
-            EntityCategory::Infantry => {
-                self.infantry_stop_driver(id, rules, registry, frame_effects)
-            }
+            EntityCategory::Infantry => self.infantry_stop_driver(id, rules, frame_effects),
             EntityCategory::Unit | EntityCategory::Aircraft => {
-                self.locomotor_stop_moving(id, rules, registry, frame_effects)
+                self.locomotor_stop_moving(id, rules, frame_effects)
             }
             EntityCategory::Structure => {
                 Err("Foot +0x500 receiver for this class is not represented".into())
@@ -734,7 +732,20 @@ impl Simulation {
         if self.path_grid.is_none() {
             return Err("Find_Path core requires PathGrid; no native failure inferred".into());
         }
-        self.foot_mark_remove(id, rules, registry, frame_effects);
+        foot_mark_remove(
+            self.playfield_bounds(),
+            &mut self.substrate,
+            &self.interner,
+            &mut self.lifecycle_test_events,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            &mut self.overlay_grid,
+            id,
+            rules,
+            registry,
+        );
         // 4D3E17..4D3E2C: target redirection and Mark0 may have changed Path[0].
         if !request.retain_head {
             self.substrate.clear_path_head(id);
@@ -857,7 +868,7 @@ impl Simulation {
                 .install_directions(directions, request.retain_head);
         }
         //4D3EAC restores Mark1 before the timer and follower continuation.
-        self.foot_mark_put(id, rules, registry, frame_effects);
+        self.foot_mark_put(id, rules, registry);
         if let Err(super::movement_path::MovePathFailure::Search(
             crate::sim::pathfinding::zone_search::PathSearchFailure::CellEntryUnavailable(cause),
         )) = &searched

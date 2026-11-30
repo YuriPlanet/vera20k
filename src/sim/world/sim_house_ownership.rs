@@ -46,6 +46,7 @@ use crate::sim::world::house_base::join_house_base_lists;
 use crate::sim::world::house_defeat::local_player_defeated;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::lifecycle::trace_lifecycle_for_test;
+use crate::sim::world::lifecycle::unmark_entity_remove;
 use crate::sim::world::planning::planning_change_owner;
 use crate::sim::world::shroud_refresh::release_object_sight_with_context;
 use crate::sim::world::shroud_refresh::update_object_sight_with_context;
@@ -1083,7 +1084,21 @@ impl Simulation {
         //old House and can dirty its radar as well as its power.
         let mut mark_context = UninitContext::new(rules).with_effects(effects);
         if on_map {
-            self.unmark_entity_remove(stable_id, mark_context.reborrow());
+            unmark_entity_remove(
+                self.playfield_bounds(),
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &mut self.lifecycle_test_events,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &mut self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                self.bridge_state.as_ref(),
+                &mut self.overlay_grid,
+                stable_id,
+                mark_context.reborrow(),
+            );
         }
         // `TechnoClass::ChangeOwner` runs the live-detach targeting sweep next,
         // before the house swap: everything shooting at this object is released

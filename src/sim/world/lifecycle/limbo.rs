@@ -23,6 +23,7 @@ use crate::sim::world::house_base::recalculate_house_base_geometry;
 use crate::sim::world::lifecycle::logic_objects::unregister_logic_object;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::lifecycle::placement::clear_building_base_reservation_and_repair;
+use crate::sim::world::lifecycle::placement::unmark_entity_remove;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::lifecycle::reveal::trace_lifecycle_for_test;
 use crate::sim::world::object_sound::object_sound_conceal;
@@ -217,16 +218,29 @@ impl Simulation {
         // turn kamikaze on the wing's target (`0x006B7100`).
         self.notify_pointer_expired(stable_id, context.reborrow());
 
-        let unmarked = self.unmark_entity_remove(stable_id, context.reborrow())
-            || self
-                .substrate
-                .voxel_anims
-                .get_mut(stable_id)
-                .is_some_and(|piece| {
-                    // Voxel OccupyList74AB40 is null. Generic Mark(UP) still
-                    // clears Object+74 before Display and sound concealment.
-                    piece.lifecycle_mut().admit_mark_up()
-                });
+        let unmarked = unmark_entity_remove(
+            self.playfield_bounds(),
+            &mut self.substrate,
+            &self.interner,
+            &self.session,
+            &mut self.lifecycle_test_events,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &mut self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            self.bridge_state.as_ref(),
+            &mut self.overlay_grid,
+            stable_id,
+            context.reborrow(),
+        ) || self
+            .substrate
+            .voxel_anims
+            .get_mut(stable_id)
+            .is_some_and(|piece| {
+                // Voxel OccupyList74AB40 is null. Generic Mark(UP) still
+                // clears Object+74 before Display and sound concealment.
+                piece.lifecycle_mut().admit_mark_up()
+            });
         if unmarked {
             #[cfg(any(test, feature = "test-support"))]
             trace_lifecycle_for_test(
@@ -569,8 +583,7 @@ impl Simulation {
                 .is_some_and(|entity| {
                     entity.category() != EntityCategory::Structure && !entity.lifecycle.in_limbo
                 })
-            && let Err(cause) =
-                self.foot_stop_driver(stable_id, rules, context.registry(), context.effects())
+            && let Err(cause) = self.foot_stop_driver(stable_id, rules, context.effects())
         {
             log::debug!("Foot {stable_id} Limbo Stop_Driver: {cause}");
         }

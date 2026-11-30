@@ -544,7 +544,7 @@ impl Simulation {
                 if let Some(link) = self.substrate.temporal_link_mut(attacker) {
                     link.warp_remaining = warp;
                 }
-                self.temporal_warp_start_notice(target, rules, registry, effects);
+                self.temporal_warp_start_notice(target, rules, effects);
             }
             Some(head) => {
                 // 0x0071B0D1..0x0071B0E4: insert right after the head.
@@ -620,7 +620,6 @@ impl Simulation {
         &mut self,
         target: u64,
         rules: &RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
         let Some(entity) = self.substrate.entities.get(target) else {
@@ -663,7 +662,7 @@ impl Simulation {
             },
         };
         if notify_house {
-            self.notify_house_under_attack(event, rules, registry, effects);
+            self.notify_house_under_attack(event, rules, effects);
             return;
         }
         // Temporal71B04C/71B05F's harvester branch calls radar/EVA directly, with

@@ -297,13 +297,7 @@ fn walk_boundary_relinks_current_xyz_and_leaves_the_raw_bit_on_the_head() {
         y: 15 * 256 + 64,
         z: 0,
     };
-    sim.run_walk_boundary(
-        id,
-        crossing,
-        &rules,
-        Some(&registry),
-        &mut crate::sim::world::FrameEffects::default(),
-    );
+    sim.run_walk_boundary(id, crossing, &rules, Some(&registry));
     let e = sim.substrate.entities.get(id).unwrap();
     assert_eq!(ground_pose::position_world_coord(&e.position), crossing);
     assert!(e.lifecycle.cell_marked() && e.foot_occupation_enabled());
@@ -491,13 +485,7 @@ pub(in crate::sim::world) fn ready_engineer(
         .as_mut()
         .unwrap()
         .set_walk_destination(Some(head));
-    sim.run_walk_boundary(
-        id,
-        head,
-        rules,
-        Some(registry),
-        &mut crate::sim::world::FrameEffects::default(),
-    );
+    sim.run_walk_boundary(id, head, rules, Some(registry));
     sim.substrate
         .entities
         .get_mut(id)
@@ -1695,7 +1683,7 @@ fn failed_jumpjet_stop_stock_fatal_receiver_precedes_cache_retirement() {
         "original alias/copied fatal core controls"
     );
     for row in [&rows[0], &rows[2], &rows[3], &rows[4]] {
-        let (mut sim, mut rules, registry) = fixture();
+        let (mut sim, mut rules, _) = fixture();
         rules.bridge_warheads.c4_name = "Super".into();
         let id = sim
             .spawn_object("JUMPJET", "Americans", 19, 15, 0, &rules)
@@ -1727,7 +1715,6 @@ fn failed_jumpjet_stop_stock_fatal_receiver_precedes_cache_retirement() {
         assert!(sim.jumpjet_stop_moving(
             id,
             &rules,
-            Some(&registry),
             &mut crate::sim::world::FrameEffects::default()
         ));
         let e = sim.substrate.entities.get(id).unwrap();

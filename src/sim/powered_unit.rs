@@ -355,7 +355,7 @@ impl Simulation {
             id,
         );
         if foot {
-            self.locomotor_power_off(id, rules, Some(rules.overlay_registry()), effects);
+            self.locomotor_power_off(id, rules, effects);
         }
         let quiet = ares_activation_sound_mutex(self.object_placement_scope_depth(), rules);
         Self::latch_deactivated(
@@ -492,7 +492,6 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
         let Some(entity) = self.substrate.entities.get(id) else {
@@ -509,7 +508,7 @@ impl Simulation {
         if let Err(cause) = self.assign_destination_represented(id, None, rules, effects) {
             log::warn!("Deactivated unit {id} destination: {cause}");
         }
-        if let Err(cause) = self.foot_stop_driver(id, rules, registry, effects) {
+        if let Err(cause) = self.foot_stop_driver(id, rules, effects) {
             log::warn!("Deactivated unit {id} driver: {cause}");
         }
     }

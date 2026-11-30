@@ -3973,7 +3973,7 @@ fn train_stop_reaches_the_linked_car_only_with_a_committed_head() {
         loco.store_track_head(TrackFamily::Drive, Some(car_head));
         loco.store_track_destination(TrackFamily::Drive, Some(dest));
         sim.substrate.entities.insert(car);
-        sim.locomotor_stop_moving(1, &retail.rules, None, &mut FrameEffects::default())
+        sim.locomotor_stop_moving(1, &retail.rules, &mut FrameEffects::default())
             .unwrap();
         let loco = sim
             .substrate

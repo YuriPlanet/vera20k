@@ -93,6 +93,9 @@ pub(crate) fn receive_radio(
     rules: &RuleSet,
     effects: &mut FrameEffects<'_>,
 ) -> RadioResponse {
+    if msg == RadioMessage::AnimStop {
+        return anim_stop_receive(&sim.substrate, &sim.interner, target_sid, sender_sid, rules);
+    }
     let Some(category) = sim.substrate.entities.get(target_sid).map(|t| t.category()) else {
         return RadioResponse::None;
     };
@@ -112,7 +115,36 @@ pub(crate) fn receive_radio(
     }
 }
 
-/// `BuildingClass::Receive_Radio @ 0x0043C2D0`.
+/// AnimStop (0x0D) through the receiver's class chain, its one port: it
+/// changes nothing. A Building that is a WeaponsFactory answers ROGER before
+/// Object Mark (`0x0043CE24..0x0043CE44`); an Aircraft on a mission that
+/// refuses every message answers 0 ([`aircraft_refuses_radio`]); every other
+/// receiver reaches the shared Object Mark refresh ([`radio_anim_stop`]). A
+/// receiver no longer stored answers 0.
+pub(crate) fn anim_stop_receive(
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    target: u64,
+    sender: Option<u64>,
+    rules: &RuleSet,
+) -> RadioResponse {
+    let Some(entity) = substrate.entities.get(target) else {
+        return RadioResponse::None;
+    };
+    match entity.category() {
+        EntityCategory::Structure
+            if entity_object_type(interner, entity, rules)
+                .is_some_and(|object| object.weapons_factory) =>
+        {
+            RadioResponse::Roger
+        }
+        EntityCategory::Aircraft if aircraft_refuses_radio(entity) => RadioResponse::None,
+        _ => radio_anim_stop(substrate, target, sender),
+    }
+}
+
+/// `BuildingClass::Receive_Radio @ 0x0043C2D0`. AnimStop has its own port
+/// ([`anim_stop_receive`]).
 fn building_receive(
     sim: &mut Simulation,
     building: u64,
@@ -275,21 +307,6 @@ fn building_receive(
                 RadioResponse::Queued //43CE18 returns literal0x17.
             } else {
                 RadioResponse::Roger
-            }
-        }
-        RadioMessage::AnimStop => {
-            //43CE24..CE44: a WeaponsFactory answers1 before Object Mark2.
-            //Other classes reach the existing shared refresh dispatcher.
-            if sim
-                .substrate
-                .entities
-                .get(building)
-                .and_then(|entity| entity_object_type(&sim.interner, entity, rules))
-                .is_some_and(|object| object.weapons_factory)
-            {
-                RadioResponse::Roger
-            } else {
-                techno_receive(sim, building, sender, msg, payload, rules, effects)
             }
         }
         _ => techno_receive(sim, building, sender, msg, payload, rules, effects),
@@ -2730,32 +2747,6 @@ fn radio_receive(
     let _ = lifecycle_test_events;
     match msg {
         RadioMessage::Hello => radio_hello(interner, alliances, &mut *substrate, receiver, sender),
-        RadioMessage::AnimStop => {
-            #[cfg(any(test, feature = "test-support"))]
-            let sender_state = sender
-                .and_then(|id| substrate.entities.get(id))
-                .map(|entity| {
-                    (
-                        entity.lifecycle.cell_marked(),
-                        substrate.occupancy.contains_entity(
-                            entity.position.rx(),
-                            entity.position.ry(),
-                            entity.stable_id(),
-                        ),
-                    )
-                });
-            let accepted = Simulation::mark_entity_refresh(&*substrate, receiver);
-            #[cfg(any(test, feature = "test-support"))]
-            super::record_test_event(super::RadioTestEvent::ObjectMarkRefresh {
-                receiver_sid: receiver,
-                sender_sid: sender,
-                sender_cell_marked: sender_state.map(|state| state.0),
-                sender_cell_listed: sender_state.map(|state| state.1),
-                accepted,
-            });
-            let _ = accepted;
-            RadioResponse::Roger
-        }
         // 0x0065A854..0x0065A8AA: null the first slot holding the sender.
         RadioMessage::Break => {
             let Some(from) = sender else {
@@ -2784,6 +2775,42 @@ fn radio_receive(
         }
         _ => RadioResponse::None,
     }
+}
+
+/// AnimStop at the shared Object Mark refresh
+/// ([`Simulation::mark_entity_refresh`]), which answers ROGER whatever the
+/// refresh says.
+fn radio_anim_stop(
+    substrate: &ObjectSubstrate,
+    receiver: u64,
+    sender: Option<u64>,
+) -> RadioResponse {
+    #[cfg(any(test, feature = "test-support"))]
+    let sender_state = sender
+        .and_then(|id| substrate.entities.get(id))
+        .map(|entity| {
+            (
+                entity.lifecycle.cell_marked(),
+                substrate.occupancy.contains_entity(
+                    entity.position.rx(),
+                    entity.position.ry(),
+                    entity.stable_id(),
+                ),
+            )
+        });
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _ = sender;
+    let accepted = Simulation::mark_entity_refresh(substrate, receiver);
+    #[cfg(any(test, feature = "test-support"))]
+    super::record_test_event(super::RadioTestEvent::ObjectMarkRefresh {
+        receiver_sid: receiver,
+        sender_sid: sender,
+        sender_cell_marked: sender_state.map(|state| state.0),
+        sender_cell_listed: sender_state.map(|state| state.1),
+        accepted,
+    });
+    let _ = accepted;
+    RadioResponse::Roger
 }
 
 /// HELLO admission, `0x0065A8AD..0x0065A966`: a dead receiver answers 0; each

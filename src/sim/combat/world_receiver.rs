@@ -2002,7 +2002,7 @@ fn commit_entity(
             && fatal_category == EntityCategory::Structure
             && event.warhead_ref == world.interner.intern(&rules.bridge_warheads.c4_name)
         {
-            world.building_c4_alarm(target_id, rules, overlay_registry, run.effects());
+            world.building_c4_alarm(target_id, rules, run.effects());
         }
         if entered_techno_death {
             // 0x00737D97: the dying unit's own bunker link (`+0x2E4`) names a
@@ -2371,7 +2371,6 @@ fn commit_entity(
                 receive_state,
                 warhead_is_malicious(rules, &world.interner, event),
                 rules,
-                overlay_registry,
                 run.effects(),
             );
         }

@@ -15,7 +15,7 @@ use crate::sim::anim_class::AnimStore;
 use crate::sim::entity_store::EntityStore;
 
 /// What a new discovery leaves for the world when its caller is the sight
-/// walk's cell notification or a Foot's cell entry
+/// walk's cell notification, a Foot's cell entry or a Foot's Place_Down
 /// ([`super::lifecycle::leave_techno_discovery`]); a caller holding the
 /// whole world runs it at once ([`Simulation::discover_techno`]). gamemd
 /// runs both inside DiscoveredBy (`TechnoClass 0x006F4960`, Building

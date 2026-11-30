@@ -6,6 +6,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::NavTargetRef;
 use crate::sim::intern::StringInterner;
+use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::display_registry::entity_display_layer;
 use crate::sim::world::fly_landing::foot_land_zone_clear;
@@ -148,7 +149,20 @@ impl Simulation {
             id,
             rules,
         );
-        self.foot_mark_remove(id, rules, registry, effects);
+        foot_mark_remove(
+            self.playfield_bounds(),
+            &mut self.substrate,
+            &self.interner,
+            &mut self.lifecycle_test_events,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            &mut self.overlay_grid,
+            id,
+            rules,
+            registry,
+        );
         self.substrate.display.remove(id);
         if self
             .substrate
@@ -225,13 +239,26 @@ impl Simulation {
                         .reject_landing_cell();
                     entity.on_bridge.store(false);
                 }
-                self.foot_mark_remove(id, rules, registry, effects);
+                foot_mark_remove(
+                    self.playfield_bounds(),
+                    &mut self.substrate,
+                    &self.interner,
+                    &mut self.lifecycle_test_events,
+                    &mut self.zone_grid,
+                    &mut self.path_grid,
+                    &self.structure_navigation_cells,
+                    &mut self.resolved_terrain,
+                    &mut self.overlay_grid,
+                    id,
+                    rules,
+                    registry,
+                );
                 let height = crate::sim::movement::air_movement::current_fly_height(
                     self.substrate.entities.get(id).unwrap(),
                     self.resolved_terrain.as_ref(),
                 );
                 self.set_object_height(id, height.wrapping_add(10), rules, effects);
-                self.foot_mark_put(id, rules, registry, effects);
+                self.foot_mark_put(id, rules, registry);
             } else {
                 self.finish_fly_layer_transition(id, after, rules, effects);
             }
@@ -254,7 +281,7 @@ impl Simulation {
             .get(id)
             .is_some_and(|e| !e.lifecycle.in_limbo)
         {
-            self.foot_mark_put(id, rules, registry, effects);
+            self.foot_mark_put(id, rules, registry);
         }
         true
     }

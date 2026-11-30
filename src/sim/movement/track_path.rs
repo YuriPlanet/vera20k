@@ -61,6 +61,7 @@ use crate::sim::movement::foot_path::foot_path_zone_precheck;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::locomotor_owner::try_end_piggyback;
 use crate::sim::movement::track_fresh::track_stop_band;
+use crate::sim::movement::tunnel_process::tunnel_move_to;
 use crate::sim::movement::tunnel_process::unit_tunnel_arm;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
@@ -874,11 +875,9 @@ impl Simulation {
                 self.set_unit_null_destination(id, rules, registry, frame_effects);
             }
             EntityCategory::Infantry => {
-                self.set_infantry_null_destination(id, rules, registry, frame_effects);
+                self.set_infantry_null_destination(id, rules, frame_effects);
             }
-            EntityCategory::Aircraft => {
-                self.foot_null_destination(id, rules, registry, frame_effects)
-            }
+            EntityCategory::Aircraft => self.foot_null_destination(id, rules, frame_effects),
             EntityCategory::Structure => {
                 Self::set_building_destination(&self.interner, &mut self.substrate, id, None, rules)
             }
@@ -930,7 +929,8 @@ impl Simulation {
     ///   Teleport ([`teleport_move_to`]), Jumpjet
     ///   ([`Self::jumpjet_move_to`]), Hover ([`hover_move_to`]), Walk
     ///   ([`set_walk_destination_coord`]) or Tunnel
-    ///   ([`Self::tunnel_move_to`]) — unless Foot+0x6AC skips it once.
+    ///   ([`crate::sim::movement::tunnel_process::tunnel_move_to`]) — unless
+    ///   Foot+0x6AC skips it once.
     /// - The `MovementZone=Subterannean` arm (`0x00742097..0x007422D7`,
     ///   Type+D2C read71608A) uses the shared burrowing planner7447B0 and
     ///   existing NavQueue before the ordinary Foot setter.
@@ -1401,13 +1401,7 @@ impl Simulation {
         }
         let Some(requested) = destination else {
             if teleporter {
-                let _ = self.unit_teleporter_arm(
-                    id,
-                    None,
-                    rules,
-                    Some(rules.overlay_registry()),
-                    frame_effects,
-                );
+                let _ = self.unit_teleporter_arm(id, None, rules, frame_effects);
             }
             if !dock_fast_return
                 && self.unit_factory_exit_arm(
@@ -1429,7 +1423,7 @@ impl Simulation {
                 id,
                 rules,
             );
-            self.foot_null_destination(id, rules, Some(rules.overlay_registry()), frame_effects);
+            self.foot_null_destination(id, rules, frame_effects);
             return true;
         };
         // 7424B1..7424F0 casts the requested receiver to CellClass. A Foot
@@ -1438,14 +1432,8 @@ impl Simulation {
             NavTargetRef::Cell { rx, ry } => Some((rx, ry)),
             _ => None,
         };
-        let skip_move_to = teleporter
-            && self.unit_teleporter_arm(
-                id,
-                requested_cell,
-                rules,
-                Some(rules.overlay_registry()),
-                frame_effects,
-            );
+        let skip_move_to =
+            teleporter && self.unit_teleporter_arm(id, requested_cell, rules, frame_effects);
         unit_tunnel_arm(
             self.playfield_bounds(),
             self.playfield_size_height(),
@@ -1495,12 +1483,7 @@ impl Simulation {
                             id,
                             rules,
                         );
-                        self.foot_null_destination(
-                            id,
-                            rules,
-                            Some(rules.overlay_registry()),
-                            frame_effects,
-                        );
+                        self.foot_null_destination(id, rules, frame_effects);
                         return true;
                     }
                 }
@@ -1592,12 +1575,21 @@ impl Simulation {
                 Some(LocomotorKind::Tunnel) => {
                     super::navcom::publish_nav_com(actor, requested);
                     let coord = coord.expect("accepted Move_To captures target +4C");
-                    self.tunnel_move_to(
+                    tunnel_move_to(
+                        self.playfield_bounds(),
+                        &mut self.substrate,
+                        &self.interner,
+                        &mut self.lifecycle_test_events,
+                        &mut self.zone_grid,
+                        &mut self.path_grid,
+                        &self.structure_navigation_cells,
+                        &mut self.resolved_terrain,
+                        &mut self.overlay_grid,
+                        self.session.binary_frame(),
                         id,
                         coord,
                         rules,
                         Some(rules.overlay_registry()),
-                        frame_effects,
                     );
                     true
                 }
@@ -1869,7 +1861,6 @@ impl Simulation {
         id: u64,
         cell: Option<(u16, u16)>,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
         let Some(actor) = self.substrate.entities.get(id) else {
@@ -1925,7 +1916,7 @@ impl Simulation {
             ) {
                 return false;
             }
-            if let Err(cause) = self.locomotor_stop_moving(id, rules, registry, frame_effects) {
+            if let Err(cause) = self.locomotor_stop_moving(id, rules, frame_effects) {
                 log::warn!("Teleporter {id} could not stop: {cause}");
             }
             let Some(actor) = self.substrate.entities.get_mut(id) else {
@@ -2018,7 +2009,7 @@ impl Simulation {
             }
         }
         if teleporter {
-            let _ = self.unit_teleporter_arm(id, None, rules, registry, frame_effects);
+            let _ = self.unit_teleporter_arm(id, None, rules, frame_effects);
         }
         let Some(actor) = self.substrate.entities.get_mut(id) else {
             return false;
@@ -2039,7 +2030,7 @@ impl Simulation {
             id,
             rules,
         );
-        self.foot_null_destination(id, rules, registry, frame_effects);
+        self.foot_null_destination(id, rules, frame_effects);
         true
     }
 

@@ -346,13 +346,8 @@ fn near_native_rows_stop_through_the_continuation_null_setter() {
         sim.session.set_binary_frame_for_test(101);
         // 0x4D4044 Unit +0x500 = 0x4D55C0 (locomotor Stop), then the
         // 0x4D404A tail, which returns for a Chebyshev-1 target.
-        sim.foot_stop_driver(
-            id,
-            &rules,
-            Some(&registry),
-            &mut crate::sim::world::FrameEffects::default(),
-        )
-        .unwrap();
+        sim.foot_stop_driver(id, &rules, &mut crate::sim::world::FrameEffects::default())
+            .unwrap();
         sim.finish_find_path_failure(
             id,
             DriveCoord::cell(11, 10, 0),
@@ -674,7 +669,7 @@ fn assert_stopped_for_enter(sim: &Simulation, miner: u64) {
 #[test]
 fn a_teleporter_its_redirect_stops_takes_its_last_step_without_a_destination() {
     use crate::sim::movement::track_process::TrackFamily;
-    let (mut sim, rules, registry, miner) = teleporter_bound_for_its_refinery((14, 10));
+    let (mut sim, rules, _, miner) = teleporter_bound_for_its_refinery((14, 10));
 
     assert_eq!(process_drive(&mut sim, miner, &rules), Ok(false));
 
@@ -700,7 +695,7 @@ fn a_teleporter_its_redirect_stops_takes_its_last_step_without_a_destination() {
 #[test]
 fn a_teleporter_its_redirect_stops_waits_behind_a_moving_tank_without_a_destination() {
     use crate::sim::movement::track_process::TrackFamily;
-    let (mut sim, rules, registry, miner) = teleporter_behind_a_moving_tank();
+    let (mut sim, rules, _, miner) = teleporter_behind_a_moving_tank();
 
     assert_eq!(process_drive(&mut sim, miner, &rules), Ok(false));
 
@@ -731,7 +726,7 @@ fn a_teleporter_its_redirect_stops_waits_behind_a_moving_tank_without_a_destinat
 /// set, so the redirect's NavCom stays for the queued Enter.
 #[test]
 fn batched_the_teleporter_ladder_waits_and_keeps_the_redirect_navcom() {
-    let (mut sim, rules, registry, miner) = teleporter_behind_a_moving_tank();
+    let (mut sim, rules, _, miner) = teleporter_behind_a_moving_tank();
     batch_path_searches(&mut sim.path_batch);
 
     for frame in 100..103 {

@@ -784,7 +784,6 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &crate::rules::ruleset::RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
         if self.object_placement_scope_active() {
@@ -822,7 +821,7 @@ impl Simulation {
                 true
             }
             Some(StopOutcome::SearchFailed) => {
-                self.jumpjet_failed_stop(id, rules, registry, frame_effects);
+                self.jumpjet_failed_stop(id, rules, frame_effects);
                 true
             }
         }
@@ -836,7 +835,6 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &crate::rules::ruleset::RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) {
         let Some(health) = self.substrate.entities.get(id).map(|e| e.health.current()) else {
@@ -845,7 +843,7 @@ impl Simulation {
         if health <= 0 {
             return;
         }
-        self.receive_own_health_c4(id, rules, registry, frame_effects);
+        self.receive_own_health_c4(id, rules, Some(rules.overlay_registry()), frame_effects);
         // Read the retained live owner only AFTER synchronous damage/lifecycle.
         if let Some(state) = self
             .substrate

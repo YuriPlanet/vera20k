@@ -51,6 +51,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::intern::{InternKey, InternedId};
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::authority::mission_ready_to_commence;
+use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
@@ -3129,7 +3130,20 @@ impl Simulation {
         // type's CanPlaceAt tests the origin for no house, and the unit is put
         // back (`0x0073953B..0x00739565` / `0x0073959C..0x007395B4`) before
         // either outcome acts.
-        self.foot_mark_remove(stable_id, rules, registry, frame_effects);
+        foot_mark_remove(
+            self.playfield_bounds(),
+            &mut self.substrate,
+            &self.interner,
+            &mut self.lifecycle_test_events,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            &mut self.overlay_grid,
+            stable_id,
+            rules,
+            registry,
+        );
         self.locomotor_mark_all_occupation_bits(stable_id, false, rules.ares_form());
         let yard = rules.object(&yard_type);
         let placeable = yard.is_some_and(|yard| {
@@ -3174,7 +3188,7 @@ impl Simulation {
             );
         }
         self.locomotor_mark_all_occupation_bits(stable_id, true, rules.ares_form());
-        self.foot_mark_put(stable_id, rules, registry, frame_effects);
+        self.foot_mark_put(stable_id, rules, registry);
         if !placeable {
             log::info!("MCV deploy blocked at origin {origin:?}");
             // `0x007394E0..0x0073950A`: EVA CannotDeployHere only for the
@@ -3323,7 +3337,20 @@ impl Simulation {
         // recalculation and raw head occupation; this applies equally to a
         // Slave Miner's DeploysInto transaction. Original Steam739660..739711
         // and failure739A6E..739AA7 are retained in mcv-placement-causality.
-        self.foot_mark_remove(stable_id, rules, registry, frame_effects);
+        foot_mark_remove(
+            self.playfield_bounds(),
+            &mut self.substrate,
+            &self.interner,
+            &mut self.lifecycle_test_events,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            &mut self.overlay_grid,
+            stable_id,
+            rules,
+            registry,
+        );
         self.locomotor_mark_all_occupation_bits(stable_id, false, rules.ares_form());
         let Some(mut destination) = construct_runtime_techno(
             &mut self.substrate,
@@ -3345,7 +3372,7 @@ impl Simulation {
         .expect("fresh Techno constructor initialization cannot fail") else {
             //739A77..739AA7 restores locomotor head bits before Mark(DOWN).
             self.locomotor_mark_all_occupation_bits(stable_id, true, rules.ares_form());
-            self.foot_mark_put(stable_id, rules, registry, frame_effects);
+            self.foot_mark_put(stable_id, rules, registry);
             if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
                 entity.seldom.mcv_deploy_pending.clear();
             }
@@ -3395,7 +3422,7 @@ impl Simulation {
             // Building; only then739A94/+124(1) restore the original Unit.
             self.discard_constructed_limbo(new_sid, rules, frame_effects);
             self.locomotor_mark_all_occupation_bits(stable_id, true, rules.ares_form());
-            self.foot_mark_put(stable_id, rules, registry, frame_effects);
+            self.foot_mark_put(stable_id, rules, registry);
             //739AA7 clears+68C only after both original restoration calls.
             if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
                 entity.seldom.mcv_deploy_pending.clear();

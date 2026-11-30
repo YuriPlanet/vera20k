@@ -27,6 +27,7 @@ use crate::sim::components::DriveCoord;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::movement::air_movement::AirMovementTickStats;
+use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::foot_mark::foot_pick_up;
 use crate::sim::movement::ground_pose::{
     foot_set_location, ground_surface_z_at, position_world_xy,
@@ -250,7 +251,6 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             z,
             self.rules,
             Some(self.rules.overlay_registry()),
-            &mut self.frame_effects,
         );
     }
     fn height_above_ground(&self) -> i32 {
@@ -552,10 +552,9 @@ impl JumpjetFlightHost for CruiseHost<'_> {
     fn stop_moving(&mut self, runtime: &mut JumpjetRuntime) -> i32 {
         let id = self.stable_id;
         let rules = self.rules;
-        let registry = Some(self.rules.overlay_registry());
         let frame_effects = &mut self.frame_effects;
         with_owner_call(runtime, self.sim, id, |sim| {
-            sim.jumpjet_stop_moving(id, rules, registry, frame_effects);
+            sim.jumpjet_stop_moving(id, rules, frame_effects);
         });
         runtime.phase()
     }
@@ -754,14 +753,21 @@ impl JumpjetFlightHost for CruiseHost<'_> {
                 self.stable_id,
                 self.rules,
                 Some(self.rules.overlay_registry()),
-                &mut self.frame_effects,
             );
         } else {
-            self.sim.foot_mark_remove(
+            foot_mark_remove(
+                self.sim.playfield_bounds(),
+                &mut self.sim.substrate,
+                &self.sim.interner,
+                &mut self.sim.lifecycle_test_events,
+                &mut self.sim.zone_grid,
+                &mut self.sim.path_grid,
+                &self.sim.structure_navigation_cells,
+                &mut self.sim.resolved_terrain,
+                &mut self.sim.overlay_grid,
                 self.stable_id,
                 self.rules,
                 Some(self.rules.overlay_registry()),
-                &mut self.frame_effects,
             );
         }
     }
@@ -870,12 +876,12 @@ fn jumpjet_locomotor(entity: &crate::sim::game_entity::GameEntity) -> bool {
 }
 
 /// Process's discovery probe (`0x0054B112..0x0054B166`): the player
-/// (`0x00A83D4C`) discovers (vt+0x198, [`Self::discover_techno`]) another
+/// (`0x00A83D4C`) discovers (vt+0x198, [`Simulation::discover_techno`]) another
 /// house's object it has not discovered (`+0x41B`) whose Location is not
 /// shrouded on its map (`MapClass::IsShrouded @ 0x00586360`). So an enemy
 /// jumpjet flying into ground the player has mapped is discovered there;
 /// a Jumpjet's PerCell runs only at touchdown. Outside a campaign a Cell
-/// put (`0x0047E953..0x0047E9DC`, [`Self::discover_by_player`]) has
+/// put (`0x0047E953..0x0047E9DC`, [`super::lifecycle::leave_foot_player_discovery`]) has
 /// already discovered every object it puts down, so the probe only acts
 /// in a campaign. Answers the player when the probe discovers.
 fn jumpjet_discovery_due(

@@ -569,12 +569,7 @@ fn execute(
                 .unwrap();
         }
         "stop_moving" => sim
-            .locomotor_stop_moving(
-                id,
-                rules,
-                registry,
-                &mut crate::sim::world::FrameEffects::default(),
-            )
+            .locomotor_stop_moving(id, rules, &mut crate::sim::world::FrameEffects::default())
             .unwrap(),
         "queue_mission" => {
             sim.mission_queue_exact(

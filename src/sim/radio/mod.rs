@@ -181,17 +181,11 @@ pub fn transmit(
     rules: &RuleSet,
     effects: &mut FrameEffects<'_>,
 ) -> RadioResponse {
+    if msg == RadioMessage::AnimStop {
+        return transmit_anim_stop(&sim.substrate, &sim.interner, sender_sid, target_sid, rules);
+    }
     #[cfg(any(test, feature = "test-support"))]
-    let log_index = TRANSMIT_LOG.with(|log| {
-        let mut log = log.borrow_mut();
-        log.push(TransmitRecord {
-            sender_sid,
-            msg: msg.code(),
-            target_sid,
-            reply: None,
-        });
-        log.len() - 1
-    });
+    let log_index = log_transmit(sender_sid, msg, target_sid);
     let filtered = as_techno(&sim.substrate.entities, sender_sid);
     let reply = match msg {
         RadioMessage::Hello => {
@@ -203,12 +197,71 @@ pub fn transmit(
         _ => receive_radio(sim, target_sid, filtered, msg, payload, rules, effects),
     };
     #[cfg(any(test, feature = "test-support"))]
+    log_transmit_reply(log_index, reply);
+    reply
+}
+
+/// Record a transmit in the test log; answers its index for the reply.
+#[cfg(any(test, feature = "test-support"))]
+fn log_transmit(sender_sid: u64, msg: RadioMessage, target_sid: u64) -> usize {
+    TRANSMIT_LOG.with(|log| {
+        let mut log = log.borrow_mut();
+        log.push(TransmitRecord {
+            sender_sid,
+            msg: msg.code(),
+            target_sid,
+            reply: None,
+        });
+        log.len() - 1
+    })
+}
+
+/// Record the reply of the transmit at `log_index` in the test log.
+#[cfg(any(test, feature = "test-support"))]
+fn log_transmit_reply(log_index: usize, reply: RadioResponse) {
     TRANSMIT_LOG.with(|log| {
         if let Some(record) = log.borrow_mut().get_mut(log_index) {
             record.reply = Some(reply.code());
         }
     });
+}
+
+/// [`transmit`] of AnimStop (0x0D): no sender bookkeeping, and its one
+/// receiver arm ([`receive::anim_stop_receive`]) changes nothing, so it
+/// needs no more than the objects and their types.
+fn transmit_anim_stop(
+    substrate: &crate::sim::world::ObjectSubstrate,
+    interner: &crate::sim::intern::StringInterner,
+    sender_sid: u64,
+    target_sid: u64,
+    rules: &RuleSet,
+) -> RadioResponse {
+    #[cfg(any(test, feature = "test-support"))]
+    let log_index = log_transmit(sender_sid, RadioMessage::AnimStop, target_sid);
+    let reply = receive::anim_stop_receive(
+        substrate,
+        interner,
+        target_sid,
+        as_techno(&substrate.entities, sender_sid),
+        rules,
+    );
+    #[cfg(any(test, feature = "test-support"))]
+    log_transmit_reply(log_index, reply);
     reply
+}
+
+/// [`transmit_to_contact`] of AnimStop (0x0D), for a sender that does not
+/// hold the whole world.
+pub(crate) fn transmit_anim_stop_to_contact(
+    substrate: &crate::sim::world::ObjectSubstrate,
+    interner: &crate::sim::intern::StringInterner,
+    sender_sid: u64,
+    rules: &RuleSet,
+) -> RadioResponse {
+    let Some(target_sid) = first_contact(&substrate.entities, sender_sid) else {
+        return RadioResponse::None;
+    };
+    transmit_anim_stop(substrate, interner, sender_sid, target_sid, rules)
 }
 
 /// `RadioClass @ 0x0065ACB0` (vtable +0x274): transmit to `Contacts[0]`, or
@@ -220,12 +273,7 @@ pub(crate) fn transmit_to_contact(
     rules: &RuleSet,
     effects: &mut FrameEffects<'_>,
 ) -> RadioResponse {
-    let Some(target_sid) = sim
-        .substrate
-        .entities
-        .get(sender_sid)
-        .and_then(|sender| sender.seldom.radio_contacts.slot(0))
-    else {
+    let Some(target_sid) = first_contact(&sim.substrate.entities, sender_sid) else {
         return RadioResponse::None;
     };
     transmit(
@@ -237,6 +285,13 @@ pub(crate) fn transmit_to_contact(
         rules,
         effects,
     )
+}
+
+/// `Contacts[0]`, the receiver of [`transmit_to_contact`] (`0x0065ACB0`).
+fn first_contact(entities: &EntityStore, sender_sid: u64) -> Option<u64> {
+    entities
+        .get(sender_sid)
+        .and_then(|sender| sender.seldom.radio_contacts.slot(0))
 }
 
 ///As_Techno40DD70, shared by radio sender filtering and UnitPerCell's

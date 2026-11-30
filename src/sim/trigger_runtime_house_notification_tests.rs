@@ -339,7 +339,6 @@ fn captured_house_event_uses_engineer_notification_and_keeps_the_original_raise_
         },
         &rules,
         Some(&registry),
-        &mut FrameEffects::default(),
     );
     assert!(!sim.houses[&houses[0]].building_capture_notified());
     sim.infantry_per_cell_building_entry(

@@ -29,6 +29,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
 use crate::sim::movement::bump_crush::{CrushTarget, object_is_crushable_by};
 use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
+use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::foot_path::estimate_zone_cost;
 use crate::sim::movement::ground_pose::object_distance_to;
 use crate::sim::occupancy::OccupancyGrid;
@@ -411,7 +412,7 @@ impl Simulation {
         if self.substrate.entities.get(id).is_some_and(|actor| {
             actor.attack_target.target().is_some() && actor.infantry_deploy_doing()
         }) {
-            self.approach_infantry_deploy_arm(id, rules, registry, frame_effects);
+            self.approach_infantry_deploy_arm(id, rules, frame_effects);
             return;
         }
         if !owns_foot_approach(
@@ -439,7 +440,7 @@ impl Simulation {
             .and_then(|actor| self.object_type(actor.type_ref(), rules))
             .is_some_and(|object| rules.infantry_auto_deploy_for(object))
         {
-            self.approach_infantry_deploy_arm(id, rules, registry, frame_effects);
+            self.approach_infantry_deploy_arm(id, rules, frame_effects);
         }
     }
 
@@ -497,7 +498,6 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) {
         let Some(actor) = self.substrate.entities.get(id) else {
@@ -573,7 +573,7 @@ impl Simulation {
             }
             return;
         }
-        if let Err(cause) = self.locomotor_stop_moving(id, rules, registry, frame_effects) {
+        if let Err(cause) = self.locomotor_stop_moving(id, rules, frame_effects) {
             log::debug!("infantry {id} Approach deploy stop: {cause}");
         }
         // 0x005224A1 writes the pending-deploy byte after Stop_Moving
@@ -1024,14 +1024,8 @@ impl Simulation {
                     continue;
                 }
                 let mut candidate = radial;
-                let mut admitted = self.approach_admits(
-                    id,
-                    candidate,
-                    close_range,
-                    rules,
-                    registry,
-                    frame_effects,
-                )?;
+                let mut admitted =
+                    self.approach_admits(id, candidate, close_range, rules, registry)?;
                 //4D642D..6437: an infantryman goes on to the next candidate
                 // without the neighbour walk.
                 if !admitted && category != EntityCategory::Infantry {
@@ -1064,7 +1058,6 @@ impl Simulation {
                             close_range,
                             rules,
                             registry,
-                            frame_effects,
                         )? {
                             admitted = true;
                             retained_candidate = candidate;
@@ -1450,10 +1443,22 @@ impl Simulation {
         close_range: bool,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
     ) -> Result<bool, String> {
         if close_range {
-            self.foot_mark_remove(id, rules, registry, frame_effects);
+            foot_mark_remove(
+                self.playfield_bounds(),
+                &mut self.substrate,
+                &self.interner,
+                &mut self.lifecycle_test_events,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                &mut self.overlay_grid,
+                id,
+                rules,
+                registry,
+            );
         }
         let cells = NativeCellQuery::canonical(
             self.resolved_terrain
@@ -1473,7 +1478,7 @@ impl Simulation {
             &cells,
         );
         if close_range {
-            self.foot_mark_put(id, rules, registry, frame_effects);
+            self.foot_mark_put(id, rules, registry);
         }
         clear
     }

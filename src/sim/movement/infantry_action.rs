@@ -490,8 +490,7 @@ impl Simulation {
         // re-enters Stop_Driver, whose own Do_Action finds the action it
         // just wrote. The Can_Enter_Cell it runs reads no overlay here.
         if actor.health.current() == 0
-            && let Err(cause) =
-                self.infantry_stop_driver(id, rules, Some(rules.overlay_registry()), effects)
+            && let Err(cause) = self.infantry_stop_driver(id, rules, effects)
         {
             log::debug!("infantry {id} Do_Action Stop_Driver: {cause}");
         }
@@ -904,7 +903,7 @@ impl Simulation {
         if let Some(z) = deck_z {
             // SetHeight at 0x00522B7D uses a relative lift. A fixed deck is
             // absolute and an ordinary crash may still have OnBridge clear.
-            self.set_object_z(id, z, rules, Some(rules.overlay_registry()), effects);
+            self.set_object_z(id, z, rules, Some(rules.overlay_registry()));
         } else {
             let height = if high_bridge {
                 crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS
