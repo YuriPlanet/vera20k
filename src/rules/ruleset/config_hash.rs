@@ -1041,6 +1041,53 @@ impl RuleSet {
             .hash(&mut hasher);
         self.general.ambient_change_step.hash(&mut hasher);
         self.general.prism_support.hash(&mut hasher);
+        if self.prism_forwarding_enabled() {
+            if !self.ares {
+                b"prism-forwarding-v1".hash(&mut hasher);
+            }
+            let mut support_weapons = Vec::new();
+            for object in self
+                .object_list
+                .iter()
+                .filter(|object| object.category == ObjectCategory::Building)
+            {
+                let prism = object.building_type_ext().prism_forwarding();
+                // The Ares domain already folds the type extension.
+                if !self.ares && (prism.authored() || prism.can_attack() || prism.can_forward()) {
+                    object.id.hash(&mut hasher);
+                    prism.hash(&mut hasher);
+                }
+                if !prism.can_forward() {
+                    continue;
+                }
+                for elite in [false, true] {
+                    let weapon = usize::try_from(prism.support_weapon_index(elite))
+                        .ok()
+                        .and_then(|slot| object.weapon_at(slot))
+                        .and_then(|id| self.weapon(id));
+                    if let Some(weapon) = weapon {
+                        // P1 0x10016D10..0x10016DAC: a bolt can draw Main RNG
+                        // and create a live system; Report draws Scenario RNG.
+                        // All modes take the retained weapon ROF for cooldown.
+                        support_weapons.push((
+                            &object.id,
+                            elite,
+                            &weapon.id,
+                            weapon.rof,
+                            &weapon.report,
+                            weapon.is_electric_bolt,
+                            weapon
+                                .is_electric_bolt
+                                .then_some(&weapon.ares_visuals.bolt_particle_system),
+                        ));
+                    }
+                }
+            }
+            if !support_weapons.is_empty() {
+                b"prism-support-weapons-v1".hash(&mut hasher);
+                support_weapons.hash(&mut hasher);
+            }
+        }
         // These current-default inputs survive a process registry handoff.
         self.general.ion_cannon_damage.hash(&mut hasher);
         self.general.spotlight.hash(&mut hasher);

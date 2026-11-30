@@ -265,9 +265,7 @@ impl Simulation {
         if !operational {
             // Ares BuildingClass_UpdatePowered_PrismForward (10016950, hook
             // 0x454B3D) takes the building out of its Prism network first.
-            if rules.ares() {
-                self.substrate.ares_prism_remove_from_network(id, true);
-            }
+            self.substrate.ares_prism_remove_from_network(id, true, rules.ares());
             self.free_all_captures(id, rules, registry, frame_effects);
             // Ares hook454B5F (10016E30) on the off edge.
             if rules.ares() {

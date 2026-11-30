@@ -979,6 +979,7 @@ pub(crate) struct WeaponState<'a> {
     pub(crate) open_topped_anim: Option<&'a str>,
     pub(crate) attached_particle_system: Option<&'a str>,
     pub(crate) ares_bolt_particle_system: &'a Option<Option<String>>,
+    pub(crate) prism_support: bool,
     pub(crate) ares_ivan_bomb_warhead: &'a Option<Option<String>>,
     pub(crate) ares_abductor_anim: Option<&'a str>,
     pub(crate) ares_cursors: crate::rules::ares_mouse_cursor::WeaponCursors,
@@ -1024,6 +1025,9 @@ pub(super) struct WeaponReadState {
     /// `Some(None)` is an explicit `none`.
     #[serde(default)]
     pub(super) ares_bolt_particle_system: Option<Option<String>>,
+    /// An installed Prism forwarding slot names this weapon.
+    #[serde(default)]
+    pub(super) prism_support: bool,
     /// Ares `IvanBomb.Warhead` (WeaponTypeExt +0x8C), the same
     /// non-allocating Nullable Find over the Warhead family.
     #[serde(default)]

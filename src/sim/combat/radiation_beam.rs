@@ -220,6 +220,36 @@ pub(crate) fn create_endpoints(
     );
 }
 
+/// Ares 3.0p1 Prism `0x10016C74..0x10016D0D` constructs a straight beam
+/// from copied endpoints. House color comes from +0x56FC here.
+pub(crate) fn prism_support(
+    world: &mut crate::sim::world::Simulation,
+    rules: &crate::rules::ruleset::RuleSet,
+    owner: crate::sim::intern::InternedId,
+    from: ProjectileCoord,
+    to: ProjectileCoord,
+    weapon: &crate::rules::weapon_type::WeaponType,
+) {
+    let visuals = &weapon.ares_visuals;
+    let color = visuals.beam_color(
+        rules.weapon_warhead(weapon).is_some_and(|warhead| warhead.temporal),
+        mode_color(rules, CopiedBeamMode::Chrono),
+        mode_color(rules, CopiedBeamMode::Radiation),
+    );
+    emit(world, RadiationBeamBirth {
+        frame: world.session.binary_frame() as i32,
+        from,
+        to,
+        z_adjust: 0,
+        color,
+        house: visuals.beam_is_house_color.then_some(owner),
+        house_color: if visuals.beam_is_house_color { BeamHouseColor::Laser } else { BeamHouseColor::None },
+        duration: visuals.beam_duration,
+        amplitude: visuals.beam_amplitude,
+        eruption: false,
+    });
+}
+
 /// `TechnoClass::SpawnRadEruption @ 0x006FD800`, FireAt's IsRadEruption arm
 /// (`0x006FF5D0..0x006FF5EE`, after the rad-beam alternative). The spread is
 /// ftol of the warhead's float CellSpread (`+0x124`). Each of the 8 cells

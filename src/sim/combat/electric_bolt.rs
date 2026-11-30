@@ -189,6 +189,18 @@ pub(crate) fn create_effect(
     emit(world, rules, from, to, 0, weapon, owner, false);
 }
 
+/// Ares 3.0p1 Prism `0x10016D10..0x10016D70` hands explicit endpoints
+/// and zero Z adjustment to EBolt::Fire. It does not call SetOwner.
+pub(crate) fn prism_support(
+    world: &mut crate::sim::world::Simulation,
+    rules: &crate::rules::ruleset::RuleSet,
+    from: ProjectileCoord,
+    to: ProjectileCoord,
+    weapon: &crate::rules::weapon_type::WeaponType,
+) {
+    emit(world, rules, from, to, 0, weapon, None, true);
+}
+
 /// `ares_ext` is whether the bolt carries the weapon's Ares WeaponTypeExt.
 fn emit(
     world: &mut crate::sim::world::Simulation,

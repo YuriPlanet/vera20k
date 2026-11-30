@@ -720,13 +720,19 @@ impl RuleSet {
             }
         }
         let ares_way = crate::rules::ares_switch::ares_way();
+        rules.builtin_prism_forwarding = processed.building_type_ext_states().any(|(name, ext)| {
+            let prism = ext.prism_forwarding();
+            prism.authored()
+                && (prism.can_attack() || prism.can_forward()
+                    || rules.general.prism_type.as_deref().is_some_and(|id| id.eq_ignore_ascii_case(name)))
+        });
         for (name, ext) in processed.building_type_ext_states() {
             if let Some(handle) = rules
                 .object_category_index
                 .get(ObjectCategory::Building, name)
             {
                 let building = &mut rules.object_list[handle.0 as usize];
-                building.bind_building_type_ext(ext, ares_way);
+                building.bind_building_type_ext(ext, ares_way, rules.builtin_prism_forwarding);
                 if ares_way {
                     // AIBaseNormal joins the base-reservation gate above.
                     building.base_reservation_spacing = building
@@ -1777,7 +1783,9 @@ impl RuleSet {
                 log::trace!("Weapon '{}' allocated but has no section", state.id);
                 continue;
             };
-            let mut weapon = WeaponType::from_ini_section(&section.name, section);
+            let mut weapon = WeaponType::from_projected_ini_section(
+                &section.name, section, state.prism_support,
+            );
             weapon.speed = state.speed;
             weapon.range_leptons = state.range_leptons;
             weapon.projectile = state.projectile.map(str::to_owned);
@@ -1789,8 +1797,10 @@ impl RuleSet {
             weapon.open_topped_anim = state.open_topped_anim.map(str::to_owned);
             weapon.attached_particle_system = state.attached_particle_system.map(str::to_owned);
             weapon.ares_abductor.anim = state.ares_abductor_anim.map(str::to_owned);
-            if crate::rules::ares_switch::ares_way() {
+            if crate::rules::ares_switch::ares_way() || state.prism_support {
                 weapon.ares_visuals.bolt_particle_system = state.ares_bolt_particle_system.clone();
+            }
+            if crate::rules::ares_switch::ares_way() {
                 weapon.ares_ivan_bomb.warhead = state.ares_ivan_bomb_warhead.clone();
                 weapon.ares_cursors = state.ares_cursors;
             }
@@ -2120,6 +2130,7 @@ impl RuleSet {
             builtin_emp: false,
             builtin_operator: false,
             builtin_tiberium_storage: false,
+            builtin_prism_forwarding: false,
             phobos: false,
             reads_ares_way: false,
             ares_global_controls: processed.ares_global_controls().clone(),

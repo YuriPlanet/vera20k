@@ -552,13 +552,10 @@ pub(crate) fn install_drain_link(
     }
     // Ares TechnoClass_Drain_PrismForward (10016B90, hook 0x70FD9A): a
     // building not yet drained by this drainer leaves its Prism network.
-    if ares
-        && substrate
-            .entities
-            .get(victim_id)
-            .is_some_and(|victim| victim.drain.draining_me != Some(drainer_id))
+    if substrate.entities.get(victim_id)
+        .is_some_and(|victim| victim.drain.draining_me != Some(drainer_id))
     {
-        substrate.ares_prism_remove_from_network(victim_id, true);
+        substrate.ares_prism_remove_from_network(victim_id, true, ares);
     }
     if let Some(victim) = substrate.entities.get_mut(victim_id) {
         victim.drain.draining_me = Some(drainer_id);

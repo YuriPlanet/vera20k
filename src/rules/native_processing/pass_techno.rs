@@ -822,10 +822,13 @@ impl RulesPassProcessor {
                         );
                     }
                 }
-                if ares_way && family == RulesTypeFamily::Building {
-                    // 1000DD40 opens with the Prism forwarding reader
-                    // 10010680, after every original Building allocation.
+                if family == RulesTypeFamily::Building {
+                    // The P1 forwarding reader follows the stock Building
+                    // allocation; these settings work with either Rules mode.
+                    let _built_in = (!ares_way).then(crate::rules::ares_switch::not_ares_reads);
                     self.read_ares_prism_forwarding(index, &native_stored_id, &raw);
+                }
+                if ares_way && family == RulesTypeFamily::Building {
                     // Building suffix464A49/464A56 ->1000FDB0 runs after
                     // original Building fields. Use the current reached-body
                     // projection's stock readers, including prior defaults.
@@ -909,6 +912,7 @@ impl RulesPassProcessor {
                 .pointer("C4Warhead")
                 .and_then(|id| self.find_existing(RulesTypeFamily::Warhead, id));
             let member = &mut self.family_mut(RulesTypeFamily::Weapon)[weapon_index];
+            member.weapon.prism_support = true;
             if member.weapon.warhead.is_none() {
                 member.weapon.warhead = c4;
             }

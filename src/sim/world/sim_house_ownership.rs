@@ -560,9 +560,10 @@ impl Simulation {
         // It then takes the building out of its Prism network unless it is
         // a `ToAllies` supporter whose network stays allied, and then
         // forgets its radar jammers.
-        if rules.ares()
-            && category == EntityCategory::Structure
+        if category == EntityCategory::Structure
+            && self.substrate.uses_prism_for_pending_fire(stable_id, rules.ares())
             && self.ares_prism_change_owner(stable_id, new_owner, rules)
+            && rules.ares()
         {
             self.clear_registered_jammers(stable_id);
         }

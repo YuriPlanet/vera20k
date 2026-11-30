@@ -1466,3 +1466,85 @@ fn ares_prism_break_support_and_a_sale_break_up_the_network() {
     assert!(entity.building.pending_building_fire.pending().is_none());
     assert!(ares_beams(&fixture).is_empty());
 }
+
+/// P1 0x10016BD7, 0x10016C74 and 0x10016D10 are separate branches.
+/// All use index-0 GetFLH at 0x10016B73, even with distinct AlternateFLH.
+#[test]
+fn builtin_prism_support_emits_laser_radiation_and_bolt_from_weapon_zero() {
+    use crate::sim::world::LifecycleOutput;
+
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    let rules = prism_rules(
+        2048,
+        None,
+        "PrismForwarding=yes\nPrismForwarding.SupportWeapon=Link\n\
+         [Link]\nRange=2\nROF=19\nProjectile=Beam\nWarhead=Prism\n\
+         IsLaser=yes\nIsRadBeam=yes\nIsElectricBolt=yes\nLaserThickness=7\n\
+         Beam.Duration=21\nBeam.Color=11,22,33\nBolt.Color1=44,55,66\n",
+        "PrimaryFireFLH=0,0,30\nAlternateFLH0=0,0,80",
+    );
+    assert!(!rules.ares());
+    let input = serde_json::json!({"towers": [{"name": "link", "offset": [512, 0, 0]}]});
+    let mut fixture = Fixture::with_rules(&input, "master", rules);
+    let master = fixture.id("master");
+    let link = fixture.id("link");
+    fixture.apply(master, &serde_json::json!({"mission": "attack", "target": true}));
+    let from = crate::sim::combat::laser::support_source(&fixture.sim, &fixture.rules, link).unwrap();
+    ares_attack(&mut fixture, master);
+    assert_eq!(network(&fixture, link).support_target(), Some(master));
+    for _ in 0..DELAY {
+        ares_visit(&mut fixture, &[link]);
+    }
+    let mut outputs = fixture.sim.lifecycle_outputs.iter().filter(|output| {
+        matches!(output, LifecycleOutput::LaserCreated(_)
+            | LifecycleOutput::RadiationBeamCreated(_) | LifecycleOutput::ElectricBoltCreated(_))
+    });
+    let Some(LifecycleOutput::LaserCreated(laser)) = outputs.next() else { panic!("laser") };
+    let Some(LifecycleOutput::RadiationBeamCreated(rad)) = outputs.next() else { panic!("rad beam") };
+    let Some(LifecycleOutput::ElectricBoltCreated(bolt)) = outputs.next() else { panic!("bolt") };
+    assert!(outputs.next().is_none());
+    let tower = fixture.rules.object("TWR").unwrap();
+    let support = tower.building_type_ext().prism_forwarding().support_weapon_index(false);
+    assert_eq!(tower.weapon_flh(0, false).height, 30);
+    assert_eq!(tower.weapon_flh(support, false).height, 80);
+    assert_eq!((laser.from, rad.from, bolt.from), (from, from, from));
+    assert_eq!((rad.to, bolt.to), (laser.to, laser.to));
+    assert_eq!(laser.width, 7);
+    assert_eq!((rad.duration, rad.color), (21, [11, 22, 33]));
+    assert_eq!(bolt.colors[0], Some([44, 55, 66]));
+    assert!(bolt.owner.is_none());
+    let entity = fixture.sim.entities().get(link).unwrap();
+    assert_eq!(entity.ammo_reload_timer().duration(), 19);
+    assert_eq!(network(&fixture, link).support_target(), None);
+}
+
+/// P1 0x10016BA3..0x10016DBC goes straight to the default laser when
+/// the elite index is absent, even if the same type has a normal weapon.
+#[test]
+fn builtin_prism_elite_without_a_slot_uses_default_support() {
+    use crate::sim::world::LifecycleOutput;
+
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    let input = serde_json::json!({
+        "tower_keys": "PrismForwarding=yes\nPrismForwarding.SupportWeapon=Link\n\
+            [Link]\nRange=1\nROF=19\nProjectile=Beam\nWarhead=Prism\nIsRadBeam=yes\n",
+        "towers": [{"name": "link", "offset": [512, 0, 0]}]
+    });
+    let mut fixture = Fixture::new(&input, "master");
+    assert!(!fixture.rules.ares());
+    let master = fixture.id("master");
+    let link = fixture.id("link");
+    fixture.apply(master, &serde_json::json!({"mission": "attack", "target": true}));
+    fixture.apply(link, &serde_json::json!({"veterancy": 2.0}));
+    ares_attack(&mut fixture, master);
+    assert_eq!(network(&fixture, link).support_target(), Some(master));
+    for _ in 0..DELAY {
+        ares_visit(&mut fixture, &[link]);
+    }
+    assert_eq!(ares_beams(&fixture), [(3, false)]);
+    assert!(!fixture.sim.lifecycle_outputs.iter().any(|output| {
+        matches!(output, LifecycleOutput::RadiationBeamCreated(_))
+    }));
+    let entity = fixture.sim.entities().get(link).unwrap();
+    assert_eq!(entity.ammo_reload_timer().duration(), fixture.rules.general.prism_support.delay);
+}

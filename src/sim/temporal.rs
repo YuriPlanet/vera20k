@@ -459,8 +459,8 @@ impl Simulation {
         // free, and a building leaves its Prism network.
         if ares {
             self.temporal_free_target(target, rules, registry, effects);
-            self.substrate.ares_prism_remove_from_network(target, true);
         }
+        self.substrate.ares_prism_remove_from_network(target, true, ares);
         // 0x0071AF76..0x0071AF81: an attacker being warped cannot start.
         if self
             .substrate

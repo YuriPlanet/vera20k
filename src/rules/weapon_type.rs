@@ -368,6 +368,10 @@ impl WeaponType {
     /// (`0x007729F0`), and `RuleSet` builds each weapon with its retained
     /// values.
     pub fn from_ini_section(id: &str, section: &IniSection) -> Self {
+        Self::from_projected_ini_section(id, section, false)
+    }
+
+    pub(crate) fn from_projected_ini_section(id: &str, section: &IniSection, prism_support: bool) -> Self {
         // Phobos `WeaponTypeExt::RadType` read; absent (and every build
         // without the capability) binds the default radiation type.
         #[cfg(feature = "phobos")]
@@ -489,6 +493,7 @@ impl WeaponType {
             ares_visuals: crate::rules::ares_weapon::AresWeaponVisuals::read(
                 section,
                 crate::rules::ares_switch::ares_read(|| section.read_bool("IsMagBeam", false)),
+                prism_support,
             ),
             ares_ivan_bomb: crate::rules::ares_weapon::AresIvanBomb::read(section),
             ares_apply_damage: if crate::rules::ares_switch::ares_way() {

@@ -266,17 +266,20 @@ impl AresWeaponVisuals {
     /// LoadFromINIFile 10055520's reads of these keys, in its order. The
     /// vehicle reversal is seeded from this projection's IsMagBeam; native
     /// seeds it from the value after the first pass that read the weapon.
-    pub(crate) fn read(section: &IniSection, is_mag_beam: bool) -> Self {
+    pub(crate) fn read(section: &IniSection, is_mag_beam: bool, prism_support: bool) -> Self {
         let _ares = crate::rules::ares_switch::ares_reads();
         let mut visuals = Self::constructed(is_mag_beam);
         visuals.is_detached_railgun =
             section.read_ares_bool("IsDetachedRailgun", visuals.is_detached_railgun);
+        let built_in = prism_support && !crate::rules::ares_switch::ares_way();
+        let prism_read = built_in.then(crate::rules::ares_switch::not_ares_reads);
         visuals.beam_duration = section.read_ares_int("Beam.Duration", visuals.beam_duration);
         visuals.beam_amplitude =
             section.read_ares_double_bits("Beam.Amplitude", visuals.beam_amplitude);
         visuals.beam_is_house_color =
             section.read_ares_bool("Beam.IsHouseColor", visuals.beam_is_house_color);
         visuals.beam_color = section.read_ares_nullable_color("Beam.Color", visuals.beam_color);
+        drop(prism_read);
         for (slot, key) in ["Wave.IsLaser", "Wave.IsBigLaser"].into_iter().enumerate() {
             visuals.wave_is_laser[slot] = section.read_ares_bool(key, visuals.wave_is_laser[slot]);
         }
@@ -297,6 +300,7 @@ impl AresWeaponVisuals {
         {
             visuals.wave_reverse[slot] = section.read_ares_bool(key, visuals.wave_reverse[slot]);
         }
+        let _prism_read = built_in.then(crate::rules::ares_switch::not_ares_reads);
         for (slot, key) in ["Bolt.Color1", "Bolt.Color2", "Bolt.Color3"]
             .into_iter()
             .enumerate()
@@ -376,7 +380,7 @@ mod tests {
 
     fn read(ini: &str, is_mag_beam: bool) -> AresWeaponVisuals {
         let file = IniFile::from_str(ini);
-        AresWeaponVisuals::read(file.section("W").unwrap(), is_mag_beam)
+        AresWeaponVisuals::read(file.section("W").unwrap(), is_mag_beam, false)
     }
 
     #[test]

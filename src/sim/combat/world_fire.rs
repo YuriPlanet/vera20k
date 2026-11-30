@@ -2016,7 +2016,8 @@ pub(super) fn emit_admitted_fire(
             // tower's `PrismForwarding.DamageAdd` and damage reserve to the
             // returned bullet's Health.
             let base_damage = match snap.building_shot {
-                Some(super::BuildingShot::Delayed { .. }) if rules.ares() => base_damage
+                Some(super::BuildingShot::Delayed { .. })
+                    if world.substrate.uses_prism_for_pending_fire(snap.stable_id, rules.ares()) => base_damage
                     .wrapping_add(world.ares_prism_shot_damage_add(snap.stable_id, rules)),
                 _ => base_damage,
             };

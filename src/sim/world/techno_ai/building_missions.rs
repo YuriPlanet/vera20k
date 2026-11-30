@@ -1300,7 +1300,7 @@ fn fire_arm(
     else {
         return;
     };
-    if rules.ares() {
+    if rules.prism_forwarding_enabled() {
         // Ares BuildingClass_Mi_Attack_IsPrism (100167E0, hook 0x44B2FE) takes
         // the arm for a `PrismForwarding=` tower in place of the PrismType test.
         if ares_prism_forwarding::mission_attack_prism(sim, id, rules, obj) {
@@ -1531,7 +1531,7 @@ pub(super) fn process_delayed_fire(
     if entity.death.is_dying() || entity.health.current() == 0 {
         return;
     }
-    if rules.ares() {
+    if rules.ares() || entity.seldom.ares.ares_prism.is_armed() {
         ares_prism_forwarding::update_prism(sim, id, rules, ctx, bridge_state_changed);
     } else {
         stock_delayed_fire(sim, id, rules, ctx, bridge_state_changed);
@@ -1786,7 +1786,7 @@ impl crate::sim::world::ObjectSubstrate {
     /// Ares BuildingClass_Update_Prism (100169A0) writes the reserves'
     /// multiplier instead and clears them after the shot.
     pub(crate) fn take_support_bonus(&mut self, id: u64, rules: &RuleSet) -> i32 {
-        if rules.ares() {
+        if self.uses_prism_for_pending_fire(id, rules.ares()) {
             self.ares_prism_shot_multiplier(id)
         } else {
             self.stock_support_bonus(id, rules)

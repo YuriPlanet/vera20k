@@ -214,7 +214,9 @@ impl RulesPassProcessor {
                 // whole ReadINI (hooks 0x7729B0/0x7729C7/0x7729D6). Its
                 // Nullable<ParticleSystemTypeClass*> read finds only a type
                 // that exists by now.
-                if ares_way {
+                let prism_support = self.families[&RulesTypeFamily::Weapon][index].weapon.prism_support;
+                if ares_way || prism_support {
+                    let _built_in = (!ares_way).then(crate::rules::ares_switch::not_ares_reads);
                     let current = &self.families[&RulesTypeFamily::Weapon][index]
                         .weapon
                         .ares_bolt_particle_system;
@@ -229,6 +231,8 @@ impl RulesPassProcessor {
                     self.family_mut(RulesTypeFamily::Weapon)[index]
                         .weapon
                         .ares_bolt_particle_system = system;
+                }
+                if ares_way {
                     let current = &self.families[&RulesTypeFamily::Weapon][index]
                         .weapon
                         .ares_ivan_bomb_warhead;

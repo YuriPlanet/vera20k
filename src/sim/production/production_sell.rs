@@ -452,8 +452,8 @@ pub(crate) fn sell_back(
     // building out of its Prism network, on every order.
     if rules.ares_form() {
         sim.ares_kick_out_hospital_armory(id, rules, registry, frame_effects);
-        sim.substrate.ares_prism_remove_from_network(id, true);
     }
+    sim.substrate.ares_prism_remove_from_network(id, true, rules.ares());
     if !buildup {
         // Ares BuildingClass_Sell_DetonateNoBuildup (hook 0x4471D5) before
         // the wall's removal; a wall its blast destroys is not removed twice.

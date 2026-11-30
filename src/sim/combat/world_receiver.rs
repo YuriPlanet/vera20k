@@ -2785,11 +2785,7 @@ pub(crate) fn handle_death(
             // Ares BuildingClass_ReceiveDamage_PrismForward (10016950, hook
             // 0x4424EF), after the bunker release and before the captives go
             // free: the building leaves its Prism network.
-            if rules.ares() {
-                world
-                    .substrate
-                    .ares_prism_remove_from_network(dead_id, true);
-            }
+            world.substrate.ares_prism_remove_from_network(dead_id, true, rules.ares());
             let (nested, pings) =
                 world.building_now_dead_contacts(dead_id, &contacts, rules, overlay_registry, run);
             effects.append(nested);

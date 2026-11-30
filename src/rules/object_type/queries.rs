@@ -507,6 +507,7 @@ impl ObjectType {
         &mut self,
         ext: &crate::rules::ares_building_type::BuildingTypeExtRules,
         ares_way: bool,
+        builtin_prism: bool,
     ) {
         if ares_way {
             self.building_type_ext = ext.clone();
@@ -518,6 +519,9 @@ impl ObjectType {
             self.building_type_ext.lightning_rod_modifier = ext.lightning_rod_modifier;
             self.building_type_ext.tunnel = ext.tunnel;
             self.building_type_ext.bind_reverse_engineering(ext);
+            if builtin_prism {
+                *self.building_type_ext.prism_forwarding_mut() = ext.prism_forwarding().clone();
+            }
         }
     }
 

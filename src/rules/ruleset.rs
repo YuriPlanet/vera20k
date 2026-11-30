@@ -981,6 +981,8 @@ pub struct RuleSet {
     builtin_operator: bool,
     /// A building has explicitly enabled `Refinery.UseStorage`.
     builtin_tiberium_storage: bool,
+    /// A reached BuildingType configures Prism forwarding.
+    builtin_prism_forwarding: bool,
     /// Whether Phobos plays in this game, decided once from its Rules
     /// projection by `rules::phobos_switch`. Read through [`Self::phobos`].
     phobos: bool,

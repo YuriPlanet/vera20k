@@ -408,7 +408,7 @@ impl<'a> FireSubject<'a> {
                 && firer
                     .building_upgrades()
                     .has_turret(obj, self.rules, &self.world.interner),
-            prism_breaks_support: self.rules.ares()
+            prism_breaks_support: (self.rules.ares() || firer.seldom.ares.ares_prism.is_armed())
                 && self
                     .world
                     .ares_prism_breaks_support(firer.stable_id(), self.rules),
