@@ -7,6 +7,11 @@ then shows its original art, a blurred copy of it, or both. A mod can bring its
 own pictures for them, and for the in-game menus and the Skirmish, LAN and
 online loading screens. They only change what one player sees.
 
+On the wide Skirmish page, **Switch Layout** moves the map preview between a
+large one under the player rows and a small one in the right panel.
+`VERA.INI` keeps the choice as `[VERA] SkirmishPanelMap=` (off by default: the
+large map).
+
 ## Make a picture mod
 
 Put the pictures in a `widescreen` folder in the mod's folder
