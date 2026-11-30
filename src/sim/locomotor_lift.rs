@@ -467,7 +467,7 @@ impl Simulation {
                     rules,
                 );
             } else {
-                if let Err(cause) = self.locomotor_stop_moving(target, rules, registry, effects) {
+                if let Err(cause) = self.locomotor_stop_moving(target, rules, effects) {
                     log::debug!("lifted gatherer {target} Stop_Moving: {cause}");
                 }
                 let _ = self

@@ -17,6 +17,7 @@ use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::movement::{air_movement, ground_pose, locomotor::MovementLayer};
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -268,8 +269,46 @@ impl Simulation {
                 cell,
             ) == 0
         };
-        if !admitted && !self.retry_fly_landing(id, rules, frame_effects) {
-            return;
+        if !admitted {
+            match retry_fly_landing(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.terrain_objects,
+                &self.session,
+                &mut self.sound_events,
+                self.zone_grid.as_ref(),
+                self.path_grid.as_deref(),
+                &self.resolved_terrain,
+                self.overlay_grid.as_ref(),
+                id,
+                rules,
+            ) {
+                LandingRetry::Moved => {}
+                LandingRetry::NoMap => return,
+                LandingRetry::NoCell => {
+                    // No cell near: `ReceiveDamage` of its own Health with
+                    // `C4Warhead=` (`0x004CEBC7`), then the Fly loses its
+                    // destination.
+                    self.receive_own_health_c4(
+                        id,
+                        rules,
+                        Some(rules.overlay_registry()),
+                        frame_effects,
+                    );
+                    if let Some(state) = self
+                        .substrate
+                        .entities
+                        .get_mut(id)
+                        .and_then(|e| e.locomotor.as_mut())
+                        .and_then(|l| l.fly_runtime_mut())
+                    {
+                        state.clear_destination();
+                    }
+                    return;
+                }
+            }
         }
         let Some(entity) = self.substrate.entities.get_mut(id) else {
             return;
@@ -661,95 +700,103 @@ impl Simulation {
             }
         }
     }
+}
 
-    fn retry_fly_landing(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        use crate::rules::locomotor_type::{MovementZone, SpeedType};
-        use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
-        let e = self.substrate.entities.get(id).unwrap();
-        let coord = ground_pose::position_world_coord(&e.position);
-        Self::begin_fly_takeoff(
-            &mut self.interner,
-            &self.session,
-            &mut self.substrate,
-            &mut self.sound_events,
-            &self.resolved_terrain,
+/// What a refused landing's retry found after its take-off: a nearby
+/// passable cell it now flies to, no map to search, or no cell, for which the
+/// landing callback that holds the world self-destructs the owner.
+enum LandingRetry {
+    Moved,
+    NoMap,
+    NoCell,
+}
+
+fn retry_fly_landing(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
+    id: u64,
+    rules: &RuleSet,
+) -> LandingRetry {
+    use crate::rules::locomotor_type::{MovementZone, SpeedType};
+    use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
+    let e = substrate.entities.get(id).unwrap();
+    let coord = ground_pose::position_world_coord(&e.position);
+    crate::sim::world::Simulation::begin_fly_takeoff(
+        &mut *interner,
+        session,
+        &mut *substrate,
+        &mut *sounds,
+        resolved_terrain,
+        id,
+        rules,
+    );
+    if map_size_diamond(playfield_bounds, playfield_size_height).is_none() {
+        return LandingRetry::NoMap;
+    }
+    let target = nearby_passable_cell(
+        playfield_bounds,
+        playfield_size_height,
+        &substrate.occupancy,
+        &substrate.raw_cell_occupation,
+        &substrate.entities,
+        terrain_objects,
+        zone_grid,
+        path_grid,
+        resolved_terrain.as_ref(),
+        overlays,
+        session.binary_frame(),
+        ((coord.x / 256) as i16 as i32, (coord.y / 256) as i16 as i32),
+        NearbyArgs::plain(
+            PassabilityArgs {
+                speed_type: SpeedType::Track,
+                required_zone_id: None,
+                movement_zone: MovementZone::Fly,
+                bridge_aware_zone: false,
+            },
+            NearbyFootprint::SINGLE,
+        ),
+    );
+    if let Some(cell) = target {
+        //4CEAD9..4CEB35 constructs from the selected CellStruct, then
+        // queries world ground before adding the structural bridge rise.
+        let mut coord = DriveCoord::cell(cell.0, cell.1, 0);
+        coord.z = ground_pose::ground_surface_z_at(
+            [coord.x, coord.y],
+            false,
+            resolved_terrain.as_ref(),
+            None,
+        )
+        .unwrap_or(0);
+        if let Some(terrain) = resolved_terrain.as_ref() {
+            let identity = terrain.native_cell_identity((cell.0 as i16, cell.1 as i16));
+            let cells = NativeCellQuery::canonical(terrain);
+            if cells.flags(identity) & BRIDGE_FLAG_STRUCTURAL != 0 {
+                coord.z = ground_pose::deck_surface_z(&cells, identity, coord.z);
+            }
+        }
+        crate::sim::world::Simulation::move_air_coordinate(
+            &mut *interner,
+            session,
+            &mut *substrate,
+            &mut *sounds,
+            resolved_terrain,
             id,
+            coord,
+            None,
             rules,
         );
-        if map_size_diamond(self.playfield_bounds(), self.playfield_size_height()).is_none() {
-            return false;
-        }
-        let target = nearby_passable_cell(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
-            &self.terrain_objects,
-            self.zone_grid.as_ref(),
-            self.path_grid.as_deref(),
-            self.resolved_terrain.as_ref(),
-            self.overlay_grid.as_ref(),
-            self.session.binary_frame(),
-            ((coord.x / 256) as i16 as i32, (coord.y / 256) as i16 as i32),
-            NearbyArgs::plain(
-                PassabilityArgs {
-                    speed_type: SpeedType::Track,
-                    required_zone_id: None,
-                    movement_zone: MovementZone::Fly,
-                    bridge_aware_zone: false,
-                },
-                NearbyFootprint::SINGLE,
-            ),
-        );
-        if let Some(cell) = target {
-            //4CEAD9..4CEB35 constructs from the selected CellStruct, then
-            // queries world ground before adding the structural bridge rise.
-            let mut coord = DriveCoord::cell(cell.0, cell.1, 0);
-            coord.z = ground_pose::ground_surface_z_at(
-                [coord.x, coord.y],
-                false,
-                self.resolved_terrain.as_ref(),
-                None,
-            )
-            .unwrap_or(0);
-            if let Some(terrain) = self.resolved_terrain.as_ref() {
-                let identity = terrain.native_cell_identity((cell.0 as i16, cell.1 as i16));
-                let cells = NativeCellQuery::canonical(terrain);
-                if cells.flags(identity) & BRIDGE_FLAG_STRUCTURAL != 0 {
-                    coord.z = ground_pose::deck_surface_z(&cells, identity, coord.z);
-                }
-            }
-            Self::move_air_coordinate(
-                &mut self.interner,
-                &self.session,
-                &mut self.substrate,
-                &mut self.sound_events,
-                &self.resolved_terrain,
-                id,
-                coord,
-                None,
-                rules,
-            );
-            true
-        } else {
-            self.receive_own_health_c4(id, rules, Some(rules.overlay_registry()), frame_effects);
-            if let Some(state) = self
-                .substrate
-                .entities
-                .get_mut(id)
-                .and_then(|e| e.locomotor.as_mut())
-                .and_then(|l| l.fly_runtime_mut())
-            {
-                state.clear_destination();
-            }
-            false
-        }
+        LandingRetry::Moved
+    } else {
+        LandingRetry::NoCell
     }
 }
 

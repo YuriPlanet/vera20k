@@ -31,6 +31,7 @@ use super::{
 };
 use super::{FrameEffects, Simulation};
 pub(crate) use discovery::install_watcher;
+pub(crate) use discovery::leave_foot_player_discovery;
 pub(crate) use discovery::leave_techno_discovery;
 pub(crate) use discovery::shared_owned_by_current_house;
 pub(crate) use discovery::techno_discovered_by_viewer;
@@ -60,6 +61,7 @@ pub(crate) use logic_objects::reveal_voxel_anim;
 pub(crate) use logic_objects::unregister_live_object;
 pub(crate) use logic_objects::unregister_non_entity_object;
 pub(crate) use placement::base_reservation_house_index;
+pub(crate) use placement::unmark_entity_remove;
 pub(crate) use pointer_expiry::lose_projectile_targets;
 pub(crate) use pointer_expiry::notify_anim_pointer_expired;
 #[cfg(any(test, feature = "test-support"))]

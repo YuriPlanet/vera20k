@@ -289,7 +289,6 @@ impl Simulation {
         kind: i32,
         source: AresEventSource,
         rules: &RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) {
         self.raise_house_tags_forward(
@@ -300,7 +299,7 @@ impl Simulation {
                 ..Default::default()
             },
             rules,
-            overlay_registry,
+            Some(rules.overlay_registry()),
             frame_effects,
         );
         // Wasm module triggers on the same raise (RFC 0001 appendix 4.2),

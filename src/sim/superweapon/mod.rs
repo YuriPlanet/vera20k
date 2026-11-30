@@ -2148,7 +2148,6 @@ pub(super) fn deactivate_ares_handler(
         76,
         crate::sim::trigger_runtime::AresEventSource::Super(typ),
         rules,
-        Some(rules.overlay_registry()),
         effects,
     );
 }
@@ -2163,7 +2162,6 @@ pub(super) fn raise_ares_activation_events(
     owner: InternedId,
     typ: InternedId,
     (rx, ry): (u16, u16),
-    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     effects: &mut FrameEffects<'_>,
 ) {
     use crate::sim::trigger_runtime::AresEventSource;
@@ -2171,9 +2169,9 @@ pub(super) fn raise_ares_activation_events(
         sw_type: typ,
         cell: (rx as i16, ry as i16),
     };
-    sim.raise_ares_super_event(owner, 77, launch, rules, overlay_registry, effects);
+    sim.raise_ares_super_event(owner, 77, launch, rules, effects);
     let activated = AresEventSource::Super(typ);
-    sim.raise_ares_super_event(owner, 75, activated, rules, overlay_registry, effects);
+    sim.raise_ares_super_event(owner, 75, activated, rules, effects);
 }
 
 /// `HouseClass::HouseClass` builds the House's whole Supers vector, one

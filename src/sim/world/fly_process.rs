@@ -47,6 +47,7 @@ use crate::sim::hunter_seeker::ares_hunter_seeker_update_target;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::mission_ready_to_commence;
 use crate::sim::movement::coord_cell;
+use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::ground_pose;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
@@ -402,7 +403,20 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) {
         let frame = self.session.binary_frame();
-        self.foot_mark_remove(id, rules, registry, frame_effects);
+        foot_mark_remove(
+            self.playfield_bounds(),
+            &mut self.substrate,
+            &self.interner,
+            &mut self.lifecycle_test_events,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            &mut self.overlay_grid,
+            id,
+            rules,
+            registry,
+        );
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
         };
@@ -517,7 +531,7 @@ impl Simulation {
             .get(id)
             .is_some_and(|entity| entity.lifecycle.object_alive() && !entity.lifecycle.in_limbo())
         {
-            self.foot_mark_put(id, rules, registry, frame_effects);
+            self.foot_mark_put(id, rules, registry);
         }
     }
 }

@@ -755,7 +755,6 @@ impl Simulation {
         house: Option<crate::sim::intern::InternedId>,
         inf_death_anim: Option<&str>,
         rules: &RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut super::FrameEffects<'_>,
     ) -> InfantryDeathPostlude {
         if self
@@ -764,7 +763,7 @@ impl Simulation {
             .get(id)
             .is_some_and(crate::sim::movement::infantry_action::uses_jumpjet_locomotor)
         {
-            if let Err(cause) = self.infantry_stop_driver(id, rules, overlay_registry, effects) {
+            if let Err(cause) = self.infantry_stop_driver(id, rules, effects) {
                 log::debug!("infantry {id} death Stop_Driver: {cause}");
             }
             self.stun(id, super::UninitContext::new(rules).with_effects(effects));

@@ -347,11 +347,9 @@ pub(super) fn network_player_maps(houses: &Houses) -> impl Iterator<Item = Inter
         .map(|house| house.name())
 }
 
-impl Simulation {
-    /// The one represented map outside a network game: the current house's.
-    pub(super) fn offline_player_map(&self) -> Option<InternedId> {
-        self.session.current_house()
-    }
+/// The one represented map outside a network game: the current house's.
+pub(super) fn offline_player_map(session: &ScenarioSession) -> Option<InternedId> {
+    session.current_house()
 }
 
 /// The movement step that drops another house's object from the player's
@@ -1578,6 +1576,7 @@ pub(crate) fn notify_cell_change(
                 id,
                 viewer,
                 context.rules(),
+                0,
             );
         }
     }

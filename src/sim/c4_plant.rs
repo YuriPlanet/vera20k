@@ -549,7 +549,7 @@ impl Simulation {
         }
         let mut bridge_state_changed =
             self.c4_cell_blast(Some(id), location, rules, registry, effects);
-        self.foot_stop_driver(id, rules, registry, effects)
+        self.foot_stop_driver(id, rules, effects)
             .map_err(|cause| frame_error(self, cause))?;
         // Native re-reads Location (+0x9C) and the facing (+0x388) after the
         // first blast and Stop_Driver (`0x0051A6D0..0x0051A71D`), and again
@@ -609,7 +609,7 @@ impl Simulation {
             ),
         };
         if marks {
-            self.foot_mark_put(id, rules, registry, effects);
+            self.foot_mark_put(id, rules, registry);
         }
         for _ in 0..2 {
             let location = foot_current_coordinate(&self.substrate.entities, id)
@@ -622,7 +622,7 @@ impl Simulation {
             .get(id)
             .is_some_and(|infantry| infantry.lifecycle.object_alive());
         if alive {
-            self.foot_mark_put(id, rules, registry, effects);
+            self.foot_mark_put(id, rules, registry);
         }
         Ok(C4Arrival {
             returns: !alive,

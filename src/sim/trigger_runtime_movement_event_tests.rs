@@ -1047,7 +1047,6 @@ fn an_infantryman_entering_a_bio_reactor_raises_its_entered_by_event() {
         },
         &rules,
         Some(&registry),
-        &mut FrameEffects::default(),
     );
     sim.per_cell_process(
         infantry,
@@ -1105,7 +1104,6 @@ fn arrive_at_building(
         },
         rules,
         Some(registry),
-        &mut FrameEffects::default(),
     );
     sim.per_cell_process(
         infantry,

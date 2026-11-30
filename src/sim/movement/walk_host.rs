@@ -5,6 +5,7 @@ use super::ground_pose;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
+use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::mech::mech_crush_ahead;
 use crate::sim::movement::track_host::track_survives;
 use crate::sim::{
@@ -88,7 +89,6 @@ impl Simulation {
         coord: DriveCoord,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
     ) {
         let Some(old_cell) = self
             .substrate
@@ -98,7 +98,20 @@ impl Simulation {
         else {
             return;
         };
-        self.foot_mark_remove(id, rules, registry, effects);
+        foot_mark_remove(
+            self.playfield_bounds(),
+            &mut self.substrate,
+            &self.interner,
+            &mut self.lifecycle_test_events,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            &mut self.overlay_grid,
+            id,
+            rules,
+            registry,
+        );
         //75C12E: SetLocation (vt+0x1B4).
         ground_pose::foot_set_location(
             &mut self.substrate.entities,
@@ -149,7 +162,7 @@ impl Simulation {
                 ));
             e.navigation.path_runtime_mut().clear_blockage();
         }
-        self.foot_mark_put(id, rules, registry, effects);
+        self.foot_mark_put(id, rules, registry);
         //75C1EA: the boundary placement tail clears +68A after Mark(PUT).
         //This is not the post-PerCell dead/limbo/falling exit at75C1F1.
         if let Some(e) = self.substrate.entities.get_mut(id) {
@@ -165,7 +178,20 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> Result<bool, crate::sim::world::FrameAdvanceError> {
-        self.foot_mark_remove(id, rules, registry, effects);
+        foot_mark_remove(
+            self.playfield_bounds(),
+            &mut self.substrate,
+            &self.interner,
+            &mut self.lifecycle_test_events,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            &mut self.overlay_grid,
+            id,
+            rules,
+            registry,
+        );
         let Some(e) = self.substrate.entities.get_mut(id) else {
             return Ok(false);
         };
@@ -271,7 +297,7 @@ impl Simulation {
                     cause,
                 })?;
         }
-        self.foot_mark_put(id, rules, registry, effects);
+        self.foot_mark_put(id, rules, registry);
         //75BF77 follows the final Mark(PUT). The earlier post-PerCell exits
         //jump to75C1F1 and must retain the byte on a surviving object.
         if let Some(e) = self.substrate.entities.get_mut(id) {

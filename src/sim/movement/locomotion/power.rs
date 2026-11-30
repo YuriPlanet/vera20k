@@ -74,7 +74,6 @@
 //! - Part of sim/ — depends on sibling movement state only.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
-use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::world::FrameEffects;
 
@@ -91,7 +90,6 @@ impl crate::sim::world::Simulation {
         &mut self,
         id: u64,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) {
         if Self::hover_power_off(
@@ -102,7 +100,7 @@ impl crate::sim::world::Simulation {
         ) {
             return;
         }
-        self.fly_power_off(id, rules, registry, frame_effects);
+        self.fly_power_off(id, rules, frame_effects);
         if let Some(locomotor) = self
             .substrate
             .entities

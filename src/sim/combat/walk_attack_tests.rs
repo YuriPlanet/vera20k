@@ -697,7 +697,6 @@ fn walk_null_setter_matches_original_caller_rows() {
         assert!(sim.set_infantry_null_destination(
             actor,
             &rules,
-            None,
             &mut crate::sim::world::FrameEffects::default()
         ));
         let e = sim.substrate.entities.get(actor).unwrap();

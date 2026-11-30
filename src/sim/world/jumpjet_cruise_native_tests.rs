@@ -331,19 +331,9 @@ fn supplied_world(
         );
         *runtime = runtime.clone().with_flight_for_test(flight);
     }
-    assert!(sim.foot_mark_put(
-        id,
-        rules,
-        Some(registry),
-        &mut crate::sim::world::FrameEffects::default()
-    ));
+    assert!(sim.foot_mark_put(id, rules, Some(registry)));
     if state["marked"] == 0 {
-        assert!(sim.foot_mark_remove(
-            id,
-            rules,
-            Some(registry),
-            &mut crate::sim::world::FrameEffects::default()
-        ));
+        assert!(sim.foot_mark_remove_for_test(id, rules, Some(registry)));
     } else {
         assert_eq!(state["marked"], 1);
     }

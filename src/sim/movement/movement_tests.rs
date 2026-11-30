@@ -20,8 +20,9 @@ use crate::util::fixed_math::{SIM_ONE, SIM_ZERO, SimFixed};
 
 /// A Drive route through a tube: the track to the entrance ends, and the
 /// same Process's Process_Track(1) takes the tube word
-/// ([`Simulation::track_tube_head`], `0x004B1297..0x004B148E`). TubeMovement
-/// then carries the unit to the exit (`0x007359F0`), its destination: the
+/// ([`crate::sim::movement::tube_movement::track_tube_head`],
+/// `0x004B1297..0x004B148E`). TubeMovement then carries the unit to the exit
+/// (`0x007359F0`), its destination: the
 /// exit's NavCom test scatters it off that Cell (`0x00736005..0x00736028`).
 #[test]
 fn ordinary_drive_retires_selector_before_entering_an_explicit_tube() {
@@ -445,7 +446,6 @@ fn walk_path_timer_waits_without_double_aging_or_losing_owner_state() {
         assert!(sim.set_infantry_null_destination(
             1,
             crate::rules::ruleset::RuleSet::empty_for_test(),
-            None,
             &mut crate::sim::world::FrameEffects::default()
         ));
         let actor = sim.substrate.entities.get(1).unwrap();

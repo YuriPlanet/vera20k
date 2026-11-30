@@ -1013,12 +1013,7 @@ fn a_crewed_vehicle_rolls_crew_escape_then_places_its_crewman() {
         ] {
             let mut sim = sim_with_houses(seed);
             let mcv = spawn(&mut sim, &rules, "AMCV", owner, 10, 10);
-            sim.foot_mark_remove(
-                mcv,
-                &rules,
-                None,
-                &mut crate::sim::world::FrameEffects::default(),
-            );
+            sim.foot_mark_remove_for_test(mcv, &rules, None);
             let before = sim.substrate.entities.keys_sorted();
             let mut replay = sim.scenario_rng.clone();
             sim.spawn_vehicle_crew(
@@ -1090,7 +1085,7 @@ fn hijacked_vehicle_returns_its_captor_without_an_escape_roll() {
         .record(captor);
     assert!(!rules.object("APC").unwrap().crewed);
     assert!(rules.object("APC").unwrap().passengers > 0);
-    sim.foot_mark_remove(unit, &rules, None, &mut FrameEffects::default());
+    sim.foot_mark_remove_for_test(unit, &rules, None);
     let before = sim.substrate.entities.keys_sorted();
     let mut expected_rng = sim.scenario_rng.clone();
     expected_rng.next_u32(); // Infantry construction, no CrewEscape/GetCrew draw.
@@ -1193,12 +1188,7 @@ fn a_crewman_leaving_a_bridge_deck_keeps_the_vehicle_coordinate() {
             unit.position.set_sub_x_for_test(sub_x);
             unit.position.set_sub_y_for_test(sub_y);
         }
-        sim.foot_mark_remove(
-            mcv,
-            &rules,
-            None,
-            &mut crate::sim::world::FrameEffects::default(),
-        );
+        sim.foot_mark_remove_for_test(mcv, &rules, None);
         let before = sim.substrate.entities.keys_sorted();
         let mut replay = sim.scenario_rng.clone();
         sim.spawn_vehicle_crew(
@@ -1243,12 +1233,7 @@ fn prevent_escape_and_passenger_capacity_skip_the_crew_draw() {
     let mcv = spawn(&mut sim, &rules, "AMCV", "Americans", 10, 10);
     let ifv = spawn(&mut sim, &rules, "IFV", "Americans", 20, 10);
     for (id, prevent) in [(mcv, true), (ifv, false)] {
-        sim.foot_mark_remove(
-            id,
-            &rules,
-            None,
-            &mut crate::sim::world::FrameEffects::default(),
-        );
+        sim.foot_mark_remove_for_test(id, &rules, None);
         let before = sim.scenario_rng.state();
         sim.spawn_vehicle_crew(
             &rules,
@@ -2899,14 +2884,14 @@ fn ares_fatal_aircraft_parachutes_crew_and_honors_explicit_no_crash() {
         Some(&overlays),
         &mut Default::default()
     ));
-    assert!(sim.foot_mark_remove(plane, &rules, Some(&overlays), &mut Default::default()));
+    assert!(sim.foot_mark_remove_for_test(plane, &rules, Some(&overlays)));
     sim.substrate
         .entities
         .get_mut(plane)
         .unwrap()
         .position
         .set_exact_z_leptons_for_test(Some(500));
-    assert!(sim.foot_mark_put(plane, &rules, Some(&overlays), &mut Default::default()));
+    assert!(sim.foot_mark_put(plane, &rules, Some(&overlays)));
     assert!(
         crate::sim::movement::ground_pose::position_world_coord(
             &sim.entities().get(plane).unwrap().position

@@ -751,7 +751,7 @@ impl Simulation {
                 // Infantry51ABC4 compares the retained NavCom pointer.
                 || !actor.navigation.nav_com().is_some_and(|nav| nav.same_pointer(requested, self.resolved_terrain.as_ref()))
             {
-                self.infantry_stop_driver(id, rules, registry, frame_effects)?;
+                self.infantry_stop_driver(id, rules, frame_effects)?;
             }
         }
         // 51ABD7..51AC1F: the human same-reference prone request is an
@@ -792,7 +792,7 @@ impl Simulation {
                 EnterRadioArm::Continue => {}
                 // 51ACB1..51ACC5: Foot's setter takes NULL (51B1D2).
                 EnterRadioArm::Queued => {
-                    self.foot_null_destination(id, rules, registry, frame_effects);
+                    self.foot_null_destination(id, rules, frame_effects);
                     return Ok(true);
                 }
                 // 51ACF7: no Foot setter at all.
@@ -819,7 +819,7 @@ impl Simulation {
                 rules,
             )?
             else {
-                self.foot_null_destination(id, rules, registry, frame_effects);
+                self.foot_null_destination(id, rules, frame_effects);
                 return Ok(true);
             };
             target
@@ -1009,7 +1009,6 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
         let Some(actor) = self.substrate.entities.get(id) else {
@@ -1024,7 +1023,7 @@ impl Simulation {
                 .get_mut(id)
                 .expect("same setter actor"),
         );
-        self.foot_null_destination(id, rules, registry, frame_effects);
+        self.foot_null_destination(id, rules, frame_effects);
         true
     }
 }

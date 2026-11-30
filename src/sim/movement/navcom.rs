@@ -1109,7 +1109,6 @@ impl crate::sim::world::Simulation {
         &mut self,
         id: u64,
         rules: &crate::rules::ruleset::RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) {
         use crate::sim::mission::{MissionId, MissionType};
@@ -1127,7 +1126,7 @@ impl crate::sim::world::Simulation {
             && (entity.mission.current() == attack || entity.mission.queued() == attack)
             && entity.attack_target.target().is_some();
         if !attacking_aircraft {
-            self.locomotor_stop_moving(id, rules, registry, frame_effects)
+            self.locomotor_stop_moving(id, rules, frame_effects)
                 .unwrap_or_else(|cause| panic!("Foot null destination {id}: {cause}"));
             if let Some(entity) = self.substrate.entities.get_mut(id) {
                 let note = entity.note_names();
@@ -1164,7 +1163,6 @@ impl crate::sim::world::Simulation {
         &mut self,
         id: u64,
         rules: &crate::rules::ruleset::RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), String> {
         if let Some(cars) = train_cars_to_stop(&self.substrate.entities, &self.interner, id, rules)
@@ -1182,16 +1180,16 @@ impl crate::sim::world::Simulation {
                     {
                         pending.push((car, followers));
                     } else {
-                        self.stop_active_locomotor(car, rules, registry, frame_effects)?;
+                        self.stop_active_locomotor(car, rules, frame_effects)?;
                     }
                 } else {
-                    self.stop_active_locomotor(*engine, rules, registry, frame_effects)?;
+                    self.stop_active_locomotor(*engine, rules, frame_effects)?;
                     pending.pop();
                 }
             }
             Ok(())
         } else {
-            self.stop_active_locomotor(id, rules, registry, frame_effects)
+            self.stop_active_locomotor(id, rules, frame_effects)
         }
     }
 }
@@ -1221,7 +1219,6 @@ impl crate::sim::world::Simulation {
         &mut self,
         id: u64,
         rules: &crate::rules::ruleset::RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), String> {
         let Some(entity) = self.substrate.entities.get_mut(id) else {
@@ -1238,18 +1235,18 @@ impl crate::sim::world::Simulation {
                 self.walk_stop_moving(id, rules, frame_effects)?
             }
             LocomotorKind::Jumpjet => {
-                if !self.jumpjet_stop_moving(id, rules, registry, frame_effects) {
+                if !self.jumpjet_stop_moving(id, rules, frame_effects) {
                     log::debug!("Jumpjet {id} Stop_Moving lacks the map or rules");
                 }
             }
             LocomotorKind::Teleport => super::teleport_movement::teleport_stop_moving(entity),
             LocomotorKind::Fly => {
-                if !self.fly_stop_moving(id, rules, registry, frame_effects) {
+                if !self.fly_stop_moving(id, rules, frame_effects) {
                     log::debug!("Fly {id} Stop_Moving lacks the rules");
                 }
             }
             LocomotorKind::Rocket => {}
-            LocomotorKind::Tunnel => self.tunnel_stop_moving(id, rules, registry, frame_effects),
+            LocomotorKind::Tunnel => self.tunnel_stop_moving(id, rules, frame_effects),
         }
         Ok(())
     }

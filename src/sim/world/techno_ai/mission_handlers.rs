@@ -238,7 +238,7 @@ pub(crate) fn dispatch_foot_mission(
                     owner_is_human(&sim.session, &sim.houses, actor.owner())
                 }) =>
         {
-            sim.set_infantry_null_destination(id, rules, ctx.overlay_registry, &mut ctx.effects);
+            sim.set_infantry_null_destination(id, rules, &mut ctx.effects);
             MissionHandlerEvaluation::cadence(1)
         }
         // AI51F6A4: UndeployDelay<=-1 requests unforced Undeploy31. Read

@@ -17,17 +17,25 @@ use crate::map::tube_facts::{TubeFact, TubeId};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_kernel;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::{DriveCoord, NavTargetRef, Position};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::ScatterFlags;
+use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::ground_pose;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::OccupancyGrid;
 #[cfg(all(test, tests_sim_movement))]
 use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::StructureNavigationCells;
 use crate::sim::world::foot_can_enter;
+use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::update_techno_discovery_from_shroud;
 use crate::sim::world::{FrameAdvanceError, FrameEffects, Simulation};
 use crate::util::fixed_math::{SIM_ONE, SIM_ZERO};
@@ -216,7 +224,7 @@ impl Simulation {
     /// admission the Process resumes at `0x0075B59C`
     /// ([`Simulation::run_walk_admission_request`]). A path head word of 8
     /// (direction 8):
-    /// - at a live tube, enters it ([`Self::enter_walk_or_hover_tube`]);
+    /// - at a live tube, enters it ([`enter_walk_or_hover_tube`]);
     /// - at no tube (`0x0075B34A`, `0x0075B356`), clears the head word and
     ///   the Walk head (`0x0075B554..0x0075B57A`), then calls Walk's
     ///   Stop_Moving (ILocomotion `+0x48`, `0x0075B57D`) and the class
@@ -245,7 +253,20 @@ impl Simulation {
         {
             return Ok(false);
         }
-        match self.enter_walk_or_hover_tube(id, rules, registry, effects)? {
+        match enter_walk_or_hover_tube(
+            self.playfield_bounds(),
+            &mut self.substrate,
+            &self.interner,
+            &mut self.lifecycle_test_events,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            &mut self.overlay_grid,
+            id,
+            rules,
+            registry,
+        )? {
             TubeEntry::Entered => return Ok(true),
             TubeEntry::Empty => return Ok(false),
             TubeEntry::Missing => {}
@@ -260,175 +281,208 @@ impl Simulation {
         self.assign_null_destination(id, rules, registry, effects);
         Ok(true)
     }
+}
 
-    /// Walk's tube entry (`0x0075B35C..0x0075B54E`): Mark(UP)
-    /// (`0x0075B363`) and the raw receiver's REMOVE at the Location (vt+0xF4,
-    /// `0x0075B391`), the Walk head at the exit Cell's centre with Z 0
-    /// (`0x0075B3CA..0x0075B3D2`), the path shift
-    /// (`0x0075B3E0..0x0075B3EB`), then the tube, cursor 0
-    /// (`0x0075B3FC..0x0075B405`) and its first target ([`walk_or_hover_tube_target`]).
-    /// The target reads only the Location and the floor, which the Mark and
-    /// the raw receiver leave alone, so it is taken first.
-    /// Hover 51503B..5152CE shares the Mark, raw removal, path shift and
-    /// first XY target. Hover additionally resets Foot+558 to the exit and
-    /// starts its first Z from the live hovering unit.
-    pub(super) fn enter_walk_or_hover_tube(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) -> Result<TubeEntry, String> {
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
-            return Ok(TubeEntry::Missing);
-        };
-        let actor = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .ok_or("retired tube owner")?;
-        let Some((tube_id, tube)) = movement_tube_at(&actor.position, terrain) else {
-            return Ok(TubeEntry::Missing);
-        };
+/// Walk's tube entry (`0x0075B35C..0x0075B54E`): Mark(UP)
+/// (`0x0075B363`) and the raw receiver's REMOVE at the Location (vt+0xF4,
+/// `0x0075B391`), the Walk head at the exit Cell's centre with Z 0
+/// (`0x0075B3CA..0x0075B3D2`), the path shift
+/// (`0x0075B3E0..0x0075B3EB`), then the tube, cursor 0
+/// (`0x0075B3FC..0x0075B405`) and its first target ([`walk_or_hover_tube_target`]).
+/// The target reads only the Location and the floor, which the Mark and
+/// the raw receiver leave alone, so it is taken first.
+/// Hover 51503B..5152CE shares the Mark, raw removal, path shift and
+/// first XY target. Hover additionally resets Foot+558 to the exit and
+/// starts its first Z from the live hovering unit.
+pub(super) fn enter_walk_or_hover_tube(
+    playfield_bounds: Option<PlayfieldBounds>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &StructureNavigationCells,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    overlay_grid: &mut Option<OverlayGrid>,
+    id: u64,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) -> Result<TubeEntry, String> {
+    let Some(terrain) = resolved_terrain.as_ref() else {
+        return Ok(TubeEntry::Missing);
+    };
+    let actor = substrate.entities.get_mut(id).ok_or("retired tube owner")?;
+    let Some((tube_id, tube)) = movement_tube_at(&actor.position, terrain) else {
+        return Ok(TubeEntry::Missing);
+    };
+    if tube.path_len() == 0 {
+        return Ok(TubeEntry::Empty);
+    }
+    let head = tube_exit_centre(tube);
+    let hover = actor
+        .locomotor
+        .as_ref()
+        .is_some_and(|l| l.hover_runtime().is_some());
+    let on_bridge = actor.on_bridge();
+    let target = walk_or_hover_tube_target(&mut actor.position, on_bridge, tube, terrain, hover)?;
+    let location = ground_pose::position_world_coord(&actor.position);
+    foot_mark_remove(
+        playfield_bounds,
+        substrate,
+        interner,
+        lifecycle_test_events,
+        zone_grid_slot,
+        path_grid_slot,
+        structure_navigation_cells,
+        resolved_terrain,
+        overlay_grid,
+        id,
+        rules,
+        registry,
+    );
+    Simulation::object_raw_receiver_at(
+        &mut *substrate,
+        &*path_grid_slot,
+        &*resolved_terrain,
+        id,
+        location,
+        false,
+        rules.ares_form(),
+    );
+    let actor = substrate
+        .entities
+        .get_mut(id)
+        .ok_or("retired Walk tube owner")?;
+    if let Some(locomotor) = actor.locomotor.as_mut() {
+        if let Some(hover) = locomotor.hover_runtime_mut() {
+            hover.set_head(Some(head));
+        } else {
+            locomotor.set_step_head(Some(head));
+        }
+    }
+    let queue = actor.navigation.path_replay_mut();
+    if hover {
+        queue.accept(super::foot_path::coord_cell(head), 1);
+    } else {
+        queue.consume(1);
+    }
+    actor.low_bridge_tube_state = LowBridgeTubeMovementState::entered(tube_id, target);
+    Ok(TubeEntry::Entered)
+}
+
+/// Drive's and Ship's Process_Track tube arm (Drive
+/// `0x004B1297..0x004B148E`, Ship `0x006A095F..0x006A0B5D`), after the
+/// speed prefix: a path head word of 8 (direction 8) with no selected
+/// track (`+0x58` of -1, `0x004B12A8`). The owner's Mark(UP)
+/// (vt+0x124(0), `0x004B12BA`) runs first, then a set HeadTo (`+0x40`)
+/// clears with the track's valid byte (`+0x63`,
+/// `0x004B12C0..0x004B12FF`). Then:
+/// - at a live tube, HeadTo becomes the exit Cell's centre at Z 0
+///   (`0x004B1352`), the path shifts (`0x004B135D..0x004B1373`), the
+///   tube and cursor 0 are stored (`0x004B1380..0x004B1389`) with the
+///   first target ([`track_tube_target`]), and the valid byte sets
+///   (`0x004B1480`);
+/// - at no tube (`0x004B1498`), the head word clears and HeadTo stays
+///   null, while the Mark(UP) stands.
+///
+/// Either way the selector retires (`0x004B1484`, `0x004B14A3`) and
+/// Process_Track returns false (`0x004B148C`, `0x004B25FC`).
+///
+/// Answers whether the arm ran. A Unit takes no raw REMOVE here: its
+/// Mark(UP) clears the vehicle bit while `+0x6B6` holds, and the arm
+/// leaves `+0x6B6` as it is for the exit's Mark(DOWN)
+/// ([`Simulation::unit_tube_exit`]).
+pub(crate) fn track_tube_head(
+    playfield_bounds: Option<PlayfieldBounds>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    zone_grid_slot: &mut Option<ZoneGrid>,
+    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
+    structure_navigation_cells: &StructureNavigationCells,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    overlay_grid: &mut Option<OverlayGrid>,
+    id: u64,
+    family: TrackFamily,
+    rules: &RuleSet,
+    registry: Option<&OverlayTypeRegistry>,
+) -> Result<bool, String> {
+    let Some(terrain) = resolved_terrain.as_ref() else {
+        return Ok(false);
+    };
+    let Some(actor) = substrate.entities.get_mut(id) else {
+        return Ok(false);
+    };
+    if actor
+        .locomotor
+        .as_ref()
+        .and_then(|loco| loco.track_progress(family))
+        .is_none_or(|progress| progress.turn_index() != -1)
+    {
+        return Ok(false);
+    }
+    if actor
+        .navigation
+        .path_replay()
+        .remaining_directions()
+        .first()
+        != Some(&crate::util::direction::TUBE_STEP_DIRECTION)
+    {
+        return Ok(false);
+    }
+    // The target reads only the Location and the floor, which Mark(UP)
+    // leaves alone, so it is taken first.
+    let entry = if let Some((tube_id, tube)) = movement_tube_at(&actor.position, terrain) {
         if tube.path_len() == 0 {
-            return Ok(TubeEntry::Empty);
+            return Ok(false);
         }
-        let head = tube_exit_centre(tube);
-        let hover = actor
-            .locomotor
-            .as_ref()
-            .is_some_and(|l| l.hover_runtime().is_some());
         let on_bridge = actor.on_bridge();
-        let target =
-            walk_or_hover_tube_target(&mut actor.position, on_bridge, tube, terrain, hover)?;
-        let location = ground_pose::position_world_coord(&actor.position);
-        self.foot_mark_remove(id, rules, registry, effects);
-        Self::object_raw_receiver_at(
-            &mut self.substrate,
-            &self.path_grid,
-            &self.resolved_terrain,
-            id,
-            location,
-            false,
-            rules.ares_form(),
-        );
-        let actor = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .ok_or("retired Walk tube owner")?;
-        if let Some(locomotor) = actor.locomotor.as_mut() {
-            if let Some(hover) = locomotor.hover_runtime_mut() {
-                hover.set_head(Some(head));
-            } else {
-                locomotor.set_step_head(Some(head));
-            }
-        }
-        let queue = actor.navigation.path_replay_mut();
-        if hover {
-            queue.accept(super::foot_path::coord_cell(head), 1);
-        } else {
-            queue.consume(1);
-        }
-        actor.low_bridge_tube_state = LowBridgeTubeMovementState::entered(tube_id, target);
-        Ok(TubeEntry::Entered)
+        let target = track_tube_target(&mut actor.position, on_bridge, tube, terrain)?;
+        Some((tube_id, tube_exit_centre(tube), target))
+    } else {
+        None
+    };
+    foot_mark_remove(
+        playfield_bounds,
+        substrate,
+        interner,
+        lifecycle_test_events,
+        zone_grid_slot,
+        path_grid_slot,
+        structure_navigation_cells,
+        resolved_terrain,
+        overlay_grid,
+        id,
+        rules,
+        registry,
+    );
+    let actor = substrate
+        .entities
+        .get_mut(id)
+        .ok_or("retired Drive tube owner")?;
+    let locomotor = actor
+        .locomotor
+        .as_mut()
+        .ok_or("Drive tube entry lost its locomotor")?;
+    if locomotor.track_head(family).is_some() {
+        locomotor.store_track_head(family, None);
+        locomotor.store_track_valid(family, false);
     }
-
-    /// Drive's and Ship's Process_Track tube arm (Drive
-    /// `0x004B1297..0x004B148E`, Ship `0x006A095F..0x006A0B5D`), after the
-    /// speed prefix: a path head word of 8 (direction 8) with no selected
-    /// track (`+0x58` of -1, `0x004B12A8`). The owner's Mark(UP)
-    /// (vt+0x124(0), `0x004B12BA`) runs first, then a set HeadTo (`+0x40`)
-    /// clears with the track's valid byte (`+0x63`,
-    /// `0x004B12C0..0x004B12FF`). Then:
-    /// - at a live tube, HeadTo becomes the exit Cell's centre at Z 0
-    ///   (`0x004B1352`), the path shifts (`0x004B135D..0x004B1373`), the
-    ///   tube and cursor 0 are stored (`0x004B1380..0x004B1389`) with the
-    ///   first target ([`track_tube_target`]), and the valid byte sets
-    ///   (`0x004B1480`);
-    /// - at no tube (`0x004B1498`), the head word clears and HeadTo stays
-    ///   null, while the Mark(UP) stands.
-    ///
-    /// Either way the selector retires (`0x004B1484`, `0x004B14A3`) and
-    /// Process_Track returns false (`0x004B148C`, `0x004B25FC`).
-    ///
-    /// Answers whether the arm ran. A Unit takes no raw REMOVE here: its
-    /// Mark(UP) clears the vehicle bit while `+0x6B6` holds, and the arm
-    /// leaves `+0x6B6` as it is for the exit's Mark(DOWN)
-    /// ([`Self::unit_tube_exit`]).
-    pub(crate) fn track_tube_head(
-        &mut self,
-        id: u64,
-        family: TrackFamily,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) -> Result<bool, String> {
-        let Some(terrain) = self.resolved_terrain.as_ref() else {
-            return Ok(false);
-        };
-        let Some(actor) = self.substrate.entities.get_mut(id) else {
-            return Ok(false);
-        };
-        if actor
-            .locomotor
-            .as_ref()
-            .and_then(|loco| loco.track_progress(family))
-            .is_none_or(|progress| progress.turn_index() != -1)
-        {
-            return Ok(false);
+    let mut progress = locomotor
+        .track_progress(family)
+        .ok_or("Drive tube entry lost its track state")?;
+    match entry {
+        Some((tube_id, head, target)) => {
+            locomotor.store_track_head(family, Some(head));
+            actor.navigation.path_replay_mut().consume(1);
+            actor.low_bridge_tube_state = LowBridgeTubeMovementState::entered(tube_id, target);
+            locomotor.store_track_valid(family, true);
         }
-        if actor
-            .navigation
-            .path_replay()
-            .remaining_directions()
-            .first()
-            != Some(&crate::util::direction::TUBE_STEP_DIRECTION)
-        {
-            return Ok(false);
-        }
-        // The target reads only the Location and the floor, which Mark(UP)
-        // leaves alone, so it is taken first.
-        let entry = if let Some((tube_id, tube)) = movement_tube_at(&actor.position, terrain) {
-            if tube.path_len() == 0 {
-                return Ok(false);
-            }
-            let on_bridge = actor.on_bridge();
-            let target = track_tube_target(&mut actor.position, on_bridge, tube, terrain)?;
-            Some((tube_id, tube_exit_centre(tube), target))
-        } else {
-            None
-        };
-        self.foot_mark_remove(id, rules, registry, effects);
-        let actor = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .ok_or("retired Drive tube owner")?;
-        let locomotor = actor
-            .locomotor
-            .as_mut()
-            .ok_or("Drive tube entry lost its locomotor")?;
-        if locomotor.track_head(family).is_some() {
-            locomotor.store_track_head(family, None);
-            locomotor.store_track_valid(family, false);
-        }
-        let mut progress = locomotor
-            .track_progress(family)
-            .ok_or("Drive tube entry lost its track state")?;
-        match entry {
-            Some((tube_id, head, target)) => {
-                locomotor.store_track_head(family, Some(head));
-                actor.navigation.path_replay_mut().consume(1);
-                actor.low_bridge_tube_state = LowBridgeTubeMovementState::entered(tube_id, target);
-                locomotor.store_track_valid(family, true);
-            }
-            None => actor.navigation.path_replay_mut().clear_live_head(),
-        }
-        progress.retire_selector();
-        locomotor.store_track_progress(family, progress);
-        Ok(true)
+        None => actor.navigation.path_replay_mut().clear_live_head(),
     }
+    progress.retire_selector();
+    locomotor.store_track_progress(family, progress);
+    Ok(true)
 }
 
 /// What one tube step did ([`tick_active_tube_object`]).
@@ -679,7 +733,7 @@ impl Simulation {
     /// rules no Scatter admits, so none runs.
     ///
     /// Mark(DOWN) writes the raw vehicle bit while `+0x6B6` holds: the Drive
-    /// entry left it as it was ([`Self::track_tube_head`]).
+    /// entry left it as it was ([`track_tube_head`]).
     ///
     /// Answers whether Per_Cell_Process changed bridge state.
     fn unit_tube_exit(
@@ -710,14 +764,14 @@ impl Simulation {
             let cells = NativeCellQuery::canonical(terrain);
             cells.ground_fields(cells.lookup_world(exit.x, exit.y)).0
         };
-        self.foot_set_location_marked(id, exit, rules, registry, effects);
+        self.foot_set_location_marked(id, exit, rules, registry);
         if let Some(actor) = self.substrate.entities.get_mut(id) {
             // VERA's level cache follows the Location.
             let on_bridge = actor.on_bridge();
             actor.position.store_cell_level(level, on_bridge);
             actor.low_bridge_tube_state = None;
         }
-        self.foot_mark_put(id, rules, registry, effects);
+        self.foot_mark_put(id, rules, registry);
         let navcom_names_cell = self.substrate.entities.get(id).is_some_and(|actor| {
             matches!(actor.navigation.nav_com(), Some(NavTargetRef::Cell { rx, ry }) if (rx, ry) == at)
         });
@@ -779,7 +833,7 @@ impl Simulation {
     /// placement refuses, such as a vehicle the infantryman is entering.
     ///
     /// The Walk head the entry stored at the exit Cell's centre
-    /// ([`Self::enter_walk_or_hover_tube`]) is what Force_Immediate_Destination(null)
+    /// ([`enter_walk_or_hover_tube`]) is what Force_Immediate_Destination(null)
     /// releases: FindSubCellDest clears that spot's raw bit (`0x0075C2A0`).
     ///
     /// Answers whether its Scatter's immediate Process or Per_Cell_Process
@@ -891,7 +945,7 @@ impl Simulation {
         {
             locomotor.stop_movement_animation();
         }
-        self.foot_mark_put(id, rules, registry, effects);
+        self.foot_mark_put(id, rules, registry);
         if let Some(actor) = self.substrate.entities.get(id) {
             let location = ground_pose::position_world_coord(&actor.position);
             Self::object_raw_receiver_at(
@@ -1449,12 +1503,20 @@ mod tests {
                 z: 0,
             });
         assert_eq!(
-            sim.track_tube_head(
+            track_tube_head(
+                sim.playfield_bounds(),
+                &mut sim.substrate,
+                &sim.interner,
+                &mut sim.lifecycle_test_events,
+                &mut sim.zone_grid,
+                &mut sim.path_grid,
+                &sim.structure_navigation_cells,
+                &mut sim.resolved_terrain,
+                &mut sim.overlay_grid,
                 1,
                 TrackFamily::Drive,
                 &rules,
-                None,
-                &mut FrameEffects::default()
+                None
             ),
             Ok(true)
         );
@@ -1542,12 +1604,20 @@ mod tests {
     fn tube_movement_uses_the_low_three_bits_of_each_authored_word() {
         let (mut sim, rules) = unit_driving_on(0, explicit_terrain(vec![10, -6]));
         assert!(
-            sim.track_tube_head(
+            track_tube_head(
+                sim.playfield_bounds(),
+                &mut sim.substrate,
+                &sim.interner,
+                &mut sim.lifecycle_test_events,
+                &mut sim.zone_grid,
+                &mut sim.path_grid,
+                &sim.structure_navigation_cells,
+                &mut sim.resolved_terrain,
+                &mut sim.overlay_grid,
                 1,
                 TrackFamily::Drive,
                 &rules,
-                None,
-                &mut FrameEffects::default()
+                None
             )
             .unwrap()
         );
@@ -1588,8 +1658,22 @@ mod tests {
             );
             let mut effects = FrameEffects::default();
             assert!(
-                sim.track_tube_head(1, TrackFamily::Drive, &rules, None, &mut effects)
-                    .unwrap()
+                track_tube_head(
+                    sim.playfield_bounds(),
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &mut sim.lifecycle_test_events,
+                    &mut sim.zone_grid,
+                    &mut sim.path_grid,
+                    &sim.structure_navigation_cells,
+                    &mut sim.resolved_terrain,
+                    &mut sim.overlay_grid,
+                    1,
+                    TrackFamily::Drive,
+                    &rules,
+                    None
+                )
+                .unwrap()
             );
             let unit = sim.substrate.entities.get(1).unwrap();
             assert_eq!(unit.low_bridge_tube_state.map(|s| s.tube_id.0), retained);

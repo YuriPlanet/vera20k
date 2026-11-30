@@ -247,8 +247,7 @@ fn a_driving_mcv_reads_its_lift_as_the_deploy_performs_it() {
             rules,
             None,
         );
-        let effects = crate::sim::world::FrameEffects::default;
-        assert!(sim.foot_mark_remove(mcv, rules, None, &mut effects()));
+        assert!(sim.foot_mark_remove_for_test(mcv, rules, None));
         sim.locomotor_mark_all_occupation_bits(mcv, false, rules.ares_form());
         let lifted = crate::sim::build_site::can_place_building_at(
             sim.playfield_bounds(),
@@ -272,7 +271,7 @@ fn a_driving_mcv_reads_its_lift_as_the_deploy_performs_it() {
             None,
         );
         sim.locomotor_mark_all_occupation_bits(mcv, true, rules.ares_form());
-        assert!(sim.foot_mark_put(mcv, rules, None, &mut effects()));
+        assert!(sim.foot_mark_put(mcv, rules, None));
         assert_eq!(read, lifted, "frame {frame}");
         assert!(lifted, "frame {frame}: the arena admits the yard");
     }

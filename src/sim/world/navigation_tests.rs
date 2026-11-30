@@ -8,6 +8,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::production::{ProductionCategory, enqueue_by_type};
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::world::lifecycle::unmark_entity_remove;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_navigation_rebuild::finalize_frame_overlays_and_navigation;
@@ -807,15 +808,57 @@ fn structure_mark_publishes_presence_and_preserves_other_marked_blockers() {
         .unwrap()
         .death
         .set_dying_for_test(true);
-    assert!(sim.unmark_entity_remove(9, context.reborrow()));
+    assert!(unmark_entity_remove(
+        sim.playfield_bounds(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.lifecycle_test_events,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        sim.bridge_state.as_ref(),
+        &mut sim.overlay_grid,
+        9,
+        context.reborrow()
+    ));
     assert_only_marked_foundation(&sim);
-    assert!(sim.unmark_entity_remove(10, context.reborrow()));
+    assert!(unmark_entity_remove(
+        sim.playfield_bounds(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.lifecycle_test_events,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        sim.bridge_state.as_ref(),
+        &mut sim.overlay_grid,
+        10,
+        context.reborrow()
+    ));
     assert_eq!(*path_grid_snapshot(&sim.path_grid).unwrap(), *empty);
     assert!(
         !placed.is_walkable(6, 6),
         "previous borrowed view stays immutable"
     );
-    assert!(!sim.unmark_entity_remove(10, context));
+    assert!(!unmark_entity_remove(
+        sim.playfield_bounds(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.session,
+        &mut sim.lifecycle_test_events,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        &mut sim.resolved_terrain,
+        sim.bridge_state.as_ref(),
+        &mut sim.overlay_grid,
+        10,
+        context
+    ));
     assert_eq!(*path_grid_snapshot(&sim.path_grid).unwrap(), *empty);
     assert_eq!(
         *sim.structure_navigation_cells.cells(),

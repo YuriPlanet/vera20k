@@ -131,7 +131,6 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), String> {
         let actor = self
@@ -219,7 +218,7 @@ impl Simulation {
             return Err("Stop_Driver requires a locomotor".into());
         }
         //0x4D55C0 -> ILocomotion +0x48.
-        self.locomotor_stop_moving(id, rules, registry, frame_effects)
+        self.locomotor_stop_moving(id, rules, frame_effects)
     }
 
     fn finish_failed_walk_process(

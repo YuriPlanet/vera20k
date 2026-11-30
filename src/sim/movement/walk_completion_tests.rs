@@ -451,7 +451,6 @@ fn paid_walk_world_scold_tails_match_original_boundaries() {
                 head,
                 crate::rules::ruleset::RuleSet::empty_for_test(),
                 None,
-                &mut crate::sim::world::FrameEffects::default(),
             ),
             _ => {
                 // Supplied post-PerCell liveness is the native corpus boundary;

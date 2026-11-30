@@ -117,7 +117,6 @@ pub(super) fn resolve_attacker_fire(
     if let Some(shot) = admit_attacker_fire(
         world,
         rules,
-        overlay_registry,
         snap,
         fog_enabled,
         binary_frame,
@@ -161,7 +160,6 @@ pub(crate) fn per_shot_report(
 fn admit_attacker_fire<'r>(
     world: &mut Simulation,
     rules: &'r RuleSet,
-    overlay_registry: Option<&OverlayTypeRegistry>,
     snap: &AttackerSnapshot,
     fog_enabled: bool,
     binary_frame: u32,
@@ -631,9 +629,7 @@ fn admit_attacker_fire<'r>(
             //52093C/520946: shared FootStop4DF0D0 then the concrete+500
             // receiver. That receiver owns any DoAction/Walk Stop callback.
             actor.navigation.stop_moving();
-            if let Err(cause) =
-                world.foot_stop_driver(snap.stable_id, rules, overlay_registry, effects)
-            {
+            if let Err(cause) = world.foot_stop_driver(snap.stable_id, rules, effects) {
                 log::debug!("infantry {} firing Stop_Driver: {cause}", snap.stable_id);
             }
         }

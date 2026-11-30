@@ -698,7 +698,7 @@ fn delete_tag_returns_safely_through_its_active_dispatcher() {
             ));
             assert!(sim.trigger_runtime.tag(active).is_none());
             assert!(!sim.trigger_runtime.cell_tags.contains_key(&cell));
-            assert!(!sim.trigger_runtime.locals_set.contains(&7));
+            assert!(!sim.trigger_runtime.globals_set.contains(&7));
             assert!(!sim.trigger_runtime.tag(other).unwrap().dispatch_guard);
             sim.process_pending_delete_with(&rules, &mut FrameEffects::default(), 1, true);
             validate_restored_trigger_runtime(
@@ -2292,7 +2292,6 @@ pub(super) fn sparse_line_ingress_fixture() -> (
         },
         &rules,
         None,
-        &mut FrameEffects::default(),
     );
     sim.session.set_map_width_for_test(5);
     sim.session.set_map_height_for_test(5);

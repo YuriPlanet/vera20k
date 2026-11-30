@@ -362,20 +362,14 @@ impl Simulation {
             entity.clear_live_path_head();
         }
         if category == EntityCategory::Infantry {
-            if let Err(cause) = self.infantry_stop_driver(
-                stable_id,
-                context.rules(),
-                context.registry(),
-                context.effects(),
-            ) {
+            if let Err(cause) =
+                self.infantry_stop_driver(stable_id, context.rules(), context.effects())
+            {
                 log::debug!("infantry {stable_id} Stun Stop_Driver: {cause}");
             }
-        } else if let Err(cause) = self.locomotor_stop_moving(
-            stable_id,
-            context.rules,
-            context.registry(),
-            context.effects(),
-        ) {
+        } else if let Err(cause) =
+            self.locomotor_stop_moving(stable_id, context.rules, context.effects())
+        {
             log::debug!("{stable_id} Stun Stop_Driver: {cause}");
         }
         self.techno_stun(stable_id, context);

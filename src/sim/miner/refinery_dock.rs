@@ -662,8 +662,7 @@ fn new_order_pending(entities: &EntityStore, id: u64) -> bool {
 fn stop_if_moving(sim: &mut Simulation, rules: &RuleSet, id: u64, effects: &mut FrameEffects<'_>) {
     if let Some(entity) = sim.entities().get(id)
         && crate::sim::movement::motion_query::is_moving(entity).unwrap_or(false)
-        && let Err(cause) =
-            sim.locomotor_stop_moving(id, rules, Some(rules.overlay_registry()), effects)
+        && let Err(cause) = sim.locomotor_stop_moving(id, rules, effects)
     {
         log::warn!("Harvester {id} could not stop: {cause}");
     }
