@@ -35,7 +35,7 @@ Spelar du på en Nintendo Switch? Testa den inofficiella [homebrew-porten](https
 
 ## Status
 
-Skirmish och matcher över LAN och internet fungerar. Kampanjerna är inte klara än. Härnäst vill vi göra klart dem, få stora slag att gå smidigt på äldre datorer och lägga till nya spellägen och funktioner. Vi planerar också en ny, modern klient, framför allt för multiplayer.
+Skirmish och matcher över LAN och internet fungerar, och VERA20K har redan funktioner som originalet aldrig hade, till exempel formationsorder, terrängdeformation och ett RA2-läge. Kampanjerna är inte klara än. Härnäst vill vi göra klart dem, få stora slag att gå smidigt på äldre datorer och lägga till nya spellägen och funktioner. Vi vill också fixa buggar, förbättra generatorn för slumpkartor och göra gränssnittet bättre, framför allt för multiplayer.
 
 ## Bidra
 

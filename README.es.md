@@ -35,7 +35,7 @@ palabra sobre su rumbo.
 
 ## Estado
 
-Las escaramuzas y las partidas en red local y por internet funcionan. Las campañas aún no están terminadas. Ahora queremos terminarlas, hacer que las batallas grandes vayan bien en PC antiguos y añadir nuevos modos de juego y funciones. También planeamos un cliente nuevo y moderno, sobre todo para el multijugador.
+Las escaramuzas y las partidas en red local y por internet funcionan, y VERA20K ya tiene funciones que el original nunca tuvo, como órdenes de formación, deformación del terreno y un modo RA2. Las campañas aún no están terminadas. Ahora queremos terminarlas, hacer que las batallas grandes vayan bien en PC antiguos y añadir nuevos modos de juego y funciones. También queremos corregir errores, mejorar el generador de mapas aleatorios y renovar la interfaz, sobre todo para el multijugador.
 
 ## Contribuir
 
