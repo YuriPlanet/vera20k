@@ -1028,6 +1028,24 @@ pub(crate) struct WolLoginLayout {
 pub(crate) const POPUP_AREA: RectPx = RectPx::new(36, 36, 560, 504);
 
 impl WolLoginLayout {
+    /// VERA: this page, laid out on [`crate::ui::shell::menu_page::wide_scale`],
+    /// as a wide one, its controls in the middle of the space left of the
+    /// panel.
+    pub(crate) fn widened(self) -> Self {
+        let page = self.page.widened();
+        let rects = self.rects.placed(|rect| page.wide_shifted(rect));
+        Self { page, rects, ..self }
+    }
+
+    /// [`POPUP_AREA`] on this page, which a wide one moves with its form.
+    pub(crate) fn popup_area(&self) -> RectPx {
+        let shift = match self.page.is_wide() {
+            true => self.page.wide_shift(),
+            false => 0,
+        };
+        POPUP_AREA.translate(-shift, 0)
+    }
+
     pub(crate) fn page_spec(&self) -> &'static MenuPageSpec {
         self.policy.page_spec()
     }
@@ -1059,7 +1077,8 @@ impl WolLoginLayout {
     /// VERA online's entry chooser over the page, while it shows.
     pub(crate) fn entry_choice(&self) -> Option<crate::ui::shell::modal::WolEntryChoiceLayout> {
         (self.policy == LoginPolicy::ChooseEntry).then(|| {
-            crate::ui::shell::modal::wol_entry_choice_layout_on(POPUP_AREA, self.page.scale)
+            let area = self.popup_area();
+            crate::ui::shell::modal::wol_entry_choice_layout_on(area, self.page.scale)
         })
     }
 
@@ -1835,5 +1854,52 @@ mod tests {
                 "{popup:?}"
             );
         }
+    }
+
+    /// VERA: the wide page docks the panel and keeps its form, the entry
+    /// chooser and the account popups in the middle of the space beside it.
+    #[test]
+    fn the_wide_page_centres_its_form_and_boxes_beside_the_docked_panel() {
+        use crate::ui::shell::menu_page;
+        use crate::ui::shell::modal::wol_account_form_layout_on;
+        for (w, h) in [(1280, 720), (1366, 768), (1920, 1080), (1920, 1200)]
+            .into_iter()
+            .chain([(2560, 1440), (3440, 1440), (3840, 2160)])
+        {
+            let docked = menu_page::wide_scale(w, h).unwrap();
+            let fitted = docked.centred();
+            let policy = LoginPolicy::Account;
+            let wide = WolLoginLayout::new(w, h, docked, policy).widened();
+            let page = WolLoginLayout::new(w, h, fitted, policy);
+            assert_eq!(page.popup_area(), POPUP_AREA, "{w}x{h}");
+            let panel_x = wide.page.right_panel.top.x;
+            let step = docked.factor().ceil() as i32 + 1;
+            assert!(wide.page.is_wide() && !page.page.is_wide(), "{w}x{h}");
+            assert_eq!(wide.page.lower_strip.x, 0, "{w}x{h}");
+            assert_eq!(wide.page.lower_strip.w, panel_x, "{w}x{h}");
+            let status_x = page.page.status_help.x - fitted.dialog_rect().x;
+            assert!((wide.page.status_help.x - status_x).abs() <= 1, "{w}x{h}");
+            for (id, centred) in page.rects.iter() {
+                let placed = wide.rects.get(id).unwrap();
+                assert!((placed.x - centred.x).abs() <= step, "{id:#x} at {w}x{h}");
+                assert!((placed.w - centred.w).abs() <= 1, "{id:#x} at {w}x{h}");
+                assert_eq!((placed.y, placed.h), (centred.y, centred.h));
+                assert!(placed.x >= 0 && placed.x + placed.w <= panel_x, "{id:#x} at {w}x{h}");
+            }
+            let popup = |layout: &WolLoginLayout| {
+                wol_account_form_layout_on(layout.popup_area(), 4, layout.page.scale).dialog
+            };
+            let choosing = |scale| WolLoginLayout::new(w, h, scale, LoginPolicy::ChooseEntry);
+            let chooser = |layout: WolLoginLayout| layout.entry_choice().unwrap().dialog;
+            for (placed, centred) in [
+                (popup(&wide), popup(&page)),
+                (chooser(choosing(docked).widened()), chooser(choosing(fitted))),
+            ] {
+                assert!((placed.x - centred.x).abs() <= step, "{w}x{h}");
+                assert_eq!((placed.y, placed.h), (centred.y, centred.h), "{w}x{h}");
+            }
+        }
+        assert!(menu_page::wide_scale(1024, 768).is_none());
+        assert!(menu_page::wide_scale(800, 600).is_none());
     }
 }

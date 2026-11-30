@@ -309,7 +309,7 @@ impl WolLobbyState {
         let Ok(dialog) = self.gui.push_dialog(root, DialogKind::Modal) else {
             return;
         };
-        self.gui.set_dialog_scale(dialog, self.scale);
+        self.gui.set_dialog_scale(dialog, self.scale.centred());
         self.popup = Some(WolLobbyPopup {
             dialog,
             root,

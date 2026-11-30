@@ -133,6 +133,21 @@ impl ListLayout {
         }
     }
 
+    /// VERA: every window `by` authored pixels to the left, as a wide page
+    /// has them.
+    pub(super) fn move_left(&mut self, by: i32) {
+        let windows = [
+            &mut self.caption,
+            &mut self.list,
+            &mut self.slider,
+            &mut self.difficulty_label,
+            &mut self.difficulty_value,
+        ];
+        for window in windows.into_iter().chain(&mut self.summary) {
+            window.x -= by;
+        }
+    }
+
     /// The window of the list's or the slider's node.
     pub fn control_rect(&self, id: u16) -> Option<RectPx> {
         match id {

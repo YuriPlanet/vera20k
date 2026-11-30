@@ -237,6 +237,16 @@ pub struct LoadingScreenArtInput<'a> {
     pub background: Option<LoadingCountryBackground<'a>>,
 }
 
+impl LoadingScreenArtInput<'_> {
+    /// The background SHP these choose at `width`.
+    pub(crate) fn background_name(&self, width: LoadingScreenWidth) -> Option<String> {
+        match (&self.background, self.variant) {
+            (Some(background), _) => Some(background.name.to_owned()),
+            (None, variant) => Some(variant?.manifest().background_asset(width)),
+        }
+    }
+}
+
 /// Late Country SHP with the PAL actually resolved before Full_Init's second
 /// Country pass. None palette denotes an explicitly cleared PAL, not fallback
 /// to a stock country's assets. Decoding remains with this module's owner.
@@ -278,6 +288,9 @@ pub struct LoadingParticipantArt {
 
 pub struct LoadingScreenAtlas {
     pub texture: BatchTexture,
+    /// VERA: the player's own picture, which a wide window shows instead of
+    /// the country's background ([`LoadingScreenArtInput::background_name`]).
+    pub(crate) wide_picture: Option<crate::render::movie_backdrop::MovieBackdrop>,
     pub background: Option<LoadingScreenEntry>,
     pub progress_frame0: LoadingScreenEntry,
     /// Source-node order, matching ProgressScreen643C0B's row iteration.
@@ -447,6 +460,7 @@ pub fn build_loading_screen_atlas_with_composition<'a>(
         lookup_optional_atlas_entries(&by_label, preview_label.as_deref(), &marker_labels);
     Some(LoadingScreenAtlas {
         texture,
+        wide_picture: None,
         background: background_label.and_then(|label| by_label.get(&label).copied()),
         progress_frame0: *by_label.get("progbarm.shp")?,
         participants: participant_labels
@@ -494,6 +508,7 @@ pub fn build_campaign_loading_screen_atlas(
         .collect();
     Some(LoadingScreenAtlas {
         texture,
+        wide_picture: None,
         background: Some(*by_label.get(CAMPAIGN_BACKGROUND_LABEL)?),
         progress_frame0: *by_label.get(CAMPAIGN_PROGRESS_LABEL)?,
         participants: Vec::new(),

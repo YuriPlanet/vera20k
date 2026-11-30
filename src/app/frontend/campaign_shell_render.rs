@@ -6,7 +6,7 @@
 
 use anyhow::Result;
 
-use crate::app::frontend::main_menu_shell_render::push_list_backing;
+use crate::app::frontend::main_menu_shell_render::{self as main_menu, push_list_backing};
 use crate::app::frontend::menu_page_render::{
     FamilyFrame, FamilyPage, encode_family_page, family_art_ready, page_panel_state,
 };
@@ -20,7 +20,9 @@ use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
 use crate::render::batch::SpriteInstance;
+use crate::render::bit_font::BitFont;
 use crate::render::main_menu_shell_chrome::{CampaignShellArt, MainMenuShellChromeEntry};
+use crate::render::movie_backdrop::WidePage;
 use crate::render::shell_paint::{
     PARENT_BACKGROUND_DEPTH, PaintLabel, SHELL_TEXT_RGB_ENABLED, STATIC_IMAGE_DEPTH,
     push_entry_crop_scaled, push_entry_scaled,
@@ -59,6 +61,14 @@ fn push_emblem(
     }
 }
 
+/// Whether the page paints the dialog's own background: a wide page has a
+/// picture or its blurred copy in its place. RA2 mode's emblems are opaque
+/// strips of that background, so there it stays under them, unless the
+/// player's RA2 picture (`ra2_picture`) replaces it.
+fn own_background(layout: &CampaignLayout, ra2_mode: bool, ra2_picture: bool) -> bool {
+    !layout.page.is_wide() || (ra2_mode && !ra2_picture)
+}
+
 /// The difficulty trackbar in its `window` (`0x0061D950` paint): the area it
 /// saved under itself, one unit darker, over (w+1)x(h+1); the TRAKGRIP
 /// thumb; then the two bevel boxes (`0x0061E204`, `0x0061E269`) over both.
@@ -67,13 +77,15 @@ fn push_slider(
     art: &CampaignShellArt,
     (window, scale): (RectPx, ShellScale),
     background_origin: (i32, i32),
+    own_background: bool,
     position: i32,
 ) {
     // The native metrics below (the one-pixel saved area, the 22-pixel thumb and
     // the frame's two-pixel border) are authored numbers: the window maps back
     // first and the art is stretched, so paint and press track the same rail.
     let slider = scale.base_rect(window);
-    if let Some(dark) = art.background_dark {
+    // A wide page has its own ground there ([`wide_grounds`]).
+    if let Some(dark) = art.background_dark.filter(|_| own_background) {
         push_entry_crop_scaled(
             out,
             dark,
@@ -108,19 +120,23 @@ fn campaign_sprites(
     art: &CampaignShellArt,
     layout: &CampaignLayout,
     children: bool,
+    own_background: bool,
     list_box: Option<(RectPx, Option<RectPx>)>,
 ) -> Vec<SpriteInstance> {
     let mut out = Vec::new();
     let scale = layout.scale;
     // Background_Overlay (`0x0072E730`) at `[0x00B0FC1C]`: centred only from
     // 1024x768 up (`0x0072EC70`). A scaled dialog starts at the authored
-    // origin instead, which the scale places in the window.
-    let background_origin = if scale.is_unscaled() {
+    // origin instead, which the scale places in the window, and a wide one
+    // moves with the emblems.
+    let background_origin = if layout.page.is_wide() {
+        (-layout.page.wide_shift(), 0)
+    } else if scale.is_unscaled() {
         crate::ui::shell::geom::dialog_origin(layout.page.screen.w, layout.page.screen.h)
     } else {
         (0, 0)
     };
-    if let Some(background) = art.background {
+    if let Some(background) = art.background.filter(|_| own_background) {
         push_entry_scaled(
             &mut out,
             background,
@@ -138,9 +154,11 @@ fn campaign_sprites(
         art,
         (layout.slider_rect(campaign.menu()), scale),
         background_origin,
+        own_background,
         campaign.difficulty(),
     );
-    if let Some((window, bar)) = list_box {
+    // A wide page has its own ground there too.
+    if let Some((window, bar)) = list_box.filter(|_| own_background) {
         let backgrounds = (art.background, art.background_dark);
         let screen = (layout.page.screen.w, layout.page.screen.h);
         push_list_backing(&mut out, backgrounds, screen, scale, window, bar);
@@ -223,6 +241,43 @@ fn campaign_labels<'a>(
     captions.chain(difficulty).collect()
 }
 
+/// VERA: the darker grounds of a wide page without the dialog's own
+/// background, behind the slider with its labels, behind the captions'
+/// text, and on Ares's list behind its rows and the summary.
+fn wide_grounds(
+    bit_font: &BitFont,
+    layout: &CampaignLayout,
+    menu: &CampaignMenu,
+    labels: &[PaintLabel<'_>],
+    own_background: bool,
+) -> Vec<RectPx> {
+    use crate::ui::skirmish_shell::choose_map_page::text_shade;
+    if own_background || labels.is_empty() {
+        return Vec::new();
+    }
+    let factor = layout.scale.factor();
+    let shade = |label: &PaintLabel<'_>| {
+        let width = (label.rect.w as f32 / factor).max(1.0) as u32;
+        let lines = bit_font.wrap_layout(&label.text, width);
+        let size = [lines.width, lines.height].map(|side| (side as f32 * factor).ceil() as i32);
+        text_shade(label.rect, (size[0], size[1]), false, layout.scale)
+    };
+    let caption = |label: &&PaintLabel<'_>| {
+        label.align == ShellAlign::H_CENTER && !label.text.is_empty()
+    };
+    let mut grounds = vec![layout.difficulty_ground(menu)];
+    grounds.extend(labels.iter().filter(caption).map(shade));
+    if let Some(list) = menu.list().map(|list| layout.list(list)) {
+        grounds.push(list.list);
+        let summary = |label: &&PaintLabel<'_>| Some(label.rect) == list.summary;
+        grounds.extend(labels.iter().filter(summary).map(|label| {
+            let (text, pad) = (shade(label), (8.0 * factor).round() as i32);
+            RectPx::new(label.rect.x - pad, text.y, label.rect.w + 2 * pad, text.h)
+        }));
+    }
+    grounds
+}
+
 /// Paint dialog `0x94`. Returns `false` when its art is missing.
 pub(crate) fn render_campaign_page(
     platform: &mut PlatformState,
@@ -258,9 +313,10 @@ pub(crate) fn render_campaign_page(
     if !crate::app::App::ensure_campaign_art(renderer, frontend, process_assets) {
         return Ok(false);
     }
-    let layout = shell_layout::campaign_layout(&renderer.gpu);
+    let wide = frontend.wide_menus;
+    let layout = shell_layout::campaign_layout(&renderer.gpu, wide);
     let page = FamilyPage::Campaign;
-    let tree = page.tree(&renderer.gpu, frontend);
+    let tree = page.tree(&renderer.gpu, frontend, wide);
     let panel = page_panel_state(
         frontend,
         process_assets,
@@ -275,6 +331,15 @@ pub(crate) fn render_campaign_page(
         .campaign_art
         .as_ref()
         .expect("ensured before render");
+    let ra2_mode = crate::util::ra2_launch::enabled();
+    let ra2_picture = if ra2_mode && layout.page.is_wide() {
+        let background = layout.page.wide_content(RectPx::new(0, 0, 632, 568));
+        let page = WidePage::CampaignRa2;
+        main_menu::wide_aligned_draws(renderer, frontend, &layout.page, background, page)
+    } else {
+        None
+    };
+    let own_background = own_background(&layout, ra2_mode, ra2_picture.is_some());
     let title = CAMPAIGN_PAGE.title_key;
     let stock = CampaignMenu::Stock;
     let menu = (frontend.campaign.as_ref()).map_or(&stock, CampaignShellState::menu);
@@ -294,17 +359,41 @@ pub(crate) fn render_campaign_page(
             .and_then(|geometry| geometry.scrollbar);
         (layout.list(list).list, bar)
     });
-    frame.under.push(TexturedDraw {
-        texture: &art.texture,
-        instances: campaign_sprites(&frontend.campaign, art, &layout, children, list_box),
-    });
+    let picture = match ra2_mode {
+        true => WidePage::CampaignRa2,
+        false => WidePage::Campaign,
+    };
+    frame.wide = ra2_picture
+        .or_else(|| main_menu::wide_still_draws(renderer, frontend, layout.page(menu), picture));
     frame.labels = campaign_labels(
         &frontend.campaign,
         process_assets,
         &layout,
         children,
-        crate::util::ra2_launch::enabled(),
+        ra2_mode,
     );
+    let grounds = wide_grounds(
+        &renderer.bit_font,
+        &layout,
+        menu,
+        &frame.labels,
+        own_background,
+    );
+    if !grounds.is_empty() {
+        let draw = main_menu::wide_grounds(frontend, &grounds);
+        frame.under.extend(draw);
+    }
+    frame.under.push(TexturedDraw {
+        texture: &art.texture,
+        instances: campaign_sprites(
+            &frontend.campaign,
+            art,
+            &layout,
+            children,
+            own_background,
+            list_box,
+        ),
+    });
     if let Some((list, gui, root, node)) = list
         && let (Some(geometry), Some(view)) = (gui.list_geometry(node), gui.list_view(node))
     {
@@ -380,7 +469,7 @@ fn render_catalog(
     };
     let difficulty = campaign.difficulty();
     let difficulty_key = campaign.difficulty_label_key();
-    let layout = shell_layout::campaign_catalog_layout(&renderer.gpu);
+    let layout = shell_layout::campaign_catalog_layout(&renderer.gpu, frontend.wide_menus);
     catalog::sync(&mut frontend.shell_controller, &layout, rows, difficulty);
     let panel = page_panel_state(
         frontend,
@@ -397,7 +486,10 @@ fn render_catalog(
         panel,
         CAMPAIGN_PAGE.title_key,
     );
-    frame.backdrop = true;
+    let is_wide = layout.page.is_wide();
+    frame.backdrop = !is_wide;
+    frame.wide =
+        main_menu::wide_still_draws(renderer, frontend, &layout.page, WidePage::Campaign);
     let controller = &frontend.shell_controller;
     frame.buttons = controller
         .root_in(CAMPAIGN_DIALOG)
@@ -406,8 +498,15 @@ fn render_catalog(
         && let Some((gui, root)) = frame.buttons
         && let Some((geometry, view)) = family_list_view(controller, CAMPAIGN_DIALOG)
     {
-        frame.list_boxes.push((layout.list, geometry.scrollbar));
         let selected = view.selected.and_then(|index| rows.get(index));
+        if is_wide {
+            let difficulty = selected.is_some_and(|row| !row.no_difficulty);
+            let grounds = layout.wide_grounds(difficulty);
+            let draw = main_menu::wide_grounds(frontend, &grounds);
+            frame.under.extend(draw);
+        } else {
+            frame.list_boxes.push((layout.list, geometry.scrollbar));
+        }
         let text_of = |id| match id {
             id if id == i32::from(catalog::GROUP) => {
                 let group = selected
@@ -513,6 +612,20 @@ fn render_catalog(
 mod tests {
     use super::*;
     use crate::assets::asset_manager::MediaArchiveMode;
+
+    /// RA2 mode's emblems carry its background, which a wide page keeps
+    /// unless the player's RA2 picture replaces it.
+    #[test]
+    fn a_wide_page_keeps_the_background_ra2_modes_emblems_need() {
+        use crate::ui::campaign_shell::{compute_layout, compute_wide_layout};
+        let wide = compute_wide_layout(1920, 1080).unwrap();
+        assert!(!own_background(&wide, false, false));
+        assert!(own_background(&wide, true, false));
+        assert!(!own_background(&wide, true, true));
+        let retail = compute_layout(800, 600);
+        assert!(own_background(&retail, false, false));
+        assert!(own_background(&retail, true, false));
+    }
 
     #[test]
     fn campaign_labels_follow_the_launch_mode() {

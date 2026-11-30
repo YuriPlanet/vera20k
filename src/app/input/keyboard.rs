@@ -280,7 +280,13 @@ fn layout_and_pointer(
         )
     };
     Some((
-        crate::app::frontend::shell_layout::keyboard_layout(&renderer.gpu, width, height, shell),
+        crate::app::frontend::shell_layout::keyboard_layout(
+            &renderer.gpu,
+            width,
+            height,
+            shell,
+            frontend.wide_menus,
+        ),
         pointer,
     ))
 }

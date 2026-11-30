@@ -16,6 +16,7 @@ use crate::app::renderer_state::RendererState;
 use crate::app::shell_lan::LanShellRuntime;
 use crate::app::state::PlatformState;
 use crate::render::hud_paint::Material;
+use crate::render::movie_backdrop::WidePage;
 use crate::render::shell_text_reveal::PathAReveal;
 use crate::ui::lan_shell::{CHAT_LOG, GAMES, JOIN, PAGE, PLAYERS, STATUS, TITLE};
 use crate::ui::shell::controller::DialogController;
@@ -120,7 +121,7 @@ pub(crate) fn render_lan_lobby(
         }
     }
     let now = Instant::now();
-    let layout = crate::app::shell_lan::layout(&renderer.gpu)
+    let layout = crate::app::shell_lan::layout(&renderer.gpu, frontend.wide_menus)
         .with_touch_send(platform.touch_send);
     let scale = layout.page.scale;
     let width = renderer.render_width(&frontend.screen);
@@ -176,8 +177,20 @@ pub(crate) fn render_lan_lobby(
         .as_ref()
         .expect("BB control art");
     // BB's native background is precisely the ordinary MNSCRN shell family.
-    let mut art =
-        super::launcher_options::launcher_background_instances(atlas, width, height, scale);
+    let wide_panel = (layout.page.is_wide())
+        .then(|| crate::ui::skirmish_shell::compute_layout_on(scale, width, height));
+    let mut art = match &wide_panel {
+        Some(common) => {
+            let mut art = super::launcher_options::wide_panel_instances(atlas, common);
+            if !leaving {
+                super::modals::push_wide_shades(&mut art, atlas, &[layout.wide_ground()]);
+            }
+            art
+        }
+        None => {
+            super::launcher_options::launcher_background_instances(atlas, width, height, scale)
+        }
+    };
     if let Some(frame) = monitor.and_then(|frame| atlas.launcher_warning_frames.get(frame)) {
         push_flag_entry_clipped_centered(
             &mut art,
@@ -198,7 +211,11 @@ pub(crate) fn render_lan_lobby(
     }
     let mut controls = Vec::new();
     let mut texts = Vec::new();
-    let mut overlay = ShellFrameOverlay::default();
+    let mut overlay = ShellFrameOverlay {
+        wide_background: (wide_panel.as_ref())
+            .map(|common| super::launcher_options::wide_background(WidePage::LanLobby, common)),
+        ..Default::default()
+    };
     // VERA's Create Game box shows over the bare backdrop, as the online
     // lobby's does.
     let gui = frontend.shell_controller.gui();

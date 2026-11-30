@@ -43,6 +43,7 @@ fn stored_box(profile: &mut RetailOptionsProfile, id: C) -> Option<&mut bool> {
         C::HdRadar => &mut profile.hd_radar,
         C::SmoothSidebar => &mut profile.smooth_sidebar,
         C::SmoothOnlineMenus => &mut profile.smooth_online_menus,
+        C::WideMainMenu => &mut profile.wide_main_menu,
         C::VSync => &mut profile.vsync,
         C::RenderInterpolation => &mut profile.render_interpolation,
         C::HighRefreshRateInBattle => &mut profile.high_refresh_rate_in_battle,

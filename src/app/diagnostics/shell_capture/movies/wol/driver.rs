@@ -343,6 +343,25 @@ impl WolCapture {
                             self.settle();
                             return Ok(());
                         }
+                        if target == WolTarget::ModernMessage {
+                            use crate::app::shell_wol::{WolBoxThen, WolPage};
+                            let message = crate::ui::wol_shell::message_box(
+                                "This box sends nothing.".into(),
+                                "OK".into(),
+                            );
+                            let dialog = message.dialog;
+                            let then = WolBoxThen::Login;
+                            (state.frontend.wol.as_mut()).context("visit")?.page =
+                                WolPage::Message { message, then };
+                            state.frontend.shell_controller.reset_to(dialog);
+                            self.event(frame, "a box over the online backdrop");
+                            MoviesCapture::restore_neutral_pointer(
+                                &state.renderer.gpu,
+                                &mut state.match_state.input,
+                            );
+                            self.settle();
+                            return Ok(());
+                        }
                         // These are visual-only captures. Play as Guest joins
                         // the live lobby immediately, so they use the account form.
                         welcome_click(state, choice.account);

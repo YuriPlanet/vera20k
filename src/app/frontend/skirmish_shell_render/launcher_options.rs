@@ -15,6 +15,7 @@ use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
 use crate::render::batch::SpriteInstance;
+use crate::render::movie_backdrop::{WidePage, beside_panel};
 use crate::render::bit_font::BitFont;
 use crate::render::hud_paint::{HudPaint, Material};
 use crate::ui::main_menu_dialogs::options::OptionsDialogState;
@@ -180,6 +181,42 @@ pub(super) fn launcher_background_instances(
     out
 }
 
+/// A wide page's panel and lower strip, over the background the compositor
+/// draws first ([`wide_background`]).
+pub(super) fn wide_panel_instances(
+    atlas: &SkirmishShellChromeAtlas,
+    common: &SkirmishShellLayout,
+) -> Vec<SpriteInstance> {
+    let mut out = Vec::new();
+    push_right_panel_base_instances(&mut out, atlas, common, false);
+    push_wide_lower_strip_instances(&mut out, atlas, common);
+    out
+}
+
+/// Wide `page`'s entry in [`super::in_game_shell::ShellFrameOverlay`], on
+/// `common`'s panel.
+pub(super) fn wide_background(
+    page: WidePage,
+    common: &SkirmishShellLayout,
+) -> (WidePage, [RectPx; 2]) {
+    let beside = beside_panel(common.right_panel.top.x, common.scale);
+    (page, [beside, common.screen])
+}
+
+/// Wide Options' panel, lower strip and heading lines.
+fn wide_options_instances(
+    atlas: &SkirmishShellChromeAtlas,
+    layout: &LauncherOptionsLayout,
+    common: &SkirmishShellLayout,
+) -> Vec<SpriteInstance> {
+    let mut out = wide_panel_instances(atlas, common);
+    for line in layout.wide_heading_lines() {
+        let tint = OWNERDRAW_BEVEL_DARK_RGB_FROM_PACKED_00807A68;
+        push_solid_rect(&mut out, atlas, line, tint, SHELL_CONTROL_DEPTH);
+    }
+    out
+}
+
 pub(crate) fn render_launcher_options(
     platform: &mut PlatformState,
     renderer: &mut RendererState,
@@ -253,12 +290,15 @@ pub(crate) fn render_launcher_options(
         .skirmish_shell_chrome
         .as_ref()
         .expect("launcher atlas");
-    let mut instances = launcher_background_instances(
-        atlas,
-        renderer.render_width(&frontend.screen),
-        renderer.render_height(&frontend.screen),
-        scale,
-    );
+    let width = renderer.render_width(&frontend.screen);
+    let height = renderer.render_height(&frontend.screen);
+    let wide_panel = layout
+        .is_wide()
+        .then(|| crate::ui::skirmish_shell::compute_layout_on(scale, width, height));
+    let mut instances = match &wide_panel {
+        Some(common) => wide_options_instances(atlas, &layout, common),
+        None => launcher_background_instances(atlas, width, height, scale),
+    };
     if let Some(frame) = monitor_frame.and_then(|frame| atlas.launcher_warning_frames.get(frame)) {
         push_flag_entry_clipped_centered(
             &mut instances,
@@ -344,6 +384,8 @@ pub(crate) fn render_launcher_options(
         super::in_game_shell::ShellFrameOverlay {
             controls: popup,
             texts: page.popup_texts,
+            wide_background: wide_panel
+                .map(|common| wide_background(WidePage::Options, &common)),
             ..Default::default()
         },
         super::in_game_shell::ShellFrameCursor::Visible,

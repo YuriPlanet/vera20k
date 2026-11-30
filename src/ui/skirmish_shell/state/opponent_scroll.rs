@@ -1,5 +1,5 @@
 //! VERA's scrollbar beside the computer rows of a map with more starts than
-//! the page shows rows ([`shown_player_rows`]), up to thirty. The player's own
+//! the page shows rows ([`SkirmishShellState::shown_rows`]), up to thirty. The player's own
 //! row stays first; the rows under it show the map's computer rows from
 //! [`SkirmishShellState::first_opponent`]. It is the shared list scrollbar
 //! (`0x0061C690`), a row a step: the page's gui List over the computer rows
@@ -10,7 +10,7 @@
 use crate::map::scenario_menu::MapMenuEntry;
 use vera20k_gui::shell::list::{ListMetrics, ShellListGeometry};
 
-use super::super::layout::{RectPx, SkirmishShellLayout, shown_player_rows};
+use super::super::layout::{RectPx, SkirmishShellLayout};
 use super::SkirmishShellState;
 use super::player_name::selected_player_rows;
 
@@ -21,7 +21,7 @@ pub fn opponent_scroll_rows(
     maps: &[MapMenuEntry],
 ) -> Option<(usize, usize)> {
     let rows = selected_player_rows(state, maps);
-    let shown = shown_player_rows(rows);
+    let shown = state.shown_rows(rows);
     (rows > shown).then(|| (rows - 1, shown - 1))
 }
 

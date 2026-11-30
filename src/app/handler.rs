@@ -477,6 +477,7 @@ impl App {
                     &state.match_state,
                     &state.process_assets,
                     &mut state.audio.sfx_player,
+                    state.persistence.options_profile.wide_main_menu,
                     down,
                 );
                 if let Some(step) = step {
@@ -1490,6 +1491,7 @@ impl App {
                         &mut state.frontend,
                         &mut state.match_state,
                         &mut state.process_assets,
+                        &mut state.persistence,
                     );
                 }
                 if let Some(session) = self.hidden_run.as_mut()

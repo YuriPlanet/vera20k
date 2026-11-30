@@ -109,7 +109,7 @@ impl App {
         let rows = options_profile.unlocked_movies(MovieCatalog::for_launch());
         frontend.movie_list = Some(rows);
         Self::show_shell_page(frontend, ShellRoute::MovieList, MOVIE_LIST_DIALOG);
-        Self::movie_list_sync(gpu, frontend);
+        Self::movie_list_sync(gpu, frontend, options_profile.wide_main_menu);
     }
 
     /// Binds the controller to the page and keeps its list `0x744`, the
@@ -118,8 +118,10 @@ impl App {
     fn movie_list_sync(
         gpu: &GpuContext,
         frontend: &mut FrontendState,
+        wide_main_menu: bool,
     ) -> crate::ui::movies_credits_shell::MovieListLayout {
-        let layout = crate::app::frontend::shell_layout::movie_list_layout(gpu);
+        let layout =
+            crate::app::frontend::shell_layout::movie_list_layout(gpu, wide_main_menu);
         let retained = frontend.movie_list_selection;
         let controller = &mut frontend.shell_controller;
         controller.ensure_active(MOVIE_LIST_DIALOG);
@@ -166,10 +168,11 @@ impl App {
         match_state: &MatchState,
         process_assets: &ProcessAssets,
         sfx_player: &mut Option<SfxPlayer>,
+        wide_main_menu: bool,
         down: Option<bool>,
     ) -> Option<ClientStep> {
         use crate::app::frontend::shell_transition::ShellSlideKind::MovieList;
-        let layout = Self::movie_list_sync(gpu, frontend);
+        let layout = Self::movie_list_sync(gpu, frontend, wide_main_menu);
         let rect_of = |id| layout.rect_of(id);
         let nodes = crate::ui::movies_credits_shell::movie_list_nodes;
         match Self::screen_page_pointer(
