@@ -165,7 +165,7 @@ pub(crate) fn mission_unload(
             rules,
             id,
         );
-        sim.apply_locomotor_follow_ups(rules, effects);
+        sim.apply_call_follow_ups(rules, effects);
         commence_if_ready(
             &sim.substrate.occupancy,
             &mut sim.substrate.entities,
@@ -486,7 +486,7 @@ fn unload_finishing(
             rules,
             id,
         );
-        sim.apply_locomotor_follow_ups(rules, effects);
+        sim.apply_call_follow_ups(rules, effects);
         commence_if_ready(
             &sim.substrate.occupancy,
             &mut sim.substrate.entities,

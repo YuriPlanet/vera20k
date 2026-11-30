@@ -976,7 +976,7 @@ impl Simulation {
                 1,
                 turn_index,
             );
-            self.apply_locomotor_follow_ups(call.rules, &mut call.frame_effects);
+            self.apply_call_follow_ups(call.rules, &mut call.frame_effects);
             return accepted;
         }
         //4B404B..4B4062: the crate question on the first cell.
@@ -1076,7 +1076,7 @@ impl Simulation {
                     2,
                     turn_index,
                 );
-                self.apply_locomotor_follow_ups(call.rules, &mut call.frame_effects);
+                self.apply_call_follow_ups(call.rules, &mut call.frame_effects);
                 accepted
             }
             FreshDispatch::Gate { .. } => {
@@ -1102,7 +1102,7 @@ impl Simulation {
                     self.overlay_grid.as_ref(),
                     call,
                 );
-                self.apply_locomotor_follow_ups(call.rules, &mut call.frame_effects);
+                self.apply_call_follow_ups(call.rules, &mut call.frame_effects);
                 refused
             }
             FreshDispatch::Retry(retry) => {
@@ -1159,7 +1159,7 @@ impl Simulation {
                     self.overlay_grid.as_ref(),
                     call,
                 );
-                self.apply_locomotor_follow_ups(call.rules, &mut call.frame_effects);
+                self.apply_call_follow_ups(call.rules, &mut call.frame_effects);
                 refused
             }
             FreshDispatch::UncloakContacts { retry } => {
@@ -1279,7 +1279,7 @@ fn track_fresh_finalize(
     leave_crate_pickup(
         playfield_bounds,
         playfield_size_height,
-        &mut substrate.locomotor_follow_ups,
+        &mut substrate.call_follow_ups,
         resolved_terrain.as_ref(),
         shared_cell_dummy,
         overlays,

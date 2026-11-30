@@ -127,7 +127,7 @@ fork_helpers! {
     lifecycle_outputs,
     unit_voice_visit_interest,
     mission_spawned_entities,
-    ice_zones_stale,
+    navigation_requests,
     ownership_changed_since_output,
     frame_overlay_updates,
     frame_overlay_removals,

@@ -191,7 +191,7 @@ pub(crate) fn update_bunker(
                     building_id,
                     unit_id,
                 );
-                sim.apply_locomotor_follow_ups(rules, frame_effects);
+                sim.apply_call_follow_ups(rules, frame_effects);
                 // Building4591AF..4591C4 ignores Force_Track's return and
                 // enters state3, including when both raw cells are equal.
                 set_state(&mut sim.substrate, building_id, BunkerState::TrackStep);

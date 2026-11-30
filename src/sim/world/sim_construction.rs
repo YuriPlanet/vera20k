@@ -25,6 +25,7 @@ use super::ChangedLooks;
 use super::DEFAULT_SIM_SEED;
 use super::FrameChannel;
 use super::LoadObjectLifecycle;
+use super::NavigationRequests;
 use super::ObjectSubstrate;
 use super::Simulation;
 use super::SyncedWorld;
@@ -285,7 +286,7 @@ impl Simulation {
             lifecycle_outputs: Forked::new(FrameChannel::default()),
             unit_voice_visit_interest: Default::default(),
             mission_spawned_entities: Forked::new(false),
-            ice_zones_stale: Forked::new(false),
+            navigation_requests: Forked::new(NavigationRequests::default()),
             ownership_changed_since_output: Forked::new(false),
             frame_overlay_updates: Forked::new(Vec::new()),
             frame_overlay_removals: Forked::new(Vec::new()),

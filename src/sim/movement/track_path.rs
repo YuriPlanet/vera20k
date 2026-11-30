@@ -921,7 +921,7 @@ impl Simulation {
                     id,
                     rules,
                 );
-                self.apply_locomotor_follow_ups(rules, frame_effects);
+                self.apply_call_follow_ups(rules, frame_effects);
             }
             EntityCategory::Aircraft => {
                 foot_null_destination(
@@ -950,7 +950,7 @@ impl Simulation {
                     id,
                     rules,
                 );
-                self.apply_locomotor_follow_ups(rules, frame_effects);
+                self.apply_call_follow_ups(rules, frame_effects);
             }
             EntityCategory::Structure => {
                 Self::set_building_destination(&self.interner, &mut self.substrate, id, None, rules)
@@ -1502,7 +1502,7 @@ impl Simulation {
                     None,
                     rules,
                 );
-                self.apply_locomotor_follow_ups(rules, frame_effects);
+                self.apply_call_follow_ups(rules, frame_effects);
             }
             if !dock_fast_return
                 && let FactoryExitArm::Returns(_) = unit_factory_exit_arm(
@@ -1557,7 +1557,7 @@ impl Simulation {
                 id,
                 rules,
             );
-            self.apply_locomotor_follow_ups(rules, frame_effects);
+            self.apply_call_follow_ups(rules, frame_effects);
             return true;
         };
         // 7424B1..7424F0 casts the requested receiver to CellClass. A Foot
@@ -1594,7 +1594,7 @@ impl Simulation {
                 requested_cell,
                 rules,
             );
-        self.apply_locomotor_follow_ups(rules, frame_effects);
+        self.apply_call_follow_ups(rules, frame_effects);
         unit_tunnel_arm(
             self.playfield_bounds(),
             self.playfield_size_height(),
@@ -1707,7 +1707,7 @@ impl Simulation {
                             id,
                             rules,
                         );
-                        self.apply_locomotor_follow_ups(rules, frame_effects);
+                        self.apply_call_follow_ups(rules, frame_effects);
                         return true;
                     }
                 }
@@ -2265,7 +2265,7 @@ impl Simulation {
     /// What the Teleporter arm's and Foot's stops leave for the world (a
     /// Jumpjet whose search fails destroys itself, Foot's null tail) is
     /// applied before the setter goes on
-    /// ([`Self::apply_locomotor_follow_ups`]).
+    /// ([`Self::apply_call_follow_ups`]).
     /// Returns whether Foot 0x4D94B0 ran.
     pub(crate) fn set_unit_null_destination(
         &mut self,
@@ -2327,7 +2327,7 @@ impl Simulation {
                 None,
                 rules,
             );
-            self.apply_locomotor_follow_ups(rules, frame_effects);
+            self.apply_call_follow_ups(rules, frame_effects);
         }
         let Some(actor) = self.substrate.entities.get_mut(id) else {
             return false;
@@ -2387,7 +2387,7 @@ impl Simulation {
             id,
             rules,
         );
-        self.apply_locomotor_follow_ups(rules, frame_effects);
+        self.apply_call_follow_ups(rules, frame_effects);
         true
     }
 }

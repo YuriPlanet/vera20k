@@ -243,7 +243,7 @@ pub(crate) fn walk_find_sub_cell_dest(
     leave_crate_pickup(
         playfield_bounds,
         playfield_size_height,
-        &mut substrate.locomotor_follow_ups,
+        &mut substrate.call_follow_ups,
         resolved_terrain.as_ref(),
         shared_cell_dummy,
         overlays,
@@ -313,7 +313,7 @@ impl crate::sim::world::Simulation {
             rules,
             registry,
         )?;
-        self.apply_locomotor_follow_ups(rules, frame_effects);
+        self.apply_call_follow_ups(rules, frame_effects);
         let Some(loco) = self
             .substrate
             .entities
@@ -352,7 +352,7 @@ impl crate::sim::world::Simulation {
                     id,
                     rules,
                 );
-                self.apply_locomotor_follow_ups(rules, frame_effects);
+                self.apply_call_follow_ups(rules, frame_effects);
                 answer?;
             }
         }

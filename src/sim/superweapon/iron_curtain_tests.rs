@@ -113,7 +113,6 @@ fn waypoint_curtain_uses_ground_spread_order_including_warped_foot() {
             &mut sim,
             &rules,
             1,
-            None,
             &mut crate::sim::world::FrameEffects::default()
         ));
         let called: Vec<_> = OBSERVED
@@ -176,7 +175,6 @@ fn waypoint_curtain_on_a_slope_past_the_table_plays_at_ground_zero() {
         &mut sim,
         &rules,
         1,
-        None,
         &mut crate::sim::world::FrameEffects::default()
     ));
     let anim = sim.substrate.anims.iter().next().unwrap().1;
@@ -204,7 +202,6 @@ fn waypoint_curtain_calls_existing_infantry_and_organic_receivers_with_null_hous
         &mut sim,
         &rules,
         1,
-        None,
         &mut crate::sim::world::FrameEffects::default()
     ));
     let damage: Vec<_> = OBSERVED
@@ -275,7 +272,6 @@ fn observed_launch(
         cell.0,
         cell.1,
         sw_type,
-        None,
         &mut crate::sim::world::FrameEffects::default(),
     );
     (launched, OBSERVED.take().unwrap())
@@ -685,7 +681,6 @@ fn the_invoke_anim_plays_its_report() {
         10,
         10,
         sw_type,
-        None,
         &mut crate::sim::world::FrameEffects::default()
     ));
     assert!(sim.sound_events.iter().any(|event| matches!(
@@ -715,7 +710,6 @@ fn a_curtained_tank_draws_its_tint_number_in_its_own_ai() {
                 10,
                 10,
                 sw_type,
-                None,
                 &mut crate::sim::world::FrameEffects::default()
             ));
         }
@@ -765,7 +759,6 @@ fn curtained_infantry_die_and_announce_each_loss() {
         10,
         10,
         sw_type,
-        None,
         &mut crate::sim::world::FrameEffects::default()
     ));
 
@@ -828,7 +821,6 @@ fn iron_curtain_effect_on_organics_selects_kill_invulnerable_or_ignore() {
             10,
             10,
             sw_type,
-            None,
             &mut crate::sim::world::FrameEffects::default()
         ));
         for id in [infantry, dolphin] {

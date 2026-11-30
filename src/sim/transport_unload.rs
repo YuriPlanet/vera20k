@@ -735,7 +735,7 @@ fn eject_head_passenger(
                         pax_id,
                         rules,
                     );
-                    sim.apply_locomotor_follow_ups(rules, effects);
+                    sim.apply_call_follow_ups(rules, effects);
                 }
                 let powered = sim.substrate.entities.get(pax_id).and_then(|passenger| {
                     let cells = sim

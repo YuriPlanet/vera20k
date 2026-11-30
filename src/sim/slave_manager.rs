@@ -114,6 +114,7 @@ use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
@@ -1840,7 +1841,7 @@ impl Simulation {
                     DO_SHOVEL,
                     rules,
                 );
-                self.apply_locomotor_follow_ups(rules, frame_effects);
+                self.apply_call_follow_ups(rules, frame_effects);
             }
             // ftol(min(1.0, Storage - total)): one level while not full.
             if let Some(bale) = crate::sim::miner::extract_bale(
@@ -1889,7 +1890,7 @@ impl Simulation {
             DO_READY,
             rules,
         );
-        self.apply_locomotor_follow_ups(rules, frame_effects);
+        self.apply_call_follow_ups(rules, frame_effects);
         Ok((1, true))
     }
 }
@@ -2123,7 +2124,14 @@ impl Simulation {
                 continue;
             }
             let Some(new_house) = new_house else {
-                self.slave_dies_unfreed(slave, rules, registry, frame_effects);
+                slave_dies_unfreed(
+                    &self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &mut self.interner,
+                    slave,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, frame_effects);
                 continue;
             };
             self.change_owner_with_rules(slave, new_house, rules, registry, frame_effects);
@@ -2155,7 +2163,7 @@ impl Simulation {
                 true,
                 rules,
             );
-            self.apply_locomotor_follow_ups(rules, frame_effects);
+            self.apply_call_follow_ups(rules, frame_effects);
             first_freed.get_or_insert(slave);
         }
         if let (Some(slave), Some(sound)) =
@@ -2231,39 +2239,37 @@ impl Simulation {
         );
         self.uninit_with_context(slave, UninitContext::new(rules).with_effects(frame_effects));
     }
+}
 
-    /// `vt+0x16C(&Strength, 0, C4Warhead, 0, 0, 0, 0)` (`0x006B0BDF..`).
-    fn slave_dies_unfreed(
-        &mut self,
-        slave: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(health) = self
-            .substrate
-            .entities
-            .get(slave)
-            .map(|entity| entity.health.current())
-        else {
-            return;
-        };
-        let c4 = self.interner.intern(&rules.bridge_warheads.c4_name);
-        let event = crate::sim::combat::EntityDamageEvent::direct_receiver(
-            slave,
-            health,
-            0,
-            crate::sim::combat::RAD_NO_ATTACKER,
-            None,
-            c4,
-            crate::sim::combat::ReceiverCallFlags {
-                ignore_defenses: false,
-                arg6: false,
-            },
-        );
-        self.commit_direct_damage_receiver(rules, registry, event, frame_effects);
-    }
+/// `vt+0x16C(&Strength, 0, C4Warhead, 0, 0, 0, 0)` (`0x006B0BDF..`), left
+/// for the world caller ([`crate::sim::world::DamageNote`]).
+fn slave_dies_unfreed(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &mut StringInterner,
+    slave: u64,
+    rules: &RuleSet,
+) {
+    let Some(health) = entities.get(slave).map(|entity| entity.health.current()) else {
+        return;
+    };
+    let c4 = interner.intern(&rules.bridge_warheads.c4_name);
+    let event = crate::sim::combat::EntityDamageEvent::direct_receiver(
+        slave,
+        health,
+        0,
+        crate::sim::combat::RAD_NO_ATTACKER,
+        None,
+        c4,
+        crate::sim::combat::ReceiverCallFlags {
+            ignore_defenses: false,
+            arg6: false,
+        },
+    );
+    call_follow_ups.damage(crate::sim::world::DamageNote::Object(event));
+}
 
+impl Simulation {
     /// The hand-off (`0x006B0D10`, and `0x006B0D60`, the same body): an idle
     /// manager (state 0) moves to 4 (frame MAX) and resets every slave that
     /// is not lost to Guard, last first. `UnitClass::Deploy` runs it before

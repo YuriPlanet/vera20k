@@ -390,7 +390,7 @@ impl Simulation {
                 id,
                 rules,
             );
-            self.apply_locomotor_follow_ups(rules, effects);
+            self.apply_call_follow_ups(rules, effects);
         }
         let quiet = ares_activation_sound_mutex(self.object_placement_scope_depth(), rules);
         Self::latch_deactivated(
@@ -569,7 +569,7 @@ impl Simulation {
             id,
             rules,
         );
-        self.apply_locomotor_follow_ups(rules, effects);
+        self.apply_call_follow_ups(rules, effects);
         if let Err(cause) = answer {
             log::warn!("Deactivated unit {id} driver: {cause}");
         }

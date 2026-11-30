@@ -1072,7 +1072,7 @@ impl Simulation {
                 target,
                 rules,
             );
-            self.apply_locomotor_follow_ups(rules, effects);
+            self.apply_call_follow_ups(rules, effects);
         }
         // 0x0071AA90: the erased object's own bunker link (`+0x2E4`) names a
         // building — `BuildingClass::ClearBunker @ 0x00459470`, ahead of

@@ -496,7 +496,7 @@ impl Simulation {
                     target,
                     rules,
                 );
-                self.apply_locomotor_follow_ups(rules, effects);
+                self.apply_call_follow_ups(rules, effects);
                 if let Err(cause) = answer {
                     log::debug!("lifted gatherer {target} Stop_Moving: {cause}");
                 }
@@ -542,7 +542,7 @@ impl Simulation {
             rules,
             registry,
         );
-        self.apply_locomotor_follow_ups(rules, effects);
+        self.apply_call_follow_ups(rules, effects);
         if let Some(entity) = self.substrate.entities.get(target) {
             let coords = crate::sim::movement::ground_pose::object_get_coords(
                 entity,

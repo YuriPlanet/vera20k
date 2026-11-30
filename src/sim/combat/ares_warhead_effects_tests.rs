@@ -141,7 +141,6 @@ fn techno_curtain_scales_by_the_type_modifier() {
     crate::sim::superweapon::iron_curtain::curtain_object(
         &mut sim,
         &rules,
-        None,
         target,
         EntityCategory::Unit,
         None,

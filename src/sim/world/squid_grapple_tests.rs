@@ -746,7 +746,6 @@ fn stock_squid_iron_curtain_releases_host_then_kills_revealed_organic_owner() {
         rx,
         ry,
         sw,
-        None,
         &mut FrameEffects::default()
     ));
     // Native IC visits its center first, then the eight neighboring cells.

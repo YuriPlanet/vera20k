@@ -108,7 +108,7 @@ impl CruiseHost<'_> {
             self.rules,
         );
         self.sim
-            .apply_locomotor_follow_ups(self.rules, &mut self.frame_effects);
+            .apply_call_follow_ups(self.rules, &mut self.frame_effects);
         answer
     }
 
@@ -633,7 +633,7 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             id,
             rules,
         );
-        sim.apply_locomotor_follow_ups(rules, frame_effects);
+        sim.apply_call_follow_ups(rules, frame_effects);
         reclaim_owner_runtime(&self.sim.substrate.entities, id, runtime);
         runtime.phase()
     }

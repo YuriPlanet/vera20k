@@ -72,8 +72,8 @@ use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
-use crate::sim::world::LocomotorFollowUps;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::StructureNavigationCells;
 use crate::sim::world::deselect_over_player_shroud;
@@ -404,14 +404,14 @@ pub(crate) fn tunnel_move_to(
 /// `ILocomotion::Stop_Moving` (`0x00728C00`): [`tunnel_stop_retarget`],
 /// and with no cell the owner takes its own Health as C4Warhead damage
 /// and Destination is nulled, which it leaves for the world
-/// ([`LocomotorFollowUp::SelfDestruct`](crate::sim::world::LocomotorFollowUp::SelfDestruct)).
+/// ([`CallFollowUp::SelfDestruct`](crate::sim::world::CallFollowUp::SelfDestruct)).
 pub(crate) fn tunnel_stop_moving(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &mut EntityStore,
-    locomotor_follow_ups: &mut LocomotorFollowUps,
+    call_follow_ups: &mut CallFollowUps,
     terrain_objects: &TerrainObjectStore,
     zone_grid: Option<&ZoneGrid>,
     path_grid: Option<&PathGrid>,
@@ -434,7 +434,7 @@ pub(crate) fn tunnel_stop_moving(
         binary_frame,
         id,
     ) {
-        locomotor_follow_ups.push(crate::sim::world::LocomotorFollowUp::SelfDestruct {
+        call_follow_ups.push(crate::sim::world::CallFollowUp::SelfDestruct {
             id,
             then: crate::sim::world::SelfDestructTail::TunnelDestination,
         });
@@ -740,7 +740,7 @@ impl Simulation {
                             &self.substrate.occupancy,
                             &self.substrate.raw_cell_occupation,
                             &mut self.substrate.entities,
-                            &mut self.substrate.locomotor_follow_ups,
+                            &mut self.substrate.call_follow_ups,
                             &self.terrain_objects,
                             self.zone_grid.as_ref(),
                             self.path_grid.as_deref(),
@@ -749,7 +749,7 @@ impl Simulation {
                             self.session.binary_frame(),
                             id,
                         );
-                        self.apply_locomotor_follow_ups(rules, effects);
+                        self.apply_call_follow_ups(rules, effects);
                         tunnel_end_move(&mut self.substrate.entities, id);
                     }
                 }

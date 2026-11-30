@@ -152,6 +152,7 @@ use crate::sim::world::entity_object_type;
 use crate::sim::world::flag_house_to_lose;
 use crate::sim::world::flag_house_to_win;
 use crate::sim::world::mover_can_enter;
+use crate::sim::world::trigger_explosion_at_cell;
 use crate::sim::world::{FrameEffects, PlacementEvidence, Simulation, UninitContext};
 
 /// Atomic action IDs (appendix 5.3 order from 1000; open question 5).
@@ -1396,23 +1397,40 @@ impl Run<'_, '_, '_, '_> {
         };
         let source = self.source()?;
         let source_house = source.and_then(|s| self.sim.entities().get(s).map(|e| e.owner()));
-        let changed = self.sim.trigger_explosion_at_cell(
+        let detonated = trigger_explosion_at_cell(
+            self.sim.object_placement_scope_depth(),
+            &mut self.sim.substrate,
+            &mut self.sim.interner,
+            &mut self.sim.terrain_objects,
+            &self.sim.ore_growth_config,
+            &mut self.sim.ore_growth_state,
+            &self.sim.session,
+            &mut self.sim.scenario_rng,
+            &mut self.sim.native_unique_ids,
+            &mut self.sim.lifecycle_test_events,
+            &mut self.sim.sound_events,
+            &mut self.sim.combat_light_requests,
+            &mut self.sim.projectiles,
+            &mut self.sim.waves,
+            &mut self.sim.houses,
+            &self.sim.effect_anims,
+            &mut self.sim.resolved_terrain,
+            &self.sim.shared_cell_dummy,
+            &mut self.sim.overlay_grid,
+            &mut self.sim.smudge_grid,
+            &mut self.sim.dirty_cells,
+            &self.sim.lightning_storm,
+            &mut self.sim.alpha_shapes,
             rules,
             weapon,
             cell,
             (source.unwrap_or(RAD_NO_ATTACKER), source_house),
-            self.ctx.overlay_registry,
-            self.ctx.frame_effects,
         );
-        match changed {
-            Some(changed) => {
-                if changed {
-                    self.sim.publish_trigger_effects([
-                        crate::sim::trigger_runtime::TriggerEffect::BridgeStateChanged,
-                    ]);
-                }
-                Ok(0)
-            }
+        // The damage lands before the module reads on.
+        self.sim
+            .apply_call_follow_ups(rules, self.ctx.frame_effects);
+        match detonated {
+            Some(()) => Ok(0),
             None => status(Status::Refused),
         }
     }

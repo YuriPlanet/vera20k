@@ -212,7 +212,7 @@ impl Simulation {
                 rules,
                 registry,
             )?;
-            self.apply_locomotor_follow_ups(rules, frame_effects);
+            self.apply_call_follow_ups(rules, frame_effects);
             if selected && mech {
                 mech_crush_ahead(
                     &mut self.substrate.entities,
@@ -341,7 +341,7 @@ impl Simulation {
                     id,
                     rules,
                 );
-                self.apply_locomotor_follow_ups(rules, frame_effects);
+                self.apply_call_follow_ups(rules, frame_effects);
                 answer?;
                 let actor = self
                     .substrate
@@ -582,7 +582,7 @@ impl Simulation {
                 id,
                 rules,
             );
-            self.apply_locomotor_follow_ups(rules, frame_effects);
+            self.apply_call_follow_ups(rules, frame_effects);
             answer?;
             self.substrate
                 .entities

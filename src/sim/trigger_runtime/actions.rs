@@ -41,6 +41,7 @@ use crate::sim::world::house_by_trigger_selector;
 use crate::sim::world::request_player_outcome;
 use crate::sim::world::reveal_talk_bubble_actor;
 use crate::sim::world::set_spotlight_behavior;
+use crate::sim::world::trigger_explosion_at_waypoint;
 use crate::sim::world::trigger_play_sound_at_random_waypoint;
 use crate::sim::world::trigger_play_voxel_anim_at_waypoint;
 use crate::sim::world::trigger_reveal_at_waypoint;
@@ -1844,18 +1845,39 @@ impl Simulation {
                 let (Some(index), Some(waypoint)) = (value, action.waypoint_index) else {
                     return false;
                 };
-                let Some(changed) = self.trigger_explosion_at_waypoint(
+                if trigger_explosion_at_waypoint(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.combat_light_requests,
+                    &mut self.projectiles,
+                    &mut self.waves,
+                    &mut self.houses,
+                    &self.effect_anims,
+                    &mut self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    &mut self.overlay_grid,
+                    &mut self.smudge_grid,
+                    &mut self.dirty_cells,
+                    &self.lightning_storm,
+                    &mut self.alpha_shapes,
                     rules,
                     index,
                     waypoint as i32,
-                    overlay_registry,
-                    frame_effects,
-                ) else {
+                )
+                .is_none()
+                {
                     return false;
-                };
-                if changed {
-                    effects.push(TriggerEffect::BridgeStateChanged);
                 }
+                self.apply_call_follow_ups(rules, frame_effects);
             }
             94 => {
                 let Some(waypoint) = action.waypoint_index else {
@@ -1883,7 +1905,6 @@ impl Simulation {
                     self,
                     rules,
                     waypoint as i32,
-                    overlay_registry,
                     frame_effects,
                 );
             }

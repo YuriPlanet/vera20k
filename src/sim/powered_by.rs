@@ -34,6 +34,8 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::power_system::PowerStates;
 use crate::sim::vehicle_theft::ares_is_operated;
+use crate::sim::world::CallFollowUps;
+use crate::sim::world::DamageNote;
 use crate::sim::world::building_operational_state;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::{FrameEffects, Simulation};
@@ -77,7 +79,6 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
         let Some(entity) = self.substrate.entities.get(id) else {
@@ -91,48 +92,54 @@ impl Simulation {
         if self.ares_powered_by_update(id, rules, effects) {
             return true;
         }
-        self.ares_techno_destroy(id, None, rules, overlay_registry, effects);
+        ares_techno_destroy(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &mut self.interner,
+            id,
+            None,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, effects);
         false
     }
+}
 
-    /// TechnoExt::Destroy (10044300) with no House or warhead:
-    /// ReceiveDamage(Health, 0, C4Warhead, killer, ignore defenses, no
-    /// passenger escape prevention, the killer's House or NULL).
-    pub(crate) fn ares_techno_destroy(
-        &mut self,
-        id: u64,
-        killer: Option<u64>,
-        rules: &RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(health) = self
-            .substrate
-            .entities
-            .get(id)
-            .map(|entity| entity.health.current())
-        else {
-            return;
-        };
-        let killer_house = killer
-            .and_then(|killer| self.substrate.entities.get(killer))
-            .map(|killer| killer.owner());
-        let c4 = self.interner.intern(&rules.bridge_warheads.c4_name);
-        let event = crate::sim::combat::EntityDamageEvent::direct_receiver(
-            id,
-            health,
-            0,
-            killer.unwrap_or(crate::sim::combat::RAD_NO_ATTACKER),
-            killer_house,
-            c4,
-            crate::sim::combat::ReceiverCallFlags {
-                ignore_defenses: true,
-                arg6: false,
-            },
-        );
-        self.commit_direct_damage_receiver(rules, overlay_registry, event, effects);
-    }
+/// TechnoExt::Destroy (10044300) with no House or warhead:
+/// ReceiveDamage(Health, 0, C4Warhead, killer, ignore defenses, no
+/// passenger escape prevention, the killer's House or NULL), left for the
+/// world caller ([`DamageNote`]).
+pub(crate) fn ares_techno_destroy(
+    entities: &EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    interner: &mut StringInterner,
+    id: u64,
+    killer: Option<u64>,
+    rules: &RuleSet,
+) {
+    let Some(health) = entities.get(id).map(|entity| entity.health.current()) else {
+        return;
+    };
+    let killer_house = killer
+        .and_then(|killer| entities.get(killer))
+        .map(|killer| killer.owner());
+    let c4 = interner.intern(&rules.bridge_warheads.c4_name);
+    let event = crate::sim::combat::EntityDamageEvent::direct_receiver(
+        id,
+        health,
+        0,
+        killer.unwrap_or(crate::sim::combat::RAD_NO_ATTACKER),
+        killer_house,
+        c4,
+        crate::sim::combat::ReceiverCallFlags {
+            ignore_defenses: true,
+            arg6: false,
+        },
+    );
+    call_follow_ups.damage(DamageNote::Object(event));
+}
 
+impl Simulation {
     /// Ares EMPulse::updateSpawnManager 10063070, which both PoweredBy
     /// effect bodies call with a NULL Source and the EMP's enableEMPEffect
     /// (10062B40, `sim::game_entity::emp`) with its firer: while the spawner
@@ -176,13 +183,15 @@ impl Simulation {
             Vec::new()
         };
         for rocket in rockets {
-            self.ares_techno_destroy(
+            ares_techno_destroy(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &mut self.interner,
                 rocket,
                 source,
                 rules,
-                Some(rules.overlay_registry()),
-                effects,
             );
+            self.apply_call_follow_ups(rules, effects);
         }
         let frame = self.session.binary_frame() as i32;
         if let Some(manager) = self

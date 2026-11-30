@@ -633,7 +633,7 @@ impl Simulation {
                 stable_id,
                 rules,
             );
-            self.apply_locomotor_follow_ups(rules, context.effects());
+            self.apply_call_follow_ups(rules, context.effects());
             if let Err(cause) = answer {
                 log::debug!("Foot {stable_id} Limbo Stop_Driver: {cause}");
             }

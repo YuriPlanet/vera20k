@@ -1121,16 +1121,7 @@ fn launch(
             );
         }
         SuperWeaponKind::IronCurtain => {
-            super::iron_curtain::launch(
-                sim,
-                rules,
-                owner,
-                rx,
-                ry,
-                sw_type_id,
-                overlay_registry,
-                frame_effects,
-            );
+            super::iron_curtain::launch(sim, rules, owner, rx, ry, sw_type_id, frame_effects);
         }
         SuperWeaponKind::ForceShield => {
             super::force_shield::launch(
@@ -1342,16 +1333,7 @@ fn launch(
             return activated.then_some(LaunchRoute::Ares);
         }
         SuperWeaponKind::Protect => {
-            super::protect::launch(
-                sim,
-                rules,
-                owner,
-                sw_type_id,
-                sw,
-                (rx, ry),
-                overlay_registry,
-                frame_effects,
-            );
+            super::protect::launch(sim, rules, owner, sw_type_id, sw, (rx, ry), frame_effects);
             super::finish_ares_launch(
                 &sim.interner,
                 &mut sim.sound_events,

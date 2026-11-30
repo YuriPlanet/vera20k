@@ -607,9 +607,7 @@ pub(super) fn techno_common_steps(
         // Ares1004B320 updates a PoweredBy object's power source next. Its
         // TechnoExt::Destroy kills the object; native continues the hook's
         // extension updates on the corpse, which this visit skips instead.
-        if !sim.update_ares_powered_by(id, rules, overlay_registry, effects)
-            || !ai_alive(&sim.substrate, id)
-        {
+        if !sim.update_ares_powered_by(id, rules, effects) || !ai_alive(&sim.substrate, id) {
             return false;
         }
         // Ares1004B434 updates attachments before1004B528 EMP recovery.

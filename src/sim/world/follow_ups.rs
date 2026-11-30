@@ -2,8 +2,9 @@
 //! application of it: the anims' follow-ups
 //! ([`crate::sim::anim_class::AnimFollowUp`], held by the `AnimStore`), the
 //! discoveries' ([`DiscoveryFollowUp`], held by [`DiscoveryFollowUps`]) and
-//! the locomotors' stops and head commits' ([`LocomotorFollowUp`], held by
-//! [`LocomotorFollowUps`]).
+//! what a call leaves for the world caller that made it: the locomotors'
+//! stops, head commits' crate pickups and damage ([`CallFollowUp`], held by
+//! [`CallFollowUps`]).
 
 use std::collections::VecDeque;
 
@@ -14,6 +15,7 @@ use crate::sim::intern::InternedId;
 
 use super::{FrameEffects, Simulation};
 use crate::sim::anim_class::AnimStore;
+use crate::sim::combat::EntityDamageEvent;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::movement::DestinationTiming;
 use crate::sim::movement::locomotor::LocomotorState;
@@ -162,16 +164,18 @@ impl Simulation {
     }
 }
 
-/// What a locomotor leaves for the world ([`LocomotorFollowUps`]): where
-/// gamemd's `Stop_Moving` (ILocomotion `+0x48`) reaches damage or the
-/// aircraft setter, the Fly, Jumpjet and Tunnel stops' self-destruct and
-/// Fly's re-target, and the tails that follow a stop in Foot's null
-/// destination and Fly's Power_Off; and the crate pickup a head commit asks
-/// for ([`LocomotorFollowUp::PickupCrate`]). Every function holding the world
-/// applies them right after its call into such a chain returns
-/// ([`Simulation::apply_locomotor_follow_ups`]), before it reads the owner
+/// What a call leaves for the world caller that made it
+/// ([`CallFollowUps`]): where gamemd's `Stop_Moving` (ILocomotion `+0x48`)
+/// reaches damage or the aircraft setter, the Fly, Jumpjet and Tunnel stops'
+/// self-destruct and Fly's re-target, and the tails that follow a stop in
+/// Foot's null destination and Fly's Power_Off; the crate pickup a head
+/// commit asks for ([`CallFollowUp::PickupCrate`]); and a `ReceiveDamage` or
+/// `Apply_area_damage` a callee leaves as its last act
+/// ([`CallFollowUp::Damage`]). Every function holding the world applies them
+/// right after its call into such a chain returns
+/// ([`Simulation::apply_call_follow_ups`]), before it reads the owner
 /// again: a unit its stop destroys is dead when the caller looks.
-/// Sim-scale deviation: gamemd runs each inside its stop; here what the
+/// Sim-scale deviation (the stops): gamemd runs each inside its stop; here what the
 /// chain does after the stop on its way out runs first. Foot's null
 /// destination and Fly's Power_Off leave their own tails behind the stop's
 /// follow-ups, so they keep their order; the other callers do nothing after
@@ -192,7 +196,7 @@ impl Simulation {
 /// - RESIDUAL: a train car with a Jumpjet or Tunnel locomotor active lets
 ///   the cars after it stop before its stop's follow-up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LocomotorFollowUp {
+pub(crate) enum CallFollowUp {
     /// `ReceiveDamage` of the owner's own Health with `C4Warhead=`, ignoring
     /// defenses ([`Simulation::receive_own_health_c4`]), then the stop's
     /// write on the owner's locomotor, if it still has one.
@@ -234,10 +238,38 @@ pub(crate) enum LocomotorFollowUp {
     /// clears both links and breaks the contact. The crate's effects land
     /// when the host's world caller returns, in the same frame.
     PickupCrate { id: u64, cell: (i16, i16) },
+    /// A `ReceiveDamage` or `Apply_area_damage` its callee made as its last
+    /// act ([`DamageNote`]). The world caller commits it right after the call
+    /// returns, as gamemd commits it before the call returns, so nothing runs
+    /// between.
+    Damage(DamageNote),
+    /// A presentation light request (`0x0048A620`) its callee made after a
+    /// damage call it left, so it keeps its place among the lights that
+    /// damage's deaths request.
+    Light(crate::sim::combat::CombatLightRequest),
+}
+
+/// One damage call a callee leaves for its world caller
+/// ([`CallFollowUp::Damage`]), committed through the same transaction as a
+/// call made with the world: its deaths, explosions, sounds and the
+/// navigation requests the frame's end takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DamageNote {
+    /// One object's `ReceiveDamage`
+    /// ([`Simulation::commit_direct_damage_receiver`]).
+    Object(EntityDamageEvent),
+    /// `Apply_area_damage @ 0x00489280` of the warhead `origin.2` names
+    /// ([`crate::sim::combat::world_receiver::apply_area_damage`]).
+    Area {
+        impact: crate::sim::projectile::ProjectileCoord,
+        damage: i32,
+        affects_tiberium: bool,
+        origin: (u64, Option<InternedId>, InternedId),
+    },
 }
 
 /// What a stop's self-destruct writes on the owner's locomotor after the
-/// damage ([`LocomotorFollowUp::SelfDestruct`]).
+/// damage ([`CallFollowUp::SelfDestruct`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SelfDestructTail {
     /// Fly loses its destination (`0x004CD273`).
@@ -270,16 +302,21 @@ impl SelfDestructTail {
     }
 }
 
-/// What the locomotors left for the world ([`LocomotorFollowUp`]), in the
+/// What calls left for their world callers ([`CallFollowUp`]), in the
 /// order they were left. Never saved, compared or hashed: the caller that
 /// called into a chain that leaves them applies them before it goes on.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct LocomotorFollowUps(Vec<LocomotorFollowUp>);
+pub(crate) struct CallFollowUps(Vec<CallFollowUp>);
 
-impl LocomotorFollowUps {
+impl CallFollowUps {
     /// Leave `follow_up` for the world.
-    pub(crate) fn push(&mut self, follow_up: LocomotorFollowUp) {
+    pub(crate) fn push(&mut self, follow_up: CallFollowUp) {
         self.0.push(follow_up);
+    }
+
+    /// Leave a damage call for the world caller ([`CallFollowUp::Damage`]).
+    pub(crate) fn damage(&mut self, note: DamageNote) {
+        self.push(CallFollowUp::Damage(note));
     }
 
     /// How many wait: compared around a call, whether it left any.
@@ -294,38 +331,38 @@ impl LocomotorFollowUps {
         self.0.is_empty()
     }
 
-    fn take(&mut self) -> Vec<LocomotorFollowUp> {
+    fn take(&mut self) -> Vec<CallFollowUp> {
         std::mem::take(&mut self.0)
     }
 }
 
 impl Simulation {
-    /// Apply what the locomotors left for the world ([`LocomotorFollowUp`]), in
+    /// Apply what calls left for the world ([`CallFollowUp`]), in
     /// order: every function holding the world calls this right after each
     /// call into a chain that leaves them. What applying one leaves applies
     /// right after it and before the next, as gamemd nests it in that one's
     /// call.
     #[inline]
-    pub(crate) fn apply_locomotor_follow_ups(
+    pub(crate) fn apply_call_follow_ups(
         &mut self,
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) {
-        if !self.substrate.locomotor_follow_ups.is_empty() {
-            self.apply_left_locomotor_follow_ups(rules, frame_effects);
+        if !self.substrate.call_follow_ups.is_empty() {
+            self.apply_left_call_follow_ups(rules, frame_effects);
         }
     }
 
     #[cold]
-    fn apply_left_locomotor_follow_ups(
+    fn apply_left_call_follow_ups(
         &mut self,
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) {
-        let mut pending = VecDeque::from(self.substrate.locomotor_follow_ups.take());
+        let mut pending = VecDeque::from(self.substrate.call_follow_ups.take());
         while let Some(follow_up) = pending.pop_front() {
             match follow_up {
-                LocomotorFollowUp::SelfDestruct { id, then } => {
+                CallFollowUp::SelfDestruct { id, then } => {
                     self.receive_own_health_c4(
                         id,
                         rules,
@@ -342,12 +379,12 @@ impl Simulation {
                         then.apply(locomotor);
                     }
                 }
-                LocomotorFollowUp::AircraftDestination { id, target } => {
+                CallFollowUp::AircraftDestination { id, target } => {
                     if self.substrate.entities.contains(id) {
                         self.assign_aircraft_destination(id, target, rules, frame_effects);
                     }
                 }
-                LocomotorFollowUp::FootNullTail { id } => {
+                CallFollowUp::FootNullTail { id } => {
                     let timing = DestinationTiming::from_rules(self.session.binary_frame(), rules);
                     if let Some(entity) = self.substrate.entities.get_mut(id) {
                         let note = entity.note_names();
@@ -355,7 +392,7 @@ impl Simulation {
                         timing.accept(entity);
                     }
                 }
-                LocomotorFollowUp::PowerOffTail { id } => {
+                CallFollowUp::PowerOffTail { id } => {
                     if let Some(locomotor) = self
                         .substrate
                         .entities
@@ -368,7 +405,7 @@ impl Simulation {
                         locomotor.power_off();
                     }
                 }
-                LocomotorFollowUp::PendingDeploy { id } => {
+                CallFollowUp::PendingDeploy { id } => {
                     if self.substrate.entities.contains(id)
                         && let Err(cause) =
                             self.infantry_request_deploy(id, false, rules, frame_effects)
@@ -376,7 +413,7 @@ impl Simulation {
                         log::debug!("infantry {id} pending deploy: {cause}");
                     }
                 }
-                LocomotorFollowUp::PickupCrate { id, cell } => {
+                CallFollowUp::PickupCrate { id, cell } => {
                     let _ = crate::sim::crates::pickup_crate(
                         self,
                         rules,
@@ -386,9 +423,49 @@ impl Simulation {
                         frame_effects,
                     );
                 }
+                CallFollowUp::Damage(note) => self.commit_damage_note(note, rules, frame_effects),
+                CallFollowUp::Light(request) => self.combat_light_requests.emit(request),
             }
-            for nested in self.substrate.locomotor_follow_ups.take().into_iter().rev() {
+            for nested in self.substrate.call_follow_ups.take().into_iter().rev() {
                 pending.push_front(nested);
+            }
+        }
+    }
+
+    /// Commit one damage call a callee left ([`DamageNote`]). Its frame
+    /// notices reach the frame's end as navigation requests
+    /// ([`super::damage_consequences::DamageConsequences::commit`]).
+    fn commit_damage_note(
+        &mut self,
+        note: DamageNote,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    ) {
+        let registry = Some(rules.overlay_registry());
+        match note {
+            DamageNote::Object(event) => {
+                self.commit_direct_damage_receiver(rules, registry, event, frame_effects);
+            }
+            DamageNote::Area {
+                impact,
+                damage,
+                affects_tiberium,
+                origin,
+            } => {
+                // The callee named a warhead the rules hold.
+                if let Some(warhead) = self.interner.warhead_type(origin.2, rules) {
+                    crate::sim::combat::world_receiver::apply_area_damage(
+                        self,
+                        rules,
+                        registry,
+                        impact,
+                        damage,
+                        warhead,
+                        affects_tiberium,
+                        origin,
+                        frame_effects,
+                    );
+                }
             }
         }
     }
