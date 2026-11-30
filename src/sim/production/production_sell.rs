@@ -606,22 +606,29 @@ pub(crate) fn begin_selling(
     }
 }
 
-/// VERA checks the sell cursor's static `Unsellable` permission at the SELL
-/// receiver. The native receiver (`EventClass::Execute 0x004C6F12`) accepts
-/// an unsellable building: a SELL event delivered without the cursor (a
-/// replayed native record, a synchronized record, a delegated FullControl
-/// command, a captured object) would otherwise sell one. This shares the
-/// `Unsellable=` type decision with [`can_sell_building`]
-/// (`BuildingClass::CanSell @ 0x004494C0`, type `+0x1579`) while keeping the
-/// native receiver's admission: a live building still takes an event;
-/// `can_sell_building` adds the cursor's Buildup/BState/Selling/Construction,
-/// drain and firestorm tests.
-pub fn player_sell_type_admits(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
-    sim.substrate.entities.get(id).is_some_and(|entity| {
+/// VERA checks at the SELL receiver the types the player's two SELL producers
+/// send SELL for, which the native receiver (`EventClass::Execute
+/// 0x004C6F12`) never rechecks: a SELL event that skipped them (a replayed
+/// native record, a synchronized record, a delegated FullControl command, a
+/// captured object) cannot sell an `Unsellable=yes` building. The sell cursor
+/// refuses an `Unsellable=` type ([`can_sell_building`], type `+0x1579`); a
+/// ground click sends SELL for any `UndeploysInto=` type with no such test
+/// (`BuildingClass::Active_Click_With_Cell`, `0x004437AD..0x004437F0`), which
+/// is how a deployed Slave Miner (retail `YAREFN`, `Unsellable=yes`) packs up.
+/// Such a building converts instead of being sold, except a Construction Yard
+/// the redeploy gates refuse (`qualifying_undeploy`): a mod's `Unsellable=yes`
+/// yard still sells on a SELL that skipped the producers, as in gamemd.
+pub fn player_sell_type_admits(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    id: u64,
+) -> bool {
+    entities.get(id).is_some_and(|entity| {
         entity.category() == EntityCategory::Structure
-            && sim
+            && interner
                 .object_type(entity.type_ref(), rules)
-                .is_some_and(|object| !object.unsellable)
+                .is_some_and(|object| !object.unsellable || undeploys(rules, object))
     })
 }
 
@@ -637,9 +644,6 @@ pub fn can_sell_building(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
     let Some(entity) = sim.substrate.entities.get(id) else {
         return false;
     };
-    if !player_sell_type_admits(sim, rules, id) {
-        return false;
-    }
     let Some(object) = sim.object_type(entity.type_ref(), rules) else {
         return false;
     };
@@ -664,7 +668,10 @@ pub fn can_sell_building(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
     } else {
         object.firestorm_wall
     };
-    entity.drain.draining_me().is_none() && (buildup_sale || wall_sale)
+    entity.category() == EntityCategory::Structure
+        && entity.drain.draining_me().is_none()
+        && !object.unsellable
+        && (buildup_sale || wall_sale)
 }
 
 /// A building type's `UndeploysInto=` unit type (`Type+0x408`), resolved as

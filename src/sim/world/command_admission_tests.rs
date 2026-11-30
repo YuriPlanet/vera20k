@@ -1993,8 +1993,7 @@ fn a_sell_order_obeys_unsellable_at_the_receiver() {
     }
     let selling = |sim: &Simulation, id| {
         sim.entities().get(id).is_some_and(|building| {
-            building.mission.effective().known()
-                == Some(crate::sim::mission::MissionType::Selling)
+            building.mission.effective().known() == Some(crate::sim::mission::MissionType::Selling)
         })
     };
     // The command reaches the receiver directly, with no cursor admission.
@@ -2002,6 +2001,37 @@ fn a_sell_order_obeys_unsellable_at_the_receiver() {
     assert!(!selling(&sim, 1));
     assert!(sim.apply_command(name, &Command::SellBuilding { entity_id: 2 }, Some(&rules)));
     assert!(selling(&sim, 2));
+}
+
+/// A ground click sends SELL for an `UndeploysInto=` building without asking
+/// `Unsellable=` (`BuildingClass::Active_Click_With_Cell`,
+/// `0x004437AD..0x004437F0`), so retail `YAREFN` (`Unsellable=yes`,
+/// `UndeploysInto=SMIN`) still packs up through the receiver.
+#[test]
+fn a_deployed_slave_miner_still_packs_up_through_the_sell_receiver() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let mut rules = retail.rules;
+    assert!(rules.object("YAREFN").unwrap().unsellable);
+    // This INI fixture loads no SHPs: a Buildup binding lets `Sell_Back` take
+    // the order (`+0x6E9`).
+    rules.set_buildup_control_for_test("YAREFN", [0, 29, 1]);
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x4437AD);
+    sim.resolve_type_handles(&rules);
+    let yard = sim
+        .spawn_object("YAREFN", "Americans", 12, 12, 0, &rules)
+        .unwrap();
+    let sale = Command::SellBuilding { entity_id: yard };
+    assert!(sim.apply_command("Americans", &sale, Some(&rules)));
+    let mission = sim
+        .entities()
+        .get(yard)
+        .unwrap()
+        .mission
+        .effective()
+        .known();
+    assert_eq!(mission, Some(crate::sim::mission::MissionType::Selling));
 }
 
 /// `TechnoClass::IsControllable @ 0x00700C40` (vt+0xA0) is false for an
