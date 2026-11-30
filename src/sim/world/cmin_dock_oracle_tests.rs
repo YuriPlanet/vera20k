@@ -614,7 +614,6 @@ fn unit_setter_teleporter_arm_matches_the_original_assign_destination() {
                 s.sim.set_unit_null_destination(
                     s.miner,
                     &s.rules,
-                    None,
                     &mut crate::sim::world::FrameEffects::default(),
                 );
             }

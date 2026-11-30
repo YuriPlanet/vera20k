@@ -1444,17 +1444,37 @@ fn unit_hold_still(
     entity.navigation.clear_nav_list();
     if entity.seldom.tether.partner().is_none() || entity.seldom.radio_contacts.slot(0).is_none() {
         if let Some(from) = sender {
-            transmit(
-                sim,
+            crate::sim::radio::transmit_object_message(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.house_alliances,
+                &sim.houses,
+                &sim.ares_tunnels,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                &mut sim.lifecycle_test_events,
                 unit,
                 from,
                 RadioMessage::Hello,
                 RadioPayload::default(),
                 rules,
-                effects,
             );
         }
-        crate::sim::radio::transmit_to_contact(sim, unit, RadioMessage::Tether, rules, effects);
+        crate::sim::radio::transmit_object_message_to_contact(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.ares_tunnels,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            &mut sim.lifecycle_test_events,
+            unit,
+            RadioMessage::Tether,
+            rules,
+        );
     }
     RadioResponse::Roger
 }
@@ -2043,12 +2063,19 @@ fn aircraft_receive(
                 rules,
             );
             sim.assign_aircraft_destination(aircraft, Some(airfield), rules, effects);
-            crate::sim::radio::transmit_to_contact(
-                sim,
+            crate::sim::radio::transmit_object_message_to_contact(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.house_alliances,
+                &sim.houses,
+                &sim.ares_tunnels,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                &mut sim.lifecycle_test_events,
                 aircraft,
                 RadioMessage::Break,
                 rules,
-                effects,
             );
             foot_receive(sim, aircraft, sender, msg, payload, rules, effects)
         }
@@ -2405,14 +2432,21 @@ fn aircraft_move_here(
     });
     let mission = match dock {
         Some(dock) => {
-            if transmit(
-                sim,
+            if crate::sim::radio::transmit_object_message(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.house_alliances,
+                &sim.houses,
+                &sim.ares_tunnels,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                &mut sim.lifecycle_test_events,
                 aircraft,
                 dock,
                 RadioMessage::CanEnter,
                 RadioPayload::default(),
                 rules,
-                effects,
             ) != RadioResponse::Roger
             {
                 return RadioResponse::Negatory;
@@ -2648,7 +2682,7 @@ fn foot_run_away(sim: &mut Simulation, foot: u64, rules: &RuleSet, effects: &mut
             entity.navigation.nav_com() == Some(NavTargetRef::object(contact))
         });
     if aimed_at_contact {
-        sim.assign_null_destination(foot, rules, Some(rules.overlay_registry()), effects);
+        sim.assign_null_destination(foot, rules, effects);
     }
     let mission = |sim: &Simulation| {
         sim.substrate

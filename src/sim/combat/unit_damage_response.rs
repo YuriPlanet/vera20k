@@ -32,7 +32,7 @@ use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::bump_crush::{CrushTarget, object_is_crushable_by};
-use crate::sim::radio::{self, RadioMessage, RadioPayload, RadioResponse};
+use crate::sim::radio::{RadioMessage, RadioPayload, RadioResponse};
 use crate::sim::vision::FogState;
 use crate::sim::world::owner_is_human;
 use crate::sim::world::{FrameEffects, Simulation};
@@ -299,14 +299,21 @@ impl Simulation {
             .entities
             .get(id)
             .is_some_and(|unit| !unit.seldom.radio_contacts.contains(dock))
-            && radio::transmit(
-                self,
+            && crate::sim::radio::transmit_object_message(
+                &mut self.substrate,
+                &self.interner,
+                &self.house_alliances,
+                &self.houses,
+                &self.ares_tunnels,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                self.session.binary_frame(),
+                &mut self.lifecycle_test_events,
                 id,
                 dock,
                 RadioMessage::Hello,
                 RadioPayload::default(),
                 rules,
-                effects,
             ) == RadioResponse::Roger
         {
             let _ = mission_queue_exact(

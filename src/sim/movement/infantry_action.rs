@@ -276,7 +276,7 @@ impl Simulation {
             false,
             rules,
         );
-        self.apply_stop_follow_ups(rules, effects);
+        self.apply_locomotor_follow_ups(rules, effects);
         if let Err(cause) = answer {
             log::debug!("infantry {id} PlayIdleAnim: {cause}");
         }
@@ -894,7 +894,7 @@ impl Simulation {
                 false,
                 rules,
             );
-            self.apply_stop_follow_ups(rules, effects);
+            self.apply_locomotor_follow_ups(rules, effects);
             answer?;
         }
         // InfantryClass::AI @0x0051BAB0, retail gamemd.exe instructions:
@@ -1045,7 +1045,7 @@ impl Simulation {
                         true,
                         rules,
                     );
-                    self.apply_stop_follow_ups(rules, effects);
+                    self.apply_locomotor_follow_ups(rules, effects);
                     if let Err(cause) = answer {
                         log::debug!("infantry {id} Struggle completion: {cause}");
                     }
@@ -1080,7 +1080,7 @@ impl Simulation {
                         true,
                         rules,
                     );
-                    self.apply_stop_follow_ups(rules, effects);
+                    self.apply_locomotor_follow_ups(rules, effects);
                     if let Err(cause) = answer {
                         log::debug!("infantry {id} AirDeathFalling: {cause}");
                     }
@@ -1143,7 +1143,7 @@ impl Simulation {
                         action,
                         rules,
                     );
-                    self.apply_stop_follow_ups(rules, effects);
+                    self.apply_locomotor_follow_ups(rules, effects);
                     false
                 }
                 DO_DEPLOY | 31 => {
@@ -1224,7 +1224,7 @@ impl Simulation {
                         true,
                         rules,
                     );
-                    self.apply_stop_follow_ups(rules, effects);
+                    self.apply_locomotor_follow_ups(rules, effects);
                     if let Err(cause) = answer {
                         log::debug!("infantry {id} Shovel completion: {cause}");
                     }
@@ -1271,7 +1271,7 @@ impl Simulation {
                 true,
                 rules,
             );
-            self.apply_stop_follow_ups(rules, effects);
+            self.apply_locomotor_follow_ups(rules, effects);
             if let Err(cause) = answer {
                 log::debug!("infantry {id} Paradrop completion: {cause}");
             }
@@ -1429,7 +1429,7 @@ impl Simulation {
             true,
             rules,
         );
-        self.apply_stop_follow_ups(rules, effects);
+        self.apply_locomotor_follow_ups(rules, effects);
         if let Err(cause) = answer {
             log::debug!("infantry {id} AirDeathFinish: {cause}");
         }
@@ -1457,7 +1457,6 @@ impl Simulation {
         &mut self,
         id: u64,
         rules: &RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> Result<(), String> {
         let Some(actor) = self.substrate.entities.get(id) else {
@@ -1561,7 +1560,7 @@ impl Simulation {
         {
             return Ok(());
         }
-        self.assign_null_destination(id, rules, registry, effects);
+        self.assign_null_destination(id, rules, effects);
         Ok(())
     }
 
@@ -1630,7 +1629,7 @@ impl Simulation {
                 self.infantry_enter_idle_mode(id, rules, registry, effects);
             }
         }
-        if let Err(cause) = self.infantry_drop_unreachable_nav_com(id, rules, registry, effects) {
+        if let Err(cause) = self.infantry_drop_unreachable_nav_com(id, rules, effects) {
             log::debug!("Infantry {id} unreachable NavCom recovery: {cause}");
         }
         let Some(actor) = self.substrate.entities.get(id) else {
@@ -1707,7 +1706,7 @@ impl Simulation {
             false,
             rules,
         );
-        self.apply_stop_follow_ups(rules, effects);
+        self.apply_locomotor_follow_ups(rules, effects);
         if let Err(cause) = answer {
             log::debug!("infantry {id} locomotion action: {cause}");
         }
@@ -1775,7 +1774,7 @@ impl Simulation {
             false,
             rules,
         );
-        self.apply_stop_follow_ups(rules, &mut effects);
+        self.apply_locomotor_follow_ups(rules, &mut effects);
         if let Err(cause) = answer {
             log::debug!("infantry {id} target change action: {cause}");
         }

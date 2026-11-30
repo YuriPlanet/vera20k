@@ -103,7 +103,7 @@ impl CruiseHost<'_> {
             self.rules,
         );
         self.sim
-            .apply_stop_follow_ups(self.rules, &mut self.frame_effects);
+            .apply_locomotor_follow_ups(self.rules, &mut self.frame_effects);
         answer
     }
 
@@ -610,7 +610,7 @@ impl JumpjetFlightHost for CruiseHost<'_> {
                 id,
                 rules,
             );
-            sim.apply_stop_follow_ups(rules, frame_effects);
+            sim.apply_locomotor_follow_ups(rules, frame_effects);
         });
         runtime.phase()
     }
@@ -695,7 +695,7 @@ impl JumpjetFlightHost for CruiseHost<'_> {
                 registry,
                 frame_effects,
             )?;
-            sim.assign_null_destination(id, rules, registry, frame_effects);
+            sim.assign_null_destination(id, rules, frame_effects);
             Ok(changed)
         });
         match result {
@@ -901,10 +901,9 @@ impl JumpjetFlightHost for CruiseHost<'_> {
     fn null_destination(&mut self, runtime: &mut JumpjetRuntime) {
         let id = self.stable_id;
         let rules = self.rules;
-        let registry = Some(self.rules.overlay_registry());
         let frame_effects = &mut self.frame_effects;
         with_owner_call(runtime, self.sim, id, |sim| {
-            sim.assign_null_destination(id, rules, registry, frame_effects);
+            sim.assign_null_destination(id, rules, frame_effects);
         });
     }
     /// The Jumpjet crash state `0x0054CA90`'s clear of `+0x428`/`+0x42C`
@@ -937,7 +936,7 @@ fn jumpjet_locomotor(entity: &crate::sim::game_entity::GameEntity) -> bool {
 /// shrouded on its map (`MapClass::IsShrouded @ 0x00586360`). So an enemy
 /// jumpjet flying into ground the player has mapped is discovered there;
 /// a Jumpjet's PerCell runs only at touchdown. Outside a campaign a Cell
-/// put (`0x0047E953..0x0047E9DC`, [`super::lifecycle::leave_foot_player_discovery`]) has
+/// put (`0x0047E953..0x0047E9DC`, [`super::lifecycle::leave_player_discovery`]) has
 /// already discovered every object it puts down, so the probe only acts
 /// in a campaign. Answers the player when the probe discovers.
 fn jumpjet_discovery_due(
@@ -994,12 +993,19 @@ impl Simulation {
         if !(object.balloon_hover || object.jumpjet) || owner.seldom.radio_contacts.is_empty() {
             return;
         }
-        crate::sim::radio::transmit_to_contact(
-            self,
+        crate::sim::radio::transmit_object_message_to_contact(
+            &mut self.substrate,
+            &self.interner,
+            &self.house_alliances,
+            &self.houses,
+            &self.ares_tunnels,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            &mut self.lifecycle_test_events,
             id,
             crate::sim::radio::RadioMessage::RequestClearance,
             rules,
-            frame_effects,
         );
         let Some(owner) = self.substrate.entities.get(id) else {
             return;
@@ -1950,7 +1956,6 @@ mod tests {
         sim.assign_null_destination(
             1,
             crate::rules::ruleset::RuleSet::empty_for_test(),
-            None,
             &mut crate::sim::world::FrameEffects::default(),
         );
 

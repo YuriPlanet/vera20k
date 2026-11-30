@@ -725,7 +725,6 @@ fn execute_step(
     control: &Value,
     step: &Value,
     rules: &RuleSet,
-    registry: &OverlayTypeRegistry,
 ) {
     let label = step["label"].as_str().unwrap();
     match label {
@@ -743,7 +742,6 @@ fn execute_step(
             let _ = sim.set_unit_null_destination(
                 actor,
                 rules,
-                Some(registry),
                 &mut crate::sim::world::FrameEffects::default(),
             );
         }
@@ -856,7 +854,6 @@ fn replay_steps(
     control: &Value,
     steps: &[Value],
     rules: &RuleSet,
-    registry: &OverlayTypeRegistry,
 ) {
     let boundaries = control["output"]["boundaries"].as_array().unwrap();
     for step in steps {
@@ -866,7 +863,7 @@ fn replay_steps(
             .set_binary_frame_for_test(before["frame"].as_u64().unwrap() as u32);
         assert_motion_boundary(sim, actor, control, before);
         assert_world_boundary(sim, actor, foreign, control, before);
-        execute_step(sim, actor, foreign, control, step, rules, registry);
+        execute_step(sim, actor, foreign, control, step, rules);
         assert_motion_boundary(sim, actor, control, after);
         assert_world_boundary(sim, actor, foreign, control, after);
     }
@@ -959,15 +956,7 @@ fn stock_shad_arrival_free_slot_and_stop_match_complete_native_histories() {
         let (mut sim, actor, foreign) =
             supplied_world(control, &retail.rules, &terrain_rules, &registry);
         let steps = control["output"]["steps"].as_array().unwrap();
-        replay_steps(
-            &mut sim,
-            actor,
-            foreign,
-            control,
-            steps,
-            &retail.rules,
-            &registry,
-        );
+        replay_steps(&mut sim, actor, foreign, control, steps, &retail.rules);
     }
 }
 
@@ -995,15 +984,7 @@ fn retained_shad_state1_state3_and_water_landing_match_native_callbacks() {
         let (mut sim, actor, foreign) =
             supplied_world(control, &retail.rules, &terrain_rules, &registry);
         let steps = control["output"]["steps"].as_array().unwrap();
-        replay_steps(
-            &mut sim,
-            actor,
-            foreign,
-            control,
-            steps,
-            &retail.rules,
-            &registry,
-        );
+        replay_steps(&mut sim, actor, foreign, control, steps, &retail.rules);
     }
 }
 
@@ -1032,7 +1013,6 @@ fn native_scatter_result_survives_snapshot_and_continues_through_touchdown() {
         control,
         &steps[..checkpoint],
         &retail.rules,
-        &registry,
     );
     // Save the reached seed31/draw1 state before the native load reset. No
     // native after-state is installed as a snapshot fixture input.
@@ -1079,15 +1059,7 @@ fn native_scatter_result_survives_snapshot_and_continues_through_touchdown() {
     let at = &control["output"]["boundaries"][reset["after"].as_u64().unwrap() as usize];
     assert_motion_boundary(&sim, actor, control, before);
     assert_world_boundary(&sim, actor, foreign, control, before);
-    execute_step(
-        &mut sim,
-        actor,
-        foreign,
-        control,
-        reset,
-        &retail.rules,
-        &registry,
-    );
+    execute_step(&mut sim, actor, foreign, control, reset, &retail.rules);
     assert_motion_boundary(&sim, actor, control, at);
     assert_world_boundary(&sim, actor, foreign, control, at);
     assert_rng(&restored, &at["state"]["rng"], "native loaded RNG handoff");
@@ -1122,7 +1094,6 @@ fn native_scatter_result_survives_snapshot_and_continues_through_touchdown() {
         control,
         &steps[checkpoint + 1..],
         &retail.rules,
-        &registry,
     );
     replay_steps(
         &mut restored,
@@ -1131,7 +1102,6 @@ fn native_scatter_result_survives_snapshot_and_continues_through_touchdown() {
         control,
         &steps[checkpoint + 1..],
         &retail.rules,
-        &registry,
     );
     assert_eq!(
         restored.state_hash(),

@@ -128,14 +128,21 @@ impl Simulation {
                         .and_then(|entity| entity.seldom.radio_contacts.slot(slot))
                         .filter(|&contact| !allied_with(self, contact))
                     {
-                        crate::sim::radio::transmit(
-                            self,
+                        crate::sim::radio::transmit_object_message(
+                            &mut self.substrate,
+                            &self.interner,
+                            &self.house_alliances,
+                            &self.houses,
+                            &self.ares_tunnels,
+                            &self.terrain_objects,
+                            self.resolved_terrain.as_ref(),
+                            self.session.binary_frame(),
+                            &mut self.lifecycle_test_events,
                             stable_id,
                             contact,
                             crate::sim::radio::RadioMessage::Break,
                             crate::sim::radio::RadioPayload::default(),
                             context.rules(),
-                            context.effects(),
                         );
                     }
                 }
@@ -154,14 +161,21 @@ impl Simulation {
                     .and_then(|entity| entity.seldom.radio_contacts.slot(0))
                     .filter(|&contact| all || !allied_with(self, contact))
                 {
-                    crate::sim::radio::transmit(
-                        self,
+                    crate::sim::radio::transmit_object_message(
+                        &mut self.substrate,
+                        &self.interner,
+                        &self.house_alliances,
+                        &self.houses,
+                        &self.ares_tunnels,
+                        &self.terrain_objects,
+                        self.resolved_terrain.as_ref(),
+                        self.session.binary_frame(),
+                        &mut self.lifecycle_test_events,
                         stable_id,
                         contact,
                         crate::sim::radio::RadioMessage::Break,
                         crate::sim::radio::RadioPayload::default(),
                         context.rules(),
-                        context.effects(),
                     );
                 }
             }
@@ -362,12 +376,7 @@ impl Simulation {
         };
         let category = entity.category();
         debug_assert!(category.is_foot());
-        self.assign_null_destination(
-            stable_id,
-            context.rules,
-            context.registry(),
-            context.effects(),
-        );
+        self.assign_null_destination(stable_id, context.rules, context.effects());
         if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
             entity.clear_live_path_head();
         }
@@ -398,7 +407,7 @@ impl Simulation {
                 stable_id,
                 context.rules(),
             );
-            self.apply_stop_follow_ups(context.rules, context.effects());
+            self.apply_locomotor_follow_ups(context.rules, context.effects());
             if let Err(cause) = answer {
                 log::debug!("infantry {stable_id} Stun Stop_Driver: {cause}");
             }
@@ -429,7 +438,7 @@ impl Simulation {
                 stable_id,
                 context.rules,
             );
-            self.apply_stop_follow_ups(context.rules, context.effects());
+            self.apply_locomotor_follow_ups(context.rules, context.effects());
             if let Err(cause) = answer {
                 log::debug!("{stable_id} Stun Stop_Driver: {cause}");
             }
@@ -478,12 +487,7 @@ impl Simulation {
                 context.rules.npatch_fixes(),
             );
         }
-        self.assign_null_destination(
-            stable_id,
-            context.rules,
-            context.registry(),
-            context.effects(),
-        );
+        self.assign_null_destination(stable_id, context.rules, context.effects());
         if !self.substrate.entities.contains(stable_id) {
             return;
         }

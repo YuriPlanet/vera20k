@@ -77,6 +77,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::building_art::set_building_anim_slot;
 use crate::sim::building_upgrades::BuildingUpgradeArtNames;
@@ -1106,26 +1107,39 @@ fn depot_rally_cell(
 /// unit holds no contact with the depot. This is the refusal BREAK of
 /// `FootClass::TryEnterTransport` (`0x0070D7E0`, `0x0070D85E..0x0070D889`).
 fn break_depot_contact(
-    sim: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    ares_tunnels: &AresTunnels,
+    binary_frame: u32,
     unit_id: u64,
     depot_id: u64,
     rules: &RuleSet,
-    frame_effects: &mut FrameEffects<'_>,
 ) {
-    let linked = sim
-        .substrate
+    let linked = substrate
         .entities
         .get(unit_id)
         .is_some_and(|unit| unit.seldom.radio_contacts.contains(depot_id));
     if linked {
-        let _ = radio::transmit(
-            sim,
+        let _ = crate::sim::radio::transmit_object_message(
+            &mut *substrate,
+            interner,
+            alliances,
+            houses,
+            ares_tunnels,
+            terrain_objects,
+            terrain,
+            binary_frame,
+            &mut *lifecycle_test_events,
             unit_id,
             depot_id,
             RadioMessage::Break,
             RadioPayload::default(),
             rules,
-            frame_effects,
         );
     }
 }
@@ -1230,26 +1244,40 @@ pub(crate) fn try_pending_entry(
     //70D846 passes the actual Techno target, a depot or a mobile Unit,
     //tagged as the MEGAMISSION arm tags an Enter destination.
     let destination = crate::sim::components::NavTargetRef::object(depot);
-    if radio::transmit(
-        sim,
+    if crate::sim::radio::transmit_object_message(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.ares_tunnels,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        &mut sim.lifecycle_test_events,
         id,
         depot,
         RadioMessage::Hello,
         RadioPayload::default(),
         rules,
-        frame_effects,
     ) != RadioResponse::Roger
     {
         return;
     }
-    let reply = radio::transmit(
-        sim,
+    let reply = crate::sim::radio::transmit_object_message(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.ares_tunnels,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        &mut sim.lifecycle_test_events,
         id,
         depot,
         RadioMessage::CanEnter,
         RadioPayload::default(),
         rules,
-        frame_effects,
     );
     if reply == RadioResponse::Roger {
         // Foot70D83C calls Queue(Enter,1) before its class setter. Queued
@@ -1276,11 +1304,24 @@ pub(crate) fn try_pending_entry(
             sim.session.binary_frame(),
             &LiveReadyInputProvider { rules },
         );
-        sim.assign_null_destination(id, rules, Some(rules.overlay_registry()), frame_effects);
+        sim.assign_null_destination(id, rules, frame_effects);
         if let Some(unit) = sim.substrate.entities.get_mut(id) {
             unit.pending_entry.clear();
         }
-        break_depot_contact(sim, id, depot, rules, frame_effects);
+        break_depot_contact(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            &sim.ares_tunnels,
+            sim.session.binary_frame(),
+            id,
+            depot,
+            rules,
+        );
     }
 }
 
@@ -1644,7 +1685,20 @@ fn release_contact(
     {
         contact.pending_entry.clear();
     }
-    radio::transmit_to_contact(sim, depot, RadioMessage::Break, rules, frame_effects);
+    crate::sim::radio::transmit_object_message_to_contact(
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.ares_tunnels,
+        &sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        &mut sim.lifecycle_test_events,
+        depot,
+        RadioMessage::Break,
+        rules,
+    );
     if !(state1 && ai_archive.is_some())
         && let Some(contact) = sim.substrate.entities.get_mut(unit)
     {
@@ -2033,7 +2087,7 @@ pub(crate) fn mission_repair(
                         unit,
                         rules,
                     );
-                    sim.apply_stop_follow_ups(rules, frame_effects);
+                    sim.apply_locomotor_follow_ups(rules, frame_effects);
                 }
                 return Some(1);
             }
@@ -3757,12 +3811,7 @@ mod tests {
         assert!(order_repair(&mut sim, &rules, 1));
         tick_units(&mut sim, &rules);
         assert!(linked(&sim.substrate.entities, 1));
-        sim.assign_null_destination(
-            1,
-            &rules,
-            None,
-            &mut crate::sim::world::FrameEffects::default(),
-        );
+        sim.assign_null_destination(1, &rules, &mut crate::sim::world::FrameEffects::default());
         for _ in 0..100 {
             tick_units(&mut sim, &rules);
             let unit = sim.substrate.entities.get(1).unwrap();

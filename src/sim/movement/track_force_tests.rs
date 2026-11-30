@@ -259,13 +259,19 @@ fn bunker_dispatch_matches_separate_native_force_then_owner_speed_write() {
         // First compare the production generic call against the captured
         // return boundary. No test-side setter stands in for the caller.
         let mut direct = fixture(case);
-        assert!(direct.force_track(
+        assert!(force_track(
+            direct.playfield_bounds(),
+            direct.playfield_size_height(),
+            &mut direct.substrate,
+            &direct.path_grid,
+            &direct.resolved_terrain,
+            &direct.shared_cell_dummy,
+            direct.overlay_grid.as_ref(),
             UNIT,
             selector,
             supplied(case),
             crate::rules::ruleset::RuleSet::empty_for_test(),
-            None,
-            &mut crate::sim::world::FrameEffects::default()
+            None
         ));
         assert_eq!(
             mirrored_state(direct.substrate.entities.get(UNIT).unwrap()),

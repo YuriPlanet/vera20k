@@ -352,11 +352,24 @@ pub(crate) fn handle_death(
                         saved.remove(index);
                     }
                     crate::sim::docking::bunker_link::release_sell_destroy(
-                        world,
+                        world.playfield_bounds(),
+                        world.playfield_size_height(),
+                        &mut world.substrate,
+                        &world.interner,
+                        &world.terrain_objects,
+                        &world.house_alliances,
+                        &mut world.lifecycle_test_events,
+                        &world.houses,
+                        &world.path_grid,
+                        &world.resolved_terrain,
+                        &world.shared_cell_dummy,
+                        world.overlay_grid.as_ref(),
+                        &world.ares_tunnels,
+                        world.session.binary_frame(),
                         dead_id,
                         rules,
-                        run.effects(),
                     );
+                    world.apply_locomotor_follow_ups(rules, run.effects());
                     std::borrow::Cow::Owned(saved)
                 }
                 None => std::borrow::Cow::Borrowed(contacts),

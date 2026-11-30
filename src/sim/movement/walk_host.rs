@@ -8,6 +8,7 @@ use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
 use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::mech::mech_crush_ahead;
 use crate::sim::movement::track_host::track_survives;
+use crate::sim::movement::walk_head::walk_find_sub_cell_dest;
 use crate::sim::movement::walk_path::walk_stop_moving;
 use crate::sim::{
     components::DriveCoord,
@@ -67,7 +68,7 @@ impl Simulation {
             true
         };
         if arrived {
-            self.assign_null_destination(id, rules, Some(rules.overlay_registry()), effects);
+            self.assign_null_destination(id, rules, effects);
             if let Some(actor) = self.substrate.entities.get_mut(id) {
                 //75BF38 invokes Foot4D3710(0.0), independently of setter admission.
                 actor
@@ -103,7 +104,7 @@ impl Simulation {
                 id,
                 rules,
             );
-            self.apply_stop_follow_ups(rules, effects);
+            self.apply_locomotor_follow_ups(rules, effects);
             answer?;
         }
         Ok(())
@@ -264,13 +265,28 @@ impl Simulation {
         }
         //75BE18: FindSubCellDest(null) retires the head, clearing its raw
         //bits and marking the Foot's own.
-        self.walk_find_sub_cell_dest(id, None, rules, registry, effects)
-            .map_err(|cause| crate::sim::world::FrameAdvanceError {
-                tick: self.session.tick(),
-                binary_frame: self.session.binary_frame(),
-                entity_id: id,
-                cause,
-            })?;
+        walk_find_sub_cell_dest(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &mut self.substrate,
+            &self.interner,
+            &mut self.scenario_rng,
+            &self.path_grid,
+            &self.resolved_terrain,
+            &self.shared_cell_dummy,
+            self.overlay_grid.as_ref(),
+            id,
+            None,
+            rules,
+            registry,
+        )
+        .map_err(|cause| crate::sim::world::FrameAdvanceError {
+            tick: self.session.tick(),
+            binary_frame: self.session.binary_frame(),
+            entity_id: id,
+            cause,
+        })?;
+        self.apply_locomotor_follow_ups(rules, effects);
         //75BE20..75BE2F calls Foot4D3710(0.0) for the -1 path head BEFORE
         //PerCell can conceal a boarding passenger and skip the finish suffix.
         //An intermediate head retains its fraction. Native execution controls:

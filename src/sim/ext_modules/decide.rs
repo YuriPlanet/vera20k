@@ -602,8 +602,8 @@ impl Simulation {
             if triggers.refuses_any_production() || triggers.grants_any_production() {
                 let last = triggers.take_production_refusals();
                 let last_grants = triggers.take_production_grants();
-                self.recheck_changed_production(&last, &BTreeSet::new());
-                self.recheck_changed_production(&last_grants, &BTreeSet::new());
+                recheck_changed_production(&mut self.houses, &last, &BTreeSet::new());
+                recheck_changed_production(&mut self.houses, &last_grants, &BTreeSet::new());
             }
             return;
         }
@@ -677,31 +677,31 @@ impl Simulation {
                 }
             }
         }
-        self.recheck_changed_production(&last, &refusals);
-        self.recheck_changed_production(&last_grants, &grants);
+        recheck_changed_production(&mut self.houses, &last, &refusals);
+        recheck_changed_production(&mut self.houses, &last_grants, &grants);
         let triggers = self.trigger_runtime.module_triggers_mut();
         triggers.set_production_refusals(refusals);
         triggers.set_production_grants(grants);
     }
+}
 
-    /// The tech-tree recheck (House+0x1FC) for each house whose kept
-    /// `ProductionAllowed` answers changed between `before` and `after`, so
-    /// its sidebar gains or drops the type at the late house step, as after
-    /// any other change to what it may build.
-    fn recheck_changed_production(
-        &mut self,
-        before: &BTreeSet<(u32, u32)>,
-        after: &BTreeSet<(u32, u32)>,
-    ) {
-        let mut houses: Vec<u32> = before
-            .symmetric_difference(after)
-            .map(|&(house, _)| house)
-            .collect();
-        houses.dedup();
-        for house in houses {
-            if let Some(owner) = self.houses.order().get(house as usize).copied() {
-                self.houses.request_house_tech_tree_recheck(owner);
-            }
+/// The tech-tree recheck (House+0x1FC) for each house whose kept
+/// `ProductionAllowed` answers changed between `before` and `after`, so
+/// its sidebar gains or drops the type at the late house step, as after
+/// any other change to what it may build.
+fn recheck_changed_production(
+    houses_owner: &mut Houses,
+    before: &BTreeSet<(u32, u32)>,
+    after: &BTreeSet<(u32, u32)>,
+) {
+    let mut houses: Vec<u32> = before
+        .symmetric_difference(after)
+        .map(|&(house, _)| house)
+        .collect();
+    houses.dedup();
+    for house in houses {
+        if let Some(owner) = houses_owner.order().get(house as usize).copied() {
+            houses_owner.request_house_tech_tree_recheck(owner);
         }
     }
 }

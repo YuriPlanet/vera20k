@@ -1086,7 +1086,6 @@ impl crate::sim::world::Simulation {
         id: u64,
         nonnull: bool,
         rules: &crate::rules::ruleset::RuleSet,
-        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
         let Some(entity) = self.substrate.entities.get(id) else {
@@ -1107,7 +1106,13 @@ impl crate::sim::world::Simulation {
             return false;
         }
         if nonnull && holds {
-            self.release_locomotor(id, true, rules, registry, frame_effects);
+            self.release_locomotor(
+                id,
+                true,
+                rules,
+                Some(rules.overlay_registry()),
+                frame_effects,
+            );
         }
         true
     }
@@ -1126,7 +1131,7 @@ impl crate::sim::world::Simulation {
     ///   (`0x004D96BC`), so a re-target's NavCom does not survive. A stop
     ///   that left the world a follow-up leaves this clear and the timer
     ///   tail behind it
-    ///   ([`StopFollowUp::FootNullTail`](crate::sim::world::StopFollowUp::FootNullTail)).
+    ///   ([`LocomotorFollowUp::FootNullTail`](crate::sim::world::LocomotorFollowUp::FootNullTail)).
     /// - The timer tail (`0x004D96C2..0x004D9707`) follows either way.
     ///
     /// The caller's class prelude runs first.
@@ -1179,7 +1184,7 @@ impl crate::sim::world::Simulation {
 ///   (`0x004D96BC`), so a re-target's NavCom does not survive. A stop
 ///   that left the world a follow-up leaves this clear and the timer
 ///   tail behind it
-///   ([`StopFollowUp::FootNullTail`](crate::sim::world::StopFollowUp::FootNullTail)).
+///   ([`LocomotorFollowUp::FootNullTail`](crate::sim::world::LocomotorFollowUp::FootNullTail)).
 /// - The timer tail (`0x004D96C2..0x004D9707`) follows either way.
 ///
 /// The caller's class prelude runs first.
@@ -1223,7 +1228,7 @@ pub(crate) fn foot_null_destination(
         && (entity.mission.current() == attack || entity.mission.queued() == attack)
         && entity.attack_target.target().is_some();
     if !attacking_aircraft {
-        let left = substrate.stop_follow_ups.len();
+        let left = substrate.locomotor_follow_ups.len();
         locomotor_stop_moving(
             playfield_bounds,
             playfield_size_height,
@@ -1251,10 +1256,10 @@ pub(crate) fn foot_null_destination(
             rules,
         )
         .unwrap_or_else(|cause| panic!("Foot null destination {id}: {cause}"));
-        if substrate.stop_follow_ups.len() > left {
+        if substrate.locomotor_follow_ups.len() > left {
             substrate
-                .stop_follow_ups
-                .push(crate::sim::world::StopFollowUp::FootNullTail { id });
+                .locomotor_follow_ups
+                .push(crate::sim::world::LocomotorFollowUp::FootNullTail { id });
             return;
         }
         if let Some(entity) = substrate.entities.get_mut(id) {
@@ -1289,7 +1294,7 @@ impl crate::sim::world::Simulation {
     /// The Jumpjet's needs the map and the Fly's the rules; a world without
     /// them leaves the owner as it was. What the Fly, Jumpjet and Tunnel
     /// stops do to damage or the aircraft setter they leave for the world
-    /// ([`StopFollowUp`](crate::sim::world::StopFollowUp)): the caller holding
+    /// ([`LocomotorFollowUp`](crate::sim::world::LocomotorFollowUp)): the caller holding
     /// the world applies it as its call returns.
     #[cfg(test)]
     pub(crate) fn locomotor_stop_moving(
@@ -1346,7 +1351,7 @@ impl crate::sim::world::Simulation {
 /// The Jumpjet's needs the map and the Fly's the rules; a world without
 /// them leaves the owner as it was. What the Fly, Jumpjet and Tunnel
 /// stops do to damage or the aircraft setter they leave for the world
-/// ([`StopFollowUp`](crate::sim::world::StopFollowUp)): the caller holding
+/// ([`LocomotorFollowUp`](crate::sim::world::LocomotorFollowUp)): the caller holding
 /// the world applies it as its call returns.
 pub(crate) fn locomotor_stop_moving(
     playfield_bounds: Option<PlayfieldBounds>,
@@ -1588,7 +1593,7 @@ fn stop_active_locomotor(
                 &substrate.occupancy,
                 &substrate.raw_cell_occupation,
                 &substrate.entities,
-                &mut substrate.stop_follow_ups,
+                &mut substrate.locomotor_follow_ups,
                 &substrate.voxel_anims,
                 &*interner,
                 terrain_objects,
@@ -1614,7 +1619,7 @@ fn stop_active_locomotor(
             &substrate.occupancy,
             &substrate.raw_cell_occupation,
             &mut substrate.entities,
-            &mut substrate.stop_follow_ups,
+            &mut substrate.locomotor_follow_ups,
             terrain_objects,
             zone_grid,
             path_grid_slot.as_deref(),

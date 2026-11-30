@@ -1840,7 +1840,7 @@ impl Simulation {
                     DO_SHOVEL,
                     rules,
                 );
-                self.apply_stop_follow_ups(rules, frame_effects);
+                self.apply_locomotor_follow_ups(rules, frame_effects);
             }
             // ftol(min(1.0, Storage - total)): one level while not full.
             if let Some(bale) = crate::sim::miner::extract_bale(
@@ -1889,7 +1889,7 @@ impl Simulation {
             DO_READY,
             rules,
         );
-        self.apply_stop_follow_ups(rules, frame_effects);
+        self.apply_locomotor_follow_ups(rules, frame_effects);
         Ok((1, true))
     }
 }
@@ -2155,7 +2155,7 @@ impl Simulation {
                 true,
                 rules,
             );
-            self.apply_stop_follow_ups(rules, frame_effects);
+            self.apply_locomotor_follow_ups(rules, frame_effects);
             first_freed.get_or_insert(slave);
         }
         if let (Some(slave), Some(sound)) =

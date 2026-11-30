@@ -532,12 +532,19 @@ pub(crate) fn mission_unload(
         .map(|e| e.mission.handler_state());
     if state == Some(0) {
         // 0x0073DD82..0x0073DD98: OVER_OUT to radio contact 0, then state 1.
-        crate::sim::radio::transmit_to_contact(
-            sim,
+        crate::sim::radio::transmit_object_message_to_contact(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.ares_tunnels,
+            &sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            sim.session.binary_frame(),
+            &mut sim.lifecycle_test_events,
             id,
             crate::sim::radio::RadioMessage::Break,
             rules,
-            effects,
         );
         if let Some(e) = sim.substrate.entities.get_mut(id) {
             // `Path[0] = -1`, the empty queue (`0x0073DD8E`).

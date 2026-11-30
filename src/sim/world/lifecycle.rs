@@ -31,7 +31,7 @@ use super::{
 };
 use super::{FrameEffects, Simulation};
 pub(crate) use discovery::install_watcher;
-pub(crate) use discovery::leave_foot_player_discovery;
+pub(crate) use discovery::leave_player_discovery;
 pub(crate) use discovery::leave_techno_discovery;
 pub(crate) use discovery::shared_owned_by_current_house;
 pub(crate) use discovery::techno_discovered_by_viewer;

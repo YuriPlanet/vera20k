@@ -733,7 +733,7 @@ fn eject_head_passenger(
                         pax_id,
                         rules,
                     );
-                    sim.apply_stop_follow_ups(rules, effects);
+                    sim.apply_locomotor_follow_ups(rules, effects);
                 }
                 let powered = sim.substrate.entities.get(pax_id).and_then(|passenger| {
                     let cells = sim
@@ -1924,22 +1924,36 @@ fn eject_from_aircraft(
             // `0x00415C27..0x00415C3F`: HELLO to the passenger, and on ROGER
             // UNLOAD (9) to the first contact, whose Techno arm (`0x006F4C6F`)
             // tethers both ends until the passenger's first cell step.
-            if crate::sim::radio::transmit(
-                sim,
+            if crate::sim::radio::transmit_object_message(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.house_alliances,
+                &sim.houses,
+                &sim.ares_tunnels,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                &mut sim.lifecycle_test_events,
                 aircraft_id,
                 pax_id,
                 crate::sim::radio::RadioMessage::Hello,
                 crate::sim::radio::RadioPayload::default(),
                 rules,
-                effects,
             ) == crate::sim::radio::RadioResponse::Roger
             {
-                crate::sim::radio::transmit_to_contact(
-                    sim,
+                crate::sim::radio::transmit_object_message_to_contact(
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &sim.house_alliances,
+                    &sim.houses,
+                    &sim.ares_tunnels,
+                    &sim.terrain_objects,
+                    sim.resolved_terrain.as_ref(),
+                    sim.session.binary_frame(),
+                    &mut sim.lifecycle_test_events,
                     aircraft_id,
                     crate::sim::radio::RadioMessage::TetherBack,
                     rules,
-                    effects,
                 );
             }
             Ok(())

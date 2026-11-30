@@ -678,7 +678,6 @@ fn native_pending_entry_and_radio_lifecycle_use_shared_command_owners() {
                 scene.sim.set_unit_null_destination(
                     scene.tank,
                     &scene.rules,
-                    None,
                     &mut crate::sim::world::FrameEffects::default(),
                 );
             }
@@ -1033,7 +1032,6 @@ fn native_unit_destination_power_tail_uses_raw_cell_and_shared_setters() {
             scene.sim.set_unit_null_destination(
                 scene.tank,
                 &scene.rules,
-                None,
                 &mut crate::sim::world::FrameEffects::default(),
             );
         } else {

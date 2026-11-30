@@ -26,10 +26,13 @@
 //!   refuses. Frequency: Ares EMP; a death counter only on a modded
 //!   `Crashable=` `DeathFrames=` Unit, whose Health of 0 stops the missions
 //!   that would move it. Risk: modded EMP.
-//! - Crates (`CellClass::PickupCrate 0x481A00` at `0x4B405D` and
-//!   `0x4B46E6`) run through [`Simulation::pickup_crate_at`]; a host called
-//!   without the OverlayType table answers as a cell without a crate (the
-//!   native early exit `0x481A39`). Production always binds it.
+//! - Crates (`CellClass::PickupCrate 0x481A00`): the call at `0x4B405D` runs
+//!   through [`Simulation::pickup_crate_at`]; the finalize tail's
+//!   (`0x4B46E6`) is left for the world
+//!   ([`crate::sim::movement::track_host::leave_crate_pickup`], sim-scale
+//!   deviation). Without the OverlayType table either answers as a cell
+//!   without a crate (the native early exit `0x481A39`). Production always
+//!   binds it.
 //! - Terrain blockers retain the actual Object target through the shared
 //!   code-4/5 Override arm (4B3B8D..4B3BE9). The ordinary route must first
 //!   admit that cell; a blocked zone can reject a destination before this arm.
@@ -56,6 +59,7 @@ use super::track_path::{clear_track_head, track_destination, track_destination_o
 use super::track_process::TrackFamily;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::locomotor_type::MovementZone;
 use crate::rules::mission_data::MissionType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
@@ -77,6 +81,7 @@ use crate::sim::movement::foot_path::foot_path_zone_precheck;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::movement::path_batch::answered_recursion;
 use crate::sim::movement::path_batch::batched_code2_urgency;
+use crate::sim::movement::track_host::leave_crate_pickup;
 use crate::sim::movement::track_path::track_owner_alive;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
@@ -725,12 +730,7 @@ impl Simulation {
             return Ok(false);
         }
         //4B3A3E..4B3A56: SetDestination(NULL, 1).
-        self.assign_null_destination(
-            id,
-            rules,
-            Some(rules.overlay_registry()),
-            &mut call.frame_effects,
-        );
+        self.assign_null_destination(id, rules, &mut call.frame_effects);
         Ok(false)
     }
 
@@ -824,12 +824,7 @@ impl Simulation {
                         live_track_destination(&self.substrate.entities, id),
                         rules,
                     )? {
-                        self.assign_null_destination(
-                            id,
-                            rules,
-                            Some(rules.overlay_registry()),
-                            &mut call.frame_effects,
-                        );
+                        self.assign_null_destination(id, rules, &mut call.frame_effects);
                     }
                 }
                 second = self
@@ -911,7 +906,21 @@ impl Simulation {
             .is_some_and(|turn| turn.flags & super::drive_track::TURN_TRACK_TURNS_FLAG != 0);
         if !two_node {
             //4B45F6..4B4609: shift one word, then the finalize tail.
-            return self.track_fresh_finalize(call, Some(candidate), 1, turn_index);
+            let accepted = track_fresh_finalize(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &mut self.substrate,
+                &self.path_grid,
+                &self.resolved_terrain,
+                &self.shared_cell_dummy,
+                self.overlay_grid.as_ref(),
+                call,
+                Some(candidate),
+                1,
+                turn_index,
+            );
+            self.apply_locomotor_follow_ups(call.rules, &mut call.frame_effects);
+            return accepted;
         }
         //4B404B..4B4062: the crate question on the first cell.
         let picked = self.pickup_crate_at(
@@ -997,7 +1006,21 @@ impl Simulation {
                 //4B45CB..4B45F4: shift two words, Foot+68B = 1, then the
                 //finalize tail.
                 self.substrate.latch_foot_68b(id);
-                self.track_fresh_finalize(call, Some(second_candidate), 2, turn_index)
+                let accepted = track_fresh_finalize(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &mut self.substrate,
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    self.overlay_grid.as_ref(),
+                    call,
+                    Some(second_candidate),
+                    2,
+                    turn_index,
+                );
+                self.apply_locomotor_follow_ups(call.rules, &mut call.frame_effects);
+                accepted
             }
             FreshDispatch::Gate { .. } => {
                 //4B419B..4B41AE: the gate question, answer discarded.
@@ -1012,7 +1035,18 @@ impl Simulation {
                     id,
                     rules,
                 );
-                self.track_second_refused(call)
+                let refused = track_second_refused(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &mut self.substrate,
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    self.overlay_grid.as_ref(),
+                    call,
+                );
+                self.apply_locomotor_follow_ups(call.rules, &mut call.frame_effects);
+                refused
             }
             FreshDispatch::Retry(retry) => {
                 //4B420B..4B4219: recurse with arg3 = 1, nothing cleared.
@@ -1058,7 +1092,18 @@ impl Simulation {
                         &mut call.frame_effects,
                     )?;
                 }
-                self.track_second_refused(call)
+                let refused = track_second_refused(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &mut self.substrate,
+                    &self.path_grid,
+                    &self.resolved_terrain,
+                    &self.shared_cell_dummy,
+                    self.overlay_grid.as_ref(),
+                    call,
+                );
+                self.apply_locomotor_follow_ups(call.rules, &mut call.frame_effects);
+                refused
             }
             FreshDispatch::UncloakContacts { retry } => {
                 //4B444A..4B4485: ground contact callbacks, then recursion.
@@ -1102,81 +1147,111 @@ impl Simulation {
             }
         }
     }
+}
 
-    /// 0x4B41B3..0x4B41E7 for a refused second candidate that does not
-    /// recurse, then the finalize tail with a null candidate.
-    fn track_second_refused(&mut self, call: &mut FreshCall<'_>) -> Result<bool, String> {
-        self.substrate.clear_path_head(call.id);
-        self.substrate.track_retire_selector(call.id);
-        self.track_fresh_finalize(call, None, 0, 0)
+/// 0x4B41B3..0x4B41E7 for a refused second candidate that does not
+/// recurse, then the finalize tail with a null candidate.
+fn track_second_refused(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    call: &mut FreshCall<'_>,
+) -> Result<bool, String> {
+    substrate.clear_path_head(call.id);
+    substrate.track_retire_selector(call.id);
+    track_fresh_finalize(
+        playfield_bounds,
+        playfield_size_height,
+        substrate,
+        path_grid_slot,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlays,
+        call,
+        None,
+        0,
+        0,
+    )
+}
+
+/// 0x4B460C..0x4B4764. `consumed` path words (1 or 2) have been shifted;
+/// a null candidate records Cell (0,0) as the reference and stops.
+fn track_fresh_finalize(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    call: &mut FreshCall<'_>,
+    candidate: Option<DriveCoord>,
+    consumed: usize,
+    turn_index: usize,
+) -> Result<bool, String> {
+    let id = call.id;
+    let actor = substrate
+        .entities
+        .get_mut(id)
+        .ok_or("retired Drive/Ship finalize owner")?;
+    //4B460C..4B4659: +63C = -1 (the shift's terminator), +558 = the
+    //candidate's cell, Foot+68A = 0, class +5C = 0, then the head clears.
+    let reference = candidate.map_or((0, 0), coord_cell);
+    actor.navigation.path_runtime_mut().clear_scold_latch();
+    clear_track_head(actor);
+    let Some(candidate) = candidate else {
+        actor.navigation.path_replay_mut().rebase(reference);
+        return substrate.track_finalize_stop(id);
+    };
+    actor
+        .navigation
+        .path_replay_mut()
+        .accept(reference, consumed);
+    //4B46C3..4B46D7: install the selector and head (+63 = 1).
+    if let Some(loco) = actor.locomotor.as_mut() {
+        super::track_head::accept_fresh_progress(loco, turn_index);
+        loco.store_track_head(call.family, Some(candidate));
     }
-
-    /// 0x4B460C..0x4B4764. `consumed` path words (1 or 2) have been shifted;
-    /// a null candidate records Cell (0,0) as the reference and stops.
-    fn track_fresh_finalize(
-        &mut self,
-        call: &mut FreshCall<'_>,
-        candidate: Option<DriveCoord>,
-        consumed: usize,
-        turn_index: usize,
-    ) -> Result<bool, String> {
-        let id = call.id;
-        let actor = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .ok_or("retired Drive/Ship finalize owner")?;
-        //4B460C..4B4659: +63C = -1 (the shift's terminator), +558 = the
-        //candidate's cell, Foot+68A = 0, class +5C = 0, then the head clears.
-        let reference = candidate.map_or((0, 0), coord_cell);
-        actor.navigation.path_runtime_mut().clear_scold_latch();
-        clear_track_head(actor);
-        let Some(candidate) = candidate else {
-            actor.navigation.path_replay_mut().rebase(reference);
-            return self.substrate.track_finalize_stop(id);
-        };
-        actor
-            .navigation
-            .path_replay_mut()
-            .accept(reference, consumed);
-        //4B46C3..4B46D7: install the selector and head (+63 = 1).
-        if let Some(loco) = actor.locomotor.as_mut() {
-            super::track_head::accept_fresh_progress(loco, turn_index);
-            loco.store_track_head(call.family, Some(candidate));
-        }
-        //4B46DF..4B46FA: the crate question on the head, then limbo.
-        let picked = self.pickup_crate_at(
+    //4B46DF..4B46FA: the crate question on the head, left for the world
+    //(sim-scale deviation: native's false answer dropped the head at
+    //4B4716), then limbo.
+    leave_crate_pickup(
+        playfield_bounds,
+        playfield_size_height,
+        &mut substrate.locomotor_follow_ups,
+        resolved_terrain.as_ref(),
+        shared_cell_dummy,
+        overlays,
+        id,
+        reference,
+        Some(call.rules.overlay_registry()),
+    );
+    let actor = substrate
+        .entities
+        .get_mut(id)
+        .ok_or("retired Drive/Ship finalize owner")?;
+    if !actor.lifecycle.in_limbo() {
+        //4B46FC..4B4705: Apply_Track_Occupation_Mode(head, 1).
+        Simulation::track_apply_occupation(
+            &mut *substrate,
+            path_grid_slot,
+            resolved_terrain,
             id,
-            reference,
-            call.rules,
-            Some(call.rules.overlay_registry()),
-            &mut call.frame_effects,
+            call.family,
+            true,
+            call.rules.ares_form(),
         );
-        let actor = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .ok_or("retired Drive/Ship finalize owner")?;
-        if picked && !actor.lifecycle.in_limbo() {
-            //4B46FC..4B4705: Apply_Track_Occupation_Mode(head, 1).
-            Self::track_apply_occupation(
-                &mut self.substrate,
-                &self.path_grid,
-                &self.resolved_terrain,
-                id,
-                call.family,
-                true,
-                call.rules.ares_form(),
-            );
-            return Ok(false);
-        }
-        //4B4716..4B473C: a false answer or a limbo owner: a live owner drops
-        //the head again.
-        if actor.lifecycle.object_alive() {
-            clear_track_head(actor);
-        }
-        self.substrate.track_finalize_stop(id)
+        return Ok(false);
     }
+    //4B4716..4B473C: a limbo owner: a live owner drops the head again.
+    if actor.lifecycle.object_alive() {
+        clear_track_head(actor);
+    }
+    substrate.track_finalize_stop(id)
 }
 
 /// The live Unit+1AC answer for one candidate, arguments (cell, dir, h, 0, 1).

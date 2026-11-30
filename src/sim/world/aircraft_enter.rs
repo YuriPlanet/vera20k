@@ -299,14 +299,21 @@ impl EnterHost for WorldEnter<'_> {
         };
         self.transmit(RadioMessage::Break);
         let accepted = contact.is_some_and(|dock| {
-            radio::transmit(
-                self.sim,
+            crate::sim::radio::transmit_object_message(
+                &mut self.sim.substrate,
+                &self.sim.interner,
+                &self.sim.house_alliances,
+                &self.sim.houses,
+                &self.sim.ares_tunnels,
+                &self.sim.terrain_objects,
+                self.sim.resolved_terrain.as_ref(),
+                self.sim.session.binary_frame(),
+                &mut self.sim.lifecycle_test_events,
                 cargo,
                 dock,
                 RadioMessage::Hello,
                 radio::RadioPayload::default(),
                 self.rules,
-                &mut self.effects,
             ) == RadioResponse::Roger
         });
         let context =

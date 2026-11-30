@@ -376,12 +376,19 @@ impl Simulation {
                     self, rules, receiver, member, origin, registry, effects,
                 ) == crate::sim::ai_base_building::BuildingExit::Placed
                 {
-                    let _ = crate::sim::radio::transmit_to_contact(
-                        self,
+                    let _ = crate::sim::radio::transmit_object_message_to_contact(
+                        &mut self.substrate,
+                        &self.interner,
+                        &self.house_alliances,
+                        &self.houses,
+                        &self.ares_tunnels,
+                        &self.terrain_objects,
+                        self.resolved_terrain.as_ref(),
+                        self.session.binary_frame(),
+                        &mut self.lifecycle_test_events,
                         receiver,
                         crate::sim::radio::RadioMessage::Break,
                         rules,
-                        effects,
                     );
                     // Wasm module `Birth` (RFC 0001 appendix 4.3), the
                     // building it left as producer.

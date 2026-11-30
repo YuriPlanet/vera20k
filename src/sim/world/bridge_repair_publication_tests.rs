@@ -1730,7 +1730,7 @@ fn failed_jumpjet_stop_stock_fatal_receiver_precedes_cache_retirement() {
             id,
             &rules
         ));
-        sim.apply_stop_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
+        sim.apply_locomotor_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
         let e = sim.substrate.entities.get(id).unwrap();
         let state = e.locomotor.as_ref().unwrap().jumpjet_runtime().unwrap();
         assert_eq!(

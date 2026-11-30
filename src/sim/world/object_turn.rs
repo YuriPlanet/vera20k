@@ -610,7 +610,7 @@ impl Simulation {
         // Teleport's own Stop_Moving through Foot's null arm.
         if teleport_reached {
             // 0x007197B4: vt+0x480(NULL, 1) before Stop_Moving.
-            sim.assign_null_destination(stable_id, rules, overlay_registry, &mut ctx.effects);
+            sim.assign_null_destination(stable_id, rules, &mut ctx.effects);
         }
         if teleport_relocating {
             // 0x00719710: ChronoIn at the new Location.
@@ -657,7 +657,7 @@ impl Simulation {
             // 0x0071973C: vt+0x480(NULL, 1). A Teleporter still in radio
             // contact gets a Drive here, which the FootClass::AI tail ends
             // again.
-            sim.assign_null_destination(stable_id, rules, overlay_registry, &mut ctx.effects);
+            sim.assign_null_destination(stable_id, rules, &mut ctx.effects);
             // 0x00719742..0x00719791: the arrival WarpOut at the Location.
             teleport_warp_out(
                 sim.object_placement_scope_depth(),

@@ -945,7 +945,7 @@ impl Simulation {
                 .object_type(entity.type_ref(), rules)
                 .is_some_and(|object| object.is_simple_deployer);
         let _ = self.assign_target_represented(stable_id, None, rules, effects);
-        self.assign_null_destination(stable_id, rules, Some(rules.overlay_registry()), effects);
+        self.assign_null_destination(stable_id, rules, effects);
         if !unit_deploying && let Some(entity) = self.substrate.entities.get_mut(stable_id) {
             entity.set_archive_target(None);
         }
@@ -1708,7 +1708,7 @@ impl Simulation {
     ///   not a WeaponsFactory building ([`Simulation::queue_navigation_list`]).
     ///   Its callers are ExitObject's Infantry post (`0x00444DAC`) and the
     ///   Unit setter's WeaponsFactory arm (`0x00742E28`,
-    ///   `Simulation::unit_factory_exit_arm`).
+    ///   `crate::sim::movement::track_path::unit_factory_exit_arm`).
     /// - `FootClass::Check_Destination_Is_UnitRepair_Dock @ 0x004DBA15` →
     ///   `+0x484(0, !depot-contact)` when NavCom == 0 && TarCom == 0
     ///   (virtual slot; miner reachability unestablished; VERA's
@@ -1774,7 +1774,7 @@ impl Simulation {
         if in_factory_contact {
             return;
         }
-        self.assign_null_destination(stable_id, rules, Some(rules.overlay_registry()), effects);
+        self.assign_null_destination(stable_id, rules, effects);
         let _ = self.assign_target_represented(stable_id, None, rules, effects);
         enter_idle_mode(
             self,

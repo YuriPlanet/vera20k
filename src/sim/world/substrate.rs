@@ -494,10 +494,10 @@ pub struct ObjectSubstrate {
     #[serde(skip)]
     pub(crate) discovery_follow_ups: Forked<crate::sim::world::DiscoveryFollowUps>,
     /// What the locomotor stops left for the world
-    /// ([`crate::sim::world::StopFollowUp`]); never saved: the caller that
+    /// ([`crate::sim::world::LocomotorFollowUp`]); never saved: the caller that
     /// called into a stop's chain applies them before it goes on.
     #[serde(skip)]
-    pub(crate) stop_follow_ups: Forked<crate::sim::world::StopFollowUps>,
+    pub(crate) locomotor_follow_ups: Forked<crate::sim::world::LocomotorFollowUps>,
     /// `VoxelAnimClass` registry — the flying VXL debris a death throws. Shares
     /// the global object-ID namespace and the LogicVector with entities and
     /// anims, exactly as native's `VoxelAnimClass::Constructor` does through
@@ -561,7 +561,7 @@ impl ObjectSubstrate {
             phobos_limbo_control: Default::default(),
             anims: Forked::new(AnimStore::default()),
             discovery_follow_ups: Default::default(),
-            stop_follow_ups: Default::default(),
+            locomotor_follow_ups: Default::default(),
             voxel_anims: Forked::new(VoxelAnimStore::default()),
             spotlights: Default::default(),
             particle_systems: Forked::new(ParticleSystemStore::default()),
@@ -744,7 +744,7 @@ super::fork::fork_helpers! {
     phobos_limbo_control,
     anims,
     discovery_follow_ups,
-    stop_follow_ups,
+    locomotor_follow_ups,
     voxel_anims,
     spotlights,
     particle_systems,

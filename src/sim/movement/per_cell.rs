@@ -234,7 +234,7 @@ impl Simulation {
                 id,
                 rules,
             );
-            self.apply_stop_follow_ups(rules, effects);
+            self.apply_locomotor_follow_ups(rules, effects);
             return true;
         }
         let Some(entity) = self.substrate.entities.get(id) else {
@@ -1080,9 +1080,10 @@ impl Simulation {
     /// or Slave Miner leaving it scatters here, and so does a computer
     /// product whose post is the zero Cell. A post or a rally sets a NavCom,
     /// and an order given during the exit is listed
-    /// ([`Self::unit_factory_exit_arm`]); either skips this call. A human
-    /// product without a rally has already scattered (NULL, 1, 0), so this
-    /// call, with no-kidding set, only retries when that one set no NavCom.
+    /// ([`crate::sim::movement::track_path::unit_factory_exit_arm`]); either
+    /// skips this call. A human product without a rally has already scattered
+    /// (NULL, 1, 0), so this call, with no-kidding set, only retries when that
+    /// one set no NavCom.
     fn unit_per_cell_building_scatter(
         &mut self,
         id: u64,
@@ -1348,12 +1349,19 @@ impl Simulation {
                     .get(id)
                     .is_some_and(|entity| entity.seldom.tether.partner().is_some())
             {
-                radio::transmit_to_contact(
-                    self,
+                crate::sim::radio::transmit_object_message_to_contact(
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.house_alliances,
+                    &self.houses,
+                    &self.ares_tunnels,
+                    &self.terrain_objects,
+                    self.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
+                    &mut self.lifecycle_test_events,
                     id,
                     RadioMessage::RequestClearance,
                     rules,
-                    effects,
                 );
                 // 0x0051A812..0x0051A84A: a type with two or more
                 // VoiceComment sounds plays the second at the arrival's
@@ -1708,7 +1716,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> Result<Option<bool>, FrameAdvanceError> {
-        self.assign_null_destination(id, rules, registry, effects);
+        self.assign_null_destination(id, rules, effects);
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             crate::sim::mission::authority::queue_entity_mission_deferred(
                 entity,
@@ -1873,14 +1881,21 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        if radio::transmit(
-            self,
+        if crate::sim::radio::transmit_object_message(
+            &mut self.substrate,
+            &self.interner,
+            &self.house_alliances,
+            &self.houses,
+            &self.ares_tunnels,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            &mut self.lifecycle_test_events,
             id,
             carrier,
             RadioMessage::CanEnter,
             RadioPayload::default(),
             rules,
-            effects,
         ) == crate::sim::radio::RadioResponse::Roger
         {
             crate::sim::passenger::board_passenger(
@@ -1901,7 +1916,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        self.assign_null_destination(id, rules, registry, effects);
+        self.assign_null_destination(id, rules, effects);
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             crate::sim::mission::authority::queue_entity_mission_deferred(
                 entity,
@@ -2381,7 +2396,7 @@ impl Simulation {
         }
         match category {
             EntityCategory::Unit => {
-                self.set_unit_null_destination(id, rules, registry, effects);
+                self.set_unit_null_destination(id, rules, effects);
             }
             EntityCategory::Infantry => {
                 // With no head and no destination left, the next Walk
@@ -2412,7 +2427,7 @@ impl Simulation {
                     id,
                     rules,
                 );
-                self.apply_stop_follow_ups(rules, effects);
+                self.apply_locomotor_follow_ups(rules, effects);
             }
             _ => {}
         }

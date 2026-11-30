@@ -1701,7 +1701,7 @@ fn a_campaign_enemy_jumpjet_is_discovered_flying_over_mapped_ground() {
 /// A Foot's Place_Down (`0x005683C0`) in a campaign, whose CellPUT discovers
 /// it off the player's shroud (`0x0047E953..0x0047E9DC`), leaves its Tag's
 /// "discovered" event (4 at `0x006F4A18`) for the world
-/// ([`crate::sim::world::lifecycle::leave_foot_player_discovery`], sim-scale
+/// ([`crate::sim::world::lifecycle::leave_player_discovery`], sim-scale
 /// deviation): an enemy infantryman walking out of the shroud onto mapped
 /// ground raises it once, and its Set Local (56) runs in the frame that
 /// discovers him.

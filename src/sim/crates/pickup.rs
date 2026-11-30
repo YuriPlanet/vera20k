@@ -7,8 +7,10 @@
 //! (`0x004B0D1B`, `0x006A03EB`), Hover `ProcessMovement` (`0x005153E9`),
 //! Teleport's arrival (`0x0071972E`), Jumpjet touchdown (`0x0054C9F6`),
 //! Drive/Ship `Process_Track` (`0x004B1DBE`, `0x006A1401`), Mech
-//! (`0x005B1894`) and Walk (`0x0075C56C`). Every site but Mech is wired
-//! (`Simulation::pickup_crate_at`); the Mech locomotor has no Rust host.
+//! (`0x005B1894`) and Walk (`0x0075C56C`). The sites the world still reaches
+//! pick it up at once (`Simulation::pickup_crate_at`); Force_Track, the
+//! finalize tail, Walk and Mech leave it for the world
+//! (`crate::sim::movement::track_host::leave_crate_pickup`, sim-scale deviation).
 //!
 //! Body, in native order:
 //! 1. `0x00481A12..0x00481A39`: null actor, `Cell+0x44 == -1`, or an
@@ -388,10 +390,38 @@ fn mcv_preempt(
     mcv_tracked == 0 && session.game_options().bases
 }
 
+/// Whether `cell` holds a crate for `CellClass::PickupCrate @ 0x00481A00`
+/// to act on: an overlay whose OverlayType has `Crate=` (step 1,
+/// `0x00481A12..0x00481A39`). A head commit leaves its pickup for the world
+/// only then ([`crate::sim::movement::track_host::leave_crate_pickup`]); [`pickup_crate`] asks
+/// again.
+pub(crate) fn crate_pickup_due(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    overlays: Option<&OverlayGrid>,
+    registry: &OverlayTypeRegistry,
+    cell: (i16, i16),
+) -> bool {
+    let (overlay_id, _) = read_crate_mark_fields(
+        playfield_bounds,
+        playfield_size_height,
+        terrain,
+        shared_cell_dummy,
+        overlays,
+        cell,
+    );
+    overlay_id
+        .and_then(|id| registry.flags(id))
+        .is_some_and(|flags| flags.crate_type)
+}
+
 /// `CellClass::PickupCrate @ 0x00481A00` for `actor_id` committing to
 /// `cell`. Returns native AL: false only when the sprung trigger killed the
-/// actor or the Unit arm placed its vehicle (`0x00482449`); the movement
-/// hosts then drop the head they were installing.
+/// actor or the Unit arm placed its vehicle (`0x00482449`); the hosts that
+/// pick up at once then drop the head they were installing, while a head
+/// commit that left the pickup for the world keeps its head.
 pub(crate) fn pickup_crate(
     sim: &mut Simulation,
     rules: &RuleSet,

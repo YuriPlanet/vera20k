@@ -364,7 +364,7 @@ impl Simulation {
                 }));
         if !refused {
             if target.building.pending_c4_detonation.pending().is_some() {
-                self.assign_null_destination(id, rules, registry, effects);
+                self.assign_null_destination(id, rules, effects);
                 Self::rearm_c4_planter(
                     &self.interner,
                     &self.session,
@@ -576,7 +576,7 @@ impl Simulation {
             id,
             rules,
         );
-        self.apply_stop_follow_ups(rules, effects);
+        self.apply_locomotor_follow_ups(rules, effects);
         answer.map_err(|cause| frame_error(self, cause))?;
         // Native re-reads Location (+0x9C) and the facing (+0x388) after the
         // first blast and Stop_Driver (`0x0051A6D0..0x0051A71D`), and again

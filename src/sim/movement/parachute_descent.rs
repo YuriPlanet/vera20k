@@ -563,7 +563,7 @@ impl crate::sim::world::Simulation {
             entity.position.put_z(z);
         }
         if marked {
-            self.mark_entity_put(stable_id, context);
+            self.mark_entity_put_leaving_discovery(stable_id, context);
         }
         let terrain = self.resolved_terrain.as_ref();
         let Some(entity) = self.substrate.entities.get_mut(stable_id) else {

@@ -569,12 +569,7 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
             return true;
         }
         if requested.is_none() {
-            sim.assign_null_destination(
-                prepared.receiver,
-                self.rules,
-                Some(self.rules.overlay_registry()),
-                &mut self.frame_effects,
-            );
+            sim.assign_null_destination(prepared.receiver, self.rules, &mut self.frame_effects);
             return true;
         }
         let requested = requested.expect("nonnull destination arm");
