@@ -367,6 +367,9 @@ pub(super) const WATCH_LIST_TAG: &str = "VERA:WatchListTag";
 /// admitting its row says.
 pub(super) const RUNNING_LIST_TAG: &str = "VERA:RunningListTag";
 pub(super) const RUNNING_NOT_WATCHABLE: &str = "VERA:RunningNotWatchable";
+/// The modern list's tag of a running match whose room the player waits to
+/// join.
+pub(super) const QUEUED_LIST_TAG: &str = "VERA:QueuedListTag";
 
 /// `0x007A5890`'s HRESULT branches in Custom Match.
 pub(super) fn join_error_reply(code: u32, pending: bool) -> JoinErrorReply {

@@ -360,6 +360,7 @@ impl WolCapture {
                     summary: Some(summary(watch_map, teams)),
                     watchable: true,
                     keyed: false,
+                    room_id: String::new(),
                 },
                 WolMatch {
                     match_id: RUNNING_ID.into(),
@@ -371,6 +372,7 @@ impl WolCapture {
                     summary: Some(summary("Dry Heat", vec![1, 1])),
                     watchable: false,
                     keyed: true,
+                    room_id: "00000000-0000-4000-8000-000000000044".into(),
                 },
             ]),
         );

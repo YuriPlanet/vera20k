@@ -55,6 +55,8 @@ pub(super) fn send_create(
     let nickname = nickname(&frontend.wol_account);
     super::persona::take_side_and_color(frontend, game_config, process_assets, &nickname);
     if let Some(lobby) = lobby_mut(frontend.wol.as_mut()) {
+        // VERA: a player who makes their own room no longer waits for another.
+        lobby.next_room = None;
         lobby.step = Step::Creating {
             observe,
             channel: channel.clone(),

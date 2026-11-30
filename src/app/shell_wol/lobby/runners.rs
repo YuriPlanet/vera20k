@@ -58,6 +58,7 @@ pub(super) fn new_runner(
         matches: Vec::new(),
         watch_list_stale: false,
         visit: None,
+        next_room: None,
     })
 }
 

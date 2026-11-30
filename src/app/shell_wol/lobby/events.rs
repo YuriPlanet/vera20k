@@ -11,12 +11,12 @@ use crate::ui::wol_chat;
 use crate::ui::wol_lobby::*;
 
 use super::{
-    BoxThen, Runner, Step, awaiting_room, base_names, close_runner, close_wait, created,
-    host_changed, join_picked_lobby, joined, leave_finished, lobby, lobby_dialog, lobby_mut,
-    message_line, modern_lobby, nickname, put_box, refill_games, refill_lobbies, refill_players,
-    request, request_squad, room_not_returned, room_reopened, setup_channel_left, show_box,
-    show_wait, sort_lobby, units, visit_joined, visit_room_left, visit_settles, visit_user_joined,
-    visit_user_left, visiting, watch_refused,
+    BoxThen, Runner, Step, awaiting_room, base_names, check_next_room, close_runner, close_wait,
+    created, host_changed, join_next_room, join_picked_lobby, joined, leave_finished, lobby,
+    lobby_dialog, lobby_mut, message_line, modern_lobby, nickname, put_box, refill_games,
+    refill_lobbies, refill_players, request, request_squad, room_not_returned, room_reopened,
+    setup_channel_left, show_box, show_wait, sort_lobby, units, visit_joined, visit_room_left,
+    visit_settles, visit_user_joined, visit_user_left, visiting, watch_refused,
 };
 use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
@@ -76,6 +76,8 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
                     if let Some(step) = step {
                         App::apply_step(state, step);
                     }
+                } else if let Some(step) = join_next_room(state) {
+                    App::apply_step(state, step);
                 }
                 return;
             }
@@ -237,6 +239,12 @@ pub(in crate::app::shell_wol) fn service_event(state: &mut AppState, event: WolS
             lobby_mut(state.frontend.wol.as_mut())
                 .expect("checked")
                 .matches = matches;
+            check_next_room(
+                &mut state.frontend,
+                &state.match_state,
+                &state.process_assets,
+                &state.renderer,
+            );
             refill_games(&mut state.frontend, &state.process_assets);
         }
         WolServiceEvent::WatchRefused(code) => {

@@ -307,9 +307,22 @@ keep their previous refresh messages.
 
 The game list also shows the matches in play on the player's version that they may
 not watch, greyed and tagged Running, with a lock for a room with a password and never
-who plays; picking one says it can't be watched. They come with the matches to watch
-(`running`, [Watching](lobby-protocol.md#watching)). Released games ignore them, and a
-lobby from before them sends none, so the list shows what it did before.
+who plays. They come with the matches to watch (`running`,
+[Watching](lobby-protocol.md#watching)). Released games ignore them, and a lobby from
+before them sends none, so the list shows what it did before.
+
+Join on such a match waits for its room, so that a new game can start soon after it:
+the row is tagged Queued, the chat says so, and the player stays in the lobby. When the
+match ends and its room opens again, the game list shows the room by the `id` the match
+named (`room_id`), and the game joins it as Join on its row would, so the room must
+still admit the player (version, rules, a free seat, its password). A Quick Match or
+Quick Co-op names no room: its players never go back to it. The wait ends on
+Join on the row again, on joining or creating another game, on watching a match, and,
+with a line in the chat, when the room has been in neither list for two minutes (a
+starting match is in neither for up to one). Only `room_id` on each match is new; each
+room's `id` was sent before. A released game ignores both, a lobby from before
+`room_id` names no room and the game says its match can't be watched, and the room the
+game joins sees an ordinary join.
 
 The online lobby's Options page has a Translate Chat Into list: Off, or one of 14
 languages, saved as `[VERA] TranslateChat=`, and under it a Translate in Matches box, on

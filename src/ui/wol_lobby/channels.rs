@@ -65,6 +65,10 @@ pub(crate) struct WolChannel {
     pub(crate) ex_info: String,
     /// Descriptive fields returned by VERA's public game list.
     pub(crate) summary: Option<WolRoomSummary>,
+    /// VERA: the lobby's id of a room, by which a running match names the
+    /// room it is played in (docs/lobby-protocol.md "Watching"); empty from
+    /// WOL and from a lobby that does not say.
+    pub(crate) id: String,
 }
 
 /// A read-only view of a host's published setup, or of a running match's start.
