@@ -49,6 +49,7 @@ released_saves! {
     npatch_1ec2905bba: "npatch-1ec2905bba", 0xC347_5E7D, Skirmish;
     v0_4_3: "v0.4.3", 0xC347_5E7D, Skirmish;
     main_91a672bbb: "main-91a672bbb", 0x990D_EC1E, Skirmish;
+    main_3d1927ff9: "main-3d1927ff9", 0xD9EF_86C1, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";

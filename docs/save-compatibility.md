@@ -104,7 +104,7 @@ convert with all three empty, since no module had set them. It also stores the
 cell each unit's `SensorsSight=` circle sits at. Converted units have none, so
 the game looks for each circle at the unit's last Unlimbo or PerCell cell.
 
-The current writer's layout `0xD9EF86C1` adds VERA's
+The `3d1927ff9` writer's layout `0xD9EF86C1` adds VERA's
 [No Harvester Auto-Attack](no-harvester-auto-attack.md) match option
 (`GameOptions::no_harvester_auto_attack`). Every older save converts with it
 off, as those matches played.
