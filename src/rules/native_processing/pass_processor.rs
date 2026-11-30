@@ -317,14 +317,15 @@ impl RulesPassProcessor {
         });
         self.read_prerequisite_lists(pass);
         self.allocate_general_references(pass);
-        // Ares RulesData_LoadBeforeTypeData (hook 0x679A15, 1002AEF0):
-        // 1002B2FF..1002B34D reads each [WeaponTypes] value into the 0x800
-        // buffer and calls WeaponType FindOrAllocate10010570, before the
-        // type bodies. AnimType's Weapon= remains Find-only1000A370, so a
-        // declared animation-only weapon must already exist here.
-        // Source: Ares src/Ext/Rules/Body.cpp, LoadBeforeTypeData.
-        if ares_way {
+        // P1 RulesData_LoadBeforeTypeData (679A15 -> 1002D500):
+        // 1002BDFF..1002BE4D preallocates each [WeaponTypes] entry before
+        // the type bodies, using a 0x800 buffer. The animation's Find-only
+        // Weapon= needs this registry even with ordinary rules.
+        {
+            let _builtin = crate::rules::ares_switch::not_ares_reads();
             self.allocate_explicit_family(pass, "WeaponTypes", RulesTypeFamily::Weapon, 0x800);
+        }
+        if ares_way {
             self.ares_global_controls.read_before_type_data(pass);
         } else {
             let _builtin = crate::rules::ares_switch::not_ares_reads();

@@ -424,19 +424,9 @@ fn attached_heal_anim_weapon_never_damages_nearby_objects() {
     let mut registry = crate::rules::art_data::ArtRegistry::from_ini(&art);
     registry.bind_anim_frame_count_for_test("COMARING", 4);
     rules.install_art_data(registry);
-    if rules.ares_form() {
-        let cfg = rules.art().anim_runtime_config("COMARING").unwrap();
-        assert_eq!(
-            cfg.ares_weapon.as_deref(),
-            Some("ComancheHeal"),
-            "the animation's Weapon= must survive rule processing"
-        );
-    }
-    assert_eq!(
-        rules.weapon("ComancheHeal").is_some(),
-        rules.ares_form(),
-        "only Ares reads the explicit WeaponTypes list"
-    );
+    let cfg = rules.art().anim_runtime_config("COMARING").unwrap();
+    assert_eq!(cfg.ares_weapon.as_deref(), Some("ComancheHeal"));
+    assert!(rules.weapon("ComancheHeal").is_some());
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
@@ -468,18 +458,13 @@ fn attached_heal_anim_weapon_never_damages_nearby_objects() {
     });
     let health = sim.entities().get(target).unwrap().health.current();
     let warheads: Vec<_> = visits.iter().map(|v| v["warhead"].clone()).collect();
-    if rules.ares_form() {
-        assert_eq!(
-            health, 1000,
-            "the healing aura must not damage nearby objects (warheads: {warheads:?})"
-        );
-        assert!(!warheads.is_empty(), "the aura must still fire its weapon");
-        assert!(
-            warheads.iter().all(|w| w == "ComancheHealWH"),
-            "the healing warhead must be used, not the FlameDamage2 fallback: {warheads:?}"
-        );
-    } else {
-        assert!(health < 1000, "stock animations use FlameDamage2");
-        assert!(warheads.iter().all(|warhead| warhead == "FALLBACK"));
-    }
+    assert_eq!(
+        health, 1000,
+        "the healing aura must not damage nearby objects (warheads: {warheads:?})"
+    );
+    assert!(!warheads.is_empty(), "the aura must still fire its weapon");
+    assert!(
+        warheads.iter().all(|w| w == "ComancheHealWH"),
+        "the aura uses its weapon's warhead: {warheads:?}"
+    );
 }

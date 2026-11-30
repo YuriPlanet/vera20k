@@ -4569,8 +4569,9 @@ pub(crate) fn commit_projectile_detonations_inline(
             .payload
             .projectile_type()
             .and_then(|projectile| world.interner.projectile_type(projectile, rules));
-        // A death weapon and a Phobos instant AttachEffect shot both skip the
-        // BulletClass cluster loop and its draws.
+        // Direct DetonateAtCoord callers skip the BulletClass cluster loop
+        // and its draws. P1 animation Weapon= enters at 1000B1A1.
+                | crate::sim::projectile::ProjectileDetonationReason::AnimationWeapon
         let single_detonation = matches!(
             detonation.reason,
             crate::sim::projectile::ProjectileDetonationReason::DeathWeapon

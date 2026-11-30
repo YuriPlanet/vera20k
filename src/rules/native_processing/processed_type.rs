@@ -774,10 +774,9 @@ pub(crate) struct AnimTypeReferences {
     pub(super) trailer_anim: Option<String>,
     pub(super) warhead: Option<String>,
     pub(super) spawns_particle: Option<String>,
-    /// Ares AnimTypeExt `Weapon` (1000A590 -> 1000A370: WeaponType Find,
-    /// no allocation), read last by the LoadFromINI hook (0x4287DC/0x4287E9).
-    /// `none` clears it; an unknown name keeps it. Only a read the Ares way
-    /// sets it.
+    /// P1 AnimTypeExt `Weapon` (1000A56F -> 1000A5D0, WeaponType Find,
+    /// no allocation). The reader clears it for `none` and retains it for
+    /// an unresolved name.
     #[serde(default)]
     pub(super) weapon: Option<String>,
     /// The one sound slot (+2F8, constructor -1) `AnimTypeClass::Start @
@@ -790,8 +789,7 @@ pub(crate) struct AnimTypeReferences {
     pub(super) stop_sound: Option<String>,
 }
 
-// A stock-way read never sets `weapon`, so a stock game's hash folds the
-// stock references alone, as before.
+// Hash the optional weapon only when a type has one.
 impl Hash for AnimTypeReferences {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.next.hash(state);
@@ -823,7 +821,6 @@ impl AnimTypeReferences {
         config.trailer_anim = upper(&self.trailer_anim);
         config.warhead = upper(&self.warhead);
         config.spawns_particle = upper(&self.spawns_particle);
-        // Ares AnimTypeExt `Weapon`; None unless read the Ares way.
         config.ares_weapon = self.weapon.clone();
         config.start_sound = upper(&self.start_sound);
         config.stop_sound = upper(&self.stop_sound);

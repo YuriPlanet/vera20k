@@ -1024,11 +1024,10 @@ fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
         } else {
             [0, 0]
         },
-        ares_damage_delay: if ares_way {
+        // P1 1000A582 -> 1000A5B0 reads Damage.Delay after Weapon.
+        ares_damage_delay: crate::rules::ares_switch::not_ares_read(|| {
             section.read_ares_int("Damage.Delay", 0)
-        } else {
-            0
-        },
+        }),
         ares_weapon: None,
         // Both constructor defaults are 1, not 0.
         should_fog_remove: section.read_bool("ShouldFogRemove", true),

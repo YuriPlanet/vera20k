@@ -118,11 +118,11 @@ impl RulesPassProcessor {
                                 .clone()
                         });
                 }
-                // Ares AnimTypeClass_LoadFromINI (1000A4B0, hooks 0x4287DC /
-                // 0x4287E9) runs after the original body.
-                if crate::rules::ares_switch::ares_way()
-                    && let Some(weapon) =
-                        self.resolve_existing_type_from(section, "Weapon", RulesTypeFamily::Weapon)
+                // P1 4287DC/4287E9 -> 1000A7A0 runs after the original
+                // body. Weapon= at 1000A56F -> 1000A5D0 is Find-only.
+                let _builtin = crate::rules::ares_switch::not_ares_reads();
+                if let Some(weapon) =
+                    self.resolve_existing_type_from(section, "Weapon", RulesTypeFamily::Weapon)
                 {
                     references.weapon = weapon;
                 }

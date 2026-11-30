@@ -7,7 +7,7 @@ use crate::sim::projectile::{ProjectileDetonation, ProjectilePayload, Projectile
 use crate::sim::world::Simulation;
 
 /// The shared tail calls this after damage/debris, using live Bullet fields.
-/// Installed Ares replaces the whole tail with `1001A090` (hook `0x469EBA`,
+/// P1 replaces the whole tail with `1001A780` (hook `0x469EBA`,
 /// [`ares_emit`]), including when `Splits=` is false. Installed Phobos NOPs
 /// it and owns both `Airburst=` and `Splits=` (`phobos_airburst`), taking
 /// precedence over Ares; Phobos builds never call this.
@@ -16,10 +16,28 @@ use crate::sim::world::Simulation;
     expect(dead_code, reason = "Phobos owns Airburst=")
 )]
 pub(super) fn emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDetonation) {
-    if rules.ares() {
-        ares_emit(world, rules, detonation);
+    // Receiver-only packets have no Bullet state to split.
+    let Some(parent) = world.projectiles.get(detonation.projectile_id) else {
+        return;
+    };
+    let location = parent.position();
+    let Some(kind) = parent
+        .payload()
+        .projectile_type()
+        .and_then(|id| world.interner.projectile_type(id, rules))
+        .filter(|kind| kind.airburst_arm())
+    else {
+        return;
+    };
+    let builtin_airburst = kind.bullet_type_ext.airburst_options()
+        != crate::rules::ares_bullet_type::BulletTypeExtRules::default().airburst_options();
+    if rules.ares()
+        || builtin_airburst
+        || detonation.reason == crate::sim::projectile::ProjectileDetonationReason::AnimationWeapon
+    {
+        ares_emit(world, rules, detonation, kind, location);
     } else {
-        stock_emit(world, rules, detonation);
+        stock_emit(world, rules, detonation, kind, location);
     }
 }
 
@@ -29,24 +47,16 @@ pub(super) fn emit(world: &mut Simulation, rules: &RuleSet, detonation: &Project
     feature = "phobos",
     expect(dead_code, reason = "Phobos owns Airburst=")
 )]
-fn stock_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDetonation) {
+fn stock_emit(
+    world: &mut Simulation,
+    rules: &RuleSet,
+    detonation: &ProjectileDetonation,
+    kind: &crate::rules::projectile_type::ProjectileType,
+    location: crate::sim::projectile::ProjectileCoord,
+) {
     if crate::rules::PHOBOS_ENABLED {
         return;
     }
-    // Native always has an actual `this` Bullet. Receiver-only packets (for
-    // example a bare death weapon) do not invent a fan from an impact point.
-    let Some(parent) = world.projectiles.get(detonation.projectile_id) else {
-        return;
-    };
-    let location = parent.position();
-    let Some(kind) = parent
-        .payload()
-        .projectile_type()
-        .and_then(|id| world.interner.projectile_type(id, rules))
-        .filter(|kind| kind.airburst)
-    else {
-        return;
-    };
     let Some(weapon) = kind
         .airburst_weapon
         .as_deref()
@@ -115,7 +125,7 @@ fn stock_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDe
     }
 }
 
-/// Ares 3.0 BulletClass_DetonateAt_Splits (`1001A090`, hook `0x469EBA`, to
+/// P1 BulletClass_DetonateAt_Splits (`1001A780`, hook `0x469EBA`, to
 /// `0x46A290`). Nothing happens without split behaviour (`Airburst=` or
 /// Ares `Splits=`, [`ProjectileType::airburst_arm`]) or an `AirburstWeapon=`.
 /// The destination is the bullet's coordinate, or with `AroundTarget=`
@@ -145,19 +155,13 @@ fn stock_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDe
     feature = "phobos",
     expect(dead_code, reason = "Phobos owns Airburst=")
 )]
-fn ares_emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDetonation) {
-    let Some(parent) = world.projectiles.get(detonation.projectile_id) else {
-        return;
-    };
-    let location = parent.position();
-    let Some(kind) = parent
-        .payload()
-        .projectile_type()
-        .and_then(|id| world.interner.projectile_type(id, rules))
-        .filter(|kind| kind.airburst_arm())
-    else {
-        return;
-    };
+fn ares_emit(
+    world: &mut Simulation,
+    rules: &RuleSet,
+    detonation: &ProjectileDetonation,
+    kind: &crate::rules::projectile_type::ProjectileType,
+    location: crate::sim::projectile::ProjectileCoord,
+) {
     let Some(weapon) = kind
         .airburst_weapon
         .as_deref()
@@ -300,23 +304,28 @@ fn spawn_ares_child(
     target: ProjectileTarget,
     location: crate::sim::projectile::ProjectileCoord,
 ) {
-    let native_unique_id = world.next_native_runtime_id();
-    let bullet_id = world.substrate.allocate_stable_id();
     let payload = ProjectilePayload::new(
         weapon.damage,
         world.interner.intern(&warhead.id),
         Some(world.interner.intern(&child.id)),
         weapon.bright,
-    );
-    // CreateBullet sets Range to the weapon's ProjectileRange, which only a
-    // `Ranged=` type spends (as Fire_CreateBullet 1001ADE0 does), in a game
-    // read the Ares way.
-    let payload = if rules.ares_form() {
-        payload.with_ares_range(child.ranged.then_some(weapon.ares_projectile_range))
-    } else {
-        payload
-    };
-    // 1001A6B0: one Scenario draw after the constructor.
+    )
+    .with_ares_range(child.ranged.then_some(weapon.ares_projectile_range));
+    // 1001ADA4 creates the child and 1001ADBB draws its direction before
+    // MoveTo1001AE5F. It passes the parent's Location, even when that is
+    // Empty (5F3993 on a never-Fired parent). Put rejects it at 5F4EEF.
+    // The hook ignores the failed MoveTo, retaining an unfired child.
+    if location == crate::sim::projectile::ProjectileCoord::new(0, 0, 0) {
+        world.construct_projectile(firer, target, payload, rules);
+        let _ = crate::sim::projectile::launch::ares_airburst_launch_velocity(
+            weapon.speed,
+            &mut world.scenario_rng,
+        );
+        return;
+    }
+    let native_unique_id = world.next_native_runtime_id();
+    let bullet_id = world.substrate.allocate_stable_id();
+    // P1 1001ADBB: one Scenario draw after constructor identity.
     let velocity = crate::sim::projectile::launch::ares_airburst_launch_velocity(
         weapon.speed,
         &mut world.scenario_rng,

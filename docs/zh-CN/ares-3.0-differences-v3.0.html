@@ -348,7 +348,7 @@
 <section class="category-card kind-supported" id="ares-index-already-supported" aria-labelledby="category-already-supported">
 <div class="category-card-heading">
 <h3 id="category-already-supported"><a href="#ares-already-supported">二、已支持或等效</a></h3>
-<span class="category-count">470 项 · 470 项已核</span>
+<span class="category-count">471 项 · 471 项已核</span>
 </div>
 <p>条目所述的游戏效果已可获得，也包括由 VERA 原生功能提供的等效效果。</p>
 <details class="category-directory"><summary>浏览已支持或等效条目</summary>
@@ -823,13 +823,14 @@
 <li><a class="entry-link kind-supported" href="#ares-entry-partially-supported-027">慢速游戏中的视觉效果</a></li>
 <li><a class="entry-link kind-supported" href="#ares-entry-partially-supported-007">原版问题的相关处理</a></li>
 <li><a class="entry-link kind-supported" href="#ares-entry-partially-supported-008"><code>[Warhead]</code>：毒气弹头斩杀树木</a></li>
+<li><a class="entry-link kind-supported" href="#ares-entry-partially-supported-044"><code>artmd.ini [Animation]</code>：动画引爆分裂弹</a></li>
 </ul>
 </details>
 </section>
 <section class="category-card kind-partial" id="ares-index-partially-supported" aria-labelledby="category-partially-supported">
 <div class="category-card-heading">
 <h3 id="category-partially-supported"><a href="#ares-partially-supported">三、部分实现</a></h3>
-<span class="category-count">26 项 · 26 项已核</span>
+<span class="category-count">25 项 · 25 项已核</span>
 </div>
 <p>已有能实际生效的部分，另有特定对象、条件、配置键或流程尚未接通。</p>
 <details class="category-directory"><summary>浏览部分实现条目</summary>
@@ -845,7 +846,6 @@
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-038"><code>[Weapon]</code>：手动引爆伊文炸弹</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-042"><code>[AircraftType]</code>：SHP 飞机的幸存者</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-043"><code>[AircraftType]</code>：SHP 飞机的坠毁</a></li>
-<li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-044"><code>artmd.ini [Animation]</code>：动画引爆分裂弹</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-058"><code>[TechnoType]</code>：操作者</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-061"><code>[TechnoType]</code>：变形后的状态</a></li>
 <li><a class="entry-link kind-partial" href="#ares-entry-partially-supported-062"><code>[Weapon]</code>：超空间监狱与 <code>Abductor</code></a></li>
@@ -2045,7 +2045,7 @@
 <summary>动画关联武器</summary>
 <ul>
 <li><code>[Animation]►</code><a class="entry-link kind-supported" href="#ares-entry-already-supported-116"><code>Weapon</code></a>（<span class="status-label kind-supported">已支持或等效</span>：artmd.ini [Animation]：动画使用普通武器造成伤害）</li>
-<li><code>[Animation]►</code><a class="entry-link kind-partial" href="#ares-entry-partially-supported-044"><code>Weapon</code></a>（<span class="status-label kind-partial">部分实现</span>：artmd.ini [Animation]：动画引爆分裂弹）</li>
+<li><code>[Animation]►</code><a class="entry-link kind-supported" href="#ares-entry-partially-supported-044"><code>Weapon</code></a>（<span class="status-label kind-supported">已支持或等效</span>：artmd.ini [Animation]：动画引爆分裂弹）</li>
 <li class="index-reference"><code>[Animation]►</code><a href="#ares-entry-already-supported-116"><code>Damage</code></a>（<span class="reference-label">关联条件</span>：artmd.ini [Animation]：动画使用普通武器造成伤害）</li>
 <li class="index-reference"><code>[Animation]►</code><a href="#ares-entry-partially-supported-044"><code>Damage</code></a>（<span class="reference-label">关联条件</span>：artmd.ini [Animation]：动画引爆分裂弹）</li>
 </ul>
@@ -16254,6 +16254,31 @@ RadialIndicatorRadius=6
 及<a href="../../src/sim/particles/gas.rs">毒气伤害处理</a>。</p>
 </details>
 <p><a href="#ares-index-already-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
+<p><a id="ares-entry-partially-supported-044"></a></p>
+<h3 id="artmd.ini-animation-5" class="entry-heading kind-supported"><span class="status-label kind-supported">已支持或等效</span> <code>artmd.ini [Animation]</code>：动画引爆分裂弹</h3>
+<p><strong><code>[Animation]►Weapon=</code>、<code>Damage=</code></strong></p>
+<p class="dll-evidence" data-dll-kind="verified" data-audit-version="3.0"><strong>Ares 3.0p1 DLL 指令</strong> 动画 <code>0x1000B16B</code> 创建一个真正的抛射体，<code>0x1000B1A1</code> 调原版 <code>0x004690B0</code> 引爆，之后销毁。引爆尾部 <code>0x00469EBA</code> 跳 <code>0x1001A780</code>，<code>0x1001A7BC</code> 检查 Airburst/Splits，并要求存在 AirburstWeapon，满足才进入子抛射体创建。</p>
+<p><strong>VERA 现状</strong> 关闭 Ares 时也可从已登记的 Weapon 创建临时父弹并走同一条分裂路径。附着动画以保存的相对坐标取得弹丸目标格，以实际世界坐标结算爆炸。分裂子弹按 DLL 的构造顺序和随机数建立，原生 MoveTo 拒绝父弹的空坐标时，子弹保留为未发射对象。</p>
+<p>对应源码 <a href="../../src/sim/anim_class/ai.rs" title="src/sim/anim_class/ai.rs">ai.rs 第 570 行</a> · <a href="../../src/sim/combat/airburst.rs" title="src/sim/combat/airburst.rs">airburst.rs 第 148 行</a> · <a href="../../src/sim/combat/world_receiver.rs" title="src/sim/combat/world_receiver.rs">world_receiver.rs 第 4622 行</a></p>
+<details class="prior-description"><summary>V2.0 旧记录</summary>
+<p><strong><code>[Animation]►Weapon=</code></strong>（武器类型）、<strong><code>Damage=</code></strong>（浮点数，伤害）</p>
+<details class="dll-evidence" data-prior-evidence><summary>Ares DLL 发现读取线索，行为待核</summary>
+<p>列出键文本的引用及后续通往读取器的短调用链。实际读取的节、默认值和生效条件待核。</p>
+<p><code>Weapon</code> 键址引用 <code>0x1000A56F</code>，读取调用 <code>0x1000A57D</code>，通向原版读取器 <code>0x00528A10</code>。</p>
+<p><code>Damage</code> 键址引用 <code>0x100515AA</code>，读取调用 <code>0x100515BC</code>，通向原版读取器 <code>0x00528A10</code>。</p>
+<p><code>Splits</code> 键址引用 <code>0x10019B54</code>，读取调用 <code>0x10019B62</code>，通向原版读取器 <code>0x00528A10</code>。</p>
+</details>
+
+<p><strong>旧版对照：</strong></p>
+<p>动画可以创建并立即引爆指定武器的抛射体，伤害值由动画指定。中文版说明书要求设置正数 <code>Damage</code>，并将武器登记到 <code>[WeaponTypes]</code> 或由单位引用。</p>
+
+<p><strong>VERA 旧记录：</strong></p>
+<p>VERA 中，如果该武器的抛射体设置了 <code>Splits=yes</code> 或 <code>Airburst=yes</code>，
+不会产生分裂或空爆子弹。
+见<a href="https://ares-developers.github.io/Ares-docs/new/animations.html#using-a-weapon">官方动画武器说明</a>
+及<a href="../../src/sim/combat/airburst.rs">子弹分裂处理</a>。</p>
+</details>
+<p><a href="#ares-index-already-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
 <p><a id="ares-partially-supported"></a></p>
 <h2 id="section-78" class="section-heading kind-partial">三、部分实现</h2>
 <p><a id="ares-entry-partially-supported-024"></a></p>
@@ -16654,31 +16679,6 @@ VERA 直接使用指定色盘的颜色，
 <p>在 <code>[AircraftTypes]</code> 注册并按 SHP 创建的飞机不进入空中坠毁处理。按 VXL 创建的飞机可用 <code>Crashable=no</code> 关闭坠落，或用 <code>CrashSpin=no</code> 关闭坠落时的旋转。Jumpjet 载具的情况见<a href="#ares-entry-difference-152">载具的坠毁旋转</a>。
 见<a href="https://ares-developers.github.io/Ares-docs/new/crashableaircraft.html">官方飞机坠毁说明</a>
 及<a href="../../src/sim/combat/world_receiver.rs">飞机受击处理</a>。</p>
-</details>
-<p><a href="#ares-index-partially-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
-<p><a id="ares-entry-partially-supported-044"></a></p>
-<h3 id="artmd.ini-animation-5" class="entry-heading kind-partial"><span class="status-label kind-partial">部分实现</span> <code>artmd.ini [Animation]</code>：动画引爆分裂弹</h3>
-<p><strong><code>[Animation]►Weapon=</code>、<code>Damage=</code></strong></p>
-<p class="dll-evidence" data-dll-kind="verified" data-audit-version="2.5"><strong>Ares 3.0p1 DLL 指令</strong> 动画 <code>0x1000B16B</code> 创建一个真正的抛射体，<code>0x1000B1A1</code> 调原版 <code>0x004690B0</code> 引爆，之后销毁。引爆尾部 <code>0x00469EBA</code> 跳 <code>0x1001A780</code>，<code>0x1001A7BC</code> 检查 Airburst/Splits，并要求存在 AirburstWeapon，满足才进入子抛射体创建。</p>
-<p><strong>VERA现状</strong> 动画伤害和弹头效果能通过生产引爆，但模拟提供的是一次无现场父抛射体的 DeathWeapon 请求；Ares 分裂发射在 airburst::emit 找不到父抛射体就返回，不能产生这些子弹。</p>
-<p>对应源码 <a href="../../src/sim/anim_class/ai.rs" title="src/sim/anim_class/ai.rs">ai.rs 第 570 行</a> · <a href="../../src/sim/combat/airburst.rs" title="src/sim/combat/airburst.rs">airburst.rs 第 148 行</a> · <a href="../../src/sim/combat/world_receiver.rs" title="src/sim/combat/world_receiver.rs">world_receiver.rs 第 4622 行</a></p>
-<details class="prior-description"><summary>V2.0 旧记录</summary>
-<p><strong><code>[Animation]►Weapon=</code></strong>（武器类型）、<strong><code>Damage=</code></strong>（浮点数，伤害）</p>
-<details class="dll-evidence" data-prior-evidence><summary>Ares DLL 发现读取线索，行为待核</summary>
-<p>列出键文本的引用及后续通往读取器的短调用链。实际读取的节、默认值和生效条件待核。</p>
-<p><code>Weapon</code> 键址引用 <code>0x1000A56F</code>，读取调用 <code>0x1000A57D</code>，通向原版读取器 <code>0x00528A10</code>。</p>
-<p><code>Damage</code> 键址引用 <code>0x100515AA</code>，读取调用 <code>0x100515BC</code>，通向原版读取器 <code>0x00528A10</code>。</p>
-<p><code>Splits</code> 键址引用 <code>0x10019B54</code>，读取调用 <code>0x10019B62</code>，通向原版读取器 <code>0x00528A10</code>。</p>
-</details>
-
-<p><strong>旧版对照：</strong></p>
-<p>动画可以创建并立即引爆指定武器的抛射体，伤害值由动画指定。中文版说明书要求设置正数 <code>Damage</code>，并将武器登记到 <code>[WeaponTypes]</code> 或由单位引用。</p>
-
-<p><strong>VERA 旧记录：</strong></p>
-<p>VERA 中，如果该武器的抛射体设置了 <code>Splits=yes</code> 或 <code>Airburst=yes</code>，
-不会产生分裂或空爆子弹。
-见<a href="https://ares-developers.github.io/Ares-docs/new/animations.html#using-a-weapon">官方动画武器说明</a>
-及<a href="../../src/sim/combat/airburst.rs">子弹分裂处理</a>。</p>
 </details>
 <p><a href="#ares-index-partially-supported">返回目录</a> · <a href="#ares-manual-index">返回说明书索引</a></p>
 <p><a id="ares-entry-partially-supported-058"></a></p>

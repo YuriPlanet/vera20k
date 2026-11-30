@@ -101,17 +101,27 @@ impl BulletTypeExtRules {
         ext.ballistic_scatter_max =
             section.read_ares_nullable_leptons("BallisticScatter.Max", ext.ballistic_scatter_max);
         ext.anim_length = section.read_ares_int("AnimLength", ext.anim_length);
-        ext.airburst_spread = section.read_ares_double_bits("AirburstSpread", ext.airburst_spread);
-        ext.retarget_accuracy =
-            section.read_ares_double_bits("RetargetAccuracy", ext.retarget_accuracy);
-        ext.splits = section.read_ares_bool("Splits", ext.splits);
-        ext.retarget_self = section.read_ares_bool("RetargetSelf", ext.retarget_self);
-        ext.around_target = section.read_ares_nullable_bool("AroundTarget", ext.around_target);
+        ext.read_airburst(section);
         // Retail projectiles already set the TS key.
         ext.ignores_firestorm = crate::rules::ares_switch::not_ares_read(|| {
             section.read_bool("IgnoresFirestorm", ext.ignores_firestorm)
         });
         ext
+    }
+
+    /// P1 BulletTypeExt 10019B2A..10019B88 reads the airburst settings.
+    pub(crate) fn read_airburst(&mut self, section: &IniSection) {
+        let _builtin = crate::rules::ares_switch::not_ares_reads();
+        self.airburst_spread = section.read_ares_double_bits("AirburstSpread", self.airburst_spread);
+        self.retarget_accuracy =
+            section.read_ares_double_bits("RetargetAccuracy", self.retarget_accuracy);
+        self.splits = section.read_ares_bool("Splits", self.splits);
+        self.retarget_self = section.read_ares_bool("RetargetSelf", self.retarget_self);
+        self.around_target = section.read_ares_nullable_bool("AroundTarget", self.around_target);
+    }
+
+    pub(crate) fn airburst_options(&self) -> (bool, bool, NativeF64Bits, NativeF64Bits, Option<bool>) {
+        (self.splits, self.retarget_self, self.retarget_accuracy, self.airburst_spread, self.around_target)
     }
 
     /// A rotating projectile's frame for the 32-step table frame `facing`

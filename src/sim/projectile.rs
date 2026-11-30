@@ -1366,6 +1366,13 @@ impl Projectile {
         self.in_logic_vector
     }
 
+    /// Constructor state before successful Fire468670. P1 split children
+    /// whose MoveTo failed retain this state in the Bullet array.
+    pub(crate) fn has_unfired_location(&self) -> bool {
+        let empty = ProjectileCoord::new(0, 0, 0);
+        self.previous_cell == (-1, -1) && self.launch_origin == empty && self.position == empty
+    }
+
     pub const fn source_id(&self) -> u64 {
         self.source_id
     }
@@ -1597,6 +1604,9 @@ pub enum ProjectileDetonationReason {
     /// `WarheadTypeExt::DetonateAt` builds a bullet with no weapon type and
     /// explodes it at the target (`Ext/WarheadType/Body.cpp:102..110`).
     CritWarhead,
+    /// P1 1000B16B..1000B1A9 constructs and directly detonates the
+    /// animation's Weapon at GetCoords, without Fire or the cluster loop.
+    AnimationWeapon,
 }
 
 /// One deferred `BulletClass::Detonate` handoff for combat to apply.

@@ -1281,6 +1281,20 @@ impl RuleSet {
         // unchanged; any authored value must invalidate a save.
         #[cfg(feature = "phobos")]
         {
+        // Fold the built-in split options when they differ from defaults.
+        // The full Ares domain below already folds them.
+        if !self.ares {
+            let defaults = crate::rules::ares_bullet_type::BulletTypeExtRules::default()
+                .airburst_options();
+            let options = Self::by_upper_id(self.projectile_entries().filter_map(|(id, projectile)| {
+                let options = projectile.bullet_type_ext.airburst_options();
+                (options != defaults).then_some((id, options))
+            }));
+            if !options.is_empty() {
+                b"builtin-airburst-options-v1".hash(&mut hasher);
+                options.hash(&mut hasher);
+            }
+        }
             let phobos_projectiles =
                 Self::by_upper_id(self.projectile_entries().filter_map(|(id, projectile)| {
                     let value = &projectile.phobos_airburst;
