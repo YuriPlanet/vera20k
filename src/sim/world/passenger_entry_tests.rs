@@ -3,6 +3,8 @@
 //! locomotor gates (`0x0051EDC5..0x0051EE18`, `0x00740324..0x00740357`).
 
 use super::*;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::{EntryBaseAction, EntryClickAction};
 
 /// The player's IFV, GI and Grizzly on a flat skirmish arena.
@@ -20,8 +22,8 @@ fn scene(rules: &RuleSet) -> (Simulation, u64, u64, u64) {
     sim.session_mut_for_test()
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
     crate::sim::arena_fixture::flat_arena(&mut sim, rules);
-    sim.intern_rule_type_ids(rules);
-    sim.resolve_type_handles(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
     // Each house keeps a building, so the skirmish has no loser.
     sim.spawn_object("NAPOWR", "Russians", 3, 3, 0, rules)
         .expect("russian power plant");
@@ -49,11 +51,31 @@ fn a_carrier_in_a_team_turns_infantry_away() {
     };
     let (mut sim, ifv, gi, tank) = scene(&rules);
     let action = |sim: &Simulation, actor| {
-        sim.entry_click_action(actor, ifv, EntryBaseAction::Select, &rules)
+        entry_click_action(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            &sim.ares_tunnels,
+            actor,
+            ifv,
+            EntryBaseAction::Select,
+            &rules,
+        )
     };
     assert_eq!(action(&sim, gi), Some(EntryClickAction::Enter));
     assert_eq!(action(&sim, tank), Some(EntryClickAction::NoEnter));
-    crate::sim::team_script_vm::join_team_for_test(&mut sim, &[ifv], false, false);
+    crate::sim::team_script_vm::join_team_for_test(
+        &sim.substrate.entities,
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &[ifv],
+        false,
+        false,
+    );
     assert_eq!(action(&sim, gi), Some(EntryClickAction::NoEnter));
     assert_eq!(action(&sim, tank), Some(EntryClickAction::NoEnter));
 }
@@ -88,7 +110,20 @@ fn a_moving_carrier_turns_passengers_away() {
     }
     assert!(moving(&sim));
     assert_eq!(
-        sim.entry_click_action(gi, ifv, EntryBaseAction::Select, &rules),
+        entry_click_action(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            &sim.ares_tunnels,
+            gi,
+            ifv,
+            EntryBaseAction::Select,
+            &rules
+        ),
         Some(EntryClickAction::NoEnter)
     );
     for _ in 0..300 {
@@ -98,7 +133,20 @@ fn a_moving_carrier_turns_passengers_away() {
         sim.advance_tick(&[], Some(&rules), None, None, 67);
     }
     assert_eq!(
-        sim.entry_click_action(gi, ifv, EntryBaseAction::Select, &rules),
+        entry_click_action(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            &sim.ares_tunnels,
+            gi,
+            ifv,
+            EntryBaseAction::Select,
+            &rules
+        ),
         Some(EntryClickAction::Enter)
     );
 }
@@ -118,7 +166,20 @@ fn ares_no_manual_enter_carrier_offers_no_entry() {
     let (sim, ifv, gi, tank) = scene(&rules);
     for actor in [gi, tank] {
         assert_eq!(
-            sim.entry_click_action(actor, ifv, EntryBaseAction::Select, &rules),
+            entry_click_action(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.house_alliances,
+                &sim.team_script_vm,
+                &sim.houses,
+                &sim.ares_tunnels,
+                actor,
+                ifv,
+                EntryBaseAction::Select,
+                &rules
+            ),
             None
         );
     }
@@ -144,7 +205,22 @@ fn ares_a_harrier_enters_its_listed_dock_and_keeps_select_elsewhere() {
     let jet = sim
         .spawn_object("ORCA", "Americans", 10, 8, 0, &rules)
         .expect("harrier");
-    let action = |target| sim.entry_click_action(jet, target, EntryBaseAction::Select, &rules);
+    let action = |target| {
+        entry_click_action(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            &sim.ares_tunnels,
+            jet,
+            target,
+            EntryBaseAction::Select,
+            &rules,
+        )
+    };
     assert_eq!(action(pad), Some(EntryClickAction::Enter));
     assert_eq!(action(depot), None);
 }

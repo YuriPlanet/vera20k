@@ -18,6 +18,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::SnapshotRestoreError;
+use crate::sim::entity_store::EntityStore;
 use crate::sim::world::Simulation;
 
 #[derive(Debug, Clone, Copy)]
@@ -181,8 +182,10 @@ fn require_object_reference(
     )
 }
 
-pub(super) fn validate_passenger_size_tables(sim: &Simulation) -> Result<(), SnapshotRestoreError> {
-    for (carrier_id, entity) in sim.substrate.entities.iter_sorted() {
+pub(super) fn validate_passenger_size_tables(
+    entities: &EntityStore,
+) -> Result<(), SnapshotRestoreError> {
+    for (carrier_id, entity) in entities.iter_sorted() {
         let Some(cargo) = entity.passenger_role().cargo() else {
             continue;
         };
@@ -810,7 +813,7 @@ pub(super) fn restore_object_references(
             )?;
         }
     }
-    for (owner_id, wave_id) in sim.active_wave_links() {
+    for (owner_id, wave_id) in sim.active_wave_links.iter() {
         require_resolved_reference(
             entity_ids.contains(&owner_id),
             "ActiveWaveLinks",

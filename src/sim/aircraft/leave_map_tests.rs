@@ -9,6 +9,7 @@ use crate::map::entities::EntityCategory;
 use crate::map::playfield::PlayfieldBounds;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::aircraft::leave_map::aircraft_may_leave_map;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::NavTargetRef;
 use crate::sim::game_entity::GameEntity;
@@ -96,7 +97,14 @@ fn world(row: &Value) -> Simulation {
     sim.set_playfield_size_height_for_test(Some(int(&row["size_height"])));
     if !row["team"].is_null() {
         // A team with no script action: `0x006EC300` answers false.
-        crate::sim::team_script_vm::join_team_for_test(&mut sim, &[1], false, false);
+        crate::sim::team_script_vm::join_team_for_test(
+            &sim.substrate.entities,
+            &mut sim.interner,
+            &mut sim.team_script_vm,
+            &[1],
+            false,
+            false,
+        );
     }
     sim
 }
@@ -158,7 +166,15 @@ fn removal_releases_the_planes_sounds() {
     plane.position = position;
     plane.set_in_playfield(flag(&row, "in_playfield"));
     plane.move_sound = crate::sim::world::MoveSoundState::from_raw_for_test(true, 3);
-    assert!(sim.aircraft_may_leave_map(1));
+    assert!(aircraft_may_leave_map(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.team_script_vm,
+        sim.resolved_terrain.as_ref(),
+        1
+    ));
     assert!(sim.remove_aircraft_off_map(
         1,
         &rules,

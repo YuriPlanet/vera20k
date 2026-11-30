@@ -3,6 +3,7 @@
 //! difficulty and extra registered Houses.
 
 use super::*;
+use crate::sim::world::flag_house_to_die;
 
 #[test]
 fn house_ai_activation_all_combinations_roundtrip_v115() {
@@ -541,7 +542,7 @@ fn wave_active_inactive_dummy_links_roundtrip_with_identical_hash() {
     );
     let moved_edges = active.edge_geometry();
     sim.admit_wave(active_id, active);
-    sim.link_active_wave_for_test(owner_ids[0], active_id);
+    sim.active_wave_links.link(owner_ids[0], active_id);
 
     let inactive_id = sim.substrate.allocate_stable_id();
     let mut inactive = Wave::new_owned(
@@ -558,7 +559,7 @@ fn wave_active_inactive_dummy_links_roundtrip_with_identical_hash() {
     inactive.set_direction_octant_for_test(6);
     inactive.replace_recorded_cells(vec![WaveRecordedCell::real(7, 2)]);
     sim.admit_wave(inactive_id, inactive);
-    sim.link_active_wave_for_test(owner_ids[1], inactive_id);
+    sim.active_wave_links.link(owner_ids[1], inactive_id);
 
     let dummy_id = sim.substrate.allocate_stable_id();
     let mut dummy = Wave::new_owned(
@@ -573,7 +574,7 @@ fn wave_active_inactive_dummy_links_roundtrip_with_identical_hash() {
     dummy.set_direction_octant_for_test(2);
     dummy.replace_recorded_cells(vec![WaveRecordedCell::shared_dummy()]);
     sim.admit_wave(dummy_id, dummy);
-    sim.link_active_wave_for_test(owner_ids[2], dummy_id);
+    sim.active_wave_links.link(owner_ids[2], dummy_id);
 
     let expected_hash = sim.state_hash();
     let bytes = GameSnapshot::save(&sim, 0, 0, "wave-state.map", 0);
@@ -584,8 +585,8 @@ fn wave_active_inactive_dummy_links_roundtrip_with_identical_hash() {
 
     assert_eq!(restored.state_hash(), expected_hash);
     assert_eq!(
-        restored.active_wave_links().collect::<Vec<_>>(),
-        sim.active_wave_links().collect::<Vec<_>>()
+        restored.active_wave_links.iter().collect::<Vec<_>>(),
+        sim.active_wave_links.iter().collect::<Vec<_>>()
     );
     assert_eq!(restored.waves.get(active_id), sim.waves.get(active_id));
     assert_eq!(
@@ -686,7 +687,11 @@ fn pending_flag_to_die_snapshot_preserves_latch_shared_timer_and_hash() {
         .houses
         .register(HouseState::new(owner, 0, None, true, 0, 10));
     let before = original.state_hash();
-    assert!(original.flag_house_to_die(owner));
+    assert!(flag_house_to_die(
+        &mut original.houses,
+        original.session.binary_frame(),
+        owner
+    ));
     assert_ne!(original.state_hash(), before);
     let saved_hash = original.state_hash();
     let bytes = GameSnapshot::save(&original, 11, 22, "", 33);

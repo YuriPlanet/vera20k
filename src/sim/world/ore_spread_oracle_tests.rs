@@ -6,6 +6,7 @@ use crate::sim::ore_growth::queue_oracle_tests::{
     SuppliedFixture, compare_cells, compare_dummy, compare_overlay_state, compare_state, corpus,
     prepare_native_dummy, supplied_fixture,
 };
+use crate::sim::world::sim_construction::resolve_type_handles;
 use serde_json::{Value, json};
 
 fn world(
@@ -39,8 +40,8 @@ fn world(
     *sim.substrate.entities = entities;
     *sim.substrate.occupancy = occupancy;
     *sim.interner = interner;
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     *sim.terrain_objects.cell_index_mut_for_test() = trees;
     *sim.terrain_objects.spawning_cells_mut_for_test() = sources;
     let input = &row["input"];
@@ -79,12 +80,7 @@ fn ore_rung_publishes_native_cell_attributes_before_live_object_turns() {
     let name = row["input"]["name"].as_str().unwrap();
     sim.session
         .set_binary_frame_for_test(row["input"]["frame"].as_i64().unwrap() as u32);
-    sim.tick_ore_growth_rungs(
-        &rules,
-        Some(&registry),
-        &mut crate::sim::world::FrameEffects::default(),
-    )
-    .unwrap();
+    sim.tick_ore_growth_rungs(&rules, Some(&registry)).unwrap();
     compare_overlay_state(&sim, &row["steps"][0]["state"], name);
     compare_dummy(
         sim.resolved_terrain.as_ref().unwrap(),
@@ -303,12 +299,7 @@ fn ore_rung_spreads_no_ore_under_a_landed_aircraft() {
                 "the aircraft stands landed on the cell"
             );
         }
-        sim.tick_ore_growth_rungs(
-            &rules,
-            Some(&registry),
-            &mut crate::sim::world::FrameEffects::default(),
-        )
-        .unwrap();
+        sim.tick_ore_growth_rungs(&rules, Some(&registry)).unwrap();
         sim.overlay_grid
             .as_ref()
             .expect("overlay grid")

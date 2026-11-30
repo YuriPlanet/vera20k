@@ -5,6 +5,7 @@
 use super::{CombatEmit, TargetKind, build_attacker_snapshot, combat_weapon, world_fire};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::projectile::{ProjectileCoord, ProjectileTarget};
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::{FrameEffects, Simulation};
 
 struct Scene {
@@ -18,7 +19,7 @@ impl Scene {
     fn new(kind: &str) -> Option<Self> {
         let rules = crate::rules::retail_ini_fixture::retail_battle_rules()?.rules;
         let mut world = crate::sim::arena_fixture::rival_arena(&rules, 31);
-        world.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut world.interner, &rules);
         world.resolve_type_handles(&rules);
         let source = world
             .spawn_object("FV", "Americans", 9, 16, 64, &rules)

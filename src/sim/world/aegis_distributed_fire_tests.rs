@@ -6,6 +6,9 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::line_of_fire::LineOfFireInputs;
 use crate::sim::combat::{ScanMission, TargetKind};
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::techno_ai::greatest_threat_represented;
 use crate::util::save_codec;
 
 fn eligible_air_target(sim: &Simulation, rules: &RuleSet, aegis: u64) -> Option<u64> {
@@ -25,7 +28,29 @@ fn eligible_air_target(sim: &Simulation, rules: &RuleSet, aegis: u64) -> Option<
             alliances: Some(&sim.house_alliances),
             ..Default::default()
         },
-        Some(sim),
+        Some(crate::sim::combat::greatest_threat::ScanWorld {
+            playfield_bounds: sim.playfield_bounds(),
+            playfield_size_height: sim.playfield_size_height(),
+            display: &sim.substrate.display,
+            occupancy: &sim.substrate.occupancy,
+            raw_occupation: &sim.substrate.raw_cell_occupation,
+            entities: &sim.substrate.entities,
+            voxel_anims: &sim.substrate.voxel_anims,
+            interner: &sim.interner,
+            type_tech_levels: &sim.type_tech_levels,
+            terrain_objects: &sim.terrain_objects,
+            session: &sim.session,
+            rng: &sim.scenario_rng,
+            alliances: &sim.house_alliances,
+            active_wave_links: &sim.active_wave_links,
+            teams: &sim.team_script_vm,
+            houses: &sim.houses,
+            zone_grid: sim.zone_grid.as_ref(),
+            path_grid: sim.path_grid.as_deref(),
+            terrain: sim.resolved_terrain.as_ref(),
+            overlays: sim.overlay_grid.as_ref(),
+            power_states: &sim.power_states,
+        }),
         None,
     )
     .object()
@@ -126,7 +151,7 @@ impl GuardScene {
     }
 
     fn advance(&mut self) -> super::SimFrameOutput {
-        let commands = self.sim.take_due_commands();
+        let commands = take_due_commands(&self.sim.session, &mut self.sim.pending_commands);
         let output = self
             .sim
             .advance_app_frame(
@@ -210,7 +235,11 @@ fn distributed_guard_normal_and_elite_cycle_live_targets_and_reset_only_burst() 
                 .map(|(_, bullet)| bullet)
                 .find(|bullet| {
                     bullet.source_id() == scene.aegis
-                        && bullet.target() == shot.target.projectile_target(&scene.sim)
+                        && bullet.target()
+                            == shot.target.projectile_target(
+                                &scene.sim.terrain_objects,
+                                scene.sim.resolved_terrain.as_ref(),
+                            )
                 })
                 .expect("real returned Medusa remains targeted independently of shooter TarCom");
             assert_eq!(bullet.payload().installed_weapon(), Some(shot.weapon_id));
@@ -508,10 +537,32 @@ fn distributed_scan_preserves_retained_bucket_order_across_reentry_and_movement(
         return;
     };
     let scan = |scene: &mut GuardScene| {
-        scene
-            .sim
-            .greatest_threat_represented(&scene.rules, None, scene.aegis, ScanMission::Guard, None)
-            .and_then(crate::sim::combat::TargetKind::object_id);
+        greatest_threat_represented(
+            scene.sim.playfield_bounds(),
+            scene.sim.playfield_size_height(),
+            &mut scene.sim.substrate,
+            &scene.sim.interner,
+            &scene.sim.type_tech_levels,
+            &scene.sim.terrain_objects,
+            &scene.sim.session,
+            &mut scene.sim.scenario_rng,
+            &scene.sim.fog,
+            &scene.sim.house_alliances,
+            &scene.sim.active_wave_links,
+            &scene.sim.team_script_vm,
+            &scene.sim.houses,
+            scene.sim.zone_grid.as_ref(),
+            scene.sim.path_grid.as_deref(),
+            scene.sim.resolved_terrain.as_ref(),
+            scene.sim.overlay_grid.as_ref(),
+            &scene.sim.power_states,
+            &scene.rules,
+            None,
+            scene.aegis,
+            ScanMission::Guard,
+            None,
+        )
+        .and_then(crate::sim::combat::TargetKind::object_id);
         scene
             .sim
             .substrate
@@ -693,7 +744,7 @@ fn distributed_building_attack_takes_the_common_history_tail() {
     let target = sim
         .spawn_object("E1", "Russians", 12, 20, 0, &rules)
         .unwrap();
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     sim.substrate
         .mission_assign_exact(pillbox, MissionId::from_known(MissionType::Attack), 0)
         .unwrap();
@@ -741,10 +792,32 @@ fn distributed_collection_flat_entry_clears_but_class_early_return_preserves() {
     let source = scene.sim.substrate.entities.get_mut(scene.aegis).unwrap();
     source.replace_distributed_fire_candidates(vec![entry]);
     source.remember_distributed_fire_target(target);
-    scene
-        .sim
-        .greatest_threat_represented(&scene.rules, None, scene.aegis, ScanMission::Hunt, None)
-        .and_then(crate::sim::combat::TargetKind::object_id);
+    greatest_threat_represented(
+        scene.sim.playfield_bounds(),
+        scene.sim.playfield_size_height(),
+        &mut scene.sim.substrate,
+        &scene.sim.interner,
+        &scene.sim.type_tech_levels,
+        &scene.sim.terrain_objects,
+        &scene.sim.session,
+        &mut scene.sim.scenario_rng,
+        &scene.sim.fog,
+        &scene.sim.house_alliances,
+        &scene.sim.active_wave_links,
+        &scene.sim.team_script_vm,
+        &scene.sim.houses,
+        scene.sim.zone_grid.as_ref(),
+        scene.sim.path_grid.as_deref(),
+        scene.sim.resolved_terrain.as_ref(),
+        scene.sim.overlay_grid.as_ref(),
+        &scene.sim.power_states,
+        &scene.rules,
+        None,
+        scene.aegis,
+        ScanMission::Hunt,
+        None,
+    )
+    .and_then(crate::sim::combat::TargetKind::object_id);
     let source = scene.sim.substrate.entities.get(scene.aegis).unwrap();
     assert!(
         source.distributed_fire_candidates().is_empty(),
@@ -805,7 +878,29 @@ fn distributed_collection_flat_entry_clears_but_class_early_return_preserves() {
         ScanMission::Guard,
         sim.zone_grid.as_ref(),
         LineOfFireInputs::default(),
-        Some(&sim),
+        Some(crate::sim::combat::greatest_threat::ScanWorld {
+            playfield_bounds: sim.playfield_bounds(),
+            playfield_size_height: sim.playfield_size_height(),
+            display: &sim.substrate.display,
+            occupancy: &sim.substrate.occupancy,
+            raw_occupation: &sim.substrate.raw_cell_occupation,
+            entities: &sim.substrate.entities,
+            voxel_anims: &sim.substrate.voxel_anims,
+            interner: &sim.interner,
+            type_tech_levels: &sim.type_tech_levels,
+            terrain_objects: &sim.terrain_objects,
+            session: &sim.session,
+            rng: &sim.scenario_rng,
+            alliances: &sim.house_alliances,
+            active_wave_links: &sim.active_wave_links,
+            teams: &sim.team_script_vm,
+            houses: &sim.houses,
+            zone_grid: sim.zone_grid.as_ref(),
+            path_grid: sim.path_grid.as_deref(),
+            terrain: sim.resolved_terrain.as_ref(),
+            overlays: sim.overlay_grid.as_ref(),
+            power_states: &sim.power_states,
+        }),
         None,
     );
     assert!(
@@ -813,8 +908,32 @@ fn distributed_collection_flat_entry_clears_but_class_early_return_preserves() {
         "native unarmed Infantry class override returns before base"
     );
     assert_eq!(
-        sim.greatest_threat_represented(&rules, None, cow, ScanMission::Guard, None)
-            .and_then(crate::sim::combat::TargetKind::object_id),
+        greatest_threat_represented(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.zone_grid.as_ref(),
+            sim.path_grid.as_deref(),
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.power_states,
+            &rules,
+            None,
+            cow,
+            ScanMission::Guard,
+            None
+        )
+        .and_then(crate::sim::combat::TargetKind::object_id),
         None
     );
     let actor = sim.substrate.entities.get(cow).unwrap();

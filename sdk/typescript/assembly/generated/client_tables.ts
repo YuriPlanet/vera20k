@@ -34,6 +34,8 @@ export enum ClientEvent {
   Notify = 6,
   /** One of this player's simulation events: `ClientEventRecord.simEvent`. */
   SimEvent = 7,
+  /** The building placement ended: `id` its type ID, `value` 1 when a cell was clicked for it, 0 when it was cancelled. */
+  PlacementEnded = 8,
 }
 
 /** Local action kinds (appendix 5.4) for `client_action`. */
@@ -47,4 +49,5 @@ export enum ClientActionKind {
   FlashObject = 6,
   ShowMessage = 7,
   RegisterHotkey = 8,
+  BeginPlacement = 9,
 }

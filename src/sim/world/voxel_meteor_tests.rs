@@ -5,6 +5,9 @@ use crate::map::waypoints::Waypoint;
 use crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::meteor_tests::formed_sim;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_object_admission::emit_debris_voxel;
+use crate::sim::world::voxel_anim_effects::trigger_play_voxel_anim_at_waypoint;
 use crate::sim::world::{FrameEffects, Simulation};
 use glam::IVec3;
 use std::collections::HashMap;
@@ -39,7 +42,7 @@ pub(in crate::sim) fn fly_to_expiry(sim: &mut Simulation, rules: &RuleSet, id: u
 /// scenario init resolves before any area damage.
 pub(in crate::sim) fn waypoint_sim(rules: &RuleSet) -> Simulation {
     let mut sim = formed_sim(31, 0);
-    sim.resolve_type_handles(rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
     sim.session.install_waypoints(&HashMap::from([(
         7,
         Waypoint {
@@ -85,7 +88,23 @@ fn retail_meteor02_rings_its_impact_cell_with_ore_and_pebble_seeds_its_own() {
     };
     let meteor = rules.voxel_anim_type_id_by_name("METEOR02").unwrap();
     let mut sim = waypoint_sim(&rules);
-    assert!(sim.trigger_play_voxel_anim_at_waypoint(&rules, meteor.0 as i32, 7));
+    assert!(trigger_play_voxel_anim_at_waypoint(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.resolved_terrain,
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        &rules,
+        meteor.0 as i32,
+        7
+    ));
     let id = sim.voxel_anims().ids()[0];
     let impact = fly_to_expiry(&mut sim, &rules, id);
     let (x, y) = (impact.x / 256, impact.y / 256);
@@ -96,7 +115,18 @@ fn retail_meteor02_rings_its_impact_cell_with_ore_and_pebble_seeds_its_own() {
 
     let pebble = rules.voxel_anim_type_id_by_name("PEBBLE").unwrap();
     let mut sim = waypoint_sim(&rules);
-    sim.emit_debris_voxel(
+    emit_debris_voxel(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.resolved_terrain,
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
         pebble,
         rules.voxel_anim_type(pebble),
         None,
@@ -128,7 +158,23 @@ fn retail_meteor_water_landing_ends_at_the_last_splash() {
         .cell_mut_for_test(40, 40)
         .unwrap()
         .land_type = crate::rules::terrain_rules::LandType::Water.as_index();
-    assert!(sim.trigger_play_voxel_anim_at_waypoint(&rules, meteor.0 as i32, 7));
+    assert!(trigger_play_voxel_anim_at_waypoint(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.resolved_terrain,
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        &rules,
+        meteor.0 as i32,
+        7
+    ));
     let id = sim.voxel_anims().ids()[0];
     let impact = fly_to_expiry(&mut sim, &rules, id);
     assert_eq!((impact.x / 256, impact.y / 256), (40, 40));

@@ -8,6 +8,7 @@ use crate::sim::bridge_state::BridgeRuntimeState;
 use crate::sim::components::DriveCoord;
 use crate::sim::projectile::ProjectileDetonationReason;
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
 use serde_json::Value;
 
 fn corpus() -> Vec<Value> {
@@ -73,7 +74,7 @@ fn world(rules: &RuleSet, input: &Value) -> Simulation {
         input["strength"].as_i64().unwrap() as i32,
     );
     let mut sim = Simulation::with_seed(input["seed"].as_u64().unwrap());
-    sim.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut sim.interner, rules);
     sim.resolve_type_handles(rules);
     sim.install_resolved_terrain_for_new_map(terrain);
     *sim.bridge_state = Some(bridges);

@@ -31,12 +31,11 @@ oyuncular söylüyor.
 
 Takıldınız mı? [Yardım sayfasına](https://vera20k.org/tr/help) göz atın.
 
-## Projenin hedefleri
+Nintendo Switch kullanıyorsanız chumenzuoguai'nin resmî olmayan [homebrew sürümünü](https://gitee.com/chumenzuoguai/vera20k-switch/releases) deneyin.
 
-1. Orijinal Red Alert 2: Yuri's Revenge'in oynanışını, görsellerini ve atmosferini korumak.
-2. 500×500 haritalarda **20.000 birime** kadar çıkan büyük savaşları desteklemek. Çevrimdışı çatışmalarda en fazla **120 oyuncu yuvası**, yerel ağda veya internet üzerinden oynanan maçlarda ise en fazla **30** yuva sunmak.
-3. Bilinen RTS özelliklerini ve daha önce hiç görülmemiş bazı özellikleri eklemek.
-4. Entegre çok oyunculu istemci
+## Durum
+
+Çatışma modu ile yerel ağ ve internet maçları çalışıyor. VERA20K'de diziliş emirleri, arazi deformasyonu ve RA2 modu gibi orijinal oyunda hiç olmayan özellikler de var. Modlar ve haritalar [Wasm modülleriyle](docs/wasm-modules/guide.md) kendi kodlarını da ekleyebilir. Kampanyalar henüz bitmedi. Sırada onları bitirmek, büyük savaşları eski bilgisayarlarda da akıcı hale getirmek ve yeni oyun modları ve özellikler eklemek var. Ayrıca hataları düzeltmek, rastgele harita oluşturucuyu geliştirmek ve özellikle çok oyunculu oyun için arayüzü iyileştirmek istiyoruz.
 
 ## Katkıda bulunma
 
@@ -145,9 +144,21 @@ Katkıda bulunanlara ödeme yöntemleri:
 ## Harita düzenleyicileri
 
 <p>
-  <a href="https://github.com/996666925/ra2-map-editor"><img src="https://avatars.githubusercontent.com/u/52450772?s=128" width="64" height="64" align="left" alt="996666925"></a>
+  <a href="https://github.com/996666925/ra2-map-editor"><img src="https://ra2.diy/favicon.svg" width="64" height="64" align="left" alt="YR Map Editor"></a>
   <a href="https://github.com/996666925/ra2-map-editor">YR Map Editor</a><br>
   Yuri’s Revenge için haritalar oluşturup VERA20K ile test edebilirsiniz.<br clear="all">
+</p>
+
+<p>
+  <a href="https://play.thaira2.com/fa2/"><img src="https://play.thaira2.com/fa2/assets/fa2/logo.png" width="64" height="64" align="left" alt="RA2:YR web map editor"></a>
+  <a href="https://play.thaira2.com/fa2/">RA2:YR web map editor</a> (THAI RA2 LOVERS)<br>
+  Kendi oyun dosyalarınızla tarayıcıda Yuri’s Revenge haritaları oluşturabilirsiniz.<br clear="all">
+</p>
+
+<p>
+  <a href="https://github.com/handama/FA2sp/releases"><img src="https://avatars.githubusercontent.com/u/55939089?s=128" width="64" height="64" align="left" alt="handama"></a>
+  <a href="https://github.com/handama/FA2sp/releases">FA2sp HDM Edition</a> (handama)<br>
+  Windows'ta pek çok ek araç ve düzeltmeyle Yuri’s Revenge haritaları oluşturabilirsiniz.<br clear="all">
 </p>
 
 ## Teşekkürler ve yasal bilgiler

@@ -20,12 +20,12 @@
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::SuperWeaponType;
 use crate::sim::intern::InternedId;
-use crate::sim::world::Simulation;
+use crate::sim::power_system::PowerStates;
 
 /// SW_Battery::Activate `0x1006EBD0`: count the battery, add its power and
 /// append its two lists, then dirty the House's power. Always activates.
 pub(super) fn activate(
-    sim: &mut Simulation,
+    power_states: &mut PowerStates,
     rules: &RuleSet,
     owner: InternedId,
     sw: &SuperWeaponType,
@@ -36,7 +36,7 @@ pub(super) fn activate(
     else {
         return;
     };
-    sim.power_states.house_mut(owner).activate_battery(
+    power_states.house_mut(owner).activate_battery(
         launch.battery_power(),
         launch.battery_keep_online(),
         launch.battery_overpower(),
@@ -46,7 +46,7 @@ pub(super) fn activate(
 /// SW_Battery::Deactivate `0x1006EC40`: the reverse of [`activate`], each
 /// list item removing its first occurrence (`0x1006EB70`).
 pub(super) fn deactivate(
-    sim: &mut Simulation,
+    power_states: &mut PowerStates,
     rules: &RuleSet,
     owner: InternedId,
     sw: &SuperWeaponType,
@@ -57,7 +57,7 @@ pub(super) fn deactivate(
     else {
         return;
     };
-    sim.power_states.house_mut(owner).deactivate_battery(
+    power_states.house_mut(owner).deactivate_battery(
         launch.battery_power(),
         launch.battery_keep_online(),
         launch.battery_overpower(),

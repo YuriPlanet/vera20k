@@ -7,6 +7,7 @@ use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_targeting::{HouseMask, TargetMask};
 use crate::sim::superweapon::chronosphere_tests::{charge_chronosphere, click, step, world_with};
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 /// Retail rules with `patch` merged over RULESMD, the Chronosphere anims
@@ -294,7 +295,7 @@ fn ares_nuke_without_a_silo_drops_its_payload() {
     assert_eq!(bullet.payload().base_damage, 77);
     assert_eq!(sim.interner.resolve(bullet.payload().warhead), "NUKE");
     assert_eq!(bullet.ares_nuke_sw(), Some(typ));
-    let deck = super::deck_coords(&sim, cell);
+    let deck = super::deck_coords(sim.resolved_terrain.as_ref(), cell);
     assert_eq!(
         [
             bullet.launch_origin().x,
@@ -335,7 +336,7 @@ fn ares_nuke_impact_follows_the_bullet_and_its_warhead() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let rules = nuke_rules("[NukeSpecial]\nLight.Enabled=no\n[Blast]\nVerses=100%\n");
     let mut sim = Simulation::new();
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     let typ = sim.interner.intern("NukeSpecial");
     let ball = |sim: &mut Simulation, warhead: &str, nuke_sw| {
         let warhead = sim.interner.intern(warhead);

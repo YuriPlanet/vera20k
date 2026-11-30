@@ -3,6 +3,10 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::process_owner::{NativeRulesProcessOwner, NativeScenarioRulesPrefix};
 use crate::rules::retail_ini_fixture::{retail_assets, retail_rules_owner};
+use crate::sim::anim_class::ai::switch_anim_type;
+use crate::sim::anim_class::lifecycle::anim_absolute_coord;
+use crate::sim::anim_class::lifecycle::set_anim_owner_object;
+use crate::sim::world::intern_rule_type_ids;
 
 #[test]
 fn ordinary_anim_damage_uses_optional_ares_warhead_and_owner() {
@@ -23,7 +27,7 @@ fn ordinary_anim_damage_uses_optional_ares_warhead_and_owner() {
     registry.bind_anim_frame_count_for_test("PULSE", 4);
     rules.install_art_data(registry);
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let invoker = sim.interner.get("Americans").unwrap();
     let mut targets = Vec::new();
@@ -41,14 +45,40 @@ fn ordinary_anim_damage_uses_optional_ares_warhead_and_owner() {
         };
         let (rx, ry, sx, sy, z) = world.to_cell_sub_z();
         let pulse = sim.interner.intern("PULSE");
-        let anim = sim
-            .spawn_anim_at_world(
-                &rules,
-                AnimClassSpawnDescriptor::new(pulse, rx, ry, sx, sy, z),
-                world,
-            )
-            .unwrap();
-        sim.set_anim_owner_object(anim, Some(target), &rules);
+        let anim = spawn_anim_at_world(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            &rules,
+            AnimClassSpawnDescriptor::new(pulse, rx, ry, sx, sy, z),
+            world,
+        )
+        .unwrap();
+        set_anim_owner_object(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            sim.resolved_terrain.as_ref(),
+            anim,
+            Some(target),
+            &rules,
+        );
         if explicit_owner {
             sim.substrate.set_anim_owner_house(anim, invoker);
         }
@@ -156,7 +186,13 @@ fn retail_scene(extra: &str) -> Option<Scene> {
     assert!(sim.rebuild_dynamic_navigation(&rules));
     assert_eq!(sim.live_object_order_snapshot(), [anim]);
     assert_eq!(
-        sim.anim_absolute_coord(anim).unwrap(),
+        anim_absolute_coord(
+            &sim.substrate.entities,
+            &sim.substrate.anims,
+            sim.resolved_terrain.as_ref(),
+            anim
+        )
+        .unwrap(),
         AnimWorldCoord {
             x: 42 * 256,
             y: 88 * 256,
@@ -249,11 +285,15 @@ fn a_tree_owned_anim_adds_five_times_its_damage() {
             return;
         };
         if attach {
-            assert!(
-                scene
-                    .sim
-                    .set_anim_owner_object(scene.anim, Some(scene.tree), &scene.rules)
-            );
+            assert!(set_anim_owner_object(
+                &mut scene.sim.substrate,
+                &scene.sim.interner,
+                &mut scene.sim.terrain_objects,
+                scene.sim.resolved_terrain.as_ref(),
+                scene.anim,
+                Some(scene.tree),
+                &scene.rules
+            ));
         }
         scene.sim.substrate.set_anim_no_effects(scene.anim, true);
         let before = accumulator(&scene);
@@ -361,16 +401,35 @@ fn no_effects_accumulates_and_next_clears_the_same_retained_owner() {
     other_fraction.damage_accumulator = NativeF64Bits::ONE;
     assert_ne!(hash(anim), hash(&other_fraction));
     // Exercise the existing Next owner: identity/NoEffects survive; +188 resets.
-    scene
-        .sim
-        .switch_anim_type(
-            scene.anim,
-            "FIRE3",
-            &scene.rules,
-            None,
-            &mut crate::sim::world::FrameEffects::default(),
-        )
-        .unwrap();
+    switch_anim_type(
+        scene.sim.object_placement_scope_depth(),
+        &mut scene.sim.substrate,
+        &mut scene.sim.interner,
+        &scene.sim.building_upgrade_art_names,
+        &mut scene.sim.terrain_objects,
+        &scene.sim.ore_growth_config,
+        &mut scene.sim.ore_growth_state,
+        &scene.sim.session,
+        &mut scene.sim.scenario_rng,
+        &mut scene.sim.native_unique_ids,
+        &mut scene.sim.fog,
+        &mut scene.sim.lifecycle_test_events,
+        &mut scene.sim.sound_events,
+        &mut scene.sim.projectiles,
+        &mut scene.sim.waves,
+        &mut scene.sim.expiry_listeners,
+        &mut scene.sim.resolved_terrain,
+        &scene.sim.shared_cell_dummy,
+        &mut scene.sim.overlay_grid,
+        &mut scene.sim.smudge_grid,
+        &mut scene.sim.dirty_cells,
+        &scene.sim.power_states,
+        &mut scene.sim.alpha_shapes,
+        scene.anim,
+        "FIRE3",
+        &scene.rules,
+        None,
+    );
     let anim = scene.sim.anim(scene.anim).unwrap();
     assert_eq!(anim.damage_accumulator, NativeF64Bits::POSITIVE_ZERO);
     assert!(anim.no_effects());
@@ -438,7 +497,7 @@ fn attached_heal_anim_weapon_never_damages_nearby_objects() {
         "only Ares reads the explicit WeaponTypes list"
     );
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let target = sim
         .spawn_object("TARGET", "Russians", 20, 20, 0, &rules)
@@ -453,14 +512,40 @@ fn attached_heal_anim_weapon_never_damages_nearby_objects() {
     };
     let (rx, ry, sx, sy, z) = world.to_cell_sub_z();
     let anim_type = sim.interner.intern("HEALRING");
-    let anim = sim
-        .spawn_anim_at_world(
-            &rules,
-            AnimClassSpawnDescriptor::new(anim_type, rx, ry, sx, sy, z),
-            world,
-        )
-        .unwrap();
-    sim.set_anim_owner_object(anim, Some(target), &rules);
+    let anim = spawn_anim_at_world(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        AnimClassSpawnDescriptor::new(anim_type, rx, ry, sx, sy, z),
+        world,
+    )
+    .unwrap();
+    set_anim_owner_object(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        sim.resolved_terrain.as_ref(),
+        anim,
+        Some(target),
+        &rules,
+    );
     let (_, visits) = crate::sim::combat::receiver_fixture::trace_area_visits(|| {
         for _ in 0..6 {
             sim.advance_tick(&[], Some(&rules), None, Some(rules.overlay_registry()), 22);

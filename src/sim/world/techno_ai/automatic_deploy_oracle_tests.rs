@@ -7,6 +7,9 @@ use serde_json::Value;
 use super::{dispatch_foot_mission, infantry_automatic_guard_delay};
 use crate::sim::deploy_tests::{assert_native_deploy_state, native_deploy_fixture};
 use crate::sim::mission::{MissionDispatchTimer, MissionId};
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 
 pub(super) fn corpus() -> Value {
     serde_json::from_str(crate::test_fixture::text(
@@ -132,7 +135,9 @@ fn retail_gi_and_guardian_gi_deploy_then_team_move_in_bound_runtime() {
     use crate::sim::mission::MissionType;
     use crate::sim::runtime::{SimResources, SimRuntime};
     use crate::sim::team_script_vm::{TeamScriptAction, TeamScriptDefinition};
-    use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation, SoundBoundary, TickLane};
+    use crate::sim::world::{
+        ClientWorld, FrameEffects, SimSoundEvent, Simulation, SoundBoundary, TickLane,
+    };
     use std::cell::{Cell, RefCell};
 
     struct Playback<'a> {
@@ -141,7 +146,7 @@ fn retail_gi_and_guardian_gi_deploy_then_team_move_in_bound_runtime() {
         delivered: Cell<usize>,
     }
     impl SoundBoundary for Playback<'_> {
-        fn consume(&mut self, sim: &Simulation, _: &RuleSet, events: &[SimSoundEvent]) {
+        fn consume(&mut self, sim: ClientWorld<'_>, _: &RuleSet, events: &[SimSoundEvent]) {
             for event in &events[self.delivered.get()..] {
                 let (sound_id, position, undeploy) = match event {
                     SimSoundEvent::EntityDeployed {
@@ -154,7 +159,7 @@ fn retail_gi_and_guardian_gi_deploy_then_team_move_in_bound_runtime() {
                     } => (*undeploy_sound_id, [world.x, world.y, world.z], true),
                     _ => continue,
                 };
-                let sound_id = sim.interner.resolve(sound_id);
+                let sound_id = sim.interner().resolve(sound_id);
                 if !matches!(sound_id, "GIDeploy" | "GuardianGIDeploy" | "GIUndeploy") {
                     continue;
                 }
@@ -163,21 +168,24 @@ fn retail_gi_and_guardian_gi_deploy_then_team_move_in_bound_runtime() {
                 let actors: Vec<_> = self
                     .actors
                     .iter()
-                    .filter_map(|id| sim.substrate.entities.get(*id))
+                    .filter_map(|id| sim.entities().get(*id))
                     .filter(|actor| {
                         let location = crate::sim::movement::ground_pose::object_location(
                             actor,
-                            sim.resolved_terrain.as_ref(),
+                            sim.resolved_terrain(),
                         );
                         position == [location.x, location.y, location.z]
                     })
                     .collect();
                 assert_eq!(actors.len(), 1, "one stock actor owns this cue location");
                 let actor = actors[0];
+                // Do_Action's cue waits for the frame's next synchronous
+                // delivery or its tail (a sim-scale deviation from PlayAt
+                // before the Doing store), so playback follows the store.
                 assert_eq!(
                     actor.infantry_deploy_doing(),
-                    undeploy,
-                    "the stock cue must observe the previous Doing"
+                    !undeploy,
+                    "the stock cue reaches playback after the Doing it announces"
                 );
                 self.cues.borrow_mut().push(sound_id.to_owned());
             }
@@ -228,10 +236,31 @@ fn retail_gi_and_guardian_gi_deploy_then_team_move_in_bound_runtime() {
     let terrain = test_flat_ground_grid(64);
     sim.session.set_map_width_for_test(64);
     sim.session.set_map_height_for_test(64);
-    sim.install_resolved_terrain_for_new_map(terrain.clone());
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        terrain.clone(),
+    );
     *sim.playfield_bounds = Some(crate::sim::arena_fixture::OPEN_PLAYFIELD);
     *sim.playfield_size_height = Some(20);
-    assert!(sim.rebuild_dynamic_navigation(&rules));
+    assert!(rebuild_dynamic_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        sim.resolved_terrain.as_ref(),
+        sim.bridge_state.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &rules
+    ));
     // Funds and a factory keep the computer's Building strategy from selling
     // off and sending every unit to Hunt.
     for (name, human) in [("Americans", false), ("French", true)] {
@@ -259,7 +288,7 @@ fn retail_gi_and_guardian_gi_deploy_then_team_move_in_bound_runtime() {
     let human = sim.spawn_object("E1", "French", 40, 40, 0, &rules).unwrap();
     sim.spawn_object("GAPILE", "Americans", 50, 50, 0, &rules)
         .unwrap();
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let mut resources = SimResources::empty();
     resources.rules = rules;
     resources.terrain_template = Some(terrain);
@@ -274,12 +303,19 @@ fn retail_gi_and_guardian_gi_deploy_then_team_move_in_bound_runtime() {
             cues: &cues,
             delivered: Cell::new(0),
         };
-        runtime.advance_frame(
+        let output = runtime.advance_frame(
             &[],
             22,
             TickLane::Ordinary,
             &mut FrameEffects::for_sound(&mut playback),
-        )
+        )?;
+        // The frame tail: the facts no synchronous delivery took.
+        playback.consume(
+            runtime.simulation.client_world(),
+            &runtime.resources.rules,
+            &output.sound_events,
+        );
+        Ok::<_, crate::sim::world::FrameAdvanceError>(output)
     };
     let mut entered = [false; 2];
     for _ in 0..250 {

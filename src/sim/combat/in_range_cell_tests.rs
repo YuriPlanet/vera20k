@@ -139,7 +139,8 @@ fn original_fv_range_uses_live_dummy_ground_and_source_bridge_queries() {
                     &weapon,
                     &rules,
                     &interner,
-                    &world,
+                    &world.substrate.entities,
+                    &world.terrain_objects,
                     &cells,
                     &LineOfFireInputs::terrain_only(),
                 ),
@@ -169,7 +170,8 @@ fn original_fv_range_uses_live_dummy_ground_and_source_bridge_queries() {
             assert_eq!(
                 resolve_target_coords_3d(
                     &target,
-                    &world,
+                    &world.substrate.entities,
+                    &world.terrain_objects,
                     &rules,
                     &interner,
                     &NativeCellQuery::canonical(&terrain),
@@ -247,13 +249,21 @@ fn original_fv_cell_range_matches_bridge_states_and_boundaries() {
                 &actor,
                 &target,
                 weapon,
-                &world,
+                &world.substrate.entities,
+                &world.terrain_objects,
                 &cells,
                 (&rules, &interner),
             )
             .unwrap();
-            let geometry =
-                resolve_target_coords_3d(&target, &world, &rules, &interner, &cells).unwrap();
+            let geometry = resolve_target_coords_3d(
+                &target,
+                &world.substrate.entities,
+                &world.terrain_objects,
+                &rules,
+                &interner,
+                &cells,
+            )
+            .unwrap();
             assert_eq!(
                 serde_json::json!([geometry.0, geometry.1, geometry.2]),
                 row["target_geometry"],
@@ -267,7 +277,8 @@ fn original_fv_cell_range_matches_bridge_states_and_boundaries() {
                     weapon,
                     &rules,
                     &interner,
-                    &world,
+                    &world.substrate.entities,
+                    &world.terrain_objects,
                     &cells,
                     &LineOfFireInputs::terrain_only()
                 ),
@@ -319,9 +330,7 @@ fn npatch_arcing_subject_to_cliffs_no_shells_an_elevated_bridge() {
     world.substrate.entities.insert(target);
     let target = TargetKind::Entity(200);
     let deck_z = (3 * LEPTONS_PER_LEVEL) as i32;
-    for (arc_name, projectile_name, expected) in
-        [("ARC", "FREE", true), ("ARC2", "WALL", false)]
-    {
+    for (arc_name, projectile_name, expected) in [("ARC", "FREE", true), ("ARC2", "WALL", false)] {
         let projectile = rules.projectile(projectile_name).unwrap();
         assert!(projectile.arcing, "{projectile_name} is arcing");
         let weapon = rules.weapon(arc_name).unwrap();
@@ -333,7 +342,8 @@ fn npatch_arcing_subject_to_cliffs_no_shells_an_elevated_bridge() {
                 weapon,
                 &rules,
                 &interner,
-                &world,
+                &world.substrate.entities,
+                &world.terrain_objects,
                 &cells,
                 &LineOfFireInputs::terrain_only(),
             ),

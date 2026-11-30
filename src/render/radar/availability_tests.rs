@@ -4,7 +4,7 @@
 use super::*;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::house_state::HouseState;
-use crate::sim::world::{FrameEffects, Simulation, TacticalRadarBoundary, TickLane};
+use crate::sim::world::{ClientWorld, FrameEffects, Simulation, TacticalRadarBoundary, TickLane};
 
 struct RadarBoundary {
     radar: RadarPresentation,
@@ -12,7 +12,7 @@ struct RadarBoundary {
 }
 
 impl TacticalRadarBoundary for RadarBoundary {
-    fn set_available(&mut self, _: &Simulation, _: &RuleSet, available: bool) {
+    fn set_available(&mut self, _: ClientWorld<'_>, _: &RuleSet, available: bool) {
         if let Some(cue) = self.radar.set_has_radar(available) {
             self.cues.push(cue);
         }

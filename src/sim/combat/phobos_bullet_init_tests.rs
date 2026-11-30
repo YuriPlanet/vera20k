@@ -7,6 +7,7 @@ use crate::sim::projectile::{
     ProjectileCoord, ProjectileDetonation, ProjectileDetonationReason, ProjectilePayload,
     ProjectileTarget,
 };
+use crate::sim::world::intern_rule_type_ids;
 use crate::util::native_x87::NativeF64Bits;
 
 fn scene() -> (Simulation, RuleSet, u64, u64, InternedId) {
@@ -17,7 +18,7 @@ fn scene() -> (Simulation, RuleSet, u64, u64, InternedId) {
     ))
     .unwrap();
     let mut world = Simulation::with_seed(7);
-    world.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut world.interner, &rules);
     world.resolve_type_handles(&rules);
     let source = world
         .spawn_object("SOURCE", "Americans", 5, 5, 0, &rules)
@@ -45,13 +46,13 @@ fn bullet_retains_its_firers_house_after_the_owner_expires() {
         reason: ProjectileDetonationReason::ReachedTarget,
     };
     assert_eq!(
-        detonation_source_house(&world, &detonation),
+        detonation_source_house(&world.substrate.entities, &world.projectiles, &detonation),
         Some(americans)
     );
 
     world.substrate.entities.remove(source);
     assert_eq!(
-        detonation_source_house(&world, &detonation),
+        detonation_source_house(&world.substrate.entities, &world.projectiles, &detonation),
         Some(americans),
         "the retained House stands in for the expired owner"
     );
@@ -74,7 +75,7 @@ fn simulated_detonation_keeps_the_shots_firing_house() {
         reason: ProjectileDetonationReason::AttachEffectShot,
     };
     assert_eq!(
-        detonation_source_house(&world, &detonation),
+        detonation_source_house(&world.substrate.entities, &world.projectiles, &detonation),
         Some(americans),
         "the retained firing House stands in for the expired invoker"
     );

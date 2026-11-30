@@ -9,6 +9,10 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::DriveLocomotionRuntime;
 use crate::sim::movement::{drive_track, locomotor::LocomotorState};
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_state_access::set_next_stable_object_id_for_test;
 use crate::util::fixed_math::{SIM_ONE, SimFixed};
 
 fn rules(speed: u32) -> RuleSet {
@@ -61,7 +65,7 @@ fn fixture(selector: i32) -> Simulation {
             .install_drive_state_for_test(Some(DriveLocomotionRuntime::default()))
     );
     sim.substrate.entities.insert(entity);
-    sim.set_next_stable_object_id_for_test(2);
+    set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 2);
     assert!(matches!(
         sim.reveal(1),
         super::super::RevealOutcome::Revealed { .. }
@@ -101,7 +105,18 @@ fn every_bunker_selector_restores_before_first_point_midcurve_and_paid_sentinel(
     for selector in 0x43..=0x47 {
         let mut sim = fixture(selector);
         crate::sim::arena_fixture::supply_native_map(&mut sim);
-        assert!(sim.rebuild_dynamic_navigation(&rules));
+        assert!(rebuild_dynamic_navigation(
+            sim.playfield_bounds(),
+            &sim.substrate.entities,
+            &sim.interner,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &mut sim.structure_navigation_cells,
+            sim.resolved_terrain.as_ref(),
+            sim.bridge_state.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &rules
+        ));
         let count = drive_track::raw_track_points(
             drive_track::turn_track_at(selector as usize)
                 .unwrap()
@@ -166,12 +181,30 @@ fn every_bunker_selector_restores_before_first_point_midcurve_and_paid_sentinel(
                     probe.substrate.restore_move_sound_state_after_load(1);
                     *probe.scenario_rng = crate::sim::rng::SimRng::new(0);
                 }
-                restored.rebuild_caches_after_load(
+                rebuild_caches_after_load(
+                    &mut restored.interner,
+                    &restored.terrain_objects,
+                    &mut restored.resolved_terrain,
+                    &restored.shared_cell_dummy,
+                    &mut restored.bridge_explosions,
+                    &mut restored.metallic_debris,
+                    &mut restored.terrain_speed_config,
                     sim.resolved_terrain.as_ref().unwrap().clone(),
                     (*sim.terrain_speed_config).clone(),
                     &rules,
                 );
-                assert!(restored.rebuild_dynamic_navigation(&rules));
+                assert!(rebuild_dynamic_navigation(
+                    restored.playfield_bounds(),
+                    &restored.substrate.entities,
+                    &restored.interner,
+                    &mut restored.zone_grid,
+                    &mut restored.path_grid,
+                    &mut restored.structure_navigation_cells,
+                    restored.resolved_terrain.as_ref(),
+                    restored.bridge_state.as_ref(),
+                    restored.overlay_grid.as_ref(),
+                    &rules
+                ));
                 assert_eq!(
                     restored.state_hash(),
                     sim.state_hash(),

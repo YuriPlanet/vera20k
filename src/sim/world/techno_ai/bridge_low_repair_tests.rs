@@ -7,6 +7,8 @@ use crate::rules::terrain_rules::LandType;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::world::bridge_test_evidence::{load_shrapnel as loaded_shrapnel, save_scene};
+use crate::sim::world::cell_content::cell_objects;
+use crate::sim::world::sim_state_access::rng_state;
 use serde_json::{Value, json};
 
 fn export_scene(scene: &HeadlessScenario, phase: &str) {
@@ -43,7 +45,7 @@ fn export_scene(scene: &HeadlessScenario, phase: &str) {
         "native_size":[scene.map.header.width,scene.map.header.height],
         "local_size":[scene.map.header.local_left,scene.map.header.local_top,scene.map.header.local_width,scene.map.header.local_height],
         "navigation":super::bridge_test_evidence::navigation_snapshot(
-            sim, phase, (51..=67).flat_map(|y| (111..=120).map(move |x| (x,y))),
+            sim.zone_grid.as_ref(), sim.resolved_terrain.as_ref(), sim.bridge_state.as_ref(), sim.overlay_grid.as_ref(), sim.session.binary_frame(), sim.session.tick(), phase, (51..=67).flat_map(|y| (111..=120).map(move |x| (x,y))),
         ),
         "cells":cells,"entities":entities,
         "rng":{"main":sim.main_rng,"scenario":sim.scenario_rng,"mapgen":sim.mapgen_rng},
@@ -261,10 +263,13 @@ fn cross_repaired_road(scene: &mut HeadlessScenario) {
             assert!(crossed_gap, "the FV must physically cross the repaired row");
             assert_eq!(actor.position.exact_z_leptons(), Some(208));
             assert!(
-                runtime
-                    .simulation
-                    .cell_objects((115, 63), MovementLayer::Ground)
-                    .any(|object| object == crate::sim::occupancy::CellObjectMember::Entity(fv))
+                cell_objects(
+                    &runtime.simulation.substrate.occupancy,
+                    &runtime.simulation.terrain_objects,
+                    (115, 63),
+                    MovementLayer::Ground
+                )
+                .any(|object| object == crate::sim::occupancy::CellObjectMember::Entity(fv))
             );
             eprintln!("SHRAPNEL_FV crossed after {} frames", frame + 1);
             return;
@@ -724,7 +729,7 @@ fn retail_shrapnel_repair_reaches_moving_water_neighbor() {
         );
         assert_eq!(
             scene.sim().rng_state(),
-            second.rng_state(),
+            rng_state(&second.scenario_rng, &second.main_rng, &second.mapgen_rng),
             "restored frame{frame}"
         );
         assert_eq!(
@@ -825,8 +830,13 @@ fn assert_no_naval_cell_member(sim: &crate::sim::world::Simulation, id: u64) {
     // reservation is independent and must not be cleared by this assertion.
     for x in 113..=117 {
         assert!(
-            !sim.cell_objects((x, 59), MovementLayer::Ground)
-                .any(|member| { member == crate::sim::occupancy::CellObjectMember::Entity(id) })
+            !cell_objects(
+                &sim.substrate.occupancy,
+                &sim.terrain_objects,
+                (x, 59),
+                MovementLayer::Ground
+            )
+            .any(|member| { member == crate::sim::occupancy::CellObjectMember::Entity(id) })
         );
     }
 }

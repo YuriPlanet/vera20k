@@ -182,6 +182,12 @@ pub(crate) fn dispatch_launcher_preview_event(
             let displays = crate::app::display_target::current_displays(&platform.window);
             crate::app::display_target::apply(&platform.window, &displays, &display);
         }
+        // Both outputs move at their next service pass; the pick is kept even
+        // for a device unplugged later, which plays on the default meanwhile.
+        E::AudioOutputSelected(id) => {
+            audio.set_output_device(&id);
+            profile.audio_output = id;
+        }
         // The open Options page reads its captions again once the events
         // have run.
         E::LanguageSelected(tag) => {

@@ -7,6 +7,7 @@ use crate::rules::superweapon_type::SuperWeaponKind;
 use crate::sim::combat::TargetKind;
 use crate::sim::house_state::HouseState;
 use crate::sim::scenario_session::ScenarioGameMode;
+use crate::sim::world::intern_rule_type_ids;
 
 fn scene() -> (RuleSet, Simulation, InternedId, InternedId) {
     scene_with_late_rules("[IGNORED]\nHunterSeeker.Ignore=?invalid\n")
@@ -44,7 +45,7 @@ fn scene_with(extra: &str, art: &str) -> (RuleSet, Simulation, InternedId, Inter
         .unwrap();
     let rules = RuleSet::from_processed_rules(&processed).unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let owner = sim.interner.get("Americans").unwrap();
     let sw_type = sim.interner.get("Seek").unwrap();

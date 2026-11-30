@@ -4,9 +4,11 @@ use super::lifecycle_tests::{insert_entity, install_common_raw_terrain};
 use super::{PlacementEvidence, RevealOutcome, RevealPosition, RevealRequest, Simulation};
 use crate::map::entities::EntityCategory;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+use crate::sim::movement::foot_navigation_coordinate;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::passenger::{PassengerCargo, PassengerRole};
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::world::sim_state_access::retain_process_state_for_load;
 use crate::util::fixed_math::SimFixed;
 
 fn vectors() -> Vec<serde_json::Value> {
@@ -170,7 +172,9 @@ fn healthy_native_height_vectors_reach_production_coordinates() {
             row["input"]
         );
         assert_eq!(
-            sim.foot_navigation_coordinate(1).unwrap().z,
+            foot_navigation_coordinate(&sim.substrate.entities, sim.resolved_terrain.as_ref(), 1)
+                .unwrap()
+                .z,
             expected_z,
             "{}",
             row["input"]
@@ -197,7 +201,15 @@ fn fly_integer_target_flags_and_cargo_survive_save_and_continuation() {
         *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
         let bytes = GameSnapshot::save(&sim, 0, 0, "Fly native height continuation", 0);
         let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-        restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
+        retain_process_state_for_load(
+            &mut restored.substrate.raw_cell_occupation,
+            &mut restored.session,
+            &mut restored.main_rng,
+            &mut restored.mapgen_rng,
+            &mut restored.resolved_terrain,
+            &mut restored.shared_cell_dummy,
+            crate::sim::world::SnapshotProcessState::Live(&sim),
+        );
         *restored.resolved_terrain = terrain;
         restored.restore_after_snapshot_load().unwrap();
         assert_eq!(restored.state_hash(), sim.state_hash(), "{name}");
@@ -511,8 +523,15 @@ fn carryall_landing_base_is_recomputed_from_saved_cargo_contacts_and_mission() {
             *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
             let bytes = GameSnapshot::save(&sim, 0, 0, "Carryall move continuation", 0);
             let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-            restored
-                .retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
+            retain_process_state_for_load(
+                &mut restored.substrate.raw_cell_occupation,
+                &mut restored.session,
+                &mut restored.main_rng,
+                &mut restored.mapgen_rng,
+                &mut restored.resolved_terrain,
+                &mut restored.shared_cell_dummy,
+                crate::sim::world::SnapshotProcessState::Live(&sim),
+            );
             *restored.resolved_terrain = (*sim.resolved_terrain).clone();
             restored.restore_after_snapshot_load().unwrap();
             assert_eq!(restored.state_hash(), sim.state_hash());
@@ -710,7 +729,15 @@ fn fly_retained_destination_drives_subcell_arrival_after_save_and_restore() {
     *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let bytes = GameSnapshot::save(&sim, 0, 0, "Fly retained destination", 0);
     let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-    restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
+    retain_process_state_for_load(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.session,
+        &mut restored.main_rng,
+        &mut restored.mapgen_rng,
+        &mut restored.resolved_terrain,
+        &mut restored.shared_cell_dummy,
+        crate::sim::world::SnapshotProcessState::Live(&sim),
+    );
     *restored.resolved_terrain = (*sim.resolved_terrain).clone();
     restored.restore_after_snapshot_load().unwrap();
     assert_eq!(restored.state_hash(), sim.state_hash());
@@ -768,7 +795,15 @@ fn fly_destination_is_hashed_and_persisted_in_active_and_stashed_runtime() {
         *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
         let bytes = GameSnapshot::save(&sim, 0, 0, "Fly active/stashed destination", 0);
         let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-        restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
+        retain_process_state_for_load(
+            &mut restored.substrate.raw_cell_occupation,
+            &mut restored.session,
+            &mut restored.main_rng,
+            &mut restored.mapgen_rng,
+            &mut restored.resolved_terrain,
+            &mut restored.shared_cell_dummy,
+            crate::sim::world::SnapshotProcessState::Live(&sim),
+        );
         *restored.resolved_terrain = (*sim.resolved_terrain).clone();
         restored.restore_after_snapshot_load().unwrap();
         assert_eq!(restored.state_hash(), sim.state_hash());
@@ -1100,7 +1135,15 @@ fn fly_nonlandable_production_tick_replaces_landing_target_and_restores() {
     assert_eq!(state.target_height(), 40000);
     let bytes = GameSnapshot::save(&sim, 0, 0, "Non-Landable Fly continuation", 0);
     let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-    restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
+    retain_process_state_for_load(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.session,
+        &mut restored.main_rng,
+        &mut restored.mapgen_rng,
+        &mut restored.resolved_terrain,
+        &mut restored.shared_cell_dummy,
+        crate::sim::world::SnapshotProcessState::Live(&sim),
+    );
     *restored.resolved_terrain = (*sim.resolved_terrain).clone();
     restored.restore_after_snapshot_load().unwrap();
     assert_eq!(restored.state_hash(), sim.state_hash());
@@ -1200,9 +1243,15 @@ fn fly_landing_state_hashes_and_restores_active_and_stashed_instances() {
             );
             let bytes = GameSnapshot::save(&changed, 0, 0, "Fly landing state", 0);
             let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-            restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(
-                &changed,
-            ));
+            retain_process_state_for_load(
+                &mut restored.substrate.raw_cell_occupation,
+                &mut restored.session,
+                &mut restored.main_rng,
+                &mut restored.mapgen_rng,
+                &mut restored.resolved_terrain,
+                &mut restored.shared_cell_dummy,
+                crate::sim::world::SnapshotProcessState::Live(&changed),
+            );
             *restored.resolved_terrain = (*changed.resolved_terrain).clone();
             restored.restore_after_snapshot_load().unwrap();
             assert_eq!(
@@ -1323,7 +1372,15 @@ fn fly_production_tick_uses_primary_current_and_continues_after_restore() {
     *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let bytes = GameSnapshot::save(&sim, 0, 0, "Fly takeoff continuation", 0);
     let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-    restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
+    retain_process_state_for_load(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.session,
+        &mut restored.main_rng,
+        &mut restored.mapgen_rng,
+        &mut restored.resolved_terrain,
+        &mut restored.shared_cell_dummy,
+        crate::sim::world::SnapshotProcessState::Live(&sim),
+    );
     *restored.resolved_terrain = (*sim.resolved_terrain).clone();
     restored.restore_after_snapshot_load().unwrap();
     for frame in 100..104 {
@@ -1454,8 +1511,15 @@ fn fly_paid_step_matches_native_math_and_production_type_speed() {
             *sim.scenario_rng = crate::sim::rng::SimRng::new(0);
             let bytes = GameSnapshot::save(&sim, 0, 0, "Fly paid movement", 0);
             let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-            restored
-                .retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
+            retain_process_state_for_load(
+                &mut restored.substrate.raw_cell_occupation,
+                &mut restored.session,
+                &mut restored.main_rng,
+                &mut restored.mapgen_rng,
+                &mut restored.resolved_terrain,
+                &mut restored.shared_cell_dummy,
+                crate::sim::world::SnapshotProcessState::Live(&sim),
+            );
             *restored.resolved_terrain = (*sim.resolved_terrain).clone();
             restored.restore_after_snapshot_load().unwrap();
             assert_eq!(restored.state_hash(), sim.state_hash());

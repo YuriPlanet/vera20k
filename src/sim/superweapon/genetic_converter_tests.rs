@@ -642,8 +642,31 @@ fn the_make_infantry_end_matches_native() {
                 crate::sim::cell_kernel::INFANTRY_OCCUPATION_VEHICLE_BIT,
             );
         }
-        let anim = super::super::spawn_super_anim(&mut sim, &rules, "GENDEATH", [x, y, z])
-            .expect("the MakeInfantry anim");
+        let anim = super::super::spawn_super_anim(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            &rules,
+            "GENDEATH",
+            [x, y, z],
+        )
+        .expect("the MakeInfantry anim");
         if let Some(owner) = row["owner"].as_u64() {
             sim.substrate
                 .set_anim_owner_house(anim, houses[owner as usize]);
@@ -735,8 +758,31 @@ fn npatch_a_refused_make_infantry_creation_is_freed() {
         41,
         crate::sim::cell_kernel::INFANTRY_OCCUPATION_VEHICLE_BIT,
     );
-    let anim = super::super::spawn_super_anim(&mut sim, &rules, "GENDEATH", [10340, 10556, 208])
-        .expect("the MakeInfantry anim");
+    let anim = super::super::spawn_super_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &mut sim.alpha_shapes,
+        &rules,
+        "GENDEATH",
+        [10340, 10556, 208],
+    )
+    .expect("the MakeInfantry anim");
     sim.substrate.set_anim_owner_house(anim, americans);
     sim.substrate
         .anims

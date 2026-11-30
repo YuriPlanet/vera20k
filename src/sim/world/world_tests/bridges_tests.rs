@@ -3,6 +3,11 @@
 //! snapshot) and water movers passing under a structural bridge.
 
 use super::*;
+use crate::sim::world::sim_construction::resolve_type_handles;
+use crate::sim::world::sim_navigation_rebuild::finish_terrain_navigation_changes;
+use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 
 fn single_bridge_cell(rx: u16, ry: u16, deck_level: u8) -> ResolvedTerrainGrid {
     let mut cells = Vec::new();
@@ -176,7 +181,17 @@ fn test_spawn_from_map_high_unit_uses_native_ground_plus_bridge_height() {
     ] {
         let mut sim = Simulation::new();
         install_rectangular_test_playfield(&mut sim, resolved.width(), resolved.height());
-        sim.install_resolved_terrain_for_new_map(resolved.clone());
+        install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.resolved_terrain,
+            &mut sim.shared_cell_dummy,
+            &mut sim.real_cell_bridge_flags_0x1180,
+            &mut sim.dynamic_terrain_cells,
+            &mut sim.ice_cracks,
+            resolved.clone(),
+        );
         let count = sim.spawn_from_map_with_resolved(
             &[MapEntity {
                 cell_x: 5,
@@ -212,7 +227,17 @@ fn spawn_object_reads_the_live_terrain_level() {
     // the level changes; a flat cell with unresolved rows is not passable.
     let terrain = crate::map::resolved_terrain::test_flat_ground_grid(6);
     install_rectangular_test_playfield(&mut sim, terrain.width(), terrain.height());
-    sim.install_resolved_terrain_for_new_map(terrain);
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        terrain,
+    );
     // The whole plateau is raised after load, as a level write would.
     for ry in 0..6 {
         for rx in 0..6 {
@@ -253,7 +278,7 @@ fn test_destroyed_bridge_arms_fall_over_water_below() {
     );
 
     let rules = combat_test_rules();
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     // Supplied CellClass::BlowUpBridge47DD70 callback. Ordinary concrete
     // damage57CCF0 does not enter this structural ground/deck receiver.
     blow_up_bridge_cell_fallout(&mut sim, &rules, 5, 5, None, &mut FrameEffects::default());
@@ -331,7 +356,7 @@ fn test_bridge_collapse_kills_ground_unit_under_destroyed_cell() {
         "ground layer"
     );
 
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     // Supplied CellClass::BlowUpBridge47DD70 callback. Ordinary concrete
     // damage57CCF0 does not enter this structural ground/deck receiver.
     blow_up_bridge_cell_fallout(&mut sim, &rules, 5, 5, None, &mut FrameEffects::default());
@@ -451,7 +476,18 @@ fn concrete_damage_fixture(
         strength,
         (16, 16),
     ));
-    assert!(sim.rebuild_dynamic_navigation(&rules));
+    assert!(rebuild_dynamic_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        sim.resolved_terrain.as_ref(),
+        sim.bridge_state.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &rules
+    ));
     (sim, rules, registry, native)
 }
 
@@ -542,13 +578,24 @@ fn test_structural_bridge_collapse_preserves_dynamic_navigation_and_snapshot() {
     mover.cell_x = 6;
     mover.cell_y = 0;
     assert_eq!(sim.spawn_from_map(&[building, mover], Some(&rules)), 2);
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     // A Hover vehicle: the resumed order below reaches its Move_To through
     // the Unit setter.
     sim.substrate.entities.get_mut(2).unwrap().locomotor =
         Some(LocomotorState::for_test_kind(LocomotorKind::Hover));
-    assert!(sim.rebuild_dynamic_navigation(&rules));
-    let before_path = sim.path_grid_snapshot().unwrap();
+    assert!(rebuild_dynamic_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        sim.resolved_terrain.as_ref(),
+        sim.bridge_state.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &rules
+    ));
+    let before_path = path_grid_snapshot(&sim.path_grid).unwrap();
     for ry in 0..3 {
         for rx in 0..4 {
             assert!(sim.substrate.occupancy.contains_entity(rx, ry, 1));
@@ -583,13 +630,27 @@ fn test_structural_bridge_collapse_preserves_dynamic_navigation_and_snapshot() {
             assert!(!before_path.is_walkable(rx, ry), "pinned reader changed");
         }
     }
-    let collapsed = sim.path_grid_snapshot().unwrap();
+    let collapsed = path_grid_snapshot(&sim.path_grid).unwrap();
     assert_ne!(before_path.cell(5, 5), collapsed.cell(5, 5));
     // The pinned reader predates bridge fallout. Both receipt paths must
     // return and publish the current projection without mutating that Arc.
     for changed_cells in [&[][..], &[(6, 0)][..]] {
-        sim.finish_terrain_navigation_changes(&rules, changed_cells);
-        let tail = sim.path_grid_snapshot().unwrap();
+        finish_terrain_navigation_changes(
+            sim.playfield_bounds(),
+            &sim.substrate.entities,
+            &sim.interner,
+            *sim.object_placement_scope_depth,
+            &mut sim.zone_grid,
+            &mut sim.path_grid,
+            &mut sim.structure_navigation_cells,
+            sim.resolved_terrain.as_ref(),
+            sim.bridge_state.as_ref(),
+            &mut sim.overlay_grid,
+            &mut sim.dirty_cells,
+            &rules,
+            changed_cells,
+        );
+        let tail = path_grid_snapshot(&sim.path_grid).unwrap();
         assert_eq!(tail.as_ref(), collapsed.as_ref());
         if changed_cells.is_empty() {
             assert!(
@@ -627,15 +688,37 @@ fn test_structural_bridge_collapse_preserves_dynamic_navigation_and_snapshot() {
 
     // The persisted bridge/entity owners must reconstruct the same navigation
     // projection; a save/load must not be what repairs a lost foundation.
-    let expected_path = sim.path_grid_snapshot().unwrap();
+    let expected_path = path_grid_snapshot(&sim.path_grid).unwrap();
     let terrain_cache = sim.resolved_terrain.as_ref().unwrap().clone();
     let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "bridge-nav", 0);
     let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
         .unwrap()
         .sim;
     restored.restore_after_snapshot_load().unwrap();
-    restored.rebuild_caches_after_load(terrain_cache, Default::default(), &rules);
-    assert!(restored.rebuild_dynamic_navigation(&rules));
+    rebuild_caches_after_load(
+        &mut restored.interner,
+        &restored.terrain_objects,
+        &mut restored.resolved_terrain,
+        &restored.shared_cell_dummy,
+        &mut restored.bridge_explosions,
+        &mut restored.metallic_debris,
+        &mut restored.terrain_speed_config,
+        terrain_cache,
+        Default::default(),
+        &rules,
+    );
+    assert!(rebuild_dynamic_navigation(
+        restored.playfield_bounds(),
+        &restored.substrate.entities,
+        &restored.interner,
+        &mut restored.zone_grid,
+        &mut restored.path_grid,
+        &mut restored.structure_navigation_cells,
+        restored.resolved_terrain.as_ref(),
+        restored.bridge_state.as_ref(),
+        restored.overlay_grid.as_ref(),
+        &rules
+    ));
     assert_eq!(restored.path_grid(), Some(expected_path.as_ref()));
 }
 
@@ -646,7 +729,12 @@ fn test_bridge_collapse_is_deterministic_under_replay() {
     fn run_one(seed: u64) -> (u64, crate::sim::rng::SimRngLogicalState) {
         let (mut sim, rules, _registry, native) =
             concrete_damage_fixture("concrete_220_across_0", 1500);
-        sim.initialize_random_number_system(seed as u32);
+        initialize_random_number_system(
+            &mut sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.main_rng,
+            seed as u32,
+        );
         let before_hash = sim.state_hash();
         let scenario_before = sim.scenario_rng.logical_state();
         let main_before = sim.main_rng.logical_state();
@@ -697,7 +785,12 @@ fn test_bridge_dispatcher_consumes_one_path_gate_draw_per_non_ion_event() {
     let (mut sim, rules, _registry, native) =
         concrete_damage_fixture("concrete_205_across_0", strength);
     // Seed31 and damage2000 are the saved harness defaults for direct_205.
-    sim.initialize_random_number_system(31);
+    initialize_random_number_system(
+        &mut sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.main_rng,
+        31,
+    );
     let before_hash = sim.state_hash();
     let main_before = sim.main_rng.logical_state();
     let mapgen_before = sim.mapgen_rng.logical_state();
@@ -749,7 +842,18 @@ fn install_water_move_fixture(
     install_rectangular_test_playfield(sim, resolved.width(), resolved.height());
     *sim.playfield_size_height = Some(i32::from(resolved.height()));
     *sim.resolved_terrain = Some(resolved);
-    assert!(sim.rebuild_dynamic_navigation(rules));
+    assert!(rebuild_dynamic_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        sim.resolved_terrain.as_ref(),
+        sim.bridge_state.as_ref(),
+        sim.overlay_grid.as_ref(),
+        rules
+    ));
     sim.path_grid().expect("published path grid").clone()
 }
 

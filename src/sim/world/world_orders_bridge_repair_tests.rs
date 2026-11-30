@@ -19,6 +19,10 @@ use crate::sim::combat::Health;
 use crate::sim::command::Command;
 use crate::sim::components::NavTargetRef;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::world::command_schedule::take_due_commands;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::command_schedule::take_frame_commands_for_test;
+use crate::sim::world::sim_construction::resolve_type_handles;
 
 /// Minimal 20x20 synthetic terrain for command admission and C4 fallback
 /// controls. Live ordinary repair uses the shared resident entry fixture.
@@ -47,7 +51,7 @@ fn bridge_repair_test_rules() -> RuleSet {
 fn build_sim() -> (Simulation, RuleSet) {
     let mut sim = Simulation::new();
     let rules = bridge_repair_test_rules();
-    sim.resolve_type_handles(&rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let terrain = dummy_resolved_terrain();
     *sim.overlay_grid = Some(OverlayGrid::new(terrain.width(), terrain.height()));
     *sim.resolved_terrain = Some(terrain);
@@ -227,7 +231,8 @@ fn seed_hut_fallback_bridgehead_layout(sim: &mut Simulation) {
 
 fn seed_terminal_overlay_with_fallback_trap(sim: &mut Simulation, overlay_byte: u8) {
     seed_hut_fallback_bridgehead_layout(sim);
-    sim.overlay_cell_mut_for_test(10, 10).overlay_id = Some(overlay_byte);
+    overlay_cell_mut_for_test(sim.resolved_terrain.as_ref(), &mut sim.overlay_grid, 10, 10)
+        .overlay_id = Some(overlay_byte);
 }
 
 fn seed_hut_fallback_without_starter(sim: &mut Simulation) {
@@ -242,7 +247,7 @@ fn seed_hut_fallback_without_starter(sim: &mut Simulation) {
 }
 
 fn step(sim: &mut Simulation, rules: &RuleSet) -> TickResult {
-    let due = sim.take_due_commands();
+    let due = take_due_commands(&sim.session, &mut sim.pending_commands);
     sim.advance_tick(&due, Some(rules), None, None, 67)
 }
 
@@ -251,7 +256,7 @@ fn step_with_overlay_registry(
     rules: &RuleSet,
     registry: &crate::rules::overlay_types::OverlayTypeRegistry,
 ) -> TickResult {
-    let due = sim.take_due_commands();
+    let due = take_due_commands(&sim.session, &mut sim.pending_commands);
     sim.advance_tick(&due, Some(rules), None, Some(registry), 67)
 }
 
@@ -379,7 +384,8 @@ fn ordinary_friendly_repair_uses_capture_event_without_hut_exception() {
                 &rules,
                 Some(&registry),
                 &mut crate::sim::world::FrameEffects::default(),
-            )).is_ok(),
+            ))
+            .is_ok(),
             "target_owner={target_owner}"
         );
         let actor = sim.substrate.entities.get(engineer).unwrap();
@@ -446,7 +452,13 @@ fn queued_hut_capture_survives_repair_before_event_execution() {
             },
         ));
         for &(rx, ry) in BRIDGE_CELLS {
-            sim.overlay_cell_mut_for_test(rx, ry).overlay_id = Some(0xD4);
+            overlay_cell_mut_for_test(
+                sim.resolved_terrain.as_ref(),
+                &mut sim.overlay_grid,
+                rx,
+                ry,
+            )
+            .overlay_id = Some(0xD4);
         }
         assert!(!super::bridge_orchestrator::bridge_hut_can_repair(
             &sim,
@@ -454,7 +466,16 @@ fn queued_hut_capture_survives_repair_before_event_execution() {
         ));
         // Exercise the delayed receiver without an intervening world AI pass.
         // Production frame ingress deliberately leaves tail commands queued.
-        let due = sim.take_frame_commands_for_test();
+        let due = take_frame_commands_for_test(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &mut sim.pending_commands,
+            &mut sim.local_commands,
+            &sim.dispatch_reserved_slots,
+            &mut sim.frame_command_admissions,
+            *sim.replaying_recorded_commands,
+        );
         assert_eq!(due.len(), 1);
         let rng_before = (
             sim.scenario_rng.logical_state(),
@@ -469,7 +490,8 @@ fn queued_hut_capture_survives_repair_before_event_execution() {
                 &rules,
                 Some(&registry),
                 &mut crate::sim::world::FrameEffects::default(),
-            )).is_ok(),
+            ))
+            .is_ok(),
             "relation={relation}"
         );
         let actor = sim.substrate.entities.get(engineer).unwrap();

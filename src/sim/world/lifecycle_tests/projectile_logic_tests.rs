@@ -3,6 +3,17 @@
 //! restore of fired objects.
 
 use super::*;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::lifecycle::register_live_object;
+use crate::sim::world::lifecycle::register_terrain_object;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::lifecycle::unregister_live_object;
+use crate::sim::world::sim_object_admission::admit_projectile;
+use crate::sim::world::sim_object_admission::admit_wave;
+use crate::sim::world::sim_object_admission::debug_assert_logic_membership_consistent;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::sim_object_admission::set_logic_order_for_test;
+use crate::sim::world::sim_state_access::effective_shared_cell_dummy;
 
 #[test]
 fn persistent_bullet_logic_slot_publishes_native_wall_dirty_visits() {
@@ -36,7 +47,20 @@ fn persistent_bullet_logic_slot_publishes_native_wall_dirty_visits() {
         spawn.target = ProjectileTarget::Cell { rx: 5, ry: 5 };
         spawn.initial_target_position = impact;
         spawn.payload = ProjectilePayload::new(1, sim.interner.intern("WALLWH"), None, false);
-        sim.admit_projectile(projectile_id, spawn);
+        admit_projectile(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.lifecycle_outputs,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.smudge_grid.as_ref(),
+            sim.session.binary_frame(),
+            projectile_id,
+            spawn,
+        );
 
         assert!(sim.object_ai_visit_one(
             projectile_id,
@@ -226,7 +250,20 @@ fn homing_ground_impact_reaches_damage_and_cleanup_through_runtime_frame() {
         };
         shot.payload = ProjectilePayload::new(1, sim.interner.intern("WALLWH"), None, false);
         let id = sim.substrate.allocate_stable_id();
-        sim.admit_projectile(id, shot);
+        admit_projectile(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.lifecycle_outputs,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.resolved_terrain.as_ref(),
+            &sim.shared_cell_dummy,
+            sim.smudge_grid.as_ref(),
+            sim.session.binary_frame(),
+            id,
+            shot,
+        );
         // The native control supplies an in-flight OLD-height boundary.
         // Restore it after admission's independent 46C4F0 launch-floor fixup.
         sim.projectiles
@@ -324,7 +361,20 @@ fn homing_mode_one_fuse_snaps_to_cell_location_below_bridge_aim_point() {
     shot.guidance.as_mut().unwrap().max_speed = 4;
     let origin = shot.origin;
     let id = sim.substrate.allocate_stable_id();
-    sim.admit_projectile(id, shot);
+    admit_projectile(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_outputs,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        sim.smudge_grid.as_ref(),
+        sim.session.binary_frame(),
+        id,
+        shot,
+    );
     sim.projectiles
         .get_mut(id)
         .unwrap()
@@ -377,15 +427,39 @@ fn gsi_05_02_mixed_fixture() -> (Simulation, [u64; 6]) {
         .unwrap()
         .attack_target
         .set_for_test(Some(TargetKind::Cell(1, 0)));
-    sim.register_live_object(entity_id);
+    register_live_object(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        entity_id,
+    );
 
     let anim_id = sim.substrate.allocate_stable_id();
     insert_anim(&mut sim, anim_id, false);
-    sim.register_live_object(anim_id);
+    register_live_object(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        anim_id,
+    );
 
     let particle_id = sim.substrate.allocate_stable_id();
     insert_particle_system(&mut sim, particle_id);
-    sim.register_live_object(particle_id);
+    register_live_object(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        particle_id,
+    );
 
     let terrain_id = sim.substrate.allocate_stable_id();
     sim.terrain_objects.insert_constructed(
@@ -399,15 +473,45 @@ fn gsi_05_02_mixed_fixture() -> (Simulation, [u64; 6]) {
         false,
     );
     sim.terrain_objects.add_to_cell(terrain_id, (8, 9));
-    assert!(
-        sim.register_terrain_object(terrain_id, crate::rules::ruleset::RuleSet::empty_for_test())
-    );
+    assert!(register_terrain_object(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &sim.session,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.resolved_terrain.as_ref(),
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        terrain_id,
+        crate::rules::ruleset::RuleSet::empty_for_test()
+    ));
 
     let projectile_id = sim.substrate.allocate_stable_id();
-    sim.admit_projectile(projectile_id, gsi_05_02_projectile(entity_id, None));
+    admit_projectile(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_outputs,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        sim.smudge_grid.as_ref(),
+        sim.session.binary_frame(),
+        projectile_id,
+        gsi_05_02_projectile(entity_id, None),
+    );
 
     let wave_id = sim.substrate.allocate_stable_id();
-    sim.admit_wave(
+    admit_wave(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
         wave_id,
         Wave::new_owned(
             3,
@@ -432,7 +536,14 @@ fn gsi_05_02_mixed_fixture() -> (Simulation, [u64; 6]) {
         projectile_id,
         particle_id,
     ];
-    sim.set_logic_order_for_test(mixed.to_vec());
+    set_logic_order_for_test(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        mixed.to_vec(),
+    );
     (sim, mixed)
 }
 
@@ -507,7 +618,18 @@ fn gsi_05_02_mixed_six_family_order_roundtrips_and_dispatches_every_slot() {
         }
     });
     assert_eq!(visited, mixed);
-    restored.debug_assert_logic_membership_consistent();
+    debug_assert_logic_membership_consistent(
+        &restored.substrate.logic,
+        &restored.substrate.entities,
+        &restored.substrate.anims,
+        &restored.substrate.voxel_anims,
+        &restored.substrate.spotlights,
+        &restored.substrate.particle_systems,
+        &restored.terrain_objects,
+        &restored.projectiles,
+        &restored.waves,
+        restored.smudge_grid.as_ref(),
+    );
 }
 
 /// F13: the centralized object-kind dispatch (`classify_object` +
@@ -530,20 +652,53 @@ fn substrate_registration_and_removal_dispatch_is_order_identical() {
     // Re-registering an existing member of every family reports success and
     // appends nothing (the membership gate short-circuits before the push).
     for id in mixed {
-        assert!(sim.register_live_object(id), "member re-register {id}");
+        assert!(
+            register_live_object(
+                &mut sim.substrate,
+                &mut sim.terrain_objects,
+                &mut sim.lifecycle_test_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                sim.smudge_grid.as_ref(),
+                id
+            ),
+            "member re-register {id}"
+        );
     }
     assert_eq!(sim.live_object_order_snapshot(), mixed);
 
     // An id represented nowhere is rejected by both directions and leaves the
     // order untouched.
     let ghost = sim.substrate.allocate_stable_id();
-    assert!(!sim.register_live_object(ghost));
-    assert!(!sim.unregister_live_object(ghost));
+    assert!(!register_live_object(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        ghost
+    ));
+    assert!(!unregister_live_object(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        ghost
+    ));
     assert_eq!(sim.live_object_order_snapshot(), mixed);
 
     // First-match compacting erase from the middle: relative order of the
     // survivors is preserved and only the removed object's flag is repaired.
-    assert!(sim.unregister_live_object(wave_id));
+    assert!(unregister_live_object(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        wave_id
+    ));
     assert_eq!(
         sim.live_object_order_snapshot(),
         vec![terrain_id, entity_id, anim_id, projectile_id, particle_id]
@@ -582,8 +737,23 @@ fn substrate_registration_and_removal_dispatch_is_order_identical() {
 
     // The flag gates a second removal; re-registration tail-appends rather
     // than restoring the old slot.
-    assert!(!sim.unregister_live_object(wave_id));
-    assert!(sim.register_live_object(wave_id));
+    assert!(!unregister_live_object(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        wave_id
+    ));
+    assert!(register_live_object(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        wave_id
+    ));
     assert_eq!(
         sim.live_object_order_snapshot(),
         vec![
@@ -605,7 +775,18 @@ fn substrate_registration_and_removal_dispatch_is_order_identical() {
     assert!(sim.substrate.pending_delete.contains_object(&terrain_id));
     assert!(!sim.live_object_order_snapshot().contains(&terrain_id));
 
-    sim.debug_assert_logic_membership_consistent();
+    debug_assert_logic_membership_consistent(
+        &sim.substrate.logic,
+        &sim.substrate.entities,
+        &sim.substrate.anims,
+        &sim.substrate.voxel_anims,
+        &sim.substrate.spotlights,
+        &sim.substrate.particle_systems,
+        &sim.terrain_objects,
+        &sim.projectiles,
+        &sim.waves,
+        sim.smudge_grid.as_ref(),
+    );
 }
 
 #[test]
@@ -613,7 +794,15 @@ fn gsi_05_02_tail_appends_run_same_pass_and_terminal_current_skips_successor() {
     let mut sim = Simulation::new();
     let entity_id = sim.substrate.allocate_stable_id();
     insert_entity(&mut sim, entity_id, EntityCategory::Unit);
-    sim.register_live_object(entity_id);
+    register_live_object(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        entity_id,
+    );
 
     let mut appended = None;
     let mut visited = Vec::new();
@@ -622,9 +811,28 @@ fn gsi_05_02_tail_appends_run_same_pass_and_terminal_current_skips_successor() {
         let _ = sim.object_ai_visit_one(id, None, &mut ObjectAiCtx::default());
         if id == entity_id {
             let projectile_id = sim.substrate.allocate_stable_id();
-            sim.admit_projectile(projectile_id, gsi_05_02_projectile(entity_id, None));
+            admit_projectile(
+                &mut sim.substrate,
+                &mut sim.terrain_objects,
+                &mut sim.lifecycle_outputs,
+                &mut sim.lifecycle_test_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                sim.resolved_terrain.as_ref(),
+                &sim.shared_cell_dummy,
+                sim.smudge_grid.as_ref(),
+                sim.session.binary_frame(),
+                projectile_id,
+                gsi_05_02_projectile(entity_id, None),
+            );
             let wave_id = sim.substrate.allocate_stable_id();
-            sim.admit_wave(
+            admit_wave(
+                &mut sim.substrate,
+                &mut sim.terrain_objects,
+                &mut sim.lifecycle_test_events,
+                &mut sim.projectiles,
+                &mut sim.waves,
+                sim.smudge_grid.as_ref(),
                 wave_id,
                 Wave::new(
                     3,
@@ -651,9 +859,28 @@ fn gsi_05_02_tail_appends_run_same_pass_and_terminal_current_skips_successor() {
     let terminal_id = removal.substrate.allocate_stable_id();
     let mut terminal = gsi_05_02_projectile(0, Some(0));
     terminal.payload = ProjectilePayload::new(1, removal.interner.intern("GSIWH"), None, false);
-    removal.admit_projectile(terminal_id, terminal);
+    admit_projectile(
+        &mut removal.substrate,
+        &mut removal.terrain_objects,
+        &mut removal.lifecycle_outputs,
+        &mut removal.lifecycle_test_events,
+        &mut removal.projectiles,
+        &mut removal.waves,
+        removal.resolved_terrain.as_ref(),
+        &removal.shared_cell_dummy,
+        removal.smudge_grid.as_ref(),
+        removal.session.binary_frame(),
+        terminal_id,
+        terminal,
+    );
     let successor_id = removal.substrate.allocate_stable_id();
-    removal.admit_wave(
+    admit_wave(
+        &mut removal.substrate,
+        &mut removal.terrain_objects,
+        &mut removal.lifecycle_test_events,
+        &mut removal.projectiles,
+        &mut removal.waves,
+        removal.smudge_grid.as_ref(),
         successor_id,
         Wave::new(
             3,
@@ -674,7 +901,18 @@ fn gsi_05_02_tail_appends_run_same_pass_and_terminal_current_skips_successor() {
         vec![terminal_id]
     );
     assert_eq!(removal.waves.get(successor_id).unwrap().lifetime(), 100);
-    removal.debug_assert_logic_membership_consistent();
+    debug_assert_logic_membership_consistent(
+        &removal.substrate.logic,
+        &removal.substrate.entities,
+        &removal.substrate.anims,
+        &removal.substrate.voxel_anims,
+        &removal.substrate.spotlights,
+        &removal.substrate.particle_systems,
+        &removal.terrain_objects,
+        &removal.projectiles,
+        &removal.waves,
+        removal.smudge_grid.as_ref(),
+    );
 }
 
 #[test]
@@ -703,7 +941,15 @@ fn gsi_05_02_terrain_spawner_registers_before_later_techno() {
 
     let entity_id = sim.substrate.allocate_stable_id();
     insert_entity(&mut sim, entity_id, EntityCategory::Unit);
-    sim.register_live_object(entity_id);
+    register_live_object(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        entity_id,
+    );
     assert_eq!(
         sim.live_object_order_snapshot(),
         vec![terrain_id, entity_id]
@@ -736,9 +982,20 @@ fn gsi_05_02_lethal_terrain_unregisters_and_inactive_slot_cannot_roundtrip() {
     sim.terrain_objects
         .cell_index_mut_for_test()
         .insert((5, 6), terrain_id);
-    assert!(
-        sim.register_terrain_object(terrain_id, crate::rules::ruleset::RuleSet::empty_for_test())
-    );
+    assert!(register_terrain_object(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &sim.session,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.resolved_terrain.as_ref(),
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        terrain_id,
+        crate::rules::ruleset::RuleSet::empty_for_test()
+    ));
 
     sim.commit_noncombat_aoe_receivers(
         &rules,
@@ -772,7 +1029,14 @@ fn gsi_05_02_lethal_terrain_unregisters_and_inactive_slot_cannot_roundtrip() {
         .expect("inactive terrain remains outside Logic");
     assert!(restored.live_object_order_snapshot().is_empty());
 
-    restored.set_logic_order_for_test(vec![terrain_id]);
+    set_logic_order_for_test(
+        &mut restored.substrate,
+        &mut restored.terrain_objects,
+        &mut restored.projectiles,
+        &mut restored.waves,
+        restored.smudge_grid.as_ref(),
+        vec![terrain_id],
+    );
     assert_eq!(
         restored.restore_after_snapshot_load(),
         Err(SnapshotRestoreError::InactiveLogicIdentity {
@@ -809,9 +1073,20 @@ fn gsi_05_03_terminal_non_entities_remain_resolvable_until_common_drain() {
     sim.terrain_objects
         .cell_index_mut_for_test()
         .insert((5, 6), terrain_id);
-    assert!(
-        sim.register_terrain_object(terrain_id, crate::rules::ruleset::RuleSet::empty_for_test())
-    );
+    assert!(register_terrain_object(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &sim.session,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.resolved_terrain.as_ref(),
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        terrain_id,
+        crate::rules::ruleset::RuleSet::empty_for_test()
+    ));
     sim.commit_noncombat_aoe_receivers(
         &rules,
         None,
@@ -831,7 +1106,20 @@ fn gsi_05_03_terminal_non_entities_remain_resolvable_until_common_drain() {
     );
 
     let projectile_id = sim.substrate.allocate_stable_id();
-    sim.admit_projectile(projectile_id, gsi_05_02_projectile(0, Some(0)));
+    admit_projectile(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_outputs,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        sim.smudge_grid.as_ref(),
+        sim.session.binary_frame(),
+        projectile_id,
+        gsi_05_02_projectile(0, Some(0)),
+    );
     assert!(sim.object_ai_visit_one(projectile_id, None, &mut ObjectAiCtx::default()));
 
     let wave_id = sim.substrate.allocate_stable_id();
@@ -841,7 +1129,16 @@ fn gsi_05_03_terminal_non_entities_remain_resolvable_until_common_drain() {
         ProjectileCoord::new(256, 0, 0),
     );
     terminal_wave.set_lifetime_for_test(0);
-    sim.admit_wave(wave_id, terminal_wave);
+    admit_wave(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.smudge_grid.as_ref(),
+        wave_id,
+        terminal_wave,
+    );
     assert!(sim.object_ai_visit_one(wave_id, None, &mut ObjectAiCtx::default()));
 
     assert_eq!(
@@ -906,7 +1203,17 @@ fn gsi_05_04_ground_source_and_target_retarget_before_removal_without_expiry() {
         2 * crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS,
     );
     let projectile_id = sim.substrate.allocate_stable_id();
-    sim.admit_projectile(
+    admit_projectile(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_outputs,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        sim.smudge_grid.as_ref(),
+        sim.session.binary_frame(),
         projectile_id,
         gsi_05_04_guided_projectile(
             target_id,
@@ -1038,7 +1345,20 @@ fn gsi_04_01_cell_target_uses_live_structural_bit() {
     spawn.origin = center;
     spawn.guidance = None;
     spawn.tracks_target = false;
-    sim.admit_projectile(projectile_id, spawn);
+    admit_projectile(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_outputs,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        sim.smudge_grid.as_ref(),
+        sim.session.binary_frame(),
+        projectile_id,
+        spawn,
+    );
 
     sim.uninit(target_id);
     assert_eq!(
@@ -1333,7 +1653,7 @@ fn assert_unallocated_expiry_retains_live_dummy_identity(through_receiver: bool)
             .unwrap()
             .in_logic_vector()
     );
-    let dummy = sim.effective_shared_cell_dummy();
+    let dummy = effective_shared_cell_dummy(sim.resolved_terrain.as_ref(), &sim.shared_cell_dummy);
     assert_eq!(dummy.snapshot().coord, (8, 8));
 
     // Any later packed miss writes the same object. BulletClass::AI @
@@ -1457,7 +1777,20 @@ fn gsi_05_04_high_flying_source_and_target_become_explicit_null() {
     spawn.native_unique_id = control["prepared"]["unique_id"].as_i64().unwrap() as i32;
     sim.session
         .set_binary_frame_for_test(control["prepared"]["binary_frame"].as_u64().unwrap() as u32);
-    sim.admit_projectile(projectile_id, spawn);
+    admit_projectile(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_outputs,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        sim.smudge_grid.as_ref(),
+        sim.session.binary_frame(),
+        projectile_id,
+        spawn,
+    );
     sim.lifecycle_test_events.clear();
 
     sim.uninit(target_id);
@@ -1575,7 +1908,17 @@ fn gsi_05_04_projectile_listener_keeps_mixed_object_construction_order() {
 
     let projectile_id = sim.substrate.allocate_stable_id();
     let target_id = 5;
-    sim.admit_projectile(
+    admit_projectile(
+        &mut sim.substrate,
+        &mut sim.terrain_objects,
+        &mut sim.lifecycle_outputs,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.resolved_terrain.as_ref(),
+        &sim.shared_cell_dummy,
+        sim.smudge_grid.as_ref(),
+        sim.session.binary_frame(),
         projectile_id,
         gsi_05_04_guided_projectile(
             target_id,

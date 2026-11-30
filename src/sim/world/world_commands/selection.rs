@@ -3,7 +3,18 @@
 
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::vision::FogState;
+use crate::sim::world::selection_voice::selection_voice_request;
+use crate::sim::world::world_orders::control_projection;
+use crate::sim::world::world_orders::local_techno_controllable;
+use crate::sim::world::world_orders::local_techno_controllable_with;
+use crate::sim::world::world_orders::techno_player_controllable;
 use crate::sim::world::{SimSoundEvent, Simulation};
 use std::collections::BTreeSet;
 
@@ -19,25 +30,84 @@ impl Simulation {
     /// (Sell_Back `0x00447110` queues Selling unless already Selling), and a
     /// repack's MCV then drives to the new cell.
     pub fn takes_rally_point(&self, stable_id: u64, owner: &str, rules: &RuleSet) -> bool {
-        self.substrate
-            .entities
-            .get(stable_id)
-            .is_some_and(|entity| {
-                entity.category() == crate::map::entities::EntityCategory::Structure
-                    && owner.eq_ignore_ascii_case(self.interner.resolve(entity.owner()))
-            })
-            && self.techno_player_controllable(stable_id, rules)
+        takes_rally_point(
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.houses,
+            stable_id,
+            owner,
+            rules,
+        )
     }
+}
 
+/// Building44377E admits HasRallyPoint OR UndeploysInto; the latter
+/// archives the move goal before SELL. The click's admission is the
+/// owner's and vt+0xA0's ([`Self::techno_player_controllable`]):
+/// What_Action_OnCell asks it at `0x00447617`. The cell click still
+/// applies the Construction Yard gates (`0x0044374F..0x00443778`) when
+/// HasRallyPoint made vt+0xA0 return true.
+/// Neither reads build-up or sale, so a yard building up or repacking
+/// still takes the click: SELL during build-up starts the repack
+/// (Sell_Back `0x00447110` queues Selling unless already Selling), and a
+/// repack's MCV then drives to the new cell.
+pub fn takes_rally_point(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    stable_id: u64,
+    owner: &str,
+    rules: &RuleSet,
+) -> bool {
+    entities.get(stable_id).is_some_and(|entity| {
+        entity.category() == crate::map::entities::EntityCategory::Structure
+            && owner.eq_ignore_ascii_case(interner.resolve(entity.owner()))
+    }) && techno_player_controllable(entities, interner, session, houses, stable_id, rules)
+}
+
+impl Simulation {
     pub fn local_takes_rally_point(
         &self,
         stable_id: u64,
         viewer: InternedId,
         rules: &RuleSet,
     ) -> bool {
-        self.local_takes_rally_point_with(&self.control_projection(), stable_id, viewer, rules)
+        local_takes_rally_point(
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.houses,
+            stable_id,
+            viewer,
+            rules,
+        )
     }
+}
 
+pub fn local_takes_rally_point(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    stable_id: u64,
+    viewer: InternedId,
+    rules: &RuleSet,
+) -> bool {
+    local_takes_rally_point_with(
+        entities,
+        interner,
+        session,
+        houses,
+        &control_projection(session, houses),
+        stable_id,
+        viewer,
+        rules,
+    )
+}
+
+impl Simulation {
     pub fn local_takes_rally_point_with(
         &self,
         control: &super::super::ControlProjection<'_>,
@@ -45,18 +115,49 @@ impl Simulation {
         viewer: InternedId,
         rules: &RuleSet,
     ) -> bool {
-        if !self.session.has_custom_control_grants() {
-            return self.takes_rally_point(stable_id, self.interner.resolve(viewer), rules);
-        }
-        self.substrate
-            .entities
-            .get(stable_id)
-            .is_some_and(|entity| {
-                entity.category() == EntityCategory::Structure
-                    && self.local_techno_controllable_with(control, stable_id, rules)
-            })
+        local_takes_rally_point_with(
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.houses,
+            control,
+            stable_id,
+            viewer,
+            rules,
+        )
     }
+}
 
+pub fn local_takes_rally_point_with(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    control: &super::super::ControlProjection<'_>,
+    stable_id: u64,
+    viewer: InternedId,
+    rules: &RuleSet,
+) -> bool {
+    if !session.has_custom_control_grants() {
+        return takes_rally_point(
+            entities,
+            interner,
+            session,
+            houses,
+            stable_id,
+            interner.resolve(viewer),
+            rules,
+        );
+    }
+    entities.get(stable_id).is_some_and(|entity| {
+        entity.category() == EntityCategory::Structure
+            && local_techno_controllable_with(
+                entities, interner, session, houses, control, stable_id, rules,
+            )
+    })
+}
+
+impl Simulation {
     /// Replace the current selection with exactly the given stable entity IDs.
     ///
     /// Mirrors gamemd's mutation flow: omitted old members are deselected,
@@ -115,44 +216,96 @@ impl Simulation {
     /// [`crate::sim::game_entity::GameEntity::disguise_hides_house_from`]; it
     /// does not treat current fog as selectability.
     pub fn object_is_selectable(&self, stable_id: u64, rules: &RuleSet) -> bool {
-        let Some(entity) = self.substrate.entities.get(stable_id) else {
-            return false;
-        };
-        if entity.category() != crate::map::entities::EntityCategory::Structure
-            && entity.lift.swap_active()
-        {
-            return false;
-        }
-        if self.session.current_house().is_some_and(|house| {
-            entity.disguise_hides_house_from(
-                house,
-                Some(&self.fog),
-                Some(&self.house_alliances),
-                &self.interner,
-            )
-        }) {
-            return false;
-        }
-        let Some(object) = self.interner.object_type(entity.type_ref(), rules) else {
-            return true;
-        };
-        object.selectable
+        object_is_selectable(
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.fog,
+            &self.house_alliances,
+            stable_id,
+            rules,
+        )
     }
+}
 
+/// Object5F6C30 (+138), with Foot4DFA50's +6AD guard for mobile objects.
+/// Its disguise arm (+C8 with a NULL +D0(1)) is
+/// [`crate::sim::game_entity::GameEntity::disguise_hides_house_from`]; it
+/// does not treat current fog as selectability.
+pub fn object_is_selectable(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    stable_id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(entity) = entities.get(stable_id) else {
+        return false;
+    };
+    if entity.category() != crate::map::entities::EntityCategory::Structure
+        && entity.lift.swap_active()
+    {
+        return false;
+    }
+    if session.current_house().is_some_and(|house| {
+        entity.disguise_hides_house_from(house, Some(fog), Some(alliances), interner)
+    }) {
+        return false;
+    }
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return true;
+    };
+    object.selectable
+}
+
+impl Simulation {
     /// Object5F4520's state/type admission, shared by provisional local input
     /// and committed selection. Membership and pending placement are caller
     /// state: input checks its newest ledger/placement, the sim its stored bit.
     /// Original does not read Alive or Health here; search/click callers do.
     pub fn can_select_object(&self, stable_id: u64, rules: &RuleSet) -> bool {
-        let Some(entity) = self.substrate.entities.get(stable_id) else {
-            return false;
-        };
-        !entity.lifecycle.in_limbo()
-            && self.object_is_selectable(stable_id, rules)
-            && !(entity.is_mission_only() && self.local_techno_controllable(stable_id, rules))
-            && !entity.is_warped_out()
+        can_select_object(
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.fog,
+            &self.house_alliances,
+            &self.houses,
+            stable_id,
+            rules,
+        )
     }
+}
 
+/// Object5F4520's state/type admission, shared by provisional local input
+/// and committed selection. Membership and pending placement are caller
+/// state: input checks its newest ledger/placement, the sim its stored bit.
+/// Original does not read Alive or Health here; search/click callers do.
+pub fn can_select_object(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    stable_id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(entity) = entities.get(stable_id) else {
+        return false;
+    };
+    !entity.lifecycle.in_limbo()
+        && object_is_selectable(
+            entities, interner, session, fog, alliances, stable_id, rules,
+        )
+        && !(entity.is_mission_only()
+            && local_techno_controllable(entities, interner, session, houses, stable_id, rules))
+        && !entity.is_warped_out()
+}
+
+impl Simulation {
     /// Commit an input-admitted Techno selection through Object5F4520, then
     /// its successful Techno6FBFD0..6FBFE4 Event33 callback (Steam gamemd).
     /// The app's input ledger applies TechnoClass::Select's gate
@@ -178,17 +331,35 @@ impl Simulation {
     /// ([`Self::techno_select`]) and each Select the app's input ledger
     /// resolves, planning partners included.
     pub fn techno_select_admits(&self, stable_id: u64) -> bool {
-        self.substrate
-            .entities
-            .get(stable_id)
-            .is_some_and(|entity| {
-                entity.seldom.discovery.discovered_by_current_house()
-                    || self
-                        .control_projection()
-                        .native_current_player(entity.owner())
-            })
+        techno_select_admits(
+            &self.substrate.entities,
+            &self.session,
+            &self.houses,
+            stable_id,
+        )
     }
+}
 
+/// `TechnoClass::Select @ 0x006FBFA0`'s gate (`0x006FBFA3..0x006FBFC3`):
+/// the current house has discovered the object (`+0x41B`) or its owner
+/// is the human player (`HouseClass::IsHumanPlayer @ 0x0050B6F0`). Its
+/// third arm, a zero main window handle (`0x00B73550`), never holds in a
+/// running game. Every Select of a Techno passes it: the game's own
+/// ([`Self::techno_select`]) and each Select the app's input ledger
+/// resolves, planning partners included.
+pub fn techno_select_admits(
+    entities: &EntityStore,
+    session: &ScenarioSession,
+    houses: &Houses,
+    stable_id: u64,
+) -> bool {
+    entities.get(stable_id).is_some_and(|entity| {
+        entity.seldom.discovery.discovered_by_current_house()
+            || control_projection(session, houses).native_current_player(entity.owner())
+    })
+}
+
+impl Simulation {
     /// `ObjectClass::Select @ 0x005F4520` into a non-empty selection whose
     /// first object (current-objects `[0]`) is `first`
     /// (`0x005F45AF..0x005F45F8`): Unselect_All (`0x0048DC90`) runs unless
@@ -197,25 +368,53 @@ impl Simulation {
     /// decide with this: the input ledger, which knows `[0]`, and
     /// [`Self::object_select`].
     pub fn select_unselects_all(&self, first: u64, new: u64) -> bool {
-        let control = self.control_projection();
-        let joins_selection = |id: u64| {
-            self.substrate
-                .entities
-                .get(id)
-                .is_some_and(|entity| control.can_order(entity.owner()))
-        };
-        !joins_selection(first) || !joins_selection(new)
+        select_unselects_all(
+            &self.substrate.entities,
+            &self.session,
+            &self.houses,
+            first,
+            new,
+        )
     }
+}
 
-    /// ObjectClass::Deselect @ 0x005F44A0: an unselected object does
-    /// nothing; otherwise remove it from selection, then release Follow
-    /// (0x005F4503..0x005F4513). The app owns the retained input ledger.
-    pub(crate) fn object_deselect(&mut self, stable_id: u64) {
-        if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
-            deselect_entity(entity, &mut self.lifecycle_outputs);
-        }
+/// `ObjectClass::Select @ 0x005F4520` into a non-empty selection whose
+/// first object (current-objects `[0]`) is `first`
+/// (`0x005F45AF..0x005F45F8`): Unselect_All (`0x0048DC90`) runs unless
+/// both owners are the human player (`0x0050B6F0`), so a selection holds
+/// either the player's objects or one other object. Both Select owners
+/// decide with this: the input ledger, which knows `[0]`, and
+/// [`Self::object_select`].
+pub fn select_unselects_all(
+    entities: &EntityStore,
+    session: &ScenarioSession,
+    houses: &Houses,
+    first: u64,
+    new: u64,
+) -> bool {
+    let control = control_projection(session, houses);
+    let joins_selection = |id: u64| {
+        entities
+            .get(id)
+            .is_some_and(|entity| control.can_order(entity.owner()))
+    };
+    !joins_selection(first) || !joins_selection(new)
+}
+
+/// ObjectClass::Deselect @ 0x005F44A0: an unselected object does
+/// nothing; otherwise remove it from selection, then release Follow
+/// (0x005F4503..0x005F4513). The app owns the retained input ledger.
+pub(crate) fn object_deselect(
+    entities: &mut EntityStore,
+    lifecycle_outputs: &mut crate::sim::world::FrameChannel<crate::sim::world::LifecycleOutput>,
+    stable_id: u64,
+) {
+    if let Some(entity) = entities.get_mut(stable_id) {
+        deselect_entity(entity, &mut *lifecycle_outputs);
     }
+}
 
+impl Simulation {
     /// `ObjectClass::Select @ 0x005F4520` and the Selected tag event that
     /// `TechnoClass::Select` raises after it (`0x006FBFD0..0x006FBFE4`). A
     /// Select the game makes itself (`logic`) first runs Unselect_All
@@ -256,12 +455,20 @@ impl Simulation {
         logic: bool,
         context: super::super::UninitContext<'_>,
     ) -> bool {
-        if !self.can_select_object(stable_id, context.rules())
-            || self
-                .substrate
-                .entities
-                .get(stable_id)
-                .is_some_and(|e| e.seldom.selection.is_selected())
+        if !can_select_object(
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.fog,
+            &self.house_alliances,
+            &self.houses,
+            stable_id,
+            context.rules(),
+        ) || self
+            .substrate
+            .entities
+            .get(stable_id)
+            .is_some_and(|e| e.seldom.selection.is_selected())
         {
             return false;
         }
@@ -272,7 +479,15 @@ impl Simulation {
                 .values()
                 .find(|entity| entity.seldom.selection.is_selected())
                 .map(|entity| entity.stable_id());
-            if first.is_some_and(|first| self.select_unselects_all(first, stable_id)) {
+            if first.is_some_and(|first| {
+                select_unselects_all(
+                    &self.substrate.entities,
+                    &self.session,
+                    &self.houses,
+                    first,
+                    stable_id,
+                )
+            }) {
                 // Deselect writes only the visited object and the output
                 // channel, so the store is walked in place, in id order.
                 let outputs = &mut self.lifecycle_outputs;
@@ -315,13 +530,22 @@ impl Simulation {
         stable_id: u64,
         mut context: super::super::UninitContext<'_>,
     ) -> bool {
-        if !self.techno_select_admits(stable_id)
-            || !self.object_select(stable_id, true, context.reborrow())
+        if !techno_select_admits(
+            &self.substrate.entities,
+            &self.session,
+            &self.houses,
+            stable_id,
+        ) || !self.object_select(stable_id, true, context.reborrow())
         {
             return false;
         }
         let rules = context.rules();
-        if let Some(sound_id) = self.selection_voice_request(
+        if let Some(sound_id) = selection_voice_request(
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &mut self.main_rng,
+            &self.houses,
             rules,
             stable_id,
             context.effects().selection_voice_enabled(),

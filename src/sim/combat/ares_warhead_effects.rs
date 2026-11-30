@@ -25,6 +25,7 @@ use crate::rules::{
 };
 use crate::sim::combat::world_receiver::{ReceiverRun, commit_entities};
 use crate::sim::combat::{DeathEffects, EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
+use crate::sim::game_entity::ares_cell_spread_items;
 use crate::sim::intern::InternedId;
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::superweapon::invulnerability::{
@@ -65,7 +66,17 @@ impl Simulation {
             return;
         }
         let warhead_ref = self.interner.intern(&warhead.id);
-        for target in self.ares_cell_spread_items(coordinate, warhead.cell_spread_f64, rules) {
+        for target in ares_cell_spread_items(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            self.resolved_terrain.as_ref(),
+            coordinate,
+            warhead.cell_spread_f64,
+            rules,
+        ) {
             let Some(victim) = self.substrate.entities.get(target) else {
                 continue;
             };

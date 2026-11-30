@@ -3,6 +3,9 @@
 //! area-guard leash.
 
 use super::*;
+use crate::sim::mission::mega_mission::mega_mission;
+use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 
 fn teleport_command_test_rules() -> RuleSet {
     let ini: IniFile = IniFile::from_str(
@@ -76,7 +79,17 @@ fn attack_move_fight(rules: &RuleSet) -> Simulation {
     // The Unit setter's Move_To needs map cells, and the threat scan's ring
     // walk skips cells outside the Map Size diamond: the fight is inside it.
     install_rectangular_test_map(&mut sim, 32, 32);
-    sim.install_resolved_terrain_for_new_map(gsi_04_10_clear_terrain(64, 64));
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        gsi_04_10_clear_terrain(64, 64),
+    );
     sim.spawn_from_map(
         &[
             MapEntity {
@@ -126,7 +139,18 @@ fn attack_move_fight(rules: &RuleSet) -> Simulation {
         ],
         Some(rules),
     );
-    assert!(sim.rebuild_dynamic_navigation(rules));
+    assert!(rebuild_dynamic_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        sim.resolved_terrain.as_ref(),
+        sim.bridge_state.as_ref(),
+        sim.overlay_grid.as_ref(),
+        rules
+    ));
     // This spawn leaves IsInPlayfield (`+0x3D5`) clear; the scan reads it.
     for id in [1, 2] {
         sim.substrate
@@ -363,7 +387,17 @@ fn test_infantry_attack_move_kills_on_the_way_and_walks_on() {
     let rules = walking_combat_test_rules();
     let mut sim: Simulation = Simulation::new();
     install_rectangular_test_map(&mut sim, 32, 32);
-    sim.install_resolved_terrain_for_new_map(gsi_04_10_clear_terrain(64, 64));
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.resolved_terrain,
+        &mut sim.shared_cell_dummy,
+        &mut sim.real_cell_bridge_flags_0x1180,
+        &mut sim.dynamic_terrain_cells,
+        &mut sim.ice_cracks,
+        gsi_04_10_clear_terrain(64, 64),
+    );
     let infantry = |owner: &str, cell_x: u16| MapEntity {
         owner: owner.to_string(),
         cell_x,
@@ -384,7 +418,18 @@ fn test_infantry_attack_move_kills_on_the_way_and_walks_on() {
                 name, side_index, None, is_human, 0, 10,
             ));
     }
-    assert!(sim.rebuild_dynamic_navigation(&rules));
+    assert!(rebuild_dynamic_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        &mut sim.structure_navigation_cells,
+        sim.resolved_terrain.as_ref(),
+        sim.bridge_state.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &rules
+    ));
     // This spawn leaves IsInPlayfield (`+0x3D5`) clear; the scan reads it.
     for id in [1, 2] {
         sim.substrate
@@ -412,7 +457,7 @@ fn test_infantry_attack_move_kills_on_the_way_and_walks_on() {
         },
     );
     let _ = sim.advance_tick(&[cmd], Some(&rules), Some(&grid), None, 100);
-    assert!(sim.mega_mission(1).is_attack_move());
+    assert!(mega_mission(&sim.substrate.entities, 1).is_attack_move());
 
     let mut acquired = false;
     let mut arrived = false;

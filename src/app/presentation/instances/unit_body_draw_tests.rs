@@ -1289,7 +1289,7 @@ fn disguise_viewer_sees_through_per_disguise_blinking_visibility() {
         let id = sim.spawn_object("E1", owner, 5, 5, 0, rules).unwrap();
         let entity = sim.entities().get(id).unwrap();
         super::super::helpers::observer_draw_context(
-            &sim,
+            sim.client_world(),
             entity,
             Some("Americans"),
             Some(americans),

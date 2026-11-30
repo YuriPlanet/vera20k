@@ -10,6 +10,7 @@ use crate::sim::combat::EntityDamageEvent;
 use crate::sim::combat::world_receiver::{ReceiverRun, commit_entities};
 use crate::sim::house_state::HouseState;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::util::fixed_math::SimFixed;
 
 /// The fixture's burst word (7) after a NULL target: Assign_Target resets it
@@ -36,7 +37,17 @@ impl WallScene {
         let mut sim = Simulation::new();
         let mut terrain = test_flat_ground_grid(32);
         terrain.set_land_speed_rules_for_test(&rules.terrain_rules);
-        sim.install_resolved_terrain_for_new_map(terrain);
+        install_resolved_terrain_for_new_map(
+            &mut sim.terrain_objects,
+            &mut sim.houses,
+            &mut sim.movement_pass_cache,
+            &mut sim.resolved_terrain,
+            &mut sim.shared_cell_dummy,
+            &mut sim.real_cell_bridge_flags_0x1180,
+            &mut sim.dynamic_terrain_cells,
+            &mut sim.ice_cracks,
+            terrain,
+        );
         crate::sim::arena_fixture::supply_native_map(&mut sim);
         *sim.overlay_grid = Some(OverlayGrid::new(32, 32));
         for (name, side) in [("Americans", 0), ("Russians", 1)] {
@@ -192,17 +203,20 @@ fn a_player_attack_order_cannot_keep_a_pillbox_target_behind_a_wall() {
     };
     scene.wall("Russians", (12, 20));
     scene.old_target();
-    assert!((scene.sim.apply_command_with_overlays(
-        crate::sim::command::CommandSender::Player(None),
-        "Americans",
-        &Command::Attack {
-            attacker_id: scene.building,
-            target_id: scene.target,
-        },
-        &scene.rules,
-        Some(&scene.registry),
-        &mut crate::sim::world::FrameEffects::default()
-    )).is_ok());
+    assert!(
+        (scene.sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Americans",
+            &Command::Attack {
+                attacker_id: scene.building,
+                target_id: scene.target,
+            },
+            &scene.rules,
+            Some(&scene.registry),
+            &mut crate::sim::world::FrameEffects::default()
+        ))
+        .is_ok()
+    );
     assert_eq!(scene.target(), None);
     let entity = scene.sim.substrate.entities.get(scene.building).unwrap();
     assert_eq!(

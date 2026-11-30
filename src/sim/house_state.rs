@@ -713,6 +713,12 @@ pub struct HouseState {
     /// sweep; cancellation is an event, never a synchronous refund here.
     #[serde(default)]
     tech_recheck: bool,
+    /// The house's Wasm module `BuildTimeMultiplier` (RFC 0001 appendix
+    /// 7.2), composed by the modifier owner (`sim::ext_modules::modifiers`),
+    /// which rebuilds it after a load; raw `fixed` (Q16.16), `None` without
+    /// a modifier.
+    #[serde(skip)]
+    module_build_time: Option<i64>,
     /// Tech Hospital self-heal capacity — `HouseClass+0x164`.
     ///
     /// `BuildingClass::OnConstructionComplete` adds the built type's
@@ -2290,6 +2296,18 @@ impl HouseState {
         self.lost_building
     }
 
+    /// The module `BuildTimeMultiplier` a build's time is scaled by, raw
+    /// `fixed` (Q16.16): 1.0 without one.
+    pub(crate) fn module_build_time_factor(&self) -> i64 {
+        self.module_build_time.unwrap_or(1 << 16)
+    }
+
+    /// Sets the composed module `BuildTimeMultiplier`: only the modifier
+    /// owner writes it.
+    pub(crate) fn set_module_build_time(&mut self, factor: Option<i64>) {
+        self.module_build_time = factor;
+    }
+
     /// Shared House+1FC writer. Constructor4F5746 requests the first tail;
     /// House4F927C/4F92ED consumes it before strips, hold/revoke50AF10 and
     /// grant50B1D0. Lifecycle/discovery and changed Super status reuse it.
@@ -3049,6 +3067,7 @@ impl HouseState {
             initial_sight_refresh_pending: true,
             tracking: Default::default(),
             tech_recheck: true,
+            module_build_time: None,
             self_heal_infantry: 0,
             self_heal_units: 0,
             base_center: None,

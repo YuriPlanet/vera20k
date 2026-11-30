@@ -4,6 +4,8 @@
 
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::world::foot_can_enter;
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::{EngineerBuildingAction, FrameEffects, Simulation};
 
 const RULES: &str = "[InfantryTypes]\n0=ENGI\n\
@@ -27,7 +29,7 @@ fn arena() -> (Simulation, RuleSet) {
     )
     .unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x441F12);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     (sim, rules)
 }
@@ -85,7 +87,6 @@ fn arrive(sim: &mut Simulation, rules: &RuleSet, building: u64, selected: bool) 
         },
         rules,
         None,
-        &mut FrameEffects::default(),
     );
     let result = sim
         .infantry_per_cell_building_entry(engineer, rules, None, &mut FrameEffects::default())
@@ -328,7 +329,23 @@ fn an_is_passable_building_does_not_block_entry() {
     let entry = |sim: &Simulation, cell: (i16, i16)| {
         let terrain = sim.resolved_terrain.as_ref().unwrap();
         let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-        sim.foot_can_enter(
+        foot_can_enter(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.team_script_vm,
+            &sim.houses,
+            sim.resolved_terrain.as_ref(),
+            sim.overlay_grid.as_ref(),
+            &sim.ares_firestorm,
             engineer,
             cells.lookup(cell),
             crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,

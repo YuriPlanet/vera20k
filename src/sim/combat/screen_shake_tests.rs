@@ -8,6 +8,7 @@ use crate::sim::projectile::{
     ProjectileTarget,
 };
 use crate::sim::world::Simulation;
+use crate::sim::world::intern_rule_type_ids;
 
 fn layered_rules() -> RuleSet {
     let mut layers = RulesLayerStack::new(IniFile::from_str(
@@ -70,7 +71,7 @@ fn warhead_shake_rules_drive_ordered_conditional_main_rng_detonation_updates() {
     );
 
     let mut world = Simulation::with_seed(0x5A_AA_1E);
-    world.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut world.interner, &rules);
     world.resolve_type_handles(&rules);
     let mut expected_rng = world.main_rng.clone();
     let expected_x = expected_rng.next_range_i32_inclusive(1, 10);

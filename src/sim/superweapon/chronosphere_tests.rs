@@ -17,11 +17,14 @@ use crate::map::resolved_terrain::test_grid;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::SuperWeaponKind;
+use crate::sim::combat::destruction_effects::unit_sinks_on_death;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::superweapon::cell_receiver_tests::test_terrain_cell;
+use crate::sim::superweapon::chronosphere::super_placement_anims;
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
 pub const SOURCE: (u16, u16) = (21, 21);
@@ -80,7 +83,7 @@ fn world_with_cells(
     cell: impl FnMut(u16, u16) -> crate::map::resolved_terrain::ResolvedTerrainCell,
 ) -> (RuleSet, Simulation, InternedId) {
     let mut sim = Simulation::with_seed(17);
-    sim.intern_rule_type_ids(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let americans = sim.interner.intern("Americans");
     let russians = sim.interner.intern("Russians");
@@ -356,7 +359,7 @@ fn retail_chrono_warp_moves_the_source_block() {
     click(&mut sim, &rules, americans, "ChronoSphereSpecial", SOURCE);
     let instance = &sim.super_weapons[&americans][&sphere];
     assert_eq!(instance.chrono_cell(), SOURCE);
-    let placement: Vec<_> = sim.super_placement_anims();
+    let placement: Vec<_> = super_placement_anims(&sim.substrate.anims, &sim.super_weapons);
     assert_eq!(placement.len(), 1);
     let anim = sim.substrate.anims.get(placement[0].1).unwrap();
     assert_eq!(sim.interner.resolve(anim.type_id()), "CHRONOAR");
@@ -366,7 +369,7 @@ fn retail_chrono_warp_moves_the_source_block() {
     let lift = if rules.ares() { 5 } else { 10 };
     assert_eq!(
         anim.world_coord().z,
-        super::deck_coords(&sim, SOURCE)[2] + lift
+        super::deck_coords(sim.resolved_terrain.as_ref(), SOURCE)[2] + lift
     );
     step(&mut sim, &rules);
     assert!(sim.super_weapons[&americans][&sphere].is_ready);
@@ -400,7 +403,7 @@ fn retail_chrono_warp_moves_the_source_block() {
     let instance = &sim.super_weapons[&americans][&sphere];
     assert!(!instance.is_ready);
     assert_eq!(instance.charge_duration, 6300);
-    assert!(sim.super_placement_anims().is_empty());
+    assert!(super_placement_anims(&sim.substrate.anims, &sim.super_weapons).is_empty());
 
     // Frozen while warped out; the landing; the end of the warp.
     let mut landed = false;
@@ -624,14 +627,17 @@ fn retail_chrono_warped_harrier_takes_off_at_its_next_order() {
         target_rx: TARGET.0 + 8,
         target_ry: TARGET.1,
     };
-    assert!((sim.apply_command_with_overlays(
-        crate::sim::command::CommandSender::Player(None),
-        "Americans",
-        &command,
-        &rules,
-        None,
-        &mut crate::sim::world::FrameEffects::default()
-    )).is_ok());
+    assert!(
+        (sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Americans",
+            &command,
+            &rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default()
+        ))
+        .is_ok()
+    );
     let mut flew = false;
     for _ in 0..30 {
         step(&mut sim, &rules);
@@ -679,14 +685,17 @@ fn retail_chrono_warp_carries_a_driving_chrono_miner() {
             target_rx: rx,
             target_ry: ry,
         };
-        assert!((sim.apply_command_with_overlays(
-            crate::sim::command::CommandSender::Player(None),
-            "Americans",
-            &command,
-            &rules,
-            None,
-            &mut crate::sim::world::FrameEffects::default()
-        )).is_ok());
+        assert!(
+            (sim.apply_command_with_overlays(
+                crate::sim::command::CommandSender::Player(None),
+                "Americans",
+                &command,
+                &rules,
+                None,
+                &mut crate::sim::world::FrameEffects::default()
+            ))
+            .is_ok()
+        );
     };
     order(&mut sim, (30, 20));
     step(&mut sim, &rules);
@@ -765,14 +774,17 @@ fn retail_chrono_warp_forces_a_sailing_ships_track_to_its_landing() {
         target_rx: 30,
         target_ry: 20,
     };
-    assert!((sim.apply_command_with_overlays(
-        crate::sim::command::CommandSender::Player(None),
-        "Americans",
-        &command,
-        &rules,
-        None,
-        &mut crate::sim::world::FrameEffects::default()
-    )).is_ok());
+    assert!(
+        (sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Americans",
+            &command,
+            &rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default()
+        ))
+        .is_ok()
+    );
     charge_chronosphere(&mut sim, americans);
     click(&mut sim, &rules, americans, "ChronoSphereSpecial", SOURCE);
     step(&mut sim, &rules);
@@ -802,7 +814,7 @@ fn retail_chrono_warp_forces_a_sailing_ships_track_to_its_landing() {
     assert_eq!(chain(&sim, ship), [Teleport, Ship]);
 
     let landing = (TARGET.0 + from.0 - SOURCE.0, TARGET.1 + from.1 - SOURCE.1);
-    let [x, y, z] = super::deck_coords(&sim, landing);
+    let [x, y, z] = super::deck_coords(sim.resolved_terrain.as_ref(), landing);
     let at_landing = Some(DriveCoord { x, y, z });
     let mut ended = false;
     for frame in 0..200 {
@@ -856,7 +868,13 @@ fn retail_warping_ship_dies_on_an_iron_curtained_landing_without_sinking() {
         .health
         .current();
     assert!(
-        sim.unit_sinks_on_death(&rules, ship),
+        unit_sinks_on_death(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.resolved_terrain.as_ref(),
+            &rules,
+            ship
+        ),
         "an ordinary destroyer on water sinks"
     );
 

@@ -3,6 +3,15 @@
 //! rules and network identity, and the saved-type layout.
 
 use super::*;
+use crate::sim::world::control_scope_for_source;
+use crate::sim::world::effective_shared_cell_dummy;
+use crate::sim::world::install_control_grants;
+use crate::sim::world::install_session_admission;
+use crate::sim::world::install_session_mode;
+use crate::sim::world::install_watcher;
+use crate::sim::world::intern_rule_type_ids;
+use crate::sim::world::retain_process_state_for_load;
+use crate::sim::world::rng_state;
 
 #[test]
 fn custom_snapshot_refuses_a_malformed_retained_rng_cursor() {
@@ -13,7 +22,7 @@ fn custom_snapshot_refuses_a_malformed_retained_rng_cursor() {
     let policy = mode
         .stock_rule_policy(None)
         .with_allows_manual_alliances(false);
-    sim.install_session_admission(mode, None, policy);
+    install_session_admission(&mut sim.session, &mut sim.mapgen_rng, mode, None, policy);
     let map = sim.session.map_name().to_owned();
     *sim.scenario_rng = serde_json::from_value(serde_json::json!({
         "disabled": 0, "index_a": 250, "index_b": 0, "state": vec![0u32; 250]
@@ -336,11 +345,17 @@ fn stock_offline_modes_and_custom_rules_survive_snapshot() {
     let mode = ScenarioGameMode::from_game_mode(5);
     let class = crate::skirmish_modes::MpModeClass::Battle;
     let mut stock = sim.clone();
-    stock.install_session_mode(mode);
+    install_session_mode(&mut stock.session, &mut stock.mapgen_rng, mode);
     stock
         .session
         .install_multiplayer_house_identity(class, vec![]);
-    sim.install_session_admission(mode, Some(class), custom);
+    install_session_admission(
+        &mut sim.session,
+        &mut sim.mapgen_rng,
+        mode,
+        Some(class),
+        custom,
+    );
     sim.session
         .install_multiplayer_house_identity(class, vec![]);
     assert_eq!(sim.session.rule_policy(), custom);
@@ -366,13 +381,19 @@ fn custom_rules_and_canonical_control_grants_survive_snapshot() {
                 owner, 0, None, human, 0, 1,
             ));
     }
-    sim.install_session_mode(ScenarioGameMode::Lan);
+    install_session_mode(&mut sim.session, &mut sim.mapgen_rng, ScenarioGameMode::Lan);
     let class = crate::skirmish_modes::MpModeClass::Battle;
     let policy = sim
         .session
         .rule_policy()
         .with_allow_win_tags(AllowWinTagsPolicy::RequireClear);
-    sim.install_session_admission(ScenarioGameMode::Lan, Some(class), policy);
+    install_session_admission(
+        &mut sim.session,
+        &mut sim.mapgen_rng,
+        ScenarioGameMode::Lan,
+        Some(class),
+        policy,
+    );
     let policy = sim.session.rule_policy();
     sim.session.install_network_timing(73);
     sim.session
@@ -392,7 +413,7 @@ fn custom_rules_and_canonical_control_grants_survive_snapshot() {
         ..units
     };
     let mut equivalent = sim.clone();
-    sim.install_control_grants(vec![units, full]).unwrap();
+    install_control_grants(&mut sim.session, &sim.houses, vec![units, full]).unwrap();
     equivalent
         .install_control_grants(vec![full, units, full])
         .unwrap();
@@ -401,11 +422,11 @@ fn custom_rules_and_canonical_control_grants_survive_snapshot() {
     assert_eq!(equivalent.state_hash(), granted);
     let target = sim.interner.get("Third").unwrap();
     assert_eq!(
-        sim.control_scope_for_source(0, target),
+        control_scope_for_source(&sim.session, &sim.houses, 0, target),
         ControlScope::FullControl
     );
     assert_eq!(
-        sim.control_scope_for_source(1, target),
+        control_scope_for_source(&sim.session, &sim.houses, 1, target),
         ControlScope::UnitsOnly
     );
     sim.session
@@ -429,9 +450,15 @@ fn custom_rules_and_canonical_control_grants_survive_snapshot() {
     let mut restored = GameSnapshot::load_validated(&bytes, 1, 2, sim.session.map_name())
         .unwrap()
         .sim;
-    restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Cold(
-        &crate::sim::rng::MainRng::new(79),
-    ));
+    retain_process_state_for_load(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.session,
+        &mut restored.main_rng,
+        &mut restored.mapgen_rng,
+        &mut restored.resolved_terrain,
+        &mut restored.shared_cell_dummy,
+        crate::sim::world::SnapshotProcessState::Cold(&crate::sim::rng::MainRng::new(79)),
+    );
     restored.restore_after_snapshot_load().unwrap();
     assert_eq!(restored.session.seed(), 29);
     assert_eq!(restored.session.rule_policy(), policy);
@@ -478,7 +505,7 @@ fn custom_player_file_resumes_live_navigation_and_fallback_cell() {
     let policy = mode
         .stock_rule_policy(None)
         .with_allow_win_tags(AllowWinTagsPolicy::RequireClear);
-    live.install_session_admission(mode, None, policy);
+    install_session_admission(&mut live.session, &mut live.mapgen_rng, mode, None, policy);
     live.session.install_network_timing(20);
     live.session
         .install_shared_house_sources(vec![0, 0], Some(0));
@@ -488,7 +515,7 @@ fn custom_player_file_resumes_live_navigation_and_fallback_cell() {
         level: ControlGrantLevel::FullControl,
     }])
     .unwrap();
-    live.intern_rule_type_ids(rules);
+    intern_rule_type_ids(&mut live.interner, rules);
     live.resolve_type_handles(rules);
     let template = flat_terrain(16, 16);
     live.install_resolved_terrain_for_new_map(flat_terrain(16, 16));
@@ -538,7 +565,8 @@ fn custom_player_file_resumes_live_navigation_and_fallback_cell() {
     live.substrate
         .base_reservations
         .reserve(Some(terrain), -1, -1, 0);
-    let dummy = live.effective_shared_cell_dummy();
+    let dummy =
+        effective_shared_cell_dummy(live.resolved_terrain.as_ref(), &live.shared_cell_dummy);
     dummy.stamp_coord(-2, 7);
     dummy.set_level_slope(-7, 11);
     dummy.write_native_anchor(Some(NativeCellIdentity::Dummy));
@@ -591,7 +619,11 @@ fn custom_player_file_resumes_live_navigation_and_fallback_cell() {
         )
         .unwrap();
     assert_eq!(
-        restored.effective_shared_cell_dummy().state_words(),
+        effective_shared_cell_dummy(
+            restored.resolved_terrain.as_ref(),
+            &restored.shared_cell_dummy
+        )
+        .state_words(),
         dummy.state_words()
     );
     assert_eq!(
@@ -676,7 +708,7 @@ fn network_local_view_identity_round_trips_outside_shared_hash() {
 
     sim.session
         .install_shared_house_sources(vec![0, 0], Some(1));
-    sim.install_watcher();
+    install_watcher(&mut sim.session);
     assert!(sim.observe());
     assert_eq!(sim.state_hash(), shared_hash);
 
@@ -704,12 +736,15 @@ fn current_house_is_saved_client_input_with_validated_reference() {
         owners.push(owner);
     }
     let shared_hash = sim.state_hash();
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     let mut saved_identities = Vec::new();
     for owner in owners.iter().copied() {
         sim.session.set_current_house_for_test(Some(owner));
         assert_eq!(sim.state_hash(), shared_hash);
-        assert_eq!(sim.rng_state(), rng);
+        assert_eq!(
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+            rng
+        );
         let bytes = GameSnapshot::save(&sim, 0, 0, "current-house", 0);
         let mut restored = GameSnapshot::load(&bytes).expect("current schema").sim;
         restored
@@ -720,7 +755,14 @@ fn current_house_is_saved_client_input_with_validated_reference() {
         saved_identities.push(restored.session.current_house());
         assert_eq!(restored.session.current_house(), Some(owner));
         assert_eq!(restored.state_hash(), shared_hash);
-        assert_eq!(restored.rng_state(), rng);
+        assert_eq!(
+            rng_state(
+                &restored.scenario_rng,
+                &restored.main_rng,
+                &restored.mapgen_rng
+            ),
+            rng
+        );
     }
     assert_ne!(saved_identities[0], saved_identities[1]);
 
@@ -748,12 +790,15 @@ fn scenario_side_snapshot_matches_original_signed_retention() {
         ));
     sim.session.install_current_house(Some(owner));
     let hash = sim.state_hash();
-    let rng = sim.rng_state();
+    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     for row in corpus["scenario_round_trips"].as_array().unwrap() {
         sim.session
             .install_scenario_side(row["input_side"].as_i64().unwrap() as i32);
         assert_eq!(sim.state_hash(), hash);
-        assert_eq!(sim.rng_state(), rng);
+        assert_eq!(
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+            rng
+        );
         let bytes = GameSnapshot::save(&sim, 0, 0, "scenario-side", 0);
         sim.session
             .install_scenario_side(row["overwritten_before_load"].as_i64().unwrap() as i32);
@@ -770,7 +815,14 @@ fn scenario_side_snapshot_matches_original_signed_retention() {
             hash,
             "client presentation input is not shared CRC state"
         );
-        assert_eq!(restored.rng_state(), rng);
+        assert_eq!(
+            rng_state(
+                &restored.scenario_rng,
+                &restored.main_rng,
+                &restored.mapgen_rng
+            ),
+            rng
+        );
     }
 }
 
@@ -797,7 +849,10 @@ fn validated_load_requires_exact_content_and_session_metadata() {
     sim.main_rng.next_u32();
     sim.mapgen_rng.next_u32();
     let process_default = crate::sim::rng::SimRng::new(0).logical_state();
-    assert_ne!(sim.rng_state().scenario, process_default);
+    assert_ne!(
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng).scenario,
+        process_default
+    );
 
     let bytes = GameSnapshot::save_validated(&sim, 0x11, 0x22, "Campaign foothold", 0x33);
     let restored =

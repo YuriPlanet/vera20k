@@ -60,7 +60,9 @@ impl SmudgeObject {
 
 /// Split borrows of the existing ID owners at one runtime constructor. The
 /// dispatch commits exactly one producer request, which can construct at most
-/// one Smudge, then Simulation immediately runs the common UnInit callbacks.
+/// one Smudge. Simulation then runs the common UnInit callbacks at once
+/// (`commit_smudge_request_inline`), or, for an anim's Middle, after the
+/// anim's turn ([`crate::sim::anim_class::AnimFollowUp::RetireSmudge`]).
 pub(crate) struct SmudgeConstruction<'a> {
     stable_ids: &'a mut crate::sim::world::StableIdCursor,
     entities: &'a crate::sim::entity_store::EntityStore,

@@ -132,11 +132,23 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::anim_class::trigger_play_anim_at_cell;
 use crate::sim::combat::{RAD_NO_ATTACKER, TargetKind};
 use crate::sim::components::DriveCoord;
+use crate::sim::ext_modules::held::destroy_held_anim;
+use crate::sim::ext_modules::held::spawn_attached_anim;
+use crate::sim::ext_modules::motion::module_set_facing;
+use crate::sim::ext_modules::motion::start_module_push;
+use crate::sim::ext_modules::write_module_var;
 use crate::sim::intern::InternedId;
 use crate::sim::rng::SimRng;
+use crate::sim::trigger_runtime::stock_definition;
+use crate::sim::trigger_runtime::stock_team_type_name;
 use crate::sim::trigger_runtime::{StockActionCall, StockReference, StockReferenceKind};
+use crate::sim::world::chrono_warp_coord;
+use crate::sim::world::emit_trigger_sound;
+use crate::sim::world::entity_object_type;
+use crate::sim::world::mover_can_enter;
 use crate::sim::world::{FrameEffects, PlacementEvidence, Simulation, UninitContext};
 
 /// Atomic action IDs (appendix 5.3 order from 1000; open question 5).
@@ -787,24 +799,39 @@ impl Run<'_, '_, '_, '_> {
             PUSH => {
                 let id = self.object(target)?;
                 let cell = self.map_cell(self.params.cell)?;
-                answer(
-                    self.sim
-                        .start_module_push(id, cell, self.params.value, self.params.value2),
-                )
+                answer(start_module_push(
+                    &mut self.sim.substrate.entities,
+                    &mut self.sim.ext_modules,
+                    id,
+                    cell,
+                    self.params.value,
+                    self.params.value2,
+                ))
             }
             SET_FACING => {
                 let id = self.object(target)?;
                 let Ok(facing) = u8::try_from(self.params.value) else {
                     return invalid(format!("SetFacing facing {}", self.params.value));
                 };
-                answer(self.sim.module_set_facing(id, facing))
+                answer(module_set_facing(
+                    &mut self.sim.substrate.entities,
+                    self.sim.session.binary_frame(),
+                    id,
+                    facing,
+                ))
             }
             FIRE_WEAPON => self.fire_weapon(target),
             ATTACH_ANIM => self.attach_anim(target),
             DETACH_ANIM => {
                 let id = self.object(target)?;
                 let anim_type = self.params.id;
-                if anim_type != -1 && self.ctx.rules.anim_type_runtime_key_by_index(anim_type).is_none() {
+                if anim_type != -1
+                    && self
+                        .ctx
+                        .rules
+                        .anim_type_runtime_key_by_index(anim_type)
+                        .is_none()
+                {
                     return invalid(format!("no animation {anim_type}"));
                 }
                 let taken = self
@@ -813,7 +840,33 @@ impl Run<'_, '_, '_, '_> {
                     .held
                     .take_anims_of(id, anim_type, self.ctx.source);
                 for anim in taken {
-                    self.sim.destroy_held_anim(anim, self.ctx.rules);
+                    destroy_held_anim(
+                        self.sim.object_placement_scope_depth(),
+                        &mut self.sim.substrate,
+                        &mut self.sim.interner,
+                        &self.sim.building_upgrade_art_names,
+                        &mut self.sim.terrain_objects,
+                        &self.sim.ore_growth_config,
+                        &mut self.sim.ore_growth_state,
+                        &self.sim.session,
+                        &mut self.sim.scenario_rng,
+                        &mut self.sim.native_unique_ids,
+                        &mut self.sim.fog,
+                        &mut self.sim.lifecycle_test_events,
+                        &mut self.sim.sound_events,
+                        &mut self.sim.projectiles,
+                        &mut self.sim.waves,
+                        &mut self.sim.expiry_listeners,
+                        &mut self.sim.resolved_terrain,
+                        &self.sim.shared_cell_dummy,
+                        &mut self.sim.overlay_grid,
+                        &mut self.sim.smudge_grid,
+                        &mut self.sim.dirty_cells,
+                        &self.sim.power_states,
+                        &mut self.sim.alpha_shapes,
+                        anim,
+                        self.ctx.rules,
+                    );
                 }
                 Ok(0)
             }
@@ -874,7 +927,7 @@ impl Run<'_, '_, '_, '_> {
     }
 
     /// RemoveModifiers: this origin's modifiers on the object in group
-    /// `arg2`, of property `id` unless it is −1. Houses take no modifiers.
+    /// `arg2`, of property `id` unless it is −1; a house's too (0.3.0).
     fn remove_modifiers(&mut self, target: i64) -> Act<i64> {
         let stat = match self.params.id {
             -1 => None,
@@ -890,18 +943,26 @@ impl Run<'_, '_, '_, '_> {
                 }
             }
         };
+        // A house's modifiers are keyed by its reference (`modifiers`).
         let id = match decode(target)? {
-            Target::House(_) => return status(Status::Unsupported),
+            Target::House(index) => {
+                if self.sim.houses.order().get(index).is_none() {
+                    return status(Status::Gone);
+                }
+                super::house_ref(index) as u64
+            }
             _ => self.object(target)?,
         };
         let sim = &mut *self.sim;
         let removed = sim.ext_modules.modifiers.remove_group(
             &mut sim.substrate.entities,
+            &mut sim.houses,
             id,
             self.ctx.source,
             self.params.arg2,
             stat,
         );
+        sim.refresh_rates_after_removal(self.ctx.rules, &removed);
         sim.raise_modifiers_expired(self.ctx.rules, self.ctx.frame_effects, &removed);
         Ok(0)
     }
@@ -923,7 +984,7 @@ impl Run<'_, '_, '_, '_> {
             .sim
             .entities()
             .get(id)
-            .and_then(|entity| self.sim.entity_object_type(entity, rules))
+            .and_then(|entity| entity_object_type(&self.sim.interner, entity, rules))
             .map(
                 |object| crate::rules::superweapon_type::TechnoTypeReference {
                     category: object.category,
@@ -1021,7 +1082,18 @@ impl Run<'_, '_, '_, '_> {
                 && !firer.lifecycle.in_limbo()
                 && sim.object_type(firer.type_ref(), rules).is_some_and(|obj| {
                     FireSubject {
-                        world: sim,
+                        occupancy: &sim.substrate.occupancy,
+                        entities: &sim.substrate.entities,
+                        voxel_anims: &sim.substrate.voxel_anims,
+                        interner: &sim.interner,
+                        terrain_objects: &sim.terrain_objects,
+                        session: &sim.session,
+                        alliances: &sim.house_alliances,
+                        active_wave_links: &sim.active_wave_links,
+                        houses: &sim.houses,
+                        terrain: sim.resolved_terrain.as_ref(),
+                        overlays: sim.overlay_grid.as_ref(),
+                        power_states: &sim.power_states,
                         rules,
                         fog: None,
                         firer,
@@ -1066,7 +1138,11 @@ impl Run<'_, '_, '_, '_> {
             return invalid(format!("no animation {index}"));
         }
         let frames = self.params.value2;
-        let target = self.sim.entities().get(id).filter(|entity| entity.lifecycle.object_alive());
+        let target = self
+            .sim
+            .entities()
+            .get(id)
+            .filter(|entity| entity.lifecycle.object_alive());
         let Some(target) = target else {
             return status(Status::Refused);
         };
@@ -1077,7 +1153,31 @@ impl Run<'_, '_, '_, '_> {
         let anim = if held && super::held::held_anim_hidden(target) {
             None
         } else {
-            let Some(anim) = self.sim.spawn_attached_anim(rules, id, index, held) else {
+            let Some(anim) = spawn_attached_anim(
+                self.sim.object_placement_scope_depth(),
+                &mut self.sim.substrate,
+                &mut self.sim.interner,
+                &mut self.sim.terrain_objects,
+                &self.sim.ore_growth_config,
+                &mut self.sim.ore_growth_state,
+                &self.sim.session,
+                &mut self.sim.scenario_rng,
+                &mut self.sim.native_unique_ids,
+                &mut self.sim.lifecycle_test_events,
+                &mut self.sim.sound_events,
+                &mut self.sim.projectiles,
+                &mut self.sim.waves,
+                &mut self.sim.resolved_terrain,
+                &self.sim.shared_cell_dummy,
+                &mut self.sim.overlay_grid,
+                &mut self.sim.smudge_grid,
+                &mut self.sim.dirty_cells,
+                &mut self.sim.alpha_shapes,
+                rules,
+                id,
+                index,
+                held,
+            ) else {
                 return status(Status::Refused);
             };
             Some(anim)
@@ -1117,7 +1217,22 @@ impl Run<'_, '_, '_, '_> {
             EntityCategory::Unit => BoardingArm::UnitTransport,
             _ => return status(Status::Refused),
         };
-        if carrier == passenger || !can_enter_transport(sim, rules, passenger, carrier) {
+        if carrier == passenger
+            || !can_enter_transport(
+                sim.playfield_bounds(),
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.house_alliances,
+                &sim.houses,
+                sim.resolved_terrain.as_ref(),
+                &sim.ares_tunnels,
+                rules,
+                passenger,
+                carrier,
+            )
+        {
             return status(Status::Refused);
         }
         if board_passenger(
@@ -1170,7 +1285,7 @@ impl Run<'_, '_, '_, '_> {
             .substrate
             .entities
             .get(id)
-            .and_then(|entity| sim.entity_object_type(entity, rules));
+            .and_then(|entity| entity_object_type(&sim.interner, entity, rules));
         let Some(object) = object.filter(|object| object.trainable) else {
             return status(Status::Refused);
         };
@@ -1199,10 +1314,32 @@ impl Run<'_, '_, '_, '_> {
             0 => None,
             house => Some(self.house(house)?),
         };
-        if self
-            .sim
-            .trigger_play_anim_at_cell(rules, index, cell, house, self.ctx.frame_effects)
-        {
+        if trigger_play_anim_at_cell(
+            self.sim.object_placement_scope_depth(),
+            &mut self.sim.substrate,
+            &mut self.sim.interner,
+            &mut self.sim.terrain_objects,
+            &self.sim.ore_growth_config,
+            &mut self.sim.ore_growth_state,
+            &self.sim.session,
+            &mut self.sim.scenario_rng,
+            &mut self.sim.native_unique_ids,
+            &mut self.sim.lifecycle_test_events,
+            &mut self.sim.sound_events,
+            &mut self.sim.projectiles,
+            &mut self.sim.waves,
+            &mut self.sim.houses,
+            &mut self.sim.resolved_terrain,
+            &self.sim.shared_cell_dummy,
+            &mut self.sim.overlay_grid,
+            &mut self.sim.smudge_grid,
+            &mut self.sim.dirty_cells,
+            &mut self.sim.alpha_shapes,
+            rules,
+            index,
+            cell,
+            house,
+        ) {
             Ok(0)
         } else {
             status(Status::Refused)
@@ -1271,7 +1408,23 @@ impl Run<'_, '_, '_, '_> {
             _ => return status(Status::Refused),
         };
         if fail {
-            let entry = self.sim.mover_can_enter(
+            let entry = mover_can_enter(
+                self.sim.playfield_bounds(),
+                self.sim.object_placement_scope_depth(),
+                &self.sim.substrate.occupancy,
+                &self.sim.substrate.raw_cell_occupation,
+                &self.sim.substrate.entities,
+                &self.sim.interner,
+                &self.sim.terrain_objects,
+                &self.sim.session,
+                &self.sim.debug_tools,
+                &self.sim.fog,
+                &self.sim.house_alliances,
+                &self.sim.team_script_vm,
+                &self.sim.houses,
+                self.sim.resolved_terrain.as_ref(),
+                self.sim.overlay_grid.as_ref(),
+                &self.sim.ares_firestorm,
                 id,
                 cell,
                 InfantryEntryArgs::REPAIR,
@@ -1282,18 +1435,24 @@ impl Run<'_, '_, '_, '_> {
                 return status(Status::Refused);
             }
         }
-        let warped = self
-            .sim
-            .chrono_warp_coord(cell, infantry, rules)
-            .and_then(|coord| {
-                self.sim.foot_chrono_warp_to(
-                    id,
-                    coord,
-                    rules,
-                    self.ctx.overlay_registry,
-                    self.ctx.frame_effects,
-                )
-            });
+        let warped = chrono_warp_coord(
+            &self.sim.substrate,
+            &self.sim.interner,
+            &mut self.sim.scenario_rng,
+            &self.sim.resolved_terrain,
+            cell,
+            infantry,
+            rules,
+        )
+        .and_then(|coord| {
+            self.sim.foot_chrono_warp_to(
+                id,
+                coord,
+                rules,
+                self.ctx.overlay_registry,
+                self.ctx.frame_effects,
+            )
+        });
         match warped {
             Ok(true) => {
                 self.sim.ext_modules.motions.end_push(id);
@@ -1322,7 +1481,17 @@ impl Run<'_, '_, '_, '_> {
             }
             Some(VarScope::Object) => target,
         };
-        match self.sim.write_module_var(scope, var, self.params.value)? {
+        match write_module_var(
+            &self.sim.substrate.entities,
+            &self.sim.session,
+            &mut self.sim.scenario_rng,
+            &self.sim.houses,
+            &mut self.sim.trigger_runtime,
+            &mut self.sim.ext_modules,
+            scope,
+            var,
+            self.params.value,
+        )? {
             Status::Ok => Ok(0),
             other => status(other),
         }
@@ -1568,8 +1737,11 @@ impl Run<'_, '_, '_, '_> {
                 let reference = crate::rules::sound_ini::SoundReference::Name(
                     self.ctx.text.to_ascii_uppercase(),
                 );
-                self.sim
-                    .emit_trigger_sound(&reference, crate::sim::world::TriggerSoundTarget::Eva);
+                emit_trigger_sound(
+                    &mut self.sim.sound_events,
+                    &reference,
+                    crate::sim::world::TriggerSoundTarget::Eva,
+                );
                 self.ctx.frame_effects.flush_sound(self.sim, self.ctx.rules);
                 return Ok(0);
             }
@@ -1582,7 +1754,7 @@ impl Run<'_, '_, '_, '_> {
                     Operands::Trigger => (StockReferenceKind::Trigger, StockReference::Trigger),
                     _ => (StockReferenceKind::Tag, StockReference::Tag),
                 };
-                match self.sim.stock_definition(kind, self.ctx.text) {
+                match stock_definition(&self.sim.trigger_runtime, kind, self.ctx.text) {
                     Some(index) => call.reference = Some(wrap(index)),
                     None => return status(Status::NotFound),
                 }
@@ -1590,9 +1762,9 @@ impl Run<'_, '_, '_, '_> {
             Operands::Team { waypoint } => {
                 // 105 TalkBubble: −1 names no team, which clears the bubble.
                 if !(kind == 105 && params.id == -1) {
-                    let team = usize::try_from(params.id)
-                        .ok()
-                        .filter(|&id| self.sim.stock_team_type_name(id).is_some());
+                    let team = usize::try_from(params.id).ok().filter(|&id| {
+                        stock_team_type_name(&self.sim.trigger_runtime, id).is_some()
+                    });
                     let Some(team) = team else {
                         return invalid(format!("no TeamType {}", params.id));
                     };

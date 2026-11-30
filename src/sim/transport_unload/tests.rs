@@ -11,6 +11,10 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::passenger::PassengerRole;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::passability::LandType;
+use crate::sim::world::effective_shared_cell_dummy;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::install_fixture_path_grid;
+use crate::sim::world::retain_process_state_for_load;
 use crate::sim::world::{ConcealOutcome, SimSoundEvent, Simulation};
 use crate::util::fixed_math::{SIM_ZERO, SimFixed};
 
@@ -130,7 +134,7 @@ impl Fixture {
         }));
         sim.install_resolved_terrain_for_new_map(flat_terrain(water));
         let grid = PathGrid::test_all_passable(MAP, MAP);
-        sim.install_fixture_path_grid(Some(&grid));
+        install_fixture_path_grid(&mut sim.path_grid, Some(&grid));
         // Hover's Find_Path and its zone precheck read the zone topology and
         // the Map Size.
         sim.set_playfield_size_height_for_test(Some(i32::from(MAP)));
@@ -509,13 +513,8 @@ fn vehicle_unload_republishes_threat_and_foot_coefficient_before_movement() {
     let arrival = crate::sim::movement::ground_pose::position_world_coord(
         &fx.sim.substrate.entities.get(transport).unwrap().position,
     );
-    fx.sim.foot_set_location_marked(
-        passenger,
-        arrival,
-        &fx.rules,
-        None,
-        &mut crate::sim::world::FrameEffects::default(),
-    );
+    fx.sim
+        .foot_set_location_marked(passenger, arrival, &fx.rules, None);
     let entity = fx.sim.substrate.entities.get_mut(passenger).unwrap();
     entity
         .navigation
@@ -993,7 +992,9 @@ fn hover_unload_failed_shore_search_assigns_the_retained_fallback_cell() {
             crate::sim::movement::nav_target_coordinate(
                 NavTargetRef::cell(0, 0),
                 Some(lcrf),
-                &fx.sim,
+                &fx.sim.substrate.entities,
+                &fx.sim.substrate.voxel_anims,
+                &fx.sim.terrain_objects,
                 Some(terrain),
                 Some((&fx.rules, &fx.sim.interner)),
             )
@@ -1100,8 +1101,15 @@ fn retail_hover_transport_fallback_assignment_survives_save_and_continues() {
         let mut restored = crate::sim::snapshot::GameSnapshot::load_validated(&bytes, 17, 23, "")
             .unwrap()
             .sim;
-        restored
-            .retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&fx.sim));
+        retain_process_state_for_load(
+            &mut restored.substrate.raw_cell_occupation,
+            &mut restored.session,
+            &mut restored.main_rng,
+            &mut restored.mapgen_rng,
+            &mut restored.resolved_terrain,
+            &mut restored.shared_cell_dummy,
+            crate::sim::world::SnapshotProcessState::Live(&fx.sim),
+        );
         *restored.resolved_terrain = (*fx.sim.resolved_terrain).clone();
         restored.restore_after_snapshot_load().unwrap();
         restored.rebuild_caches_after_load(
@@ -1112,12 +1120,17 @@ fn retail_hover_transport_fallback_assignment_survives_save_and_continues() {
         assert!(restored.rebuild_dynamic_navigation(&fx.rules));
         // Two continuation controls need independent mutable Dummy cells;
         // cloning terrain and retaining Live process state alone aliases it.
-        let control_dummy = fx.sim.effective_shared_cell_dummy();
+        let control_dummy = effective_shared_cell_dummy(
+            fx.sim.resolved_terrain.as_ref(),
+            &fx.sim.shared_cell_dummy,
+        );
         restored.bind_shared_cell_dummy(control_dummy.fork_query_identity());
         assert!(
-            !restored
-                .effective_shared_cell_dummy()
-                .same_identity(&control_dummy)
+            !effective_shared_cell_dummy(
+                restored.resolved_terrain.as_ref(),
+                &restored.shared_cell_dummy
+            )
+            .same_identity(&control_dummy)
         );
         *fx.sim.scenario_rng = crate::sim::rng::SimRng::new(0);
         // Player load clears planning tokens (6370B0 / 70BF79).
@@ -1139,7 +1152,9 @@ fn retail_hover_transport_fallback_assignment_survives_save_and_continues() {
                 crate::sim::movement::nav_target_coordinate(
                     NavTargetRef::cell(0, 0),
                     Some(carrier),
-                    sim,
+                    &sim.substrate.entities,
+                    &sim.substrate.voxel_anims,
+                    &sim.terrain_objects,
                     sim.resolved_terrain.as_ref(),
                     Some((&fx.rules, &sim.interner))
                 )
@@ -2559,7 +2574,15 @@ fn retail_bfrt_ejects_while_turning_and_resumes_after_save() {
     let mut restored = crate::sim::snapshot::GameSnapshot::load_validated(&bytes, 17, 23, "")
         .unwrap()
         .sim;
-    restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&fx.sim));
+    retain_process_state_for_load(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.session,
+        &mut restored.main_rng,
+        &mut restored.mapgen_rng,
+        &mut restored.resolved_terrain,
+        &mut restored.shared_cell_dummy,
+        crate::sim::world::SnapshotProcessState::Live(&fx.sim),
+    );
     *restored.resolved_terrain = (*fx.sim.resolved_terrain).clone();
     restored.restore_after_snapshot_load().unwrap();
     restored.rebuild_caches_after_load(

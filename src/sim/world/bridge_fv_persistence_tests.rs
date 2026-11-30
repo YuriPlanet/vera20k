@@ -7,6 +7,7 @@ use crate::sim::world::bridge_test_evidence::{
     assert_navigation_fields_equal, navigation_authority, rebuilt_graphs, restored_retail,
     retail_anytown_map_bytes, save_scene,
 };
+use crate::sim::world::sim_state_access::rng_state;
 use crate::sim::world::{Simulation, TickLane};
 use crate::util::save_codec;
 use serde_json::{Value, json};
@@ -251,7 +252,10 @@ fn retail_fv_pursuit_missiles_collapse_and_guard_survive_restore_with_map_streng
             "{} independent loads",
             saved.name
         );
-        assert_eq!(first.rng_state(), second.rng_state());
+        assert_eq!(
+            rng_state(&first.scenario_rng, &first.main_rng, &first.mapgen_rng),
+            rng_state(&second.scenario_rng, &second.main_rng, &second.mapgen_rng)
+        );
         assert!(
             rebuilt_graphs(&first) == rebuilt_graphs(&second),
             "{} rebuilt graphs",
@@ -279,7 +283,7 @@ fn retail_fv_pursuit_missiles_collapse_and_guard_survive_restore_with_map_streng
             );
             assert_eq!(
                 scene.sim().rng_state(),
-                second.rng_state(),
+                rng_state(&second.scenario_rng, &second.main_rng, &second.mapgen_rng),
                 "{} restored RNG{frame}",
                 saved.name
             );

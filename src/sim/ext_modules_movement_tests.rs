@@ -16,6 +16,8 @@ use super::ModuleSource;
 use super::motion::tests_support;
 use crate::headless_scenario::HeadlessScenario;
 use crate::sim::components::DriveCoord;
+use crate::sim::ext_modules::motion::module_set_facing;
+use crate::sim::ext_modules::motion::start_module_push;
 
 /// Handler keys: a `MoveStep` of 16 leptons east; one of a cell east; a
 /// held step (move, no displacement); no route (result 0, also what the
@@ -168,9 +170,7 @@ fn tank_scene() -> Option<(HeadlessScenario, u64, (u16, u16))> {
 }
 
 fn at(scene: &HeadlessScenario, id: u64) -> DriveCoord {
-    scene
-        .sim()
-        .foot_current_coordinate(id)
+    crate::sim::movement::foot_current_coordinate(scene.sim().entities(), id)
         .expect("the tank is placed")
 }
 
@@ -182,7 +182,11 @@ fn cell_of(coord: DriveCoord) -> (i32, i32) {
 fn order_move(scene: &mut HeadlessScenario, tank: u64, goal: (u16, u16), frames: usize) {
     use crate::sim::command::{Command, CommandEnvelope};
     let order = CommandEnvelope::new(
-        scene.sim().interner.get("Americans").expect("Americans house"),
+        scene
+            .sim()
+            .interner
+            .get("Americans")
+            .expect("Americans house"),
         scene.sim().session.tick() + 1,
         Command::Move {
             entity_id: tank,
@@ -264,7 +268,10 @@ fn a_move_frame_step_enters_the_next_cell() {
     let (cx, cy) = cell_of(after);
     let entity = scene.sim().entities().get(tank).expect("tank");
     assert_eq!(
-        (i32::from(entity.position.rx()), i32::from(entity.position.ry())),
+        (
+            i32::from(entity.position.rx()),
+            i32::from(entity.position.ry())
+        ),
         (cx, cy)
     );
     assert!(entity.lifecycle.cell_marked());
@@ -317,13 +324,21 @@ fn a_push_moves_the_tank_over_its_frames() {
     let hash = super::tests::ext_hash(&scene);
     let goal = (x as i16 + 3, y as i16);
     assert_eq!(
-        scene
-            .runtime
-            .simulation
-            .start_module_push(tank, goal, 32, 2),
+        start_module_push(
+            &mut scene.runtime.simulation.substrate.entities,
+            &mut scene.runtime.simulation.ext_modules,
+            tank,
+            goal,
+            32,
+            2
+        ),
         Status::Ok
     );
-    assert_ne!(super::tests::ext_hash(&scene), hash, "a running push is hashed");
+    assert_ne!(
+        super::tests::ext_hash(&scene),
+        hash,
+        "a running push is hashed"
+    );
     let loaded = super::tests::saved_and_loaded(&scene);
     assert_eq!(
         loaded.sim().ext_modules.motions,
@@ -355,7 +370,12 @@ fn set_facing_turns_the_tank() {
         return;
     };
     assert_eq!(
-        scene.runtime.simulation.module_set_facing(tank, 64),
+        module_set_facing(
+            &mut scene.runtime.simulation.substrate.entities,
+            scene.runtime.simulation.session.binary_frame(),
+            tank,
+            64
+        ),
         Status::Ok
     );
     let entity = scene.sim().entities().get(tank).expect("tank");
@@ -390,7 +410,12 @@ fn rot_modifier(scene: &mut HeadlessScenario, target: u64, factor: i64) -> u64 {
     };
     sim.ext_modules
         .modifiers
-        .insert(&mut sim.substrate.entities, handle, modifier)
+        .insert(
+            &mut sim.substrate.entities,
+            &mut sim.houses,
+            handle,
+            modifier,
+        )
         .expect("the modifier fits");
     handle
 }
@@ -429,7 +454,7 @@ fn a_rot_multiplier_scales_the_body_rate() {
     for handle in [half, quadruple] {
         sim.ext_modules
             .modifiers
-            .remove(&mut sim.substrate.entities, handle)
+            .remove(&mut sim.substrate.entities, &mut sim.houses, handle)
             .expect("the modifier is held");
     }
     assert_eq!(body_rate(&scene, tank), native);
@@ -468,7 +493,11 @@ fn an_approach_point_answer_replaces_the_approach_cell() {
     let answer = super::cell_ref(x + 2, y);
     install_answering(&mut scene, EVENT_APPROACH_POINT, NO_PATH, tank, answer);
     let order = CommandEnvelope::new(
-        scene.sim().interner.get("Americans").expect("Americans house"),
+        scene
+            .sim()
+            .interner
+            .get("Americans")
+            .expect("Americans house"),
         scene.sim().session.tick() + 1,
         Command::Attack {
             attacker_id: tank,

@@ -2555,14 +2555,22 @@ mod tests {
             sim.houses
                 .register(HouseState::new(owner, index, None, human, 0, 1));
         }
-        sim.install_session_mode(ScenarioGameMode::Lan);
+        crate::sim::world::install_session_mode(
+            &mut sim.session,
+            &mut sim.mapgen_rng,
+            ScenarioGameMode::Lan,
+        );
         sim.session
             .install_shared_house_sources(vec![0, 0], Some(0));
-        sim.install_control_grants(vec![ControlGrant {
-            source: 1,
-            house: 2,
-            level: ControlGrantLevel::FullControl,
-        }])
+        crate::sim::world::install_control_grants(
+            &mut sim.session,
+            &sim.houses,
+            vec![ControlGrant {
+                source: 1,
+                house: 2,
+                level: ControlGrantLevel::FullControl,
+            }],
+        )
         .unwrap();
         let target = sim.interner.get("AI").unwrap();
         (sim, target)
@@ -2572,14 +2580,21 @@ mod tests {
     fn switching_off_lockstep_clears_the_admitted_grants() {
         let (mut sim, target) = shared_source_grant_fixture();
         assert_eq!(
-            sim.control_scope_for_source(1, target),
+            crate::sim::world::control_scope_for_source(&sim.session, &sim.houses, 1, target),
             ControlScope::FullControl
         );
 
-        sim.install_session_mode(ScenarioGameMode::Skirmish);
+        crate::sim::world::install_session_mode(
+            &mut sim.session,
+            &mut sim.mapgen_rng,
+            ScenarioGameMode::Skirmish,
+        );
 
         assert!(!sim.session.has_custom_control_grants());
-        assert_eq!(sim.control_scope_for_source(1, target), ControlScope::None);
+        assert_eq!(
+            crate::sim::world::control_scope_for_source(&sim.session, &sim.houses, 1, target),
+            ControlScope::None
+        );
         sim.session
             .validate_restored_control_grants(&sim.houses)
             .unwrap();
@@ -2595,7 +2610,7 @@ mod tests {
         assert_eq!(sim.session.network_source_house(1), Some(0));
         assert_eq!(sim.session.local_shared_house_source(), Some(0));
         assert_eq!(
-            sim.control_scope_for_source(1, target),
+            crate::sim::world::control_scope_for_source(&sim.session, &sim.houses, 1, target),
             ControlScope::FullControl
         );
 
@@ -2613,9 +2628,16 @@ mod tests {
         let mut narrow = Simulation::new();
         for (index, (name, human)) in [("Player", true), ("Third", false)].into_iter().enumerate() {
             let id = narrow.intern(name);
-            narrow.register_house(HouseState::new(id, index as u8, None, human, 0, 1));
+            crate::sim::world::register_house(
+                &mut narrow.houses,
+                HouseState::new(id, index as u8, None, human, 0, 1),
+            );
         }
-        narrow.install_session_mode(ScenarioGameMode::Lan);
+        crate::sim::world::install_session_mode(
+            &mut narrow.session,
+            &mut narrow.mapgen_rng,
+            ScenarioGameMode::Lan,
+        );
         let added = narrow.intern("Additional");
         let mut wide = narrow.clone();
         let late_house = HouseState::new(added, 2, None, true, 0, 1);
@@ -2625,8 +2647,8 @@ mod tests {
             level: ControlGrantLevel::FullControl,
         };
         narrow.install_control_grants(vec![grant]).unwrap();
-        narrow.register_house(late_house.clone());
-        wide.register_house(late_house);
+        crate::sim::world::register_house(&mut narrow.houses, late_house.clone());
+        crate::sim::world::register_house(&mut wide.houses, late_house);
         wide.install_control_grants(vec![grant]).unwrap();
 
         assert_eq!(
@@ -2655,17 +2677,28 @@ mod tests {
             .enumerate()
         {
             let id = sim.intern(name);
-            sim.register_house(HouseState::new(id, index as u8, None, human, 0, 1));
+            crate::sim::world::register_house(
+                &mut sim.houses,
+                HouseState::new(id, index as u8, None, human, 0, 1),
+            );
         }
-        sim.install_session_mode(ScenarioGameMode::Lan);
-        sim.install_network_timing(10);
+        crate::sim::world::install_session_mode(
+            &mut sim.session,
+            &mut sim.mapgen_rng,
+            ScenarioGameMode::Lan,
+        );
+        crate::sim::world::install_network_timing(&mut sim.session, 10);
         sim.network_command_queues()
             .install_timing(0, std::num::NonZeroU8::MIN, [0, 1]);
-        sim.install_control_grants(vec![ControlGrant {
-            source: 0,
-            house: 2,
-            level: ControlGrantLevel::FullControl,
-        }])
+        crate::sim::world::install_control_grants(
+            &mut sim.session,
+            &sim.houses,
+            vec![ControlGrant {
+                source: 0,
+                house: 2,
+                level: ControlGrantLevel::FullControl,
+            }],
+        )
         .unwrap();
         let mut serialized = serde_json::to_value(&sim.session).unwrap();
         serialized["control_authority"]["delegated"]["source_count"] = 1.into();

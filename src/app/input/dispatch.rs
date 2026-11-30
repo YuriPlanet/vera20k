@@ -81,7 +81,8 @@ pub(crate) use dev_tools::{
 };
 use hotkey_dispatch::{centre_placement_on_factory, open_pause_menu, press_super_weapon};
 pub(crate) use hotkey_dispatch::{
-    dispatch_command_bar, handle_hotkey_pressed, handle_type_select_key_edge, run_window_command,
+    dispatch_command_bar, handle_hotkey_pressed, handle_type_select_key_edge,
+    place_ready_building_for_tab, run_window_command,
 };
 pub(crate) use selection::{
     CommittedSelection, KeyModifiers, is_alt_held, is_ctrl_held, is_shift_held,
@@ -487,6 +488,8 @@ pub(crate) fn tactical_mouse(
                     || crate::app::input::beacon::mode_active(&match_state.match_presentation)
                     // VERA ferry: the armed click names the drop spot.
                     || match_state.input.ferry.armed()
+                    // VERA guard zone: the armed click names the area to guard.
+                    || match_state.input.guard_zone.armed()
                 {
                     return; // suppress selection drag while a targeting / repair / sell / power / beacon mode is active
                 }
@@ -851,6 +854,11 @@ fn tactical_left_up(
     // VERA ferry: the armed click sets the selected transports' route, a
     // left-button tool in both control schemes like the ones around it.
     if crate::app::input::ferry::drop_click(match_state) {
+        return;
+    }
+    // VERA guard zone: the armed click assigns the selected units to guard
+    // the clicked area (ground area defense or air patrol & rearm).
+    if crate::app::input::guard_zone::zone_click(match_state) {
         return;
     }
     // Planning-node editing stays a left-button tool in both control schemes,
@@ -1386,8 +1394,8 @@ fn cancel_armed_pointer_mode(
         );
         return true;
     }
-    // VERA ferry: the armed drop click is one more mode a right click ends.
-    match_state.input.ferry.disarm()
+    // VERA ferry / guard zone: an armed click is one more mode a right click ends.
+    match_state.input.ferry.disarm() || match_state.input.guard_zone.disarm()
 }
 
 fn handle_tactical_right_click(

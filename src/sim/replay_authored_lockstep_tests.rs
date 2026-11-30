@@ -1,9 +1,19 @@
 use super::*;
 use crate::headless_scenario::{HeadlessScenario, battle_session, load_with_launch_and_ini};
 use crate::map::source::test_support::TestDirectory;
+use crate::sim::anim_class::present_effect_anims;
+use crate::sim::campaign_carry_over::restore_campaign_carry_over;
+use crate::sim::campaign_carry_over::save_campaign_carry_over;
 use crate::sim::house_state::HouseOutcomeKind;
+use crate::sim::movement::path_batch::batch_path_searches;
 use crate::sim::scenario_bootstrap::MatchLaunchDescriptor;
 use crate::sim::scenario_session::ScenarioGameMode;
+use crate::sim::trigger_runtime::global_variables;
+use crate::sim::world::batch_target_scans;
+use crate::sim::world::control_scope_for_source;
+use crate::sim::world::install_network_timing;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::set_trigger_variable_for_test;
 use crate::sim::world::{FrameEffects, TickLane, TickResult};
 use crate::skirmish_launch::{
     AiDifficulty, LaunchCountry, LaunchStartPosition, SkirmishLaunchMode, SkirmishLaunchSession,
@@ -223,18 +233,21 @@ AllowsManualAlliances=Yes
         [(0, primary), (1, primary)]
     );
     assert_eq!(
-        sim.control_scope_for_source(0, soviet),
+        control_scope_for_source(&sim.session, &sim.houses, 0, soviet),
         ControlScope::FullControl
     );
     assert_eq!(
-        sim.control_scope_for_source(1, soviet),
+        control_scope_for_source(&sim.session, &sim.houses, 1, soviet),
         ControlScope::UnitsOnly
     );
     assert_eq!(
-        sim.control_scope_for_source(0, yuri),
+        control_scope_for_source(&sim.session, &sim.houses, 0, yuri),
         ControlScope::UnitsOnly
     );
-    assert_eq!(sim.control_scope_for_source(1, yuri), ControlScope::None);
+    assert_eq!(
+        control_scope_for_source(&sim.session, &sim.houses, 1, yuri),
+        ControlScope::None
+    );
     for (id, credits) in balances {
         assert_eq!(sim.houses()[&id].economy().available_money(), credits);
     }
@@ -347,13 +360,21 @@ impl AuthoredReplay {
         mut options: ReplayStartOptions,
     ) -> Self {
         let sim = &mut scene.runtime.simulation;
-        sim.batch_path_searches();
-        sim.batch_target_scans();
-        sim.present_effect_anims();
+        batch_path_searches(&mut sim.path_batch);
+        batch_target_scans(&mut sim.scan_batch);
+        present_effect_anims(&mut sim.effect_anims);
         sim.separate_turn_streams(true);
         sim.sleep_idle_objects_in_match();
         if let Some(record) = &options.campaign_carry_over {
-            sim.restore_campaign_carry_over(record, &scene.runtime.resources.rules);
+            restore_campaign_carry_over(
+                &sim.interner,
+                &mut sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.houses,
+                &mut sim.trigger_runtime,
+                record,
+                &scene.runtime.resources.rules,
+            );
         }
         sim.hash_state_every(NonZeroU64::MIN);
         let lockstep = sim.session().execution_topology().is_lockstep();
@@ -366,7 +387,7 @@ impl AuthoredReplay {
                     sim.houses()[&owner].is_human().then_some(source)
                 })
                 .collect();
-            sim.install_network_timing(10);
+            install_network_timing(&mut sim.session, 10);
             sim.network_command_queues()
                 .install_timing(0, NonZeroU8::MIN, sources);
         }
@@ -574,7 +595,14 @@ fn authored_stock_cooperative_restores_stage_and_keeps_the_native_no_score_outco
         .unwrap()
         .with_quick_coop_starts();
     let mut previous = Simulation::new();
-    previous.set_trigger_variable_for_test(true, 3, true);
+    set_trigger_variable_for_test(
+        &previous.session,
+        &mut previous.scenario_rng,
+        &mut previous.trigger_runtime,
+        true,
+        3,
+        true,
+    );
     let mut recording = AuthoredReplay::begin(
         &root,
         map_path,
@@ -582,12 +610,16 @@ fn authored_stock_cooperative_restores_stage_and_keeps_the_native_no_score_outco
         ScenarioGameMode::Wol,
         ReplayStartOptions {
             quick_coop_starts: true,
-            campaign_carry_over: Some(previous.save_campaign_carry_over()),
+            campaign_carry_over: Some(save_campaign_carry_over(
+                &previous.session,
+                &previous.houses,
+                &previous.trigger_runtime,
+            )),
             ..Default::default()
         },
     );
     let sim = recording.scene.sim();
-    assert!(sim.global_variables()[3]);
+    assert!(global_variables(&sim.trigger_runtime)[3]);
     assert!(sim.session().has_stock_rule_policy());
     assert!(sim.session().rule_policy().skips_network_score_dialog());
     assert_eq!(

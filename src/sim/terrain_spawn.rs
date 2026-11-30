@@ -25,18 +25,20 @@ use std::collections::BTreeMap;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::intern::{InternedId, StringInterner};
+use crate::sim::native_identity::next_native_load_id;
 #[cfg(test)]
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::overlay_mark_host::RuntimeOverlayError;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::terrain_fire::ares_spread_forest_fire;
 use crate::sim::terrain_object::TerrainObjectState;
 use crate::sim::terrain_object::TerrainObjectStore;
 #[cfg(feature = "phobos")]
 use crate::sim::tiberium::SpawnerSpread;
 use crate::sim::tiberium::spread_tiberium;
 use crate::sim::timer::CdTimer;
-use crate::sim::world::FrameEffects;
+use crate::sim::world::unregister_non_entity_object;
 use crate::util::native_x87::{MaskedX87Chop53, MaskedX87Ordering, NativeF32Bits, NativeF64Bits};
 
 /// Native Terrain AI71C745..71C796: signed abs/remainder, PC53/chop
@@ -147,7 +149,6 @@ pub(crate) fn tick_terrain_object_ai(
     stable_id: u64,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
-    effects: &mut FrameEffects<'_>,
 ) -> Result<(), RuntimeOverlayError> {
     let live = rules.ares_form()
         && sim
@@ -155,13 +156,35 @@ pub(crate) fn tick_terrain_object_ai(
             .objects()
             .get(&stable_id)
             .is_some_and(|terrain| terrain.is_live());
-    tick_terrain_animation(sim, stable_id, rules, overlay_registry, effects)?;
+    tick_terrain_animation(sim, stable_id, rules, overlay_registry)?;
     // Ares 3.0 TerrainClass_Update_ForestFire (1004F530, hook 0x71C7C2)
     // follows the IsAnimated draw. VERA runs it after the whole stage step:
     // the order differs only for an animated flammable non-spawner tree
     // whose stage reaches its midpoint the same frame (none in retail).
     if live {
-        sim.ares_spread_forest_fire(stable_id, rules);
+        ares_spread_forest_fire(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.resolved_terrain,
+            &sim.shared_cell_dummy,
+            &mut sim.overlay_grid,
+            &mut sim.smudge_grid,
+            &mut sim.dirty_cells,
+            &mut sim.alpha_shapes,
+            stable_id,
+            rules,
+        );
     }
     Ok(())
 }
@@ -176,7 +199,6 @@ fn tick_terrain_animation(
     stable_id: u64,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
-    effects: &mut FrameEffects<'_>,
 ) -> Result<(), RuntimeOverlayError> {
     let Some(cell) = sim
         .terrain_objects
@@ -249,7 +271,7 @@ fn tick_terrain_animation(
     let mut placed_cells = Vec::new();
     let mut result = Ok(());
     for _ in 0..cells.max(0) {
-        match spread_tiberium(sim, rules, registry, cell, true, spread_context, effects) {
+        match spread_tiberium(sim, rules, registry, cell, true, spread_context) {
             Ok(Some(emitted)) => placed_cells.push(emitted.cell()),
             Ok(None) => break,
             Err(error) => {
@@ -266,7 +288,21 @@ fn tick_terrain_animation(
     }
     result?;
     #[cfg(feature = "phobos")]
-    spawn_spawner_particle(sim, rules, stable_id);
+    spawn_spawner_particle(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.terrain_objects,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        sim.resolved_terrain.as_ref(),
+        sim.smudge_grid.as_ref(),
+        &mut sim.alpha_shapes,
+        rules,
+        stable_id,
+    );
     Ok(())
 }
 
@@ -278,12 +314,21 @@ fn tick_terrain_animation(
 /// [`Simulation::spawn_gas_particle`]'s owner rather than a second one.
 #[cfg(feature = "phobos")]
 fn spawn_spawner_particle(
-    sim: &mut crate::sim::world::Simulation,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut crate::sim::world::gated::LifecycleTestEvents,
+    projectiles: &mut crate::sim::projectile::ProjectileStore,
+    waves: &mut crate::sim::wave::WaveStore,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    smudge_grid: Option<&crate::sim::smudge_grid::SmudgeGrid>,
+    alpha_shapes: &mut crate::sim::world::AlphaShapes,
     rules: &crate::rules::ruleset::RuleSet,
     stable_id: u64,
 ) {
-    let Some((type_ref, location)) = sim
-        .terrain_objects
+    let Some((type_ref, location)) = terrain_objects
         .objects()
         .get(&stable_id)
         .filter(|terrain| terrain.is_live())
@@ -292,13 +337,24 @@ fn spawn_spawner_particle(
         return;
     };
     let Some(kind) = rules
-        .terrain_object_type_case_insensitive(sim.interner().resolve(type_ref))
+        .terrain_object_type_case_insensitive(interner.resolve(type_ref))
         .and_then(|terrain| terrain.spawns_tiberium_ext.particle.as_deref())
         .and_then(|name| rules.p_type_id_by_name(name))
     else {
         return;
     };
-    sim.spawn_gas_particle(
+    crate::sim::particles::gas::spawn_gas_particle(
+        substrate,
+        interner,
+        terrain_objects,
+        rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        projectiles,
+        waves,
+        resolved_terrain,
+        smudge_grid,
+        alpha_shapes,
         kind,
         glam::IVec3::new(location.x, location.y, location.z),
         rules,
@@ -411,9 +467,20 @@ pub fn construct_terrain_objects_with_rules(
         .copied()
         .collect::<Vec<_>>();
     for stable_id in old_terrain_ids {
-        sim.unregister_non_entity_object(stable_id);
+        unregister_non_entity_object(
+            &mut sim.substrate,
+            &mut sim.terrain_objects,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            sim.smudge_grid.as_ref(),
+            stable_id,
+        );
     }
-    let cell_grid = sim.cell_grid();
+    let cell_grid = crate::sim::world::cell_grid(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        sim.resolved_terrain.as_ref(),
+    );
     sim.terrain_objects.configure_cell_grid(cell_grid);
     sim.terrain_objects.clear();
 
@@ -425,7 +492,7 @@ pub fn construct_terrain_objects_with_rules(
         // TerrainReadMap71CA70 at71CAD2 -> TypeCtor71DA80 at71DB11
         // constructs only on a miss, before this instance's71BC19 identity.
         if let Some(_constructor) = constructor {
-            sim.next_native_load_id()?;
+            next_native_load_id(&mut sim.native_unique_ids)?;
         }
         let type_ref = sim.interner.intern(&t.name);
         // TerrainCtor71BC19 -> AbstractCreate_ID410230 -> Scenario68BCB0,
@@ -434,7 +501,7 @@ pub fn construct_terrain_objects_with_rules(
         let native_unique_id = match mode {
             TerrainConstructionMode::Compatibility => None,
             TerrainConstructionMode::Generated | TerrainConstructionMode::Authored(_) => {
-                Some(sim.next_native_load_id()?)
+                Some(next_native_load_id(&mut sim.native_unique_ids)?)
             }
         };
         let terrain_state = TerrainObjectState::new(
@@ -769,14 +836,8 @@ mod tests {
                     .id_at(cell)
                     .expect("constructed spawner cell");
                 self.sim.terrain_objects.seed_animation(id, state.clone());
-                tick_terrain_object_ai(
-                    &mut self.sim,
-                    id,
-                    &self.rules,
-                    Some(&self.registry),
-                    &mut FrameEffects::default(),
-                )
-                .unwrap();
+                tick_terrain_object_ai(&mut self.sim, id, &self.rules, Some(&self.registry))
+                    .unwrap();
                 *state = self.sim.terrain_objects.animations()[&id].clone();
             }
             std::mem::swap(&mut *self.sim.scenario_rng, rng);
@@ -883,7 +944,7 @@ mod tests {
         let mut sim = crate::sim::world::Simulation::new();
         sim.session_mut_for_test().set_map_width_for_test(8);
         sim.session_mut_for_test().set_map_height_for_test(8);
-        sim.intern_rule_type_ids(&rules);
+        crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let template = resolved_grid(8, 8);
         sim.install_resolved_terrain_for_new_map(template.clone());
@@ -1012,7 +1073,9 @@ mod tests {
         };
         assert_eq!(count(&mut sim), 3);
         assert_eq!(
-            sim.cell_objects(
+            crate::sim::world::cell_objects(
+                &sim.substrate.occupancy,
+                &sim.terrain_objects,
                 (2, 2),
                 crate::sim::movement::locomotor::MovementLayer::Ground
             )
@@ -1035,8 +1098,30 @@ mod tests {
             Some(older),
             "RemoveContent47EAF7 retains Next on the already-bypassed arm"
         );
-        assert_eq!(sim.next_cell_object(Terrain(head)), Some(Terrain(older)));
-        assert_eq!(sim.next_cell_object(Terrain(middle)), Some(Terrain(older)));
+        assert_eq!(
+            crate::sim::world::next_cell_object(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref(),
+                Terrain(head)
+            ),
+            Some(Terrain(older))
+        );
+        assert_eq!(
+            crate::sim::world::next_cell_object(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.terrain_objects,
+                sim.resolved_terrain.as_ref(),
+                Terrain(middle)
+            ),
+            Some(Terrain(older))
+        );
         assert!(!sim.terrain_objects.animations().contains_key(&middle));
         assert!(sim.substrate.pending_delete.contains_object(&middle));
         assert_eq!(
@@ -1119,7 +1204,7 @@ mod tests {
         let mut sim = crate::sim::world::Simulation::with_seed(0);
         sim.session.set_map_width_for_test(8);
         sim.session.set_map_height_for_test(8);
-        sim.intern_rule_type_ids(&rules);
+        crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let template = resolved_grid(8, 8);
         sim.install_resolved_terrain_for_new_map(template.clone());
@@ -1314,7 +1399,7 @@ mod tests {
         // normal app launch captures exercise the complete Scenario prefix.
         *sim.native_unique_ids =
             Some(crate::sim::native_identity::NativeUniqueIdCursor::for_synthetic_simulation());
-        sim.intern_rule_type_ids(&rules);
+        crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         *sim.overlay_grid = Some(OverlayGrid::new(template.width(), template.height()));
         sim.install_resolved_terrain_for_new_map(template.clone());
@@ -1353,7 +1438,9 @@ mod tests {
             8,
         ));
         let before_rng = sim.scenario_rng.logical_state();
-        let before_cursor = sim.native_identity_cursor().unwrap();
+        let before_cursor =
+            crate::sim::native_identity::native_identity_cursor(sim.native_unique_ids.as_ref())
+                .unwrap();
         construct_terrain_objects_with_rules(
             &mut sim,
             &[TerrainObject {
@@ -1373,14 +1460,14 @@ mod tests {
         assert_eq!(sim.terrain_objects.cell_index().len(), 4);
         assert_eq!(sim.scenario_rng.logical_state(), before_rng);
         assert_eq!(
-            sim.native_identity_cursor(),
+            crate::sim::native_identity::native_identity_cursor(sim.native_unique_ids.as_ref()),
             Some(before_cursor.wrapping_add(1))
         );
         assert!(sim.rebuild_dynamic_navigation(&rules));
         for cell in cells {
             assert_eq!(sim.terrain_objects.id_at(cell), Some(id));
             assert!(
-                !sim.path_grid_snapshot()
+                !crate::sim::world::path_grid_snapshot(&sim.path_grid)
                     .unwrap()
                     .is_walkable(cell.0, cell.1)
             );
@@ -1468,7 +1555,7 @@ mod tests {
         for cell in cells {
             assert_eq!(sim.terrain_objects.id_at(cell), None);
             assert!(
-                sim.path_grid_snapshot()
+                crate::sim::world::path_grid_snapshot(&sim.path_grid)
                     .unwrap()
                     .is_walkable(cell.0, cell.1)
             );
@@ -1657,7 +1744,7 @@ mod tests {
         );
         for cell in [(2, 1), (1, 2), (2, 2)] {
             assert!(
-                sim.path_grid_snapshot()
+                crate::sim::world::path_grid_snapshot(&sim.path_grid)
                     .unwrap()
                     .is_walkable(cell.0, cell.1)
             );
@@ -1941,7 +2028,7 @@ mod tests {
             let mut sim = Simulation::new();
             sim.session_mut_for_test().set_map_width_for_test(4);
             sim.session_mut_for_test().set_map_height_for_test(4);
-            sim.intern_rule_type_ids(&rules);
+            crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
             sim.resolve_type_handles(&rules);
             sim.install_resolved_terrain_for_new_map(template.clone());
             *sim.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(4, 4));
@@ -2064,7 +2151,7 @@ mod tests {
             4,
         );
         let mut sim = Simulation::with_seed(31);
-        sim.intern_rule_type_ids(&rules);
+        crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let mut grid = resolved_grid(4, 4);
         // Resize565C10 never allocates cell0 in a legal authored map.
@@ -2150,18 +2237,18 @@ mod tests {
             sim.terrain_objects.objects()
         );
         assert!(restored.terrain_objects.get(id).unwrap().object_alive());
-        let mut initializing = GameSnapshot::load(&bytes).unwrap().sim;
-        initializing.restore_after_snapshot_load().unwrap();
-        initializing.rebuild_caches_after_load(grid.clone(), Default::default(), &rules);
-        assert!(initializing.rebuild_dynamic_navigation(&rules));
-        let path = initializing.path_grid_snapshot().unwrap();
-        initializing.with_object_placement_scope(|sim| {
+        let mut world = GameSnapshot::load(&bytes).unwrap().sim;
+        world.restore_after_snapshot_load().unwrap();
+        world.rebuild_caches_after_load(grid.clone(), Default::default(), &rules);
+        assert!(world.rebuild_dynamic_navigation(&rules));
+        let path = crate::sim::world::path_grid_snapshot(&world.path_grid).unwrap();
+        world.with_object_placement_scope(|sim| {
             sim.uninit_with_context(id, UninitContext::new(&rules));
         });
-        assert!(initializing.dirty_cells.radar().is_empty());
+        assert!(world.dirty_cells.radar().is_empty());
         assert!(std::sync::Arc::ptr_eq(
             &path,
-            &initializing.path_grid_snapshot().unwrap()
+            &crate::sim::world::path_grid_snapshot(&world.path_grid).unwrap()
         ));
         restored.clear_lifecycle_test_events_for_test();
         restored.dirty_cells.clear_radar_for_test();
@@ -2170,11 +2257,11 @@ mod tests {
             .as_ref()
             .unwrap()
             .native_cell_identity((9, 9));
-        let path = restored.path_grid_snapshot().unwrap();
+        let path = crate::sim::world::path_grid_snapshot(&restored.path_grid).unwrap();
         restored.uninit_with_context(id, UninitContext::new(&rules));
         assert!(std::sync::Arc::ptr_eq(
             &path,
-            &restored.path_grid_snapshot().unwrap()
+            &crate::sim::world::path_grid_snapshot(&restored.path_grid).unwrap()
         ));
         let dead = restored.terrain_objects.get(id).unwrap();
         assert!(!dead.object_alive());
@@ -2209,11 +2296,11 @@ mod tests {
             crate::sim::projectile::ProjectileCoord::new(0, 0, 0)
         );
         restored.dirty_cells.clear_radar_for_test();
-        let path = restored.path_grid_snapshot().unwrap();
+        let path = crate::sim::world::path_grid_snapshot(&restored.path_grid).unwrap();
         restored.process_pending_delete_with(&rules, &mut Default::default(), 1, true);
         assert!(std::sync::Arc::ptr_eq(
             &path,
-            &restored.path_grid_snapshot().unwrap()
+            &crate::sim::world::path_grid_snapshot(&restored.path_grid).unwrap()
         ));
         assert!(restored.terrain_objects.get(id).is_none());
         assert_eq!(restored.terrain_objects.cell_index().len(), 1);
@@ -2282,7 +2369,8 @@ mod tests {
             known_raw_bits, 0,
             "retail known member must mark occupation"
         );
-        let cursor = sim.native_identity_cursor();
+        let cursor =
+            crate::sim::native_identity::native_identity_cursor(sim.native_unique_ids.as_ref());
         let bytes = GameSnapshot::save_validated(
             &sim,
             0,
@@ -2370,7 +2458,9 @@ mod tests {
         assert!(restored.terrain_objects.get(unknown_id).is_none());
         assert!(restored.terrain_objects.get(known_id).unwrap().is_live());
         assert_eq!(
-            restored.native_identity_cursor(),
+            crate::sim::native_identity::native_identity_cursor(
+                restored.native_unique_ids.as_ref()
+            ),
             cursor,
             "retirement refunds no identity"
         );

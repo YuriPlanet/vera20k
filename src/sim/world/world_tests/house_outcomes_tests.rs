@@ -3,6 +3,8 @@
 //! they raise.
 
 use super::*;
+use crate::sim::world::sim_map_services::ready_outcome_for_owner;
+use crate::sim::world::sim_map_services::termination_frame_requested;
 
 fn short_game_defeat_test_rules() -> RuleSet {
     let ini = IniFile::from_str(
@@ -65,8 +67,16 @@ fn flag_to_die_destroys_owned_objects_at_frame_zero_before_defeat_gate() {
     insert_test_entity_for_owner(&mut sim, 1, owner, "MTNK", EntityCategory::Unit);
     insert_test_entity_for_owner(&mut sim, 2, peer, "MTNK", EntityCategory::Unit);
     let rng = sim.scenario_rng.logical_state();
-    assert!(sim.flag_house_to_die(owner));
-    assert!(sim.flag_house_to_die(owner));
+    assert!(flag_house_to_die(
+        &mut sim.houses,
+        sim.session.binary_frame(),
+        owner
+    ));
+    assert!(flag_house_to_die(
+        &mut sim.houses,
+        sim.session.binary_frame(),
+        owner
+    ));
     assert_eq!(
         sim.scenario_rng.logical_state(),
         rng,
@@ -176,15 +186,34 @@ fn gsi_01_04_house_rung_owns_savour_deadline_and_emits_one_transition_edge() {
     sim.session.set_tick_for_test(35);
     sim.session.set_binary_frame_for_test(35);
     check_defeat_now(&mut sim, Some(&rules));
-    assert!(sim.ready_outcome_for_owner(winner).is_none());
-    assert!(!sim.termination_frame_requested());
+    assert!(
+        ready_outcome_for_owner(
+            &sim.session,
+            &sim.houses,
+            sim.frame_continuation.as_ref(),
+            winner
+        )
+        .is_none()
+    );
+    assert!(!termination_frame_requested(
+        &sim.session,
+        *sim.quit_requested,
+        *sim.connection_lost
+    ));
     assert!(sim.sound_events.is_empty(), "accepted edges never replay");
 
     sim.session.set_tick_for_test(36);
     sim.session.set_binary_frame_for_test(36);
     check_defeat_now(&mut sim, Some(&rules));
     assert_eq!(
-        sim.ready_outcome_for_owner(winner).unwrap().kind,
+        ready_outcome_for_owner(
+            &sim.session,
+            &sim.houses,
+            sim.frame_continuation.as_ref(),
+            winner
+        )
+        .unwrap()
+        .kind,
         HouseOutcomeKind::Victory
     );
     assert!(!sim.houses[&winner].has_won());
@@ -193,7 +222,11 @@ fn gsi_01_04_house_rung_owns_savour_deadline_and_emits_one_transition_edge() {
         sim.houses[&loser].outcome().is_none(),
         "remote defeat has no local result timer"
     );
-    assert!(sim.termination_frame_requested());
+    assert!(termination_frame_requested(
+        &sim.session,
+        *sim.quit_requested,
+        *sim.connection_lost
+    ));
     assert!(sim.sound_events.is_empty(), "expiry does not replay EVA");
 }
 
@@ -312,10 +345,36 @@ fn explicit_solo_outcomes_advance_and_reach_the_shared_ready_query() {
             sim.session.set_tick_for_test(tick);
             sim.session.set_binary_frame_for_test(tick as u32);
             check_defeat_now(&mut sim, None);
-            assert_eq!(sim.termination_frame_requested(), tick == 3);
-            assert_eq!(sim.ready_outcome_for_owner(player).is_some(), tick == 3);
+            assert_eq!(
+                termination_frame_requested(
+                    &sim.session,
+                    *sim.quit_requested,
+                    *sim.connection_lost
+                ),
+                tick == 3
+            );
+            assert_eq!(
+                ready_outcome_for_owner(
+                    &sim.session,
+                    &sim.houses,
+                    sim.frame_continuation.as_ref(),
+                    player
+                )
+                .is_some(),
+                tick == 3
+            );
         }
-        assert_eq!(sim.ready_outcome_for_owner(player).unwrap().kind, kind);
+        assert_eq!(
+            ready_outcome_for_owner(
+                &sim.session,
+                &sim.houses,
+                sim.frame_continuation.as_ref(),
+                player
+            )
+            .unwrap()
+            .kind,
+            kind
+        );
         assert!(
             sim.sound_events.is_empty(),
             "timer advancement must not replay EVA"
@@ -431,7 +490,16 @@ fn engineer_capture_of_an_ordinary_building_requests_the_radar_event() {
         .position
         .set_rx_for_test(11);
 
-    sim.announce_building_capture(1, player, &rules);
+    announce_building_capture(
+        &sim.substrate.entities,
+        &mut sim.interner,
+        &sim.session,
+        &mut sim.sound_events,
+        &sim.houses,
+        1,
+        player,
+        &rules,
+    );
     assert_eq!(
         captured_events(&sim),
         vec![(enemy, player, false, true, None)]
@@ -439,7 +507,16 @@ fn engineer_capture_of_an_ordinary_building_requests_the_radar_event() {
 
     // A second capture one cell away publishes its own request as well.
     sim.sound_events.clear_for_test();
-    sim.announce_building_capture(2, player, &rules);
+    announce_building_capture(
+        &sim.substrate.entities,
+        &mut sim.interner,
+        &sim.session,
+        &mut sim.sound_events,
+        &sim.houses,
+        2,
+        player,
+        &rules,
+    );
     assert_eq!(
         captured_events(&sim),
         vec![(enemy, player, false, true, None)]
@@ -459,7 +536,16 @@ fn engineer_capture_of_a_tech_building_carries_its_capture_eva_event() {
     let civilian = insert_passive_house_with_counts(&mut sim, "Neutral", 1, 0);
     insert_test_entity_for_owner(&mut sim, 1, civilian, "CAOILD", EntityCategory::Structure);
 
-    sim.announce_building_capture(1, player, &rules);
+    announce_building_capture(
+        &sim.substrate.entities,
+        &mut sim.interner,
+        &sim.session,
+        &mut sim.sound_events,
+        &sim.houses,
+        1,
+        player,
+        &rules,
+    );
     let line = sim.interner.get("EVA_OilRefineryCaptured");
     assert!(
         line.is_some(),
@@ -493,12 +579,30 @@ fn engineer_capture_is_silent_without_a_human_side_or_into_a_passive_house() {
     insert_test_entity_for_owner(&mut sim, 1, ai_a, "GAPOWR", EntityCategory::Structure);
     insert_test_entity_for_owner(&mut sim, 2, player, "GAPOWR", EntityCategory::Structure);
 
-    sim.announce_building_capture(1, ai_b, &rules);
+    announce_building_capture(
+        &sim.substrate.entities,
+        &mut sim.interner,
+        &sim.session,
+        &mut sim.sound_events,
+        &sim.houses,
+        1,
+        ai_b,
+        &rules,
+    );
     assert!(
         captured_events(&sim).is_empty(),
         "AI-vs-AI capture: nobody listens"
     );
-    sim.announce_building_capture(2, civilian, &rules);
+    announce_building_capture(
+        &sim.substrate.entities,
+        &mut sim.interner,
+        &sim.session,
+        &mut sim.sound_events,
+        &sim.houses,
+        2,
+        civilian,
+        &rules,
+    );
     assert!(
         captured_events(&sim).is_empty(),
         "passive new owner is silent"

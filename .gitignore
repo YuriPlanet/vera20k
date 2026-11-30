@@ -134,6 +134,7 @@ Thumbs.db
 !/docs/jumpjet-land-nearby.md
 !/docs/formation-line.md
 !/docs/ferry.md
+!/docs/guard-zone.md
 !/docs/auto-repair.md
 !/docs/autosave.md
 !/docs/level-bridge-decks.md
@@ -158,6 +159,8 @@ Thumbs.db
 !/docs/images/
 !/docs/images/**
 !/docs/picture-model-art.md
+!/docs/picture-model-tutorial.md
+!/docs/picture-model-tutorial.zh-CN.md
 !/docs/opus-audio.md
 !/docs/zoom-one-pass.md
 

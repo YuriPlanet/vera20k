@@ -3,6 +3,11 @@
 use super::{FrameEffects, Simulation};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{TargetKind, world_fire::FireVisit};
+use crate::sim::world::command_schedule::queue_command;
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_rule_animation_lists;
+use crate::sim::world::sim_construction::resolve_type_handles;
 
 struct TerrorScene {
     rules: RuleSet,
@@ -48,9 +53,14 @@ fn retail_scene() -> Option<TerrorScene> {
                 10,
             ));
     }
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
-    sim.resolve_rule_animation_lists(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
+    resolve_rule_animation_lists(
+        &mut sim.interner,
+        &mut sim.bridge_explosions,
+        &mut sim.metallic_debris,
+        &rules,
+    );
     let target = sim
         .spawn_object("GAPOWR", "Americans", 10, 10, 0, &rules)
         .unwrap();
@@ -397,18 +407,26 @@ fn ordinary_terror_attack_finishes_die2_and_retires_its_source() {
     let owner = source.owner();
     let rearm = source.seldom.rearm_timer;
     let last_fire = source.last_fire_frame;
-    scene.sim.queue_command(CommandEnvelope::new(
-        owner,
-        1,
-        Command::Attack {
-            attacker_id: scene.source,
-            target_id: scene.target,
-        },
-    ));
+    queue_command(
+        &scene.sim.session,
+        &mut scene.sim.pending_commands,
+        &scene.sim.local_commands,
+        &scene.sim.dispatch_reserved_slots,
+        &mut scene.sim.frame_command_admissions,
+        *scene.sim.replaying_recorded_commands,
+        CommandEnvelope::new(
+            owner,
+            1,
+            Command::Attack {
+                attacker_id: scene.source,
+                target_id: scene.target,
+            },
+        ),
+    );
     let mut saw_die2 = false;
     let mut retired = false;
     for _ in 0..100 {
-        let commands = scene.sim.take_due_commands();
+        let commands = take_due_commands(&scene.sim.session, &mut scene.sim.pending_commands);
         let output = scene
             .sim
             .advance_app_frame(
@@ -573,17 +591,25 @@ fn assert_suicide_blast_reports_building_loss(direct: bool) {
         .get(scene.source)
         .unwrap()
         .owner();
-    scene.sim.queue_command(CommandEnvelope::new(
-        owner,
-        1,
-        Command::Attack {
-            attacker_id: scene.source,
-            target_id: scene.target,
-        },
-    ));
+    queue_command(
+        &scene.sim.session,
+        &mut scene.sim.pending_commands,
+        &scene.sim.local_commands,
+        &scene.sim.dispatch_reserved_slots,
+        &mut scene.sim.frame_command_admissions,
+        *scene.sim.replaying_recorded_commands,
+        CommandEnvelope::new(
+            owner,
+            1,
+            Command::Attack {
+                attacker_id: scene.source,
+                target_id: scene.target,
+            },
+        ),
+    );
     let mut killed = false;
     for _ in 0..100 {
-        let commands = scene.sim.take_due_commands();
+        let commands = take_due_commands(&scene.sim.session, &mut scene.sim.pending_commands);
         let output = scene
             .sim
             .advance_app_frame(

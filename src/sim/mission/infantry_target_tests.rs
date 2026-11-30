@@ -13,6 +13,8 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::passenger::{PassengerCargo, PassengerRole};
 use crate::sim::rng::SimRng;
 use crate::sim::world::Simulation;
+use crate::sim::world::order_actor_admits;
+use crate::sim::world::order_object_token_admits;
 use serde_json::Value;
 
 fn corpus() -> Value {
@@ -243,8 +245,14 @@ fn compare_original_infantry_target_rows(consumer: TargetConsumer) {
         let main_before = sim.main_rng.logical_state();
         let mapgen_before = sim.mapgen_rng.logical_state();
         if consumer == TargetConsumer::OrderedAttack {
-            assert!(sim.order_actor_admits(1), "{name}: actor admission");
-            assert!(sim.order_object_token_admits(2), "{name}: target admission");
+            assert!(
+                order_actor_admits(&sim.substrate.entities, 1),
+                "{name}: actor admission"
+            );
+            assert!(
+                order_object_token_admits(&sim.substrate.entities, &sim.terrain_objects, 2),
+                "{name}: target admission"
+            );
             assert!(
                 sim.apply_command(
                     "Receiver",

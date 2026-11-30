@@ -15,7 +15,17 @@ use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::scenario_session::ScenarioGameMode;
+use crate::sim::trigger_runtime::classify_map_triggers;
+use crate::sim::trigger_runtime::initialize_trigger_definitions;
+use crate::sim::trigger_runtime::install_team_ai_registry;
+use crate::sim::trigger_runtime::object_has_trigger_tag;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::trigger_runtime::tag_dispatch_trace_for_test;
 use crate::sim::vision::FogState;
+use crate::sim::world::command_schedule::take_due_commands;
+use crate::sim::world::house_base::cost_of;
+use crate::sim::world::sim_map_services::set_input_delay_ticks;
+use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
 
 struct Scene {
     sim: Simulation,
@@ -83,7 +93,7 @@ fn scene(recruitable: bool, tagged: bool) -> Option<Scene> {
     sim.session.set_game_mode(ScenarioGameMode::Skirmish);
     sim.session.game_options_mut_for_test().short_game = false;
     sim.session.publish_started();
-    sim.set_input_delay_ticks(0);
+    set_input_delay_ticks(&mut sim.input_delay_ticks, 0);
     for (name, side) in [("YuriCountry", 2), ("Americans", 0)] {
         let id = sim.interner.intern(name);
         let mut house = HouseState::new(id, side, Some(id), true, 10_000, 10);
@@ -113,9 +123,30 @@ fn scene(recruitable: bool, tagged: bool) -> Option<Scene> {
             );
         }
     }
-    sim.install_team_ai_registry(&teams, &rules);
-    sim.initialize_trigger_definitions(&map, &teams, None, None, None);
-    sim.classify_map_triggers(&rules);
+    install_team_ai_registry(
+        &mut sim.interner,
+        &mut sim.team_script_vm,
+        &mut sim.trigger_runtime,
+        &teams,
+        &rules,
+    );
+    initialize_trigger_definitions(
+        &sim.session,
+        &mut sim.trigger_runtime,
+        &map,
+        &teams,
+        None,
+        None,
+        None,
+    );
+    classify_map_triggers(
+        &sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        &mut sim.trigger_runtime,
+        &rules,
+    );
     let team_type = sim.interner.get("FREE_SLAVES_TEAM").unwrap();
     let master = sim
         .spawn_object("YAREFN", "YuriCountry", 12, 12, 0, &rules)
@@ -153,8 +184,8 @@ fn scene(recruitable: bool, tagged: bool) -> Option<Scene> {
 
 impl Scene {
     fn frame(&mut self) {
-        let commands = self.sim.take_due_commands();
-        let grid = self.sim.path_grid_snapshot();
+        let commands = take_due_commands(&self.sim.session, &mut self.sim.pending_commands);
+        let grid = path_grid_snapshot(&self.sim.path_grid);
         self.sim.advance_tick(
             &commands,
             Some(&self.rules),
@@ -214,7 +245,10 @@ impl Scene {
                 slaves.sort_unstable();
                 assert_eq!(members, slaves);
                 for id in self.slaves {
-                    assert_eq!(self.sim.object_has_trigger_tag(id), tagged);
+                    assert_eq!(
+                        object_has_trigger_tag(&self.sim.trigger_runtime, id),
+                        tagged
+                    );
                     assert_eq!(
                         self.sim.entities().get(id).unwrap().seldom.slave.owner(),
                         Some(self.master)
@@ -279,8 +313,13 @@ impl Scene {
     }
 
     fn price(&self, typ: &str) -> i32 {
-        self.sim
-            .cost_of(self.old_house, self.rules.object(typ).unwrap(), &self.rules)
+        cost_of(
+            &self.sim.interner,
+            &self.sim.houses,
+            self.old_house,
+            self.rules.object(typ).unwrap(),
+            &self.rules,
+        )
     }
 
     fn assert_released(&self) {
@@ -327,8 +366,7 @@ fn authored_harvest_team_tag_does_not_capture_later_dead_slaves() {
         );
     }
     assert!(
-        s.sim
-            .tag_dispatch_trace_for_test()
+        tag_dispatch_trace_for_test(&s.sim.trigger_runtime)
             .iter()
             .any(|&(_, kind)| kind == 48)
     );
@@ -398,6 +436,6 @@ fn retail_harvest_mission_refuses_the_slave_team_recruitment() {
     for id in s.slaves {
         let slave = s.sim.entities().get(id).unwrap();
         assert_eq!(slave.seldom.slave.owner(), Some(s.master));
-        assert!(!s.sim.object_has_trigger_tag(id));
+        assert!(!object_has_trigger_tag(&s.sim.trigger_runtime, id));
     }
 }

@@ -92,7 +92,8 @@ impl super::object_health::ObjectHealthHost for ReceiverHealthHost<'_, '_, '_> {
 
     fn write_damage(&mut self, damage: i32) {
         if self.execute_world_callbacks {
-            self.caller_damage.write(self.world, self.rules, damage);
+            self.caller_damage
+                .write(&mut self.world.voxel_type_damage, self.rules, damage);
         }
     }
 
@@ -210,7 +211,7 @@ impl super::object_health::ObjectHealthHost for ReceiverHealthHost<'_, '_, '_> {
             }
             HealthCallback::Tag { kind, with_source } => {
                 if self.execute_world_callbacks
-                    && super::world_receiver::callbacks_enabled(self.world)
+                    && super::world_receiver::callbacks_enabled(&self.world.receiver_fixture)
                 {
                     self.world.dispatch_object_tag_event(
                         id,
@@ -268,7 +269,7 @@ impl super::object_health::ObjectHealthHost for ReceiverHealthHost<'_, '_, '_> {
                     // here, before Techno's PostMortem branch. It books no
                     // loss: the Kill above already called RecordKill.
                     Simulation::close_kill_record(&mut self.world.substrate, id);
-                    if super::world_receiver::callbacks_enabled(self.world) {
+                    if super::world_receiver::callbacks_enabled(&self.world.receiver_fixture) {
                         self.world.detach_all(id, true, context);
                     }
                 }
@@ -363,9 +364,9 @@ pub(super) fn commit_receiver_health(
     };
     let mut packet = receive_outcome.hp_delta;
     let mut host = ReceiverHealthHost {
-        world,
+        world: &mut *world,
         event,
-        caller_damage,
+        caller_damage: &mut *caller_damage,
         rules,
         effects: effects.reborrow(),
         execute_world_callbacks,
@@ -386,13 +387,12 @@ pub(super) fn commit_receiver_health(
     let reached_exact_zero = host.reached_exact_zero;
     // Techno701DF8 reads the caller's word after Object and its callbacks.
     let final_packet = if execute_world_callbacks {
-        host.caller_damage.read(host.world, rules)
+        caller_damage.read(&world.voxel_type_damage, rules)
     } else if receive_outcome.apply_object_damage {
         packet
     } else {
         receive_outcome.post_object_damage.unwrap_or(packet)
     };
-    let world = host.world;
     let reached_survivor_postlude = receive_outcome.reached_survivor_postlude;
     let live_source_owner = (attacker_id != RAD_NO_ATTACKER)
         .then(|| {

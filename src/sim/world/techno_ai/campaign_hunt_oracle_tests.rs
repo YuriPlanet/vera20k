@@ -22,6 +22,8 @@ use crate::sim::rng::SimRng;
 use crate::sim::slave_manager::{ManagerState, SlaveManager};
 use crate::sim::timer::CdTimer;
 use crate::sim::world::Simulation;
+use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::util::fixed_math::SimFixed;
 
 const ACTOR: u64 = 1;
@@ -57,8 +59,8 @@ fn fixture(row: &Value, corpus: &Value) -> (Simulation, RuleSet) {
     )))
     .unwrap();
     let mut sim = Simulation::with_seed(input["seed"].as_u64().unwrap());
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     let now = signed(&input["frame"]);
     sim.session.set_binary_frame_for_test(now as u32);
     sim.session.set_game_mode(

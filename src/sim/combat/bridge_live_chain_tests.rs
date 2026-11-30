@@ -7,10 +7,13 @@ use super::TargetKind;
 use crate::headless_scenario::{HeadlessScenario, SIM_TICK_MS};
 use crate::map::bridge_facts::BridgeStampSlot;
 use crate::sim::command::{Command, CommandEnvelope};
+use crate::sim::light_sources::rebuild_lighting_sources_after_load;
 use crate::sim::projectile::{ProjectileCoord, ProjectileTarget};
 use crate::sim::runtime::SimRuntime;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::TickLane;
+use crate::sim::world::reconstruct_cellclass_dummy_for_map_resize;
+use crate::sim::world::retain_process_state_for_load;
 use crate::util::save_codec;
 use std::collections::BTreeMap;
 
@@ -90,14 +93,33 @@ fn restore_saved_scenario(
     // The simulation-owned portion of the app's PreparedLoad transaction:
     // detached Resize dummy, stable-reference fixups, pristine map caches,
     // then saved overlay/bridge authority and canonical navigation.
-    restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(live));
+    retain_process_state_for_load(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.session,
+        &mut restored.main_rng,
+        &mut restored.mapgen_rng,
+        &mut restored.resolved_terrain,
+        &mut restored.shared_cell_dummy,
+        crate::sim::world::SnapshotProcessState::Live(live),
+    );
     restored.bind_shared_cell_dummy(crate::map::resolved_terrain::SharedCellDummy::fresh());
-    restored.reconstruct_cellclass_dummy_for_map_resize();
+    reconstruct_cellclass_dummy_for_map_resize(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.substrate.base_reservations,
+        restored.resolved_terrain.as_ref(),
+        &restored.shared_cell_dummy,
+        &mut restored.trigger_runtime,
+    );
     restored
         .restore_after_snapshot_load()
         .expect("saved object identities restore");
-    crate::sim::production::validate_restored_factory_state(&restored, &resources.rules)
-        .expect("saved production identities restore");
+    crate::sim::production::validate_restored_factory_state(
+        &restored.substrate.entities,
+        &restored.interner,
+        &restored.production,
+        &resources.rules,
+    )
+    .expect("saved production identities restore");
     restored.rebuild_caches_after_load(
         template.clone(),
         live.terrain_speed_config().clone(),
@@ -111,7 +133,13 @@ fn restore_saved_scenario(
         )
         .expect("saved map and bridge authority restore");
     restored.resolve_type_handles(&resources.rules);
-    restored.rebuild_lighting_sources_after_load(&resources.rules);
+    rebuild_lighting_sources_after_load(
+        &restored.substrate.entities,
+        &restored.interner,
+        &restored.session,
+        &mut restored.lighting_sources,
+        &resources.rules,
+    );
     restored
 }
 

@@ -4,6 +4,7 @@ use crate::sim::projectile::{
     ProjectileCoord, ProjectileDetonation, ProjectileDetonationReason, ProjectilePayload,
     ProjectileTarget,
 };
+use crate::sim::world::rng_state;
 
 struct Fixture {
     sim: Simulation,
@@ -85,9 +86,16 @@ fn airstrike_line_color_resolves_from_the_owner_type_then_the_global() {
         techno.set_type_ref_for_test(ty);
         sim.entities_mut_for_test().insert(techno);
     }
-    assert_eq!(sim.airstrike_line_color(1, &rules), [0, 0, 255]);
+    assert_eq!(
+        airstrike_line_color(&sim.substrate.entities, &sim.interner, 1, &rules),
+        [0, 0, 255]
+    );
     for id in [2, 3, 99] {
-        assert_eq!(sim.airstrike_line_color(id, &rules), [0, 64, 0], "{id}");
+        assert_eq!(
+            airstrike_line_color(&sim.substrate.entities, &sim.interner, id, &rules),
+            [0, 64, 0],
+            "{id}"
+        );
     }
     assert_eq!(rules.general.airstrike_line_z_adjust, -5);
 }
@@ -117,17 +125,20 @@ fn retail_boris_building_attack_enters_designation_pose_and_starts_sortie() {
         .unwrap()
         .health
         .current();
-    assert!((f.sim.apply_command_with_overlays(
-        crate::sim::command::CommandSender::Player(None),
-        "Americans",
-        &crate::sim::command::Command::Attack {
-            attacker_id: f.boris,
-            target_id: f.target,
-        },
-        &f.rules,
-        None,
-        &mut FrameEffects::default(),
-    )).is_ok());
+    assert!(
+        (f.sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            "Americans",
+            &crate::sim::command::Command::Attack {
+                attacker_id: f.boris,
+                target_id: f.target,
+            },
+            &f.rules,
+            None,
+            &mut FrameEffects::default(),
+        ))
+        .is_ok()
+    );
     f.sim.advance_tick(&[], Some(&f.rules), None, None, 67);
     let boris = f.sim.substrate.entities.get(f.boris).unwrap();
     // Original Infantry52083E..5208FE requests SecondaryFire on the first
@@ -145,9 +156,17 @@ fn retail_boris_building_attack_enters_designation_pose_and_starts_sortie() {
     assert_eq!(manager.target, Some(f.target));
     assert_eq!(manager.aircraft.len(), 2);
     assert!(
-        f.sim
-            .airstrike_designation_coordinates(f.boris, &f.rules)
-            .is_some()
+        airstrike_designation_coordinates(
+            &f.sim.substrate.entities,
+            &f.sim.interner,
+            &f.sim.terrain_objects,
+            f.sim.resolved_terrain.as_ref(),
+            &f.sim.shared_cell_dummy,
+            f.sim.session.binary_frame(),
+            f.boris,
+            &f.rules
+        )
+        .is_some()
     );
     assert_eq!(
         f.sim
@@ -162,9 +181,17 @@ fn retail_boris_building_attack_enters_designation_pose_and_starts_sortie() {
     f.sim
         .airstrike_clear_target(f.boris, &f.rules, &mut FrameEffects::default());
     assert!(
-        f.sim
-            .airstrike_designation_coordinates(f.boris, &f.rules)
-            .is_none()
+        airstrike_designation_coordinates(
+            &f.sim.substrate.entities,
+            &f.sim.interner,
+            &f.sim.terrain_objects,
+            f.sim.resolved_terrain.as_ref(),
+            &f.sim.shared_cell_dummy,
+            f.sim.session.binary_frame(),
+            f.boris,
+            &f.rules
+        )
+        .is_none()
     );
 }
 
@@ -216,7 +243,7 @@ fn retail_flare_starts_two_aircraft_and_preserves_special_damage_suppression() {
             .current(),
         health
     );
-    assert!(f.sim.airstrike_tint_active(f.target));
+    assert!(airstrike_tint_active(&f.sim.substrate, f.target));
 }
 
 #[test]
@@ -668,9 +695,17 @@ fn a_different_target_is_admitted_before_same_target_recharge() {
 fn designation_coordinates_follow_the_existing_sortie_target_through_departure_and_clear() {
     let Some(mut f) = Fixture::new() else { return };
     assert!(
-        f.sim
-            .airstrike_designation_coordinates(f.boris, &f.rules)
-            .is_none()
+        airstrike_designation_coordinates(
+            &f.sim.substrate.entities,
+            &f.sim.interner,
+            &f.sim.terrain_objects,
+            f.sim.resolved_terrain.as_ref(),
+            &f.sim.shared_cell_dummy,
+            f.sim.session.binary_frame(),
+            f.boris,
+            &f.rules
+        )
+        .is_none()
     );
     assert_eq!(
         f.rules.object("BORIS").unwrap().weapon_list[1].as_deref(),
@@ -679,12 +714,22 @@ fn designation_coordinates_follow_the_existing_sortie_target_through_departure_a
     let flare = f.rules.weapon("Flare").unwrap();
     assert!(flare.is_line && flare.is_house_color && !flare.is_laser);
     f.hit(f.boris, f.target);
-    let before = f.sim.rng_state();
-    let first = f
-        .sim
-        .airstrike_designation_coordinates(f.boris, &f.rules)
-        .unwrap();
-    assert_eq!(f.sim.rng_state(), before);
+    let before = rng_state(&f.sim.scenario_rng, &f.sim.main_rng, &f.sim.mapgen_rng);
+    let first = airstrike_designation_coordinates(
+        &f.sim.substrate.entities,
+        &f.sim.interner,
+        &f.sim.terrain_objects,
+        f.sim.resolved_terrain.as_ref(),
+        &f.sim.shared_cell_dummy,
+        f.sim.session.binary_frame(),
+        f.boris,
+        &f.rules,
+    )
+    .unwrap();
+    assert_eq!(
+        rng_state(&f.sim.scenario_rng, &f.sim.main_rng, &f.sim.mapgen_rng),
+        before
+    );
     assert_eq!(
         first[1],
         crate::sim::movement::ground_pose::object_get_coords(
@@ -693,9 +738,17 @@ fn designation_coordinates_follow_the_existing_sortie_target_through_departure_a
         )
     );
     assert!(
-        f.sim
-            .airstrike_designation_coordinates(f.target, &f.rules)
-            .is_none(),
+        airstrike_designation_coordinates(
+            &f.sim.substrate.entities,
+            &f.sim.interner,
+            &f.sim.terrain_objects,
+            f.sim.resolved_terrain.as_ref(),
+            &f.sim.shared_cell_dummy,
+            f.sim.session.binary_frame(),
+            f.target,
+            &f.rules
+        )
+        .is_none(),
         "borrowed marker link is not the manager owner"
     );
     let aircraft = f
@@ -707,9 +760,17 @@ fn designation_coordinates_follow_the_existing_sortie_target_through_departure_a
         .clone();
     for id in aircraft {
         assert!(
-            f.sim
-                .airstrike_designation_coordinates(id, &f.rules)
-                .is_none()
+            airstrike_designation_coordinates(
+                &f.sim.substrate.entities,
+                &f.sim.interner,
+                &f.sim.terrain_objects,
+                f.sim.resolved_terrain.as_ref(),
+                &f.sim.shared_cell_dummy,
+                f.sim.session.binary_frame(),
+                id,
+                &f.rules
+            )
+            .is_none()
         );
         crate::sim::world::Simulation::airstrike_remove_aircraft(
             &f.sim.session,
@@ -720,7 +781,16 @@ fn designation_coordinates_follow_the_existing_sortie_target_through_departure_a
     }
     assert!(!f.sim.substrate.airstrike_manager(f.boris).unwrap().active);
     assert_eq!(
-        f.sim.airstrike_designation_coordinates(f.boris, &f.rules),
+        airstrike_designation_coordinates(
+            &f.sim.substrate.entities,
+            &f.sim.interner,
+            &f.sim.terrain_objects,
+            f.sim.resolved_terrain.as_ref(),
+            &f.sim.shared_cell_dummy,
+            f.sim.session.binary_frame(),
+            f.boris,
+            &f.rules
+        ),
         Some(first)
     );
     let next = f
@@ -729,17 +799,33 @@ fn designation_coordinates_follow_the_existing_sortie_target_through_departure_a
         .unwrap();
     f.hit(f.boris, next);
     assert_ne!(
-        f.sim
-            .airstrike_designation_coordinates(f.boris, &f.rules)
-            .unwrap()[1],
+        airstrike_designation_coordinates(
+            &f.sim.substrate.entities,
+            &f.sim.interner,
+            &f.sim.terrain_objects,
+            f.sim.resolved_terrain.as_ref(),
+            &f.sim.shared_cell_dummy,
+            f.sim.session.binary_frame(),
+            f.boris,
+            &f.rules
+        )
+        .unwrap()[1],
         first[1]
     );
     f.sim
         .airstrike_clear_target(f.boris, &f.rules, &mut FrameEffects::default());
     assert!(
-        f.sim
-            .airstrike_designation_coordinates(f.boris, &f.rules)
-            .is_none()
+        airstrike_designation_coordinates(
+            &f.sim.substrate.entities,
+            &f.sim.interner,
+            &f.sim.terrain_objects,
+            f.sim.resolved_terrain.as_ref(),
+            &f.sim.shared_cell_dummy,
+            f.sim.session.binary_frame(),
+            f.boris,
+            &f.rules
+        )
+        .is_none()
     );
     let unit = f
         .sim
@@ -754,16 +840,32 @@ fn designation_coordinates_follow_the_existing_sortie_target_through_departure_a
     // foot target; the vanilla Tactical beam only draws to a building.
     #[cfg(not(feature = "phobos"))]
     assert!(
-        f.sim
-            .airstrike_designation_coordinates(f.boris, &f.rules)
-            .is_none(),
+        airstrike_designation_coordinates(
+            &f.sim.substrate.entities,
+            &f.sim.interner,
+            &f.sim.terrain_objects,
+            f.sim.resolved_terrain.as_ref(),
+            &f.sim.shared_cell_dummy,
+            f.sim.session.binary_frame(),
+            f.boris,
+            &f.rules
+        )
+        .is_none(),
         "nonbuilding manager target has no Tactical beam"
     );
     #[cfg(feature = "phobos")]
     assert_eq!(
-        f.sim
-            .airstrike_designation_coordinates(f.boris, &f.rules)
-            .unwrap()[1],
+        airstrike_designation_coordinates(
+            &f.sim.substrate.entities,
+            &f.sim.interner,
+            &f.sim.terrain_objects,
+            f.sim.resolved_terrain.as_ref(),
+            &f.sim.shared_cell_dummy,
+            f.sim.session.binary_frame(),
+            f.boris,
+            &f.rules
+        )
+        .unwrap()[1],
         crate::sim::movement::ground_pose::object_get_coords(
             f.sim.substrate.entities.get(unit).unwrap(),
             f.sim.resolved_terrain.as_ref()
@@ -803,14 +905,58 @@ fn ares_airstrike_voices_take_the_aircraft_then_the_designator() {
         spawn("OTHERJET", 10),
     ];
     assert_eq!(
-        sim.airstrike_voice(false, other, plain, &rules),
+        airstrike_voice(
+            &sim.substrate.entities,
+            &sim.interner,
+            false,
+            other,
+            plain,
+            &rules
+        ),
         Some("Rules")
     );
-    assert_eq!(sim.airstrike_voice(false, jet, plain, &rules), Some("Jet"));
-    assert_eq!(sim.airstrike_voice(true, jet, plain, &rules), Some("Jet"));
-    assert_eq!(sim.airstrike_voice(true, jet, spotter, &rules), None);
     assert_eq!(
-        sim.airstrike_voice(false, other, spotter, &rules),
+        airstrike_voice(
+            &sim.substrate.entities,
+            &sim.interner,
+            false,
+            jet,
+            plain,
+            &rules
+        ),
+        Some("Jet")
+    );
+    assert_eq!(
+        airstrike_voice(
+            &sim.substrate.entities,
+            &sim.interner,
+            true,
+            jet,
+            plain,
+            &rules
+        ),
+        Some("Jet")
+    );
+    assert_eq!(
+        airstrike_voice(
+            &sim.substrate.entities,
+            &sim.interner,
+            true,
+            jet,
+            spotter,
+            &rules
+        ),
+        None
+    );
+    assert_eq!(
+        airstrike_voice(
+            &sim.substrate.entities,
+            &sim.interner,
+            false,
+            other,
+            spotter,
+            &rules
+        ),
         Some("Rules")
     );
 }

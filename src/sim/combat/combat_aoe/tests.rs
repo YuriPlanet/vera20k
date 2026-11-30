@@ -16,6 +16,8 @@ use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::{CellListInsertion, OccupancyGrid};
 use crate::sim::world::Simulation;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::world::rebuild_zone_grid;
 
 const CELL_INSET_FIXTURE_RULES: &str = "[VehicleTypes]\n0=FIRER\n1=SPRAY\n2=NOAREA\n3=EMPTY\n4=TARGET\n\
          [WeaponTypes]\n0=AREA\n1=DIRECT\n[Projectiles]\n0=INVIS\n\
@@ -61,19 +63,31 @@ fn techno_triggers_cell_inset_includes_threshold_and_uses_native_deploy_slot() {
     let (rules, world) = cell_inset_fixture();
 
     assert!(techno_triggers_cell_inset(
-        &world,
+        &world.substrate.entities,
+        &world.substrate.voxel_anims,
+        &world.interner,
+        &world.terrain_objects,
+        world.resolved_terrain.as_ref(),
         1,
         TargetKind::Entity(2),
         &rules,
     ));
     assert!(!techno_triggers_cell_inset(
-        &world,
+        &world.substrate.entities,
+        &world.substrate.voxel_anims,
+        &world.interner,
+        &world.terrain_objects,
+        world.resolved_terrain.as_ref(),
         1,
         TargetKind::Entity(3),
         &rules,
     ));
     assert!(techno_triggers_cell_inset(
-        &world,
+        &world.substrate.entities,
+        &world.substrate.voxel_anims,
+        &world.interner,
+        &world.terrain_objects,
+        world.resolved_terrain.as_ref(),
         4,
         TargetKind::Entity(2),
         &rules,
@@ -89,7 +103,11 @@ fn techno_triggers_cell_inset_includes_threshold_and_uses_native_deploy_slot() {
     let nan_rules = RuleSet::from_rules_layers(&layers).expect("NaN threshold rules");
     let (nan_rules, nan_world) = cell_inset_world(nan_rules);
     assert!(techno_triggers_cell_inset(
-        &nan_world,
+        &nan_world.substrate.entities,
+        &nan_world.substrate.voxel_anims,
+        &nan_world.interner,
+        &nan_world.terrain_objects,
+        nan_world.resolved_terrain.as_ref(),
         1,
         TargetKind::Entity(2),
         &nan_rules,
@@ -101,13 +119,21 @@ fn techno_triggers_cell_inset_requires_area_fire_and_a_deploy_weapon() {
     let (rules, world) = cell_inset_fixture();
 
     assert!(!techno_triggers_cell_inset(
-        &world,
+        &world.substrate.entities,
+        &world.substrate.voxel_anims,
+        &world.interner,
+        &world.terrain_objects,
+        world.resolved_terrain.as_ref(),
         5,
         TargetKind::Entity(2),
         &rules,
     ));
     assert!(!techno_triggers_cell_inset(
-        &world,
+        &world.substrate.entities,
+        &world.substrate.voxel_anims,
+        &world.interner,
+        &world.terrain_objects,
+        world.resolved_terrain.as_ref(),
         6,
         TargetKind::Entity(2),
         &rules,
@@ -3758,7 +3784,15 @@ fn gsi_04_10_spawning_terrain_c4_precedes_uninit_and_guards_reentry() {
             .as_ref()
             .expect("pre-damage resolved terrain"),
     );
-    sim.rebuild_zone_grid(&initial_path);
+    rebuild_zone_grid(
+        sim.playfield_bounds(),
+        &mut sim.zone_grid,
+        &mut sim.path_grid,
+        sim.resolved_terrain.as_ref(),
+        sim.bridge_state.as_ref(),
+        sim.overlay_grid.as_ref(),
+        &initial_path,
+    );
 
     let outer_ref = sim.interner.intern("OUTERWH");
     let later_parent_receiver = EntityDamageEvent::area(

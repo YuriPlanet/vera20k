@@ -23,12 +23,12 @@ const VK_DELETE: u16 = 0x2e;
 /// Thread Stats Ctrl+Alt+G, Lock
 /// Cursor to Window Ctrl+Alt+L, Full Screen Alt+Enter, String Keys Ctrl+Alt+K,
 /// Edit Layout Ctrl+Alt+E, Super Weapon Building Timers Ctrl+Alt+T, Formation
-/// Line F, Formation Lock O, Ferry J,
+/// Line F, Formation Lock O, Ferry J, Guard Zone Ctrl+G,
 /// Rotate Primary I, HD art Page Up, Relation Colours Alt+A and Team Colours
 /// Alt+T.
 /// Retail `KEYBOARDMD.INI` binds none of these keys but F, which is its
 /// Follow; [`HotkeyBindings::move_follow_off_formation_key`] moves that.
-const VERA_DEFAULT_KEYS: [(HotkeyCommand, u16); 16] = [
+const VERA_DEFAULT_KEYS: [(HotkeyCommand, u16); 17] = [
     (HotkeyCommand::PerformanceStats, CTRL_BIT | ALT_BIT | 0x46),
     (HotkeyCommand::ThreadStats, CTRL_BIT | ALT_BIT | 0x47),
     (HotkeyCommand::LockCursor, CTRL_BIT | ALT_BIT | 0x4c),
@@ -40,6 +40,7 @@ const VERA_DEFAULT_KEYS: [(HotkeyCommand, u16); 16] = [
     (HotkeyCommand::FormationLine, FORMATION_LINE_KEY),
     (HotkeyCommand::FormationLock, 0x4f),
     (HotkeyCommand::Ferry, 0x4a),
+    (HotkeyCommand::GuardZone, CTRL_BIT | 0x47),
     (HotkeyCommand::RotatePrimary, 0x49),
     (HotkeyCommand::ToggleHdArt, HD_2D_KEY),
     (HotkeyCommand::RelationColors, ALT_BIT | 0x41),
@@ -140,6 +141,10 @@ pub(crate) enum HotkeyCommand {
     /// transports (`input::ferry`). It comes with a default key like the
     /// five above.
     Ferry,
+    /// In a match: arm the guard zone click for the selected armed units
+    /// (`input::guard_zone`). Ground units defend the zone; aircraft orbit
+    /// over it and return to their airfield to reload when out of ammo.
+    GuardZone,
     /// In a match: the selected factories of one kind take turns being the
     /// primary (`input::primary_rotation`). It comes with a default key.
     RotatePrimary,
@@ -1038,9 +1043,9 @@ mod tests {
             writeln!(ini, "{}={key}", row["ini_name"].as_str().unwrap()).unwrap();
         }
         let loaded = HotkeyBindings::reload_from_ini_bytes(Some(ini.as_bytes()));
-        // The 86 supported retail rows, plus VERA's default keys (Ctrl+D's 0x244 merges
-        // with an existing row here) and the Formation/Ferry/RotatePrimary/
-        // HD art keys below 0x200.
+        // The 86 supported retail rows, plus VERA's default keys (Ctrl+D's 0x244 and
+        // Ctrl+G's 0x247 merge with existing rows here) and the Formation/Ferry/
+        // RotatePrimary/HD art keys below 0x200.
         assert_eq!(loaded.by_key.len(), 101);
         for (index, metadata) in catalog::retail_commands().iter().enumerate() {
             assert_eq!(
@@ -1219,7 +1224,7 @@ mod tests {
             HotkeyBindings::from_ini_bytes(Some(b"[Hotkey]\nDelete=110\nStopObject=83\n"));
         assert_eq!(startup.first_key(HotkeyCommand::Delete), Some(46));
         let serialized = startup.to_ini_string();
-        let expected = "[Hotkey]\nOptions=27\nCenterOnRadarEvent=32\nToggleHdArt=33\nDelete=110\nFormationLine=70\nRotatePrimary=73\nFerry=74\nFormationLock=79\nStopObject=83\nAutoLoad=580\nFullScreen=1037\nRelationColors=1089\nTeamColours=1108\nLayoutEdit=1605\nPerformanceStats=1606\nThreadStats=1607\nConvenienceHelp=1608\nStringKeys=1611\nLockCursor=1612\nSuperweaponTimers=1620\n";
+        let expected = "[Hotkey]\nOptions=27\nCenterOnRadarEvent=32\nToggleHdArt=33\nDelete=110\nFormationLine=70\nRotatePrimary=73\nFerry=74\nFormationLock=79\nStopObject=83\nAutoLoad=580\nGuardZone=583\nFullScreen=1037\nRelationColors=1089\nTeamColours=1108\nLayoutEdit=1605\nPerformanceStats=1606\nThreadStats=1607\nConvenienceHelp=1608\nStringKeys=1611\nLockCursor=1612\nSuperweaponTimers=1620\n";
         assert_eq!(serialized, expected);
         let mut reloaded = HotkeyBindings::reload_from_ini_bytes(Some(serialized.as_bytes()));
         assert_eq!(reloaded.command_at(46), None);
@@ -1475,6 +1480,8 @@ mod tests {
             (HotkeyCommand::FormationLock, 0x4f),
             // Retail leaves J unbound.
             (HotkeyCommand::Ferry, 0x4a),
+            // Retail leaves Ctrl+G unbound.
+            (HotkeyCommand::GuardZone, 0x247),
             // Retail leaves I unbound too.
             (HotkeyCommand::RotatePrimary, 0x49),
         ] {

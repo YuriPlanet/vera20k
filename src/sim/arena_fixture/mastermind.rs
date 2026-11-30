@@ -5,6 +5,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
 use crate::sim::combat::combat_weapon::WeaponSlot;
 use crate::sim::command::{Command, CommandEnvelope};
+use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::{FrameEffects, Simulation, TickLane};
 use crate::util::fixed_math::SimFixed;
 use std::collections::BTreeSet;
@@ -70,7 +71,7 @@ impl MindScene {
         // domain before Reveal/ChangeOwner. The arena supplies terrain only;
         // per-owner mark helpers must not grow mismatched partial domains.
         *sim.fog = crate::sim::vision::FogState::new(64, 64);
-        sim.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         sim.resolve_rule_animation_lists(&rules);
         let mind = sim

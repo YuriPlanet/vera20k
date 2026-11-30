@@ -12,7 +12,11 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{KillCallback, KillSource};
 use crate::sim::components::DriveCoord;
 use crate::sim::movement::{ScatterFlags, ground_pose, locomotor::MovementLayer, walk_head};
+use crate::sim::passenger::clear_all_in_open_transport;
 use crate::sim::passenger::{DepartureRoute, depart_cargo_head};
+use crate::sim::world::entity_object_type;
+use crate::sim::world::foot_can_enter;
+use crate::sim::world::owner_is_human;
 use crate::sim::world::{FrameEffects, SimSoundEvent, UninitContext};
 use crate::util::fixed_math::SimFixed;
 
@@ -191,7 +195,7 @@ impl Simulation {
                 effects,
             );
             if let Some(entity) = self.substrate.entities.get(id) {
-                let mission = if self.owner_is_human(entity.owner()) {
+                let mission = if owner_is_human(&self.session, &self.houses, entity.owner()) {
                     super::MissionType::Guard
                 } else {
                     super::MissionType::Hunt
@@ -242,7 +246,7 @@ impl Simulation {
         let Some(unit) = self.substrate.entities.get(unit_id) else {
             return;
         };
-        let Some(object) = self.entity_object_type(unit, rules) else {
+        let Some(object) = entity_object_type(&self.interner, unit, rules) else {
             return;
         };
         let crew_rules = object.crew_rules();
@@ -251,7 +255,7 @@ impl Simulation {
         let original_owner = unit.owner();
         let origin = ground_pose::position_world_coord(&unit.position);
         if unit.category() == EntityCategory::Unit && open_topped {
-            self.clear_all_in_open_transport(unit_id);
+            clear_all_in_open_transport(&mut self.substrate.entities, unit_id);
         }
         let release_crew = self
             .substrate
@@ -447,7 +451,7 @@ impl Simulation {
                             sim.scenario_rng.next_range_u32_inclusive(1, 100) as i32 <= chance
                         } else if chance < 0 && unit_fallback {
                             cell.is_some_and(|cell| {
-                                matches!(sim.foot_can_enter(
+                                matches!(foot_can_enter(sim.playfield_bounds(), sim.object_placement_scope_depth(), &sim.substrate.occupancy, &sim.substrate.raw_cell_occupation, &sim.substrate.entities, &sim.interner, &sim.terrain_objects, &sim.session, &sim.debug_tools, &sim.fog, &sim.house_alliances, &sim.team_script_vm, &sim.houses, sim.resolved_terrain.as_ref(), sim.overlay_grid.as_ref(), &sim.ares_firestorm,
                             id,
                             cell,
                             crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,

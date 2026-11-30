@@ -5,7 +5,12 @@
 
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::SuperWeaponType;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
+use crate::sim::intern::StringInterner;
+use crate::sim::power_system::PowerStates;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
@@ -31,7 +36,7 @@ pub struct PaidSuperWeaponSelection {
 }
 
 pub(super) fn destination_for_source(
-    sim: &Simulation,
+    interner: &StringInterner,
     rules: &RuleSet,
     source: InternedId,
     sw: &SuperWeaponType,
@@ -39,12 +44,12 @@ pub(super) fn destination_for_source(
     if !sw.pre_click || sw.post_click || sw.use_charge_drain {
         return None;
     }
-    let source = sim.interner.resolve(source);
+    let source = interner.resolve(source);
     rules.super_weapon_order.iter().find_map(|name| {
         let destination = rules.super_weapon(name)?;
         let (pre, _) = super::paid_pair_source(rules, destination)?;
         (pre == source && !destination.pre_click && !destination.use_charge_drain)
-            .then(|| sim.interner.get(name))
+            .then(|| interner.get(name))
             .flatten()
     })
 }
@@ -58,55 +63,58 @@ impl SuperWeapons {
     }
 }
 
+pub(crate) fn validate_paid_super_weapon_selections(
+    houses: &Houses,
+    super_weapons: &SuperWeapons,
+) -> Result<(), &'static str> {
+    for (owner, weapons) in super_weapons.iter() {
+        let mut pending = false;
+        for (source, instance) in weapons {
+            let Some(ticket) = instance.paid_selection else {
+                continue;
+            };
+            if pending {
+                return Err("more than one pending selection for one House");
+            }
+            pending = true;
+            if !houses.contains_key(owner)
+                || instance.owner != *owner
+                || instance.type_id != *source
+                || ticket.source != *source
+            {
+                return Err("selection is not stored on its source and owner");
+            }
+            if ticket.sequence == 0 || ticket.sequence > instance.paid_sequence {
+                return Err("selection sequence is outside its saved source history");
+            }
+            if ticket.destination == *source || !weapons.contains_key(&ticket.destination) {
+                return Err("selection destination is not a distinct retained Super");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Paid selections are Ares state: saved ones load only into a game Ares
+/// plays in (`Simulation::validate_ares_state_for_load`).
+pub(crate) fn validate_paid_super_weapon_selections_for_load(
+    super_weapons: &SuperWeapons,
+    ares: bool,
+) -> Result<(), &'static str> {
+    if ares {
+        return Ok(());
+    }
+    for (_, weapons) in super_weapons.iter() {
+        for (_, instance) in weapons {
+            if instance.paid_sequence != 0 || instance.paid_selection.is_some() {
+                return Err("paid selections require a game Ares plays in");
+            }
+        }
+    }
+    Ok(())
+}
+
 impl Simulation {
-    pub(crate) fn validate_paid_super_weapon_selections(&self) -> Result<(), &'static str> {
-        for (owner, weapons) in self.super_weapons.iter() {
-            let mut pending = false;
-            for (source, instance) in weapons {
-                let Some(ticket) = instance.paid_selection else {
-                    continue;
-                };
-                if pending {
-                    return Err("more than one pending selection for one House");
-                }
-                pending = true;
-                if !self.houses.contains_key(owner)
-                    || instance.owner != *owner
-                    || instance.type_id != *source
-                    || ticket.source != *source
-                {
-                    return Err("selection is not stored on its source and owner");
-                }
-                if ticket.sequence == 0 || ticket.sequence > instance.paid_sequence {
-                    return Err("selection sequence is outside its saved source history");
-                }
-                if ticket.destination == *source || !weapons.contains_key(&ticket.destination) {
-                    return Err("selection destination is not a distinct retained Super");
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Paid selections are Ares state: saved ones load only into a game Ares
-    /// plays in (`Simulation::validate_ares_state_for_load`).
-    pub(crate) fn validate_paid_super_weapon_selections_for_load(
-        &self,
-        ares: bool,
-    ) -> Result<(), &'static str> {
-        if ares {
-            return Ok(());
-        }
-        for (_, weapons) in self.super_weapons.iter() {
-            for (_, instance) in weapons {
-                if instance.paid_sequence != 0 || instance.paid_selection.is_some() {
-                    return Err("paid selections require a game Ares plays in");
-                }
-            }
-        }
-        Ok(())
-    }
-
     /// Read projection for command producers. No money or local cursor state is
     /// owned here. A completed/cancelled sequence is never reused after reload.
     /// Only the Ares launch path stores one, so a game without Ares reads
@@ -124,22 +132,33 @@ impl Simulation {
         owner: InternedId,
         source: InternedId,
     ) -> Option<PaidSuperWeaponSelection> {
-        if !rules.ares_form() {
-            return None;
-        }
-        let sw = rules.super_weapon(self.interner.resolve(source))?;
-        Some(PaidSuperWeaponSelection {
-            source,
-            destination: destination_for_source(self, rules, source, sw)?,
-            sequence: self
-                .super_weapons
-                .get(&owner)?
-                .get(&source)?
-                .paid_sequence
-                .checked_add(1)?,
-        })
+        next_paid_super_weapon_selection(&self.interner, &self.super_weapons, rules, owner, source)
     }
+}
 
+pub fn next_paid_super_weapon_selection(
+    interner: &StringInterner,
+    super_weapons: &SuperWeapons,
+    rules: &RuleSet,
+    owner: InternedId,
+    source: InternedId,
+) -> Option<PaidSuperWeaponSelection> {
+    if !rules.ares_form() {
+        return None;
+    }
+    let sw = rules.super_weapon(interner.resolve(source))?;
+    Some(PaidSuperWeaponSelection {
+        source,
+        destination: destination_for_source(interner, rules, source, sw)?,
+        sequence: super_weapons
+            .get(&owner)?
+            .get(&source)?
+            .paid_sequence
+            .checked_add(1)?,
+    })
+}
+
+impl Simulation {
     /// Cancellation travels through Command like final activation. A stale
     /// cancellation cannot tear down a newer selection, even for the same SW.
     pub(crate) fn cancel_paid_super_weapon_selection(
@@ -196,15 +215,20 @@ impl Simulation {
 /// Whether a paid pair's source still holds its selection: active, not held,
 /// and kept so by the House hold pass ([`super::super_hold`]) as it stands now.
 pub(super) fn source_available(
-    sim: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    power_states: &PowerStates,
+    super_weapons: &SuperWeapons,
     rules: &RuleSet,
     owner: InternedId,
     source: InternedId,
     sw: &SuperWeaponType,
 ) -> bool {
     let (Some(house), Some(instance)) = (
-        sim.houses.get(&owner),
-        sim.super_weapons
+        houses.get(&owner),
+        super_weapons
             .get(&owner)
             .and_then(|supers| supers.get(&source)),
     ) else {
@@ -213,9 +237,16 @@ pub(super) fn source_available(
     if !instance.is_active || instance.is_suspended {
         return false;
     }
-    let providers = super::provider_supers(sim, rules, owner);
-    let low_power = sim
-        .power_states
+    let providers = super::provider_supers(
+        entities,
+        interner,
+        session,
+        houses,
+        super_weapons,
+        rules,
+        owner,
+    );
+    let low_power = power_states
         .get(&owner)
         .is_some_and(|power| power.low_power());
     matches!(
@@ -223,7 +254,7 @@ pub(super) fn source_available(
             instance,
             sw,
             house.is_defeated(),
-            sim.session.game_options().super_weapons || !sw.disableable_from_shell,
+            session.game_options().super_weapons || !sw.disableable_from_shell,
             providers.provided.contains(&source),
             !low_power && providers.online.contains(&source),
             providers.charging.contains(&source),

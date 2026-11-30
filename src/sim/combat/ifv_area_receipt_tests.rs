@@ -6,6 +6,7 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
 use crate::sim::superweapon::invulnerability::{InvulnKind, InvulnerabilityState};
+use crate::sim::world::intern_rule_type_ids;
 use serde_json::Value;
 
 /// The native companion enters DetonateAtCoord directly. The existing
@@ -93,7 +94,7 @@ fn original_area_receipt_selects_nullify_after_em_effect_rng_and_before_return()
         } else {
             None
         };
-        world.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut world.interner, &rules);
         world.resolve_type_handles(&rules);
         *world.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
             row["native_cursor_before"].as_u64().unwrap() as u32,
@@ -165,8 +166,7 @@ fn original_area_receipt_selects_nullify_after_em_effect_rng_and_before_return()
         // isolated native cursor as a whole-receiver identity golden.
         // NPatch (#2968): the receiver starts exactly on yellow (100 of 200),
         // which already counts as yellow, so this hit crosses nothing.
-        let receiver_allocations =
-            u32::from(input["receiver_mode"] == "receiver");
+        let receiver_allocations = u32::from(input["receiver_mode"] == "receiver");
         assert_eq!(
             world.particle_systems().len(),
             receiver_allocations as usize,
@@ -371,7 +371,7 @@ fn native_area_receipt_tracks_dispatch_and_strict_iron_curtain_boundary() {
             });
             Some(id)
         };
-        world.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut world.interner, &rules);
         world.resolve_type_handles(&rules);
         let he = world.interner.intern("HE");
         if input["null_wh"] == true {
@@ -531,7 +531,7 @@ fn area_ic_primary_cell_controls_cross_cell_health() {
             }
             ids.push((id, primary));
         }
-        world.intern_rule_type_ids(&rules);
+        intern_rule_type_ids(&mut world.interner, &rules);
         world.resolve_type_handles(&rules);
         let wh = world.interner.intern("AP");
         let weapon = world.interner.intern("105mm");

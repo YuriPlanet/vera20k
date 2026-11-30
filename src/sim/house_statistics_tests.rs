@@ -9,6 +9,8 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::rng::SimRng;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::Simulation;
+use crate::sim::world::retain_process_state_for_load;
+use crate::sim::world::rng_state;
 use serde_json::Value;
 
 fn capture_accounting_corpus() -> &'static Value {
@@ -100,7 +102,7 @@ fn native_null_record_kill_books_each_live_callback_immediately() {
             .tracking_facts_mut_for_test()
             .set_dont_score_for_test(dont_score);
         sim.substrate.entities.insert(victim);
-        let before_rng = sim.rng_state();
+        let before_rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
         assert_eq!(
             row["observation"]["rng_before"], row["observation"]["rng_after"],
             "{name}: native NULL control made no draw"
@@ -134,7 +136,11 @@ fn native_null_record_kill_books_each_live_callback_immediately() {
                 !victim.seldom.kill_record.is_recorded(),
                 "{name}: live capture is not death"
             );
-            assert_eq!(sim.rng_state(), before_rng, "{name}");
+            assert_eq!(
+                rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
+                before_rng,
+                "{name}"
+            );
         }
         compared.push(name);
     }
@@ -429,7 +435,15 @@ fn native_house_statistics_survive_snapshot_and_retained_ship_terminal_record() 
         let mut restored = GameSnapshot::load_validated(&bytes, 1, 2, "HOUSE-STATS.MAP")
             .unwrap()
             .sim;
-        restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
+        retain_process_state_for_load(
+            &mut restored.substrate.raw_cell_occupation,
+            &mut restored.session,
+            &mut restored.main_rng,
+            &mut restored.mapgen_rng,
+            &mut restored.resolved_terrain,
+            &mut restored.shared_cell_dummy,
+            crate::sim::world::SnapshotProcessState::Live(&sim),
+        );
         restored.restore_after_snapshot_load().unwrap();
         assert_eq!(
             house_totals(&restored.houses[&owner]),
@@ -450,9 +464,20 @@ fn native_house_statistics_survive_snapshot_and_retained_ship_terminal_record() 
             }
         }
         assert_eq!(restored.state_hash(), sim.state_hash());
-        assert_eq!(restored.rng_state(), sim.rng_state());
+        assert_eq!(
+            rng_state(
+                &restored.scenario_rng,
+                &restored.main_rng,
+                &restored.mapgen_rng
+            ),
+            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng)
+        );
         if let Some(expected) = row["terminal_record_loss"].as_u64() {
-            let rng = restored.rng_state();
+            let rng = rng_state(
+                &restored.scenario_rng,
+                &restored.main_rng,
+                &restored.mapgen_rng,
+            );
             restored.record_the_kill(
                 id,
                 crate::sim::combat::KillSource::Techno(None),
@@ -463,7 +488,14 @@ fn native_house_statistics_survive_snapshot_and_retained_ship_terminal_record() 
                 u64::from(restored.houses[&owner].stats.units_lost()),
                 expected
             );
-            assert_eq!(restored.rng_state(), rng);
+            assert_eq!(
+                rng_state(
+                    &restored.scenario_rng,
+                    &restored.main_rng,
+                    &restored.mapgen_rng
+                ),
+                rng
+            );
         }
     }
 }
@@ -490,9 +522,17 @@ fn saved_live_statistics_preserve_terminal_score_and_rng_continuation() {
     let mut restored = GameSnapshot::load_validated(&bytes, 1, 2, "SCORE.MAP")
         .unwrap()
         .sim;
-    restored.retain_process_state_for_load(crate::sim::world::SnapshotProcessState::Live(&sim));
+    retain_process_state_for_load(
+        &mut restored.substrate.raw_cell_occupation,
+        &mut restored.session,
+        &mut restored.main_rng,
+        &mut restored.mapgen_rng,
+        &mut restored.resolved_terrain,
+        &mut restored.shared_cell_dummy,
+        crate::sim::world::SnapshotProcessState::Live(&sim),
+    );
     restored.restore_after_snapshot_load().unwrap();
-    let before_rng = sim.rng_state();
+    let before_rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     assert!(Simulation::finalize_terminal_score_snapshot(
         &sim.session,
         &mut sim.scenario_rng,
@@ -506,7 +546,7 @@ fn saved_live_statistics_preserve_terminal_score_and_rng_continuation() {
         &restored.houses
     ));
     assert_ne!(
-        sim.rng_state(),
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
         before_rng,
         "positive score consumes its existing bonus draw"
     );
@@ -514,6 +554,13 @@ fn saved_live_statistics_preserve_terminal_score_and_rng_continuation() {
         restored.terminal_score_snapshot(),
         sim.terminal_score_snapshot()
     );
-    assert_eq!(restored.rng_state(), sim.rng_state());
+    assert_eq!(
+        rng_state(
+            &restored.scenario_rng,
+            &restored.main_rng,
+            &restored.mapgen_rng
+        ),
+        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng)
+    );
     assert_eq!(restored.state_hash(), sim.state_hash());
 }

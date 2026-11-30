@@ -19,14 +19,18 @@ use vera20k_wasm_ext::triggers::{
     EVENT_PROMOTED, EVENT_TARGET_CHANGED, EVENT_TRANSPORT_EXITED,
 };
 
-use super::decide_tests::{REFUSE, ground_unit, install_decider};
+use super::decide_tests::{IGNORE, REFUSE, ground_unit, install_decider};
 use super::event_tests::{Ev, def, first_record, installed, module};
 use super::house_ref;
 use super::trigger_tests::{memory, received, scenario, sturdy_object};
 use crate::headless_scenario::HeadlessScenario;
+use crate::sim::anim_class::destroy_anim_with_context;
 use crate::sim::combat::{
     EntityDamageEvent, KillCallback, KillSource, RAD_NO_ATTACKER, ReceiverCallFlags, TargetKind,
 };
+use crate::sim::ext_modules::held::ext_module_image;
+use crate::sim::ext_modules::held::maintain_ext_module_anims;
+use crate::sim::world::entity_object_type;
 use crate::sim::world::{FrameEffects, UninitContext};
 
 /// The first delivered record's `other`.
@@ -499,25 +503,162 @@ fn attach_anim_holds_for_its_frames_or_until_detached() {
         .find(|(_, anim)| anim.owner_entity() == Some(gi))
         .map(|(id, _)| *id)
         .expect("the kept animation");
-    sim.destroy_anim_with_context(first, rules);
+    destroy_anim_with_context(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        first,
+        rules,
+    );
     assert_eq!(owned(sim), held - 1);
     sim.session.set_binary_frame_for_test(frame + 1);
-    sim.maintain_ext_module_anims(rules);
+    maintain_ext_module_anims(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        &mut sim.ext_modules,
+        rules,
+    );
     assert_eq!(owned(sim), held, "put back while the GI shows");
     sim.session.set_binary_frame_for_test(frame + 2);
-    sim.maintain_ext_module_anims(rules);
+    maintain_ext_module_anims(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        &mut sim.ext_modules,
+        rules,
+    );
     assert_eq!(owned(sim), held, "kept before its time is up");
     sim.session.set_binary_frame_for_test(frame + 3);
-    sim.maintain_ext_module_anims(rules);
+    maintain_ext_module_anims(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        &mut sim.ext_modules,
+        rules,
+    );
     assert_eq!(owned(sim), held - 1, "destroyed when its time is up");
     let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
     cloak.establish_unlimbo_fully_cloaked();
     sim.substrate.entities.get_mut(gi).expect("GI").cloak = Some(Box::new(cloak));
-    assert_eq!(act(sim, ATTACH_ANIM, anim, -1).1, vera20k_wasm_ext::Status::Ok);
-    assert_eq!(owned(sim), held - 1, "attaching to a cloaked object must not reveal it");
+    assert_eq!(
+        act(sim, ATTACH_ANIM, anim, -1).1,
+        vera20k_wasm_ext::Status::Ok
+    );
+    assert_eq!(
+        owned(sim),
+        held - 1,
+        "attaching to a cloaked object must not reveal it"
+    );
     sim.substrate.entities.get_mut(gi).expect("GI").cloak = None;
     sim.session.set_binary_frame_for_test(frame + 10_000);
-    sim.maintain_ext_module_anims(rules);
+    maintain_ext_module_anims(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.resolved_terrain,
+        &sim.shared_cell_dummy,
+        &mut sim.overlay_grid,
+        &mut sim.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        &mut sim.ext_modules,
+        rules,
+    );
     assert_eq!(owned(sim), held, "kept until detached");
     assert_eq!(act(sim, DETACH_ANIM, -1, 0).1, vera20k_wasm_ext::Status::Ok);
     assert_eq!(owned(sim), held - 1, "detached");
@@ -558,7 +699,12 @@ fn tint_modifiers_compose_into_the_module_tint() {
         };
         sim.ext_modules
             .modifiers
-            .insert(&mut sim.substrate.entities, handle, modifier)
+            .insert(
+                &mut sim.substrate.entities,
+                &mut sim.houses,
+                handle,
+                modifier,
+            )
             .expect("the modifier fits");
     }
     let entity = sim.entities().get(target).expect("GI");
@@ -591,12 +737,15 @@ fn image_override_takes_a_type_of_the_objects_category() {
     };
     let prop = property_id("ImageOverride").expect("a property");
     let kind = |name: &str| {
-        super::type_ref(NAME_TECHNO_TYPE, rules.type_handle(name).expect("retail type").0)
+        super::type_ref(
+            NAME_TECHNO_TYPE,
+            rules.type_handle(name).expect("retail type").0,
+        )
     };
     assert_eq!(host.set(gi as i64, prop, kind("E2")), Ok(Status::Ok));
     assert_eq!(host.get(gi as i64, prop), Ok((kind("E2"), Status::Ok)));
     assert_eq!(host.set(gi as i64, prop, kind("MTNK")), Ok(Status::Refused));
-    assert_eq!(host.sim.ext_module_image(gi), Some("E2"));
+    assert_eq!(ext_module_image(&host.sim.ext_modules, gi), Some("E2"));
     assert_eq!(host.set(gi as i64, prop, 0), Ok(Status::Ok));
     assert_eq!(host.get(gi as i64, prop), Ok((0, Status::Ok)));
 }
@@ -613,10 +762,14 @@ fn a_world_copy_keeps_the_variable_declarations() {
         visibility: Visibility::Public,
         default: 0,
     };
-    modules
+    modules.vars.declare(std::iter::once((
+        super::ModuleSource::Mod,
+        std::slice::from_ref(&decl),
+    )));
+    let var = modules
         .vars
-        .declare(std::iter::once((super::ModuleSource::Mod, std::slice::from_ref(&decl))));
-    let var = modules.vars.find(super::ModuleSource::Mod, "Level").expect("declared");
+        .find(super::ModuleSource::Mod, "Level")
+        .expect("declared");
     modules.vars.set(var, super::vars::Holder::Object(7), 3);
     let copy = modules.clone();
     assert_eq!(copy.vars.find(super::ModuleSource::Mod, "Level"), Some(var));
@@ -639,7 +792,7 @@ fn an_immunity_override_nullifies_a_radiation_hit() {
         let runtime = &mut scene.runtime;
         let rules = &runtime.resources.rules;
         let sim = &mut runtime.simulation;
-        let object = sim.entity_object_type(sim.entities().get(target)?, rules)?;
+        let object = entity_object_type(&sim.interner, sim.entities().get(target)?, rules)?;
         let armor = object.armor_id();
         let warhead = rules
             .warheads_iter()
@@ -663,7 +816,12 @@ fn an_immunity_override_nullifies_a_radiation_hit() {
             };
             sim.ext_modules
                 .modifiers
-                .insert(&mut sim.substrate.entities, handle, modifier)
+                .insert(
+                    &mut sim.substrate.entities,
+                    &mut sim.houses,
+                    handle,
+                    modifier,
+                )
                 .expect("the modifier fits");
         }
         let entity = sim.entities().get(target)?;
@@ -756,7 +914,12 @@ fn put_modifier(
     };
     sim.ext_modules
         .modifiers
-        .insert(&mut sim.substrate.entities, handle, modifier)
+        .insert(
+            &mut sim.substrate.entities,
+            &mut sim.houses,
+            handle,
+            modifier,
+        )
         .expect("the modifier fits");
 }
 
@@ -817,6 +980,82 @@ fn a_deploy_allowed_refusal_keeps_a_standing_gi_standing() {
         .effective()
         .known();
     assert_ne!(mission, Some(MissionType::Unload), "the Unload ended");
+}
+
+fn walking(scene: &HeadlessScenario, id: u64) -> bool {
+    scene
+        .sim()
+        .entities()
+        .get(id)
+        .is_some_and(|entity| crate::sim::movement::motion_query::is_moving(entity) == Some(true))
+}
+
+/// A walking GI whose deploy is pending still asks `DeployAllowed` when his
+/// Walk stop runs the Stop callback (`0x00521B40`), now as a stop follow-up
+/// applied once the stop has returned: with a decider that leaves the answer
+/// alone he deploys where he stops, with one that refuses he stands there,
+/// the pending byte dropped either way.
+#[test]
+fn a_walking_gis_pending_deploy_still_asks_deploy_allowed() {
+    use crate::sim::command::Command;
+    // `None` only when the retail scene is missing.
+    let walk_and_stop = |key: i32| {
+        let (mut scene, gi) = lone_gi()?;
+        install_decider(&mut scene, EVENT_DEPLOY_ALLOWED, key, gi as i64);
+        let (x, y) = {
+            let entity = scene.sim().entities().get(gi).expect("the GI");
+            (entity.position.rx(), entity.position.ry())
+        };
+        let order = Command::Move {
+            entity_id: gi,
+            target_rx: x + 3,
+            target_ry: y,
+        };
+        order_until(&mut scene, order, 30, |scene| walking(scene, gi));
+        assert!(walking(&scene, gi), "the GI walks");
+        scene
+            .runtime
+            .simulation
+            .substrate
+            .entities
+            .get_mut(gi)
+            .expect("the GI")
+            .mission_leaf
+            .set_infantry_pending_deploy(1);
+        for _ in 0..150 {
+            scene.tick();
+            if !walking(&scene, gi) {
+                break;
+            }
+        }
+        assert!(!walking(&scene, gi), "the GI stops");
+        let m = memory(&scene);
+        assert_eq!(
+            i32::from_le_bytes(m[512 + 4..512 + 8].try_into().expect("4 bytes")),
+            EVENT_DEPLOY_ALLOWED,
+            "the pending deploy was asked"
+        );
+        assert_eq!(
+            i64::from_le_bytes(m[512 + 24..512 + 32].try_into().expect("8 bytes")),
+            gi as i64,
+            "`subject` the GI"
+        );
+        let pending = scene
+            .sim()
+            .entities()
+            .get(gi)
+            .and_then(|entity| entity.mission_leaf.as_infantry())
+            .expect("the GI")
+            .pending_deploy();
+        assert_eq!(pending, 0, "the Stop callback dropped the pending byte");
+        Some(deploying(&scene, gi))
+    };
+    let Some(allowed) = walk_and_stop(IGNORE) else {
+        return;
+    };
+    assert!(allowed, "allowed: he deploys where he stopped");
+    let refused = walk_and_stop(REFUSE).expect("second scene");
+    assert!(!refused, "refused: he stands where he stopped");
 }
 
 /// A GI duel scene with an American Grizzly east of the Russian GI and the
@@ -1028,7 +1267,8 @@ fn cloaked_reads_the_cloak_state() {
         runtime
             .simulation
             .with_module_host(&runtime.resources.rules, super::ModuleSource::Map, |host| {
-                host.reader().read(unit as i64, super::tests::prop("Cloaked"))
+                host.reader()
+                    .read(unit as i64, super::tests::prop("Cloaked"))
             })
             .expect("a valid read")
     };

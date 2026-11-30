@@ -476,6 +476,7 @@ pub(super) fn apply_selection_mutation(
     }
     match_state.input.selection_order = ordered.clone();
     match_state.input.selection_order_pending = true;
+    match_state.input.guard_zone.disarm();
     let Some(owner) = preferred_local_owner(match_state) else {
         return true;
     };

@@ -15,10 +15,28 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::{DriveCoord, TrackProgress};
+use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::movement::cell_contact::uncloak_contacts_at_cell;
+use crate::sim::movement::foot_approach::object_crushable_by_unit;
+use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
+use crate::sim::movement::foot_mark::foot_mark_remove;
+use crate::sim::movement::locomotor_owner::try_end_piggyback;
+use crate::sim::movement::tube_movement::track_tube_head;
 use crate::sim::pathfinding::PathGrid;
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::cell_objects;
+use crate::sim::world::cell_overlay;
+use crate::sim::world::entity_object_type;
+use crate::sim::world::foot_can_enter;
+use crate::sim::world::next_cell_object;
 use crate::sim::world::{FrameEffects, Simulation};
 use std::sync::Arc;
 
@@ -107,7 +125,7 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
     ) -> bool {
         let ares = rules.ares_form();
-        self.force_track_observed(id, selector, supplied, ares, &mut |sim, id, coord| {
+        self.force_track_observed(id, selector, supplied, ares, |sim, id, coord| {
             sim.pickup_crate_at(
                 id,
                 super::foot_path::coord_cell(coord),
@@ -147,7 +165,7 @@ impl Simulation {
         selector: i32,
         supplied: DriveCoord,
         ares: bool,
-        receive: &mut impl FnMut(&mut Simulation, u64, DriveCoord) -> bool,
+        receive: impl FnOnce(&mut Simulation, u64, DriveCoord) -> bool,
     ) -> bool {
         use crate::rules::locomotor_type::LocomotorKind;
         let Some(entity) = self.substrate.entities.get_mut(id) else {
@@ -261,12 +279,20 @@ impl Simulation {
         }
         // Drive4B1297 / Ship6A095F: a tube word with no selected track enters
         // the tube instead of the paid loop.
-        if self.track_tube_head(
+        if track_tube_head(
+            self.playfield_bounds(),
+            &mut self.substrate,
+            &self.interner,
+            &mut self.lifecycle_test_events,
+            &mut self.zone_grid,
+            &mut self.path_grid,
+            &self.structure_navigation_cells,
+            &mut self.resolved_terrain,
+            &mut self.overlay_grid,
             invocation.entity_id,
             invocation.family,
             rules,
             registry,
-            effects,
         )? {
             return Ok(TrackPass::default());
         }
@@ -292,15 +318,15 @@ impl Simulation {
     ) -> u32 {
         self.run_track_points_observed(invocation, fresh_budget, rules, registry, &mut |_, _, _| {})
     }
+}
 
-    pub(super) fn track_survives(&self, id: u64) -> bool {
-        self.substrate.entities.get(id).is_some_and(|entity| {
-            entity.lifecycle.object_alive()
-                && !entity.lifecycle.in_limbo()
-                && !entity.is_falling_down()
-        })
-    }
+pub(super) fn track_survives(entities: &EntityStore, id: u64) -> bool {
+    entities.get(id).is_some_and(|entity| {
+        entity.lifecycle.object_alive() && !entity.lifecycle.in_limbo() && !entity.is_falling_down()
+    })
+}
 
+impl Simulation {
     /// The track (`+0x58`/`+0x5C`), HeadToCoord (`+0x40`) and owner Location (`+0x9C`)
     /// that Process_Drive_Track (Drive `0x004B0F20`, Ship `0x006A05F0`) reads.
     fn track_state(
@@ -420,7 +446,16 @@ impl Simulation {
                 }
                 // Native clears Head_To and selector before target+4C, then
                 // queries the owner's physical cell and fresh +4C height.
-                let reached = self.track_reached_destination(id, family, rules)?;
+                let reached = track_reached_destination(
+                    &self.substrate.entities,
+                    &self.substrate.voxel_anims,
+                    &self.interner,
+                    &self.terrain_objects,
+                    self.resolved_terrain.as_ref(),
+                    id,
+                    family,
+                    rules,
+                )?;
                 if let Some(entity) = self.substrate.entities.get_mut(id)
                     && reached
                     && let Some(loco) = entity.locomotor.as_mut()
@@ -437,7 +472,7 @@ impl Simulation {
                     )
                     .map_err(|error| error.cause)?;
                 observe(self, id, TrackWorldEvent::PerCell);
-                if !self.track_survives(id) {
+                if !track_survives(&self.substrate.entities, id) {
                     return Ok(pass.abort());
                 }
                 if reached {
@@ -477,7 +512,7 @@ impl Simulation {
                 break;
             }
 
-            if self.track_occupation_enabled(id) {
+            if track_occupation_enabled(&self.substrate.entities, id) {
                 Self::track_raw_mark(
                     &mut self.substrate,
                     &self.path_grid,
@@ -599,7 +634,7 @@ impl Simulation {
                 )?
             {
                 chain_allowed = false;
-                if !self.track_survives(id) {
+                if !track_survives(&self.substrate.entities, id) {
                     return Ok(pass);
                 }
             }
@@ -664,14 +699,15 @@ impl Simulation {
         }
         Ok(pass)
     }
+}
 
-    fn track_occupation_enabled(&self, id: u64) -> bool {
-        self.substrate
-            .entities
-            .get(id)
-            .is_some_and(|entity| entity.foot_occupation_enabled())
-    }
+fn track_occupation_enabled(entities: &EntityStore, id: u64) -> bool {
+    entities
+        .get(id)
+        .is_some_and(|entity| entity.foot_occupation_enabled())
+}
 
+impl Simulation {
     /// Unit7441B0/744210 select the raw plane from exact live XYZ; REMOVE
     /// deliberately does not require a surviving structural bridge flag.
     pub(super) fn track_raw_mark(
@@ -826,14 +862,36 @@ impl Simulation {
                 },
             )
         };
-        let mut cursor = self.cell_objects(entered, layer).next();
+        let mut cursor = cell_objects(
+            &self.substrate.occupancy,
+            &self.terrain_objects,
+            entered,
+            layer,
+        )
+        .next();
         while let Some(member) = cursor {
-            cursor = self.next_cell_object(member);
+            cursor = next_cell_object(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.terrain_objects,
+                self.resolved_terrain.as_ref(),
+                member,
+            );
             match member {
                 CellObjectMember::Entity(victim) => {
                     if victim == id
                         || self.substrate.entities.get(victim).is_none()
-                        || self.object_crushable_by_unit(id, victim, rules)
+                        || object_crushable_by_unit(
+                            &self.substrate.entities,
+                            &self.interner,
+                            &self.house_alliances,
+                            self.session.binary_frame(),
+                            id,
+                            victim,
+                            rules,
+                        )
                     {
                         continue;
                     }
@@ -887,7 +945,20 @@ impl Simulation {
         let selected_cell = cell(coord);
         let crossing = old != selected_cell;
         if crossing {
-            self.foot_mark_remove(id, rules, registry, effects);
+            foot_mark_remove(
+                self.playfield_bounds(),
+                &mut self.substrate,
+                &self.interner,
+                &mut self.lifecycle_test_events,
+                &mut self.zone_grid,
+                &mut self.path_grid,
+                &self.structure_navigation_cells,
+                &mut self.resolved_terrain,
+                &mut self.overlay_grid,
+                id,
+                rules,
+                registry,
+            );
             observe(self, id, TrackWorldEvent::MarkRemove);
         }
         // A same-cell SetLocation runs with Marked cleared: the paid point
@@ -979,23 +1050,22 @@ impl Simulation {
             self.substrate.replace_foot_marked_byte(id, marked);
         }
         if crossing {
-            self.foot_mark_put_observed(
-                id,
-                rules,
-                registry,
-                &mut |sim, id| observe(sim, id, TrackWorldEvent::MarkPut),
-                effects,
-            );
+            self.foot_mark_put_observed(id, rules, registry, &mut |sim, id| {
+                observe(sim, id, TrackWorldEvent::MarkPut)
+            });
         }
         if let Some(target) = pre_entry_cell {
             // Drive4B1999..4B1A58, after Mark(DOWN)4B1993 and before
             // SetHeight/track continuation. Type+D2B is TiltsWhenCrushes;
             // target+44/+2A8 is the live overlay/Wall, not a navigation head.
-            let wall = self
-                .cell_overlay(target)
-                .overlay_id
-                .and_then(|overlay| registry?.flags(overlay))
-                .is_some_and(|flags| flags.wall);
+            let wall = cell_overlay(
+                self.resolved_terrain.as_ref(),
+                self.overlay_grid.as_ref(),
+                target,
+            )
+            .overlay_id
+            .and_then(|overlay| registry?.flags(overlay))
+            .is_some_and(|flags| flags.wall);
             let Some(entity) = self.substrate.entities.get(id) else {
                 return;
             };
@@ -1095,30 +1165,27 @@ impl Simulation {
             Self::track_raw_mark_at(substrate, path_grid, resolved_terrain, id, coord, put, ares);
         }
     }
+}
 
-    /// The raw (Cell, plane) pairs whose vehicle bit
-    /// [`Self::track_apply_occupation`]`(id, family, false)` clears, read
-    /// without clearing them.
-    pub(super) fn track_occupation_cleared(
-        &self,
-        id: u64,
-        family: TrackFamily,
-    ) -> Vec<((u16, u16), MovementLayer)> {
-        let supplied = head_or_null(self.substrate.entities.get(id), family);
-        Self::track_occupation_coords(&self.substrate, id, family, supplied)
-            .into_iter()
-            .flatten()
-            .map(|coord| {
-                super::foot_mark::raw_occupation_plane(
-                    coord,
-                    false,
-                    self.resolved_terrain.as_ref(),
-                    self.path_grid.as_deref(),
-                )
-            })
-            .collect()
-    }
+/// The raw (Cell, plane) pairs whose vehicle bit
+/// [`Self::track_apply_occupation`]`(id, family, false)` clears, read
+/// without clearing them.
+pub(super) fn track_occupation_cleared(
+    substrate: &ObjectSubstrate,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    family: TrackFamily,
+) -> Vec<((u16, u16), MovementLayer)> {
+    let supplied = head_or_null(substrate.entities.get(id), family);
+    Simulation::track_occupation_coords(substrate, id, family, supplied)
+        .into_iter()
+        .flatten()
+        .map(|coord| super::foot_mark::raw_occupation_plane(coord, false, terrain, path_grid))
+        .collect()
+}
 
+impl Simulation {
     /// The coordinates Apply_Track_Occupation_Mode marks or clears for
     /// `supplied`, in its order: the RawTrack handoff point while the turn
     /// has not passed it, then `supplied`. Neither without a track or for a
@@ -1219,7 +1286,23 @@ impl Simulation {
             );
             (height, cells.lookup(target))
         };
-        let code = self.foot_can_enter(
+        let code = foot_can_enter(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.fog,
+            &self.house_alliances,
+            &self.team_script_vm,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.overlay_grid.as_ref(),
+            &self.ares_firestorm,
             id,
             native,
             super::infantry_entry::InfantryEntryArgs {
@@ -1234,13 +1317,29 @@ impl Simulation {
             0 | 2 => {}
             //4B1E52..4B1E68: ground-list+FC contact callbacks, no chain.
             1 => {
-                self.uncloak_contacts_at_cell(target, rules)?;
+                uncloak_contacts_at_cell(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &mut self.sound_events,
+                    self.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
+                    target,
+                    rules,
+                )?;
                 return Ok(false);
             }
             //4B1E6D..4B1EBB: the gate question, answer discarded.
             3 => {
                 let _ = crate::sim::gate_runtime::request_gate_open_for_cell(
-                    self,
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.house_alliances,
+                    &self.houses,
+                    self.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
                     (target.0 as u16, target.1 as u16),
                     id,
                     rules,
@@ -1297,7 +1396,7 @@ impl Simulation {
             // Drive4B1D06 / Ship6A1349 clear it before the survival ladder.
             set_track_valid(entity, family, false);
         }
-        if !self.track_survives(id) {
+        if !track_survives(&self.substrate.entities, id) {
             return Ok(true);
         }
         let entity = self.substrate.entities.get_mut(id).unwrap();
@@ -1345,44 +1444,52 @@ impl Simulation {
         }
         Ok(true)
     }
+}
 
-    fn track_reached_destination(
-        &self,
-        id: u64,
-        family: TrackFamily,
-        rules: &RuleSet,
-    ) -> Result<bool, String> {
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return Ok(false);
-        };
-        let Some(target) = entity.navigation.nav_com() else {
-            return Ok(false);
-        };
-        let coord = super::navcom::nav_target_coordinate(
-            target,
-            Some(id),
-            self,
-            self.resolved_terrain.as_ref(),
-            Some((rules, &self.interner)),
-        )?;
-        let destination = entity
-            .locomotor
-            .as_ref()
-            .and_then(|loco| loco.track_destination(family));
-        let Some(destination) = destination else {
-            return Ok(false);
-        };
-        // Drive4B2180..2194 / Ship6A17C3..17D7 query OWNER +4C for Z.
-        // The cleared head makes ordinary +4C resolve to the placed owner;
-        // NavCom contributes only the horizontal cell test.
-        if cell(coord) != cell(position_world_coord(&entity.position)) {
-            return Ok(false);
-        }
-        let owner = self.foot_navigation_coordinate(id)?;
-        Ok(owner.z.wrapping_sub(destination.z).wrapping_abs()
-            < 2 * crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS)
+fn track_reached_destination(
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    family: TrackFamily,
+    rules: &RuleSet,
+) -> Result<bool, String> {
+    let Some(entity) = entities.get(id) else {
+        return Ok(false);
+    };
+    let Some(target) = entity.navigation.nav_com() else {
+        return Ok(false);
+    };
+    let coord = super::navcom::nav_target_coordinate(
+        target,
+        Some(id),
+        entities,
+        voxel_anims,
+        terrain_objects,
+        terrain,
+        Some((rules, interner)),
+    )?;
+    let destination = entity
+        .locomotor
+        .as_ref()
+        .and_then(|loco| loco.track_destination(family));
+    let Some(destination) = destination else {
+        return Ok(false);
+    };
+    // Drive4B2180..2194 / Ship6A17C3..17D7 query OWNER +4C for Z.
+    // The cleared head makes ordinary +4C resolve to the placed owner;
+    // NavCom contributes only the horizontal cell test.
+    if cell(coord) != cell(position_world_coord(&entity.position)) {
+        return Ok(false);
     }
+    let owner = foot_navigation_coordinate(entities, terrain, id)?;
+    Ok(owner.z.wrapping_sub(destination.z).wrapping_abs()
+        < 2 * crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS)
+}
 
+impl Simulation {
     /// Shared Foot EnterIdle4D82B0 base, reused by class receivers.
     /// Executed native latch/END/NavQueue controls: foot_enter_idle.json.
     /// Actual-GI Archive consumer: basic-factory-output-prerequisites packet.
@@ -1433,7 +1540,16 @@ impl Simulation {
         // Foot4D831A..8376 asks the active IPiggyback, whatever its class,
         // and ends it before NavQueue when its Is_Ok_To_End allows.
         // Unit saves the base return but still executes its own receiver tail.
-        let ended = self.try_end_piggyback(id, rules);
+        let ended = try_end_piggyback(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            self.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            id,
+            rules,
+        );
         let Some(entity) = self.substrate.entities.get_mut(id) else {
             return false;
         };
@@ -1477,7 +1593,9 @@ impl Simulation {
                 super::ground_pose::object_get_coords(entity, self.resolved_terrain.as_ref());
             let there = super::ground_pose::target_get_coords(
                 target,
-                self,
+                &self.substrate.entities,
+                &self.substrate.voxel_anims,
+                &self.terrain_objects,
                 self.resolved_terrain
                     .as_ref()
                     .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
@@ -1634,7 +1752,16 @@ impl Simulation {
         } else if unloads {
             Some(MissionType::Unload)
         } else if miner {
-            harvester_idle_selection(self, id, rules, skip_human_land_check)
+            harvester_idle_selection(
+                &self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.houses,
+                self.resolved_terrain.as_ref(),
+                id,
+                rules,
+                skip_human_land_check,
+            )
         } else if armed {
             crate::sim::world::foot_enter_idle_mode_selection(
                 rules,
@@ -1643,7 +1770,14 @@ impl Simulation {
                 false,
                 false,
                 effective,
-                unit_idle_guard_pick(self, id, rules),
+                unit_idle_guard_pick(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.team_script_vm,
+                    &self.houses,
+                    id,
+                    rules,
+                ),
             )
             .queued_mission()
         } else {
@@ -1676,8 +1810,7 @@ impl Simulation {
                         .get(contact)
                         .is_some_and(|building| {
                             building.category() == EntityCategory::Structure
-                                && self
-                                    .entity_object_type(building, rules)
+                                && entity_object_type(&self.interner, building, rules)
                                     .is_some_and(|object| object.bunker)
                         })
                         && self.substrate.occupancy.first_building_on_layer(
@@ -1756,15 +1889,21 @@ mod force_tests;
 /// slave (`+0x2DC`), a slave master (`+0x2D8`) or in a tank bunker
 /// (`+0x2E4`); otherwise Guard. Unlike Infantry's pick, a human's House
 /// takes the IQ test too.
-fn unit_idle_guard_pick(sim: &Simulation, id: u64, rules: &RuleSet) -> MissionType {
-    let Some(entity) = sim.substrate.entities.get(id) else {
+fn unit_idle_guard_pick(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    teams: &TeamScriptVm,
+    houses: &Houses,
+    id: u64,
+    rules: &RuleSet,
+) -> MissionType {
+    let Some(entity) = entities.get(id) else {
         return MissionType::Guard;
     };
-    let wide = sim
-        .houses
+    let wide = houses
         .get(&entity.owner())
         .is_some_and(|house| house.current_iq() >= rules.general.iq_guard_area)
-        || sim.entity_object_type(entity, rules).is_some_and(|object| {
+        || entity_object_type(interner, entity, rules).is_some_and(|object| {
             crate::sim::combat::veterancy::has_weapon_ability(
                 entity.veterancy.rank_kind(),
                 object,
@@ -1772,7 +1911,7 @@ fn unit_idle_guard_pick(sim: &Simulation, id: u64, rules: &RuleSet) -> MissionTy
             ) || object.default_to_guard_area
         });
     if wide
-        && sim.team_script_vm.team_for_member(id).is_none()
+        && teams.team_for_member(id).is_none()
         && entity.seldom.slave.owner().is_none()
         && entity.slave_manager.is_none()
         && entity.bunker.link().installed_in().is_none()
@@ -1813,12 +1952,16 @@ fn unit_idle_guard_pick(sim: &Simulation, id: u64, rules: &RuleSet) -> MissionTy
 /// Decompiler parameter numbering included implicit this. Terminal +484(0,1)
 /// therefore retains the human land check.
 fn harvester_idle_selection(
-    sim: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
     id: u64,
     rules: &RuleSet,
     skip_human_land_check: bool,
 ) -> Option<MissionType> {
-    let entity = sim.substrate.entities.get(id)?;
+    let entity = entities.get(id)?;
     if !entity.seldom.radio_contacts.is_empty() {
         return None;
     }
@@ -1829,20 +1972,22 @@ fn harvester_idle_selection(
         return None;
     }
     let human = !skip_human_land_check
-        && sim
-            .houses
+        && houses
             .get(&entity.owner())
-            .is_none_or(|house| house.is_controlled_by_human(sim.session.rule_policy()));
-    let weeder = sim
-        .entity_object_type(entity, rules)
-        .is_some_and(|obj| !obj.harvester && obj.weeder);
+            .is_none_or(|house| house.is_controlled_by_human(session.rule_policy()));
+    let weeder =
+        entity_object_type(interner, entity, rules).is_some_and(|obj| !obj.harvester && obj.weeder);
     let wanted_land = if weeder {
         crate::rules::terrain_rules::LandType::Weeds
     } else {
         crate::rules::terrain_rules::LandType::Tiberium
     };
-    let land_matches =
-        cell_land_type_is(sim, entity.position.rx(), entity.position.ry(), wanted_land);
+    let land_matches = cell_land_type_is(
+        terrain,
+        entity.position.rx(),
+        entity.position.ry(),
+        wanted_land,
+    );
     Some(if human && !land_matches {
         MissionType::Guard
     } else {
@@ -1854,12 +1999,12 @@ fn harvester_idle_selection(
 /// type, which the overlay recompute keeps current when ore is placed or
 /// removed. Without resolved terrain no cell has a land type.
 fn cell_land_type_is(
-    sim: &Simulation,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
     rx: u16,
     ry: u16,
     wanted: crate::rules::terrain_rules::LandType,
 ) -> bool {
-    sim.resolved_terrain.as_ref().is_some_and(|terrain| {
+    resolved_terrain.is_some_and(|terrain| {
         terrain
             .cell(rx, ry)
             .is_some_and(|cell| cell.land_type == wanted.as_index())
