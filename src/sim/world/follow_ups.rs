@@ -12,6 +12,7 @@ use crate::sim::intern::InternedId;
 
 use super::{FrameEffects, Simulation};
 use crate::sim::anim_class::AnimStore;
+use crate::sim::entity_store::EntityStore;
 
 /// What a new discovery leaves for the world when its caller is the sight
 /// walk's cell notification or a Foot's cell entry
@@ -20,8 +21,8 @@ use crate::sim::anim_class::AnimStore;
 /// runs both inside DiscoveredBy (`TechnoClass 0x006F4960`, Building
 /// `0x0044D5D0`).
 /// Sim-scale deviation: left, it runs after the turn, frame step, House,
-/// command dispatch or load-time placement that made the discovery, in the
-/// same frame. What the discovery decides (its bits, Ambush's Hunt, the power
+/// command dispatch or load step that made the discovery, never in a later
+/// frame. What the discovery decides (its bits, Ambush's Hunt, the power
 /// invalidation, Ares's recheck, House `+0x1F4`, the built type, whether the
 /// building opens) it decides at once, except after a due Tag event, which
 /// gamemd reads after the Tag's callbacks.
@@ -38,6 +39,29 @@ pub(crate) enum DiscoveryFollowUp {
         id: u64,
         scenario_initialization: bool,
     },
+}
+
+impl DiscoveryFollowUp {
+    /// Whether one the world held to the end of its producer still applies
+    /// when the world comes to it ([`Simulation::apply_world_follow_ups`]).
+    /// A Tag event fires for an object still stored, even one that died
+    /// since its discovery (residual: there its "discovered" event follows
+    /// its death's). A Grand_Opening runs only for a building still alive on
+    /// the map. Residual: gamemd opened it at the discovery, before its Limbo
+    /// took the opening back; that Limbo revokes the type's self-heal whether
+    /// or not the building opened (`0x004459AE`). Opening it after its Limbo
+    /// would leave its house the self-heal for good and start the opening
+    /// anims of a building off the map. One run at once, or after its own
+    /// Tag event, does not ask: gamemd's Building tail (`0x0044D5D0`) opens a
+    /// building its Tag event destroyed.
+    fn still_applies(self, entities: &EntityStore) -> bool {
+        match self {
+            Self::TagEvent { id, .. } => entities.contains(id),
+            Self::GrandOpening { id, .. } => entities
+                .get(id)
+                .is_some_and(|entity| entity.is_object_alive() && !entity.in_limbo()),
+        }
+    }
 }
 
 /// The discoveries' follow-ups waiting for the world ([`DiscoveryFollowUp`]),
@@ -116,7 +140,9 @@ impl Simulation {
                     self.apply_anim_follow_up(follow_up, rules, frame_effects)
                 }
                 WorldFollowUp::Discovery(follow_up) => {
-                    self.apply_discovery_follow_up(follow_up, rules, frame_effects)
+                    if follow_up.still_applies(&self.substrate.entities) {
+                        self.apply_discovery_follow_up(follow_up, rules, frame_effects)
+                    }
                 }
             }
             for nested in take_world_follow_ups(

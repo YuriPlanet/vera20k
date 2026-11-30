@@ -583,9 +583,8 @@ fn discover_techno_with_tail(
 impl Simulation {
     /// Run what a discovery left ([`DiscoveryFollowUp`]): at once from
     /// [`Self::discover_techno`], or from [`Self::apply_world_follow_ups`]
-    /// for [`leave_techno_discovery`]. A left Tag event fires for an
-    /// object still stored, even one that died after its discovery in the
-    /// same turn (residual: there its "discovered" event follows its death's).
+    /// for [`leave_techno_discovery`] when it still applies
+    /// ([`DiscoveryFollowUp::still_applies`]).
     pub(crate) fn apply_discovery_follow_up(
         &mut self,
         follow_up: DiscoveryFollowUp,
@@ -594,9 +593,6 @@ impl Simulation {
     ) {
         match follow_up {
             DiscoveryFollowUp::TagEvent { id, viewer } => {
-                if !self.substrate.entities.contains(id) {
-                    return;
-                }
                 self.dispatch_object_tag_event(
                     id,
                     4,
@@ -619,6 +615,8 @@ impl Simulation {
                     &mut self.houses,
                     id,
                     viewer,
+                    // A Tag event is left only outside ScenarioInit
+                    // (`record_techno_discovery`), as it stood at the discovery.
                     false,
                     rules,
                 ) {

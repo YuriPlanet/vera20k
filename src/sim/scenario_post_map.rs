@@ -216,6 +216,7 @@ impl Simulation {
                 );
             }
         }
+        self.apply_post_map_step_follow_ups(input.rules);
 
         // Post_Map_Init runs for non-campaign scenarios only. Its camera step
         // (`0x006869A6`) follows the starting units and crates; the AI credits
@@ -252,6 +253,7 @@ impl Simulation {
                 }
             }
             self.ally_special_house_with_every_house(&input);
+            self.apply_post_map_step_follow_ups(input.rules);
         }
 
         // Post_Map_Init686AFE calls68C050 after launch alliances. Authored
@@ -312,6 +314,7 @@ impl Simulation {
             &self.trigger_runtime,
             crate::sim::world::UninitContext::new(input.rules),
         );
+        self.apply_post_map_step_follow_ups(input.rules);
 
         // Original684C30 performs586BF0 after the zone rebuilds and before its
         // particle/twinkle tail. This command is fresh-load-only: restore writes
@@ -369,21 +372,12 @@ impl Simulation {
         // ReadScenario684B45..684B53, after 684C30 and before the initial
         // Techno capture: the WOL clan alliances.
         self.apply_squad_alliances(input.rules, Some(input.overlay_registry));
+        self.apply_post_map_step_follow_ups(input.rules);
 
         // ReadScenario684ACE completes684C30 before684C05..684C1B captures
         // each House's initial Technos. Saved-world restore never enters this
         // fresh-only owner and therefore retains, rather than recaptures, them.
         Self::retain_initial_house_technos(&self.substrate, &mut self.houses);
-
-        // What the scenario's load-time anims and discoveries left for the
-        // world lands before its first frame
-        // (`Simulation::apply_world_follow_ups`); none is saved.
-        if has_world_follow_ups(&self.substrate.anims, &self.substrate.discovery_follow_ups) {
-            self.apply_world_follow_ups(
-                input.rules,
-                &mut crate::sim::world::FrameEffects::default(),
-            );
-        }
 
         Ok(ScenarioPostMapOutput {
             navigation_published,
@@ -394,6 +388,17 @@ impl Simulation {
             #[cfg(any(test, feature = "test-support"))]
             skirmish_order,
         })
+    }
+
+    /// What a post-map step's alliance walks, sight pass and anims left for
+    /// the world ([`Simulation::apply_world_follow_ups`]), applied before
+    /// the next step reads the world or draws the Scenario RNG (the Secret
+    /// Lab and OreTwinkle draws), as gamemd runs it inside that step. None
+    /// waits into the first frame, and none is saved.
+    fn apply_post_map_step_follow_ups(&mut self, rules: &RuleSet) {
+        if has_world_follow_ups(&self.substrate.anims, &self.substrate.discovery_follow_ups) {
+            self.apply_world_follow_ups(rules, &mut FrameEffects::default());
+        }
     }
 }
 
