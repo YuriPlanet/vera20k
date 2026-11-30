@@ -1751,7 +1751,9 @@ impl Run<'_, '_, '_, '_> {
                     &reference,
                     crate::sim::world::TriggerSoundTarget::Eva,
                 );
-                self.ctx.frame_effects.flush_sound(self.sim, self.ctx.rules);
+                self.ctx
+                    .frame_effects
+                    .flush_sound(self.sim.client_world(), self.ctx.rules);
                 return Ok(0);
             }
             Operands::Trigger | Operands::Tag => {

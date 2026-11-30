@@ -1755,7 +1755,7 @@ fn commit_entity(
                         //executed coordinate_attempts retain args[0].
                         flags: 0,
                     });
-                    run.effects().flush_sound(world, rules);
+                    run.effects().flush_sound(world.client_world(), rules);
                 }
             }
         }
@@ -2146,7 +2146,7 @@ fn commit_entity(
                     //4426E1 PUSH0 before750E20 at442706 (same executed owner).
                     flags: 0,
                 });
-                run.effects().flush_sound(world, rules);
+                run.effects().flush_sound(world.client_world(), rules);
             }
             if let Some(foundation) = building_foundation.as_ref() {
                 building_hit_fire::spawn(

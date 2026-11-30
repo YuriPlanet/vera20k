@@ -433,7 +433,7 @@ impl Simulation {
         // calls SetAvailable656DF0 here, before this House's defeat gate.
         if radar_assessed && self.session.current_house() == Some(owner) {
             effects.set_tactical_radar_available(
-                self,
+                self.client_world(),
                 rules,
                 power_system::has_active_radar(self.power_states.as_map(), owner),
             );

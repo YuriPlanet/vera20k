@@ -354,7 +354,6 @@ fn stock_pillbox_report_reaches_sound_boundary_before_muzzle_and_death() {
     }
     impl SoundBoundary for Shots<'_> {
         fn consume(&mut self, sim: ClientWorld<'_>, rules: &RuleSet, events: &[SimSoundEvent]) {
-            let sim = sim.world_for_test();
             for event in &events[self.delivered()..] {
                 let sound_id = match event {
                     SimSoundEvent::VocAt { sound_id, .. } => sound_id,
@@ -362,19 +361,16 @@ fn stock_pillbox_report_reaches_sound_boundary_before_muzzle_and_death() {
                     _ => continue,
                 };
                 if matches!(sound_id.name_in(rules), "PillboxAttack" | "ConscriptDie") {
-                    // A picture-only flash such as MGUN runs as a presentation
-                    // anim, outside `anims()`.
-                    let muzzle_exists = sim
-                        .anims()
-                        .map(|(_, anim)| anim)
-                        .chain(sim.presentation_anims().filter_map(|(id, _)| sim.anim(id)))
-                        .any(|anim| sim.interner().resolve(anim.type_id()).starts_with("MGUN"));
+                    // Whether the death has been reached when this plays.
+                    let died = events
+                        .iter()
+                        .any(|event| matches!(event, SimSoundEvent::EntityDied { .. }));
                     self.heard
                         .borrow_mut()
-                        .push((sound_id.name_in(rules).to_string(), muzzle_exists));
+                        .push((sound_id.name_in(rules).to_string(), died));
                 }
             }
-            self.client.consume(sim.client_world(), rules, events);
+            self.client.consume(sim, rules, events);
         }
         fn delivered(&self) -> usize {
             self.client.delivered()

@@ -160,7 +160,7 @@ impl Simulation {
                 sound_id: rules.sound_name(sound_id),
                 world,
             });
-            effects.flush_sound(self, rules);
+            effects.flush_sound(self.client_world(), rules);
         }
         if let Some(sound_id) = self.object_custom_sounds.get(&id).cloned() {
             emit_trigger_sound(
@@ -171,7 +171,7 @@ impl Simulation {
                     world,
                 },
             );
-            effects.flush_sound(self, rules);
+            effects.flush_sound(self.client_world(), rules);
         }
     }
 
@@ -234,7 +234,7 @@ impl Simulation {
                     flags: 0,
                 },
             );
-            effects.flush_sound(self, rules);
+            effects.flush_sound(self.client_world(), rules);
         }
         true
     }
@@ -268,7 +268,7 @@ impl Simulation {
                 object,
                 sound,
             );
-            effects.flush_sound(self, rules);
+            effects.flush_sound(self.client_world(), rules);
             return true;
         }
         if let Some(sound_id) = sound {
@@ -280,7 +280,7 @@ impl Simulation {
                     flags: 1,
                 },
             );
-            effects.flush_sound(self, rules);
+            effects.flush_sound(self.client_world(), rules);
         }
         true
     }
@@ -323,7 +323,7 @@ impl Simulation {
         }
         // Original detach completes before the next action or Object AI can
         // submit a new sound on the same handle/coordinate in this frame.
-        effects.flush_sound(self, rules);
+        effects.flush_sound(self.client_world(), rules);
         true
     }
 }

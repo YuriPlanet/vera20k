@@ -334,7 +334,7 @@ impl Simulation {
                                     coordinate: origin,
                                     flags: 0,
                                 });
-                                effects.flush_sound(self, rules);
+                                effects.flush_sound(self.client_world(), rules);
                             }
                             let killed = kind.driver_rules().kill_pilots();
                             count = if killed < 0 {

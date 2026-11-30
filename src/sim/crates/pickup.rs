@@ -726,7 +726,7 @@ pub(crate) fn pickup_crate(
                 );
                 // PickupCrate482C13 plays before the first healing receiver
                 // at482C8C, including that receiver's sound/RNG effects.
-                frame_effects.flush_sound(sim, rules);
+                frame_effects.flush_sound(sim.client_world(), rules);
                 effects::apply_heal_base_crate(sim, rules, Some(registry), actor_id, frame_effects);
             }
             POWERUP_DARKNESS => {

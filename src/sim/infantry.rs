@@ -998,7 +998,7 @@ impl crate::sim::world::Simulation {
             self.resolved_terrain.as_ref(),
         );
         self.sound_events.emit(event);
-        effects.flush_sound(self, rules);
+        effects.flush_sound(self.client_world(), rules);
     }
 }
 

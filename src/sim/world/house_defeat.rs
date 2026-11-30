@@ -377,7 +377,7 @@ impl Simulation {
                     if let Some(consumed) = frame_effects.prefix_effects_consumer() {
                         self.trigger_effects.consume(consumed);
                     }
-                    frame_effects.flush_sound(self, rules);
+                    frame_effects.flush_sound(self.client_world(), rules);
                     if !frame_effects.outcome_wait_complete(owner, kind) {
                         return Err(HouseOutcomeCursor {
                             index,
@@ -724,8 +724,10 @@ impl Simulation {
             // Radar setter then delivers it before RadarOn and the local EVA.
             // Executable controls: spatial_oracle/planning_local_defeat.
             let rules = context.rules();
-            context.effects().flush_sound(self, rules);
-            let commit = context.effects().leave_local_planning(self, rules);
+            context.effects().flush_sound(self.client_world(), rules);
+            let commit = context
+                .effects()
+                .leave_local_planning(self.client_world(), rules);
             commit
         } else {
             None
@@ -772,7 +774,7 @@ impl Simulation {
             if self.session.current_house() == Some(owner) {
                 context
                     .effects()
-                    .set_tactical_radar_available(self, rules, true);
+                    .set_tactical_radar_available(self.client_world(), rules, true);
             }
         } else if let Some(house) = self.houses.get_mut(&owner) {
             house.mark_map_clear();
@@ -1042,7 +1044,7 @@ impl Simulation {
         self.sound_events
             .emit(SimSoundEvent::MatchOutcome { owner, kind });
         //752700 is reached synchronously before the Flag call returns.
-        effects.flush_sound(self, rules);
+        effects.flush_sound(self.client_world(), rules);
     }
 
     /// TAction1/2/67/68/69 dispatch6DEA37/6DEA67/6DDD77/6DDD93/6DDDAF

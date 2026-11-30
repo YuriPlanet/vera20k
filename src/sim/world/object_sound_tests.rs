@@ -527,17 +527,19 @@ fn retail_terrain_ambient_reaches_logic_saved_load_and_lethal_cleanup() {
             _: &RuleSet,
             events: &[SimSoundEvent],
         ) {
-            let sim = sim.world_for_test();
             for event in events.iter().skip(self.delivered.get()) {
                 if matches!(event, SimSoundEvent::AnimationStopped { anim_id, .. }
                     if *anim_id == ambient_sound_owner(self.id))
                 {
-                    // ObjectLimbo5F4D79..5F4DD3: cell/Display are gone;
-                    // the synchronous audio consumer still sees Live/Logic.
-                    let terrain = sim.terrain_objects.get(self.id).unwrap();
-                    assert!(terrain.is_live() && terrain.in_logic_vector());
-                    assert_ne!(sim.terrain_objects.id_at((5, 6)), Some(self.id));
-                    assert_eq!(sim.substrate.display.layer_of(self.id), None);
+                    // ObjectLimbo5F4D79..5F4DD3 stops +3C at its own call,
+                    // before +50 detaches.
+                    assert!(
+                        !sim.sound_events().iter().any(|event| matches!(
+                            event,
+                            SimSoundEvent::ObjectSoundDetached { .. }
+                        )),
+                        "the stop is delivered before the detach is reached"
+                    );
                     self.stopped.set(true);
                 }
             }

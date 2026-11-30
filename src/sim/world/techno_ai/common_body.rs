@@ -659,7 +659,7 @@ pub(super) fn techno_common_steps(
             .is_some_and(|object| object.is_gattling)
     {
         effects.update_looping_sound(
-            sim,
+            sim.client_world(),
             rules,
             crate::sim::combat::gattling::gattling_sound_owner(id),
             Simulation::movement_sound_world(entity),
@@ -688,7 +688,7 @@ pub(super) fn techno_common_steps(
                 .is_some_and(|object| object.has_turret)
         {
             effects.update_looping_sound(
-                sim,
+                sim.client_world(),
                 rules,
                 super::turret_rotate_sound::turret_rotate_sound_owner(id),
                 Simulation::movement_sound_world(entity),

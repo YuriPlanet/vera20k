@@ -1430,7 +1430,7 @@ impl Simulation {
                         sound_id,
                         super::super::world::TriggerSoundTarget::Centered,
                     );
-                    frame_effects.flush_sound(self, rules);
+                    frame_effects.flush_sound(self.client_world(), rules);
                 }
             }
             55 => {
@@ -1450,7 +1450,7 @@ impl Simulation {
                             cell.1 as u16,
                         ),
                     });
-                    frame_effects.flush_sound(self, rules);
+                    frame_effects.flush_sound(self.client_world(), rules);
                 }
             }
             100 | 117 => {
@@ -1583,7 +1583,7 @@ impl Simulation {
                 } else {
                     self.sound_events.emit(SimSoundEvent::TriggerEva { index });
                 }
-                frame_effects.flush_sound(self, rules);
+                frame_effects.flush_sound(self.client_world(), rules);
             }
             59 => {
                 let (Some(registry), Some(waypoint)) = (overlay_registry, value) else {

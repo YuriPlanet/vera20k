@@ -67,7 +67,7 @@
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::entity_store::EntityStore;
+use crate::sim::entity_store::{DescendingIds, EntityStore};
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
@@ -230,9 +230,13 @@ impl Simulation {
         if house.gain_powered_center() != 1 {
             return;
         }
-        if self.for_each_powered_unit(owner, unit_type, |sim, id| {
-            sim.techno_reactivate(id, rules, effects);
-        }) {
+        let mut units = PoweredUnits::new(owner, unit_type);
+        let mut matched = false;
+        while let Some(id) = units.next(&self.substrate.entities, &self.interner) {
+            self.techno_reactivate(id, rules, effects);
+            matched = true;
+        }
+        if matched {
             self.sound_events.emit(SimSoundEvent::HouseEva {
                 owner,
                 event: EVA_ROBOT_TANKS_BACK_ONLINE,
@@ -258,9 +262,13 @@ impl Simulation {
         let Some(unit_type) = unit_type else {
             return;
         };
-        if self.for_each_powered_unit(owner, unit_type, |sim, id| {
-            sim.techno_deactivate(id, rules, effects);
-        }) {
+        let mut units = PoweredUnits::new(owner, unit_type);
+        let mut matched = false;
+        while let Some(id) = units.next(&self.substrate.entities, &self.interner) {
+            self.techno_deactivate(id, rules, effects);
+            matched = true;
+        }
+        if matched {
             self.sound_events.emit(SimSoundEvent::HouseEva {
                 owner,
                 event: EVA_ROBOT_TANKS_OFFLINE,
@@ -268,43 +276,49 @@ impl Simulation {
         }
     }
 
-    /// The walk both edges share (`0x0050E039..0x0050E081`,
-    /// `0x0050E104..0x0050E14C`): the TechnoClass array from its last entry,
-    /// its count read once, visiting each object `owner` owns whose type is
-    /// the UnitType `unit_type` names (`FindOrAllocate` matches names without
-    /// case) and that is not in limbo. Returns whether any matched; the line
-    /// plays only then.
-    fn for_each_powered_unit(
-        &mut self,
-        owner: InternedId,
-        unit_type: &str,
-        mut visit: impl FnMut(&mut Self, u64),
-    ) -> bool {
-        let mut matched = false;
-        let mut units = EntityStore::descending_ids(|category| category == EntityCategory::Unit);
-        while let Some(id) = units.next(&self.substrate.entities) {
-            let Some(entity) = self.substrate.entities.get(id) else {
-                continue;
-            };
-            if entity.owner() != owner
-                || !self
-                    .interner
-                    .resolve(entity.type_ref())
-                    .eq_ignore_ascii_case(unit_type)
-                || entity.lifecycle.in_limbo()
-            {
-                continue;
-            }
-            visit(self, id);
-            matched = true;
-        }
-        matched
-    }
-
     /// `HouseClass @ 0x0050E1B0`: the house counts a powered center.
     #[cfg(test)]
     pub(crate) fn has_powered_center(&self, owner: InternedId) -> bool {
         has_powered_center(&self.houses, owner)
+    }
+}
+
+/// The walk both edges share (`0x0050E039..0x0050E081`,
+/// `0x0050E104..0x0050E14C`): the TechnoClass array from its last entry,
+/// its count read once, giving each object `owner` owns whose type is the
+/// UnitType `unit_type` names (`FindOrAllocate` matches names without case)
+/// and that is not in limbo. The callers play their line only when it gave
+/// one. Each step reads the store again, as each visit may change it.
+struct PoweredUnits<'t> {
+    units: DescendingIds,
+    owner: InternedId,
+    unit_type: &'t str,
+}
+
+impl<'t> PoweredUnits<'t> {
+    fn new(owner: InternedId, unit_type: &'t str) -> Self {
+        Self {
+            units: EntityStore::descending_ids(|category| category == EntityCategory::Unit),
+            owner,
+            unit_type,
+        }
+    }
+
+    fn next(&mut self, entities: &EntityStore, interner: &StringInterner) -> Option<u64> {
+        while let Some(id) = self.units.next(entities) {
+            let Some(entity) = entities.get(id) else {
+                continue;
+            };
+            if entity.owner() == self.owner
+                && interner
+                    .resolve(entity.type_ref())
+                    .eq_ignore_ascii_case(self.unit_type)
+                && !entity.lifecycle.in_limbo()
+            {
+                return Some(id);
+            }
+        }
+        None
     }
 }
 

@@ -561,7 +561,7 @@ impl Simulation {
                 coordinate,
                 flags: 0,
             });
-            context.effects().flush_sound(self, rules);
+            context.effects().flush_sound(self.client_world(), rules);
         }
         if self
             .substrate
@@ -1821,7 +1821,7 @@ impl Simulation {
                     ),
                     flags: 0,
                 });
-            effects.flush_sound(self, rules);
+            effects.flush_sound(self.client_world(), rules);
         }
         if self
             .substrate

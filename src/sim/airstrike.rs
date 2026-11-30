@@ -443,7 +443,7 @@ impl Simulation {
                 audible_to,
                 &entity.position,
             ));
-            effects.flush_sound(self, rules);
+            effects.flush_sound(self.client_world(), rules);
         }
     }
 

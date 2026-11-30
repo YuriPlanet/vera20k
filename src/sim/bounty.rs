@@ -108,7 +108,7 @@ impl Simulation {
             256
         };
         effects.emit_bounty_text(
-            self,
+            self.client_world(),
             rules,
             BountyText {
                 entity_id: id,

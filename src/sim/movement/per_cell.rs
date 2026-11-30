@@ -840,7 +840,7 @@ impl Simulation {
             //7509E0 completes before480CB0. The existing process owner may
             //draw Main RNG during cue admission/playback; queuing alone would
             //defer it across this native boundary.
-            effects.flush_sound(self, rules);
+            effects.flush_sound(self.client_world(), rules);
         }
         apply_wall_damage(
             self.playfield_bounds(),
@@ -1376,7 +1376,7 @@ impl Simulation {
                     ))
                 }) {
                     self.sound_events.emit(event);
-                    effects.flush_sound(self, rules);
+                    effects.flush_sound(self.client_world(), rules);
                 }
                 if let Some(cell) = entry_cell {
                     bridge_state_changed |=

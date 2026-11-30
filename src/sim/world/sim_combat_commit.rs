@@ -1256,7 +1256,7 @@ impl Simulation {
             crate::sim::combat::UnderAttackLine::House { .. }
         );
         if building_warning || self.session.current_house() == Some(event.owner) {
-            effects.flush_sound(self, rules);
+            effects.flush_sound(self.client_world(), rules);
         }
     }
 

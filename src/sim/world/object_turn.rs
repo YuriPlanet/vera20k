@@ -1166,7 +1166,12 @@ impl Simulation {
         // Foot4DADF0 ->750D40 uses the coordinate BEFORE those callbacks
         // and Unit's subsequent hull lowering. Finish PlayAt/Release first.
         if let Some(entity) = sim.substrate.entities.get(stable_id) {
-            effects.update_looping_sound(sim, rules, stable_id, Self::movement_sound_world(entity));
+            effects.update_looping_sound(
+                sim.client_world(),
+                rules,
+                stable_id,
+                Self::movement_sound_world(entity),
+            );
         }
     }
 

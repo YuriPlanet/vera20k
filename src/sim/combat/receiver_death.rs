@@ -137,7 +137,7 @@ pub(crate) fn handle_death(
                                     sound,
                                     location.into(),
                                 ));
-                                run.effects().flush_sound(world, rules);
+                                run.effects().flush_sound(world.client_world(), rules);
                             }
                         } else {
                             death_sounds.push((sound, location.into()));

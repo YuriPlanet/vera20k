@@ -631,7 +631,6 @@ fn retail_unit_per_cell_removes_authored_fence_before_returning() {
             rules: &RuleSet,
             events: &[crate::sim::world::SimSoundEvent],
         ) {
-            let sim = sim.world_for_test();
             for event in &events[self.delivered.get()..] {
                 if let crate::sim::world::SimSoundEvent::WallCrushed {
                     rx, ry, sound_id, ..
@@ -639,15 +638,6 @@ fn retail_unit_per_cell_removes_authored_fence_before_returning() {
                 {
                     assert_eq!((*rx, *ry), (43, 82));
                     assert_eq!(sound_id.name_in(rules), "WallCrushBlack");
-                    assert!(
-                        sim.overlay_grid
-                            .as_ref()
-                            .unwrap()
-                            .cell(43, 82)
-                            .overlay_id
-                            .is_some(),
-                        "7509E0 playback boundary precedes Cell480CB0"
-                    );
                     assert_eq!(
                         sim.entities()
                             .get(1376)

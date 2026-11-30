@@ -73,7 +73,7 @@ impl Simulation {
         };
         if object.working_sound.is_some() || object.not_working_sound.is_some() {
             effects.update_looping_sound(
-                self,
+                self.client_world(),
                 rules,
                 working_sound_owner(id),
                 Self::movement_sound_world(entity),
@@ -115,7 +115,7 @@ impl Simulation {
                 world,
             });
         }
-        effects.flush_sound(self, rules);
+        effects.flush_sound(self.client_world(), rules);
     }
 }
 

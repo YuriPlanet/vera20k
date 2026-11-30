@@ -5,99 +5,144 @@
 //! Simulation retains no callback, device or input state. Tooling/replay
 //! explicitly omit client effects and consume their recorded commands.
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::{CommandEnvelope, CommandRecord};
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::intern::{InternedId, StringInterner};
+use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::superweapon::SuperWeapons;
+use crate::sim::vision::FogState;
 
-use super::{SimSoundEvent, Simulation};
+use super::{FrameChannel, SimSoundEvent, Simulation};
 
 /// What the frame's client boundaries read of the world at a native call
-/// site: read-only, for the length of the call.
+/// site: read-only, for the length of the call. It holds the owners the
+/// client reads and no others, so a boundary sees nothing else of the world.
 #[derive(Clone, Copy)]
 pub struct ClientWorld<'a> {
-    world: &'a Simulation,
+    session: &'a ScenarioSession,
+    interner: &'a StringInterner,
+    houses: &'a Houses,
+    house_alliances: &'a HouseAlliances,
+    fog: &'a FogState,
+    resolved_terrain: Option<&'a ResolvedTerrainGrid>,
+    entities: &'a EntityStore,
+    sound_events: &'a [SimSoundEvent],
+    super_weapons: &'a SuperWeapons,
 }
 
 impl Simulation {
     pub fn client_world(&self) -> ClientWorld<'_> {
-        ClientWorld { world: self }
+        client_world(
+            &self.session,
+            &self.interner,
+            &self.houses,
+            &self.house_alliances,
+            &self.fog,
+            self.resolved_terrain.as_ref(),
+            &self.substrate.entities,
+            &self.sound_events,
+            &self.super_weapons,
+        )
+    }
+}
+
+/// The client boundaries' view ([`ClientWorld`]) of these owners.
+pub(crate) fn client_world<'a>(
+    session: &'a ScenarioSession,
+    interner: &'a StringInterner,
+    houses: &'a Houses,
+    house_alliances: &'a HouseAlliances,
+    fog: &'a FogState,
+    resolved_terrain: Option<&'a ResolvedTerrainGrid>,
+    entities: &'a EntityStore,
+    sound_events: &'a FrameChannel<SimSoundEvent>,
+    super_weapons: &'a SuperWeapons,
+) -> ClientWorld<'a> {
+    ClientWorld {
+        session,
+        interner,
+        houses,
+        house_alliances,
+        fog,
+        resolved_terrain,
+        entities,
+        sound_events: sound_events.as_slice(),
+        super_weapons,
     }
 }
 
 impl<'a> ClientWorld<'a> {
-    pub fn session(self) -> &'a crate::sim::scenario_session::ScenarioSession {
-        &self.world.session
+    pub fn session(self) -> &'a ScenarioSession {
+        self.session
     }
 
-    pub fn interner(self) -> &'a crate::sim::intern::StringInterner {
-        &self.world.interner
+    pub fn interner(self) -> &'a StringInterner {
+        self.interner
     }
 
-    pub fn houses(self) -> &'a crate::sim::houses::Houses {
-        &self.world.houses
+    pub fn houses(self) -> &'a Houses {
+        self.houses
     }
 
-    pub fn house_alliances(self) -> &'a crate::sim::house_diplomacy::HouseAlliances {
-        &self.world.house_alliances
+    pub fn house_alliances(self) -> &'a HouseAlliances {
+        self.house_alliances
     }
 
-    pub fn fog(self) -> &'a crate::sim::vision::FogState {
-        &self.world.fog
+    pub fn fog(self) -> &'a FogState {
+        self.fog
     }
 
-    pub fn resolved_terrain(self) -> Option<&'a crate::map::resolved_terrain::ResolvedTerrainGrid> {
-        self.world.resolved_terrain.as_ref()
+    pub fn resolved_terrain(self) -> Option<&'a ResolvedTerrainGrid> {
+        self.resolved_terrain
     }
 
-    pub fn entities(self) -> &'a crate::sim::entity_store::EntityStore {
-        &self.world.substrate.entities
+    pub fn entities(self) -> &'a EntityStore {
+        self.entities
     }
 
     pub fn sound_events(self) -> &'a [SimSoundEvent] {
-        self.world.sound_events.as_slice()
+        self.sound_events
     }
 
-    pub fn house_is_human_player(self, owner: crate::sim::intern::InternedId) -> bool {
-        self.world.house_is_human_player(owner)
+    pub fn house_is_human_player(self, owner: InternedId) -> bool {
+        super::world_orders::house_is_human_player(self.session, self.houses, owner)
     }
 
     pub fn local_player_defeated(self) -> bool {
-        self.world.local_player_defeated()
+        super::house_defeat::local_player_defeated(self.session, self.houses)
     }
 
     pub fn control_projection(self) -> super::ControlProjection<'a> {
-        self.world.control_projection()
+        super::world_orders::control_projection(self.session, self.houses)
     }
 
-    pub fn encode_plan_commit_record(
-        self,
-        owner: crate::sim::intern::InternedId,
-    ) -> Option<CommandRecord> {
-        self.world.encode_plan_commit_record(owner)
+    pub fn encode_plan_commit_record(self, owner: InternedId) -> Option<CommandRecord> {
+        super::planning::encode_plan_commit_record(self.session, self.houses, owner)
     }
 
-    pub fn super_weapon_available(
-        self,
-        rules: &RuleSet,
-        owner: crate::sim::intern::InternedId,
-        name: &str,
-    ) -> bool {
+    pub fn super_weapon_available(self, rules: &RuleSet, owner: InternedId, name: &str) -> bool {
         crate::sim::superweapon::super_weapon_available(
-            &self.world.substrate.entities,
-            &self.world.interner,
-            &self.world.session,
-            &self.world.houses,
-            &self.world.super_weapons,
+            self.entities,
+            self.interner,
+            self.session,
+            self.houses,
+            self.super_weapons,
             rules,
             owner,
             name,
         )
     }
 
-    /// The whole world, for a test that checks what a boundary sees at its
-    /// call: an order that no read after the call can show.
+    /// The superweapons, for a test that checks a launch's state at its
+    /// sound: the client reads them only through
+    /// [`Self::super_weapon_available`].
     #[cfg(any(test, feature = "test-support"))]
-    pub fn world_for_test(self) -> &'a Simulation {
-        self.world
+    pub fn super_weapons_for_test(self) -> &'a SuperWeapons {
+        self.super_weapons
     }
 }
 
@@ -403,25 +448,25 @@ impl<'a> FrameEffects<'a> {
 
     pub(crate) fn emit_bounty_text(
         &mut self,
-        sim: &Simulation,
+        world: ClientWorld<'_>,
         rules: &RuleSet,
         text: crate::sim::bounty::BountyText,
     ) {
         if let Some(boundary) = self.bounty_text.as_deref_mut() {
-            boundary(sim.client_world(), rules, text);
+            boundary(world, rules, text);
         } else if let Some(client) = self.client.as_deref_mut() {
-            client.bounty_text(sim.client_world(), rules, text);
+            client.bounty_text(world, rules, text);
         }
     }
 
     pub(crate) fn set_tactical_radar_available(
         &mut self,
-        sim: &Simulation,
+        world: ClientWorld<'_>,
         rules: &RuleSet,
         available: bool,
     ) {
         if let Some(boundary) = self.tactical_radar() {
-            boundary.set_available(sim.client_world(), rules, available);
+            boundary.set_available(world, rules, available);
         }
     }
 
@@ -573,11 +618,11 @@ impl<'a> FrameEffects<'a> {
 
     pub(crate) fn leave_local_planning(
         &mut self,
-        sim: &Simulation,
+        world: ClientWorld<'_>,
         rules: &RuleSet,
     ) -> Option<CommandEnvelope> {
         self.local_planning()
-            .and_then(|boundary| boundary.leave_planning(sim.client_world(), rules))
+            .and_then(|boundary| boundary.leave_planning(world, rules))
     }
 
     /// Planning Mode byte `0x00AC4CF4`; off without a local planner.
@@ -602,10 +647,11 @@ impl<'a> FrameEffects<'a> {
     /// Stop/Release must complete at their native call sites before a later
     /// Main draw or object visit. The consumer also delivers earlier sound
     /// facts first, preserving the existing ordered producer channel.
-    pub(crate) fn flush_sound(&mut self, sim: &Simulation, rules: &RuleSet) {
+    pub(crate) fn flush_sound(&mut self, world: ClientWorld<'_>, rules: &RuleSet) {
         if let Some(sound) = self.sound() {
-            sound.consume(sim.client_world(), rules, &sim.sound_events);
-            assert_eq!(sound.delivered(), sim.sound_events.len());
+            let events = world.sound_events();
+            sound.consume(world, rules, events);
+            assert_eq!(sound.delivered(), events.len());
         }
     }
 
@@ -613,14 +659,14 @@ impl<'a> FrameEffects<'a> {
     /// positional update; neither the coordinate nor callback is retained.
     pub(crate) fn update_looping_sound(
         &mut self,
-        sim: &Simulation,
+        world: ClientWorld<'_>,
         rules: &RuleSet,
         owner: u64,
-        world: crate::sim::anim_class::AnimWorldCoord,
+        at: crate::sim::anim_class::AnimWorldCoord,
     ) {
-        self.flush_sound(sim, rules);
+        self.flush_sound(world, rules);
         if let Some(sound) = self.sound() {
-            sound.update_looping_sound(sim.client_world(), owner, world);
+            sound.update_looping_sound(world, owner, at);
         }
     }
 

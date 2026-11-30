@@ -110,7 +110,7 @@ pub fn launch(
             sw_type,
             world: crate::sim::anim_class::AnimWorldCoord { x, y, z },
         });
-        frame_effects.flush_sound(sim, rules);
+        frame_effects.flush_sound(sim.client_world(), rules);
     }
 
     // `0x006CD17B..0x006CD18B` calls the shared House50BC90 replacement
