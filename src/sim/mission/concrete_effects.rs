@@ -470,6 +470,17 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
             self.rules.ares_form(),
             self.rules.npatch_fixes(),
         ) {
+            // `0x006FCF38..0x006FCF4E`: a stored NULL target reaches
+            // SpawnManagerClass::SetTarget (`0x006B7B90`), dropping only its
+            // queued retarget. The world-owned manager applies that write.
+            if sim
+                .substrate
+                .entities
+                .get(prepared.receiver)
+                .is_some_and(|entity| entity.attack_target.target().is_none())
+            {
+                sim.substrate.clear_spawn_manager_target(prepared.receiver);
+            }
             assign_target_fire_teardown(
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,
@@ -836,7 +847,8 @@ pub(crate) fn represented_assign_target(
 /// they must not be approximated by clearing Doing here. Native Techno6FCDB0
 /// also tears down linked effects. Remaining bare-storage callers do not yet dispatch the complete
 /// class setter; neither this base write set nor apply_target claims those
-/// larger linked-effect/C4/Ivan branches.
+/// larger linked-effect/C4/Ivan branches. The NULL-target SpawnManager write
+/// runs through the world owner in `apply_target`.
 ///
 /// The fire-particle teardown (`0x006FCF61..0x006FCF86`) releases a live
 /// `+0x304` system when CanFireAtTarget (vt+0x3AC) rejects the stored target.
@@ -885,12 +897,6 @@ pub(crate) fn represented_assign_target_admitted(
 
     let note = entity.note_names();
     if requested.is_none() {
-        // `0x006FCF38..0x006FCF4E`: a NULL target goes on to the
-        // SpawnManager (`SetTarget 0x006B7B90`), which drops a queued
-        // retarget while it keeps a current target.
-        if let Some(manager) = entity.spawn_manager_mut() {
-            manager.queue_target(None, note);
-        }
         // `0x006FCF53..0x006FCF5B` resets CurrentBurstIndex; Ares 3.0
         // TechnoClass_SetTarget_Burst (1005D320, hook 0x6FCF53) keeps it.
         // NPATCH (NPExt bug-fix changelog item 54, issue #2945): a mid-burst

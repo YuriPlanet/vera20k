@@ -2329,6 +2329,7 @@ impl Simulation {
 
         substrate.entities.insert(ge);
         substrate.import_capture_manager_cache(stable_id);
+        substrate.import_spawn_manager_cache(stable_id);
         substrate.import_miner_cache(stable_id);
         // Phobos TechnoExt::InitializeState, hook 0x006F42F7: every Foot
         // requests the owner's existing tech-tree tail for Aux/NegTechnos.

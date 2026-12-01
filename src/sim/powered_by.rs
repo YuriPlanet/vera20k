@@ -194,14 +194,8 @@ impl Simulation {
             self.apply_call_follow_ups(rules, effects);
         }
         let frame = self.session.binary_frame() as i32;
-        if let Some(manager) = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .and_then(|entity| entity.spawn_manager_mut())
-        {
-            manager.ares_hold_timers(under_emp, frame);
-        }
+        self.substrate
+            .update_spawn_manager(id, |manager| manager.ares_hold_timers(under_emp, frame));
     }
 
     /// PoweredUnitClass::Update1006A6F0. True keeps the object alive.

@@ -479,13 +479,23 @@ impl Simulation {
                 context.rules,
                 &mut FrameEffects::default(),
             );
-        } else if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
-            crate::sim::mission::concrete_effects::represented_assign_target(
-                entity,
-                None,
-                context.rules.ares_form(),
-                context.rules.npatch_fixes(),
-            );
+        } else {
+            let target_changed = self
+                .substrate
+                .entities
+                .get(stable_id)
+                .is_some_and(|entity| entity.attack_target.target() != None);
+            if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
+                crate::sim::mission::concrete_effects::represented_assign_target(
+                    entity,
+                    None,
+                    context.rules.ares_form(),
+                    context.rules.npatch_fixes(),
+                );
+            }
+            if target_changed {
+                self.substrate.clear_spawn_manager_target(stable_id);
+            }
         }
         self.assign_null_destination(stable_id, context.rules, context.effects());
         if !self.substrate.entities.contains(stable_id) {

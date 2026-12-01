@@ -835,14 +835,9 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
     // constructor timer, launch and queued Move. Spawned craft cannot take
     // ordinary player Move orders (Techno700C40). Three slots keep the first
     // Hornet on Move; a one-slot DEST switches it to Attack in this same visit.
-    sim.substrate
-        .entities
-        .get_mut(carrier)
-        .unwrap()
-        .spawn_manager
-        .as_mut()
-        .unwrap()
-        .set_target(Some(TargetKind::Entity(enemy)));
+    sim.substrate.update_spawn_manager(carrier, |manager| {
+        manager.set_target(Some(TargetKind::Entity(enemy)));
+    });
     for frame in [20, 30] {
         sim.session.set_binary_frame_for_test(frame);
         crate::sim::spawn_manager::spawn_manager_ai(

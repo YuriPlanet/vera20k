@@ -793,7 +793,7 @@ mod tests {
         let launcher = stores.entities.get_mut(1).unwrap();
         let note = launcher.note_names();
         launcher
-            .spawn_manager_mut()
+            .spawn_manager_mut_for_test()
             .unwrap()
             .queue_target(Some(TargetKind::Entity(7)), note);
         assert_eq!(reach(&mut index, &mut stores, 7), [1]);

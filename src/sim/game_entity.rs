@@ -414,7 +414,7 @@ pub struct GameEntity {
     /// Dreadnought, Boomer, Aircraft Carrier, Destroyer). Mirrors the native
     /// `TechnoClass+0x2D0` manager pointer: present iff `Spawns=` resolved.
     #[serde(default)]
-    pub spawn_manager: Option<Box<crate::sim::spawn_manager::SpawnManagerState>>,
+    pub(crate) spawn_manager: Option<Box<crate::sim::spawn_manager::SpawnManagerState>>,
     /// Object-level fall state, shared by Paradrop and DropAsBomb.
     #[serde(default)]
     fall: ObjectFallState,
@@ -2285,7 +2285,6 @@ impl GameEntity {
         self.install_spawn_manager(manager);
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn clear_spawn_manager(&mut self) {
         let _ = self.note_names();
         self.spawn_manager = None;

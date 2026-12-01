@@ -632,7 +632,7 @@ fn gsi_17_03_each_spawn_and_projectile_pointer_role_must_resolve_atomically() {
                     .entities
                     .get_mut(ids.parent)
                     .unwrap()
-                    .spawn_manager_mut()
+                    .spawn_manager_mut_for_test()
                     .unwrap()
                     .slots_mut_for_test()[0]
                     .set_spawn_for_test(Some(9_999));
@@ -643,7 +643,7 @@ fn gsi_17_03_each_spawn_and_projectile_pointer_role_must_resolve_atomically() {
                     .entities
                     .get_mut(ids.parent)
                     .unwrap()
-                    .spawn_manager_mut()
+                    .spawn_manager_mut_for_test()
                     .unwrap()
                     .set_current_target_for_test(Some(crate::sim::combat::TargetKind::Entity(
                         9_999,
@@ -655,7 +655,7 @@ fn gsi_17_03_each_spawn_and_projectile_pointer_role_must_resolve_atomically() {
                     .entities
                     .get_mut(ids.parent)
                     .unwrap()
-                    .spawn_manager_mut()
+                    .spawn_manager_mut_for_test()
                     .unwrap()
                     .set_queued_target_for_test(Some(crate::sim::combat::TargetKind::Entity(
                         9_999,
@@ -732,7 +732,7 @@ fn gsi_17_03_null_and_cell_reference_forms_need_no_object_identity() {
         .entities
         .get_mut(ids.parent)
         .unwrap()
-        .spawn_manager_mut()
+        .spawn_manager_mut_for_test()
         .unwrap();
     for slot in manager.slots_mut_for_test() {
         slot.set_spawn_for_test(None);

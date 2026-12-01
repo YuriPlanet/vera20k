@@ -467,14 +467,9 @@ impl Simulation {
             });
         }
         let frame = self.session.binary_frame();
-        if let Some(manager) = self
-            .substrate
-            .entities
-            .get_mut(target_id)
-            .and_then(|target| target.spawn_manager_mut())
-        {
-            manager.resume_update_timer(frame as i32);
-        }
+        self.substrate.update_spawn_manager(target_id, |manager| {
+            manager.resume_update_timer(frame as i32)
+        });
         if board_driver {
             let size = self
                 .substrate

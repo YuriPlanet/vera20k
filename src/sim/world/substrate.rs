@@ -485,6 +485,10 @@ pub struct ObjectSubstrate {
     /// boxes are derived read/save caches; a load rebuilds this table.
     #[serde(skip)]
     pub(crate) capture_managers: Forked<crate::sim::capture_manager::CaptureManagerStore>,
+    /// Authoritative parent→SpawnManagerClass records. Entity manager boxes
+    /// are derived read/save caches; a load rebuilds this table.
+    #[serde(skip)]
+    pub(crate) spawn_managers: Forked<crate::sim::spawn_manager::SpawnManagerStore>,
     /// Authoritative entity→Miner records (harvester hold and latches). Entity
     /// miner boxes are derived read/save caches; a load rebuilds this table.
     #[serde(skip)]
@@ -567,6 +571,7 @@ impl ObjectSubstrate {
             base_reservations: Forked::new(CellReservationGrid::new()),
             entities: Forked::new(EntityStore::new()),
             capture_managers: Default::default(),
+            spawn_managers: Default::default(),
             miners: Default::default(),
             phobos_limbo_control: Default::default(),
             anims: Forked::new(AnimStore::default()),
@@ -753,6 +758,7 @@ super::fork::fork_helpers! {
     entities,
     capture_managers,
     miners,
+    spawn_managers,
     phobos_limbo_control,
     anims,
     discovery_follow_ups,

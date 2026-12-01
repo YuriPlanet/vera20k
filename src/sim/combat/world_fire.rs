@@ -3395,11 +3395,15 @@ fn commit_fire_bookkeeping(
     // `SpawnManagerClass::SetTarget` only queues a target that differs from the
     // live one; the manager's own AI pass promotes it.
     for &(parent_id, target) in &spawn_target_updates {
-        if let Some(parent) = world.substrate.entities.get_mut(parent_id) {
-            let note = parent.note_names();
-            if let Some(manager) = parent.spawn_manager_mut() {
+        let note = world
+            .substrate
+            .entities
+            .get_mut(parent_id)
+            .map(|parent| parent.note_names());
+        if let Some(note) = note {
+            world.substrate.update_spawn_manager(parent_id, |manager| {
                 manager.queue_target(Some(target), note);
-            }
+            });
         }
     }
     // Drain weapons: `0x0070FD70` installs the reciprocal
@@ -3455,8 +3459,16 @@ fn commit_fire_bookkeeping(
             &world.trigger_runtime,
             drainer_id,
         );
+        let target_changed = world
+            .substrate
+            .entities
+            .get(drainer_id)
+            .is_some_and(|drainer| drainer.attack_target.target() != None);
         if let Some(drainer) = world.substrate.entities.get_mut(drainer_id) {
             represented_assign_target(drainer, None, rules.ares_form(), rules.npatch_fixes());
+        }
+        if target_changed {
+            world.substrate.clear_spawn_manager_target(drainer_id);
         }
         // Wasm module `TargetChanged` (`ext_modules::control`).
         world.raise_module_target_changed(rules, effects, drainer_id, before);
