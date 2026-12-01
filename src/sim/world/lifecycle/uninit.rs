@@ -11,27 +11,43 @@ use crate::sim::world::{FrameEffects, Simulation};
 #[cfg(any(test, feature = "test-support"))]
 use super::LifecycleTestEvent;
 use super::{LifecycleOutput, UninitContext};
+use crate::rules::sound_ini::SoundReference;
 use crate::sim::anim_class::AnimStore;
+use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::building_art::clear_all_building_anim_slots;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ExtModules;
 use crate::sim::ext_modules::forget_ext_module_object;
 #[cfg(feature = "phobos")]
 use crate::sim::house_tracking::phobos_tracking_begin_uninit;
 #[cfg(feature = "phobos")]
 use crate::sim::house_tracking::phobos_tracking_end_uninit;
+use crate::sim::houses::Houses;
+use crate::sim::light_sources::LightingSources;
 use crate::sim::particles::ParticleSystemStore;
 use crate::sim::passenger::pop_cargo_head;
+use crate::sim::production::ProductionState;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::trigger_runtime::delete_live_tag;
+use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::wave::ActiveWaveLinks;
 use crate::sim::wave::WaveStore;
+use crate::sim::world::AlphaShapes;
 use crate::sim::world::DeferredDeleteQueue;
+use crate::sim::world::ExpiryListeners;
+use crate::sim::world::FrameChannel;
+use crate::sim::world::LoadObjectLifecycle;
 use crate::sim::world::LogicVector;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::alpha_shape::delete_alpha_shape;
 use crate::sim::world::alpha_shape::delete_anim_alpha_shape;
 use crate::sim::world::disk_laser::destroy_disk_laser;
+use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::gated::PhobosLimboControl;
 use crate::sim::world::lifecycle::detach::run_represented_uninit_pre_hook;
 use crate::sim::world::lifecycle::logic_objects::classify_object;
 use crate::sim::world::lifecycle::logic_objects::conceal_anim;
@@ -79,7 +95,19 @@ impl Simulation {
             self.retire_non_entity_object(stable_id, context);
             return;
         }
-        let Some(kind) = self.classify_uninit_kind(stable_id) else {
+        let Some(kind) = classify_uninit_kind(
+            &self.substrate.logic,
+            &self.substrate.entities,
+            &self.substrate.anims,
+            &self.substrate.voxel_anims,
+            &self.substrate.spotlights,
+            &self.substrate.particle_systems,
+            &self.terrain_objects,
+            &self.projectiles,
+            &self.waves,
+            self.smudge_grid.as_ref(),
+            stable_id,
+        ) else {
             return;
         };
         if kind == ObjectKind::Entity {
@@ -95,52 +123,66 @@ impl Simulation {
         );
         self.notify_pointer_expired(stable_id, context.reborrow());
         self.finish_uninit_kind(stable_id, kind, context);
-        self.queue_uninit_delete(stable_id, kind);
-    }
-
-    fn classify_uninit_kind(&self, stable_id: u64) -> Option<ObjectKind> {
-        match classify_object(
-            &self.substrate.logic,
-            &self.substrate.entities,
-            &self.substrate.anims,
-            &self.substrate.voxel_anims,
-            &self.substrate.spotlights,
-            &self.substrate.particle_systems,
-            &self.terrain_objects,
-            &self.projectiles,
-            &self.waves,
-            self.smudge_grid.as_ref(),
+        queue_uninit_delete(
+            &mut self.substrate.phobos_limbo_control,
+            &mut self.substrate.pending_delete,
+            &mut self.lifecycle_test_events,
             stable_id,
-        ) {
-            Some(
-                kind @ (ObjectKind::Entity
-                | ObjectKind::Spotlight
-                | ObjectKind::Smudge
-                | ObjectKind::VoxelAnim),
-            ) => Some(kind),
-            Some(ObjectKind::Particle)
-                if self
-                    .substrate
-                    .particle_systems
-                    .detached_particle(stable_id)
-                    .is_some() =>
-            {
-                Some(ObjectKind::Particle)
-            }
-            // A particle still in its system retires with it; the other kinds
-            // retire through their own owners, never this UnInit.
-            Some(
-                ObjectKind::Particle
-                | ObjectKind::Anim
-                | ObjectKind::ParticleSystem
-                | ObjectKind::Terrain
-                | ObjectKind::Projectile
-                | ObjectKind::Wave,
-            )
-            | None => None,
-        }
+            kind,
+        );
     }
+}
 
+fn classify_uninit_kind(
+    logic: &LogicVector,
+    entities: &EntityStore,
+    anims: &AnimStore,
+    voxel_anims: &VoxelAnimStore,
+    spotlights: &crate::sim::world::SpotlightStore,
+    particle_systems: &ParticleSystemStore,
+    terrain_objects: &TerrainObjectStore,
+    projectiles: &ProjectileStore,
+    waves: &WaveStore,
+    smudge_grid: Option<&SmudgeGrid>,
+    stable_id: u64,
+) -> Option<ObjectKind> {
+    match classify_object(
+        logic,
+        entities,
+        anims,
+        voxel_anims,
+        spotlights,
+        particle_systems,
+        terrain_objects,
+        projectiles,
+        waves,
+        smudge_grid,
+        stable_id,
+    ) {
+        Some(
+            kind @ (ObjectKind::Entity
+            | ObjectKind::Spotlight
+            | ObjectKind::Smudge
+            | ObjectKind::VoxelAnim),
+        ) => Some(kind),
+        Some(ObjectKind::Particle) if particle_systems.detached_particle(stable_id).is_some() => {
+            Some(ObjectKind::Particle)
+        }
+        // A particle still in its system retires with it; the other kinds
+        // retire through their own owners, never this UnInit.
+        Some(
+            ObjectKind::Particle
+            | ObjectKind::Anim
+            | ObjectKind::ParticleSystem
+            | ObjectKind::Terrain
+            | ObjectKind::Projectile
+            | ObjectKind::Wave,
+        )
+        | None => None,
+    }
+}
+
+impl Simulation {
     fn run_entity_uninit_pre_hook(&mut self, stable_id: u64, context: &mut UninitContext<'_>) {
         let Some(entity) = self.substrate.entities.get(stable_id) else {
             return;
@@ -263,28 +305,40 @@ impl Simulation {
             | ObjectKind::Wave => unreachable!("{kind:?} {stable_id} never reaches UnInit"),
         }
     }
+}
 
-    fn queue_uninit_delete(&mut self, stable_id: u64, _kind: ObjectKind) {
-        #[cfg(any(test, feature = "test-support"))]
-        trace_lifecycle_for_test(
-            &mut self.lifecycle_test_events,
-            LifecycleTestEvent::UninitAliveCleared { stable_id },
-        );
+fn queue_uninit_delete(
+    phobos_limbo_control: &mut PhobosLimboControl,
+    pending_delete: &mut DeferredDeleteQueue,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    stable_id: u64,
+    _kind: ObjectKind,
+) {
+    #[cfg(not(feature = "phobos"))]
+    let _ = phobos_limbo_control;
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _ = lifecycle_test_events;
+    #[cfg(any(test, feature = "test-support"))]
+    trace_lifecycle_for_test(
+        &mut *lifecycle_test_events,
+        LifecycleTestEvent::UninitAliveCleared { stable_id },
+    );
 
-        // Native append has no duplicate suppression.  The drain collapses all
-        // occurrences when this dead object becomes the selected ready entry.
-        self.substrate.pending_delete.queue_object(stable_id);
-        #[cfg(any(test, feature = "test-support"))]
-        trace_lifecycle_for_test(
-            &mut self.lifecycle_test_events,
-            LifecycleTestEvent::PendingDeleteQueued { stable_id },
-        );
-        #[cfg(feature = "phobos")]
-        if _kind == ObjectKind::Entity {
-            phobos_tracking_end_uninit(&mut self.substrate.phobos_limbo_control);
-        }
+    // Native append has no duplicate suppression.  The drain collapses all
+    // occurrences when this dead object becomes the selected ready entry.
+    pending_delete.queue_object(stable_id);
+    #[cfg(any(test, feature = "test-support"))]
+    trace_lifecycle_for_test(
+        &mut *lifecycle_test_events,
+        LifecycleTestEvent::PendingDeleteQueued { stable_id },
+    );
+    #[cfg(feature = "phobos")]
+    if _kind == ObjectKind::Entity {
+        phobos_tracking_end_uninit(&mut *phobos_limbo_control);
     }
+}
 
+impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn despawn_entity(&mut self, stable_id: u64) {
         self.uninit(stable_id);
@@ -491,8 +545,28 @@ impl Simulation {
             infantry,
         );
         self.run_common_destructor_shared_teardown(stable_id, &mut context, kind);
-        let removed = self.remove_finalized_object(stable_id, &mut context, kind);
-        self.finish_common_object_removal(stable_id, &context, kind, removed);
+        let removed = remove_finalized_object(
+            &mut self.substrate,
+            &mut self.production,
+            &mut self.terrain_objects,
+            &mut self.lifecycle_outputs,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.active_wave_links,
+            &mut self.smudge_grid,
+            &mut self.alpha_shapes,
+            stable_id,
+            &mut context,
+            kind,
+        );
+        finish_common_object_removal(
+            &mut self.lifecycle_test_events,
+            &mut self.alpha_shapes,
+            stable_id,
+            &context,
+            kind,
+            removed,
+        );
     }
 
     fn run_common_destructor_pre_tracking(
@@ -759,23 +833,30 @@ impl Simulation {
         foot: bool,
         infantry: bool,
     ) {
-        self.unregister_techno_tracking(stable_id, game_state);
+        unregister_techno_tracking(&mut self.substrate, &mut self.houses, stable_id, game_state);
         self.run_infantry_aircraft_destructor_limbo(stable_id, context, game_state, infantry);
         self.delete_building_factory_at_destruction(stable_id, context, game_state);
         self.run_unit_destructor_class_teardown(stable_id, context, game_state);
         self.finish_foot_destructor_expiry(stable_id, context, foot, infantry);
     }
+}
 
-    fn unregister_techno_tracking(&mut self, stable_id: u64, game_state: i32) {
-        // The Techno destructors (`0x0041410B`, `0x0043BF34`, `0x00517E2E`,
-        // `0x00735816`) call Remove_Tracking under GameState's low-byte gate.
-        // The admitted entity store contains constructor-complete concrete
-        // types; the native null-Type branch is outside that representation.
-        if (game_state as u8) != 0 {
-            HouseTracking::unregister_object(&mut self.substrate, &mut self.houses, stable_id);
-        }
+fn unregister_techno_tracking(
+    substrate: &mut ObjectSubstrate,
+    houses: &mut Houses,
+    stable_id: u64,
+    game_state: i32,
+) {
+    // The Techno destructors (`0x0041410B`, `0x0043BF34`, `0x00517E2E`,
+    // `0x00735816`) call Remove_Tracking under GameState's low-byte gate.
+    // The admitted entity store contains constructor-complete concrete
+    // types; the native null-Type branch is outside that representation.
+    if (game_state as u8) != 0 {
+        HouseTracking::unregister_object(&mut *substrate, &mut *houses, stable_id);
     }
+}
 
+impl Simulation {
     fn run_infantry_aircraft_destructor_limbo(
         &mut self,
         stable_id: u64,
@@ -897,7 +978,24 @@ impl Simulation {
         if kind == Some(ObjectKind::Entity) {
             self.release_entity_destructor_assets(stable_id, context);
         }
-        self.release_object_registrations(stable_id, context, kind);
+        release_object_registrations(
+            &mut self.substrate,
+            &mut self.terrain_objects,
+            &mut self.fog,
+            &mut self.lighting_sources,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.object_custom_sounds,
+            &mut self.expiry_listeners,
+            self.smudge_grid.as_ref(),
+            &mut self.ares_tunnels,
+            &mut self.alpha_shapes,
+            &mut self.trigger_runtime,
+            &mut self.ext_modules,
+            stable_id,
+            context,
+            kind,
+        );
     }
 
     fn release_common_destructor_runtime_state(
@@ -996,173 +1094,194 @@ impl Simulation {
             self.destroy_anim_with_context(anim, context.rules());
         }
     }
+}
 
-    fn release_object_registrations(
-        &mut self,
-        stable_id: u64,
-        context: &mut UninitContext<'_>,
-        kind: Option<ObjectKind>,
-    ) {
-        self.lighting_sources.destroy_building_light(stable_id);
-        if kind == Some(ObjectKind::Anim) {
-            notify_anim_pointer_expired(
-                &mut self.substrate,
-                &mut self.projectiles,
-                &mut self.expiry_listeners,
-                &mut self.alpha_shapes,
-                stable_id,
-            );
-            self.substrate.clear_damage_fire_anim_reference(stable_id);
-            self.substrate.release_last_anim_owner_flag(stable_id);
-            self.substrate.release_anim_owner_reference(stable_id);
-            self.substrate.clear_building_anim_reference(stable_id);
-            conceal_anim(
-                &mut self.substrate,
-                &mut self.terrain_objects,
-                &mut self.projectiles,
-                &mut self.waves,
-                self.smudge_grid.as_ref(),
-                stable_id,
-            );
-        }
-        // The native Object field+34 disappears with storage. This is not
-        // SetTag(nullptr): the shared Tag owner preserves its native counter.
-        self.trigger_runtime
-            .finalize_object_trigger_tag_attachment(stable_id);
-        // Wasm module modifiers and object variables go with the object.
-        forget_ext_module_object(&mut self.ext_modules, stable_id);
-        // Display registration never outlives the object. Fly's phase tail
-        // (4CD4DE) resubmits even an owner concealed earlier in the frame.
-        self.substrate.display.remove(stable_id);
-        self.fog.forget_sight_source(stable_id);
-        // FoggedObject4D0EF0 has no source-object pointer: its image survives
-        // this destruction until CellClass::CleanFog486BF0 reveals it.
-        self.fog.forget_fogged_live_object(stable_id);
-        drop_object_custom_sound(&mut self.object_custom_sounds, stable_id);
-        // Ares TunnelData::InvalidatePointer (100091E0): a Foot leaving play
-        // inside a tunnel drops out of its network.
-        if context.rules.ares() && kind == Some(ObjectKind::Entity) {
-            self.ares_tunnels.forget(stable_id);
-        }
-        // `ObjectClass::~ObjectClass @ 0x005F3B80` ends by testing the Logic
-        // membership byte (`+0x98`, `0x005F3D65`) and calling
-        // `LogicClass::UnregisterObject` (`0x005F3D75`). Limbo has usually
-        // cleared it; a rider killed inside an open-topped transport was
-        // already in limbo, so Limbo returned at its entry guard
-        // (`0x005F4D45`) and this is the only removal.
-        unregister_logic_object(
-            &mut self.substrate,
-            &mut self.terrain_objects,
-            &mut self.projectiles,
-            &mut self.waves,
-            self.smudge_grid.as_ref(),
+fn release_object_registrations(
+    substrate: &mut ObjectSubstrate,
+    terrain_objects: &mut TerrainObjectStore,
+    fog: &mut FogState,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    object_custom_sounds: &mut std::collections::BTreeMap<u64, SoundReference>,
+    expiry_listeners: &mut ExpiryListeners,
+    smudge_grid: Option<&SmudgeGrid>,
+    ares_tunnels: &mut AresTunnels,
+    alpha_shapes: &mut AlphaShapes,
+    triggers: &mut TriggerRuntime,
+    ext_modules: &mut ExtModules,
+    stable_id: u64,
+    context: &mut UninitContext<'_>,
+    kind: Option<ObjectKind>,
+) {
+    lighting_sources.destroy_building_light(stable_id);
+    if kind == Some(ObjectKind::Anim) {
+        notify_anim_pointer_expired(
+            &mut *substrate,
+            &mut *projectiles,
+            &mut *expiry_listeners,
+            &mut *alpha_shapes,
+            stable_id,
+        );
+        substrate.clear_damage_fire_anim_reference(stable_id);
+        substrate.release_last_anim_owner_flag(stable_id);
+        substrate.release_anim_owner_reference(stable_id);
+        substrate.clear_building_anim_reference(stable_id);
+        conceal_anim(
+            &mut *substrate,
+            &mut *terrain_objects,
+            &mut *projectiles,
+            &mut *waves,
+            smudge_grid,
             stable_id,
         );
     }
-
-    fn remove_finalized_object(
-        &mut self,
-        stable_id: u64,
-        context: &mut UninitContext<'_>,
-        kind: Option<ObjectKind>,
-    ) -> bool {
-        match kind {
-            Some(ObjectKind::Entity) => {
-                self.substrate.remove_capture_manager(stable_id);
-                self.substrate.remove_spawn_manager(stable_id);
-                self.substrate.remove_slave_manager(stable_id);
-                self.substrate.remove_cloak(stable_id);
-                self.substrate.remove_miner(stable_id);
-                let entity = self.substrate.entities.remove(stable_id);
-                if entity
-                    .as_ref()
-                    .is_some_and(|entity| entity.category() == EntityCategory::Structure)
-                {
-                    // Techno+3D3 (ctor6F2F4F) dies with the Building's storage. Limbo retains it;
-                    // physical disposal removes this identity without electing a
-                    // replacement or altering the House's Factory queue slots.
-                    self.production.clear_primary_factory(stable_id);
-                }
-                entity.is_some()
-            }
-            Some(ObjectKind::Anim) => self.substrate.anims.remove(stable_id).is_some(),
-            Some(ObjectKind::ParticleSystem) => {
-                let system = self.substrate.particle_systems.finalize_remove(stable_id);
-                if let Some(system) = system.as_ref() {
-                    // SystemDtor62E0AE..62E15D disposes retained children before its
-                    // vector is freed. Ordinary AI retirement has no children left;
-                    // direct disposal must still remove each individual AIR entry.
-                    for particle in system.particles() {
-                        let id = particle.stable_id();
-                        self.substrate.conceal_particle(id);
-                        // ParticleDtor62D9C8 announces the expiry: a glow
-                        // waits for PurgeDisabled, or under Ares goes now.
-                        self.alpha_shapes.pointer_expired(id);
-                        delete_alpha_shape(&mut self.alpha_shapes, id, context.rules());
-                    }
-                }
-                system.is_some()
-            }
-            Some(ObjectKind::Particle) => self
-                .substrate
-                .particle_systems
-                .finalize_particle(stable_id)
-                .is_some(),
-            Some(ObjectKind::Terrain) => self.terrain_objects.remove(stable_id).is_some(),
-            Some(ObjectKind::Projectile) => {
-                let removed = self.projectiles.remove(stable_id).is_some();
-                if removed {
-                    self.lifecycle_outputs
-                        .emit(LifecycleOutput::LineTrailDetached { stable_id });
-                }
-                removed
-            }
-            Some(ObjectKind::Wave) => {
-                let wave = self.waves.remove(stable_id);
-                if let Some(wave) = wave.as_ref()
-                    && let Some(owner_id) = wave.owner_id()
-                {
-                    self.active_wave_links.unlink(owner_id, stable_id);
-                }
-                wave.is_some()
-            }
-            Some(ObjectKind::Smudge) => self
-                .smudge_grid
-                .as_mut()
-                .and_then(|grid| grid.finalize_remove(stable_id))
-                .is_some(),
-            Some(ObjectKind::VoxelAnim) => self.substrate.voxel_anims.remove(stable_id).is_some(),
-            // A spotlight returned above.
-            Some(ObjectKind::Spotlight) => false,
-            // A stale deferred-delete ticket: a direct destructor already
-            // removed its object (`discard_constructed_limbo` keeps a queued
-            // constructor-owned child's ticket).
-            None => false,
-        }
+    // The native Object field+34 disappears with storage. This is not
+    // SetTag(nullptr): the shared Tag owner preserves its native counter.
+    triggers.finalize_object_trigger_tag_attachment(stable_id);
+    // Wasm module modifiers and object variables go with the object.
+    forget_ext_module_object(&mut *ext_modules, stable_id);
+    // Display registration never outlives the object. Fly's phase tail
+    // (4CD4DE) resubmits even an owner concealed earlier in the frame.
+    substrate.display.remove(stable_id);
+    fog.forget_sight_source(stable_id);
+    // FoggedObject4D0EF0 has no source-object pointer: its image survives
+    // this destruction until CellClass::CleanFog486BF0 reveals it.
+    fog.forget_fogged_live_object(stable_id);
+    drop_object_custom_sound(&mut *object_custom_sounds, stable_id);
+    // Ares TunnelData::InvalidatePointer (100091E0): a Foot leaving play
+    // inside a tunnel drops out of its network.
+    if context.rules.ares() && kind == Some(ObjectKind::Entity) {
+        ares_tunnels.forget(stable_id);
     }
+    // `ObjectClass::~ObjectClass @ 0x005F3B80` ends by testing the Logic
+    // membership byte (`+0x98`, `0x005F3D65`) and calling
+    // `LogicClass::UnregisterObject` (`0x005F3D75`). Limbo has usually
+    // cleared it; a rider killed inside an open-topped transport was
+    // already in limbo, so Limbo returned at its entry guard
+    // (`0x005F4D45`) and this is the only removal.
+    unregister_logic_object(
+        &mut *substrate,
+        &mut *terrain_objects,
+        &mut *projectiles,
+        &mut *waves,
+        smudge_grid,
+        stable_id,
+    );
+}
 
-    fn finish_common_object_removal(
-        &mut self,
-        stable_id: u64,
-        context: &UninitContext<'_>,
-        kind: Option<ObjectKind>,
-        removed: bool,
-    ) {
-        // Ares `ObjectClass_DTOR` (hook `0x005F3D65`, `Ares.dll 100476E0`).
-        if removed {
-            delete_alpha_shape(&mut self.alpha_shapes, stable_id, context.rules());
+fn remove_finalized_object(
+    substrate: &mut ObjectSubstrate,
+    production: &mut ProductionState,
+    terrain_objects: &mut TerrainObjectStore,
+    lifecycle_outputs: &mut FrameChannel<crate::sim::world::lifecycle::LifecycleOutput>,
+    projectiles: &mut ProjectileStore,
+    waves: &mut WaveStore,
+    active_wave_links: &mut ActiveWaveLinks,
+    smudge_grid_slot: &mut Option<SmudgeGrid>,
+    alpha_shapes: &mut AlphaShapes,
+    stable_id: u64,
+    context: &mut UninitContext<'_>,
+    kind: Option<ObjectKind>,
+) -> bool {
+    match kind {
+        Some(ObjectKind::Entity) => {
+            substrate.remove_capture_manager(stable_id);
+            substrate.remove_spawn_manager(stable_id);
+            substrate.remove_slave_manager(stable_id);
+            substrate.remove_cloak(stable_id);
+            substrate.remove_miner(stable_id);
+            let entity = substrate.entities.remove(stable_id);
+            if entity
+                .as_ref()
+                .is_some_and(|entity| entity.category() == EntityCategory::Structure)
+            {
+                // Techno+3D3 (ctor6F2F4F) dies with the Building's storage. Limbo retains it;
+                // physical disposal removes this identity without electing a
+                // replacement or altering the House's Factory queue slots.
+                production.clear_primary_factory(stable_id);
+            }
+            entity.is_some()
         }
-        debug_assert!(
-            removed || kind.is_none(),
-            "{kind:?} {stable_id} left no store at its destructor"
-        );
-        #[cfg(any(test, feature = "test-support"))]
-        trace_lifecycle_for_test(
-            &mut self.lifecycle_test_events,
-            LifecycleTestEvent::FinalizedCommon { stable_id },
-        );
+        Some(ObjectKind::Anim) => substrate.anims.remove(stable_id).is_some(),
+        Some(ObjectKind::ParticleSystem) => {
+            let system = substrate.particle_systems.finalize_remove(stable_id);
+            if let Some(system) = system.as_ref() {
+                // SystemDtor62E0AE..62E15D disposes retained children before its
+                // vector is freed. Ordinary AI retirement has no children left;
+                // direct disposal must still remove each individual AIR entry.
+                for particle in system.particles() {
+                    let id = particle.stable_id();
+                    substrate.conceal_particle(id);
+                    // ParticleDtor62D9C8 announces the expiry: a glow
+                    // waits for PurgeDisabled, or under Ares goes now.
+                    alpha_shapes.pointer_expired(id);
+                    delete_alpha_shape(&mut *alpha_shapes, id, context.rules());
+                }
+            }
+            system.is_some()
+        }
+        Some(ObjectKind::Particle) => substrate
+            .particle_systems
+            .finalize_particle(stable_id)
+            .is_some(),
+        Some(ObjectKind::Terrain) => terrain_objects.remove(stable_id).is_some(),
+        Some(ObjectKind::Projectile) => {
+            let removed = projectiles.remove(stable_id).is_some();
+            if removed {
+                lifecycle_outputs.emit(LifecycleOutput::LineTrailDetached { stable_id });
+            }
+            removed
+        }
+        Some(ObjectKind::Wave) => {
+            let wave = waves.remove(stable_id);
+            if let Some(wave) = wave.as_ref()
+                && let Some(owner_id) = wave.owner_id()
+            {
+                active_wave_links.unlink(owner_id, stable_id);
+            }
+            wave.is_some()
+        }
+        Some(ObjectKind::Smudge) => smudge_grid_slot
+            .as_mut()
+            .and_then(|grid| grid.finalize_remove(stable_id))
+            .is_some(),
+        Some(ObjectKind::VoxelAnim) => substrate.voxel_anims.remove(stable_id).is_some(),
+        // A spotlight returned above.
+        Some(ObjectKind::Spotlight) => false,
+        // A stale deferred-delete ticket: a direct destructor already
+        // removed its object (`discard_constructed_limbo` keeps a queued
+        // constructor-owned child's ticket).
+        None => false,
     }
+}
 
+fn finish_common_object_removal(
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    alpha_shapes: &mut AlphaShapes,
+    stable_id: u64,
+    context: &UninitContext<'_>,
+    kind: Option<ObjectKind>,
+    removed: bool,
+) {
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _ = lifecycle_test_events;
+    // Ares `ObjectClass_DTOR` (hook `0x005F3D65`, `Ares.dll 100476E0`).
+    if removed {
+        delete_alpha_shape(&mut *alpha_shapes, stable_id, context.rules());
+    }
+    debug_assert!(
+        removed || kind.is_none(),
+        "{kind:?} {stable_id} left no store at its destructor"
+    );
+    #[cfg(any(test, feature = "test-support"))]
+    trace_lifecycle_for_test(
+        &mut *lifecycle_test_events,
+        LifecycleTestEvent::FinalizedCommon { stable_id },
+    );
+}
+
+impl Simulation {
     /// Read-only membership in the single deferred object-finalization queue.
     pub fn object_is_pending_delete(&self, stable_id: u64) -> bool {
         object_is_pending_delete(&self.substrate.pending_delete, stable_id)
@@ -1209,7 +1328,20 @@ impl Simulation {
         );
         let mut index = 0;
         while let Some(ticket) = self.substrate.pending_delete.ticket(index) {
-            if !self.pending_ticket_is_ready(ticket) {
+            if !pending_ticket_is_ready(
+                &self.substrate.logic,
+                &self.substrate.entities,
+                &self.substrate.anims,
+                &self.substrate.voxel_anims,
+                &self.substrate.spotlights,
+                &self.substrate.particle_systems,
+                &self.terrain_objects,
+                &self.load_objects,
+                &self.projectiles,
+                &self.waves,
+                self.smudge_grid.as_ref(),
+                ticket,
+            ) {
                 index += 1;
                 continue;
             }
@@ -1223,32 +1355,51 @@ impl Simulation {
             );
             self.dispatch_pending_delete(ticket, rules, effects, game_state, started);
         }
-        self.finish_pending_delete_drain();
+        finish_pending_delete_drain(
+            &mut self.substrate.anims,
+            &mut self.substrate.pending_delete,
+            &mut self.alpha_shapes,
+        );
     }
+}
 
-    fn pending_ticket_is_ready(&self, ticket: DeferredDeleteTicket) -> bool {
-        match ticket {
-            DeferredDeleteTicket::Object(id) => pending_object_is_ready(
-                &self.substrate.logic,
-                &self.substrate.entities,
-                &self.substrate.anims,
-                &self.substrate.voxel_anims,
-                &self.substrate.spotlights,
-                &self.substrate.particle_systems,
-                &self.terrain_objects,
-                &self.projectiles,
-                &self.waves,
-                self.smudge_grid.as_ref(),
-                id,
-            ),
-            DeferredDeleteTicket::Overlay(id) => self.load_objects.queued_overlay_is_ready(id),
-            // Abstract410440's +44 returns true for both live families.
-            DeferredDeleteTicket::Tag(_)
-            | DeferredDeleteTicket::Trigger(_)
-            | DeferredDeleteTicket::DiskLaser(_) => true,
-        }
+fn pending_ticket_is_ready(
+    logic: &LogicVector,
+    entities: &EntityStore,
+    anims: &AnimStore,
+    voxel_anims: &VoxelAnimStore,
+    spotlights: &crate::sim::world::SpotlightStore,
+    particle_systems: &ParticleSystemStore,
+    terrain_objects: &TerrainObjectStore,
+    load_objects: &LoadObjectLifecycle,
+    projectiles: &ProjectileStore,
+    waves: &WaveStore,
+    smudge_grid: Option<&SmudgeGrid>,
+    ticket: DeferredDeleteTicket,
+) -> bool {
+    match ticket {
+        DeferredDeleteTicket::Object(id) => pending_object_is_ready(
+            logic,
+            entities,
+            anims,
+            voxel_anims,
+            spotlights,
+            particle_systems,
+            terrain_objects,
+            projectiles,
+            waves,
+            smudge_grid,
+            id,
+        ),
+        DeferredDeleteTicket::Overlay(id) => load_objects.queued_overlay_is_ready(id),
+        // Abstract410440's +44 returns true for both live families.
+        DeferredDeleteTicket::Tag(_)
+        | DeferredDeleteTicket::Trigger(_)
+        | DeferredDeleteTicket::DiskLaser(_) => true,
     }
+}
 
+impl Simulation {
     fn dispatch_pending_delete(
         &mut self,
         ticket: DeferredDeleteTicket,
@@ -1281,14 +1432,20 @@ impl Simulation {
             DeferredDeleteTicket::DiskLaser(id) => destroy_disk_laser(&mut self.disk_lasers, id),
         }
     }
+}
 
-    fn finish_pending_delete_drain(&mut self) {
-        self.substrate.pending_delete.finish_drain();
-        for anim in self.substrate.anims.drain_local_deletes() {
-            delete_anim_alpha_shape(&mut self.alpha_shapes, anim);
-        }
+fn finish_pending_delete_drain(
+    anims: &mut AnimStore,
+    pending_delete: &mut DeferredDeleteQueue,
+    alpha_shapes: &mut AlphaShapes,
+) {
+    pending_delete.finish_drain();
+    for anim in anims.drain_local_deletes() {
+        delete_anim_alpha_shape(&mut *alpha_shapes, anim);
     }
+}
 
+impl Simulation {
     /// Test compatibility only.  Production has one ordinary tail drain.
     #[cfg(any(test, feature = "test-support"))]
     pub fn flush_pending_delete(&mut self) {
