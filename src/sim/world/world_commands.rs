@@ -17,6 +17,7 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::spawn_move_flash;
+use crate::sim::ares_garrison::ares_respond_to_trench_redirect;
 use crate::sim::ares_tunnel::ares_tunnel_offers_unload;
 use crate::sim::combat;
 #[cfg(test)]
@@ -123,6 +124,8 @@ pub(crate) use selection::takes_rally_point;
 pub(crate) use selection::techno_select;
 pub(crate) use selection::techno_select_admits;
 pub(crate) use selection::techno_select_voice;
+#[cfg(test)]
+pub(crate) use selection::try_select_object;
 
 mod admission;
 mod records;
@@ -228,7 +231,7 @@ impl MegaMissionExecution {
 
 /// `ObjectClass+0x83`, IsSelected: the object is in the player's current
 /// selection. It lives with its owners: `ObjectClass::Select @ 0x005F4520`
-/// sets it ([`Simulation::techno_select`], [`Simulation::try_select_object`]),
+/// sets it ([`Simulation::techno_select`], `selection::try_select_object`),
 /// `ObjectClass::Deselect @ 0x005F44A0` clears it
 /// ([`Simulation::object_deselect`]), and `Command::Select` commits a
 /// snapshot through `apply_selection_snapshot`. VERA keeps the
@@ -673,12 +676,20 @@ impl Simulation {
                     && let Some(event) =
                         crate::sim::command::AresTrenchRedirectRecord::decode(record)
                 {
-                    return CommandRefusal::Other.unless(self.ares_respond_to_trench_redirect(
+                    let moved = ares_respond_to_trench_redirect(
+                        &mut self.substrate,
+                        &self.interner,
+                        &self.session,
+                        &self.houses,
+                        &self.map,
                         granted_source.map(|(source, _)| source),
                         &event,
                         rules,
-                        frame_effects,
-                    ));
+                    );
+                    // An emptied raided source's return to its house, which
+                    // the move leaves for its world caller (evalRaidStatus).
+                    self.apply_call_follow_ups(rules, frame_effects);
+                    return CommandRefusal::Other.unless(moved);
                 }
                 self.apply_production_record(record, rules, overlay_registry, frame_effects)
             }

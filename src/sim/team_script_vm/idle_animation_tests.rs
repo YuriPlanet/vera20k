@@ -1,6 +1,7 @@
 //! Script13 -> Infantry521C60 -> shared Do_Action and Doing/Stage completion.
 
 use super::*;
+use crate::sim::movement::infantry_action::foot_play_idle_animation;
 use crate::sim::movement::infantry_action::infantry_do_action;
 use crate::sim::movement::infantry_action::{DO_GUARD, DO_IDLE1, DO_IDLE2, DO_READY};
 use crate::sim::team_script_vm::packed_cell_tests::{frame, reload, scene};
@@ -152,7 +153,30 @@ fn idle_request_respects_action_refusal_and_other_foot_classes_are_empty_receive
         let actor = sim.entities().get(id).unwrap();
         let prior = (actor.mission_leaf, *actor.native_stage());
         let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
-        sim.foot_play_idle_animation(id, 1, rules, &mut FrameEffects::default());
+        foot_play_idle_animation(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &sim.team_script_vm,
+            &sim.houses,
+            &sim.map,
+            &sim.ares_firestorm,
+            &sim.trigger_runtime,
+            id,
+            1,
+            rules,
+        );
+        sim.apply_call_follow_ups_for_test(rules);
         let actor = sim.entities().get(id).unwrap();
         assert_eq!((actor.mission_leaf, *actor.native_stage()), prior);
         assert_eq!(

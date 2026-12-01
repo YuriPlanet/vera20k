@@ -463,8 +463,8 @@ impl Simulation {
     /// or the Crush warhead of Unit's first falling impact.
     ///
     /// An Infantry owner's notice (the Rocketeer's) keeps the infantryman
-    /// instead: [`Simulation::infantry_crash_impact`]. Returns whether the
-    /// death weapon changed a bridge.
+    /// instead: [`crate::sim::movement::infantry_action::infantry_crash_impact`].
+    /// Returns whether the death weapon changed a bridge.
     pub(crate) fn jumpjet_crash_impact(
         &mut self,
         id: u64,

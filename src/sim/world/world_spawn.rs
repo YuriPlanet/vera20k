@@ -28,6 +28,7 @@ use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::base_plan::pack_base_plan_cell;
 use crate::sim::base_plan_generation::{preflight_recalc, recalc_base_plan};
 use crate::sim::bomb::transfer_ivan_bomb;
+use crate::sim::building_art::finish_authored_building_enable;
 use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::Health;
@@ -796,7 +797,21 @@ impl Simulation {
                         sim.go_building_offline(stable_id, rules, &mut FrameEffects::default());
                     }
                 }
-                sim.finish_authored_building_enable(stable_id, rules);
+                finish_authored_building_enable(
+                    &mut sim.substrate,
+                    &sim.interner,
+                    &sim.session,
+                    &mut sim.fog,
+                    &sim.house_alliances,
+                    &mut sim.lifecycle_outputs,
+                    &mut sim.lighting_sources,
+                    &sim.houses,
+                    &sim.map,
+                    &sim.power_states,
+                    stable_id,
+                    rules,
+                );
+                sim.apply_call_follow_ups(rules, &mut FrameEffects::default());
                 count += 1;
 
                 if map_ent.category == EntityCategory::Structure {
