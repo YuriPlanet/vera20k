@@ -955,6 +955,11 @@ fn deploying(scene: &HeadlessScenario, id: u64) -> bool {
 /// GI) and he stays standing, his Unload ended in Guard.
 #[test]
 fn a_deploy_allowed_refusal_keeps_a_standing_gi_standing() {
+    // Two HeadlessScenarios overflow libtest's 2 MiB thread unoptimized.
+    crate::test_fixture::on_game_stack(a_deploy_allowed_refusal_keeps_a_standing_gi_standing_body);
+}
+
+fn a_deploy_allowed_refusal_keeps_a_standing_gi_standing_body() {
     use crate::sim::command::Command;
     use crate::sim::mission::MissionType;
     let Some((mut scene, gi)) = lone_gi() else {
@@ -1100,6 +1105,13 @@ fn alive(scene: &HeadlessScenario, id: u64) -> bool {
 /// `other` the tank. A `CrushAllowed` refusal leaves the GI alive.
 #[test]
 fn a_crush_raises_crushed_and_crush_allowed_can_spare_the_victim() {
+    // Two HeadlessScenarios overflow libtest's 2 MiB thread unoptimized.
+    crate::test_fixture::on_game_stack(
+        a_crush_raises_crushed_and_crush_allowed_can_spare_the_victim_body,
+    );
+}
+
+fn a_crush_raises_crushed_and_crush_allowed_can_spare_the_victim_body() {
     let Some((scene, tank, victim, order)) = crush_scene() else {
         return;
     };
